@@ -3,19 +3,19 @@
 // exponent; the nearest double, or none for any other text, past the
 // largest finite, or a nonzero numeral that rounds to zero. `-0` is -0.
 // The spaces line has a no-break space, a BOM and a NEL (not JS whitespace).
-fn shown(s: string): string = match parseNumber(s) { case some(n) => n.toString(), case none => "none" }
+fn shown(s: string) -> string = match parseNumber(s) { case some(n) => n.toString(), case none => "none" }
 
-component App
+component App:
   state input = " 12.5 "
   derive value = shown(input)
   derive forms = `${shown("-3")} ${shown("+.5")} ${shown("5.")} ${shown("1e3")} ${shown("1E-2")} ${shown("00012")} ${shown("5.e3")}`
   derive misses = `${shown("")} ${shown(".")} ${shown("12px")} ${shown("0x1F")} ${shown("1_000")} ${shown("Infinity")} ${shown("1e")} ${shown("1 2")}`
   derive edges = `${shown("1.7976931348623157e308")} ${shown("1.7976931348623159e308")} ${shown("2.4703282292062328e-324")} ${shown("1e-400")} ${shown("0e999999")} ${shown("9007199254740993")}`
   derive spaces = `${shown(" \t7\n")} ${shown("﻿8")} ${shown("9")}`
-  action set(v: string)
+  action set(v: string):
     input = v
-  view
-    column
+  view:
+    column:
       text value testId="value"
       text forms testId="forms"
       text misses testId="misses"
@@ -25,7 +25,7 @@ component App
       button "bad" press=set("12,5") testId="bad"
       button "neg" press=set("-0.25e1") testId="neg"
 
-test "values"
+test "values":
   expect text "value" == "12.5"
   expect text "forms" == "-3 0.5 5 1000 0.01 12 5000"
   expect text "misses" == "none none none none none none none none"
@@ -33,7 +33,7 @@ test "values"
   expect text "negZero" == "-Infinity"
   expect text "spaces" == "7 8 none"
 
-test "typed"
+test "typed":
   tap "bad"
   expect text "value" == "none"
   tap "neg"

@@ -1,26 +1,26 @@
-source read(id: string) as shape string
+source read(id: string) -> string:
   url "https://items.example/read/{id}"
 
-component App
+component App:
   state ids = ["a", "b"]
   resource answers = read(id) for id in ids as shape string
-  action remove
+  action remove:
     ids = ids.filter(id => id != "a")
-  action restore
+  action restore:
     ids = ["a"].concat(ids)
-  action reload
+  action reload:
     refresh answers
-  view
-    column
+  view:
+    column:
       text ids.join(",") testId="ids"
       text answers.join(",") testId="answers"
       text `${pending(answers)}` testId="pending"
       text `${failed(answers)}` testId="failed"
-      for answer, i in answers key=i
+      for answer, i in answers key=i:
         text answer testId=`answer-${i}`
-      button press=remove testId="remove"
+      button press=remove testId="remove":
         text "Remove a"
-      button press=restore testId="restore"
+      button press=restore testId="restore":
         text "Restore a"
-      button press=reload testId="refresh"
+      button press=reload testId="refresh":
         text "Refresh all"

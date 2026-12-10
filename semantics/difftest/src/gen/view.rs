@@ -55,7 +55,7 @@ impl Gen<'_> {
         env.vars.extend(props.iter().cloned());
         let props_env = env.clone();
 
-        let mut out = format!("component {name}\n  props\n    idx: number\n");
+        let mut out = format!("component {name}:\n  props:\n    idx: number\n");
         for (q, t) in &props {
             out.push_str(&format!("    {q}: {}\n", self.ty_name(t)));
         }
@@ -115,9 +115,9 @@ impl Gen<'_> {
                 .map(|(n, t)| format!("{n}: {}", self.ty_name(t)))
                 .collect();
             if ps.is_empty() {
-                out.push_str(&format!("  action {a}\n"));
+                out.push_str(&format!("  action {a}:\n"));
             } else {
-                out.push_str(&format!("  action {a}({})\n", ps.join(", ")));
+                out.push_str(&format!("  action {a}({}):\n", ps.join(", ")));
             }
             let mut aenv = env.clone();
             aenv.vars.extend(params.iter().cloned());
@@ -136,7 +136,7 @@ impl Gen<'_> {
             actions.push((a, params));
         }
 
-        out.push_str(&format!("  view\n    column testId=`{name}-${{idx}}`\n"));
+        out.push_str(&format!("  view:\n    column testId=`{name}-${{idx}}`:\n"));
         let mut press = Vec::new();
         let mut inert = Vec::new();
         for (x, t) in env.vars.clone().iter().skip(1) {
@@ -183,7 +183,7 @@ impl Gen<'_> {
     }
 
     pub(crate) fn root_view(&mut self, root: &Root) -> String {
-        let mut out = String::from("  view\n    column testId=\"root\"\n");
+        let mut out = String::from("  view:\n    column testId=\"root\":\n");
         for (x, t) in root.env.vars.clone() {
             let shown = self.show(&x, &t);
             out.push_str(&format!("      text {shown} testId=\"s-{x}\"\n"));
@@ -299,11 +299,11 @@ impl Gen<'_> {
             }
             2 => {
                 let c = self.expr(&ctx.heads, &Ty::Bool, 2, false);
-                out.push_str(&format!("{pad}if {c}\n"));
+                out.push_str(&format!("{pad}if {c}:\n"));
                 self.arm_child(ctx, indent + 2, out);
                 self.items(ctx, depth - 1, indent + 2, out);
                 if self.rng.chance(1, 2) {
-                    out.push_str(&format!("{pad}else\n"));
+                    out.push_str(&format!("{pad}else:\n"));
                     self.arm_child(ctx, indent + 2, out);
                     self.items(ctx, depth - 1, indent + 2, out);
                 }
@@ -312,7 +312,7 @@ impl Gen<'_> {
                 let inner = self.held(&ctx.heads, true);
                 let subject = self.expr(&ctx.heads, &Ty::opt(inner.clone()), 2, false);
                 let v = self.fresh("v");
-                out.push_str(&format!("{pad}match {subject}\n{pad}  case some({v})\n"));
+                out.push_str(&format!("{pad}match {subject}:\n{pad}  some({v}):\n"));
                 let mut some = ctx.clone();
                 some.env = some.env.with(&v, inner.clone());
                 some.heads = some.heads.with(&v, inner.clone());
@@ -325,7 +325,7 @@ impl Gen<'_> {
                 if self.rng.chance(1, 2) {
                     self.items(&some, depth - 1, indent + 4, out);
                 }
-                out.push_str(&format!("{pad}  case none\n"));
+                out.push_str(&format!("{pad}  none:\n"));
                 self.arm_child(ctx, indent + 4, out);
                 self.items(ctx, depth - 1, indent + 4, out);
             }
@@ -334,7 +334,7 @@ impl Gen<'_> {
                 let list = self.expr(&ctx.heads, &Ty::list(t.clone()), 2, false);
                 let it = self.fresh("it");
                 let ix = self.fresh("ix");
-                out.push_str(&format!("{pad}for {it}, {ix} in {list} key={ix}\n"));
+                out.push_str(&format!("{pad}for {it}, {ix} in {list} key={ix}:\n"));
                 let mut row = ctx.clone();
                 row.env = row.env.with(&it, t.clone()).with(&ix, Ty::Num);
                 row.heads = row.heads.with(&it, t.clone()).with(&ix, Ty::Num);
@@ -342,7 +342,7 @@ impl Gen<'_> {
                 row.ixs.push(ix);
                 let id = self.fresh("row");
                 let (written, _) = self.tid(&id, &row.ixs);
-                out.push_str(&format!("{pad}  row testId={written}\n"));
+                out.push_str(&format!("{pad}  row testId={written}:\n"));
                 let shown = self.show(&it, &t);
                 let (written, ids) = self.tid(&format!("{id}-t"), &row.ixs);
                 out.push_str(&format!("{pad}    text {shown} testId={written}\n"));

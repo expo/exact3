@@ -68,22 +68,21 @@ dialog | closedby | cancel close
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
 
 ```contract
-component App {
+component App:
   state low = ""
   state on = false
-  action setLow(v: string) { low = v }
-  action setOn(b: bool) { on = b }
-  view {
-    column {
+  action setLow(v: string):
+    low = v
+  action setOn(b: bool):
+    on = b
+  view:
+    column:
       input(value=low, input=setLow, inputmode="decimal", min=-40, aria-label="Low")
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
-    }
-  }
-}
 ```
-- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav`, `tab`, `select(nav, name)`.
+- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - `min`/`max`/`step` are numbers; `inputmode="decimal"` + negative `min` gives the pad its ± key.
-- Sugar: `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
+- Slate v1: `type T = { ... }`, `enum E = A | B`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Symbols: `"symbol:<role>"` below; `symbol:sf/<name>` is Apple-only.
 - Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
 
@@ -91,51 +90,50 @@ component App {
 ### a second screen, a sheet
 Use a route, not `if`; sheets add `navigationPresentation="modal"`, Cancel matches `navigationBack` (`pattern list-detail`).
 ```contract
-routes nav
-  home "/"
+routes nav:
+  home "/":
     edit "/edit"
-action open { nav = push(nav, "/edit") }
-action back { nav = back(nav) }
-action save { nav = back(nav) }
-main(navigationKey=`${top(nav).id}`, navigationBack="back") {
-  for e in stack(nav) key=e.id {
-    if e.name == "home" {
-      column(navigationKey=`${e.id}`, position="absolute", inset=0) {
-        header {
+action open:
+  nav = push(nav, "/edit")
+action back:
+  nav = back(nav)
+action save:
+  nav = back(nav)
+main(navigationKey=`${top(nav).id}`, navigationBack="back"):
+  for e in stack(nav) key=e.id:
+    if e.name == "home":
+      column(navigationKey=`${e.id}`, position="absolute", inset=0):
+        header:
           text("Notes", role="heading", aria-level=1)
           button("New", press=open)
-        }
-      }
-    }
-    if e.name == "edit" {
-      column(navigationKey=`${e.id}`, navigationPresentation="modal", position="absolute", inset=0) {
-        header {
-          button(id="back", press=back, aria-label="Cancel") { image("symbol:close") }
+    if e.name == "edit":
+      column(navigationKey=`${e.id}`, navigationPresentation="modal", position="absolute", inset=0):
+        header:
+          button#back(press=back, aria-label="Cancel"):
+            image("symbol:close")
           text("New", role="heading")
-          button(press=save, buttonStyle="bordered-prominent", aria-label="Save") { image("symbol:checkmark") }
-        }
-      }
-    }
-  }
-}
+          button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
+            image("symbol:checkmark")
 ```
 ### a confirmation
 Confirm destructive actions (`aria-label` asks). Actions run `press` + `command="close"`; Cancel omits `press`. Open via `command="show-modal"` or `showModal(id)`.
 ```contract
 state n = 1
-action remove { n = 0 }
+action remove:
+  n = 0
 button("Remove", commandfor="remove", command="show-modal")
-dialog(id="remove", role="alertdialog", aria-label="Delete it?") {
+dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
   button("Cancel", commandfor="remove", command="close")
-}
 ```
 ### a timer
 `every(ms, act)` repeats; `after(ms, act)` runs once (`wait=frame|update|scrollend|idle`, `max`, `tolerance`; `contract vocab timers`).
 ```contract
 state now = 0
-task tick mount { every(1000, step) }
-action step { now = performanceNow() }
+task tick mount:
+  every(1000, step)
+action step:
+  now = performanceNow()
 text(`${now}`)
 ```
 ### keeping a value
@@ -146,59 +144,58 @@ state units = "C" persist
 ### colour
 Leave accent unsaid (app.forma) and controls unpainted; use roles: `label`/`secondary-label`, `secondary-background`, `secondary-fill`, `system-red`…. No hex.
 ```contract
-main {
+main:
   text("Total", color="-exact-secondary-label")
-  view(padding=12, background-color="-exact-secondary-background") {
+  view(padding=12, background-color="-exact-secondary-background"):
     text("Over", color="-exact-system-red")
-  }
-}
 ```
 ### reading and writing data
 Group shared HTTP transport in `api`; match resources/mutations via `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on ok; `added is Pending` guards re-send, `parallel` runs both.
 ```contract
-shape Reply { ok: bool }
-api store {
+type Reply = { ok: bool }
+api store:
   url "https://api.example/items"
-  source items() -> string[] { method "GET" }
-  source add(name: string) -> Reply { method "POST" }
-}
+  source items() -> string[]:
+    method "GET"
+  source add(name: string) -> Reply:
+    method "POST"
 resource items = store.items()
 mutation added as shape Reply refreshes items
-action save { send added = store.add("Milk") }
-column {
-  match items {
-    case Ok(xs) { text(xs.join(", ")) }
-    case Pending { text("Loading…") }
-    case Failed(e) { text(e.message) }
-  }
-}
+action save:
+  send added = store.add("Milk")
+column:
+  match items:
+    Ok(xs):
+      text(xs.join(", "))
+    Pending:
+      text("Loading…")
+    Failed(e):
+      text(e.message)
 ```
 ### a dated record
 Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
 ```contract
-shape Time { epochAtZero: number; utcOffset: number }
+type Time = { epochAtZero: number, utcOffset: number }
 state days = []
 resource time = exactTime() as shape Time
-action log {
+action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
-}
 ```
 ### a test, and verify
 Tests start empty. `clock data`/`settle`/`held` land replies/transitions; `reload` keeps storage. `exact verify` checks screens and relaunches (`exact verify ios` last; `--shots <dir>` keeps shots).
 ```contract-test
-test "a pick survives a relaunch"
+test "a pick survives a relaunch":
   tap "pick"
   clock data
   reload
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with its `button` inside `{ ... }`.
+One focal point. Emphasis is `buttonStyle="filled"`, not paint. Search: `input(type="search")` in `header`. Forms use `grouped-form`; empty lists use `EmptyState` with its `button` indented under `:`.
 ```contract
 use SummaryCard from "exact:content"
-column(gap=16, padding=16) {
+column(gap=16, padding=16):
   SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
   button("Log today", buttonStyle="filled")
-}
 ```

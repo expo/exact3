@@ -4,27 +4,27 @@
 // selects another tab's top and writes the fragment there when the location
 // has one, and keeps the visit's own when it has none; open's leaf takes it;
 // the fragment percent-encode set applies; fragment() reads it.
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     item "/item/:id"
   tab other "/other"
 
-component App
+component App:
   derive current = top(nav)
   derive frag = fragment(current)
   derive visits = stack(nav).length
-  action open(url: string)
+  action open(url: string):
     nav = open(nav, url)
-  action push(url: string)
+  action push(url: string):
     nav = push(nav, url)
-  action replace(url: string)
+  action replace(url: string):
     nav = replace(nav, url)
-  action go(url: string)
+  action go(url: string):
     nav = go(nav, url)
-  action select(name: string)
+  action select(name: string):
     nav = select(nav, name)
-  view
-    column
+  view:
+    column:
       text `${current.id}|${current.url}|${frag}|${visits}` testId="top"
       button "x" press=open("/item/7#moves") testId="open-moves"
       button "x" press=push("/item/7#stats") testId="push-stats"
@@ -37,7 +37,7 @@ component App
       button "x" press=go("/item/7#again") testId="go-home-again"
       button "x" press=go("/other#here") testId="go-other"
 
-test "a fragment-only change keeps the visit"
+test "a fragment-only change keeps the visit":
   tap "open-moves"
   expect text "top" == "2|/item/7|moves|2"
   tap "push-stats"
@@ -45,7 +45,7 @@ test "a fragment-only change keeps the visit"
   tap "push-plain"
   expect text "top" == "2|/item/7||2"
 
-test "go pops to the visit and writes its fragment"
+test "go pops to the visit and writes its fragment":
   tap "open-moves"
   tap "push-other"
   expect text "top" == "3|/item/8|a%20b|3"
@@ -54,13 +54,13 @@ test "go pops to the visit and writes its fragment"
   tap "replace-encoded"
   expect text "top" == "2|/item/9|%C3%A9%3C%3E%60%22x#y|2"
 
-test "go without a fragment returns to the visit as it was"
+test "go without a fragment returns to the visit as it was":
   tap "open-moves"
   tap "push-other"
   tap "go-plain"
   expect text "top" == "2|/item/7|moves|2"
 
-test "go selects another tab's top and writes its fragment"
+test "go selects another tab's top and writes its fragment":
   tap "open-moves"
   tap "select-other"
   expect text "top" == "1|/other||1"

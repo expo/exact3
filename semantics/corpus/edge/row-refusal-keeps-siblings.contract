@@ -1,50 +1,50 @@
-component App
+component App:
   state keys = [1, 2]
   state divisor = 1
   state message = "kept"
   state visible = true
   state count = 0
-  action refuse
+  action refuse:
     keys = [2, 0]
     divisor = 0
     message = "discarded"
-  action retry
+  action retry:
     keys = [2, 3]
     message = "accepted"
-  action retire
+  action retire:
     visible = false
     divisor = 0
-  action addTwo
+  action addTwo:
     count = 2
     message = "discarded"
-  action addOne
+  action addOne:
     count = 1
-  view
-    column
+  view:
+    column:
       text message testId="message"
       button "Refuse" press=refuse testId="refuse"
       button "Retry" press=retry testId="retry"
       button "Retire" press=retire testId="retire"
       button "Add two" press=addTwo testId="add-two"
       button "Add one" press=addOne testId="add-one"
-      for key in keys key=key
+      for key in keys key=key:
         text `${key}` testId=`first-${key}`
-      for key in keys key=(key == 0 ? key / divisor : key)
+      for key in keys key=(key == 0 ? key / divisor : key):
         text `${key}` testId=`second-${key}`
-      if visible
-        for key in keys key=(key / divisor)
+      if visible:
+        for key in keys key=(key / divisor):
           text `${key}` testId=`retiring-${key}`
-      for n in range(count) key=n
+      for n in range(count) key=n:
         Counter(n=n)
 
-component Counter
-  props
+component Counter:
+  props:
     n: number
   state value = 1 / (1 - n)
-  view
+  view:
     text `${value}` testId=`counter-${n}`
 
-test "a later list's invalid key preserves every earlier binding and row"
+test "a later list's invalid key preserves every earlier binding and row":
   tap "refuse"
   expect text "message" == "kept"
   expect tree has "first-1"
@@ -56,14 +56,14 @@ test "a later list's invalid key preserves every earlier binding and row"
   expect tree has "first-3"
   expect tree has "second-3"
 
-test "a retiring list does not validate the keys it would have had"
+test "a retiring list does not validate the keys it would have had":
   expect tree has "retiring-1"
   tap "retire"
   expect state visible == false
   expect tree missing "retiring-1"
   expect tree has "first-1"
 
-test "a later initializer refusal discards every newly prepared row"
+test "a later initializer refusal discards every newly prepared row":
   tap "add-two"
   expect tree missing "counter-0"
   expect text "message" == "kept"

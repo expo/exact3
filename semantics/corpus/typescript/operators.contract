@@ -1,5 +1,5 @@
 // LLP 1116.016 D3. Operators, printing and rounding: each expected value is what the same TypeScript evaluates to under Bun, except where a comment names LLP 1116.016 D1's row.
-component App
+component App:
   derive c0 = 7 % -3
   derive c1 = -7 % 3
   derive c2 = -7 % -3
@@ -47,12 +47,12 @@ component App
   derive c56 = true && false
   derive c57 = true || false
   derive c58 = !true
-  derive c59 = not true
+  derive c59 = !true
   derive c60 = !!false
   derive c61 = true || 1 / 0 > 0
   derive c62 = false && 1 / 0 > 0
-  derive c63 = true and false
-  derive c64 = false or true
+  derive c63 = true && false
+  derive c64 = false || true
   derive c65 = 1 < 2 ? "y" : "n"
   derive c66 = true ? 1 : 0 / 0
   derive c67 = `${1e21}`
@@ -123,402 +123,402 @@ component App
   derive c134 = "abc".slice(1.5)
   derive c135 = "abc".slice(0, 1.9)
   derive c136 = "abc".slice(0 / 0)
-  view
+  view:
     text "audit"
 
-test "7 % -3"
+test "7 % -3":
   expect state c0 == 1
 
-test "-7 % 3"
+test "-7 % 3":
   expect state c1 == -1
 
-test "-7 % -3"
+test "-7 % -3":
   expect state c2 == -1
 
-test "5.5 % 2"
+test "5.5 % 2":
   expect state c3 == 1.5
 
-test "-0 % 5"
+test "-0 % 5":
   expect state c4 == -0
 
-test "0 % -5"
+test "0 % -5":
   expect state c5 == 0
 
-test "-4 % 2"
+test "-4 % 2":
   expect state c6 == -0
 
-test "7 % 0"
+test "7 % 0":
   expect state c7 == "NaN"
 
-test "0.1 + 0.2"
+test "0.1 + 0.2":
   expect state c8 == 0.30000000000000004
 
-test "1e308 * 10"
+test "1e308 * 10":
   expect state c9 == "Infinity"
 
-test "-1e308 * 10"
+test "-1e308 * 10":
   expect state c10 == "-Infinity"
 
-test "-0 + 0"
+test "-0 + 0":
   expect state c11 == 0
 
-test "-0 - 0"
+test "-0 - 0":
   expect state c12 == -0
 
-test "0 * -1"
+test "0 * -1":
   expect state c13 == -0
 
-test "1 / -0"
+test "1 / -0":
   expect state c14 == "-Infinity"
 
-test "0 / 0"
+test "0 / 0":
   expect state c15 == "NaN"
 
-test "9007199254740993"
+test "9007199254740993":
   expect state c16 == 9007199254740992
 
-test "9007199254740992 + 1"
+test "9007199254740992 + 1":
   expect state c17 == 9007199254740992
 
-test "2 - 3 - 4"
+test "2 - 3 - 4":
   expect state c18 == -5
 
-test "2 * 3 + 4 * 5"
+test "2 * 3 + 4 * 5":
   expect state c19 == 26
 
-test "-(2 + 3)"
+test "-(2 + 3)":
   expect state c20 == -5
 
-test "- -3"
+test "- -3":
   // TypeScript: - -3
   expect state c21 == 3
 
-test "5e-324 / 2"
+test "5e-324 / 2":
   expect state c22 == 0
 
-test "0.1 * 3"
+test "0.1 * 3":
   expect state c23 == 0.30000000000000004
 
-test "1 - 0.9"
+test "1 - 0.9":
   expect state c24 == 0.09999999999999998
 
-test "'a' < 'b'"
+test "'a' < 'b'":
   expect state c37 == true
 
-test "'B' < 'a'"
+test "'B' < 'a'":
   expect state c38 == true
 
-test "'é' < 'z'"
+test "'é' < 'z'":
   expect state c39 == false
 
-test "'😀' < '�'"
+test "'😀' < '�'":
   expect state c40 == true
 
-test "'10' < '9'"
+test "'10' < '9'":
   expect state c41 == true
 
-test "'' < 'a'"
+test "'' < 'a'":
   expect state c42 == true
 
-test "0 == -0"
+test "0 == -0":
   expect state c43 == true
 
-test "0 / 0 == 0 / 0"
+test "0 / 0 == 0 / 0":
   expect state c44 == false
 
-test "0 / 0 != 0 / 0"
+test "0 / 0 != 0 / 0":
   expect state c45 == true
 
-test "0 / 0 < 1"
+test "0 / 0 < 1":
   expect state c46 == false
 
-test "0 / 0 >= 1"
+test "0 / 0 >= 1":
   expect state c47 == false
 
-test "-0 < 0"
+test "-0 < 0":
   expect state c48 == false
 
-test "1 / 0 > 1e308"
+test "1 / 0 > 1e308":
   expect state c49 == true
 
-test "[1, 2] == [1, 2]"
+test "[1, 2] == [1, 2]":
   // TypeScript: JSON.stringify([1, 2]) == JSON.stringify([1, 2])
   expect state c50 == true
 
-test "[1, 2] != [2, 1]"
+test "[1, 2] != [2, 1]":
   // TypeScript: true
   expect state c51 == true
 
-test "'a' == 'a'"
+test "'a' == 'a'":
   expect state c52 == true
 
-test "true == true"
+test "true == true":
   expect state c53 == true
 
-test "1 < 2 == true"
+test "1 < 2 == true":
   expect state c54 == true
 
-test "3 > 2 && 2 > 1"
+test "3 > 2 && 2 > 1":
   expect state c55 == true
 
-test "true && false"
+test "true && false":
   expect state c56 == false
 
-test "true || false"
+test "true || false":
   expect state c57 == true
 
-test "!true"
+test "!true":
   expect state c58 == false
 
-test "not true"
+test "not true":
   // TypeScript: !true
   expect state c59 == false
 
-test "!!false"
+test "!!false":
   expect state c60 == false
 
-test "true || 1 / 0 > 0"
+test "true || 1 / 0 > 0":
   expect state c61 == true
 
-test "false && 1 / 0 > 0"
+test "false && 1 / 0 > 0":
   expect state c62 == false
 
-test "true and false"
+test "true and false":
   // TypeScript: true && false
   expect state c63 == false
 
-test "false or true"
+test "false or true":
   // TypeScript: false || true
   expect state c64 == true
 
-test "1 < 2 ? 'y' : 'n'"
+test "1 < 2 ? 'y' : 'n'":
   expect state c65 == "y"
 
-test "true ? 1 : 0 / 0"
+test "true ? 1 : 0 / 0":
   expect state c66 == 1
 
-test "`${1e21}`"
+test "`${1e21}`":
   expect state c67 == "1e+21"
 
-test "`${0.1 + 0.2}`"
+test "`${0.1 + 0.2}`":
   expect state c68 == "0.30000000000000004"
 
-test "`${-0}`"
+test "`${-0}`":
   expect state c69 == "0"
 
-test "`${1 / 3}`"
+test "`${1 / 3}`":
   expect state c70 == "0.3333333333333333"
 
-test "`${123e-20}`"
+test "`${123e-20}`":
   expect state c71 == "1.23e-18"
 
-test "`${true}`"
+test "`${true}`":
   expect state c72 == "true"
 
-test "`${100}`"
+test "`${100}`":
   expect state c73 == "100"
 
-test "`${1.5e300 * 1e10}`"
+test "`${1.5e300 * 1e10}`":
   expect state c74 == "Infinity"
 
-test "`${0.000001}`"
+test "`${0.000001}`":
   expect state c75 == "0.000001"
 
-test "`${1e-7}`"
+test "`${1e-7}`":
   expect state c76 == "1e-7"
 
-test "`${-1e-7}`"
+test "`${-1e-7}`":
   expect state c77 == "-1e-7"
 
-test "`${9007199254740993}`"
+test "`${9007199254740993}`":
   expect state c79 == "9007199254740992"
 
-test "`${123456789.12345678}`"
+test "`${123456789.12345678}`":
   expect state c80 == "123456789.12345678"
 
-test "`${5e-324}`"
+test "`${5e-324}`":
   expect state c81 == "5e-324"
 
-test "`${1.7976931348623157e308}`"
+test "`${1.7976931348623157e308}`":
   expect state c82 == "1.7976931348623157e+308"
 
-test "`a${'b'}c`"
+test "`a${'b'}c`":
   expect state c83 == "abc"
 
-test "`${0 / 0}`"
+test "`${0 / 0}`":
   expect state c85 == "NaN"
 
-test "(255).toString()"
+test "(255).toString()":
   expect state c86 == "255"
 
-test "(-0).toString()"
+test "(-0).toString()":
   expect state c87 == "0"
 
-test "(1e21).toString()"
+test "(1e21).toString()":
   expect state c88 == "1e+21"
 
-test "(0.000001).toString()"
+test "(0.000001).toString()":
   expect state c89 == "0.000001"
 
-test "(1e-7).toString()"
+test "(1e-7).toString()":
   expect state c90 == "1e-7"
 
-test "(1 / 0).toString()"
+test "(1 / 0).toString()":
   expect state c91 == "Infinity"
 
-test "(0 / 0).toString()"
+test "(0 / 0).toString()":
   expect state c92 == "NaN"
 
-test "true.toString()"
+test "true.toString()":
   expect state c93 == "true"
 
-test "(0.1 + 0.2).toString()"
+test "(0.1 + 0.2).toString()":
   expect state c94 == "0.30000000000000004"
 
-test "(1.005).toFixed(2)"
+test "(1.005).toFixed(2)":
   expect state c95 == "1.00"
 
-test "(2.5).toFixed(0)"
+test "(2.5).toFixed(0)":
   expect state c96 == "3"
 
-test "(-2.5).toFixed(0)"
+test "(-2.5).toFixed(0)":
   expect state c97 == "-3"
 
-test "(0.5).toFixed(0)"
+test "(0.5).toFixed(0)":
   expect state c98 == "1"
 
-test "(1.45).toFixed(1)"
+test "(1.45).toFixed(1)":
   expect state c99 == "1.4"
 
-test "(1e21).toFixed(2)"
+test "(1e21).toFixed(2)":
   expect state c100 == "1e+21"
 
-test "(-0).toFixed(2)"
+test "(-0).toFixed(2)":
   expect state c101 == "0.00"
 
-test "(-0.0001).toFixed(2)"
+test "(-0.0001).toFixed(2)":
   expect state c102 == "-0.00"
 
-test "(123.456).toFixed(10)"
+test "(123.456).toFixed(10)":
   expect state c103 == "123.4560000000"
 
-test "(1 / 0).toFixed(2)"
+test "(1 / 0).toFixed(2)":
   // D1 row: a formatting function prints "" for a non-finite number (LLP 1054.000.003 D7); TypeScript's is "Infinity".
   expect state c104 == ""
 
-test "(0 / 0).toFixed(2)"
+test "(0 / 0).toFixed(2)":
   // D1 row: a formatting function prints "" for a non-finite number (LLP 1054.000.003 D7); TypeScript's is "NaN".
   expect state c105 == ""
 
-test "(1.23e-10).toFixed(2)"
+test "(1.23e-10).toFixed(2)":
   expect state c106 == "0.00"
 
-test "(5e-7).toFixed(6)"
+test "(5e-7).toFixed(6)":
   expect state c107 == "0.000000"
 
-test "(999.995).toFixed(2)"
+test "(999.995).toFixed(2)":
   expect state c108 == "1000.00"
 
-test "(12345678901234567890).toFixed(1)"
+test "(12345678901234567890).toFixed(1)":
   expect state c109 == "12345678901234567168.0"
 
-test "round(2.5)"
+test "round(2.5)":
   // TypeScript: Math.round(2.5)
   expect state c110 == 3
 
-test "round(-2.5)"
+test "round(-2.5)":
   // TypeScript: Math.round(-2.5)
   expect state c111 == -2
 
-test "round(-0.4)"
+test "round(-0.4)":
   // TypeScript: Math.round(-0.4)
   expect state c112 == -0
 
-test "round(0.49999999999999994)"
+test "round(0.49999999999999994)":
   // TypeScript: Math.round(0.49999999999999994)
   expect state c113 == 0
 
-test "round(-0)"
+test "round(-0)":
   // TypeScript: Math.round(-0)
   expect state c114 == -0
 
-test "round(1e300)"
+test "round(1e300)":
   // TypeScript: Math.round(1e300)
   expect state c115 == "1e+300"
 
-test "floor(-0)"
+test "floor(-0)":
   // TypeScript: Math.floor(-0)
   expect state c116 == -0
 
-test "floor(-0.5)"
+test "floor(-0.5)":
   // TypeScript: Math.floor(-0.5)
   expect state c117 == -1
 
-test "ceil(-0.5)"
+test "ceil(-0.5)":
   // TypeScript: Math.ceil(-0.5)
   expect state c118 == -0
 
-test "ceil(0.0000001)"
+test "ceil(0.0000001)":
   // TypeScript: Math.ceil(0.0000001)
   expect state c119 == 1
 
-test "floor(1 / 0) > 0"
+test "floor(1 / 0) > 0":
   // TypeScript: Math.floor(1 / 0) > 0
   expect state c120 == true
 
-test "max(0, -0)"
+test "max(0, -0)":
   // TypeScript: Math.max(0, -0)
   expect state c121 == 0
 
-test "min(0, -0)"
+test "min(0, -0)":
   // TypeScript: Math.min(0, -0)
   expect state c122 == -0
 
-test "max(-0, 0)"
+test "max(-0, 0)":
   // TypeScript: Math.max(-0, 0)
   expect state c123 == 0
 
-test "min(-0, 0)"
+test "min(-0, 0)":
   // TypeScript: Math.min(-0, 0)
   expect state c124 == -0
 
-test "`${max(1, 0 / 0)}`"
+test "`${max(1, 0 / 0)}`":
   // TypeScript: `${Math.max(1, 0 / 0)}`
   expect state c125 == "NaN"
 
-test "`${min(0 / 0, 1)}`"
+test "`${min(0 / 0, 1)}`":
   // TypeScript: `${Math.min(0 / 0, 1)}`
   expect state c126 == "NaN"
 
-test "max(3, 7)"
+test "max(3, 7)":
   // TypeScript: Math.max(3, 7)
   expect state c127 == 7
 
-test "min(3, 7)"
+test "min(3, 7)":
   // TypeScript: Math.min(3, 7)
   expect state c128 == 3
 
-test "`${max(1 / 0, 5)}`"
+test "`${max(1 / 0, 5)}`":
   // TypeScript: `${Math.max(1 / 0, 5)}`
   expect state c129 == "Infinity"
 
-test "'abc'.slice(-2)"
+test "'abc'.slice(-2)":
   expect state c130 == "bc"
 
-test "'abc'.slice(1, -1)"
+test "'abc'.slice(1, -1)":
   expect state c131 == "b"
 
-test "'abc'.slice(2, 1)"
+test "'abc'.slice(2, 1)":
   expect state c132 == ""
 
-test "'abc'.slice(-10)"
+test "'abc'.slice(-10)":
   expect state c133 == "abc"
 
-test "'abc'.slice(1.5)"
+test "'abc'.slice(1.5)":
   expect state c134 == "bc"
 
-test "'abc'.slice(0, 1.9)"
+test "'abc'.slice(0, 1.9)":
   expect state c135 == "a"
 
-test "'abc'.slice(0 / 0)"
+test "'abc'.slice(0 / 0)":
   expect state c136 == "abc"

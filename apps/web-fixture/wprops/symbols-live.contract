@@ -1,10 +1,15 @@
-shape Product
-  id: string
-source products() as shape Product[]
+type Product = {
+  id: string,
+}
+source products() -> Product[]:
   url "https://wprops.example/rows"
-component Symbols
+component Symbols:
   resource rows = products() as shape Product[] else empty()
-  view
-    column
-      for product in rows key=product.id
-        image "symbol:add" width=24 height=24 color="#ff0000" alt=(product.id == "1" ? "" : "Add") testId=`symbol-${product.id}`
+  view:
+    column:
+      for product in rows key=product.id:
+        image "symbol:add" width=24
+          height=24
+          color="#ff0000"
+          alt=(product.id == "1" ? "" : "Add")
+          testId=`symbol-${product.id}`

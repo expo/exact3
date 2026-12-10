@@ -1,14 +1,14 @@
 // A handler's curried argument that reads performanceNow(), pressed after an idle
 // clock advance (no commit in between). Is the argument the clock when the
 // press arrives, or when the element was last rendered?
-component App
+component App:
   state at = -1
-  action mark(t: number)
+  action mark(t: number):
     at = t
-  view
+  view:
     button "mark" press=mark(performanceNow()) testId="mark"
 
-test "argument reads the clock"
+test "argument reads the clock":
   clock +100
   tap "mark"
   expect state at == 100

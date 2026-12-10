@@ -1,9 +1,10 @@
 // A non-finite argument refuses before the source is asked, including
 // inside containers and in a send. Finite signed zeros still cross.
-shape Query
-  values: option<number>[]
+type Query = {
+  values: option<number>[],
+}
 
-component App
+component App:
   state flipped = false
   state badScalar = false
   state badNested = false
@@ -12,17 +13,17 @@ component App
   resource positive = loadZero(0) as shape string
   resource negative = loadZero(-0) as shape string
   mutation result as shape number
-  action scalarArgument
+  action scalarArgument:
     badScalar = true
-  action nestedArgument
+  action nestedArgument:
     badNested = true
-  action sendArgument
+  action sendArgument:
     flipped = true
     send result = loadNumber(0 / 0)
-  action flip
-    flipped = not flipped
-  view
-    column
+  action flip:
+    flipped = !flipped
+  view:
+    column:
       text `${scalar} ${nested}` testId="nan"
       text `${positive} ${negative}` testId="zeros"
       button "scalar" press=scalarArgument testId="scalar"
@@ -30,7 +31,7 @@ component App
       button "send" press=sendArgument testId="send"
       button "flip" press=flip testId="flip"
 
-test "non-finite arguments refuse and signed zeros cross"
+test "non-finite arguments refuse and signed zeros cross":
   expect state flipped == false
   tap "scalar"
   expect state badScalar == false

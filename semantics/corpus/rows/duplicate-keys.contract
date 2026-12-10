@@ -1,9 +1,10 @@
 // Rows whose keys collide: the semantics distinguishes them by how many
 // earlier rows share the key. Every row here has the same key.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   resource a = items(1) as shape Item[]
   resource b = items(2) as shape Item[]
   resource c = items(3) as shape Item[]
@@ -13,22 +14,22 @@ component App
   derive ab = a.length >= b.length ? a : b
   derive cd = c.length >= d.length ? c : d
   derive items = ab.length >= cd.length ? ab : cd
-  view
-    column
-      for it, i in items key="same"
+  view:
+    column:
+      for it, i in items key="same":
         Tick(index=i)
 
-component Tick
-  props
+component Tick:
+  props:
     index: number
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  view
-    button "t" press=inc testId=`t-${index}`
+  view:
+    button "t" press=inc testId=`t-${index}`:
       text `${index}:${n}` testId=`v-${index}`
 
-test "same key"
+test "same key":
   tap "t-0"
   tap "t-1"
   tap "t-1"

@@ -1,11 +1,12 @@
-shape Row
-  id: string
-  title: string
+type Row = {
+  id: string,
+  title: string,
+}
 
-source rows() as shape Row[]
+source rows() -> Row[]:
   url "https://events.example/rows"
 
-component App
+component App:
   state presses = 0
   state draft = ""
   state focusCount = 0
@@ -18,31 +19,31 @@ component App
   state focusOuts = 0
   state moves = ""
   resource entries = rows() as shape Row[] else empty()
-  action press
+  action press:
     presses = presses + 1
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action focused
+  action focused:
     focusCount = focusCount + 1
-  action blurred
+  action blurred:
     blurCount = blurCount + 1
-  action keyed(value: string)
+  action keyed(value: string):
     keyName = value
-  action released(value: string)
+  action released(value: string):
     keyUpName = value
-  action captured(value: string)
+  action captured(value: string):
     captureName = value
-  action changed(value: string)
+  action changed(value: string):
     changes = value
-  action entered
+  action entered:
     focusIns = focusIns + 1
-  action exited
+  action exited:
     focusOuts = focusOuts + 1
-  action moved(x: number, y: number)
+  action moved(x: number, y: number):
     moves = `${moves};${x},${y}`
-  view
-    column
-      button press=press testId="press"
+  view:
+    column:
+      button press=press testId="press":
         text "Press"
       input input=edit value=draft testId="input" aria-label="Input"
       input focus=focused testId="focus" aria-label="Focus"
@@ -53,7 +54,7 @@ component App
       input change=changed testId="change" aria-label="Change"
       input focusin=entered testId="focusin" aria-label="Focus in"
       input focusout=exited testId="focusout" aria-label="Focus out"
-      scroll scroll=moved height=100 width=200 overflow-x="auto" overflow-y="auto" testId="scroll"
+      scroll scroll=moved height=100 width=200 overflow-x="auto" overflow-y="auto" testId="scroll":
         box height=800 width=600
       text `${presses}|${draft}|${focusCount}|${blurCount}|${keyName}|${keyUpName}|${captureName}|${changes}|${focusIns}|${focusOuts}|${moves}` testId="state"
       text `${entries.length}` testId="rows"

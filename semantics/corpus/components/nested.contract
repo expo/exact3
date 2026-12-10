@@ -1,41 +1,41 @@
 // Components inside components, with state at two levels and a slot fill
 // that sees the caller's names.
-component App
+component App:
   state title = "T"
-  action retitle
+  action retitle:
     title = title + "!"
-  view
-    column
-      Card(heading=title)
+  view:
+    column:
+      Card(heading=title):
         text `fill sees ${title}` testId="fill"
       button "t" press=retitle testId="retitle"
 
-component Card
-  props
+component Card:
+  props:
     heading: string
   slot
   state open = true
-  action toggle
+  action toggle:
     open = not open
-  view
-    column
+  view:
+    column:
       button heading press=toggle testId="toggle"
       text heading testId="heading"
-      if open
+      if open:
         children
       Inner(prefix=heading)
 
-component Inner
-  props
+component Inner:
+  props:
     prefix: string
   state clicks = 0
-  action click
+  action click:
     clicks = clicks + 1
-  view
-    button "inner" press=click testId="inner"
+  view:
+    button "inner" press=click testId="inner":
       text `${prefix}${clicks}` testId="inner-text"
 
-test "slot and nesting"
+test "slot and nesting":
   expect text "fill" == "fill sees T"
   tap "retitle"
   expect text "fill" == "fill sees T!"

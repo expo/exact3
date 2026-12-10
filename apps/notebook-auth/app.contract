@@ -4,63 +4,68 @@
 // first, and the provider's profile names the account once it answers. A sign-out closes the
 // partition and keeps its files; the same account signing in again finds its notes.
 
-shape Note
-  id: string
-  title: string
-  updatedAt: number
+type Note = {
+  id: string,
+  title: string,
+  updatedAt: number,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape AuthOutcome
-  ok: bool
-  code: string
-  message: string
-  retryable: bool
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-shape Clock
-  epochAtZero: number
+type Clock = {
+  epochAtZero: number,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (updatedAt desc)
   partition account keep-sealed
 
-component Notebook
+component Notebook:
   state draft = ""
   resource account = exactAccount() as shape Account
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")
   resource wall = exactTime() as shape Clock
   mutation signInAttempt as shape AuthOutcome
   mutation signOutAttempt as shape AuthOutcome
-  action typeDraft(v: string)
+  action typeDraft(v: string):
     draft = v
-  action add
+  action add:
     write added = notes.add(Note(title=draft, updatedAt=(wall.epochAtZero + performanceNow())))
-  action signIn
+  action signIn:
     send signInAttempt = exactSignIn()
-  action signOut
+  action signOut:
     send signOutAttempt = exactSignOut()
-  view
-    column gap=8
-      if account.state != "signed-in"
+  view:
+    column gap=8:
+      if account.state != "signed-in":
         button "Sign in" press=signIn
-      if account.state == "signed-in"
+      if account.state == "signed-in":
         text `Signed in as ${account.subject}` font-weight=500
-        if current(profile) and profile.subject == account.subject
+        if current(profile) && profile.subject == account.subject:
           text `Profile ${profile.subject}`
         button "Sign out" press=signOut
         input value=draft input=typeDraft aria-label="New note"
         button "Add note" press=add
-        list virtualized=true height=384 estimated-item-height=48
-          for n in notes
-            row height=48
+        list virtualized=true height=384 estimated-item-height=48:
+          for n in notes:
+            row height=48:
               text n.title font-weight=500

@@ -2,10 +2,10 @@
 // readable range, and boundary values. Each literal is written
 // positionally (no exponent syntax) and round-trips to the double whose
 // JavaScript text is expected.
-component App
+component App:
   state k = 1
-  view
-    column
+  view:
+    column:
       text `${58757605.29772087 * k}` testId="p0"
       text `${5507442668.300472 * k}` testId="p1"
       text `${3088150189978.9956 * k}` testId="p2"
@@ -82,7 +82,7 @@ component App
       text `${10000000000000000 * k}` testId="p73"
       text `${12345678901234567000 * k}` testId="p74"
 
-test "printed as JavaScript prints"
+test "printed as JavaScript prints":
   expect text "p0" == "58757605.29772087"
   expect text "p1" == "5507442668.300472"
   expect text "p2" == "3088150189978.9956"

@@ -1,24 +1,25 @@
 // Derives over a mutation's slot, chained with state.
-shape Reply
-  count: number
-  text: string
+type Reply = {
+  count: number,
+  text: string,
+}
 
-component App
+component App:
   state asked = 0
   mutation reply as shape Reply
   derive got = match reply { case some(r) => r.count, case none => -1 }
   derive answered = reply != none
   derive summary = answered ? `asked ${asked}` : "waiting"
-  action ask
+  action ask:
     let wasAsked = asked
     asked = asked + 1
     send reply = ask(wasAsked)
-  view
-    column
+  view:
+    column:
       text summary testId="summary"
       button "ask" press=ask testId="ask"
 
-test "mutation derives"
+test "mutation derives":
   expect state answered == false
   expect text "summary" == "waiting"
   tap "ask"

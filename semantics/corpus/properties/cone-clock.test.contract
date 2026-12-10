@@ -1,2 +1,2 @@
-always "clock through a function"
+always "clock through a function":
   expect state time whole

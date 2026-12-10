@@ -24,37 +24,37 @@ Write `app.json`. The top-level `name` supplies the document title, and `lang` s
 Write `app.contract`. Exact builds an HTML document for each route with a literal path and `render=build`. It writes the document for `/` to `index.html`.
 
 ```contract
-routes nav
+routes nav:
   home "/" render=build
 
-component App
-  view
+component App:
+  view:
     text "Welcome"
 ```
 
 Replace `app.contract` with this example to publish `/about` at `about/index.html`. The `notfound render=build` route supplies the content for `404.html`. If you omit that route, Exact writes a default 404 page.
 
 ```contract
-routes nav
+routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
 
-component App
-  view
-    column
-      if top(nav).name == "about"
+component App:
+  view:
+    column:
+      if top(nav).name == "about":
         h1 "About"
         text "## The field guide" markup="markdown"
-      else if top(nav).name == "notfound"
+      elif top(nav).name == "notfound":
         h1 "Page missing"
-      else
+      else:
         h1 "Field Notes" line-height=1.5
-        link href=path("about")
+        link href=path("about"):
           text "About this site"
-        column role="list"
+        column role="list":
           text "One entry" role="listitem"
-        text "Email" id="email-label"
+        text#email-label "Email"
         input type="email" aria-labelledby="email-label"
         input type="text" aria-label="Short message"
         text "Open daily at 12:30" color="light-dark(#18202a, #eaeef2)"
@@ -66,15 +66,15 @@ A route with a parameter without static `pages=` publishes one HTML shell for th
 To prerender a finite set of pages with 0 B script (compatible with `"web_host": "exact-path"`), load typed static `.json`/`.md`/`.txt` files via top-level `data items: Item[] from "./items.json"` and declare `render=build pages=<expr>` (`string[]`) on a single-parameter route. Unenumerated slugs fall through to `404.html`, and `--previous` builds require a `redirect` before removing a published slug. External `pages=source(...)` calls and open parameterized routes under `"web_host": "exact-path"` are refused.
 
 ```contract
-routes nav
+routes nav:
   home "/" render=build
   entry "/entries/:id" render=request
 
-component App
-  view
-    column
+component App:
+  view:
+    column:
       text top(nav).url
-      link href=path("entry", "one")
+      link href=path("entry", "one"):
         text "First entry"
 ```
 

@@ -1,6 +1,6 @@
-component App
+component App:
   state ready = false
-  action load
+  action load:
     ready = true
-  view
+  view:
     button "Load" testId="load" press=load

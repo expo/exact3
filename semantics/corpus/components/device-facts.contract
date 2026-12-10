@@ -1,68 +1,70 @@
-shape Viewport
-  width: number
-shape Page
-  onLine: bool
+type Viewport = {
+  width: number,
+}
+type Page = {
+  onLine: bool,
+}
 
-fn pick(n: number): number = n + 1
-fn online(value: bool): string = value ? "online" : "offline"
+fn pick(n: number) -> number = n + 1
+fn online(value: bool) -> string = value ? "online" : "offline"
 
-component App
+component App:
   resource data = load() as shape Viewport else fallback()
   resource pick = exactViewport() as shape Viewport
-  view
-    column
+  view:
+    column:
       text `${pick(pick.width) == pick.width + 1}` testId="root"
       Child(id="a")
       Child(id="b")
 
-component Unused
+component Unused:
   resource online = exactPage() as shape Page
   resource pick = exactViewport() as shape Viewport
-  view
+  view:
     text `${pick.width} ${online.onLine}`
 
-component Child
-  props
+component Child:
+  props:
     id: string
   resource pick = exactViewport() as shape Viewport
   resource online = exactPage() as shape Page
   state initial = pick(5)
   state shown = "waiting"
   derive computed = `${pick(pick.width) == pick.width + 1} ${online(online.onLine)}`
-  provide
+  provide:
     label = computed
-  action update()
+  action update():
     shown = `${computed} ${pick(pick.width) == pick.width + 1} ${online(online.onLine)}`
     refresh pick
     refresh online
-  action relay()
+  action relay():
     update()
-  view
-    column
+  view:
+    column:
       text `${computed} ${initial}` testId=`direct-${id}`
       text shown testId=`shown-${id}`
       text `${pending(pick)} ${failed(online)}` testId=`pending-${id}`
-      Frame()
+      Frame():
         text computed testId=`fill-${id}`
       Label(id=id, value=computed)
       button "Update" press=update testId=`update-${id}`
       button "Relay" press=relay testId=`relay-${id}`
 
-component Frame
+component Frame:
   slot
-  view
+  view:
     children
 
-component Label
-  props
+component Label:
+  props:
     id: string
     value: string
-  inject
+  inject:
     label: string
-  view
+  view:
     text `${value} ${label}` testId=`label-${id}`
 
-test "child device facts share declarations and preserve function calls"
+test "child device facts share declarations and preserve function calls":
   expect text "root" == "true"
   expect text "direct-a" == "true online 6"
   expect text "direct-b" == "true online 6"

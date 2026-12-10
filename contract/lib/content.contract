@@ -32,28 +32,38 @@
 // style, so it grows with Dynamic Type as an SF Symbol configured with that
 // style does; a 20-point box kept it small beside a label that grew.
 // Call: SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
-component SummaryCard
-  props
+component SummaryCard:
+  props:
     label: string
     value: string
     detail: string
-    progress: option<number>
-    symbol: option<string>
-  view
-    column gap=4 padding=20 border-radius=16 background-color="-exact-tertiary-fill" min-width=0 align-self="stretch"
-      row align-items="center" gap=6 min-width=0
-        match symbol
-          case some(s)
+    progress: number?
+    symbol: string?
+  view:
+    column gap=4 padding=20 border-radius=16 background-color="-exact-tertiary-fill" min-width=0 align-self="stretch":
+      row align-items="center" gap=6 min-width=0:
+        match symbol:
+          some(s):
             image s font="-exact-headline" flex-shrink=0 aria-hidden=true color="AccentColor"
           case none
         text label font="-exact-headline" flex=1 min-width=0 aria-hidden=true
-      row flex-wrap="wrap" align-items="baseline" column-gap=10 min-width=0
-        text value font-size="2.75rem" font-variant-numeric="tabular-nums" white-space="nowrap" -exact-fit="shrink" min-width=0
+      row flex-wrap="wrap" align-items="baseline" column-gap=10 min-width=0:
+        text value font-size="2.75rem"
+          font-variant-numeric="tabular-nums"
+          white-space="nowrap"
+          -exact-fit="shrink"
+          min-width=0
           aria-label=`${label}, ${value}`
-        text detail font="-exact-subheadline" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
-      match progress
-        case some(p)
-          progress value=p max=1 width="100%" margin-top=12 aria-label=label
+        text detail font="-exact-subheadline"
+          color="-exact-secondary-label"
+          font-variant-numeric="tabular-nums"
+      match progress:
+        some(p):
+          progress value=p
+            max=1
+            width="100%"
+            margin-top=12
+            aria-label=label
             accent-color=(p >= 1 ? "-exact-system-green" : "inherit")
         case none
 
@@ -66,20 +76,28 @@ component SummaryCard
 // (water-tracker). Stack several for a breakdown (one whose bars are shares,
 // not goals, passes a `tint`); each reads as one line to VoiceOver.
 // Call: StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
-component StatBar
-  props
+component StatBar:
+  props:
     label: string
     value: string
     fraction: number
-    tint: option<string>
-  view
-    column gap=6 min-width=0 role="meter" aria-label=label aria-valuetext=value
-      aria-valuenow=`${fraction > 0 ? min(1, fraction) : 0}` aria-valuemin="0" aria-valuemax="1"
-      row flex-wrap="wrap" align-items="baseline" column-gap=8 min-width=0
+    tint: string?
+  view:
+    column gap=6
+      min-width=0
+      role="meter"
+      aria-label=label
+      aria-valuetext=value
+      aria-valuenow=`${fraction > 0 ? min(1, fraction) : 0}`
+      aria-valuemin="0"
+      aria-valuemax="1"
+      row flex-wrap="wrap" align-items="baseline" column-gap=8 min-width=0:
         text label flex-grow=1 min-width=0
         text value color="-exact-secondary-label" font-variant-numeric="tabular-nums" min-width=0
-      view height=8 border-radius=4 background-color="-exact-tertiary-fill" overflow="hidden"
-        view width=`${(fraction > 0 ? min(1, fraction) : 0) * 100}%` height="100%" border-radius=4
+      view height=8 border-radius=4 background-color="-exact-tertiary-fill" overflow="hidden":
+        view width=`${(fraction > 0 ? min(1, fraction) : 0) * 100}%`
+          height="100%"
+          border-radius=4
           background-color=(match tint { case some(t) => t, case none => fraction >= 1 ? "-exact-system-green" : "AccentColor" })
 
 // A circular determinate progress around its value: a ring filled `fraction` (0 to 1) of the
@@ -92,24 +110,50 @@ component StatBar
 // than the ring's inside is drawn smaller until it fits, as a hand-built ring's label is
 // (`adjustsFontSizeToFitWidth`): "100,749 ml" ran over the stroke.
 // Call: RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
-component RingProgress
-  props
+component RingProgress:
+  props:
     label: string
     value: string
     fraction: number
-    tint: option<string>
-  view
-    column role="progressbar" aria-label=label aria-valuetext=value
-      aria-valuenow=`${fraction > 0 ? min(1, fraction) : 0}` aria-valuemin="0" aria-valuemax="1"
-      position="relative" width="100%" min-width=120 max-width=200 aspect-ratio=1 align-self="center"
-      svg viewBox="0 0 100 100" position="absolute" inset=0 width="100%" height="100%" aria-hidden=true
+    tint: string?
+  view:
+    column role="progressbar"
+      aria-label=label
+      aria-valuetext=value
+      aria-valuenow=`${fraction > 0 ? min(1, fraction) : 0}`
+      aria-valuemin="0"
+      aria-valuemax="1"
+      position="relative"
+      width="100%"
+      min-width=120
+      max-width=200
+      aspect-ratio=1
+      align-self="center"
+      svg viewBox="0 0 100 100"
+        position="absolute"
+        inset=0
+        width="100%"
+        height="100%"
+        aria-hidden=true
         color=(match tint { case some(t) => t, case none => fraction >= 1 ? "-exact-system-green" : "AccentColor" })
         circle cx=50 cy=50 r=45 fill="none" stroke="-exact-tertiary-fill" stroke-width=8
-        if fraction > 0
-          circle cx=50 cy=50 r=45 fill="none" stroke="currentcolor" stroke-width=8 stroke-linecap="round"
-            pathLength=100 stroke-dasharray=`${min(1, fraction) * 100} 100` transform="rotate(-90 50 50)"
-      column position="absolute" inset=0 align-items="center" justify-content="center" gap=2 padding="0 18%"
-        text value font-size=34 font-variant-numeric="tabular-nums" white-space="nowrap" -exact-fit="shrink" aria-hidden=true
+        if fraction > 0:
+          circle cx=50
+            cy=50
+            r=45
+            fill="none"
+            stroke="currentcolor"
+            stroke-width=8
+            stroke-linecap="round"
+            pathLength=100
+            stroke-dasharray=`${min(1, fraction) * 100} 100`
+            transform="rotate(-90 50 50)"
+      column position="absolute" inset=0 align-items="center" justify-content="center" gap=2 padding="0 18%":
+        text value font-size=34
+          font-variant-numeric="tabular-nums"
+          white-space="nowrap"
+          -exact-fit="shrink"
+          aria-hidden=true
         text label font-size=15 color="-exact-secondary-label" text-align="center" aria-hidden=true
 
 // Done or not, at a glance: a filled check in the system green, or an empty
@@ -120,22 +164,32 @@ component RingProgress
 // smaller where a week of them would not fit at the largest text size
 // (habit-tracker, LLP 1116.020 D4).
 // Call: DoneMark(caption="Mon", done=true)
-component DoneMark
-  props
+component DoneMark:
+  props:
     caption: string
     done: bool
-  view
-    column align-items="center" gap=4 min-width=0 role="img"
+  view:
+    column align-items="center"
+      gap=4
+      min-width=0
+      role="img"
       aria-label=(caption == "" ? (done ? "Done" : "Not done") : `${caption}, ${done ? "done" : "not done"}`)
-      image (done ? "symbol:select-fill" : "symbol:circle") width=26 height=26 object-fit="contain" aria-hidden=true
+      image (done ? "symbol:select-fill" : "symbol:circle") width=26
+        height=26
+        object-fit="contain"
+        aria-hidden=true
         color=(done ? "-exact-system-green" : "-exact-tertiary-label")
-      if caption != ""
-        text caption font="-exact-caption1" color="-exact-secondary-label" white-space="nowrap" -exact-fit="shrink"
+      if caption != "":
+        text caption font="-exact-caption1"
+          color="-exact-secondary-label"
+          white-space="nowrap"
+          -exact-fit="shrink"
           aria-hidden=true
 
 // What `EmptyState` reads of the device (its own, as any component may).
-shape EmptyStateText
-  accessibilityTextSize: bool
+type EmptyStateText = {
+  accessibilityTextSize: bool,
+}
 
 // What a screen with nothing to show says: a symbol, a title, a line saying
 // what to do. An action is the author's `button`, indented under the use. It
@@ -150,22 +204,29 @@ shape EmptyStateText
 // it fits, where `justify-content: center` would push an overflowing top out
 // of the scroll.
 // Call: EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
-component EmptyState
-  props
+component EmptyState:
+  props:
     symbol: string
     title: string
     message: string
   slot
   resource text = exactViewport() as shape EmptyStateText
-  view
-    scroll flex=1 min-width=0 min-height=0 display="flex" flex-direction="column"
-      column margin-top="auto" margin-bottom="auto" align-items="center" padding="48px 24px" text-align="center"
-        if not text.accessibilityTextSize
-          image symbol width=48 height=48 object-fit="contain" margin-bottom=15 aria-hidden=true
+  view:
+    scroll flex=1 min-width=0 min-height=0 display="flex" flex-direction="column":
+      column margin-top="auto" margin-bottom="auto" align-items="center" padding="48px 24px" text-align="center":
+        if !text.accessibilityTextSize:
+          image symbol width=48
+            height=48
+            object-fit="contain"
+            margin-bottom=15
+            aria-hidden=true
             color="-exact-secondary-label"
         text title role="heading" aria-level=2
-        text message font="-exact-subheadline" color="-exact-secondary-label" max-width="22.5rem" margin-top=3
-        row flex-wrap="wrap" justify-content="center" gap=8 margin-top=20
+        text message font="-exact-subheadline"
+          color="-exact-secondary-label"
+          max-width="22.5rem"
+          margin-top=3
+        row flex-wrap="wrap" justify-content="center" gap=8 margin-top=20:
           children
 
 // A row's content: a title, a secondary line under it (`""` for none) and an
@@ -181,25 +242,26 @@ component EmptyState
 // content's, so padding there made a one-line row 72 points tall. Its
 // texts hyphenate, as the value cell's labels do.
 // Call: RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
-component RowText
-  props
+component RowText:
+  props:
     title: string
     detail: string
-    value: option<string>
-  view
-    row flex=1 min-width=0 hyphens="auto"
-      row flex=1 min-width=0 flex-wrap="wrap" align-items="center" column-gap="-exact-accessibility-stack-gap" row-gap=2 margin-top=10 margin-bottom=10
-        column flex-grow=1 min-width=0 gap=2
+    value: string?
+  view:
+    row flex=1 min-width=0 hyphens="auto":
+      row flex=1 min-width=0 flex-wrap="wrap" align-items="center" column-gap="-exact-accessibility-stack-gap" row-gap=2 margin-top=10 margin-bottom=10:
+        column flex-grow=1 min-width=0 gap=2:
           text title
-          if detail != ""
+          if detail != "":
             text detail font="-exact-subheadline" color="-exact-secondary-label"
-        match value
-          case some(v)
+        match value:
+          some(v):
             text v color="-exact-secondary-label" font-variant-numeric="tabular-nums" min-width=0
           case none
 
-shape BadgePreferences
-  prefersContrast: string
+type BadgePreferences = {
+  prefersContrast: string,
+}
 
 // A status in a word, as "Full", "Cancelled" or "Locked": the label in a
 // capsule, in the caption style (semibold), so a state reads as text, never
@@ -218,31 +280,50 @@ shape BadgePreferences
 // Windows contrast themes use the system's highlight/text pair for role tints,
 // as WinUI's InfoBadge does. Literal fills retain the caller's choice.
 // Call: Badge(label="Full", tint=some("-exact-system-orange"))
-component Badge
-  props
+component Badge:
+  props:
     label: string
-    tint: option<string>
+    tint: string?
   resource preferences = exactViewport() as shape BadgePreferences
   derive fill = match tint { case some(t) => t, case none => "-exact-tertiary-fill" }
-  view
-    row flex-shrink=0 align-items="center"
-      if preferences.prefersContrast == "custom" and (fill.startsWith("-exact-") or fill == "AccentColor")
-        row padding="2px 8px" border-radius=999 background-color="Highlight"
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="HighlightText"
-      else if fill == "-exact-tertiary-fill"
-        row padding="2px 8px" border-radius=999 background-color=fill
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
-      else if fill == "AccentColor"
-        row position="relative" padding="2px 8px" border-radius=999 overflow="hidden"
-          view position="absolute" inset=0 background-color="AccentColor" opacity=0.16 aria-hidden=true
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
+  view:
+    row flex-shrink=0 align-items="center":
+      if preferences.prefersContrast == "custom" && (fill.startsWith("-exact-") || fill == "AccentColor"):
+        row padding="2px 8px" border-radius=999 background-color="Highlight":
+          text label font="-exact-caption1"
+            font-weight=600
+            white-space="nowrap"
+            color="HighlightText"
+      elif fill == "-exact-tertiary-fill":
+        row padding="2px 8px" border-radius=999 background-color=fill:
+          text label font="-exact-caption1"
+            font-weight=600
+            white-space="nowrap"
+            color="-exact-label"
+      elif fill == "AccentColor":
+        row position="relative" padding="2px 8px" border-radius=999 overflow="hidden":
+          view position="absolute"
+            inset=0
+            background-color="AccentColor"
+            opacity=0.16
+            aria-hidden=true
+          text label font="-exact-caption1"
+            font-weight=600
+            white-space="nowrap"
+            color="-exact-label"
             position="relative"
-      else if ["-exact-system-green", "-exact-system-mint", "-exact-system-teal", "-exact-system-cyan", "-exact-system-yellow", "-exact-system-orange"].includes(fill)
-        row padding="2px 8px" border-radius=999 background-color=fill color-scheme="light"
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
-      else
-        row padding="2px 8px" border-radius=999 background-color=fill
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
+      elif ["-exact-system-green", "-exact-system-mint", "-exact-system-teal", "-exact-system-cyan", "-exact-system-yellow", "-exact-system-orange"].includes(fill):
+        row padding="2px 8px" border-radius=999 background-color=fill color-scheme="light":
+          text label font="-exact-caption1"
+            font-weight=600
+            white-space="nowrap"
+            color="-exact-label"
+      else:
+        row padding="2px 8px" border-radius=999 background-color=fill:
+          text label font="-exact-caption1"
+            font-weight=600
+            white-space="nowrap"
+            color="-exact-label"
             color-scheme="dark"
 
 // A large round button, as the Clock's Start, Stop and Lap: the platform's own button drawn
@@ -259,29 +340,51 @@ component Badge
 // within its circle: scaled with Dynamic Type it was "L…" at the largest (LLP 1116.019 D1).
 // Two sit at the ends of a `row justify-content="space-between"` under the readout.
 // Call: RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
-component RoundButton
-  props
+component RoundButton:
+  props:
     label: string
-    tint: option<string>
+    tint: string?
     press: action
     disabled: bool
     testId: string
-  view
-    match tint
-      case some(t)
-        if ["-exact-system-green", "-exact-system-mint", "-exact-system-teal", "-exact-system-cyan", "-exact-system-yellow", "-exact-system-orange"].includes(t)
-          button press=press disabled=disabled testId=testId buttonStyle="tinted"
-            accent-color=t -exact-corner-style="capsule" width=80 height=80 padding="0 6px" flex-shrink=0
+  view:
+    match tint:
+      some(t):
+        if ["-exact-system-green", "-exact-system-mint", "-exact-system-teal", "-exact-system-cyan", "-exact-system-yellow", "-exact-system-orange"].includes(t):
+          button press=press
+            disabled=disabled
+            testId=testId
+            buttonStyle="tinted"
+            accent-color=t
+            -exact-corner-style="capsule"
+            width=80
+            height=80
+            padding="0 6px"
+            flex-shrink=0
             text label white-space="nowrap" font-size=17
-        else
-          button press=press disabled=disabled testId=testId buttonStyle="filled"
+        else:
+          button press=press
+            disabled=disabled
+            testId=testId
+            buttonStyle="filled"
             accent-color=(t == "AccentColor" ? "inherit" : t)
-            -exact-corner-style="capsule" width=80 height=80 padding="0 6px" flex-shrink=0
+            -exact-corner-style="capsule"
+            width=80
+            height=80
+            padding="0 6px"
+            flex-shrink=0
             text label white-space="nowrap" font-size=17
-      case none
-        button press=press disabled=disabled testId=testId buttonStyle="gray"
+      none:
+        button press=press
+          disabled=disabled
+          testId=testId
+          buttonStyle="gray"
           color=(disabled ? "-exact-tertiary-label" : "-exact-label")
-          -exact-corner-style="capsule" width=80 height=80 padding="0 6px" flex-shrink=0
+          -exact-corner-style="capsule"
+          width=80
+          height=80
+          padding="0 6px"
+          flex-shrink=0
           text label white-space="nowrap" font-size=17
 
 // One answer of a quiz or a poll: a tile as wide as its column, the label at
@@ -303,8 +406,8 @@ component RoundButton
 // colour, so there a told tile is the theme's highlight pair, as `Badge`'s
 // role tints are; its mark still says which.
 // Call: AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
-component AnswerTile
-  props
+component AnswerTile:
+  props:
     label: string
     status: string
     press: action
@@ -312,22 +415,50 @@ component AnswerTile
   resource preferences = exactViewport() as shape BadgePreferences
   derive contrast = preferences.prefersContrast == "custom"
   derive ink = (contrast ? "HighlightText" : "-exact-label")
-  view
-    if status == "correct" or status == "wrong"
-      button appearance="none" press=press disabled=true testId=testId aria-label=`${label}, ${status}`
-        -exact-row-look="platform" display="flex" align-items="center" gap=12 padding="14px 16px" border-radius=12
-        border="2px solid transparent" color=ink color-scheme=(status == "correct" ? "light" : "dark")
+  view:
+    if status == "correct" || status == "wrong":
+      button appearance="none"
+        press=press
+        disabled=true
+        testId=testId
+        aria-label=`${label}, ${status}`
+        -exact-row-look="platform"
+        display="flex"
+        align-items="center"
+        gap=12
+        padding="14px 16px"
+        border-radius=12
+        border="2px solid transparent"
+        color=ink
+        color-scheme=(status == "correct" ? "light" : "dark")
         background-color=(contrast ? "Highlight" : status == "correct" ? "-exact-system-green" : "-exact-system-red")
         text label flex=1 min-width=0 font="-exact-headline" text-align="start" aria-hidden=true
-        image (status == "correct" ? "symbol:checkmark" : "symbol:close") width="1.375rem" height="1.375rem"
-          object-fit="contain" flex-shrink=0 aria-hidden=true color=ink
-    else
-      button appearance="none" press=press disabled=(status == "dimmed" or status == "chosen") testId=testId
-        aria-label=(status == "selected" or status == "chosen" ? `${label}, selected` : label)
-        -exact-row-look="platform" display="flex" align-items="center" gap=12 padding="14px 16px" border-radius=12
-        border=(status == "selected" or status == "chosen" ? "2px solid AccentColor" : "2px solid transparent")
-        background-color="-exact-tertiary-fill" color=(status == "dimmed" ? "-exact-secondary-label" : "-exact-label")
+        image (status == "correct" ? "symbol:checkmark" : "symbol:close") width="1.375rem"
+          height="1.375rem"
+          object-fit="contain"
+          flex-shrink=0
+          aria-hidden=true
+          color=ink
+    else:
+      button appearance="none"
+        press=press
+        disabled=(status == "dimmed" || status == "chosen")
+        testId=testId
+        aria-label=(status == "selected" || status == "chosen" ? `${label}, selected` : label)
+        -exact-row-look="platform"
+        display="flex"
+        align-items="center"
+        gap=12
+        padding="14px 16px"
+        border-radius=12
+        border=(status == "selected" || status == "chosen" ? "2px solid AccentColor" : "2px solid transparent")
+        background-color="-exact-tertiary-fill"
+        color=(status == "dimmed" ? "-exact-secondary-label" : "-exact-label")
         text label flex=1 min-width=0 font="-exact-headline" text-align="start" aria-hidden=true
-        if status == "selected" or status == "chosen"
-          image "symbol:checkmark" width="1.375rem" height="1.375rem" object-fit="contain" flex-shrink=0
-            aria-hidden=true color="AccentColor"
+        if status == "selected" || status == "chosen":
+          image "symbol:checkmark" width="1.375rem"
+            height="1.375rem"
+            object-fit="contain"
+            flex-shrink=0
+            aria-hidden=true
+            color="AccentColor"

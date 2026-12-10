@@ -1,17 +1,18 @@
-shape Draft
-  title: string
-  tags: string[]
+type Draft = {
+  title: string,
+  tags: string[],
+}
 
-component App
+component App:
   state draft = Draft(Draft(title="seed", tags=["one"]), title="record")
   state selected = some(Draft(Draft(title="seed", tags=["two"]), title="variant"))
   mutation saved as shape Draft
-  action change
+  action change:
     draft = Draft(draft, title="changed")
     selected = some(Draft(title="changed option", tags=["three"]))
-  view
-    column
+  view:
+    column:
       text draft.title testId="draft"
       text (match selected { case some(d) => d.title, case none => "none" }) testId="selected"
-      button press=change testId="change"
+      button press=change testId="change":
         text "Change"

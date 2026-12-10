@@ -1,13 +1,13 @@
 use Counter from "./counter.contract"
-routes nav
+routes nav:
   home "/" render=build
   counter "/counter" render=build
-component App
-  view
-    column
+component App:
+  view:
+    column:
       text "Count a few folds" testId="counter-heading"
-      if top(nav).name == "counter"
-        column testId="counter-page"
+      if top(nav).name == "counter":
+        column testId="counter-page":
           Counter()
-      else
+      else:
         text "A static page" testId="static-page"

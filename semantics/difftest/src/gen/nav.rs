@@ -7,11 +7,11 @@ use super::ty::{quote, Ty};
 use super::{Env, Gen};
 
 /// Two tabs with nested rows, a top-level row and a notfound row.
-pub(crate) const TABLE: &str = "routes nav
-  tab home \"/\"
-    item \"/item/:id\"
+pub(crate) const TABLE: &str = "routes nav:
+  tab home \"/\":
+    item \"/item/:id\":
       part \"/item/:id/part/:part\"
-  tab other \"/other\"
+  tab other \"/other\":
     note \"/note/:id\"
   person \"/people/:id\"
   notfound

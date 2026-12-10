@@ -1,25 +1,25 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/item/:id"
 
-component App
+component App:
   state id = ""
   state writes = 0
   derive url = top(nav).url
   mutation saved as shape bool queue then bad
-  action enqueue
+  action enqueue:
     send saved = save(true)
     send saved = save(false)
     send saved = save(true)
-  action bad
+  action bad:
     writes = writes + 1
     nav = push(nav, path("item", id))
-  task start key=id
+  task start key=id:
     change(enqueue)
-  view
+  view:
     button "Open" press=bad testId="open"
 
-test "a refused continuation leaves the next queued send due before the press"
+test "a refused continuation leaves the next queued send due before the press":
   clock +0
   tap "open"
   expect state writes == 0

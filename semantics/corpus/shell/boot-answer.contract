@@ -1,10 +1,11 @@
-shape Answer
-  n: number
+type Answer = {
+  n: number,
+}
 
-component App
+component App:
   resource answer = read() as shape Answer
-  view
+  view:
     text `${answer.n}` testId="answer"
 
-test "a synchronous source supplies the boot observation"
+test "a synchronous source supplies the boot observation":
   expect tree has "answer"

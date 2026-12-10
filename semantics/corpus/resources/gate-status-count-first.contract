@@ -1,18 +1,18 @@
-component App
+component App:
   state open = false
-  derive quiet = not pending(count)
+  derive quiet = !pending(count)
   resource count = tally() when open as shape number else empty()
   resource more = extra() when quiet as shape number else empty()
-  action show
+  action show:
     open = true
-  view
-    column
+  view:
+    column:
       text "ok"
       button "show" press=show testId="show"
 
-test "status dependency settles at boot"
+test "status dependency settles at boot":
   expect state quiet == true
 
-test "status dependency settles when the gate opens"
+test "status dependency settles when the gate opens":
   tap "show"
   expect state quiet == true

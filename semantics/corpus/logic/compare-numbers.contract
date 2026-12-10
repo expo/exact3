@@ -1,5 +1,5 @@
 // Number comparisons, including mixed magnitudes and decimal rounding.
-component App
+component App:
   state a = 0.1
   state b = 0.2
   derive sumEq = a + b == 0.3
@@ -10,16 +10,16 @@ component App
   derive bigEq = 9007199254740992 == 9007199254740993
   derive tiny = 0.0000001 > 0
   derive negLt = -1 < -0.5
-  action swap
+  action swap:
     let wasA = a
     a = b
     b = wasA
-  view
-    column
+  view:
+    column:
       text `${le} ${ge} ${ne}` testId="r"
       button "swap" press=swap testId="swap"
 
-test "decimal"
+test "decimal":
   expect state sumEq == false
   expect state sumGt == true
   expect state bigEq == true
@@ -27,7 +27,7 @@ test "decimal"
   expect state negLt == true
   expect text "r" == "true false true"
 
-test "swap reads pre-state"
+test "swap reads pre-state":
   tap "swap"
   expect state a == 0.2
   expect state b == 0.1

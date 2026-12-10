@@ -1,4 +1,4 @@
-component Tint
-  view
-    svg width=40 height=20 viewBox="0 0 40 20" -exact-tint-color="#ff0000" testId="tint"
+component Tint:
+  view:
+    svg width=40 height=20 viewBox="0 0 40 20" -exact-tint-color="#ff0000" testId="tint":
       path d="M0 0H40V20H0Z" fill="currentColor"

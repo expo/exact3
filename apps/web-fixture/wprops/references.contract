@@ -1,13 +1,14 @@
-shape Product
-  id: string
-source products() as shape Product[]
+type Product = {
+  id: string,
+}
+source products() -> Product[]:
   url "https://wprops.example/rows"
-component References
+component References:
   resource rows = products() as shape Product[] else empty()
-  view
-    column
-      for product in rows key=product.id
-        column
-          button aria-controls="details"
+  view:
+    column:
+      for product in rows key=product.id:
+        column:
+          button aria-controls="details":
             text "Details"
           text product.id id="details"

@@ -2,7 +2,7 @@
 // match left to right, none overlapping; `GetSubstitution`'s `$$`, `$&`,
 // `` $` `` and `$'`, `$1` literal; an empty pattern at every code-unit
 // boundary, splitting a pair whose halves rejoin when nothing goes between.
-component App
+component App:
   state expr = "1+2+3"
   derive dashes = expr.replaceAll("+", "-")
   derive overlap = "aaa".replaceAll("aa", "b")
@@ -13,14 +13,14 @@ component App
   derive before = "abc".replaceAll("", "$`")
   derive missing = "abc".replaceAll("d", "x")
   derive empty = "".replaceAll("", " ")
-  action flip
+  action flip:
     expr = expr.replaceAll("+", "*")
-  view
-    column
+  view:
+    column:
       text expr testId="expr"
       button "Flip" press=flip testId="flip"
 
-test "initial"
+test "initial":
   expect state dashes == "1-2-3"
   expect state overlap == "ba"
   expect state around == "-a-b-c-"
@@ -31,6 +31,6 @@ test "initial"
   expect state missing == "abc"
   expect state empty == " "
 
-test "flip"
+test "flip":
   tap "flip"
   expect text "expr" == "1*2*3"

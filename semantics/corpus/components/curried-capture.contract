@@ -3,32 +3,32 @@
 // argument and not the host's, so it is held to its type and not to
 // finiteness (as a captured prop is, nonfinite-prop-action.contract): the
 // call and the instance's other actions run.
-component App
+component App:
   state r = 0
-  action save(x: number)
+  action save(x: number):
     r = 1
-  view
-    column
+  view:
+    column:
       Child(go=save(1 / 0))
       text `${r}` testId="r"
 
-component Child
-  props
+component Child:
+  props:
     go: action
   state n = 0
-  action idle
+  action idle:
     n = n + 1
-  action use
+  action use:
     go()
-  view
-    column
-      button press=idle testId="idle"
+  view:
+    column:
+      button press=idle testId="idle":
         text "idle"
-      button press=use testId="use"
+      button press=use testId="use":
         text "use"
       text `${n}` testId="n"
 
-test "a non-finite curried argument refuses no action"
+test "a non-finite curried argument refuses no action":
   tap "use"
   expect text "r" == "1"
   tap "idle"

@@ -1,26 +1,26 @@
 // An injected action called from a child (LLP 1089 D1).
-component App
+component App:
   state hits = 0
-  action hit(by: number)
+  action hit(by: number):
     hits = hits + by
-  provide
+  provide:
     onHit = hit(3)
-  view
-    column
+  view:
+    column:
       Deep()
       text `${hits}` testId="hits"
 
-component Deep
-  inject
+component Deep:
+  inject:
     onHit: action
   state mine = 0
-  action go
+  action go:
     onHit()
     mine = mine + 1
-  view
+  view:
     button "go" press=go testId="go"
 
-test "inject"
+test "inject":
   tap "go"
   tap "go"
   expect text "hits" == "6"

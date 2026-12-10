@@ -5,12 +5,12 @@
 // a divergence (as is a read admission refuses, which `failed` reads).
 use watchPosition, GeolocationPosition from "@fixture/location"
 
-component App
+component App:
   resource position = watchPosition() as shape GeolocationPosition else empty()
-  view
-    column
+  view:
+    column:
       text `${position.coords.latitude}` testId="latitude"
       text `${pending(position)}` testId="pending"
 
-test "an unanswered read is no fact"
+test "an unanswered read is no fact":
   expect text "pending" == "true"

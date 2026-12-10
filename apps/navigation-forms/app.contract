@@ -1,36 +1,38 @@
-routes nav
-  tab items "/"
+routes nav:
+  tab items "/":
     editor "/items/:id"
   tab settings "/settings"
 
-shape Item
-  id: number
-  title: string
-  quantity: number
+type Item = {
+  id: number,
+  title: string,
+  quantity: number,
+}
 
-shape Draft
-  visit: number
-  title: string
-  quantity: string
+type Draft = {
+  visit: number,
+  title: string,
+  quantity: string,
+}
 
-source allItems() as shape Item[]
+source allItems() -> Item[]:
   url "http://127.0.0.1:43189/api/items"
-source oneItem(id: string) as shape option<Item>
+source oneItem(id: string) -> Item?:
   url "http://127.0.0.1:43189/api/items/{id}"
-source updateItem(id: string, title: string, quantity: number) as shape Item
+source updateItem(id: string, title: string, quantity: number) -> Item:
   url "http://127.0.0.1:43189/api/items/{id}"
   method "PATCH"
   body json
 
-fn quantityOf(value: string): number = match parseNumber(value) { case some(n) => n, case none => -1 }
+fn quantityOf(value: string) -> number = match parseNumber(value) { case some(n) => n, case none => -1 }
 
-component Inventory
+component Inventory:
   state drafts: Draft[] = []
   state saveOf = 0
   state preference = false
   derive visit = top(nav).id
   derive itemId = top(nav).name == "editor" ? top(nav).params.id : ""
-  derive loaded = itemId != "" and not pending(item) and not failed(item) and (match item { case some(reply) => `${reply.id}` == itemId, case none => false })
+  derive loaded = itemId != "" && !pending(item) && !failed(item) && (match item { case some(reply) => `${reply.id}` == itemId, case none => false })
   derive originalTitle = match item { case some(reply) => reply.title, case none => "" }
   derive originalQuantity = match item { case some(reply) => reply.quantity, case none => 0 }
   derive draft = first(drafts.filter(d => d.visit == visit))
@@ -39,116 +41,129 @@ component Inventory
   derive quantity = loaded ? (match draft { case some(d) => d.quantity, case none => `${originalQuantity}` }) : ""
   derive amount = quantityOf(quantity)
   derive titleInvalid = title.trim() == ""
-  derive quantityInvalid = amount < 0 or round(amount) != amount
-  derive dirty = editing and (not loaded or title != originalTitle or amount != originalQuantity)
-  derive saving = saveOf == visit and pending(saved)
-  derive canSave = loaded and not titleInvalid and not quantityInvalid and not saving
+  derive quantityInvalid = amount < 0 || round(amount) != amount
+  derive dirty = editing && (!loaded || title != originalTitle || amount != originalQuantity)
+  derive saving = saveOf == visit && pending(saved)
+  derive canSave = loaded && !titleInvalid && !quantityInvalid && !saving
   derive alternate = list.slice(0, 2).filter(row => `${row.id}` != itemId).slice(0, 1)
   resource list = allItems() as shape Item[] else empty()
-  resource item = oneItem(itemId) when itemId != "" as shape option<Item>
+  resource item = oneItem(itemId) when itemId != "" as shape Item?
   mutation saved as shape Item refreshes list, item
 
-  action pick(tab: string)
-    if nav.tab == tab and tab == "items"
-      if stack(nav).length > 2 and (dirty or drafts.filter(d => d.visit != visit).length > 0)
+  action pick(tab: string):
+    if nav.tab == tab && tab == "items":
+      if stack(nav).length > 2 && (dirty || drafts.filter(d => d.visit != visit).length > 0):
         showModal("discard-stack")
-      else if dirty
+      elif dirty:
         showModal("discard")
-      else
+      else:
         resetItems()
-    else
+    else:
       nav = select(nav, tab)
-  action resetItems
+  action resetItems:
     drafts = []
     saveOf = 0
     nav = select(nav, "items")
-  action open(id: number)
+  action open(id: number):
     let live = stack(nav).map(entry => entry.id)
-    drafts = drafts.filter(d => live.includes(d.visit) and (d.visit != visit or dirty))
+    drafts = drafts.filter(d => live.includes(d.visit) && (d.visit != visit || dirty))
     nav = push(nav, path("editor", `${id}`))
-  action editTitle(value: string)
-    if loaded
+  action editTitle(value: string):
+    if loaded:
       drafts = drafts.filter(d => d.visit != visit).concat([Draft(visit=visit, title=value, quantity=quantity)])
-  action editQuantity(value: string)
-    if loaded
+  action editQuantity(value: string):
+    if loaded:
       drafts = drafts.filter(d => d.visit != visit).concat([Draft(visit=visit, title=title, quantity=value)])
-  action save
-    if canSave
+  action save:
+    if canSave:
       saveOf = visit
       send saved = updateItem(itemId, title, amount)
-  action leave
-    if dirty
+  action leave:
+    if dirty:
       showModal("discard")
-    else
+    else:
       discard()
-  action discard
+  action discard:
     drafts = drafts.filter(d => d.visit != visit)
-    if saveOf == visit
+    if saveOf == visit:
       saveOf = 0
     nav = back(nav)
-  action toggle
-    preference = not preference
+  action toggle:
+    preference = !preference
 
-  view
-    main navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column"
-      row role="tablist" aria-label="Inventory"
-        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab"
+  view:
+    main navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
+      row role="tablist" aria-label="Inventory":
+        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab":
           text "Items"
-        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab"
+        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab":
           text "Settings"
-      column position="relative" flex=1 min-height=0
-        for tab in nav.tabs key=tab.name
-          column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0
-            for entry in tab.stack key=entry.id
-              column navigationKey=`${entry.id}` position="absolute" inset=0 overflow-y="auto" testId=`${entry.name}-pane`
-                if entry.name == "items"
+      column position="relative" flex=1 min-height=0:
+        for tab in nav.tabs key=tab.name:
+          column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:
+            for entry in tab.stack key=entry.id:
+              column navigationKey=`${entry.id}` position="absolute" inset=0 overflow-y="auto" testId=`${entry.name}-pane`:
+                if entry.name == "items":
                   h1 "Items"
-                  for row in list key=row.id
-                    button press=open(row.id) testId=`item-${row.id}`
+                  for row in list key=row.id:
+                    button press=open(row.id) testId=`item-${row.id}`:
                       text row.title
-                      if preference
+                      if preference:
                         text `Quantity: ${row.quantity}`
-                if entry.name == "editor"
-                  header
-                    if entry.id == visit
-                      button id="back" press=leave testId="back"
+                if entry.name == "editor":
+                  header:
+                    if entry.id == visit:
+                      button id="back" press=leave testId="back":
                         text "Back"
                     text "Edit item" role="heading" aria-level=2
-                  if entry.id == visit
-                    if failed(item)
-                      h1 "Item not found" testId="not-found"
-                    else
-                      if not loaded
+                  if entry.id == visit:
+                    if failed(item):
+                      h1 "Item not found" testId = "not-found"
+                    else:
+                      if !loaded:
                         text "Loading item…" role="status" testId="loading-item"
                       text "Title"
-                      input value=title input=editTitle readonly=(not loaded) aria-label="Title" aria-invalid=(loaded and editing and titleInvalid) testId="title"
-                      if loaded and editing and titleInvalid
+                      input value=title
+                        input=editTitle
+                        readonly=(!loaded)
+                        aria-label="Title"
+                        aria-invalid=(loaded && editing && titleInvalid)
+                        testId="title"
+                      if loaded && editing && titleInvalid:
                         text "Enter a title." testId="title-error"
                       text "Quantity"
-                      input inputmode="numeric" enterkeyhint="done" value=quantity input=editQuantity submit=save readonly=(not loaded) aria-label="Quantity" aria-invalid=(loaded and editing and quantityInvalid) testId="quantity"
-                      if loaded and editing and quantityInvalid
+                      input inputmode="numeric"
+                        enterkeyhint="done"
+                        value=quantity
+                        input=editQuantity
+                        submit=save
+                        readonly=(!loaded)
+                        aria-label="Quantity"
+                        aria-invalid=(loaded && editing && quantityInvalid)
+                        testId="quantity"
+                      if loaded && editing && quantityInvalid:
                         text "Enter a whole quantity of zero or more." testId="quantity-error"
-                      button press=save disabled=(not canSave) testId="save"
+                      button press=save disabled=(!canSave) testId="save":
                         text "Save"
-                      if saveOf == visit and failed(saved)
+                      if saveOf == visit && failed(saved):
                         text "Could not save. Try again." role="status" testId="save-error"
-                      button press=leave testId="cancel"
+                      button press=leave testId="cancel":
                         text "Cancel"
-                      if loaded and stack(nav).length == 2 and not saving
-                        for row in alternate key=row.id
-                          button press=open(row.id) testId="other-item"
+                      if loaded && stack(nav).length == 2 && !saving:
+                        for row in alternate key=row.id:
+                          button press=open(row.id) testId="other-item":
                             text `Edit ${row.title}`
-                if entry.name == "settings"
+                if entry.name == "settings":
                   h1 "Settings"
-                  button press=toggle aria-pressed=preference testId="preference"
+                  button press=toggle aria-pressed=preference testId="preference":
                     text "Show item counts"
-      dialog id="discard" role="alertdialog" aria-label="Discard changes?" testId="discard-dialog"
-        button commandfor="discard" command="close" testId="keep-editing"
+      dialog id="discard" role="alertdialog" aria-label="Discard changes?" testId="discard-dialog":
+        button commandfor="discard" command="close" testId="keep-editing":
           text "Keep editing"
-        button press=discard commandfor="discard" command="close" testId="discard-edits"
+        button press=discard commandfor="discard" command="close" testId="discard-edits":
           text "Discard changes"
-      dialog id="discard-stack" role="alertdialog" aria-label="Discard changes in Items?"
-        button commandfor="discard-stack" command="close" testId="keep-stack"
+      dialog id="discard-stack" role="alertdialog" aria-label="Discard changes in Items?":
+        button commandfor="discard-stack" command="close" testId="keep-stack":
           text "Keep editing"
-        button press=resetItems commandfor="discard-stack" command="close" testId="discard-stack-edits"
+        button press=resetItems commandfor="discard-stack" command="close" testId="discard-stack-edits":
           text "Discard changes"

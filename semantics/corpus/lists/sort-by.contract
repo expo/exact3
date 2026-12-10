@@ -2,12 +2,13 @@
 // Equal keys keep their input order in both directions; NaN, -0 and +0 tie;
 // strings compare by UTF-16 code units, so "😀" (0xD83D 0xDE00) comes before
 // "～" (0xFF5E), where code-point order has it after.
-shape Song
-  title: string
-  bpm: number
-  made: number
+type Song = {
+  title: string,
+  bpm: number,
+  made: number,
+}
 
-component App
+component App:
   resource songs = songs("all") as shape Song[]
   state rows = [Song(title="b", bpm=120, made=3), Song(title="a", bpm=90, made=1), Song(title="c", bpm=120, made=2), Song(title="d", bpm=90, made=4)]
   state nums = [3, 1, 2]
@@ -26,20 +27,20 @@ component App
   derive source = sortBy(songs, s => s.title).map(s => s.title)
   derive sourceSorted = source == sortBy(source, t => t)
   derive sourceLength = sortBy(songs, s => s.bpm, "desc").length == songs.length
-  action flip()
-    desc = not desc
-  action add(n: number)
+  action flip():
+    desc = !desc
+  action add(n: number):
     nums = sortBy(nums.concat([n]), x => x)
-  view
-    column
+  view:
+    column:
       text byBpm testId="byBpm"
       text `${chosen.map(n => `${n}`).join(" ")}` testId="chosen"
-      for s in sortBy(songs, s => s.made, "desc") key=s.title
+      for s in sortBy(songs, s => s.made, "desc") key=s.title:
         text s.title
       button "flip" press=flip testId="flip"
       button "add" press=add(2) testId="add"
 
-test "stable by one key, both directions"
+test "stable by one key, both directions":
   expect state byBpm == "adbc"
   expect state byBpmDesc == "bcad"
   expect state bpmThenMade == "cbad"
@@ -52,7 +53,7 @@ test "stable by one key, both directions"
   expect state sourceSorted == true
   expect state sourceLength == true
 
-test "a direction chosen by state, and a sorted write"
+test "a direction chosen by state, and a sorted write":
   expect text "chosen" == "1 2 3"
   tap "flip"
   expect text "chosen" == "3 2 1"

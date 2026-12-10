@@ -3,20 +3,20 @@
 // presentation prop to it, and a real host is what declines to deliver the
 // press. The semantics does not evaluate presentation either. Pinned here
 // as observed; on the web a disabled button fires no click.
-component App
+component App:
   state n = 0
   state off = true
-  action inc
+  action inc:
     n = n + 1
-  action toggle
-    off = not off
-  view
-    column
+  action toggle:
+    off = !off
+  view:
+    column:
       button "inc" press=inc disabled=off testId="inc"
       button "toggle" press=toggle testId="toggle"
       text `${n}` testId="n"
 
-test "disabled press is delivered by dispatch"
+test "disabled press is delivered by dispatch":
   tap "inc"
   expect state n == 1
   tap "toggle"

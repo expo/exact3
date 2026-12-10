@@ -1,4 +1,4 @@
-component App
+component App:
   state draft = ""
   state count = 0
   state fixed = "fixed"
@@ -6,19 +6,19 @@ component App
   state edits = 0
   state locked = "fixed"
   derive preview = "Draft: " + draft
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action keep(value: string)
+  action keep(value: string):
     fixed = "fixed"
-  action record(value: string)
+  action record(value: string):
     edits = edits + 1
     committed = value
-  action tally(value: string)
+  action tally(value: string):
     edits = edits + 1
-  action add(amount: number)
+  action add(amount: number):
     count = count + amount
-  view
-    column
+  view:
+    column:
       input value=draft input=edit aria-label="Draft" testId="draft"
       input value=fixed input=keep aria-label="Fixed" testId="fixed"
       input value=committed input=record aria-label="Counted draft" testId="committed"
@@ -26,8 +26,8 @@ component App
       text `${edits}` testId="edits"
       text preview testId="preview"
       text `${count}` testId="count"
-      row
-        button press=add(2) testId="add-two"
+      row:
+        button press=add(2) testId="add-two":
           text "Add two"
-        button press=add(5) testId="add-five"
+        button press=add(5) testId="add-five":
           text "Add five"

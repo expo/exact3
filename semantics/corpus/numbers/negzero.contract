@@ -1,6 +1,6 @@
 // Signed zero: -0 equals 0, prints as "0", and is told apart only by
 // division.
-component App
+component App:
   state z = 0
   derive nz = -z
   derive same = nz == z
@@ -13,10 +13,10 @@ component App
   derive subSign = 1 / (nz - 0) < 0
   derive maxZero = 1 / max(nz, z) < 0
   derive minZero = 1 / min(z, nz) < 0
-  view
+  view:
     text printed testId="p"
 
-test "negative zero"
+test "negative zero":
   expect state same == true
   expect state sign == true
   expect state printed == "0"

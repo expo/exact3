@@ -1,20 +1,20 @@
-component App
+component App:
   state id = "old"
   state hits = 0
-  action noop
+  action noop:
     hits = hits
-  action rename
+  action rename:
     id = "new"
-  action press
+  action press:
     hits = hits + 1
-  task first key=0
+  task first key=0:
     change(noop)
-  task second key=0
+  task second key=0:
     change(rename)
-  view
+  view:
     button "Tap" press=press testId=id
 
-test "a held press follows the live button when its test id changes"
+test "a held press follows the live button when its test id changes":
   tap "old"
   expect state id == "new"
   expect state hits == 1

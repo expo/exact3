@@ -1,23 +1,23 @@
-component App
+component App:
   state key = 1
   state count = 0
-  action follow
+  action follow:
     count = count + 1
-  action next
+  action next:
     key = key + 1
-  action zero
+  action zero:
     key = 0
-  task follow key=1 / key
+  task follow key=1 / key:
     change(follow)
-  task valid key=1 / (key - count)
+  task valid key=1 / (key - count):
     after(1000, follow)
-  view
-    column
+  view:
+    column:
       text `${count}` testId="count"
       button "next" press=next testId="next"
       button "zero" press=zero testId="zero"
 
-test "a refused firing is consumed and a refused key preserves the pending firing"
+test "a refused firing is consumed and a refused key preserves the pending firing":
   clock +0
   expect state count == 0
   clock +0

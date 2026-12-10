@@ -1,22 +1,23 @@
 // A slot initialised to `[]`, compared and rewritten.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   resource items = items() as shape Item[]
   state picked = []
   derive count = picked.length
-  action take
+  action take:
     picked = items.map(i => i.id)
-  action drop
+  action drop:
     picked = []
-  view
-    column
+  view:
+    column:
       text `${count}` testId="count"
       button "take" press=take testId="take"
       button "drop" press=drop testId="drop"
 
-test "list slot"
+test "list slot":
   expect state count == 0
   tap "take"
   tap "drop"

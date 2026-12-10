@@ -1,12 +1,12 @@
 // The clock advances with no timer and no tap: is a derive over performanceNow()
 // re-settled by the advance alone? No: it holds
 // its value from the last commit.
-component App
+component App:
   derive t = performanceNow()
-  view
+  view:
     text `${t}` testId="t"
 
-test "idle advance"
+test "idle advance":
   clock +100
   clock +100
   expect state t == 0

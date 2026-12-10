@@ -629,7 +629,7 @@ fn cases() -> serde_json::Value {
         "",
     )
     .unwrap();
-    active_source = events::replace_once(&active_source, "      scroll scroll=moved height=100 width=200 overflow-x=\"auto\" overflow-y=\"auto\" testId=\"scroll\"\n        box height=800 width=600\n", "").unwrap();
+    active_source = events::replace_once(&active_source, "      scroll scroll=moved height=100 width=200 overflow-x=\"auto\" overflow-y=\"auto\" testId=\"scroll\":\n        box height=800 width=600\n", "").unwrap();
     active_source = events::replace_once(
         &active_source,
         "      text `${entries.length}` testId=\"rows\"\n",

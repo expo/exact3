@@ -1,13 +1,15 @@
-shape Payload
-  zeta: string
-  values: number[]
-  absent: option<string>
-  present: option<string>
+type Payload = {
+  zeta: string,
+  values: number[],
+  absent: string?,
+  present: string?,
+}
 
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(zeta: string, payload: Payload, alpha: number) as shape Answer
+source read(zeta: string, payload: Payload, alpha: number) -> Answer:
   url "https://requests.example/read/{zeta}"
   method "POST"
   header "X-Client" "page"
@@ -15,7 +17,7 @@ source read(zeta: string, payload: Payload, alpha: number) as shape Answer
   body json
   pointer "/data/answer"
 
-source write(zeta: string, payload: Payload, alpha: number) as shape Answer
+source write(zeta: string, payload: Payload, alpha: number) -> Answer:
   url "https://requests.example/write/{zeta}"
   method "POST"
   header "X-Client" "page"
@@ -23,17 +25,17 @@ source write(zeta: string, payload: Payload, alpha: number) as shape Answer
   body json
   pointer "/data/answer"
 
-component App
+component App:
   state draft = Payload(zeta="nested", values=[1, 1.5, 1000000000000000100], absent=none, present=some("yes"))
   resource answer = read("a/b ?", draft, 1) as shape Answer
   mutation saved as shape Answer refreshes answer
   derive busy = pending(saved)
   derive broken = failed(saved)
   derive why = match failure(saved) { case some(f) => f.message, case none => "" }
-  action save
+  action save:
     send saved = write("a/b ?", draft, 1)
-  view
-    column
+  view:
+    column:
       text draft.zeta testId="draft"
       text answer.title testId="answer"
       text `${pending(answer)}` testId="reading"
@@ -41,5 +43,5 @@ component App
       text `${broken}` testId="broken"
       text why testId="failure"
       text (match saved { case some(a) => a.title, case none => "none" }) testId="saved"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"

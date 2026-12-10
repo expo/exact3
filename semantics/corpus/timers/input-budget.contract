@@ -1,26 +1,26 @@
-component App
+component App:
   state replies = 0
   state seen = 0
   mutation first as shape bool then again
   mutation second as shape bool then back
-  action start
+  action start:
     send first = reply(true)
-  action again
+  action again:
     let next = replies + 1
     replies = next
-    if next < 4097
+    if next < 4097:
       send second = reply(true)
-  action back
+  action back:
     let next = replies + 1
     replies = next
-    if next < 4097
+    if next < 4097:
       send first = reply(true)
-  action inspect
+  action inspect:
     seen = replies
-  task start key=0
+  task start key=0:
     change(start)
-  view
+  view:
     button "Inspect" press=inspect testId="inspect"
 
-test "a press shares one firing budget across a change task and its replies"
+test "a press shares one firing budget across a change task and its replies":
   tap "inspect"

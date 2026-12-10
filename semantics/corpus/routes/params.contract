@@ -2,13 +2,13 @@
 // refuses an empty or dot-only one; matching decodes; params() lists the
 // stack's non-empty values; searchParam reads the query, form-decoded;
 // locations are canonicalized before matching.
-routes nav
-  tab home "/"
-    item "/item/:id"
+routes nav:
+  tab home "/":
+    item "/item/:id":
       part "/item/:id/part/:part"
   find "/find"
 
-component App
+component App:
   state text = "a b/c?d%e"
   state n = 2.5
   state empty = ""
@@ -20,22 +20,22 @@ component App
   derive tag = searchParam(current, "tag")
   derive missing = searchParam(current, "nope")
   derive bom = searchParam(current, "\uFEFFkey")
-  action pushItem
+  action pushItem:
     nav = push(nav, path("item", text))
-  action pushNumber
+  action pushNumber:
     nav = push(nav, path("part", n, n * 2))
-  action pushEmpty
+  action pushEmpty:
     nav = push(nav, path("item", empty))
-  action pushDot
+  action pushDot:
     nav = push(nav, path("item", dots))
-  action set(v: string)
+  action set(v: string):
     text = v
-  action open(url: string)
+  action open(url: string):
     nav = open(nav, url)
-  action push(url: string)
+  action push(url: string):
     nav = push(nav, url)
-  view
-    column
+  view:
+    column:
       text current.url testId="url"
       text current.name testId="name"
       text `${current.params.id}|${current.params.part}` testId="params"
@@ -63,14 +63,14 @@ component App
       button "x" press=push("/item/x/%2e%2E/y") testId="push-encoded-dots"
       button "x" press=push("/item/x/.") testId="push-trailing-dot"
 
-test "path encodes and matching decodes"
+test "path encodes and matching decodes":
   tap "push-item"
   expect text "name" == "item"
   tap "push-number"
   tap "set-unicode"
   tap "push-item"
 
-test "empty and dot-only parameters are refused"
+test "empty and dot-only parameters are refused":
   tap "push-empty"
   tap "push-dot"
   tap "set-dot"
@@ -78,18 +78,18 @@ test "empty and dot-only parameters are refused"
   tap "set-dots"
   tap "push-item"
 
-test "a leading BOM is path parameter data"
+test "a leading BOM is path parameter data":
   tap "set-bom"
   tap "push-item"
   expect text "url" == "/item/%EF%BB%BFbom"
   expect text "params" == "\uFEFFbom|"
   expect text "ids" == "\uFEFFbom"
 
-test "leading BOMs are query key and value data"
+test "leading BOMs are query key and value data":
   tap "open-bom-query"
   expect text "bom-query" == "\uFEFFvalue"
 
-test "queries and canonical locations"
+test "queries and canonical locations":
   tap "open-query"
   expect text "query" == "a b c|x|"
   tap "open-dots"

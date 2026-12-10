@@ -1,40 +1,41 @@
-shape Entry
-  id: string
-  title: string
+type Entry = {
+  id: string,
+  title: string,
+}
 
-source entries(kind: string) as shape Entry[]
+source entries(kind: string) -> Entry[]:
   url "https://feed.example/{kind}"
 
-component App
+component App:
   state enabled = false
   resource feed = entries("feed") as shape Entry[] else empty()
   resource extra = entries("extra") when enabled as shape Entry[] else empty()
-  action refreshFeed
+  action refreshFeed:
     refresh feed
-  action toggle
-    enabled = not enabled
-  view
-    column
-      button press=refreshFeed testId="refresh"
+  action toggle:
+    enabled = !enabled
+  view:
+    column:
+      button press=refreshFeed testId="refresh":
         text "Refresh"
-      button press=toggle testId="toggle"
+      button press=toggle testId="toggle":
         text "Toggle"
       text `${feed.length}` testId="count"
       text `${pending(feed)}` testId="pending"
       text `${failed(feed)}` testId="failed"
-      match failure(feed)
-        case some(f)
+      match failure(feed):
+        some(f):
           text f.code testId="error"
-        case none
+        none:
           text "" testId="error"
-      column testId="list"
-        for entry in feed key=entry.id
+      column testId="list":
+        for entry in feed key=entry.id:
           text entry.title testId=`row-${entry.id}`
       text `${extra.length}` testId="extra-count"
       text `${pending(extra)}` testId="extra-pending"
       text `${failed(extra)}` testId="extra-failed"
-      match failure(extra)
-        case some(f)
+      match failure(extra):
+        some(f):
           text f.code testId="extra-error"
-        case none
+        none:
           text "" testId="extra-error"

@@ -1,12 +1,12 @@
 // Host commands issued by an action are observed after its commit, in
 // statement order; a refused action issues none.
-component App
+component App:
   state n = 1
   state d = 1
-  action copy
+  action copy:
     copyText(`n is ${n}`)
     haptic("success")
-  action presentation
+  action presentation:
     focus("field")
     blur("field")
     focus()
@@ -16,17 +16,17 @@ component App
     haptic("selection")
     setScheme("system")
     n = n + 1
-  action branchy(v: number)
-    if v > 0
+  action branchy(v: number):
+    if v > 0:
       copyText("positive")
-    else
+    else:
       openURL("https://example.com/?q=" + encodeURIComponent(`${v} & more`))
     n = n + 1
-  action broken
+  action broken:
     copyText("never")
     n = n / (d - 1)
-  view
-    column
+  view:
+    column:
       text `${n}` testId="n"
       button "copy" press=copy testId="copy"
       button "presentation" press=presentation testId="presentation"
@@ -34,18 +34,18 @@ component App
       button "neg" press=branchy(-1) testId="neg"
       button "broken" press=broken testId="broken"
 
-test "commands in order"
+test "commands in order":
   tap "copy"
   tap "pos"
   tap "neg"
   expect state n == 3
 
-test "linked commands are observed in order"
+test "linked commands are observed in order":
   tap "presentation"
   tap "presentation"
   expect state n == 3
 
-test "refused action issues no command"
+test "refused action issues no command":
   tap "broken"
   expect state n == 1
   tap "copy"

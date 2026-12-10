@@ -1,33 +1,34 @@
 // Rows keyed by a bool: at most two distinct keys, the rest duplicates.
-shape Item
-  on: bool
+type Item = {
+  on: bool,
+}
 
-component App
+component App:
   resource a = items(1) as shape Item[]
   resource b = items(2) as shape Item[]
   resource c = items(3) as shape Item[]
   derive ab = a.length >= b.length ? a : b
   derive items = ab.length >= c.length ? ab : c
   state flip = false
-  action toggle
-    flip = not flip
-  view
-    column
+  action toggle:
+    flip = !flip
+  view:
+    column:
       button "toggle" press=toggle testId="toggle"
-      for it, i in items key=(it.on != flip)
+      for it, i in items key=(it.on != flip):
         Row(index=i)
 
-component Row
-  props
+component Row:
+  props:
     index: number
   state hits = 0
-  action hit
+  action hit:
     hits = hits + 1
-  view
-    button "hit" press=hit testId=`hit-${index}`
+  view:
+    button "hit" press=hit testId=`hit-${index}`:
       text `${index}:${hits}` testId=`row-${index}`
 
-test "bool keys"
+test "bool keys":
   tap "hit-0"
   tap "hit-1"
   tap "hit-1"

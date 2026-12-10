@@ -1,30 +1,32 @@
 // Equality of nested records with lists and options inside.
-shape Inner
-  tags: string[]
-  note: option<string>
+type Inner = {
+  tags: string[],
+  note: string?,
+}
 
-shape Outer
-  name: string
-  inner: Inner
+type Outer = {
+  name: string,
+  inner: Inner,
+}
 
-component App
+component App:
   state a = Outer(name="n", inner=Inner(tags=[], note=none))
   state b = Outer(name="n", inner=Inner(tags=[], note=none))
   derive same = a == b
-  action noteA
+  action noteA:
     a = Outer(a, inner=Inner(a.inner, note=some("x")))
-  action noteB
+  action noteB:
     b = Outer(b, inner=Inner(b.inner, note=some("x")))
-  action renameB
+  action renameB:
     b = Outer(b, name="m")
-  view
-    column
+  view:
+    column:
       text `${same}` testId="same"
       button "a" press=noteA testId="note-a"
       button "b" press=noteB testId="note-b"
       button "r" press=renameB testId="rename-b"
 
-test "nested equality"
+test "nested equality":
   expect state same == true
   tap "note-a"
   expect state same == false

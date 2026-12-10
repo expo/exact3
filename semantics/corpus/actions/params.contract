@@ -1,19 +1,19 @@
 // Action parameters come from the handler's curried arguments, evaluated
 // against the state where the element stands.
-component App
+component App:
   state base = 10
   state got = ""
   state total = 0
-  action two(a: number, b: string)
+  action two(a: number, b: string):
     got = `${a}:${b}`
-  action add(k: number)
+  action add(k: number):
     total = total + k
-  action flag(on: bool, label: string)
+  action flag(on: bool, label: string):
     got = on ? label : "off"
-  action bump
+  action bump:
     base = base + 1
-  view
-    column
+  view:
+    column:
       text got testId="got"
       text `${total}` testId="total"
       button "two" press=two(base * 2, `b${base}`) testId="two"
@@ -22,14 +22,14 @@ component App
       button "on" press=flag(base > 10, "big") testId="flag"
       button "bump" press=bump testId="bump"
 
-test "curried args"
+test "curried args":
   tap "two"
   expect text "got" == "20:b10"
   tap "bump"
   tap "two"
   expect text "got" == "22:b11"
 
-test "args track state"
+test "args track state":
   tap "add"
   tap "add"
   expect state total == 20
@@ -39,7 +39,7 @@ test "args track state"
   tap "addneg"
   expect state total == 20
 
-test "bool arg"
+test "bool arg":
   tap "flag"
   expect state got == "off"
   tap "bump"

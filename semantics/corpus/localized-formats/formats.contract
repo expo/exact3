@@ -6,7 +6,7 @@
 // relative words, `iso` unchanged, and "" for the invalid. The calls are
 // written out: a `fn`'s body is closed in the semantics, so it cannot read
 // the format slot (as it cannot read the locale slot for `t`).
-component App
+component App:
   state k = 1
   state z = 0
   // 2026-10-11T23:42:00Z, a Sunday.
@@ -21,13 +21,13 @@ component App
   derive bad = `[${formatNumber(1 / z, "decimal")}${formatNumber(1 / z, "compact")}][${formatDate(now, 1081, "medium")}${formatTime(0 / 0, 0, "short")}][${formatDay(0 / 0, now, 0, "day")}]`
   derive picked = `${formatDate("2024-02-29", -1080, "medium")} / ${formatDate("2024-02-29", 1080, "month-year")} / ${formatDate("0001-01-01", -1080, "iso")} / ${formatDate("9999-12-31", 1080, "iso")}`
   derive badDay = `[${formatDate("1900-02-29", 0, "medium")}][${formatDate("2026-10-16", 1081, "month-year")}][${formatDate("2024-02-29\n", 0, "iso")}]`
-  action grow
+  action grow:
     k = k * 13
     now = now + 86400000 * 5 + 3600000 * 7
-  action flip
+  action flip:
     k = -k
-  view
-    column
+  view:
+    column:
       text t("title") testId="title"
       text decimal testId="decimal"
       text percent testId="percent"
@@ -42,7 +42,7 @@ component App
       button "grow" press=grow testId="grow"
       button "flip" press=flip testId="flip"
 
-test "formats"
+test "formats":
   expect text "title" == "Formate"
   expect text "decimal" == "1.234,5 -0,005 999.999 1.000.000.000.000"
   expect text "percent" == "123.450 % -1 % 99.999.900 %"

@@ -1,43 +1,43 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail/:id"
   tab away "/away"
   notfound
 
-component App
+component App:
   state chosen = ""
   state label = "Choose"
-  action select(value: string)
+  action select(value: string):
     chosen = value
-  action open(id: string)
+  action open(id: string):
     nav = push(nav, path("detail", id))
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=open("a") testId="open-a"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=open("a") testId="open-a":
         text "Open A"
-      button press=open("b") testId="open-b"
+      button press=open("b") testId="open-b":
         text "Open B"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "notfound"
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "notfound":
               text "Missing"
-            if e.name == "detail"
+            if e.name == "detail":
               Visit(url=e.url, chosen=chosen, label=label, select=select)
 
-component Visit
-  props
+component Visit:
+  props:
     url: string
     chosen: string
     label: string
     select: action
   derive selection = url + "!"
-  view
-    column
+  view:
+    column:
       text (chosen == selection ? "Chosen" : "Initial") testId="visit-text"
-      column
-        button press=select(selection) testId="choose-a"
+      column:
+        button press=select(selection) testId="choose-a":
           text label
-      column
-        button press=select(selection) testId="choose-b"
+      column:
+        button press=select(selection) testId="choose-b":
           text label

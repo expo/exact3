@@ -1,10 +1,10 @@
-test "Settings is a cold destination"
+test "Settings is a cold destination":
   at "/settings"
   expect text "settings-tab" == "Settings"
   expect text "preference" == "Show item counts"
   expect tree missing "title"
 
-test "The editor is a cold destination with two fields"
+test "The editor is a cold destination with two fields":
   at "/items/1"
   before data
   expect tree has "title"
@@ -12,34 +12,34 @@ test "The editor is a cold destination with two fields"
   expect text "save" == "Save"
   expect text "cancel" == "Cancel"
 
-test "A cold second editor waits for its detail"
+test "A cold second editor waits for its detail":
   at "/items/2"
   before data
   expect text "loading-item" == "Loading item…"
   expect tree has "title"
   expect tree has "quantity"
 
-test "Platform Back returns a clean second editor to Items"
+test "Platform Back returns a clean second editor to Items":
   at "/items/2"
   before data
   back
   expect tree has "items-pane"
   expect tree missing "title"
 
-test "A zero route parameter also waits for detail"
+test "A zero route parameter also waits for detail":
   at "/items/0"
   before data
   expect tree has "loading-item"
   expect tree missing "save-error"
 
-test "Cancel leaves a clean editor"
+test "Cancel leaves a clean editor":
   at "/items/1"
   before data
   tap "cancel"
   expect tree missing "save"
   expect tree missing "title"
 
-test "The Items stack keeps the editor while Settings is selected"
+test "The Items stack keeps the editor while Settings is selected":
   at "/items/1"
   before data
   tap "settings-tab"

@@ -1,15 +1,15 @@
-component App
+component App:
   state xs = [0]
-  action more
+  action more:
     xs = [-0, 2]
-  view
-    column
+  view:
+    column:
       button "More" press=more testId="more"
       text `${xs.length}` testId="count"
-      for n in xs key=min(1 / n, 1)
+      for n in xs key=min(1 / n, 1):
         text `${n}` testId=`row-${n}`
 
-test "a retained position changing to negative zero rechecks its key"
+test "a retained position changing to negative zero rechecks its key":
   tap "more"
   expect text "count" == "1"
   expect tree has "row-0"

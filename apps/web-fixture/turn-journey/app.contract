@@ -1,23 +1,26 @@
-routes nav
+routes nav:
   tab home "/"
   tab cart "/cart"
   notfound
 
-shape Row
-  id: number
-  label: string
+type Row = {
+  id: number,
+  label: string,
+}
 
-shape Catalogue
-  start: number
-  rows: Row[]
+type Catalogue = {
+  start: number,
+  rows: Row[],
+}
 
-shape Quantity
-  id: number
-  value: string
+type Quantity = {
+  id: number,
+  value: string,
+}
 
-fn makeRow(id: number): Row = Row(id=id, label=`Item ${id}`)
+fn makeRow(id: number) -> Row = Row(id=id, label=`Item ${id}`)
 
-component App
+component App:
   state catalogue = Catalogue(start=0, rows=[])
   state quantities: Quantity[] = []
   state draft = ""
@@ -25,47 +28,50 @@ component App
   derive page = catalogue.rows.slice(catalogue.start, catalogue.start + 32)
   derive textLength = draft.length
 
-  action next
+  action next:
     let size = catalogue.rows.length
-    catalogue = catalogue.start + 32 >= size and size < 1024 ? Catalogue(start=size, rows=catalogue.rows.concat(range(32).map(i => makeRow(size + i)))) : Catalogue(start=min(catalogue.start + 32, 992), rows=catalogue.rows)
-  action previous
+    catalogue = catalogue.start + 32 >= size && size < 1024 ? Catalogue(start=size, rows=catalogue.rows.concat(range(32).map(i => makeRow(size + i)))) : Catalogue(start=min(catalogue.start + 32, 992), rows=catalogue.rows)
+  action previous:
     catalogue = Catalogue(start=max(0, catalogue.start - 32), rows=catalogue.rows)
-  action type(value: string)
+  action type(value: string):
     draft = value
-  action add
+  action add:
     cart = cart + 1
-  action quantity(id: number, value: string)
+  action quantity(id: number, value: string):
     quantities = quantities.filter(q => q.id != id).concat([Quantity(id=id, value=value)])
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
 
-  view
-    main navigationKey=`${top(nav).id}`
-      row
-        button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row:
+        button press=pick("home") testId="home":
           text "Catalogue"
-        button press=pick("cart") testId="cart"
+        button press=pick("cart") testId="cart":
           text "Cart"
-        button press=add testId="add"
+        button press=add testId="add":
           text "Add notebook"
       input input=type value=draft testId="draft" aria-label="Note"
       text `${textLength}` testId="draft-length"
       text `${cart}` testId="cart-count"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
-            if e.name == "cart"
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none"):
+            if e.name == "cart":
               text "Your cart" testId="cart-pane"
-            if e.name == "home"
-              row
-                button press=previous testId="previous"
+            if e.name == "home":
+              row:
+                button press=previous testId="previous":
                   text "Previous page"
-                button press=next testId="next"
+                button press=next testId="next":
                   text "Next page"
               text `${catalogue.start}` testId="page-start"
               text `${catalogue.rows.length}` testId="retained"
-              column testId="catalogue"
-                for item in page key=item.id
-                  column testId=`item-${item.id}`
+              column testId="catalogue":
+                for item in page key=item.id:
+                  column testId=`item-${item.id}`:
                     text item.label
-                    input value=(match quantities.filter(q => q.id == item.id).at(0) { case some(q) => q.value, case none => "1" }) input=quantity(item.id) testId=`quantity-${item.id}` aria-label="Quantity"
+                    input value=(match quantities.filter(q => q.id == item.id).at(0) { case some(q) => q.value, case none => "1" })
+                      input=quantity(item.id)
+                      testId=`quantity-${item.id}`
+                      aria-label="Quantity"

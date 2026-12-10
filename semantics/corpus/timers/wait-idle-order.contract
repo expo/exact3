@@ -1,17 +1,17 @@
-component App
+component App:
   state count = 0
   state enabled = true
-  action tick
+  action tick:
     count = count + 1
-  action disable
+  action disable:
     enabled = false
-  task first when enabled
+  task first when enabled:
     after(50, tick, wait=idle)
-  task second mount
+  task second mount:
     after(50, disable)
-  view
+  view:
     text `${count}`
 
-test "wait-idle-order"
+test "wait-idle-order":
   clock +50
   expect state count == 0

@@ -2,324 +2,419 @@
 // Runs live over the Direct Metal 3D garden surface: reads plain state from
 // `exactSurface("world")` and dispatches commands with `postMessage(cmd, "world")`.
 
-shape ShopRow
-  kind: number
-  name: string
-  rarity: string
-  price: number
-  growS: number
-  stock: number
-  owned: number
-  affordable: bool
-  held: bool
+type ShopRow = {
+  kind: number,
+  name: string,
+  rarity: string,
+  price: number,
+  growS: number,
+  stock: number,
+  owned: number,
+  affordable: bool,
+  held: bool,
+}
 
-shape BagRow
-  serial: number
-  name: string
-  muts: string
-  grams: number
-  value: number
-  fed: bool
+type BagRow = {
+  serial: number,
+  name: string,
+  muts: string,
+  grams: number,
+  value: number,
+  fed: bool,
+}
 
-shape MarketRow
-  index: number
-  kind: number
-  name: string
-  count: number
-  bonus: number
-  done: bool
-  current: bool
+type MarketRow = {
+  index: number,
+  kind: number,
+  name: string,
+  count: number,
+  bonus: number,
+  done: bool,
+  current: bool,
+}
 
-shape Hud
-  coins: number
-  earned: number
-  bag: number
-  bagValue: number
-  harvested: number
-  water: number
-  waterMax: number
-  food: number
-  foodMax: number
-  size: number
-  expandCost: number
-  canExpand: bool
-  orders: number
-  ordersTotal: number
-  carried: number
-  plants: number
-  fruit: number
-  ripe: number
-  mutated: number
-  skyUntilS: number
-  restockS: number
-  heldKind: number
-  heldCount: number
-  look: number
-  closeup: bool
-  overview: bool
-  smooth: bool
-  orderKind: number
-  orderCount: number
-  orderBonus: number
-  orderReady: bool
-  ordersDone: bool
-  canAct: bool
-  waterReady: bool
-  refillReady: bool
-  feedReady: bool
-  bagPage: number
-  bagPages: number
-  bagPrevFirst: number
-  bagNextFirst: number
-  timeLabel: string
-  sky: string
-  heldName: string
-  lookName: string
-  orderName: string
-  prompt: string
-  hint: string
-  note: string
-  shop: ShopRow[20]
-  bagRows: BagRow[20]
-  marketRows: MarketRow[10]
+type Hud = {
+  coins: number,
+  earned: number,
+  bag: number,
+  bagValue: number,
+  harvested: number,
+  water: number,
+  waterMax: number,
+  food: number,
+  foodMax: number,
+  size: number,
+  expandCost: number,
+  canExpand: bool,
+  orders: number,
+  ordersTotal: number,
+  carried: number,
+  plants: number,
+  fruit: number,
+  ripe: number,
+  mutated: number,
+  skyUntilS: number,
+  restockS: number,
+  heldKind: number,
+  heldCount: number,
+  look: number,
+  closeup: bool,
+  overview: bool,
+  smooth: bool,
+  orderKind: number,
+  orderCount: number,
+  orderBonus: number,
+  orderReady: bool,
+  ordersDone: bool,
+  canAct: bool,
+  waterReady: bool,
+  refillReady: bool,
+  feedReady: bool,
+  bagPage: number,
+  bagPages: number,
+  bagPrevFirst: number,
+  bagNextFirst: number,
+  timeLabel: string,
+  sky: string,
+  heldName: string,
+  lookName: string,
+  orderName: string,
+  prompt: string,
+  hint: string,
+  note: string,
+  shop: ShopRow[20],
+  bagRows: BagRow[20],
+  marketRows: MarketRow[10],
+}
 
-component PlantLifeHud
+component PlantLifeHud:
   resource hud = exactSurface("world") as shape Hud
   state panel = "none"
   state shopQuery = ""
 
-  action togglePanel(name: string)
+  action togglePanel(name: string):
     panel = panel == name ? "none" : name
 
-  action editShopQuery(q: string)
+  action editShopQuery(q: string):
     shopQuery = q
 
-  action clearShopQuery
+  action clearShopQuery:
     shopQuery = ""
 
-  action closePanel
+  action closePanel:
     panel = "none"
 
-  action say(cmd: string)
+  action say(cmd: string):
     postMessage(cmd, "world")
 
-  action buy(kind: number)
+  action buy(kind: number):
     postMessage(`buy ${kind}`, "world")
 
-  action hold(kind: number)
+  action hold(kind: number):
     postMessage(`hold ${kind}`, "world")
 
-  action sell(serial: number)
+  action sell(serial: number):
     postMessage(`sell ${serial}`, "world")
 
-  action compost(serial: number)
+  action compost(serial: number):
     postMessage(`compost ${serial}`, "world")
 
-  action page(first: number)
+  action page(first: number):
     postMessage(`page ${first}`, "world")
 
-  action setLook(index: number)
+  action setLook(index: number):
     postMessage(`look ${index}`, "world")
 
-  view
-    canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas"
+  view:
+    canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas":
       // Top floating status bar + camera / look controls
-      row position="absolute" top=12 left=12 right=12 justify-content="space-between" align-items="center" gap=8 flex-wrap="wrap" pointer-events="none"
+      row position="absolute" top=12 left=12 right=12 justify-content="space-between" align-items="center" gap=8 flex-wrap="wrap" pointer-events="none":
         // Left status capsule
-        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=12 padding-top=8 padding-bottom=8 padding-left=12 padding-right=12 gap=10 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="status-bar"
-          row gap=5 align-items="center"
-            image "symbol:icon.coins" width=14 height=14 color="#f5cb5c" aria-hidden=true testId="icon-coins"
-            text `${hud.coins}c` font-size=15 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums" testId="coins"
+        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=12 padding-top=8 padding-bottom=8 padding-left=12 padding-right=12 gap=10 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="status-bar":
+          row gap=5 align-items="center":
+            image "symbol:icon.coins" width=14
+              height=14
+              color="#f5cb5c"
+              aria-hidden=true
+              testId="icon-coins"
+            text `${hud.coins}c` font-size=15
+              font-weight=700
+              color="#f5cb5c"
+              font-variant-numeric="tabular-nums"
+              testId="coins"
           text "|" font-size=12 color="#557060"
-          row gap=5 align-items="center"
+          row gap=5 align-items="center":
             image "symbol:icon.leaf" width=13 height=13 color="#8ee09c" aria-hidden=true
-            text `Held: ${hud.heldName} (${hud.heldCount})` font-size=13 font-weight=600 color="#e6f4ea" font-variant-numeric="tabular-nums" testId="held"
+            text `Held: ${hud.heldName} (${hud.heldCount})` font-size=13
+              font-weight=600
+              color="#e6f4ea"
+              font-variant-numeric="tabular-nums"
+              testId="held"
           text "|" font-size=12 color="#557060"
-          row gap=4 align-items="center"
+          row gap=4 align-items="center":
             image "symbol:icon.drop" width=12 height=13 color="#7cc4fa" aria-hidden=true
-            text `Water ${hud.water}/${hud.waterMax}` font-size=13 font-weight=500 color="#7cc4fa" font-variant-numeric="tabular-nums"
-          text `Food ${hud.food}/${hud.foodMax}` font-size=13 font-weight=500 color="#9ae6b4" font-variant-numeric="tabular-nums"
+            text `Water ${hud.water}/${hud.waterMax}` font-size=13
+              font-weight=500
+              color="#7cc4fa"
+              font-variant-numeric="tabular-nums"
+          text `Food ${hud.food}/${hud.foodMax}` font-size=13
+            font-weight=500
+            color="#9ae6b4"
+            font-variant-numeric="tabular-nums"
           text "|" font-size=12 color="#557060"
-          row gap=4 align-items="center"
+          row gap=4 align-items="center":
             image "symbol:bag-fill" width=12 height=13 color="#cfe3d6" aria-hidden=true
-            text `Bag ${hud.bag} (${hud.bagValue}c)` font-size=13 font-weight=500 color="#e2ece6" font-variant-numeric="tabular-nums"
+            text `Bag ${hud.bag} (${hud.bagValue}c)` font-size=13
+              font-weight=500
+              color="#e2ece6"
+              font-variant-numeric="tabular-nums"
           text "|" font-size=12 color="#557060"
-          text `${hud.timeLabel} · ${hud.sky}` font-size=13 font-weight=500 color="#cbdcd2" font-variant-numeric="tabular-nums"
+          text `${hud.timeLabel} · ${hud.sky}` font-size=13
+            font-weight=500
+            color="#cbdcd2"
+            font-variant-numeric="tabular-nums"
 
         // Right camera & visual look capsule
-        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=12 padding-top=6 padding-bottom=6 padding-left=8 padding-right=8 gap=6 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto"
-          button press=say("look next") min-width=44 min-height=44 background-color="#1d3326" border="1px solid #68a66c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-look"
+        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=12 padding-top=6 padding-bottom=6 padding-left=8 padding-right=8 gap=6 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto":
+          button press=say("look next") min-width=44 min-height=44 background-color="#1d3326" border="1px solid #68a66c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-look":
             text `Look: ${hud.lookName}` font-size=12 font-weight=600 color="#d7f3df"
-          button press=say("overview") min-width=44 min-height=44 background-color=(hud.overview ? "#2e7d52" : "#1a2b22") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-overview"
+          button press=say("overview") min-width=44 min-height=44 background-color=(hud.overview ? "#2e7d52" : "#1a2b22") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-overview":
             text "Overview" font-size=12 font-weight=600 color="#eef7f0"
-          button press=say("closeup") min-width=44 min-height=44 background-color=(hud.closeup ? "#2e7d52" : "#1a2b22") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-closeup"
+          button press=say("closeup") min-width=44 min-height=44 background-color=(hud.closeup ? "#2e7d52" : "#1a2b22") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-closeup":
             text "Close-up" font-size=12 font-weight=600 color="#eef7f0"
 
       // Live action feedback toast
-      if hud.note != ""
-        row position="absolute" top=58 left=14 background-color="#18271ee8" border="1px solid #f5cb5c88" border-radius=10 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 pointer-events="none" testId="toast"
+      if hud.note != "":
+        row position="absolute" top=58 left=14 background-color="#18271ee8" border="1px solid #f5cb5c88" border-radius=10 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 pointer-events="none" testId="toast":
           text hud.note font-size=12 font-weight=600 color="#fae3a1"
 
       // Interactive right-hand drawer panel (Shop / Bag / Market / Garden)
-      if panel == "shop"
-        column position="absolute" top=62 right=14 width=410 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=9 pointer-events="auto" testId="panel-shop"
-          row justify-content="space-between" align-items="center"
-            row gap=8 align-items="center"
+      if panel == "shop":
+        column position="absolute" top=62 right=14 width=410 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=9 pointer-events="auto" testId="panel-shop":
+          row justify-content="space-between" align-items="center":
+            row gap=8 align-items="center":
               image "symbol:icon.storefront" width=15 height=15 color="#8ee09c" aria-hidden=true
               text "Seed Shop" font-size=15 font-weight=700 color="#f2fbf4"
-              text `Restock ${hud.restockS}s` font-size=12 color="#94b8a0" font-variant-numeric="tabular-nums"
-            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9 testId="btn-close-panel"
+              text `Restock ${hud.restockS}s` font-size=12
+                color="#94b8a0"
+                font-variant-numeric="tabular-nums"
+            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9 testId="btn-close-panel":
               text "Close" font-size=12 font-weight=600 color="#dcece2"
-          row background-color="#15241be6" border="1px solid #68a66c55" border-radius=8 padding-top=5 padding-bottom=5 padding-left=9 padding-right=8 gap=7 align-items="center"
+          row background-color="#15241be6" border="1px solid #68a66c55" border-radius=8 padding-top=5 padding-bottom=5 padding-left=9 padding-right=8 gap=7 align-items="center":
             image "symbol:search" width=13 height=13 color="#8fb59c" aria-hidden=true
-            input appearance="none" value=shopQuery input=editShopQuery placeholder="Search 14 crops by name or rarity..." aria-label="Search crops" testId="shop-search" flex=1 height=19 font-size=12 color="#eef7f0"
-            if shopQuery != ""
-              button press=clearShopQuery background-color="#22362a" border="1px solid #68a66c55" border-radius=6 padding-top=2 padding-bottom=2 padding-left=7 padding-right=7 testId="shop-search-clear"
+            input appearance="none"
+              value=shopQuery
+              input=editShopQuery
+              placeholder="Search 14 crops by name or rarity..."
+              aria-label="Search crops"
+              testId="shop-search"
+              flex=1
+              height=19
+              font-size=12
+              color="#eef7f0"
+            if shopQuery != "":
+              button press=clearShopQuery background-color="#22362a" border="1px solid #68a66c55" border-radius=6 padding-top=2 padding-bottom=2 padding-left=7 padding-right=7 testId="shop-search-clear":
                 text "Clear" font-size=11 font-weight=600 color="#dcece2"
-          scroll height=440 width="100%" testId="shop-scroll"
-            column gap=5 padding-right=6
-              for item in hud.shop key=item.kind
-                if shopQuery == "" or item.name.toLowerCase().includes(shopQuery.toLowerCase()) or item.rarity.toLowerCase().includes(shopQuery.toLowerCase())
-                  row background-color=(item.held ? "#1d3829e6" : "#16261de0") border=(item.held ? "1px solid #f5cb5c88" : "1px solid #ffffff1a") border-radius=9 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center" gap=8
-                    column gap=1
-                      row gap=6 align-items="center"
+          scroll height=440 width="100%" testId="shop-scroll":
+            column gap=5 padding-right=6:
+              for item in hud.shop key=item.kind:
+                if shopQuery == "" || item.name.toLowerCase().includes(shopQuery.toLowerCase()) || item.rarity.toLowerCase().includes(shopQuery.toLowerCase()):
+                  row background-color=(item.held ? "#1d3829e6" : "#16261de0") border=(item.held ? "1px solid #f5cb5c88" : "1px solid #ffffff1a") border-radius=9 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center" gap=8:
+                    column gap=1:
+                      row gap=6 align-items="center":
                         text item.name font-size=13 font-weight=600 color="#eef7f0"
-                        text `${item.price}c` font-size=12 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums"
+                        text `${item.price}c` font-size=12
+                          font-weight=700
+                          color="#f5cb5c"
+                          font-variant-numeric="tabular-nums"
                         text item.rarity font-size=10 font-weight=600 color="#7fa38c"
-                      text `Grow ${item.growS}s · Stock ${item.stock} · Owned ${item.owned}` font-size=11 color="#9db8a6" font-variant-numeric="tabular-nums"
-                    row gap=6 align-items="center"
-                      if item.owned > 0
-                        button press=hold(item.kind) background-color=(item.held ? "#8c6d1f" : "#243b2e") border="1px solid #ffffff26" border-radius=7 padding-top=4 padding-bottom=4 padding-left=8 padding-right=8
-                          text (item.held ? "Held" : "Hold") font-size=11 font-weight=600 color="#f4faf5"
-                      button press=buy(item.kind) background-color=(item.affordable ? "#2e7d52" : "#222e27") border="1px solid #ffffff24" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10 testId=`buy-${item.kind}`
-                        text "Buy" font-size=11 font-weight=700 color=(item.affordable ? "#ffffff" : "#708578")
+                      text `Grow ${item.growS}s · Stock ${item.stock} · Owned ${item.owned}` font-size=11
+                        color="#9db8a6"
+                        font-variant-numeric="tabular-nums"
+                    row gap=6 align-items="center":
+                      if item.owned > 0:
+                        button press=hold(item.kind) background-color=(item.held ? "#8c6d1f" : "#243b2e") border="1px solid #ffffff26" border-radius=7 padding-top=4 padding-bottom=4 padding-left=8 padding-right=8:
+                          text (item.held ? "Held" : "Hold") font-size=11
+                            font-weight=600
+                            color="#f4faf5"
+                      button press=buy(item.kind) background-color=(item.affordable ? "#2e7d52" : "#222e27") border="1px solid #ffffff24" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10 testId=`buy-${item.kind}`:
+                        text "Buy" font-size=11
+                          font-weight=700
+                          color=(item.affordable ? "#ffffff" : "#708578")
 
-      if panel == "bag"
-        column position="absolute" top=62 right=14 width=400 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-bag"
-          row justify-content="space-between" align-items="center"
-            row gap=10 align-items="center"
-              text `Backpack (${hud.bag})` font-size=15 font-weight=700 color="#f2fbf4" font-variant-numeric="tabular-nums"
-              text `${hud.bagValue}c` font-size=13 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums"
-            row gap=6 align-items="center"
-              if hud.bag > 0
-                button press=say("sell_all") background-color="#b8860b" border="1px solid #f5cb5c88" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9 testId="btn-sell-all"
+      if panel == "bag":
+        column position="absolute" top=62 right=14 width=400 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-bag":
+          row justify-content="space-between" align-items="center":
+            row gap=10 align-items="center":
+              text `Backpack (${hud.bag})` font-size=15
+                font-weight=700
+                color="#f2fbf4"
+                font-variant-numeric="tabular-nums"
+              text `${hud.bagValue}c` font-size=13
+                font-weight=700
+                color="#f5cb5c"
+                font-variant-numeric="tabular-nums"
+            row gap=6 align-items="center":
+              if hud.bag > 0:
+                button press=say("sell_all") background-color="#b8860b" border="1px solid #f5cb5c88" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9 testId="btn-sell-all":
                   text "Sell All" font-size=11 font-weight=700 color="#fffdf5"
-              button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9
+              button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9:
                 text "Close" font-size=12 font-weight=600 color="#dcece2"
-          if hud.bag == 0
-            text "Your backpack is empty — harvest ripe fruit to sell or compost." font-size=12 color="#9db8a6"
-          if hud.bag > 0
-            column gap=5
-              for f in hud.bagRows key=f.serial
-                row background-color="#16261de0" border="1px solid #ffffff1a" border-radius=9 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center" gap=8
-                  column gap=1
-                    row gap=6 align-items="center"
+          if hud.bag == 0:
+            text "Your backpack is empty — harvest ripe fruit to sell or compost." font-size=12
+              color="#9db8a6"
+          if hud.bag > 0:
+            column gap=5:
+              for f in hud.bagRows key=f.serial:
+                row background-color="#16261de0" border="1px solid #ffffff1a" border-radius=9 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center" gap=8:
+                  column gap=1:
+                    row gap=6 align-items="center":
                       text f.name font-size=13 font-weight=600 color="#eef7f0"
-                      text `${f.value}c` font-size=12 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums"
-                    text (f.muts != "" ? `${f.grams}g · ${f.muts}` : `${f.grams}g`) font-size=11 color="#9db8a6" font-variant-numeric="tabular-nums"
-                  row gap=5 align-items="center"
-                    button press=compost(f.serial) background-color="#253b2f" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=8 padding-right=8
+                      text `${f.value}c` font-size=12
+                        font-weight=700
+                        color="#f5cb5c"
+                        font-variant-numeric="tabular-nums"
+                    text (f.muts != "" ? `${f.grams}g · ${f.muts}` : `${f.grams}g`) font-size=11
+                      color="#9db8a6"
+                      font-variant-numeric="tabular-nums"
+                  row gap=5 align-items="center":
+                    button press=compost(f.serial) background-color="#253b2f" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=8 padding-right=8:
                       text "Compost" font-size=11 font-weight=600 color="#d7f3df"
-                    button press=sell(f.serial) background-color="#2e7d52" border="1px solid #68a66c66" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9
+                    button press=sell(f.serial) background-color="#2e7d52" border="1px solid #68a66c66" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9:
                       text "Sell" font-size=11 font-weight=700 color="#ffffff"
-            if hud.bagPages > 1
-              row justify-content="space-between" align-items="center" padding-top=4
-                button press=page(hud.bagPrevFirst) background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10
+            if hud.bagPages > 1:
+              row justify-content="space-between" align-items="center" padding-top=4:
+                button press=page(hud.bagPrevFirst) background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10:
                   text "Prev" font-size=11 font-weight=600 color="#e6f4ea"
-                text `Page ${hud.bagPage} / ${hud.bagPages}` font-size=12 color="#a9c4b2" font-variant-numeric="tabular-nums"
-                button press=page(hud.bagNextFirst) background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10
+                text `Page ${hud.bagPage} / ${hud.bagPages}` font-size=12
+                  color="#a9c4b2"
+                  font-variant-numeric="tabular-nums"
+                button press=page(hud.bagNextFirst) background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=10 padding-right=10:
                   text "Next" font-size=11 font-weight=600 color="#e6f4ea"
 
-      if panel == "market"
-        column position="absolute" top=62 right=14 width=400 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-market"
-          row justify-content="space-between" align-items="center"
-            row gap=10 align-items="center"
+      if panel == "market":
+        column position="absolute" top=62 right=14 width=400 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-market":
+          row justify-content="space-between" align-items="center":
+            row gap=10 align-items="center":
               text "Market Orders" font-size=15 font-weight=700 color="#f2fbf4"
-              text `${hud.orders}/${hud.ordersTotal}` font-size=12 color="#94b8a0" font-variant-numeric="tabular-nums"
-            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9
+              text `${hud.orders}/${hud.ordersTotal}` font-size=12
+                color="#94b8a0"
+                font-variant-numeric="tabular-nums"
+            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9:
               text "Close" font-size=12 font-weight=600 color="#dcece2"
-          if not hud.ordersDone
-            column background-color="#1b3024e6" border="1px solid #f5cb5c77" border-radius=10 padding=10 gap=8
-              row justify-content="space-between" align-items="center"
-                text `Current: ${hud.orderCount} × ${hud.orderName}` font-size=13 font-weight=700 color="#f7e3a1"
-                text `+${hud.orderBonus}c bonus` font-size=12 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums"
-              text `Carried in bag: ${hud.carried} / ${hud.orderCount}` font-size=12 color="#c5decb" font-variant-numeric="tabular-nums"
-              row gap=8 align-items="center"
-                button press=say("deliver") background-color=(hud.orderReady ? "#2e7d52" : "#223029") border="1px solid #68a66c66" border-radius=8 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-deliver"
-                  text (hud.orderReady ? "Deliver Order" : "Need More Fruit") font-size=12 font-weight=700 color=(hud.orderReady ? "#ffffff" : "#7e9687")
-                if hud.orderKind >= 0
-                  button press=hold(hud.orderKind) background-color="#243b2e" border="1px solid #ffffff26" border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10
+          if !hud.ordersDone:
+            column background-color="#1b3024e6" border="1px solid #f5cb5c77" border-radius=10 padding=10 gap=8:
+              row justify-content="space-between" align-items="center":
+                text `Current: ${hud.orderCount} × ${hud.orderName}` font-size=13
+                  font-weight=700
+                  color="#f7e3a1"
+                text `+${hud.orderBonus}c bonus` font-size=12
+                  font-weight=700
+                  color="#f5cb5c"
+                  font-variant-numeric="tabular-nums"
+              text `Carried in bag: ${hud.carried} / ${hud.orderCount}` font-size=12
+                color="#c5decb"
+                font-variant-numeric="tabular-nums"
+              row gap=8 align-items="center":
+                button press=say("deliver") background-color=(hud.orderReady ? "#2e7d52" : "#223029") border="1px solid #68a66c66" border-radius=8 padding-top=6 padding-bottom=6 padding-left=12 padding-right=12 testId="btn-deliver":
+                  text (hud.orderReady ? "Deliver Order" : "Need More Fruit") font-size=12
+                    font-weight=700
+                    color=(hud.orderReady ? "#ffffff" : "#7e9687")
+                if hud.orderKind >= 0:
+                  button press=hold(hud.orderKind) background-color="#243b2e" border="1px solid #ffffff26" border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10:
                     text `Hold ${hud.orderName}` font-size=12 font-weight=600 color="#e6f4ea"
-          column gap=5
-            for req in hud.marketRows key=req.index
-              row background-color=(req.current ? "#1e3729e6" : "#15231be0") border=(req.current ? "1px solid #f5cb5c77" : "1px solid #ffffff16") border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center"
-                text `#${req.index}  ${req.count} × ${req.name}` font-size=12 font-weight=600 color=(req.done ? "#7d9c88" : "#eef7f0") font-variant-numeric="tabular-nums"
-                text (req.done ? "Done" : `+${req.bonus}c`) font-size=12 font-weight=700 color=(req.done ? "#68c182" : "#f5cb5c") font-variant-numeric="tabular-nums"
+          column gap=5:
+            for req in hud.marketRows key=req.index:
+              row background-color=(req.current ? "#1e3729e6" : "#15231be0") border=(req.current ? "1px solid #f5cb5c77" : "1px solid #ffffff16") border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 justify-content="space-between" align-items="center":
+                text `#${req.index}  ${req.count} × ${req.name}` font-size=12
+                  font-weight=600
+                  color=(req.done ? "#7d9c88" : "#eef7f0")
+                  font-variant-numeric="tabular-nums"
+                text (req.done ? "Done" : `+${req.bonus}c`) font-size=12
+                  font-weight=700
+                  color=(req.done ? "#68c182" : "#f5cb5c")
+                  font-variant-numeric="tabular-nums"
 
-      if panel == "garden"
-        column position="absolute" top=62 right=14 width=380 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-garden"
-          row justify-content="space-between" align-items="center"
+      if panel == "garden":
+        column position="absolute" top=62 right=14 width=380 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=10 pointer-events="auto" testId="panel-garden":
+          row justify-content="space-between" align-items="center":
             text "Garden & View" font-size=15 font-weight=700 color="#f2fbf4"
-            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9
+            button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9:
               text "Close" font-size=12 font-weight=600 color="#dcece2"
-          column background-color="#16261de0" border="1px solid #ffffff18" border-radius=10 padding=10 gap=4
-            text `Plot Grid: ${hud.size} × ${hud.size}` font-size=13 font-weight=600 color="#eef7f0" font-variant-numeric="tabular-nums"
-            text `Plants ${hud.plants} · Fruit ${hud.fruit} · Ripe ${hud.ripe} · Mutated ${hud.mutated}` font-size=12 color="#a9c4b2" font-variant-numeric="tabular-nums"
-            text `Harvested ${hud.harvested} · Lifetime Earned ${hud.earned}c` font-size=12 color="#a9c4b2" font-variant-numeric="tabular-nums"
-          row gap=8 align-items="center"
-            button press=say("expand") background-color=(hud.canExpand ? "#2e7d52" : "#223029") border="1px solid #68a66c55" border-radius=8 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-expand"
-              text (hud.expandCost > 0 ? `Expand (${hud.expandCost}c)` : "Max Size") font-size=12 font-weight=700 color=(hud.canExpand ? "#ffffff" : "#7e9687")
-            button press=say("away 3600") background-color="#274359" border="1px solid #7cc4fa66" border-radius=8 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-away"
+          column background-color="#16261de0" border="1px solid #ffffff18" border-radius=10 padding=10 gap=4:
+            text `Plot Grid: ${hud.size} × ${hud.size}` font-size=13
+              font-weight=600
+              color="#eef7f0"
+              font-variant-numeric="tabular-nums"
+            text `Plants ${hud.plants} · Fruit ${hud.fruit} · Ripe ${hud.ripe} · Mutated ${hud.mutated}` font-size=12
+              color="#a9c4b2"
+              font-variant-numeric="tabular-nums"
+            text `Harvested ${hud.harvested} · Lifetime Earned ${hud.earned}c` font-size=12
+              color="#a9c4b2"
+              font-variant-numeric="tabular-nums"
+          row gap=8 align-items="center":
+            button press=say("expand") background-color=(hud.canExpand ? "#2e7d52" : "#223029") border="1px solid #68a66c55" border-radius=8 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-expand":
+              text (hud.expandCost > 0 ? `Expand (${hud.expandCost}c)` : "Max Size") font-size=12
+                font-weight=700
+                color=(hud.canExpand ? "#ffffff" : "#7e9687")
+            button press=say("away 3600") background-color="#274359" border="1px solid #7cc4fa66" border-radius=8 padding-top=6 padding-bottom=6 padding-left=11 padding-right=11 testId="btn-away":
               text "Away +1h" font-size=12 font-weight=700 color="#dff1ff"
-            button press=say("smooth") background-color=(hud.smooth ? "#2e7d52" : "#223029") border="1px solid #68a66c55" border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 testId="btn-smooth"
-              text (hud.smooth ? "Smooth: On" : "Smooth: Off") font-size=12 font-weight=600 color="#eef7f0"
-          column gap=5
+            button press=say("smooth") background-color=(hud.smooth ? "#2e7d52" : "#223029") border="1px solid #68a66c55" border-radius=8 padding-top=6 padding-bottom=6 padding-left=10 padding-right=10 testId="btn-smooth":
+              text (hud.smooth ? "Smooth: On" : "Smooth: Off") font-size=12
+                font-weight=600
+                color="#eef7f0"
+          column gap=5:
             text "Lighting & Look Preset" font-size=12 font-weight=600 color="#a9c4b2"
-            row gap=6
-              button press=setLook(0) background-color=(hud.look == 0 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9
+            row gap=6:
+              button press=setLook(0) background-color=(hud.look == 0 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9:
                 text "Art pass" font-size=11 font-weight=600 color="#eef7f0"
-              button press=setLook(1) background-color=(hud.look == 1 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9
+              button press=setLook(1) background-color=(hud.look == 1 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9:
                 text "Golden" font-size=11 font-weight=600 color="#eef7f0"
-              button press=setLook(2) background-color=(hud.look == 2 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9
+              button press=setLook(2) background-color=(hud.look == 2 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9:
                 text "Storybook" font-size=11 font-weight=600 color="#eef7f0"
-              button press=setLook(3) background-color=(hud.look == 3 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9
+              button press=setLook(3) background-color=(hud.look == 3 ? "#2e7d52" : "#1c2e24") border="1px solid #68a66c55" border-radius=7 padding-top=5 padding-bottom=5 padding-left=9 padding-right=9:
                 text "Classic" font-size=11 font-weight=600 color="#eef7f0"
 
       // Bottom floating prompt + quick actions + panel tabs
-      row position="absolute" bottom=12 left=12 right=12 justify-content="space-between" align-items="flex-end" gap=8 flex-wrap="wrap" pointer-events="none"
+      row position="absolute" bottom=12 left=12 right=12 justify-content="space-between" align-items="flex-end" gap=8 flex-wrap="wrap" pointer-events="none":
         // Left underfoot prompt & care controls
-        column background-color="#0f1a14de" border="1px solid #f5cb5c66" border-radius=13 padding-top=9 padding-bottom=9 padding-left=12 padding-right=12 gap=7 max-width="100%" pointer-events="auto" testId="action-bar"
-          column gap=2
+        column background-color="#0f1a14de" border="1px solid #f5cb5c66" border-radius=13 padding-top=9 padding-bottom=9 padding-left=12 padding-right=12 gap=7 max-width="100%" pointer-events="auto" testId="action-bar":
+          column gap=2:
             text hud.prompt font-size=14 font-weight=700 color="#f7faf8" testId="prompt"
             text hud.hint font-size=12 color="#a4c2af"
-          row gap=6 align-items="center" flex-wrap="wrap"
-            button press=say("act") min-width=44 min-height=44 background-color=(hud.canAct ? "#2e7d52" : "#1d3025") border="1px solid #68a66c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=11 testId="btn-act"
+          row gap=6 align-items="center" flex-wrap="wrap":
+            button press=say("act") min-width=44 min-height=44 background-color=(hud.canAct ? "#2e7d52" : "#1d3025") border="1px solid #68a66c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=11 testId="btn-act":
               text "Act (E)" font-size=12 font-weight=700 color="#ffffff"
-            button press=say("water") min-width=44 min-height=44 background-color=(hud.waterReady ? "#2563eb" : "#1d2c36") border="1px solid #7cc4fa55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-water"
+            button press=say("water") min-width=44 min-height=44 background-color=(hud.waterReady ? "#2563eb" : "#1d2c36") border="1px solid #7cc4fa55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-water":
               text "Water (R)" font-size=12 font-weight=600 color="#e6f2ff"
-            if hud.refillReady
-              button press=say("refill") min-width=44 min-height=44 background-color="#1d6fa5" border="1px solid #7cc4fa88" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-refill"
+            if hud.refillReady:
+              button press=say("refill") min-width=44 min-height=44 background-color="#1d6fa5" border="1px solid #7cc4fa88" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-refill":
                 text "Refill" font-size=12 font-weight=700 color="#ffffff"
-            button press=say("feed") min-width=44 min-height=44 background-color=(hud.feedReady ? "#2e7d52" : "#1d3025") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-feed"
+            button press=say("feed") min-width=44 min-height=44 background-color=(hud.feedReady ? "#2e7d52" : "#1d3025") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-feed":
               text "Feed (F)" font-size=12 font-weight=600 color="#e6f4ea"
-            button press=say("harvest_all") min-width=44 min-height=44 background-color=(hud.ripe > 0 ? "#b8860b" : "#1f2e25") border="1px solid #f5cb5c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-harvest-all"
-              text (hud.ripe > 0 ? `Harvest All (${hud.ripe})` : "Harvest All") font-size=12 font-weight=700 color="#fff8e1"
+            button press=say("harvest_all") min-width=44 min-height=44 background-color=(hud.ripe > 0 ? "#b8860b" : "#1f2e25") border="1px solid #f5cb5c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=10 padding-right=10 testId="btn-harvest-all":
+              text (hud.ripe > 0 ? `Harvest All (${hud.ripe})` : "Harvest All") font-size=12
+                font-weight=700
+                color="#fff8e1"
 
         // Right panel toggles
-        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=13 padding-top=7 padding-bottom=7 padding-left=8 padding-right=8 gap=6 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="panel-tabs"
-          button press=togglePanel("shop") min-width=44 min-height=44 background-color=(panel == "shop" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-shop"
-            row gap=5 align-items="center"
+        row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=13 padding-top=7 padding-bottom=7 padding-left=8 padding-right=8 gap=6 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="panel-tabs":
+          button press=togglePanel("shop") min-width=44 min-height=44 background-color=(panel == "shop" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-shop":
+            row gap=5 align-items="center":
               image "symbol:icon.storefront" width=13 height=13 color="#c7f0d2" aria-hidden=true
               text "Shop" font-size=13 font-weight=700 color="#f2fbf4"
-          button press=togglePanel("bag") min-width=44 min-height=44 background-color=(panel == "bag" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-bag"
-            row gap=5 align-items="center"
+          button press=togglePanel("bag") min-width=44 min-height=44 background-color=(panel == "bag" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-bag":
+            row gap=5 align-items="center":
               image "symbol:bag-fill" width=12 height=13 color="#c7f0d2" aria-hidden=true
-              text `Bag (${hud.bag})` font-size=13 font-weight=700 color="#f2fbf4" font-variant-numeric="tabular-nums"
-          button press=togglePanel("market") min-width=44 min-height=44 background-color=(panel == "market" ? "#2e7d52" : (hud.orderReady ? "#8c6d1f" : "#1b2e23")) border="1px solid #f5cb5c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-market"
-            row gap=5 align-items="center"
+              text `Bag (${hud.bag})` font-size=13
+                font-weight=700
+                color="#f2fbf4"
+                font-variant-numeric="tabular-nums"
+          button press=togglePanel("market") min-width=44 min-height=44 background-color=(panel == "market" ? "#2e7d52" : (hud.orderReady ? "#8c6d1f" : "#1b2e23")) border="1px solid #f5cb5c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-market":
+            row gap=5 align-items="center":
               image "symbol:icon.clipboard" width=12 height=13 color="#f5cb5c" aria-hidden=true
               text "Market" font-size=13 font-weight=700 color="#f2fbf4"
-          button press=togglePanel("garden") min-width=44 min-height=44 background-color=(panel == "garden" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-garden"
-            row gap=5 align-items="center"
+          button press=togglePanel("garden") min-width=44 min-height=44 background-color=(panel == "garden" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-garden":
+            row gap=5 align-items="center":
               image "symbol:sparkles" width=13 height=13 color="#c7f0d2" aria-hidden=true
               text "Garden" font-size=13 font-weight=700 color="#f2fbf4"

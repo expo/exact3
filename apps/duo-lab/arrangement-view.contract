@@ -1,17 +1,18 @@
 use PaneViewport, paneDirection from "./arrangement.contract"
 
 
-shape ArrangementSettings
-  layout: string
-  titleDisplay: string
-  barMinimization: string
-  safeAreaAdjustment: string
-  contentScroll: string
+type ArrangementSettings = {
+  layout: string,
+  titleDisplay: string,
+  barMinimization: string,
+  safeAreaAdjustment: string,
+  contentScroll: string,
+}
 
-fn rowNumber(n: number): string = n < 10 ? `00${n}` : n < 100 ? `0${n}` : `${n}`
+fn rowNumber(n: number) -> string = n < 10 ? `00${n}` : n < 100 ? `0${n}` : `${n}`
 
-component ArrangementView
-  props
+component ArrangementView:
+  props:
     routeKey: string
     depth: number
     native: bool
@@ -22,92 +23,238 @@ component ArrangementView
   derive key = `arrangement-${routeKey}`
   derive prefix = `arrangement-${depth}`
   derive title = depth == 1 ? "Arrangement" : `Arrangement ${depth}`
-  action layout(value: string)
+  action layout(value: string):
     settings = ArrangementSettings(settings, layout=value)
-  action titleDisplay(value: string)
+  action titleDisplay(value: string):
     settings = ArrangementSettings(settings, titleDisplay=value)
-  action barMinimization(value: string)
+  action barMinimization(value: string):
     settings = ArrangementSettings(settings, barMinimization=value)
-  action safeAreaAdjustment(value: string)
+  action safeAreaAdjustment(value: string):
     settings = ArrangementSettings(settings, safeAreaAdjustment=value)
-  action contentScroll(value: string)
+  action contentScroll(value: string):
     settings = ArrangementSettings(settings, contentScroll=value)
-  view
-    column navigationKey=routeKey testId=`${prefix}-screen` data-title-display=settings.titleDisplay data-bar-minimization=settings.barMinimization data-safe-area-adjustment=settings.safeAreaAdjustment data-content-scroll=(settings.contentScroll == "automatic" ? "" : `${key}-${settings.contentScroll}`) position="absolute" inset=0
-      header display="flex" align-items="center" gap=8 padding="8px 16px"
+  view:
+    column navigationKey=routeKey testId=`${prefix}-screen` data-title-display=settings.titleDisplay data-bar-minimization=settings.barMinimization data-safe-area-adjustment=settings.safeAreaAdjustment data-content-scroll=(settings.contentScroll == "automatic" ? "" : `${key}-${settings.contentScroll}`) position="absolute" inset=0:
+      header display="flex" align-items="center" gap=8 padding="8px 16px":
         text title role="heading" aria-level=2 flex=1 testId=`${prefix}-title`
-        if native
-          button popovertarget=`${key}-layout` aria-label="Layout" testId=`${prefix}-layout-button`
+        if native:
+          button popovertarget=`${key}-layout` aria-label="Layout" testId=`${prefix}-layout-button`:
             image "symbol:icon.split"
-          button popovertarget=`${key}-options` aria-label="Options" testId=`${prefix}-options-button`
+          button popovertarget=`${key}-options` aria-label="Options" testId=`${prefix}-options-button`:
             image "symbol:more"
-        button press=openNext(settings, depth + 1) aria-label="Next" testId=`${prefix}-next`
+        button press=openNext(settings, depth + 1) aria-label="Next" testId=`${prefix}-next`:
           image "symbol:icon.next"
-      if native
-        column id=`${key}-layout` popover="auto" role="menu" position="absolute"
-          Choice(menu=`${key}-layout`, group=`${prefix}-layout`, label="Split Automatic", value="split", chosen=settings.layout, choose=layout)
-          Choice(menu=`${key}-layout`, group=`${prefix}-layout`, label="Split Horizontal", value="horizontal", chosen=settings.layout, choose=layout)
-          Choice(menu=`${key}-layout`, group=`${prefix}-layout`, label="Split Vertical", value="vertical", chosen=settings.layout, choose=layout)
-          Choice(menu=`${key}-layout`, group=`${prefix}-layout`, label="Overlay", value="overlay", chosen=settings.layout, choose=layout)
-        column id=`${key}-options` popover="auto" role="menu" position="absolute"
-          Submenu(label="Content Scroll View", menu=`${key}-content-scroll`, name=`${prefix}-content-scroll`)
-          Submenu(label="Title Display", menu=`${key}-title-display`, name=`${prefix}-title-display`)
-          Submenu(label="Bar Minimization", menu=`${key}-bar-minimization`, name=`${prefix}-bar-minimization`)
+      if native:
+        column id=`${key}-layout` popover="auto" role="menu" position="absolute":
+          Choice(
+            menu=`${key}-layout`,
+            group=`${prefix}-layout`,
+            label="Split Automatic",
+            value="split",
+            chosen=settings.layout,
+            choose=layout
+          )
+          Choice(
+            menu=`${key}-layout`,
+            group=`${prefix}-layout`,
+            label="Split Horizontal",
+            value="horizontal",
+            chosen=settings.layout,
+            choose=layout
+          )
+          Choice(
+            menu=`${key}-layout`,
+            group=`${prefix}-layout`,
+            label="Split Vertical",
+            value="vertical",
+            chosen=settings.layout,
+            choose=layout
+          )
+          Choice(
+            menu=`${key}-layout`,
+            group=`${prefix}-layout`,
+            label="Overlay",
+            value="overlay",
+            chosen=settings.layout,
+            choose=layout
+          )
+        column id=`${key}-options` popover="auto" role="menu" position="absolute":
+          Submenu(
+            label="Content Scroll View",
+            menu=`${key}-content-scroll`,
+            name=`${prefix}-content-scroll`
+          )
+          Submenu(
+            label="Title Display",
+            menu=`${key}-title-display`,
+            name=`${prefix}-title-display`
+          )
+          Submenu(
+            label="Bar Minimization",
+            menu=`${key}-bar-minimization`,
+            name=`${prefix}-bar-minimization`
+          )
           Submenu(label="Safe Area Adjustment", menu=`${key}-safe-area`, name=`${prefix}-safe-area`)
-        column id=`${key}-content-scroll` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Content Scroll View"
-          Choice(menu=`${key}-options`, group=`${prefix}-content-scroll`, label="Automatic", value="automatic", chosen=settings.contentScroll, choose=contentScroll)
-          Choice(menu=`${key}-options`, group=`${prefix}-content-scroll`, label="Primary", value="primary", chosen=settings.contentScroll, choose=contentScroll)
-          Choice(menu=`${key}-options`, group=`${prefix}-content-scroll`, label="Secondary", value="secondary", chosen=settings.contentScroll, choose=contentScroll)
-        column id=`${key}-title-display` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Title Display"
-          Choice(menu=`${key}-options`, group=`${prefix}-title-display`, label="Automatic", value="automatic", chosen=settings.titleDisplay, choose=titleDisplay)
-          Choice(menu=`${key}-options`, group=`${prefix}-title-display`, label="Inline", value="inline", chosen=settings.titleDisplay, choose=titleDisplay)
-          Choice(menu=`${key}-options`, group=`${prefix}-title-display`, label="Large", value="large", chosen=settings.titleDisplay, choose=titleDisplay)
-        column id=`${key}-bar-minimization` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Bar Minimization"
-          Choice(menu=`${key}-options`, group=`${prefix}-bar-minimization`, label="Automatic", value="automatic", chosen=settings.barMinimization, choose=barMinimization)
-          Choice(menu=`${key}-options`, group=`${prefix}-bar-minimization`, label="Never", value="never", chosen=settings.barMinimization, choose=barMinimization)
-          Choice(menu=`${key}-options`, group=`${prefix}-bar-minimization`, label="On Scroll Down", value="on-scroll-down", chosen=settings.barMinimization, choose=barMinimization)
-          Choice(menu=`${key}-options`, group=`${prefix}-bar-minimization`, label="On Scroll Up", value="on-scroll-up", chosen=settings.barMinimization, choose=barMinimization)
-        column id=`${key}-safe-area` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Safe Area Adjustment"
-          Choice(menu=`${key}-options`, group=`${prefix}-safe-area`, label="Automatic", value="automatic", chosen=settings.safeAreaAdjustment, choose=safeAreaAdjustment)
-          Choice(menu=`${key}-options`, group=`${prefix}-safe-area`, label="Enabled", value="enabled", chosen=settings.safeAreaAdjustment, choose=safeAreaAdjustment)
-          Choice(menu=`${key}-options`, group=`${prefix}-safe-area`, label="Disabled", value="disabled", chosen=settings.safeAreaAdjustment, choose=safeAreaAdjustment)
-      column hatch="arranged-panes" data-pane-layout=(native ? settings.layout : "css") testId=`${prefix}-container` flex=1 min-height=0 flex-direction=paneDirection(viewport)
-        ArrangementPane(id=`${key}-primary`, name=`${prefix}-primary`, label="Primary", ground="pane.primary", stripe="pane.primary.stripe", band="pane.primary.band")
-        ArrangementPane(id=`${key}-secondary`, name=`${prefix}-secondary`, label="Secondary", ground="pane.secondary", stripe="pane.secondary.stripe", band="pane.secondary.band")
+        column id=`${key}-content-scroll` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Content Scroll View":
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-content-scroll`,
+            label="Automatic",
+            value="automatic",
+            chosen=settings.contentScroll,
+            choose=contentScroll
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-content-scroll`,
+            label="Primary",
+            value="primary",
+            chosen=settings.contentScroll,
+            choose=contentScroll
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-content-scroll`,
+            label="Secondary",
+            value="secondary",
+            chosen=settings.contentScroll,
+            choose=contentScroll
+          )
+        column id=`${key}-title-display` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Title Display":
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-title-display`,
+            label="Automatic",
+            value="automatic",
+            chosen=settings.titleDisplay,
+            choose=titleDisplay
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-title-display`,
+            label="Inline",
+            value="inline",
+            chosen=settings.titleDisplay,
+            choose=titleDisplay
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-title-display`,
+            label="Large",
+            value="large",
+            chosen=settings.titleDisplay,
+            choose=titleDisplay
+          )
+        column id=`${key}-bar-minimization` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Bar Minimization":
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-bar-minimization`,
+            label="Automatic",
+            value="automatic",
+            chosen=settings.barMinimization,
+            choose=barMinimization
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-bar-minimization`,
+            label="Never",
+            value="never",
+            chosen=settings.barMinimization,
+            choose=barMinimization
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-bar-minimization`,
+            label="On Scroll Down",
+            value="on-scroll-down",
+            chosen=settings.barMinimization,
+            choose=barMinimization
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-bar-minimization`,
+            label="On Scroll Up",
+            value="on-scroll-up",
+            chosen=settings.barMinimization,
+            choose=barMinimization
+          )
+        column id=`${key}-safe-area` popover="auto" role="menu" position="absolute" position-area="right span-bottom" aria-label="Safe Area Adjustment":
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-safe-area`,
+            label="Automatic",
+            value="automatic",
+            chosen=settings.safeAreaAdjustment,
+            choose=safeAreaAdjustment
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-safe-area`,
+            label="Enabled",
+            value="enabled",
+            chosen=settings.safeAreaAdjustment,
+            choose=safeAreaAdjustment
+          )
+          Choice(
+            menu=`${key}-options`,
+            group=`${prefix}-safe-area`,
+            label="Disabled",
+            value="disabled",
+            chosen=settings.safeAreaAdjustment,
+            choose=safeAreaAdjustment
+          )
+      column hatch="arranged-panes" data-pane-layout=(native ? settings.layout : "css") testId=`${prefix}-container` flex=1 min-height=0 flex-direction=paneDirection(viewport):
+        ArrangementPane(
+          id=`${key}-primary`,
+          name=`${prefix}-primary`,
+          label="Primary",
+          ground="pane.primary",
+          stripe="pane.primary.stripe",
+          band="pane.primary.band"
+        )
+        ArrangementPane(
+          id=`${key}-secondary`,
+          name=`${prefix}-secondary`,
+          label="Secondary",
+          ground="pane.secondary",
+          stripe="pane.secondary.stripe",
+          band="pane.secondary.band"
+        )
 
-component Choice
-  props
+component Choice:
+  props:
     menu: string
     group: string
     label: string
     value: string
     chosen: string
     choose: action
-  view
-    button press=choose(value) role="menuitemradio" aria-checked=(chosen == value) popovertarget=menu popovertargetaction="hide" testId=`${group}-${value}`
+  view:
+    button press=choose(value) role="menuitemradio" aria-checked=(chosen == value) popovertarget=menu popovertargetaction="hide" testId=`${group}-${value}`:
       text label
 
-component Submenu
-  props
+component Submenu:
+  props:
     label: string
     menu: string
     name: string
-  view
-    button popovertarget=menu role="menuitem" aria-haspopup="menu" testId=`${name}-opener`
+  view:
+    button popovertarget=menu role="menuitem" aria-haspopup="menu" testId=`${name}-opener`:
       text label
       text "›" aria-hidden=true
 
-component ArrangementPane
-  props
+component ArrangementPane:
+  props:
     id: string
     name: string
     label: string
     ground: string
     stripe: string
     band: string
-  view
-    scroll id=id hatch="arrangement-pane" testId=name flex="1 1 0%" width="100%" height="100%" min-width=0 min-height=0 background-color=ground
-      for i in range(150) key=i
-        column gap=4 padding="16px 20px" background-color=((i + 1) % 2 == 0 ? stripe : band) testId=`${name}-row-${i + 1}`
+  view:
+    scroll id=id hatch="arrangement-pane" testId=name flex="1 1 0%" width="100%" height="100%" min-width=0 min-height=0 background-color=ground:
+      for i in range(150) key=i:
+        column gap=4 padding="16px 20px" background-color=((i + 1) % 2 == 0 ? stripe : band) testId=`${name}-row-${i + 1}`:
           text `${label} ${rowNumber(i + 1)}` font="-exact-body"
-          text "Scroll this pane independently." font="-exact-subheadline" color="-exact-secondary-label"
+          text "Scroll this pane independently." font="-exact-subheadline"
+            color="-exact-secondary-label"

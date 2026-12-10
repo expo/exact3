@@ -1,12 +1,12 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   resource entry = loadEntry(238) as shape Entry
   derive q = sharedFiles(entry, "q")
-  view
+  view:
     text `${q.files.length}` testId="q"
 
 // The source answers this argument with entry id -1.
-test "a forged entry cannot supply shared files"
+test "a forged entry cannot supply shared files":
   expect tree missing "q"

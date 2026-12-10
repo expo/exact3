@@ -3,7 +3,7 @@
 // numbers and bools (each as `toString` prints it), one filled twice,
 // escapes, spaces inside the braces, and text in a derive, a slot
 // initializer, an action and the view.
-component App
+component App:
   state name = "Ada"
   state n = 3
   state done = false
@@ -11,15 +11,15 @@ component App
   state log = ""
   derive greeting = t("greeting", name=name)
   derive count = t("count", n=n, done=done)
-  action rename(v: string)
+  action rename(v: string):
     name = v
-  action more
+  action more:
     let wasN = n
     n = n * 2.5
-    done = not done
+    done = !done
     log = t("spaced", value=wasN)
-  view
-    column
+  view:
+    column:
       text greeting testId="greeting"
       text count testId="count"
       text t("escaped") testId="escaped"
@@ -29,7 +29,7 @@ component App
       input value=name change=rename testId="name" aria-label="Name"
       button "more" press=more testId="more"
 
-test "texts"
+test "texts":
   expect text "greeting" == "Hello, Ada!"
   expect text "escaped" == "Braces {kept} and a backslash \\ stay"
   type "name" "Grace {x}"

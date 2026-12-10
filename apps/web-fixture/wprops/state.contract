@@ -1,12 +1,12 @@
-component StateImage
+component StateImage:
   state source = "/first.svg"
-  action change
+  action change:
     source = "/second.svg"
-  action setSource(value: string)
+  action setSource(value: string):
     source = value
-  view
-    column
+  view:
+    column:
       input value=source input=setSource testId="source-input" aria-label="Image source"
       image source width=40 height=20 alt="State image" testId="state-image"
-      button press=change testId="change"
+      button press=change testId="change":
         text "Change"

@@ -1,11 +1,11 @@
-component App
+component App:
   state dynamicRole = "tabpanel"
   state selected = "outer-a"
-  action pick
+  action pick:
     selected = "outer-b"
-  view
-    main navigationKey=selected navigationBack="back"
-      row role="tablist"
+  view:
+    main navigationKey=selected navigationBack="back":
+      row role="tablist":
         button "A" role="tab" aria-controls="outer-a" aria-selected=(selected == "outer-a")
         button "B" role="tab"
           aria-controls="outer-b"
@@ -13,36 +13,36 @@ component App
           press=pick
           testId="pick"
         button "dynamic" role="tab" aria-controls="dynamic"
-        column role="tabpanel"
+        column role="tabpanel":
           text "outside the linked panels" testId="outside"
-      column role="tabpanel" id="outer-a"
-        column navigationKey="outer-a"
-          column role="tabpanel"
+      column role="tabpanel" id="outer-a":
+        column navigationKey="outer-a":
+          column role="tabpanel":
             text "inside a route" testId="route-panel"
-      Panel(kind="tabpanel", name="outer-b")
-        column navigationKey="outer-b"
-          row role="tablist"
+      Panel(kind="tabpanel", name="outer-b"):
+        column navigationKey="outer-b":
+          row role="tablist":
             button "inner A" role="tab" aria-controls="inner-a"
             button "inner B" role="tab" aria-controls="inner-b" aria-selected=true
-          column role="tabpanel" id="inner-a"
+          column role="tabpanel" id="inner-a":
             text "inner A" testId="inner-a"
-          column role="tabpanel" id="inner-b"
+          column role="tabpanel" id="inner-b":
             text "inner B" testId="inner-b"
           text "outer B" testId="outer-b"
-      column role=dynamicRole id="dynamic"
+      column role=dynamicRole id="dynamic":
         text "dynamic role" testId="dynamic"
 
-component Panel
+component Panel:
   slot
-  props
+  props:
     kind: string
     name: string
   derive role = kind
-  view
-    column role=role id=name
+  view:
+    column role=role id=name:
       children
 
-test "literal panels defer across components and fills, stopping at a route"
+test "literal panels defer across components and fills, stopping at a route":
   expect tree has "outside"
   expect tree has "route-panel"
   expect tree has "dynamic"

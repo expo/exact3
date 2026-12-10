@@ -1,7 +1,7 @@
 // # expect property false "at most one"
-component App
+component App:
   state n = 0
-  action add
+  action add:
     n = n + 1
-  view
+  view:
     button "Add" testId="add" press=add

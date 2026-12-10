@@ -2,32 +2,32 @@
 // under its own `if`: the fill renders at `children`, so the arm around
 // `children` owns the child's state, and hiding and showing the arm starts
 // it fresh — not the use site, which keeps rendering throughout.
-component App
-  view
-    column
-      Box()
+component App:
+  view:
+    column:
+      Box():
         Counter()
 
-component Box
+component Box:
   slot
   state open = true
-  action toggle
+  action toggle:
     open = not open
-  view
-    column
+  view:
+    column:
       button "toggle" press=toggle testId="toggle"
-      if open
+      if open:
         children
 
-component Counter
+component Counter:
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  view
-    button "inc" press=inc testId="inc"
+  view:
+    button "inc" press=inc testId="inc":
       text `${n}` testId="n"
 
-test "hiding the slot's arm resets the fill's child"
+test "hiding the slot's arm resets the fill's child":
   tap "inc"
   tap "inc"
   expect text "n" == "2"

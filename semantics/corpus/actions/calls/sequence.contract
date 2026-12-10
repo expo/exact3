@@ -1,32 +1,32 @@
 // A call (LLP 1089): the callee's statements where the call stands, in the
 // caller's one commit, each reading the state the action started with.
 // First, in the middle, in an arm, and twice.
-component App
+component App:
   state log = ""
   state n = 0
-  action note(what: string)
+  action note(what: string):
     log = `${log}${what};`
-  action bump
+  action bump:
     n = n + 1
-  action first
+  action first:
     note("a")
     n = 10
-  action middle
+  action middle:
     let wasN = n
     n = 5
     note("b")
     let k = wasN
     log = `${k}`
-  action arm(go: bool)
-    if go
+  action arm(go: bool):
+    if go:
       bump()
-    else
+    else:
       note("c")
-  action twice
+  action twice:
     bump()
     note("d")
-  view
-    column
+  view:
+    column:
       text `${n} ${log}` testId="out"
       button "first" press=first testId="first"
       button "middle" press=middle testId="middle"
@@ -34,7 +34,7 @@ component App
       button "no" press=arm(false) testId="no"
       button "twice" press=twice testId="twice"
 
-test "positions"
+test "positions":
   tap "first"
   expect text "out" == "10 a;"
   tap "middle"

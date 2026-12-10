@@ -1,58 +1,58 @@
-component App
+component App:
   state removed = ""
-  action remove(id: string)
+  action remove(id: string):
     removed = removed + id
-  view
-    column
+  view:
+    column:
       Grouped(look="inset-grouped", id="grouped", remove=remove("g"))
       Cells(direction="column", id="cell", remove=remove("c"))
       EnumCells(direction="column", remove=remove("e"))
       EnumScroll(axis="scroll", remove=remove("s"))
 
-component Grouped
-  props
+component Grouped:
+  props:
     look: string
     id: string
     remove: action
-  view
-    list listStyle=look
-      section
-        row delete=remove testId=id
+  view:
+    list listStyle=look:
+      section:
+        row delete=remove testId=id:
           text id
-        scroll swipeContent=`row-${id}` swipeTrailing="flag" delete=remove testId="prop-swipe" overflow-x="scroll" overflow-y="hidden"
-          row id=`row-${"grouped"}`
+        scroll swipeContent=`row-${id}` swipeTrailing="flag" delete=remove testId="prop-swipe" overflow-x="scroll" overflow-y="hidden":
+          row id=`row-${"grouped"}`:
             text "Authored swipe"
           button "Flag" id="flag" press=remove
 
-component Cells
-  props
+component Cells:
+  props:
     direction: string
     id: string
     remove: action
-  view
-    list display="flex" flex-direction=direction
-      row delete=remove testId=id
+  view:
+    list display="flex" flex-direction=direction:
+      row delete=remove testId=id:
         text id
 
-component EnumCells
-  props
+component EnumCells:
+  props:
     direction: enum<"column", "row">
     remove: action
-  view
-    list display="flex" flex-direction=direction
-      row delete=remove testId="enum-cell"
+  view:
+    list display="flex" flex-direction=direction:
+      row delete=remove testId="enum-cell":
         text "An enum direction stays ascribed"
 
-component EnumScroll
-  props
+component EnumScroll:
+  props:
     axis: enum<"scroll", "hidden">
     remove: action
-  view
-    list overflow-x=axis overflow-y="hidden"
-      row delete=remove testId="enum-scroll"
+  view:
+    list overflow-x=axis overflow-y="hidden":
+      row delete=remove testId="enum-scroll":
         text "An enum overflow stays ascribed"
 
-test "component props preserve list admission and the generated action"
+test "component props preserve list admission and the generated action":
   expect tree has "grouped-delete"
   expect tree has "cell-delete"
   expect tree missing "prop-swipe-delete"
@@ -60,7 +60,7 @@ test "component props preserve list admission and the generated action"
   tap "cell-delete"
   expect state removed == "gc"
 
-test "an enum argument is admitted as its string is"
+test "an enum argument is admitted as its string is":
   expect tree has "enum-cell-delete"
   expect tree missing "enum-scroll-delete"
   tap "enum-cell-delete"

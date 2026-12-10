@@ -1,10 +1,10 @@
 // Templates: adjacent parts, literal `$` and braces, expressions with
 // operators and calls inside `${}`. (Escapes: text/template-escapes.)
-component App
+component App:
   state n = 4
   state s = "ab"
-  view
-    column
+  view:
+    column:
       text `${n}${n}${s}` testId="adjacent"
       text `$ {n} ${"$"}{n}` testId="dollars"
       text `{${n}}` testId="braces"
@@ -12,7 +12,7 @@ component App
       text `${`${`${s}`}`}` testId="deep"
       text `` testId="empty"
 
-test "templates"
+test "templates":
   expect text "adjacent" == "44ab"
   expect text "dollars" == "$ {n} ${n}"
   expect text "braces" == "{4}"

@@ -1,24 +1,24 @@
 // A child's `derive` is an expression substituted where it is read, not a
 // runtime derive: it may be non-finite without refusing anything, where a
 // root derive of the same value would refuse the commit.
-component App
+component App:
   state n = 1
-  action zero
+  action zero:
     n = 0
-  view
-    column
+  view:
+    column:
       Show(n=n)
       button "zero" press=zero testId="zero"
 
-component Show
-  props
+component Show:
+  props:
     n: number
   derive inv = 1 / n
   derive nan = n / n
-  view
+  view:
     text `${inv} ${nan}` testId="show"
 
-test "child derive goes infinite"
+test "child derive goes infinite":
   expect text "show" == "1 1"
   tap "zero"
   expect state n == 0

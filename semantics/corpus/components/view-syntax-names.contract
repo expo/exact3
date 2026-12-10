@@ -1,42 +1,42 @@
-style Card
+style Card:
   color="#ff0000"
-style Other
+style Other:
   color="#0000ff"
 
-component App
-  view
-    column
-      for Card in [true, false] key=Card.toString()
+component App:
+  view:
+    column:
+      for Card in [true, false] key=Card.toString():
         text Card.toString() class=Card testId=`direct-${Card}`
         text Card.toString() class=(Card ? Card : Other) testId=`choice-${Card}`
-      for switch in ["toggle"] key=switch
+      for switch in ["toggle"] key=switch:
         input switch type="checkbox" checked=true testId=switch aria-label="Switch"
-      for multiple in ["files"] key=multiple
+      for multiple in ["files"] key=multiple:
         input multiple type="file" testId=multiple aria-label="Files"
-      for document in ["page"] key=document
-        scroll document height=10 testId=document
+      for document in ["page"] key=document:
+        scroll document height=10 testId=document:
           text document testId="page-label"
       Child()
 
-component Child
+component Child:
   state Card = false
   state switch = "unused"
   state multiple = "unused"
   state document = "unused"
-  view
-    column
-      for Card in [true, false] key=Card.toString()
+  view:
+    column:
+      for Card in [true, false] key=Card.toString():
         text Card.toString() class=Card testId=`child-direct-${Card}`
         text Card.toString() class=(Card ? Other : Card) testId=`child-choice-${Card}`
-      for switch in ["child-toggle"] key=switch
+      for switch in ["child-toggle"] key=switch:
         input switch type="checkbox" checked=true testId=switch aria-label="Switch"
-      for multiple in ["child-files"] key=multiple
+      for multiple in ["child-files"] key=multiple:
         input multiple type="file" testId=multiple aria-label="Files"
-      for document in ["child-page"] key=document
-        scroll document height=10 testId=document
+      for document in ["child-page"] key=document:
+        scroll document height=10 testId=document:
           text document testId="child-page-label"
 
-test "style names and positional words keep their syntax meaning"
+test "style names and positional words keep their syntax meaning":
   expect text "direct-true" == "true"
   expect text "direct-false" == "false"
   expect text "choice-true" == "true"

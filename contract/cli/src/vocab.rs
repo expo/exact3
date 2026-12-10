@@ -142,9 +142,11 @@ const PARTS: &[(&str, &str)] = &[("exact:content", include_str!("../../lib/conte
 fn part(name: &str) -> Option<Part> {
     PARTS.iter().find_map(|(module, source)| {
         let lines: Vec<&str> = source.lines().collect();
-        let at = lines
-            .iter()
-            .position(|l| l.strip_prefix("component ") == Some(name))?;
+        let at = lines.iter().position(|l| {
+            l.strip_prefix("component ")
+                .map(|s| s.trim_end_matches(':').trim_end_matches('{').trim())
+                == Some(name)
+        })?;
         let first = lines[..at]
             .iter()
             .rposition(|l| !l.starts_with("//"))
@@ -162,7 +164,9 @@ fn part(name: &str) -> Option<Part> {
             .filter(|l| !l.starts_with("Call:"))
             .collect();
         let mut props = Vec::new();
-        let mut rest = lines[at + 1..].iter().skip_while(|l| l.trim() != "props");
+        let mut rest = lines[at + 1..]
+            .iter()
+            .skip_while(|l| !matches!(l.trim(), "props" | "props:"));
         if rest.next().is_some() {
             props = rest
                 .take_while(|l| l.starts_with("    "))

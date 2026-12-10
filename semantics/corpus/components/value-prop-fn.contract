@@ -1,17 +1,17 @@
-fn pick(n: number): number = n + 1
-component App
+fn pick(n: number) -> number = n + 1
+component App:
   state lo = 0
   state hi = 10
   state v = 5
   state other = 7
-  action change()
+  action change():
     v = 9
-  view
-    column
+  view:
+    column:
       Child(min=lo, max=hi, value=v, pick=other)
       button "Change" press=change testId="change"
-component Child
-  props
+component Child:
+  props:
     min: number
     max: number
     value: number
@@ -19,33 +19,33 @@ component Child
   state initial = max(min, min(max, value))
   state shown = 0
   derive bounded = pick(max(min, min(max, value)))
-  action up()
+  action up():
     shown = min(max, value + 1) + pick(pick)
-  action relay()
+  action relay():
     up()
-  provide
+  provide:
     bound = bounded
-  view
-    column
-      Frame()
+  view:
+    column:
+      Frame():
         text `${min(4, 9)} ${min} ${max} ${pick}` testId="fill"
       text `${initial} ${bounded} ${shown}` testId="values"
       Label(value=bounded)
       button "Up" press=up testId="up"
       button "Relay" press=relay testId="relay"
-component Frame
+component Frame:
   slot
-  view
+  view:
     children
-component Label
-  props
+component Label:
+  props:
     value: number
-  inject
+  inject:
     bound: number
-  view
+  view:
     text `${value} ${bound}` testId="passed"
 
-test "value props leave function calls intact"
+test "value props leave function calls intact":
   expect text "fill" == "4 0 10 7"
   expect text "values" == "5 6 0"
   expect text "passed" == "6 6"

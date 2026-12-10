@@ -1,34 +1,34 @@
 // provide / inject: the nearest provider wins; a provided state follows
 // actions.
-component App
+component App:
   state theme = "light"
-  provide
+  provide:
     theme
     accent = "red"
-  action dark
+  action dark:
     theme = "dark"
-  view
-    column
+  view:
+    column:
       Label(tag="outer")
       Panel()
       button "dark" press=dark testId="dark"
 
-component Panel
-  provide
+component Panel:
+  provide:
     accent = "blue"
-  view
+  view:
     Label(tag="inner")
 
-component Label
-  props
+component Label:
+  props:
     tag: string
-  inject
+  inject:
     theme: string
     accent: string
-  view
+  view:
     text `${theme}/${accent}` testId=`label-${tag}`
 
-test "provided values"
+test "provided values":
   expect text "label-outer" == "light/red"
   expect text "label-inner" == "light/blue"
   tap "dark"

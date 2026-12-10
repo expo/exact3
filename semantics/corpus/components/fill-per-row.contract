@@ -1,46 +1,47 @@
 // A slot component that repeats `children` per `for` row: each row's
 // copy of the fill is its own instance, owned by that row, so a stateful
 // child in it counts per row, and a row removed and re-added starts fresh.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   resource a = items(1) as shape Item[]
   resource b = items(2) as shape Item[]
   derive items = a.length >= b.length ? a : b
   state from = 0
-  action drop
+  action drop:
     from = from + 1
-  action restore
+  action restore:
     from = from - 1
-  view
-    column
+  view:
+    column:
       button "drop" press=drop testId="drop"
       button "restore" press=restore testId="restore"
-      Rows(items=items, from=from)
+      Rows(items=items, from=from):
         Counter()
 
-component Rows
-  props
+component Rows:
+  props:
     items: Item[]
     from: number
   slot
-  view
-    column
-      for it, k in items.filter((x, j) => j >= from) key=it.id
-        row
+  view:
+    column:
+      for it, k in items.filter((x, j) => j >= from) key=it.id:
+        row:
           text `${k} ${it.id}` testId="k"
           children
 
-component Counter
+component Counter:
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  view
-    button "inc" press=inc testId="inc"
+  view:
+    button "inc" press=inc testId="inc":
       text `${n}` testId="n"
 
-test "each row's fill counts alone"
+test "each row's fill counts alone":
   tap "inc"
   tap "inc"
   tap "drop"

@@ -1,17 +1,18 @@
-shape Window
-  pointer: string
-component App
+type Window = {
+  pointer: string,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   derive noPointer = viewport.pointer == "none"
-  view
-    column
+  view:
+    column:
       text "Primary pointer" color=(noPointer ? "red" : "blue") testId="pointer-style"
-      column display=(noPointer ? "none" : "flex") testId="pointer-box"
+      column display=(noPointer ? "none" : "flex") testId="pointer-box":
         text "Optional"
-      if viewport.pointer != "coarse"
-        column testId="pointer-detail"
+      if viewport.pointer != "coarse":
+        column testId="pointer-detail":
           text "Detailed controls"
-      else
-        if viewport.pointer == "coarse"
-          column testId="pointer-large"
+      else:
+        if viewport.pointer == "coarse":
+          column testId="pointer-large":
             text "Large controls"

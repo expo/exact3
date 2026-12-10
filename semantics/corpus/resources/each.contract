@@ -3,14 +3,16 @@
 // asked; the others are not asked again; one that leaves takes its answer
 // with it; a repeated key reads the first element's answer; a key that is
 // written reads what it names.
-shape Got
-  phase: string
+type Got = {
+  phase: string,
+}
 
-shape Row
-  id: number
-  url: string
+type Row = {
+  id: number,
+  url: string,
+}
 
-component App
+component App:
   state urls = ["a", "b", "c"]
   state rows = [Row(id=1, url="x"), Row(id=2, url="y")]
   resource got = receive(u, "callback") for u in urls as shape Got
@@ -18,18 +20,18 @@ component App
   derive phases = got.map(g => g.phase).join(",")
   derive count = got.length
   derive loading = pending(got)
-  action add
+  action add:
     urls = urls.concat(["d"])
-  action drop
+  action drop:
     urls = urls.filter(u => u != "a")
-  action twice
+  action twice:
     urls = urls.concat(["b"])
-  action rename
+  action rename:
     rows = rows.map(r => Row(r, url=`${r.url}!`))
-  action reorder
+  action reorder:
     rows = rows.slice(1).concat(rows.slice(0, 1))
-  view
-    column
+  view:
+    column:
       text phases testId="phases"
       text `${count} ${byId.length}` testId="count"
       button "add" press=add testId="add"
@@ -38,7 +40,7 @@ component App
       button "rename" press=rename testId="rename"
       button "reorder" press=reorder testId="reorder"
 
-test "each element"
+test "each element":
   expect state loading == false
   expect state count == 3
   tap "add"

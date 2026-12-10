@@ -3,40 +3,39 @@
 // the list, a text field, and one Forma token the list reads. `slice.toml`
 // drives it; `data/` holds the replies.
 
-routes nav
-  notes "/" NotesList
+routes nav:
+  notes "/" NotesList:
     note "/notes/:id" NoteDetail
   notfound NotFound
 
-shape Note
-  id: Id<Note, number>
-  title: string
+type Note = {
+  id: Id<Note, number>,
+  title: string,
+}
 
-enum Draft
-  Clean
-  Editing(noteId: Id<Note, string>, text: string)
+enum Draft = Clean | Editing(noteId: Id<Note, string>, text: string)
 
-source allNotes() as shape Note[]
+source allNotes() -> Note[]:
   url "https://notes.example/notes"
 
-source oneNote(id: Id<Note, string>) as shape Note
+source oneNote(id: Id<Note, string>) -> Note:
   url "https://notes.example/notes/{id}"
 
-source rename(id: Id<Note, string>, title: string) as shape Note
+source rename(id: Id<Note, string>, title: string) -> Note:
   url "https://notes.example/notes/{id}"
   method "PATCH"
   body json
 
-component Notes
+component Notes:
   // A draft belongs to the note it was typed into.
   state draft = Draft.Clean
-  derive isOpen = top(nav).name == "note" and top(nav).params.id != ""
+  derive isOpen = top(nav).name == "note" && top(nav).params.id != ""
   derive openId = parseId<Note, string>(top(nav).params.id)
   derive title = match draft { case Clean => detail.title, case Editing(noteId, text) => noteId == openId ? text : detail.title }
   resource list = allNotes() as shape Note[] else empty() keep
   resource detail = oneNote(openId) when isOpen as shape Note else empty() keep
   mutation saved as shape Note refreshes list
-  provide
+  provide:
     list = list
     title = title
     saveFailed = failed(saved)
@@ -44,53 +43,53 @@ component Notes
     home = home
     edit = edit
     save = save
-  action home
+  action home:
     nav = go(nav, path("notes"))
-  action open(id: Id<Note, number>)
+  action open(id: Id<Note, number>):
     nav = push(nav, path("note", id))
-  action edit(v: string)
+  action edit(v: string):
     draft = Draft.Editing(openId, v)
-  action save
+  action save:
     let hasDraft = match draft { case Clean => false, case Editing(noteId, _) => noteId == openId }
-    let loaded = not pending(detail) and not failed(detail) and detail.id == openId
-    if isOpen and (hasDraft or loaded)
+    let loaded = !pending(detail) && !failed(detail) && detail.id == openId
+    if isOpen && (hasDraft || loaded):
       send saved = rename(openId, title)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
 
-component NotesList
-  inject
+component NotesList:
+  inject:
     list: Note[]
     open: action
-  view
-    column position="absolute" inset=0 testId="list"
-      for n in list key=n.id
-        button press=open(n.id) appearance="none" testId=`row-${formatId(n.id)}`
+  view:
+    column position="absolute" inset=0 testId="list":
+      for n in list key=n.id:
+        button press=open(n.id) appearance="none" testId=`row-${formatId(n.id)}`:
           text n.title color="note.ink" testId=`title-${formatId(n.id)}`
 
-component NoteDetail
-  inject
+component NoteDetail:
+  inject:
     title: string
     saveFailed: bool
     edit: action
     save: action
-  view
-    column position="absolute" inset=0 gap=8
+  view:
+    column position="absolute" inset=0 gap=8:
       input value=title input=edit aria-label="Title" testId="title"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
-      if saveFailed
+      if saveFailed:
         text "The note couldn't be saved." testId="error"
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  inject
+  inject:
     home: action
-  view
-    column position="absolute" inset=0 gap=8 testId="not-found"
-      h1 "Page not found" testId="not-found-title"
+  view:
+    column position="absolute" inset=0 gap=8 testId="not-found":
+      h1 "Page not found" testId = "not-found-title"
       text `There is no page at ${url}.` testId="not-found-message"
-      button press=home testId="not-found-home"
+      button press=home testId="not-found-home":
         text "Home"

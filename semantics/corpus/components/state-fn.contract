@@ -1,61 +1,61 @@
-fn pick(n: number): number = n + 1
+fn pick(n: number) -> number = n + 1
 
-component App
+component App:
   state chosen = 0
-  action choose(base: number, n: number)
+  action choose(base: number, n: number):
     chosen = base + n
-  view
-    column
+  view:
+    column:
       text `${chosen}` testId="chosen"
       Child(onPick=choose(10))
 
-component Child
-  props
+component Child:
+  props:
     onPick: action
   state pick = 7
   state initial = pick(5)
   state shown = 0
   derive computed = pick(pick)
-  provide
+  provide:
     label = pick(pick)
-  action update(n: number)
+  action update(n: number):
     let wasComputed = computed
     pick = pick(n)
     shown = wasComputed
     onPick(pick(5))
-  action relay()
+  action relay():
     update(12)
-  view
-    column
+  view:
+    column:
       text `${pick} ${pick(5)}` testId="direct"
       text `${computed}` testId="derived"
       text `${initial}` testId="initial"
       text `${shown}` testId="shown"
-      Frame()
+      Frame():
         text `${pick} ${pick(5)}` testId="fill"
         button "Update" press=update(9) testId="update"
       Label(value=pick(pick))
       Provided()
       button "Relay" press=relay testId="relay"
 
-component Frame
+component Frame:
   slot
-  view
+  view:
     children
 
-component Label
-  props
+component Label:
+  props:
     value: number
-  view
+  view:
     text `${value}` testId="argument"
 
-component Provided
-  inject
+component Provided:
+  inject:
     label: number
-  view
+  view:
     text `${label}` testId="provided"
 
-test "state values leave function calls intact"
+test "state values leave function calls intact":
   expect text "direct" == "7 6"
   expect text "derived" == "8"
   expect text "initial" == "6"

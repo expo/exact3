@@ -1,12 +1,12 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   resource entry = loadEntry(2680) as shape Entry
   derive q = fragment(entry)
-  view
+  view:
     text q testId="q"
 
 // The source answers this argument with entry id -1.
-test "a forged entry cannot supply a fragment"
+test "a forged entry cannot supply a fragment":
   expect tree missing "q"

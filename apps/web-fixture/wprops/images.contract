@@ -1,11 +1,12 @@
-shape Product
-  id: string
-  image: string
-source products() as shape Product[]
+type Product = {
+  id: string,
+  image: string,
+}
+source products() -> Product[]:
   url "https://wprops.example/rows"
-component Images
+component Images:
   resource rows = products() as shape Product[] else empty()
-  view
-    column
-      for product in rows key=product.id
+  view:
+    column:
+      for product in rows key=product.id:
         image product.image width=40 height=20 alt="Product"

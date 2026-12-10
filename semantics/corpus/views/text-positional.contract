@@ -1,16 +1,16 @@
 // The text an element shows: a `text`'s positional (a string; numbers and
 // bools go through toString),
 // an SVG `tspan`'s, a `select`'s `option`s'; other tags show none.
-component App
+component App:
   state n = 3
   state on = true
   state choice = "b"
-  action inc
+  action inc:
     n = n + 0.5
-  action setChoice(v: string)
+  action setChoice(v: string):
     choice = v
-  view
-    column
+  view:
+    column:
       text n.toString() testId="num"
       text on.toString() testId="bool"
       text (n / 3).toString() testId="expr"
@@ -18,14 +18,14 @@ component App
       text "" testId="empty"
       text "  spaced  " testId="spaced"
       button "Label" press=inc testId="btn"
-      select value=choice change=setChoice testId="sel" aria-label="Choice"
+      select value=choice change=setChoice testId="sel" aria-label="Choice":
         option "Alpha" value="a" testId="opt-a"
         option `Beta ${n}` value="b" testId="opt-b"
-      svg width=100 height=20 viewBox="0 0 100 20"
-        text testId="svgtext"
+      svg width=100 height=20 viewBox="0 0 100 20":
+        text testId="svgtext":
           tspan `n=${n}` testId="span"
 
-test "positional texts"
+test "positional texts":
   expect text "num" == "3"
   expect text "bool" == "true"
   expect text "expr" == "1"

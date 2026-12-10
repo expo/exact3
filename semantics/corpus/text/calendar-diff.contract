@@ -2,11 +2,11 @@
 // YYYY-MM-DD dates, counted as an age is: a Feb 29 start completes a year
 // on Mar 1 of a common year, a Jan 31 start a month on Mar 1. Earlier
 // second date: the count back, negated. Not a date: none.
-fn shown(n: option<number>): string = match n { case some(v) => v.toString(), case none => "none" }
-fn years(a: string, b: string): string = shown(calendarDiff(a, b, "years"))
-fn months(a: string, b: string): string = shown(calendarDiff(a, b, "months"))
+fn shown(n: number?) -> string = match n { case some(v) => v.toString(), case none => "none" }
+fn years(a: string, b: string) -> string = shown(calendarDiff(a, b, "years"))
+fn months(a: string, b: string) -> string = shown(calendarDiff(a, b, "months"))
 
-component App
+component App:
   state today = "2026-06-14"
   derive age = years("1990-06-15", today)
   derive leap = `${years("2024-02-29", "2025-02-28")} ${years("2024-02-29", "2025-03-01")} ${years("2024-02-29", "2028-02-29")} ${months("2024-02-29", "2025-02-28")}`
@@ -14,10 +14,10 @@ component App
   derive back = `${years("2026-06-14", "1990-06-15")} ${months("2024-03-01", "2024-01-31")} ${months("2024-05-05", "2024-05-05")}`
   derive bad = `${years("2025-02-29", today)} ${months("2024-13-01", today)} ${years("2024-1-01", today)} ${months("", today)} ${years(today, " 2024-01-01")}`
   derive span = `${years("0000-01-01", "9999-12-31")} ${months("0000-01-01", "9999-12-31")}`
-  action birthday
+  action birthday:
     today = "2026-06-15"
-  view
-    column
+  view:
+    column:
       text age testId="age"
       text leap testId="leap"
       text monthly testId="months"
@@ -26,7 +26,7 @@ component App
       text span testId="span"
       button "next day" press=birthday testId="next"
 
-test "values"
+test "values":
   expect text "age" == "35"
   expect text "leap" == "0 1 4 11"
   expect text "months" == "0 1 0 1"

@@ -1,30 +1,30 @@
 // Swapping two slots without a temporary works, because reads see the
 // pre-state; derives see only the committed result.
-component App
+component App:
   state a = "left"
   state b = "right"
   derive both = `${a}|${b}`
-  action swap
+  action swap:
     let wasA = a
     a = b
     b = wasA
-  action rotate3
+  action rotate3:
     let wasBoth = both
     a = b
     b = wasBoth
-  view
-    column
+  view:
+    column:
       text both testId="both"
       button "swap" press=swap testId="swap"
       button "rot" press=rotate3 testId="rot"
 
-test "swap"
+test "swap":
   tap "swap"
   expect text "both" == "right|left"
   tap "swap"
   expect text "both" == "left|right"
 
-test "derive read in action is pre-state"
+test "derive read in action is pre-state":
   tap "rot"
   expect state a == "right"
   expect state b == "left|right"

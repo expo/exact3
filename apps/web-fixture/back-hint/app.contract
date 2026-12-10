@@ -1,4 +1,4 @@
-component App
-  view
-    main navigationBack="back"
+component App:
+  view:
+    main navigationBack="back":
       text "Browser history"

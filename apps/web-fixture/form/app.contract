@@ -1,4 +1,4 @@
-component App
+component App:
   state name = ""
   state address = ""
   state message = ""
@@ -10,34 +10,51 @@ component App
   derive missingName = name.trim() == ""
   derive missingMessage = message.trim() == ""
   derive at = address.indexOf("@")
-  derive validAddress = at > 0 and address.slice(at + 1, address.length).includes(".")
-  derive accepted = not (missingName or missingMessage or not validAddress)
+  derive validAddress = at > 0 && address.slice(at + 1, address.length).includes(".")
+  derive accepted = !(missingName || missingMessage || !validAddress)
 
-  action editName(value: string)
+  action editName(value: string):
     name = value
-  action editAddress(value: string)
+  action editAddress(value: string):
     address = value
-  action editMessage(value: string)
+  action editMessage(value: string):
     message = value
-  action submit
+  action submit:
     let ok = accepted
     nameInvalid = missingName
-    addressInvalid = not validAddress
+    addressInvalid = !validAddress
     messageInvalid = missingMessage
     status = ok ? "Message accepted." : ""
     name = ok ? "" : name
     address = ok ? "" : address
     message = ok ? "" : message
 
-  view
-    main
+  view:
+    main:
       h1 "Contact"
-      input value=name input=editName aria-label="Name" aria-invalid=nameInvalid aria-describedby="name-error" testId="name"
+      input value=name
+        input=editName
+        aria-label="Name"
+        aria-invalid=nameInvalid
+        aria-describedby="name-error"
+        testId="name"
       text (nameInvalid ? "Enter your name." : "") id="name-error" testId="name-error"
-      input value=address input=editAddress submit=submit aria-label="Email address" aria-invalid=addressInvalid aria-describedby="address-error" testId="address"
-      text (addressInvalid ? "Enter an address with a dot after the at sign." : "") id="address-error" testId="address-error"
-      input value=message input=editMessage aria-label="Message" aria-invalid=messageInvalid aria-describedby="message-error" testId="message"
+      input value=address
+        input=editAddress
+        submit=submit
+        aria-label="Email address"
+        aria-invalid=addressInvalid
+        aria-describedby="address-error"
+        testId="address"
+      text (addressInvalid ? "Enter an address with a dot after the at sign." : "") id="address-error"
+        testId="address-error"
+      input value=message
+        input=editMessage
+        aria-label="Message"
+        aria-invalid=messageInvalid
+        aria-describedby="message-error"
+        testId="message"
       text (messageInvalid ? "Enter a message." : "") id="message-error" testId="message-error"
-      button press=submit testId="submit"
+      button press=submit testId="submit":
         text "Send"
       text status role="status" testId="status"

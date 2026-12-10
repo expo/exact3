@@ -3,25 +3,25 @@
 // A slot initialised to `none` has an open element type in derives (the
 // checker does not read it back from the actions' writes), so its payload
 // goes through typed `fn`s here.
-fn str(s: string): string = s
-fn len(s: string): number = s.length
-fn isX(s: string): bool = s == "x"
+fn str(s: string) -> string = s
+fn len(s: string) -> number = s.length
+fn isX(s: string) -> bool = s == "x"
 
-component App
+component App:
   state picked = none
   state other = none
   derive label = match picked { case some(p) => `picked ${str(p)}`, case none => "nothing" }
   derive count = match picked { case some(p) => len(p), case none => 0 }
   derive pair = match picked { case some(p) => match other { case some(o) => `${str(p)}+${str(o)}`, case none => `${str(p)} alone` }, case none => "empty" }
   derive flag = match picked { case some(p) => isX(p), case none => false }
-  action pick(v: string)
+  action pick(v: string):
     picked = some(v)
-  action pickOther(v: string)
+  action pickOther(v: string):
     other = some(v)
-  action clear
+  action clear:
     picked = none
-  view
-    column
+  view:
+    column:
       text label testId="label"
       text pair testId="pair"
       text `${count} ${flag}` testId="cf"
@@ -31,13 +31,13 @@ component App
       button "o" press=pickOther("o") testId="other-o"
       button "clear" press=clear testId="clear"
 
-test "none"
+test "none":
   expect text "label" == "nothing"
   expect text "pair" == "empty"
   expect text "cf" == "0 false"
   expect text "other" == "-"
 
-test "some"
+test "some":
   tap "pick-x"
   expect text "label" == "picked x"
   expect text "pair" == "x alone"

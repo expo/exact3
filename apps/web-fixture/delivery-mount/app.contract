@@ -1,65 +1,66 @@
-routes nav
-  tab catalogue "/"
+routes nav:
+  tab catalogue "/":
     detail "/detail"
   tab elsewhere "/elsewhere"
   notfound
 
-shape Reply
-  value: string
+type Reply = {
+  value: string,
+}
 
-source detail() as shape Reply
+source detail() -> Reply:
   url "https://delivery.example/reply"
 
-component App
+component App:
   state rows = 0
   state flipped = false
   state strips = true
   resource answer = detail() when top(nav).name == "detail" as shape Reply else empty()
-  action fill(size: number)
+  action fill(size: number):
     rows = size
-  action flip()
+  action flip():
     flipped = !flipped
-  action toggleStrips()
+  action toggleStrips():
     strips = !strips
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      button press=fill(0) testId="previous"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      button press=fill(0) testId="previous":
         text "Clear"
-      button press=fill(8) testId="fill-8"
+      button press=fill(8) testId="fill-8":
         text "Load eight"
-      button press=fill(64) testId="fill-64"
+      button press=fill(64) testId="fill-64":
         text "Load sixty-four"
-      button press=flip() testId="flip"
+      button press=flip() testId="flip":
         text "Reverse rows"
-      button press=toggleStrips() testId="strips"
+      button press=toggleStrips() testId="strips":
         text "Toggle row strips"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "catalogue"
-              link href="/detail" testId="open"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "catalogue":
+              link href="/detail" testId="open":
                 text "Open detail"
-              scroll height=90 testId="scroller"
-                column testId="catalogue"
-                  for row in range(rows) key=(flipped ? rows - 1 - row : row)
-                    column
+              scroll height=90 testId="scroller":
+                column testId="catalogue":
+                  for row in range(rows) key=(flipped ? rows - 1 - row : row):
+                    column:
                       text `Entry ${flipped ? rows - 1 - row : row}`
-                      if strips
-                        column height=20 width=100 overflow-x="auto" testId=`strip-${flipped ? rows - 1 - row : row}`
+                      if strips:
+                        column height=20 width=100 overflow-x="auto" testId=`strip-${flipped ? rows - 1 - row : row}`:
                           box height=10 width=400 flex-shrink=0
-                column height=400
+                column height=400:
                   text "End"
-            if visit.name == "detail"
-              column testId="reply"
-                list virtualized=true height=50 testId="detail-scroll"
-                  for tile in range(6) key=tile
+            if visit.name == "detail":
+              column testId="reply":
+                list virtualized=true height=50 testId="detail-scroll":
+                  for tile in range(6) key=tile:
                     box height=60 min-height=60
                 text (pending(answer) ? "Waiting" : "Ready") testId="status"
-                if answer.value != ""
+                if answer.value != "":
                   text answer.value testId="answer"
-                  for note in range(16) key=note
-                    column
+                  for note in range(16) key=note:
+                    column:
                       text "/*control.mount*/"
                       text `Entry ${note}`

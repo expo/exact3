@@ -1,4 +1,4 @@
-component App
+component App:
   state tab = "gestures"
   state swipes = 0
   state lastDir = "none"
@@ -17,173 +17,222 @@ component App
   state reorderDrops = 0
   state lastReorder = "none"
 
-  action showGestures
+  action showGestures:
     tab = "gestures"
 
-  action showReorder
+  action showReorder:
     tab = "reorder"
 
-  action resetReorder
+  action resetReorder:
     singleItems = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12"]
     todoItems = ["c1", "c2", "c3"]
     doneItems = []
     reorderDrops = 0
     lastReorder = "none"
 
-  action onSingleDrop(item: string, before: option<string>)
+  action onSingleDrop(item: string, before: string?):
     let without = singleItems.slice(0, 32).filter(k => k != item)
-    match before
-      case some(b)
+    match before:
+      some(b):
         let idx = without.indexOf(b)
-        if idx >= 0
+        if idx >= 0:
           singleItems = without.slice(0, idx).concat([item]).concat(without.slice(idx, 32))
-        else
+        else:
           singleItems = without.concat([item])
         lastReorder = `${item}->${b}`
-      case none
+      none:
         singleItems = without.concat([item])
         lastReorder = `${item}->end`
     reorderDrops = reorderDrops + 1
 
-  action onBoardDrop(item: string, before: option<string>, ev: ReorderEvent)
+  action onBoardDrop(item: string, before: string?, ev: ReorderEvent):
     let nextTodo = todoItems.slice(0, 32).filter(k => k != item)
     let nextDone = doneItems.slice(0, 32).filter(k => k != item)
     let target = ev.to == "col-todo" ? nextTodo : nextDone
     let inserted = match before { case some(b) => target.indexOf(b) >= 0 ? target.slice(0, target.indexOf(b)).concat([item]).concat(target.slice(target.indexOf(b), 32)) : target.concat([item]), case none => target.concat([item]) }
-    if ev.to == "col-todo"
+    if ev.to == "col-todo":
       todoItems = inserted
       doneItems = nextDone
-    else
+    else:
       todoItems = nextTodo
       doneItems = inserted
     let bLabel = match before { case some(b) => b, case none => "end" }
     lastReorder = `${item}:${ev.from}->${ev.to}@${bLabel}`
     reorderDrops = reorderDrops + 1
 
-  action onRight
+  action onRight:
     swipes = swipes + 1
     lastDir = "right"
 
-  action onLeft
+  action onLeft:
     swipes = swipes + 1
     lastDir = "left"
 
-  action deleteItem(name: string)
+  action deleteItem(name: string):
     items = items.slice(0, 32).filter(it => it != name)
 
-  action onPhotoRelease(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+  action onPhotoRelease(x: number, y: number, s: number, vx: number, vy: number, vs: number):
     photoCount = photoCount + 1
     photoX = x
     photoY = y
     photoScale = s
 
-  action resetPhoto
+  action resetPhoto:
     photoX = 0
     photoY = 0
     photoScale = 1
 
-  action onHold
+  action onHold:
     holds = holds + 1
 
-  action onPanDrop(vx: number, vy: number)
+  action onPanDrop(vx: number, vy: number):
     drops = drops + 1
 
-  action onDrawerRelease(h: number, v: number)
+  action onDrawerRelease(h: number, v: number):
     drawerH = h
 
-  action toggleDrawer
+  action toggleDrawer:
     drawerH = drawerH > 90 ? 64 : 124
 
-  action onSnap(target: number, velocity: number)
+  action onSnap(target: number, velocity: number):
     detent = target
 
-  action closeSheet
+  action closeSheet:
     detent = 0
 
-  view
-    column width="100%" height="100%" box-sizing="border-box" background-color="light-dark(#F8FAFC, #020617)" padding-left=16 padding-right=16 padding-bottom=14 padding-top=50 gap=8
-      row align-items="center" justify-content="space-between" gap=8
-        text "Exact Gestures" font-size=19 font-weight=700 color="light-dark(#0F172A, #F8FAFC)" testId="gesture-title"
-        row gap=6
-          button press=showGestures testId="tab-gestures" background-color=`${tab == "gestures" ? "light-dark(#2563EB, #1D4ED8)" : "light-dark(#334155, #1E293B)"}` border-radius=8 padding-left=10 padding-right=10 padding-top=5 padding-bottom=5
+  view:
+    column width="100%" height="100%" box-sizing="border-box" background-color="light-dark(#F8FAFC, #020617)" padding-left=16 padding-right=16 padding-bottom=14 padding-top=50 gap=8:
+      row align-items="center" justify-content="space-between" gap=8:
+        text "Exact Gestures" font-size=19
+          font-weight=700
+          color="light-dark(#0F172A, #F8FAFC)"
+          testId="gesture-title"
+        row gap=6:
+          button press=showGestures testId="tab-gestures" background-color=`${tab == "gestures" ? "light-dark(#2563EB, #1D4ED8)" : "light-dark(#334155, #1E293B)"}` border-radius=8 padding-left=10 padding-right=10 padding-top=5 padding-bottom=5:
             text "Gestures" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #F8FAFC)"
-          button press=showReorder testId="tab-reorder" background-color=`${tab == "reorder" ? "light-dark(#2563EB, #1D4ED8)" : "light-dark(#334155, #1E293B)"}` border-radius=8 padding-left=10 padding-right=10 padding-top=5 padding-bottom=5
+          button press=showReorder testId="tab-reorder" background-color=`${tab == "reorder" ? "light-dark(#2563EB, #1D4ED8)" : "light-dark(#334155, #1E293B)"}` border-radius=8 padding-left=10 padding-right=10 padding-top=5 padding-bottom=5:
             text "Reorder" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #F8FAFC)"
 
-      if tab == "gestures"
-        text `Swipes: ${swipes} (${lastDir}) · Rows: ${items.length} · Holds: ${holds} · Drops: ${drops}` font-size=12 font-weight=600 color="light-dark(#2563EB, #60A5FA)" testId="gesture-status"
+      if tab == "gestures":
+        text `Swipes: ${swipes} (${lastDir}) · Rows: ${items.length} · Holds: ${holds} · Drops: ${drops}` font-size=12
+          font-weight=600
+          color="light-dark(#2563EB, #60A5FA)"
+          testId="gesture-status"
 
-        column height=64 box-sizing="border-box" border-radius=14 background-color="light-dark(#2563EB, #1D4ED8)" padding=10 gap=2 testId="swipe-card" gesture="swipe(both, knee=64, commit=110, resistance=0.2)" swiperight=onRight swipeleft=onLeft
+        column height=64 box-sizing="border-box" border-radius=14 background-color="light-dark(#2563EB, #1D4ED8)" padding=10 gap=2 testId="swipe-card" gesture="swipe(both, knee=64, commit=110, resistance=0.2)" swiperight=onRight swipeleft=onLeft:
           text "1. Swipe Card" font-size=14 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-          text `Swipes: ${swipes} (${lastDir})` font-size=12 color="light-dark(#DBEAFE, #BFDBFE)" testId="swipe-subtitle"
+          text `Swipes: ${swipes} (${lastDir})` font-size=12
+            color="light-dark(#DBEAFE, #BFDBFE)"
+            testId="swipe-subtitle"
 
-        column gap=4 testId="swipe-list"
-          for item in items key=item
-            column height=32 box-sizing="border-box" border-radius=8 background-color="light-dark(#E2E8F0, #1E293B)" padding-left=10 padding-right=10 padding-top=6 padding-bottom=6 testId=`swipe-row-${item}` gesture="swipe(left, knee=56, commit=110, resistance=0.2)" swipeleft=deleteItem(item)
-              text `${item} — swipe left to delete` font-size=12 font-weight=600 color="light-dark(#0F172A, #F8FAFC)"
+        column gap=4 testId="swipe-list":
+          for item in items key=item:
+            column height=32 box-sizing="border-box" border-radius=8 background-color="light-dark(#E2E8F0, #1E293B)" padding-left=10 padding-right=10 padding-top=6 padding-bottom=6 testId=`swipe-row-${item}` gesture="swipe(left, knee=56, commit=110, resistance=0.2)" swipeleft=deleteItem(item):
+              text `${item} — swipe left to delete` font-size=12
+                font-weight=600
+                color="light-dark(#0F172A, #F8FAFC)"
 
-        column height=64 box-sizing="border-box" border-radius=14 background-color="light-dark(#059669, #047857)" padding=10 gap=2 testId="photo-card" gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)" transformrelease=onPhotoRelease dblclick=resetPhoto translate=`${photoX}px ${photoY}px` scale=photoScale
-          text "2. Photo Transform (double-tap reset)" font-size=14 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-          text `Photo commits: ${photoCount}` font-size=12 color="light-dark(#D1FAE5, #A7F3D0)" testId="photo-subtitle"
+        column height=64 box-sizing="border-box" border-radius=14 background-color="light-dark(#059669, #047857)" padding=10 gap=2 testId="photo-card" gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)" transformrelease=onPhotoRelease dblclick=resetPhoto translate=`${photoX}px ${photoY}px` scale=photoScale:
+          text "2. Photo Transform (double-tap reset)" font-size=14
+            font-weight=700
+            color="light-dark(#FFFFFF, #F8FAFC)"
+          text `Photo commits: ${photoCount}` font-size=12
+            color="light-dark(#D1FAE5, #A7F3D0)"
+            testId="photo-subtitle"
 
-        column height=56 box-sizing="border-box" border-radius=14 background-color="light-dark(#D97706, #B45309)" padding=10 gap=2 testId="hold-drag-card" gesture="long-press(duration=0.35); pan; sequence(0, 1)" longpress=onHold panrelease=onPanDrop
-          text "3. Hold + Drag (sequence)" font-size=14 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-          text `Holds: ${holds} · Drops: ${drops}` font-size=12 color="light-dark(#FEF3C7, #FDE68A)" testId="hold-subtitle"
+        column height=56 box-sizing="border-box" border-radius=14 background-color="light-dark(#D97706, #B45309)" padding=10 gap=2 testId="hold-drag-card" gesture="long-press(duration=0.35); pan; sequence(0, 1)" longpress=onHold panrelease=onPanDrop:
+          text "3. Hold + Drag (sequence)" font-size=14
+            font-weight=700
+            color="light-dark(#FFFFFF, #F8FAFC)"
+          text `Holds: ${holds} · Drops: ${drops}` font-size=12
+            color="light-dark(#FEF3C7, #FDE68A)"
+            testId="hold-subtitle"
 
-        column height=`${drawerH}px` box-sizing="border-box" border-radius=14 background-color="light-dark(#7C3AED, #6D28D9)" padding=10 gap=2 testId="height-drawer" gesture="height-drag(min=64, max=124, detents=64 124)" heightrelease=onDrawerRelease
+        column height=`${drawerH}px` box-sizing="border-box" border-radius=14 background-color="light-dark(#7C3AED, #6D28D9)" padding=10 gap=2 testId="height-drawer" gesture="height-drag(min=64, max=124, detents=64 124)" heightrelease=onDrawerRelease:
           text "4. Height Drawer" font-size=14 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-          text `Drawer: ${drawerH}px` font-size=12 color="light-dark(#EDE9FE, #DDD6FE)" testId="drawer-subtitle"
+          text `Drawer: ${drawerH}px` font-size=12
+            color="light-dark(#EDE9FE, #DDD6FE)"
+            testId="drawer-subtitle"
 
-        row gap=8
-          button press=resetPhoto testId="reset-photo" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7
+        row gap=8:
+          button press=resetPhoto testId="reset-photo" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7:
             text "Reset Photo" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
-          button press=toggleDrawer testId="toggle-drawer" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7
+          button press=toggleDrawer testId="toggle-drawer" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7:
             text "Toggle Drawer" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
-          button press=closeSheet testId="close-sheet" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7
+          button press=closeSheet testId="close-sheet" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=10 padding-left=10 padding-right=10 padding-top=7 padding-bottom=7:
             text "Close Sheet" font-size=12 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
 
         column height=30
 
-        column height=192 box-sizing="border-box" border-radius=18 background-color="light-dark(#1E293B, #0F172A)" padding=10 gap=6 testId="detent-sheet" gesture="detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)" detentrelease=onSnap translate=`0px ${detent}px`
-          text "5. Detent Sheet + Scroll" font-size=14 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-          text `Detent: ${detent}px` font-size=12 color="light-dark(#CBD5E1, #94A3B8)" testId="detent-subtitle"
-          scroll height=120 box-sizing="border-box" display="flex" flex-direction="column" background-color="light-dark(#0F172A, #020617)" border-radius=10 padding=10 gap=6 testId="sheet-scroll"
-            text "Row 1 — scroll inside detent sheet" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
-            text "Row 2 — commits detentrelease(target, velocity)" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
-            text "Row 3 — tap Close Sheet to spring back to 0px" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
-            text "Row 4 — two-way state sync across Web, iOS, Android" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
-            text "Row 5 — rubber-band past top and bottom" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
-            text "Row 6 — continuous downward handoff collapse" font-size=13 color="light-dark(#F8FAFC, #E2E8F0)"
+        column height=192 box-sizing="border-box" border-radius=18 background-color="light-dark(#1E293B, #0F172A)" padding=10 gap=6 testId="detent-sheet" gesture="detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)" detentrelease=onSnap translate=`0px ${detent}px`:
+          text "5. Detent Sheet + Scroll" font-size=14
+            font-weight=700
+            color="light-dark(#FFFFFF, #F8FAFC)"
+          text `Detent: ${detent}px` font-size=12
+            color="light-dark(#CBD5E1, #94A3B8)"
+            testId="detent-subtitle"
+          scroll height=120 box-sizing="border-box" display="flex" flex-direction="column" background-color="light-dark(#0F172A, #020617)" border-radius=10 padding=10 gap=6 testId="sheet-scroll":
+            text "Row 1 — scroll inside detent sheet" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
+            text "Row 2 — commits detentrelease(target, velocity)" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
+            text "Row 3 — tap Close Sheet to spring back to 0px" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
+            text "Row 4 — two-way state sync across Web, iOS, Android" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
+            text "Row 5 — rubber-band past top and bottom" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
+            text "Row 6 — continuous downward handoff collapse" font-size=13
+              color="light-dark(#F8FAFC, #E2E8F0)"
 
-      if tab == "reorder"
-        row align-items="center" justify-content="space-between" gap=8
-          text `Drops: ${reorderDrops} · ${lastReorder}` font-size=12 font-weight=600 color="light-dark(#2563EB, #60A5FA)" testId="reorder-status"
-          button press=resetReorder testId="reset-reorder" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=8 padding-left=8 padding-right=8 padding-top=4 padding-bottom=4
+      if tab == "reorder":
+        row align-items="center" justify-content="space-between" gap=8:
+          text `Drops: ${reorderDrops} · ${lastReorder}` font-size=12
+            font-weight=600
+            color="light-dark(#2563EB, #60A5FA)"
+            testId="reorder-status"
+          button press=resetReorder testId="reset-reorder" background-color="light-dark(#0F172A, #E2E8F0)" border-radius=8 padding-left=8 padding-right=8 padding-top=4 padding-bottom=4:
             text "Reset" font-size=11 font-weight=600 color="light-dark(#FFFFFF, #0F172A)"
 
-        text `1. Single List (${singleItems.slice(0, 4).join(", ")})` font-size=13 font-weight=700 color="light-dark(#0F172A, #F8FAFC)" testId="single-summary"
-        list id="single-list" testId="single-list" virtualized=true reorderdrop=onSingleDrop estimated-item-height=44 height=210 width="100%" background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12
-          for item in singleItems key=item
-            row height=44 box-sizing="border-box" align-items="center" padding-left=10 padding-right=10 gap=10 background-color="light-dark(#FFFFFF, #1E293B)" border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#E2E8F0, #334155)" testId=`single-row-${item}`
-              column reorderFor="single-list" testId=`single-grip-${item}` touch-action="none" aria-label=`Reorder ${item}` width=34 height=30 border-radius=6 background-color="light-dark(#94A3B8, #475569)" align-items="center" justify-content="center"
+        text `1. Single List (${singleItems.slice(0, 4).join(", ")})` font-size=13
+          font-weight=700
+          color="light-dark(#0F172A, #F8FAFC)"
+          testId="single-summary"
+        list id="single-list" testId="single-list" virtualized=true reorderdrop=onSingleDrop estimated-item-height=44 height=210 width="100%" background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12:
+          for item in singleItems key=item:
+            row height=44 box-sizing="border-box" align-items="center" padding-left=10 padding-right=10 gap=10 background-color="light-dark(#FFFFFF, #1E293B)" border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#E2E8F0, #334155)" testId=`single-row-${item}`:
+              column reorderFor="single-list" testId=`single-grip-${item}` touch-action="none" aria-label=`Reorder ${item}` width=34 height=30 border-radius=6 background-color="light-dark(#94A3B8, #475569)" align-items="center" justify-content="center":
                 text "::" font-size=13 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
               text `Task ${item}` font-size=14 font-weight=600 color="light-dark(#0F172A, #F8FAFC)"
 
-        text `2. Group Board (Todo: ${todoItems.slice(0, 32).join(",")} | Done: ${doneItems.slice(0, 32).join(",")})` font-size=13 font-weight=700 color="light-dark(#0F172A, #F8FAFC)" testId="board-summary"
-        row gap=10 width="100%" height=230
-          column flex=1 height=230 background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12 padding=8 gap=6
-            text `To Do (${todoItems.length})` font-size=12 font-weight=700 color="light-dark(#334155, #CBD5E1)" testId="col-todo-head"
-            list id="col-todo" testId="col-todo" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%"
-              for card in todoItems key=card
-                row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #1E293B)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#CBD5E1, #334155)" testId=`board-row-${card}`
-                  column reorderFor="col-todo" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#2563EB, #1D4ED8)" align-items="center" justify-content="center"
+        text `2. Group Board (Todo: ${todoItems.slice(0, 32).join(",")} | Done: ${doneItems.slice(0, 32).join(",")})` font-size=13
+          font-weight=700
+          color="light-dark(#0F172A, #F8FAFC)"
+          testId="board-summary"
+        row gap=10 width="100%" height=230:
+          column flex=1 height=230 background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12 padding=8 gap=6:
+            text `To Do (${todoItems.length})` font-size=12
+              font-weight=700
+              color="light-dark(#334155, #CBD5E1)"
+              testId="col-todo-head"
+            list id="col-todo" testId="col-todo" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%":
+              for card in todoItems key=card:
+                row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #1E293B)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#CBD5E1, #334155)" testId=`board-row-${card}`:
+                  column reorderFor="col-todo" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#2563EB, #1D4ED8)" align-items="center" justify-content="center":
                     text "::" font-size=12 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-                  text `Card ${card}` font-size=13 font-weight=600 color="light-dark(#0F172A, #F8FAFC)"
-          column flex=1 height=230 background-color="light-dark(#DCFCE7, #052E16)" border-radius=12 padding=8 gap=6
-            text `Done (${doneItems.length})` font-size=12 font-weight=700 color="light-dark(#166534, #86EFAC)" testId="col-done-head"
-            list id="col-done" testId="col-done" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%"
-              for card in doneItems key=card
-                row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #14532D)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#86EFAC, #166534)" testId=`board-row-${card}`
-                  column reorderFor="col-done" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#059669, #047857)" align-items="center" justify-content="center"
+                  text `Card ${card}` font-size=13
+                    font-weight=600
+                    color="light-dark(#0F172A, #F8FAFC)"
+          column flex=1 height=230 background-color="light-dark(#DCFCE7, #052E16)" border-radius=12 padding=8 gap=6:
+            text `Done (${doneItems.length})` font-size=12
+              font-weight=700
+              color="light-dark(#166534, #86EFAC)"
+              testId="col-done-head"
+            list id="col-done" testId="col-done" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%":
+              for card in doneItems key=card:
+                row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #14532D)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#86EFAC, #166534)" testId=`board-row-${card}`:
+                  column reorderFor="col-done" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#059669, #047857)" align-items="center" justify-content="center":
                     text "::" font-size=12 font-weight=700 color="light-dark(#FFFFFF, #F8FAFC)"
-                  text `Card ${card}` font-size=13 font-weight=600 color="light-dark(#0F172A, #F8FAFC)"
+                  text `Card ${card}` font-size=13
+                    font-weight=600
+                    color="light-dark(#0F172A, #F8FAFC)"

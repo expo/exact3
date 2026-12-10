@@ -1,22 +1,23 @@
 // `at` follows Array#at: fractions truncate toward zero, negatives count
 // from the end, NaN is 0, out of range is none.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   resource items = items("at") as shape Item[]
   state i = 0
   derive got = match items.at(i) { case some(x) => x.id, case none => "none" }
   derive inRange = items.at(i) != none
-  derive expectIn = i > -1 - items.length and i < items.length
+  derive expectIn = i > -1 - items.length && i < items.length
   derive agrees = inRange == expectIn
   derive nanIdx = items.at(0 / 0) == first(items)
   derive fracNeg = items.at(-0.5) == first(items)
   derive fracPos = items.at(0.9) == first(items)
-  action set(v: number)
+  action set(v: number):
     i = v
-  view
-    column
+  view:
+    column:
       text got testId="got"
       button "m1" press=set(-1) testId="m1"
       button "m5" press=set(-5) testId="m5"
@@ -24,7 +25,7 @@ component App
       button "p9" press=set(9) testId="p9"
       button "f" press=set(1.7) testId="f"
 
-test "indices"
+test "indices":
   expect state nanIdx == true
   expect state fracNeg == true
   expect state fracPos == true

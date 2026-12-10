@@ -1,14 +1,21 @@
-routes nav
+routes nav:
   home "/"
-component App
+component App:
   state stage = 0
-  action advance
+  action advance:
     stage = stage + 1
-  view
-    column
-      button press=advance testId="advance"
+  view:
+    column:
+      button press=advance testId="advance":
         text "Next"
-      input value="" placeholder=(stage == 0 ? "Your name" : stage == 1 ? "Full name" : "") autocapitalize=(stage == 0 ? "words" : stage == 1 ? "characters" : "sentences") autocomplete=(stage == 0 ? "section-account shipping name" : stage == 1 ? "off" : "on") enterkeyhint=(stage == 0 ? "next" : stage == 1 ? "send" : "done") inputmode=(stage == 0 ? "text" : stage == 1 ? "email" : "text") aria-label="Name" testId="name"
-      input value="" placeholder="Hint" aria-label="Tinted" testId="tinted"
-        ::placeholder
+      input value=""
+        placeholder=(stage == 0 ? "Your name" : stage == 1 ? "Full name" : "")
+        autocapitalize=(stage == 0 ? "words" : stage == 1 ? "characters" : "sentences")
+        autocomplete=(stage == 0 ? "section-account shipping name" : stage == 1 ? "off" : "on")
+        enterkeyhint=(stage == 0 ? "next" : stage == 1 ? "send" : "done")
+        inputmode=(stage == 0 ? "text" : stage == 1 ? "email" : "text")
+        aria-label="Name"
+        testId="name"
+      input value="" placeholder="Hint" aria-label="Tinted" testId="tinted":
+        ::placeholder:
           color=(stage == 0 ? "#ff000080" : stage == 1 ? "#0000ffff" : none)

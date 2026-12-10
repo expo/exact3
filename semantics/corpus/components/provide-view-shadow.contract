@@ -1,32 +1,32 @@
-component App
+component App:
   state item = "root"
   state index = 9
   state items = ["a", "b"]
   state option = some("bound")
-  provide
+  provide:
     current = item
     number = index
-  view
-    column
+  view:
+    column:
       Row(id="outside")
-      for item, index in items key=item
+      for item, index in items key=item:
         Row(id=`${item}-${index}`)
-      match option
-        case some(item)
+      match option:
+        some(item):
           Row(id=item)
-        case none
+        none:
           Row(id="none")
 
-component Row
-  props
+component Row:
+  props:
     id: string
-  inject
+  inject:
     current: string
     number: number
-  view
+  view:
     text `${current}:${number}` testId=`row-${id}`
 
-test "a provided value keeps its defining scope under root view binders"
+test "a provided value keeps its defining scope under root view binders":
   expect text "row-outside" == "root:9"
   expect text "row-a-0" == "root:9"
   expect text "row-b-1" == "root:9"

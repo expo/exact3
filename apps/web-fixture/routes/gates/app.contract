@@ -1,44 +1,45 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
-shape Item
-  id: string
-  title: string
-source read(id: string) as shape Item
+type Item = {
+  id: string,
+  title: string,
+}
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
-component Gates
+component Gates:
   derive identity = top(nav).name == "item" ? top(nav).params.id : ""
   state enabled = true
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  action next
+  action next:
     nav = push(nav, "/items/b")
-  action again
+  action again:
     nav = push(nav, "/items/b")
-  action cancelPrerequisite
+  action cancelPrerequisite:
     enabled = false
-  resource item = read(identity) when identity != "" and enabled as shape Item else empty()
+  resource item = read(identity) when identity != "" && enabled as shape Item else empty()
   resource dependent = read("dependent") when pending(item) as shape Item else empty()
-  action pushTo(url: string)
+  action pushTo(url: string):
     nav = push(nav, url)
-  action goTo(url: string)
+  action goTo(url: string):
     nav = go(nav, url)
-  action replaceTo(url: string)
+  action replaceTo(url: string):
     nav = replace(nav, url)
-  action openTo(url: string)
+  action openTo(url: string):
     nav = open(nav, url)
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="url"
       text `${pending(item)}` testId="pending"
       text `${pending(dependent)}` testId="dependent"
       text `${count}` testId="value"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=next testId="next"
+      button press=next testId="next":
         text "Next"
-      button press=again testId="again"
+      button press=again testId="again":
         text "Again"
-      button press=cancelPrerequisite testId="cancelPrerequisite"
+      button press=cancelPrerequisite testId="cancelPrerequisite":
         text "Cancel prerequisite"

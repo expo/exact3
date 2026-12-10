@@ -1,19 +1,21 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collection"
   tab search "/search"
   tab cart "/cart"
   notfound
 
-shape Row
-  id: number
-  price: string
+type Row = {
+  id: number,
+  price: string,
+}
 
-shape Card
-  id: number
-  price: string
+type Card = {
+  id: number,
+  price: string,
+}
 
-component App
+component App:
   state n = 0
   state count = 0
   state cart = 0
@@ -21,251 +23,251 @@ component App
   derive rows = range(count >= 0 ? n : count).map(i => Row(id=i, price=`${i}.50`))
   derive cards = rows.map(row => Card(id=row.id, price=(match parseNumber(row.price) { case some(price) => price.toFixed(2), case none => "-" })))
   derive found = ["Alpha", "Beta", "Gamma", "Delta"].filter(s => s.includes(query))
-  action load(size: number)
+  action load(size: number):
     n = size
-  action more
+  action more:
     n = n + 1
-  action increment
+  action increment:
     count = count + 1
-  action refuse
+  action refuse:
     count = -1
-  action add
+  action add:
     cart = cart + 1
-  action edit(value: string)
+  action edit(value: string):
     query = value
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action open
+  action open:
     nav = push(nav, "/collection")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("search") testId="search"
+      button press=pick("search") testId="search":
         text "Search"
-      link href="/cart" testId="cart"
+      link href="/cart" testId="cart":
         text "Cart"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      button press=more testId="more"
+      button press=more testId="more":
         text "More"
-      button press=open testId="open"
+      button press=open testId="open":
         text "Collection"
-      button press=load(64) testId="load-64"
+      button press=load(64) testId="load-64":
         text "64"
-      button press=load(256) testId="load-256"
+      button press=load(256) testId="load-256":
         text "256"
-      button press=load(1024) testId="load-1024"
+      button press=load(1024) testId="load-1024":
         text "1024"
       text `${count}` testId="count"
       text `${cart}` testId="badge"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
-            if e.name == "home" or e.name == "collection"
-              list listStyle="none" height=240 overflow-y="auto" testId="rows"
-                for card in cards key=card.id
-                  column
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none"):
+            if e.name == "home" || e.name == "collection":
+              list listStyle="none" height=240 overflow-y="auto" testId="rows":
+                for card in cards key=card.id:
+                  column:
                     text card.price
                     text `${cards.length}`
                     text (match cards.at(card.id) { case some(value) => value.price, case none => "-" })
-            if e.name == "search"
+            if e.name == "search":
               input value=query input=edit testId="query" aria-label="Search"
               text found.join(",") testId="found"
-            if e.name == "home"
-              column
-                button press=increment testId="activation-0"
+            if e.name == "home":
+              column:
+                button press=increment testId="activation-0":
                   text `${count}`
-              column
-                button press=increment testId="activation-1"
+              column:
+                button press=increment testId="activation-1":
                   text `${count}`
-              column
-                button press=increment testId="activation-2"
+              column:
+                button press=increment testId="activation-2":
                   text `${count}`
-              column
-                button press=increment testId="activation-3"
+              column:
+                button press=increment testId="activation-3":
                   text `${count}`
-              column
-                button press=increment testId="activation-4"
+              column:
+                button press=increment testId="activation-4":
                   text `${count}`
-              column
-                button press=increment testId="activation-5"
+              column:
+                button press=increment testId="activation-5":
                   text `${count}`
-              column
-                button press=increment testId="activation-6"
+              column:
+                button press=increment testId="activation-6":
                   text `${count}`
-              column
-                button press=increment testId="activation-7"
+              column:
+                button press=increment testId="activation-7":
                   text `${count}`
-              column
-                button press=increment testId="activation-8"
+              column:
+                button press=increment testId="activation-8":
                   text `${count}`
-              column
-                button press=increment testId="activation-9"
+              column:
+                button press=increment testId="activation-9":
                   text `${count}`
-              column
-                button press=increment testId="activation-10"
+              column:
+                button press=increment testId="activation-10":
                   text `${count}`
-              column
-                button press=increment testId="activation-11"
+              column:
+                button press=increment testId="activation-11":
                   text `${count}`
-              column
-                button press=increment testId="activation-12"
+              column:
+                button press=increment testId="activation-12":
                   text `${count}`
-              column
-                button press=increment testId="activation-13"
+              column:
+                button press=increment testId="activation-13":
                   text `${count}`
-              column
-                button press=increment testId="activation-14"
+              column:
+                button press=increment testId="activation-14":
                   text `${count}`
-              column
-                button press=increment testId="activation-15"
+              column:
+                button press=increment testId="activation-15":
                   text `${count}`
-              column
-                button press=increment testId="activation-16"
+              column:
+                button press=increment testId="activation-16":
                   text `${count}`
-              column
-                button press=increment testId="activation-17"
+              column:
+                button press=increment testId="activation-17":
                   text `${count}`
-              column
-                button press=increment testId="activation-18"
+              column:
+                button press=increment testId="activation-18":
                   text `${count}`
-              column
-                button press=increment testId="activation-19"
+              column:
+                button press=increment testId="activation-19":
                   text `${count}`
-              column
-                button press=increment testId="activation-20"
+              column:
+                button press=increment testId="activation-20":
                   text `${count}`
-              column
-                button press=increment testId="activation-21"
+              column:
+                button press=increment testId="activation-21":
                   text `${count}`
-              column
-                button press=increment testId="activation-22"
+              column:
+                button press=increment testId="activation-22":
                   text `${count}`
-              column
-                button press=increment testId="activation-23"
+              column:
+                button press=increment testId="activation-23":
                   text `${count}`
-              column
-                button press=increment testId="activation-24"
+              column:
+                button press=increment testId="activation-24":
                   text `${count}`
-              column
-                button press=increment testId="activation-25"
+              column:
+                button press=increment testId="activation-25":
                   text `${count}`
-              column
-                button press=increment testId="activation-26"
+              column:
+                button press=increment testId="activation-26":
                   text `${count}`
-              column
-                button press=increment testId="activation-27"
+              column:
+                button press=increment testId="activation-27":
                   text `${count}`
-              column
-                button press=increment testId="activation-28"
+              column:
+                button press=increment testId="activation-28":
                   text `${count}`
-              column
-                button press=increment testId="activation-29"
+              column:
+                button press=increment testId="activation-29":
                   text `${count}`
-              column
-                button press=increment testId="activation-30"
+              column:
+                button press=increment testId="activation-30":
                   text `${count}`
-              column
-                button press=increment testId="activation-31"
+              column:
+                button press=increment testId="activation-31":
                   text `${count}`
-              column
-                button press=increment testId="activation-32"
+              column:
+                button press=increment testId="activation-32":
                   text `${count}`
-              column
-                button press=increment testId="activation-33"
+              column:
+                button press=increment testId="activation-33":
                   text `${count}`
-              column
-                button press=increment testId="activation-34"
+              column:
+                button press=increment testId="activation-34":
                   text `${count}`
-              column
-                button press=increment testId="activation-35"
+              column:
+                button press=increment testId="activation-35":
                   text `${count}`
-              column
-                button press=increment testId="activation-36"
+              column:
+                button press=increment testId="activation-36":
                   text `${count}`
-              column
-                button press=increment testId="activation-37"
+              column:
+                button press=increment testId="activation-37":
                   text `${count}`
-              column
-                button press=increment testId="activation-38"
+              column:
+                button press=increment testId="activation-38":
                   text `${count}`
-              column
-                button press=increment testId="activation-39"
+              column:
+                button press=increment testId="activation-39":
                   text `${count}`
-              column
-                button press=increment testId="activation-40"
+              column:
+                button press=increment testId="activation-40":
                   text `${count}`
-              column
-                button press=increment testId="activation-41"
+              column:
+                button press=increment testId="activation-41":
                   text `${count}`
-              column
-                button press=increment testId="activation-42"
+              column:
+                button press=increment testId="activation-42":
                   text `${count}`
-              column
-                button press=increment testId="activation-43"
+              column:
+                button press=increment testId="activation-43":
                   text `${count}`
-              column
-                button press=increment testId="activation-44"
+              column:
+                button press=increment testId="activation-44":
                   text `${count}`
-              column
-                button press=increment testId="activation-45"
+              column:
+                button press=increment testId="activation-45":
                   text `${count}`
-              column
-                button press=increment testId="activation-46"
+              column:
+                button press=increment testId="activation-46":
                   text `${count}`
-              column
-                button press=increment testId="activation-47"
+              column:
+                button press=increment testId="activation-47":
                   text `${count}`
-              column
-                button press=increment testId="activation-48"
+              column:
+                button press=increment testId="activation-48":
                   text `${count}`
-              column
-                button press=increment testId="activation-49"
+              column:
+                button press=increment testId="activation-49":
                   text `${count}`
-              column
-                button press=increment testId="activation-50"
+              column:
+                button press=increment testId="activation-50":
                   text `${count}`
-              column
-                button press=increment testId="activation-51"
+              column:
+                button press=increment testId="activation-51":
                   text `${count}`
-              column
-                button press=increment testId="activation-52"
+              column:
+                button press=increment testId="activation-52":
                   text `${count}`
-              column
-                button press=increment testId="activation-53"
+              column:
+                button press=increment testId="activation-53":
                   text `${count}`
-              column
-                button press=increment testId="activation-54"
+              column:
+                button press=increment testId="activation-54":
                   text `${count}`
-              column
-                button press=increment testId="activation-55"
+              column:
+                button press=increment testId="activation-55":
                   text `${count}`
-              column
-                button press=increment testId="activation-56"
+              column:
+                button press=increment testId="activation-56":
                   text `${count}`
-              column
-                button press=increment testId="activation-57"
+              column:
+                button press=increment testId="activation-57":
                   text `${count}`
-              column
-                button press=increment testId="activation-58"
+              column:
+                button press=increment testId="activation-58":
                   text `${count}`
-              column
-                button press=increment testId="activation-59"
+              column:
+                button press=increment testId="activation-59":
                   text `${count}`
-              column
-                button press=increment testId="activation-60"
+              column:
+                button press=increment testId="activation-60":
                   text `${count}`
-              column
-                button press=increment testId="activation-61"
+              column:
+                button press=increment testId="activation-61":
                   text `${count}`
-              column
-                button press=increment testId="activation-62"
+              column:
+                button press=increment testId="activation-62":
                   text `${count}`
-              column
-                button press=increment testId="activation-63"
+              column:
+                button press=increment testId="activation-63":
                   text `${count}`

@@ -5,22 +5,23 @@
 // beside it is the oracle's.
 use geolocationStatus, GeolocationStatus from "@fixture/location"
 
-shape Spot
-  text: string
+type Spot = {
+  text: string,
+}
 
-component App
+component App:
   state asked = 0
   resource status = geolocationStatus() as shape GeolocationStatus else empty()
   resource here = here(asked) as shape Spot
-  action locate
+  action locate:
     asked = asked + 1
-  view
-    column
+  view:
+    column:
       text status.state testId="status"
       text here.text testId="here"
       button "locate" press=locate testId="locate"
 
-test "the module's status holds through a re-asked source"
+test "the module's status holds through a re-asked source":
   expect text "status" == "prompt"
   tap "locate"
   expect state asked == 1

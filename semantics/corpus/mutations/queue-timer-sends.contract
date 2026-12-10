@@ -1,23 +1,24 @@
 // A timer whose action sends a `queue` mutation twice (LLP 1092 D3): the
 // waiting send is asked after the timer's commit and before the next
 // timer due, inside one advance.
-shape Beat
-  n: number
+type Beat = {
+  n: number,
+}
 
-component App
+component App:
   state count = 0
   mutation beat as shape Beat queue
   derive last = match beat { case some(b) => b.n, case none => -1 }
-  action tick
+  action tick:
     let wasCount = count
     count = count + 1
     send beat = heartbeat(wasCount)
     send beat = heartbeat(wasCount + 100)
-  task t mount
+  task t mount:
     every(50, tick)
-  view
+  view:
     text `${count} ${last}` testId="count"
 
-test "beats"
+test "beats":
   clock +200
   expect state count == 4

@@ -4,7 +4,7 @@
 // needle; `split` cuts text at each match of its separator, an empty one
 // into code units (an astral character's halves are two U+FFFD), `""` into
 // no pieces. Mail's open row and its recipient chips.
-component App
+component App:
   state nums = [1, -0, 3]
   state ids = ["a", "b", "b"]
   state to = "ann, bo,, 😀"
@@ -16,19 +16,19 @@ component App
   derive halfAt = units.join("").indexOf("😀".slice(0, 1))
   derive counts = [units.length, "".split("").length, "".split(",").length, "aaa".split("aa").length].join(",")
   derive overlap = "aaa".split("aa").join("|")
-  action pick(id: string)
+  action pick(id: string):
     open = id
-  action add(chip: string)
+  action add(chip: string):
     to = `${to}, ${chip}`
-  view
-    column
+  view:
+    column:
       text chips.join("|") testId="chips"
       text `${openAt}` testId="open"
       button "a" press=pick("a") testId="a"
       button "z" press=pick("z") testId="z"
       button "add" press=add("cy") testId="add"
 
-test "positions"
+test "positions":
   expect state at == "-1,1,1,1,5,10,0,-1"
   expect text "chips" == "ann|bo,|😀"
   expect state halfAt == 1

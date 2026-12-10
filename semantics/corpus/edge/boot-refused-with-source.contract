@@ -2,14 +2,15 @@
 // reads a source: the oracle's transcript must survive the refusal so both
 // sides refuse for the same reason, not because the Lean side was given no
 // answers.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   resource items = items() as shape Item[]
   derive bad = 1 / (items.length - items.length)
-  view
+  view:
     text `${bad}` testId="bad"
 
-test "boot refused"
+test "boot refused":
   expect tree missing "bad"

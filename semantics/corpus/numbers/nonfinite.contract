@@ -1,6 +1,6 @@
 // Infinity and NaN live only inside an evaluation: they print, compare and
 // flow into strings and bools, but never land in a slot or derive.
-component App
+component App:
   state z = 0
   state one = 1
   derive infBig = one / z > 1000000
@@ -18,8 +18,8 @@ component App
   derive infTimesZero = `${(one / z) * z}`
   derive modInf = 7 % (one / z)
   derive modZero = `${7 % z}`
-  view
-    column
+  view:
+    column:
       text infText testId="inf"
       text ninfText testId="ninf"
       text nanText testId="nan"
@@ -27,7 +27,7 @@ component App
       text (1 / 0).toString() testId="lit"
       text `${infMinusInf} ${infTimesZero} ${modZero}` testId="mix"
 
-test "non-finite inside expressions"
+test "non-finite inside expressions":
   expect state infBig == true
   expect state nanEq == false
   expect state nanNe == true

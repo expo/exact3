@@ -1,234 +1,289 @@
-shape Card
-  id: string
-  handle: string
-  title: string
-  image: string
-  price: string
-  compare: string
-  index: number
+type Card = {
+  id: string,
+  handle: string,
+  title: string,
+  image: string,
+  price: string,
+  compare: string,
+  index: number,
+}
 
-shape CardRow
-  key: string
-  kind: string
-  cards: Card[]
+type CardRow = {
+  key: string,
+  kind: string,
+  cards: Card[],
+}
 
-shape ResultRow
-  key: string
-  kind: string
-  card: Card
+type ResultRow = {
+  key: string,
+  kind: string,
+  card: Card,
+}
 
-shape OptionValue
-  name: string
-  value: string
+type OptionValue = {
+  name: string,
+  value: string,
+}
 
-shape ProductOption
-  name: string
-  values: string[]
+type ProductOption = {
+  name: string,
+  values: string[],
+}
 
-shape Variant
-  id: string
-  title: string
-  available: bool
-  options: OptionValue[]
-  price: string
-  compare: string
+type Variant = {
+  id: string,
+  title: string,
+  available: bool,
+  options: OptionValue[],
+  price: string,
+  compare: string,
+}
 
-shape ProductDetail
-  handle: string
-  status: string
-  title: string
-  description: string
-  images: string[]
-  options: ProductOption[]
-  variants: Variant[]
-  initialVariant: string
-  recs: Card[]
+type ProductDetail = {
+  handle: string,
+  status: string,
+  title: string,
+  description: string,
+  images: string[],
+  options: ProductOption[],
+  variants: Variant[],
+  initialVariant: string,
+  recs: Card[],
+}
 
-shape Collection
-  id: string
-  handle: string
-  title: string
-  banner: string
-  image: string
+type Collection = {
+  id: string,
+  handle: string,
+  title: string,
+  banner: string,
+  image: string,
+}
 
-shape Home
-  loaded: bool
-  collections: Collection[]
-  best: Card[]
+type Home = {
+  loaded: bool,
+  collections: Collection[],
+  best: Card[],
+}
 
-shape CollectionPage
-  key: string
-  loaded: bool
-  title: string
-  description: string
-  hasNext: bool
-  rows: CardRow[]
+type CollectionPage = {
+  key: string,
+  loaded: bool,
+  title: string,
+  description: string,
+  hasNext: bool,
+  rows: CardRow[],
+}
 
-shape SearchPage
-  query: string
-  loaded: bool
-  total: number
-  hasNext: bool
-  results: ResultRow[]
+type SearchPage = {
+  query: string,
+  loaded: bool,
+  total: number,
+  hasNext: bool,
+  results: ResultRow[],
+}
 
-shape Products
-  items: ProductDetail[]
+type Products = {
+  items: ProductDetail[],
+}
 
-shape Line
-  id: string
-  index: number
-  title: string
-  variant: string
-  image: string
-  quantity: number
-  total: string
+type Line = {
+  id: string,
+  index: number,
+  title: string,
+  variant: string,
+  image: string,
+  quantity: number,
+  total: string,
+}
 
-shape Cart
-  id: string
-  checkoutUrl: string
-  totalQuantity: number
-  subtotal: string
-  lines: Line[]
+type Cart = {
+  id: string,
+  checkoutUrl: string,
+  totalQuantity: number,
+  subtotal: string,
+  lines: Line[],
+}
 
-shape CartReply
-  seq: number
-  ok: bool
-  error: string
-  cart: Cart
+type CartReply = {
+  seq: number,
+  ok: bool,
+  error: string,
+  cart: Cart,
+}
 
-shape SortChip
-  id: string
-  label: string
+type SortChip = {
+  id: string,
+  label: string,
+}
 
-shape NoVariables
-shape Money
-  amount: string
-  currencyCode: string
-shape APIImage
-  url: string
-  altText: option<string>
-shape MoneyRange
-  minVariantPrice: Money
-shape APICard
-  id: string
-  handle: string
-  title: string
-  featuredImage: option<APIImage>
-  priceRange: MoneyRange
-  compareAtPriceRange: MoneyRange
-shape APICollection
-  id: string
-  handle: string
-  title: string
-  image: option<APIImage>
-shape Collections
-  nodes: APICollection[]
-shape Cards
-  nodes: APICard[]
-shape HomeData
-  collections: Collections
-  products: Cards
-shape PageInfo
-  hasNextPage: bool
-  endCursor: option<string>
-shape ProductPage
-  nodes: APICard[]
-  pageInfo: PageInfo
-shape APICollectionPage
-  id: string
-  title: string
-  description: string
-  products: ProductPage
-shape CollectionData
-  collection: option<APICollectionPage>
-shape APISearch
-  nodes: APICard[]
-  totalCount: number
-  pageInfo: PageInfo
-shape SearchData
-  search: APISearch
-shape APIOptionValue
-  name: string
-shape APIOption
-  name: string
-  optionValues: APIOptionValue[]
-shape APIVariant
-  id: string
-  title: string
-  availableForSale: bool
-  selectedOptions: OptionValue[]
-  price: Money
-  compareAtPrice: option<Money>
-shape Images
-  nodes: APIImage[]
-shape Variants
-  nodes: APIVariant[]
-shape APIProduct
-  id: string
-  handle: string
-  title: string
-  description: string
-  images: Images
-  options: APIOption[]
-  variants: Variants
-shape ProductData
-  product: option<APIProduct>
-  productRecommendations: APICard[]
-shape CollectionVariables
-  handle: string
-  first: number
-  after: option<string>
-  sortKey: string
-  reverse: bool
-shape SearchVariables
-  query: string
-  first: number
-  after: option<string>
-shape ProductVariables
-  handle: string
-shape AddLine
-  merchandiseId: string
-  quantity: number
-shape UpdateLine
-  id: string
-  quantity: number
-shape CreateVariables
-  lines: AddLine[]
-shape AddVariables
-  cartId: string
-  lines: AddLine[]
-shape UpdateVariables
-  cartId: string
-  lines: UpdateLine[]
-shape CartCost
-  subtotalAmount: Money
-shape LineCost
-  totalAmount: Money
-shape LineProduct
-  handle: string
-  title: string
-  featuredImage: option<APIImage>
-shape Merchandise
-  id: string
-  title: string
-  image: option<APIImage>
-  product: LineProduct
-shape APILine
-  id: string
-  quantity: number
-  cost: LineCost
-  merchandise: Merchandise
-shape Lines
-  nodes: APILine[]
-shape APICart
-  id: string
-  checkoutUrl: string
-  totalQuantity: number
-  cost: CartCost
-  lines: Lines
-shape UserError
-  field: option<string[]>
-  message: string
-shape CartData
-  cart: option<APICart>
-  userErrors: UserError[]
+type NoVariables = {
+}
+type Money = {
+  amount: string,
+  currencyCode: string,
+}
+type APIImage = {
+  url: string,
+  altText: string?,
+}
+type MoneyRange = {
+  minVariantPrice: Money,
+}
+type APICard = {
+  id: string,
+  handle: string,
+  title: string,
+  featuredImage: APIImage?,
+  priceRange: MoneyRange,
+  compareAtPriceRange: MoneyRange,
+}
+type APICollection = {
+  id: string,
+  handle: string,
+  title: string,
+  image: APIImage?,
+}
+type Collections = {
+  nodes: APICollection[],
+}
+type Cards = {
+  nodes: APICard[],
+}
+type HomeData = {
+  collections: Collections,
+  products: Cards,
+}
+type PageInfo = {
+  hasNextPage: bool,
+  endCursor: string?,
+}
+type ProductPage = {
+  nodes: APICard[],
+  pageInfo: PageInfo,
+}
+type APICollectionPage = {
+  id: string,
+  title: string,
+  description: string,
+  products: ProductPage,
+}
+type CollectionData = {
+  collection: APICollectionPage?,
+}
+type APISearch = {
+  nodes: APICard[],
+  totalCount: number,
+  pageInfo: PageInfo,
+}
+type SearchData = {
+  search: APISearch,
+}
+type APIOptionValue = {
+  name: string,
+}
+type APIOption = {
+  name: string,
+  optionValues: APIOptionValue[],
+}
+type APIVariant = {
+  id: string,
+  title: string,
+  availableForSale: bool,
+  selectedOptions: OptionValue[],
+  price: Money,
+  compareAtPrice: Money?,
+}
+type Images = {
+  nodes: APIImage[],
+}
+type Variants = {
+  nodes: APIVariant[],
+}
+type APIProduct = {
+  id: string,
+  handle: string,
+  title: string,
+  description: string,
+  images: Images,
+  options: APIOption[],
+  variants: Variants,
+}
+type ProductData = {
+  product: APIProduct?,
+  productRecommendations: APICard[],
+}
+type CollectionVariables = {
+  handle: string,
+  first: number,
+  after: string?,
+  sortKey: string,
+  reverse: bool,
+}
+type SearchVariables = {
+  query: string,
+  first: number,
+  after: string?,
+}
+type ProductVariables = {
+  handle: string,
+}
+type AddLine = {
+  merchandiseId: string,
+  quantity: number,
+}
+type UpdateLine = {
+  id: string,
+  quantity: number,
+}
+type CreateVariables = {
+  lines: AddLine[],
+}
+type AddVariables = {
+  cartId: string,
+  lines: AddLine[],
+}
+type UpdateVariables = {
+  cartId: string,
+  lines: UpdateLine[],
+}
+type CartCost = {
+  subtotalAmount: Money,
+}
+type LineCost = {
+  totalAmount: Money,
+}
+type LineProduct = {
+  handle: string,
+  title: string,
+  featuredImage: APIImage?,
+}
+type Merchandise = {
+  id: string,
+  title: string,
+  image: APIImage?,
+  product: LineProduct,
+}
+type APILine = {
+  id: string,
+  quantity: number,
+  cost: LineCost,
+  merchandise: Merchandise,
+}
+type Lines = {
+  nodes: APILine[],
+}
+type APICart = {
+  id: string,
+  checkoutUrl: string,
+  totalQuantity: number,
+  cost: CartCost,
+  lines: Lines,
+}
+type UserError = {
+  field: string[]?,
+  message: string,
+}
+type CartData = {
+  cart: APICart?,
+  userErrors: UserError[],
+}

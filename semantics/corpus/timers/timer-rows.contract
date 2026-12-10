@@ -1,33 +1,34 @@
 // A timer that changes a list's source argument: rows follow the new list
 // on each fire, keyed rows keeping state across fires.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   state page = 0
   resource items = items(page % 2) as shape Item[]
-  action flip
+  action flip:
     page = page + 1
-  task t mount
+  task t mount:
     every(100, flip)
-  view
-    column
+  view:
+    column:
       text `${page}` testId="page"
-      for it, i in items key=it.id
+      for it, i in items key=it.id:
         Row(id=it.id, index=i)
 
-component Row
-  props
+component Row:
+  props:
     id: string
     index: number
   state hits = 0
-  action hit
+  action hit:
     hits = hits + 1
-  view
-    button "hit" press=hit testId=`hit-${index}`
+  view:
+    button "hit" press=hit testId=`hit-${index}`:
       text `${id}:${hits}` testId=`row-${index}`
 
-test "rows across fires"
+test "rows across fires":
   tap "hit-0"
   clock +100
   tap "hit-0"

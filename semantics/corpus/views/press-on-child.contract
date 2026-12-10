@@ -1,14 +1,14 @@
-component App
+component App:
   state hits = 0
-  action add
+  action add:
     hits = hits + 1
-  view
-    column
-      button press=add testId="add"
+  view:
+    column:
+      button press=add testId="add":
         text "Add" testId="label"
       text `${hits}` testId="hits"
 
-test "direct dispatch to a label has no press handler"
+test "direct dispatch to a label has no press handler":
   tap "label"
   expect state hits == 0
   tap "add"

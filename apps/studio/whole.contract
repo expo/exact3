@@ -1,166 +1,176 @@
 // Exact Studio's whole canvas (LLP 1172.020 E10). The emitter builds it;
 // the ladder holds app.contract to it, with no awaited rungs.
 
-shape Bounds
-  live: number
-  refreshes: number
+type Bounds = {
+  live: number,
+  refreshes: number,
+}
 
-shape Texts
-  test_id: string
-  texts: string[]
+type Texts = {
+  test_id: string,
+  texts: string[],
+}
 
-shape Style
-  test_id: string
-  property: string
-  value: option<string>
+type Style = {
+  test_id: string,
+  property: string,
+  value: string?,
+}
 
 // The interface's `Seen`, whose JSON names its one kind.
-shape Seen
-  texts: option<Texts>
-  style: option<Style>
+type Seen = {
+  texts: Texts?,
+  style: Style?,
+}
 
-shape Preview
-  url: string
-  seen: Seen[]
+type Preview = {
+  url: string,
+  seen: Seen[],
+}
 
-shape Made
-  preview: Preview
-  design: string
+type Made = {
+  preview: Preview,
+  design: string,
+}
 
-shape Card
-  name: string
-  host: string
-  live: bool
-  refreshing: bool
-  preview: option<Made>
-  current: bool
-  refused: option<string>
+type Card = {
+  name: string,
+  host: string,
+  live: bool,
+  refreshing: bool,
+  preview: Made?,
+  current: bool,
+  refused: string?,
+}
 
-shape Board
-  design: string
-  bounds: Bounds
-  cards: Card[]
+type Board = {
+  design: string,
+  bounds: Bounds,
+  cards: Card[],
+}
 
-shape Refused
-  code: string
-  message: string
-  fix: string
+type Refused = {
+  code: string,
+  message: string,
+  fix: string,
+}
 
-shape Outcome
-  accepted: bool
-  refused: option<Refused>
+type Outcome = {
+  accepted: bool,
+  refused: Refused?,
+}
 
-source board() as shape Board
+source board() -> Board:
   url "http://127.0.0.1:4740/board"
 
-source select(name: string) as shape Outcome
+source select(name: string) -> Outcome:
   url "http://127.0.0.1:4740/select/{name}"
   method "POST"
 
-source deselect(name: string) as shape Outcome
+source deselect(name: string) -> Outcome:
   url "http://127.0.0.1:4740/deselect/{name}"
   method "POST"
 
-source edit(token: string, value: string) as shape Outcome
+source edit(token: string, value: string) -> Outcome:
   url "http://127.0.0.1:4740/edit"
   method "POST"
   body json
 
-component Studio
+component Studio:
   state colour = ""
   state reads = 0
   resource shown = board() as shape Board
   mutation picked as shape Outcome refreshes shown
   mutation edited as shape Outcome refreshes shown
   // A card waits for a refresh while it is stale, not live and not refused.
-  derive waiting = shown.cards.filter(c => not c.current and not c.live and match c.refused { case some(r) => false, case none => true }).length > 0
-  action pick(name: string)
+  derive waiting = shown.cards.filter(c => !c.current && !c.live && match c.refused { case some(r) => false, case none => true }).length > 0
+  action pick(name: string):
     send picked = select(name)
-  action drop(name: string)
+  action drop(name: string):
     send picked = deselect(name)
-  action type(v: string)
+  action type(v: string):
     colour = v
-  action apply
+  action apply:
     send edited = edit("note.ink", colour)
   // The page learns a refresh finished by reading the board again. A one-shot
   // deadline re-arms when its key changes, and each read advances the key, so
   // the page reads every 250 ms while a card waits and stops when none does.
-  action reread
+  action reread:
     reads = reads + 1
     refresh shown
-  task settle when waiting key=reads
+  task settle when waiting key=reads:
     after(250, reread)
-  view
-    main gap=12 padding=16
+  view:
+    main gap=12 padding=16:
       h1 "Exact Studio"
-      row gap=8
+      row gap=8:
         input value=colour input=type aria-label="note.ink" testId="colour"
-        button press=apply testId="edit"
+        button press=apply testId="edit":
           text "Set note.ink"
-      match failure(picked)
-        case some(f)
-          column role="alert" testId="refused"
+      match failure(picked):
+        some(f):
+          column role="alert" testId="refused":
             text f.message testId="refused-message"
             text f.reason testId="refused-fix"
-        case none
-          match picked
-            case some(answer)
-              match answer.refused
-                case some(r)
-                  column role="alert" testId="refused"
+        none:
+          match picked:
+            some(answer):
+              match answer.refused:
+                some(r):
+                  column role="alert" testId="refused":
                     text r.message testId="refused-message"
                     text r.fix testId="refused-fix"
-                case none
+                none:
                   text "" testId="refused"
-            case none
+            none:
               text "" testId="refused"
-      match failure(edited)
-        case some(f)
+      match failure(edited):
+        some(f):
           text f.message role="alert" testId="edit-refused"
-        case none
-          match edited
-            case some(answer)
-              match answer.refused
-                case some(r)
-                  column role="alert" testId="edit-refused"
+        none:
+          match edited:
+            some(answer):
+              match answer.refused:
+                some(r):
+                  column role="alert" testId="edit-refused":
                     text r.message testId="edit-refused-message"
                     text r.fix testId="edit-refused-fix"
-                case none
+                none:
                   text "" testId="edit-refused"
-            case none
+            none:
               text "" testId="edit-refused"
-      column display="grid" grid-template-columns="repeat(auto-fill, minmax(16rem, 1fr))" gap=12 testId="cards"
-        for c in shown.cards key=c.name
-          column gap=4 testId=`card-${c.name}`
-            h2 c.name testId=`name-${c.name}`
+      column display="grid" grid-template-columns="repeat(auto-fill, minmax(16rem, 1fr))" gap=12 testId="cards":
+        for c in shown.cards key=c.name:
+          column gap=4 testId=`card-${c.name}`:
+            h2 c.name testId = `name-${c.name}`
             text c.host testId=`host-${c.name}`
             text c.live ? "live" : "not live" testId=`live-${c.name}`
-            match c.preview
-              case some(m)
-                column testId=`preview-${c.name}`
+            match c.preview:
+              some(m):
+                column testId=`preview-${c.name}`:
                   text c.current ? "current" : "stale" testId=`state-${c.name}`
                   text m.design testId=`made-${c.name}`
                   text m.preview.url testId=`url-${c.name}`
-                  for s, i in m.preview.seen key=i
-                    match s.texts
-                      case some(t)
+                  for s, i in m.preview.seen key=i:
+                    match s.texts:
+                      some(t):
                         text t.texts.join(" · ")
-                      case none
-                        match s.style
-                          case some(y)
+                      none:
+                        match s.style:
+                          some(y):
                             text `${y.property} ${match y.value { case some(v) => v, case none => "none" }}`
-                          case none
+                          none:
                             text ""
-              case none
+              none:
                 text "no preview" testId=`state-${c.name}`
-            match c.refused
-              case some(why)
+            match c.refused:
+              some(why):
                 text why testId=`card-refused-${c.name}`
-              case none
+              none:
                 text ""
-            if c.live
-              button press=drop(c.name) testId=`deselect-${c.name}`
+            if c.live:
+              button press=drop(c.name) testId=`deselect-${c.name}`:
                 text "Deselect"
-            else
-              button press=pick(c.name) testId=`select-${c.name}`
+            else:
+              button press=pick(c.name) testId=`select-${c.name}`:
                 text "Select"

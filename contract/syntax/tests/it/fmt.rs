@@ -728,8 +728,8 @@ component App(name: string? = none) {
         parse(&formatted).unwrap()
     ));
 
-    // Canonicalization converts legacy `option<T>`, `and`/`or`/`not`, `&:hover`, `div(`,
-    // and indented blocks into Option B while preserving semantic AST equality.
+    // Canonicalization converts legacy `option<T>`, `and`/`or`/`not`, `&:hover { ... }`,
+    // and un-coloned blocks into canonical Contract Slate v1 while preserving semantic AST equality.
     let legacy = r#"style Chip
   padding=8px
   &:hover { opacity=0.9 }
@@ -738,15 +738,15 @@ component App
   state opt: option<string> = none
   derive ok = not false and true
   view
-    div(gap=8px)
+    view(gap=8px)
       text("hi")
 "#;
     let canon = format_canonical(legacy).expect("canonical format must succeed");
     assert!(canon.contains("state opt: string? = none"), "{canon}");
     assert!(canon.contains("!false && true"), "{canon}");
-    assert!(canon.contains(":hover"), "{canon}");
-    assert!(canon.contains("view(gap=8px)"), "{canon}");
-    assert!(canon.contains("component App {"), "{canon}");
+    assert!(canon.contains(":hover:"), "{canon}");
+    assert!(canon.contains("view(gap=8px):"), "{canon}");
+    assert!(canon.contains("component App:"), "{canon}");
     assert_eq!(
         format(&canon).unwrap(),
         canon,
@@ -789,12 +789,12 @@ component App(ready: bool, a: string, b: string) {
     );
 
     // Regression: `format_canonical` handles `apps/hello`-style bare elements and legacy
-    // `props` / `in` / `event` headers cleanly, fail-closed by `semantic_eq`.
+    // `props` / `in` / `event` headers cleanly in Slate v1, fail-closed by `semantic_eq`.
     let hello_legacy = "// smallest app\ncomponent Hello\n  view\n    text \"Hello world\"\n";
     let hello_canon = format_canonical(hello_legacy).expect("hello must canonicalize");
     assert_eq!(
         hello_canon,
-        "// smallest app\ncomponent Hello {\n  view {\n    text(\"Hello world\")\n  }\n}\n"
+        "// smallest app\ncomponent Hello:\n  view:\n    text \"Hello world\"\n"
     );
     assert!(semantic_eq(
         parse(hello_legacy).unwrap(),
@@ -811,14 +811,9 @@ component App(ready: bool, a: string, b: string) {
     button title press=pick("x")
 "#;
     let props_canon = format_canonical(props_legacy).expect("legacy headers must canonicalize");
+    assert!(props_canon.contains("component Card:"), "{props_canon}");
     assert!(
-        props_canon.contains(
-            "component Card(title: string, subtitle: string = \"\", active: bool = false, pick: action(string)) {"
-        ),
-        "{props_canon}"
-    );
-    assert!(
-        props_canon.contains("button(title, press=pick(\"x\"))"),
+        props_canon.contains("button title press=pick(\"x\")"),
         "{props_canon}"
     );
     assert!(semantic_eq(

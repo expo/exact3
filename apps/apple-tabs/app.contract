@@ -1,52 +1,53 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab search "/search"
   tab saved "/saved"
-shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-component App
+component App:
   state covered = false
   resource items = products() as shape Product[] else empty()
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action cover
+  action cover:
     covered = true
-  action uncover
+  action uncover:
     covered = false
-  action detail
+  action detail:
     nav = push(nav, "/detail")
-  view
-    column testId="root" width="100%" height="100%" color="#000000" background-color="#ffffff"
-      main testId="outlet" navigationBack="back" width="100%" flex=1
-        for e in stack(nav) key=e.id
-          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none" testId=`screen-${e.name}`
-            if e.name == "home"
-              button appearance="none" press=detail width="100%" height=60 testId="pending"
+  view:
+    column testId="root" width="100%" height="100%" color="#000000" background-color="#ffffff":
+      main testId="outlet" navigationBack="back" width="100%" flex=1:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none" testId=`screen-${e.name}`:
+            if e.name == "home":
+              button appearance="none" press=detail width="100%" height=60 testId="pending":
                 text "Products" font-size=20
-              for item in items key=item.id
-                button appearance="none" press=detail width="100%" height=60 testId=`row-${item.id}`
+              for item in items key=item.id:
+                button appearance="none" press=detail width="100%" height=60 testId=`row-${item.id}`:
                   text item.title font-size=20
-            if e.name == "detail"
+            if e.name == "detail":
               text "Product detail" width="100%" height=60 testId="detail-title"
-            if e.name == "search"
+            if e.name == "search":
               text "Search products" width="100%" height=60 testId="search-title"
-            if e.name == "saved"
+            if e.name == "saved":
               text "Saved products" width="100%" height=60 testId="saved-title"
-      row width="100%" height=60
-        button press=pick("home") width="33%" height=60 testId="tab-home"
+      row width="100%" height=60:
+        button press=pick("home") width="33%" height=60 testId="tab-home":
           text "Home"
-        button press=pick("search") width="33%" height=60 testId="tab-search"
+        button press=pick("search") width="33%" height=60 testId="tab-search":
           text "Search"
-        button press=pick("saved") width="33%" height=60 testId="tab-saved"
+        button press=pick("saved") width="33%" height=60 testId="tab-saved":
           text "Saved"
-      button press=cover height=44 width="100%" testId="cover"
+      button press=cover height=44 width="100%" testId="cover":
         text "Cover"
-      if covered
-        column position="absolute" inset=0 z-index=100 background-color="#ffffff" testId="cover-panel"
+      if covered:
+        column position="absolute" inset=0 z-index=100 background-color="#ffffff" testId="cover-panel":
           text "Covered products" width="100%" height=60
-          button press=uncover width="100%" height=60 testId="uncover"
+          button press=uncover width="100%" height=60 testId="uncover":
             text "Uncover"

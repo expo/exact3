@@ -174,7 +174,7 @@ impl Gen<'_> {
     }
 
     pub(crate) fn root(&mut self, root: Root) -> String {
-        let mut out = String::from("component App\n");
+        let mut out = String::from("component App:\n");
         out.push_str(&root.decls);
 
         let mut first: Vec<Vec<String>> = vec![Vec::new(); self.actions.len()];
@@ -197,9 +197,9 @@ impl Gen<'_> {
                 .map(|(n, t)| format!("{n}: {}", self.ty_name(t)))
                 .collect();
             if ps.is_empty() {
-                out.push_str(&format!("  action {}\n", a.name));
+                out.push_str(&format!("  action {}:\n", a.name));
             } else {
-                out.push_str(&format!("  action {}({})\n", a.name, ps.join(", ")));
+                out.push_str(&format!("  action {}({}):\n", a.name, ps.join(", ")));
             }
             self.callable = k;
             self.sent.clear();
@@ -262,7 +262,7 @@ impl Gen<'_> {
                 } else {
                     "mount".to_string()
                 };
-                out.push_str(&format!("  task t{k} {start}\n    {line}\n"));
+                out.push_str(&format!("  task t{k} {start}:\n    {line}\n"));
                 self.targets.clock = true;
             }
         }

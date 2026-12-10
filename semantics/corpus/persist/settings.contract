@@ -3,33 +3,33 @@
 // initializer; after every commit that stands the store holds the state's
 // value (each step's `store` lines). A test starts from an empty store;
 // the `(stored)` variant runs the same steps on one the oracle fills.
-component App
+component App:
   state tip = 18 persist
   state units = "C" persist
   state last = none persist
   state recent = [1] persist
   state zero = 0
   derive shown = `${tip}% ${units}`
-  action more
+  action more:
     tip = tip + 1
-  action toggle
+  action toggle:
     let wasUnits = units
     units = units == "C" ? "F" : "C"
     last = some(wasUnits)
-  action push
+  action push:
     recent = recent.concat([tip])
-  action refuse
+  action refuse:
     tip = 99
     zero = 1 / zero
-  view
-    column
+  view:
+    column:
       text shown testId="shown"
       button "more" press=more testId="more"
       button "toggle" press=toggle testId="toggle"
       button "push" press=push testId="push"
       button "refuse" press=refuse testId="refuse"
 
-test "the store follows the state"
+test "the store follows the state":
   expect text "shown" == "18% C"
   tap "more"
   tap "toggle"
@@ -37,7 +37,7 @@ test "the store follows the state"
   expect state tip == 19
   expect state units == "F"
 
-test "a refused commit keeps nothing"
+test "a refused commit keeps nothing":
   tap "refuse"
   expect state tip == 18
   tap "more"

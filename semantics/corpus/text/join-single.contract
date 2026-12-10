@@ -1,11 +1,12 @@
 // join with one item returns it unchanged (a string) or printed (a number
 // or bool); with none it is empty; the separator appears only between.
-shape Row
-  s: string
-  n: number
-  b: bool
+type Row = {
+  s: string,
+  n: number,
+  b: bool,
+}
 
-component App
+component App:
   resource rows = rows() as shape Row[]
   state count = 1
   derive taken = rows.filter((r, i) => i < count)
@@ -14,16 +15,16 @@ component App
   derive bs = taken.map(r => r.b).join("--")
   derive none0 = rows.map(r => r.s).filter(s => false).join("--")
   derive sepCount = ss.length >= 2 * (taken.length - 1)
-  action more
+  action more:
     count = count + 1
-  view
-    column
+  view:
+    column:
       text ss testId="ss"
       text ns testId="ns"
       text bs testId="bs"
       button "more" press=more testId="more"
 
-test "growing joins"
+test "growing joins":
   expect state none0 == ""
   expect state sepCount == true
   tap "more"

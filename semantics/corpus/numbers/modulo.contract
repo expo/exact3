@@ -1,5 +1,5 @@
 // `%` is C's fmod: the result takes the sign of the dividend.
-component App
+component App:
   state x = 0
   derive m1 = -7 % 3
   derive m2 = 7 % -3
@@ -12,10 +12,10 @@ component App
   derive big = 1000000007 % 97
   derive nzSign = 1 / negzero < 0
   derive m7neg = m7 == -2
-  action set(n: number)
+  action set(n: number):
     x = n
-  view
-    column
+  view:
+    column:
       text `${m1} ${m2} ${m3}` testId="signs"
       text `${m4} ${m5}` testId="frac"
       text `${m6}` testId="tenth"
@@ -26,7 +26,7 @@ component App
       button "b" press=set(-12) testId="sm12"
       button "c" press=set(2.25) testId="sfrac"
 
-test "fmod signs"
+test "fmod signs":
   expect state m2 == 1
   expect state m4 == 1.5
   expect text "signs" == "-1 1 -1"
@@ -36,7 +36,7 @@ test "fmod signs"
   expect text "nz" == "0"
   expect text "big" == "41"
 
-test "slot dividend"
+test "slot dividend":
   expect state m7 == 0
   tap "s12"
   expect state m7 == 2

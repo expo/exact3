@@ -1,20 +1,24 @@
-component App
+component App:
   state selected = "a"
-  action pick
+  action pick:
     selected = "b"
-  view
-    main navigationKey=selected navigationBack="back" height=400
-      row role="tablist"
+  view:
+    main navigationKey=selected navigationBack="back" height=400:
+      row role="tablist":
         button "A" role="tab" aria-controls="a" aria-selected=(selected == "a")
-        button "B" role="tab" aria-controls="b" aria-selected=(selected == "b") press=pick testId="pick"
-        column role="tabpanel" id="a"
-          column navigationKey="a"
+        button "B" role="tab"
+          aria-controls="b"
+          aria-selected=(selected == "b")
+          press=pick
+          testId="pick"
+        column role="tabpanel" id="a":
+          column navigationKey="a":
             text "first" testId="first"
-        column role="tabpanel" id="b"
-          column navigationKey="b"
+        column role="tabpanel" id="b":
+          column navigationKey="b":
             text "second" testId="second"
 
-test "a panel inside its tablist waits until its tab is chosen"
+test "a panel inside its tablist waits until its tab is chosen":
   expect tree has "first"
   expect tree missing "second"
   tap "pick"

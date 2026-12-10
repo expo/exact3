@@ -1,11 +1,13 @@
-shape Payload
-  values: number[]
-  absent: option<string>
+type Payload = {
+  values: number[],
+  absent: string?,
+}
 
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(payload: Payload) as shape Answer
+source read(payload: Payload) -> Answer:
   url "https://requests.example/read"
   method "POST"
   header "X-Client" "page"
@@ -13,10 +15,10 @@ source read(payload: Payload) as shape Answer
   body json
   pointer "/data/answer"
 
-component App
+component App:
   state draft = Payload(values=[1, 1.5], absent=none)
   resource answer = read(draft) as shape Answer
-  view
-    column
+  view:
+    column:
       text answer.title testId="answer"
       text `${pending(answer)}` testId="reading"

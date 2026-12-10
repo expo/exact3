@@ -750,14 +750,11 @@ fn llp1223_real_app_vnext_dogfooding() {
         );
     }
 
-    // 2. Dogfooded vNext constructs present in `apps/shop` and compiles cleanly.
+    // 2. Dogfooded vNext constructs present in `apps/shop` (canonical Slate v1) and compiles cleanly.
     let shop_app_src = std::fs::read_to_string(repo_root.join("apps/shop/app.contract")).unwrap();
+    assert!(shop_app_src.contains("api shopApi:"), "missing api shopApi");
     assert!(
-        shop_app_src.contains("api shopApi {"),
-        "missing api shopApi"
-    );
-    assert!(
-        shop_app_src.contains("match productRaw {"),
+        shop_app_src.contains("match productRaw:"),
         "missing Outcome match"
     );
     assert!(
@@ -776,7 +773,7 @@ fn llp1223_real_app_vnext_dogfooding() {
     let shop_parts_src =
         std::fs::read_to_string(repo_root.join("apps/shop/parts.contract")).unwrap();
     assert!(shop_parts_src.contains("a11y-merge=true"));
-    assert!(shop_parts_src.contains("prefers-reduced-motion: reduce"));
+    assert!(shop_parts_src.contains("when env.reducedMotion:"));
     assert!(shop_parts_src.contains("with style("));
 
     let shop_app = repo_root.join("apps/shop/app.contract");

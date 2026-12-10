@@ -1,52 +1,55 @@
-routes nav
-  tab list "/"
+routes nav:
+  tab list "/":
     detail "/detail"
   tab other "/other"
   notfound
 
-shape Row
-  id: number
-  label: string
+type Row = {
+  id: number,
+  label: string,
+}
 
-shape Catalogue
-  size: number
-  rows: Row[]
+type Catalogue = {
+  size: number,
+  rows: Row[],
+}
 
-shape Reply
-  value: string
+type Reply = {
+  value: string,
+}
 
-source detail() as shape Reply
+source detail() -> Reply:
   url "https://delivery.example/reply"
 
-component App
+component App:
   state catalogue = Catalogue(size=0, rows=[])
   derive response = answer.value
   resource answer = detail() when top(nav).name == "detail" as shape Reply else empty()
-  action fill(size: number)
+  action fill(size: number):
     catalogue = Catalogue(size=size, rows=range(size).map(i => Row(id=i, label=`Item ${i}`)))
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      link href="/detail" testId="open"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link href="/detail" testId="open":
         text "Open detail"
-      button press=fill(0) testId="previous"
+      button press=fill(0) testId="previous":
         text "Empty"
-      button press=fill(8) testId="fill-8"
+      button press=fill(8) testId="fill-8":
         text "Fill eight"
-      button press=fill(64) testId="fill-64"
+      button press=fill(64) testId="fill-64":
         text "Fill sixty-four"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name != "detail" and visit.name != "other"
-              column testId="catalogue"
-                for row in catalogue.rows key=row.id
-                  column testId=`row-${row.id}`
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name != "detail" && visit.name != "other":
+              column testId="catalogue":
+                for row in catalogue.rows key=row.id:
+                  column testId=`row-${row.id}`:
                     text row.label
                     text `Number ${row.id}`
-            if visit.name != "list" and visit.name != "other"
-              column testId="reply"
+            if visit.name != "list" && visit.name != "other":
+              column testId="reply":
                 text (pending(answer) ? "Waiting" : "Ready") testId="status"
-                for label in [response] key=0
+                for label in [response] key=0:
                   text (label == "" ? "Awaiting reply" : label) testId="answer"

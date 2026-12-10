@@ -1,32 +1,32 @@
 // Taps on missing testIds, on elements with no press handler, and type
 // events on non-inputs are refused; state does not change.
-component App
+component App:
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  view
-    column
+  view:
+    column:
       text `${n}` testId="label"
       button "inc" press=inc testId="inc"
-      if n > 1
+      if n > 1:
         button "extra" press=inc testId="extra"
 
-test "missing testId"
+test "missing testId":
   tap "nope"
   expect state n == 0
   tap "inc"
   tap "nope"
   expect state n == 1
 
-test "element without handler"
+test "element without handler":
   tap "label"
   expect state n == 0
 
-test "type into a button"
+test "type into a button":
   type "inc" "hello"
   expect state n == 0
 
-test "conditional element"
+test "conditional element":
   tap "extra"
   expect state n == 0
   tap "inc"

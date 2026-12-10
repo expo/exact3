@@ -1,26 +1,27 @@
 // A mutation's `then`: armed by the commit its answer landed in, it runs
 // as its own commit when the input lands, never inside the sending commit.
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state sent = 0
   state after = 0
   state stamp = -1
   mutation ack as shape Ack then landed
-  action poke
+  action poke:
     let wasSent = sent
     sent = sent + 1
     send ack = ping(wasSent)
-  action landed
+  action landed:
     after = after + 1
     stamp = performanceNow()
-  view
-    column
+  view:
+    column:
       text `${sent}/${after}` testId="count"
       button "poke" press=poke testId="poke"
 
-test "an input lands its then"
+test "an input lands its then":
   expect state after == 0
   tap "poke"
   expect state after == 1
@@ -30,7 +31,7 @@ test "an input lands its then"
   clock +100
   expect state after == 1
 
-test "armed again by each answer"
+test "armed again by each answer":
   clock +40
   tap "poke"
   tap "poke"

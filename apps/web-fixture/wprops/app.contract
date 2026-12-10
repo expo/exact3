@@ -1,36 +1,40 @@
-shape Product
-  id: string
-  image: string
+type Product = {
+  id: string,
+  image: string,
+}
 
-source products() as shape Product[]
+source products() -> Product[]:
   url "https://wprops.example/rows"
 
-component Properties
+component Properties:
   state changed = false
   resource rows = products() as shape Product[] else empty()
-  action refreshRows
+  action refreshRows:
     refresh rows
-  action change
-    changed = not changed
-  view
-    column
-      main viewport-fit="cover"
-        button press=refreshRows testId="refresh"
+  action change:
+    changed = !changed
+  view:
+    column:
+      main viewport-fit="cover":
+        button press=refreshRows testId="refresh":
           text "Refresh"
-        button press=change testId="change"
+        button press=change testId="change":
           text "Change"
-        image (changed ? "/second.svg" : "/first.svg") width=40 height=20 alt="State image" testId="state-image"
-        button disabled=true opacity=0.6 testId="disabled"
+        image (changed ? "/second.svg" : "/first.svg") width=40
+          height=20
+          alt="State image"
+          testId="state-image"
+        button disabled=true opacity=0.6 testId="disabled":
           text "Disabled"
-        dialog role="alertdialog" testId="alert"
+        dialog role="alertdialog" testId="alert":
           text "Remove item?"
           text "This cannot be undone."
-          button
+          button:
             text "Cancel"
-        scroll id="content" height=500
-          for product in rows key=product.id
-            column testId=`row-${product.id}` height=4000 min-height=4000 flex-shrink=0
-              button aria-controls="details" testId=`control-${product.id}`
+        scroll id="content" height=500:
+          for product in rows key=product.id:
+            column testId=`row-${product.id}` height=4000 min-height=4000 flex-shrink=0:
+              button aria-controls="details" testId=`control-${product.id}`:
                 text "Details"
               text product.id id="details" testId=`target-${product.id}`
               image product.image width=40 height=20 alt="Product" testId=`image-${product.id}`

@@ -307,11 +307,11 @@ impl<'s> Gen<'s> {
                 let t = self.field_ty(k);
                 fields.push((name.to_string(), t));
             }
-            out.push_str(&format!("shape S{k}\n"));
+            out.push_str(&format!("type S{k} = {{\n"));
             for (f, t) in &fields {
-                out.push_str(&format!("  {f}: {}\n", self.ty_name(t)));
+                out.push_str(&format!("  {f}: {},\n", self.ty_name(t)));
             }
-            out.push('\n');
+            out.push_str("}\n\n");
             self.shapes.push(Shape {
                 name: format!("S{k}"),
                 fields,
@@ -351,7 +351,7 @@ impl<'s> Gen<'s> {
                 .collect();
             let name = format!("g{k}");
             out.push_str(&format!(
-                "fn {name}({}): {} = {body}\n",
+                "fn {name}({}) -> {} = {body}\n",
                 ps.join(", "),
                 self.ty_name(&ret)
             ));

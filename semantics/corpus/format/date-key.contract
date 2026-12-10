@@ -1,6 +1,6 @@
-fn label(day: string, offset: number): string = formatDate(day, offset, "medium")
+fn label(day: string, offset: number) -> string = formatDate(day, offset, "medium")
 
-component App
+component App:
   state due = "2026-10-16"
   state offset = -420
   derive picked = label(due, offset)
@@ -12,14 +12,14 @@ component App
   derive invalid = `[${label("1900-02-29", 0)}][${label("2100-02-29", 0)}][${label("2024-04-31", 0)}][${label("0000-01-01", 0)}][${label("10000-01-01", 0)}]`
   derive malformed = `[${label("2024-2-09", 0)}][${label(" 2024-02-09", 0)}][${label("2024-02-09\n", 0)}][${label("2024-02-09T00:00:00Z", 0)}][${label("２０２４-02-09", 0)}][${label("2024-٠٢-09", 0)}]`
   derive badOffset = `[${label(due, 1081)}][${label(due, 0 / 0)}]`
-  action pick(day: string)
+  action pick(day: string):
     due = day
-  action east
+  action east:
     offset = 1080
-  action west
+  action west:
     offset = -1080
-  view
-    column
+  view:
+    column:
       text picked testId="picked"
       text month testId="month"
       text key testId="key"
@@ -35,7 +35,7 @@ component App
       button "East" press=east testId="east"
       button "West" press=west testId="west"
 
-test "picked days keep their calendar date across offsets"
+test "picked days keep their calendar date across offsets":
   expect text "picked" == "Oct 16, 2026"
   expect text "month" == "October 2026"
   expect text "key" == "2026-10-16"

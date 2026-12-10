@@ -1,37 +1,38 @@
-routes nav
+routes nav:
   home "/" render=build
   products "/products" render=build
 
-shape Product
-  id: string
-  name: string
-  category: string
-  price: number
-  description: string
+type Product = {
+  id: string,
+  name: string,
+  category: string,
+  price: number,
+  description: string,
+}
 
-source loadProducts() as shape Product[]
+source loadProducts() -> Product[]:
   url "https://products.example/products"
 
-component App
+component App:
   derive current = top(nav)
   derive category = searchParam(current, "category")
   resource products = loadProducts() as shape Product[] else empty()
-  derive shown = products.filter(p => category == "" or p.category == category)
+  derive shown = products.filter(p => category == "" || p.category == category)
   derive storage = path("products") + "?category=storage"
   derive light = path("products") + "?category=light"
-  action follow(url: string)
+  action follow(url: string):
     nav = push(nav, url)
-  view
-    column navigationKey=`${current.id}` navigate=follow
+  view:
+    column navigationKey=`${current.id}` navigate=follow:
       text "Objects for an invented room"
-      link role="link" href=path("products") press=follow(path("products")) testId="filter-all"
+      link role="link" href=path("products") press=follow(path("products")) testId="filter-all":
         text "All objects"
-      link role="link" href=storage press=follow(storage) testId="filter-storage"
+      link role="link" href=storage press=follow(storage) testId="filter-storage":
         text "Storage"
-      link role="link" href=light press=follow(light) testId="filter-light"
+      link role="link" href=light press=follow(light) testId="filter-light":
         text "Light"
-      column testId="product-list"
-        for p in shown key=p.id
-          column testId=`product-${p.id}`
+      column testId="product-list":
+        for p in shown key=p.id:
+          column testId=`product-${p.id}`:
             text p.name
             text `${p.price} ${p.price == 1 ? "token" : "tokens"}`

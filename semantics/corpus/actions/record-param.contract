@@ -1,24 +1,25 @@
 // Actions taking records and options as parameters.
-shape P
-  x: number
-  y: number
+type P = {
+  x: number,
+  y: number,
+}
 
-component App
+component App:
   state at = P(x=0, y=0)
   state note = none
-  action move(to: P)
+  action move(to: P):
     at = to
-  action annotate(n: option<string>)
+  action annotate(n: string?):
     note = n
-  view
-    column
+  view:
+    column:
       text `${at.x},${at.y}` testId="at"
       button "m" press=move(P(at, x=at.x + 1)) testId="right"
       button "d" press=move(P(x=at.y, y=at.x)) testId="swap"
       button "n" press=annotate(some("hi")) testId="note"
       button "nn" press=annotate(none) testId="unnote"
 
-test "record params"
+test "record params":
   tap "right"
   tap "right"
   expect text "at" == "2,0"

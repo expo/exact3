@@ -1,30 +1,31 @@
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read() as shape Answer
+source read() -> Answer:
   url "https://requests.example/read"
   pointer "/data/answer"
 
-source write(zeta: string) as shape Answer
+source write(zeta: string) -> Answer:
   url "https://requests.example/write/{zeta}"
   method "POST"
   pointer "/data/answer"
 
-component App
+component App:
   state choose = true
   state draft = ""
   resource answer = read() as shape Answer
   mutation saved as shape Answer refreshes answer
-  action save
-    if choose
+  action save:
+    if choose:
       send saved = write("yes")
       draft = "yes"
-    else
+    else:
       send saved = write("no")
       draft = "no"
-    choose = not choose
-  view
-    column
+    choose = !choose
+  view:
+    column:
       text draft testId="draft"
       text answer.title testId="answer"
       text `${pending(answer)}` testId="reading"
@@ -32,5 +33,5 @@ component App
       text `${failed(saved)}` testId="broken"
       text (match failure(saved) { case some(f) => f.message, case none => "" }) testId="failure"
       text (match saved { case some(a) => a.title, case none => "none" }) testId="saved"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"

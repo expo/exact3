@@ -2,64 +2,71 @@
 // Shares `exact3/markdown` for parsing and styling; uses closed-variant semantic
 // colours to stay strictly within `core-plan`'s static style model.
 
-shape Start
-  path: string
+type Start = {
+  path: string,
+}
 
-shape Entry
-  id: string
-  number: string
-  title: string
-  path: string
-  kind: string
-  status: string
-  depth: number
-  current: bool
-  hits: number
+type Entry = {
+  id: string,
+  number: string,
+  title: string,
+  path: string,
+  kind: string,
+  status: string,
+  depth: number,
+  current: bool,
+  hits: number,
+}
 
-shape Index
-  root: string
-  total: number
-  shown: number
-  entries: Entry[]
+type Index = {
+  root: string,
+  total: number,
+  shown: number,
+  entries: Entry[],
+}
 
-shape Heading
-  id: string
-  text: string
-  level: number
+type Heading = {
+  id: string,
+  text: string,
+  level: number,
+}
 
-shape Link
-  id: string
-  text: string
-  inCorpus: bool
-  href: string
-  block: string
-  title: string
+type Link = {
+  id: string,
+  text: string,
+  inCorpus: bool,
+  href: string,
+  block: string,
+  title: string,
+}
 
-shape Block
-  id: string
-  kind: string
-  level: number
-  label: string
-  body: string
-  matched: bool
+type Block = {
+  id: string,
+  kind: string,
+  level: number,
+  label: string,
+  body: string,
+  matched: bool,
+}
 
-shape Page
-  path: string
-  number: string
-  title: string
-  kind: string
-  status: string
-  message: string
-  failed: bool
-  blocks: Block[]
-  outline: Heading[]
-  hits: number
-  marks: string[]
-  links: Link[]
-  prev: string
-  next: string
+type Page = {
+  path: string,
+  number: string,
+  title: string,
+  kind: string,
+  status: string,
+  message: string,
+  failed: bool,
+  blocks: Block[],
+  outline: Heading[],
+  hits: number,
+  marks: string[],
+  links: Link[],
+  prev: string,
+  next: string,
+}
 
-component Reader
+component Reader:
   resource start = start() as shape Start
   state chosen = ""
   state find = ""
@@ -72,206 +79,230 @@ component Reader
   resource page = page(asked, find) as shape Page
   resource idx = index(asked, filter) as shape Index
 
-  action open(path: string)
+  action open(path: string):
     close("tree")
     close("outline")
     close("links")
-    if path != "" and path != page.path
+    if path != "" && path != page.path:
       history = [page.path].concat(history)
       chosen = path
       cur = 0
       scrollIntoView("doc-top", block="start")
 
-  action openPrev
-    if page.prev != ""
+  action openPrev:
+    if page.prev != "":
       open(page.prev)
 
-  action openNext
-    if page.next != ""
+  action openNext:
+    if page.next != "":
       open(page.next)
 
-  action goBack
-    match first(history)
-      case some(p)
+  action goBack:
+    match first(history):
+      some(p):
         history = history.slice(1)
         chosen = p
         cur = 0
         scrollIntoView("doc-top", block="start")
-      case none
+      none:
         history = history
 
-  action openTree
+  action openTree:
     showModal("tree")
 
-  action openOutline
+  action openOutline:
     showModal("outline")
 
-  action openLinks
+  action openLinks:
     showModal("links")
 
-  action startFind
+  action startFind:
     finding = true
     focus("find-input")
 
-  action editFind(v: string)
+  action editFind(v: string):
     find = v
     cur = v != "" ? 1 : 0
 
-  action clearFind
+  action clearFind:
     find = ""
     finding = false
     cur = 0
 
-  action nextHit
-    if page.hits > 0
+  action nextHit:
+    if page.hits > 0:
       let next = cur >= page.hits ? 1 : cur + 1
       cur = next
-      match page.marks.at(next - 1)
-        case some(id)
+      match page.marks.at(next - 1):
+        some(id):
           scrollIntoView(id, block="center")
-        case none
+        none:
           cur = next
 
-  action prevHit
-    if page.hits > 0
+  action prevHit:
+    if page.hits > 0:
       let prev = cur <= 1 ? page.hits : cur - 1
       cur = prev
-      match page.marks.at(prev - 1)
-        case some(id)
+      match page.marks.at(prev - 1):
+        some(id):
           scrollIntoView(id, block="center")
-        case none
+        none:
           cur = prev
 
-  action editFilter(v: string)
+  action editFilter(v: string):
     filter = v
 
-  action jumpTo(id: string)
+  action jumpTo(id: string):
     close("outline")
     scrollIntoView(id, block="start")
 
-  action follow(href: string, inCorpus: bool)
+  action follow(href: string, inCorpus: bool):
     close("links")
-    if inCorpus
+    if inCorpus:
       open(href)
-    else
+    else:
       openURL(href)
 
-  action scrollDown
+  action scrollDown:
     scrollBy("doc", 0, 16)
 
-  action scrollUp
+  action scrollUp:
     scrollBy("doc", 0, -16)
 
-  action quit
+  action quit:
     close()
 
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       // Header bar
-      row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between" gap="1ch"
-        row gap="1ch" flex=1 min-width=0
-          text page.number != "" ? `LLP ${page.number}` : "Markdown" font-weight=700 white-space="nowrap" color="light-dark(#9a4f00, #ffaf5f)" testId="doc-number"
-          text page.title font-weight=700 white-space="nowrap" text-overflow="ellipsis" flex=1 min-width=0 testId="doc-title"
-        row gap="1ch"
-          if page.kind != ""
+      row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between" gap="1ch":
+        row gap="1ch" flex=1 min-width=0:
+          text page.number != "" ? `LLP ${page.number}` : "Markdown" font-weight=700
+            white-space="nowrap"
+            color="light-dark(#9a4f00, #ffaf5f)"
+            testId="doc-number"
+          text page.title font-weight=700
+            white-space="nowrap"
+            text-overflow="ellipsis"
+            flex=1
+            min-width=0
+            testId="doc-title"
+        row gap="1ch":
+          if page.kind != "":
             text page.kind white-space="nowrap" color="light-dark(#005faf, #87afff)"
-          if find != ""
-            text `${cur}/${page.hits}` white-space="nowrap" color="light-dark(#9a4f00, #ffd700)" testId="find-count"
+          if find != "":
+            text `${cur}/${page.hits}` white-space="nowrap"
+              color="light-dark(#9a4f00, #ffd700)"
+              testId="find-count"
 
       // Main scrollable document body
-      scroll id="doc" flex=1 width="100%" padding="1lh 2ch"
-        column id="doc-top" width="100%" gap="1lh"
-          if page.failed
+      scroll id="doc" flex=1 width="100%" padding="1lh 2ch":
+        column id="doc-top" width="100%" gap="1lh":
+          if page.failed:
             text page.message color="light-dark(#cf222e, #ff5f5f)" testId="doc-error"
-          for b in page.blocks key=b.id
-            column id=b.id width="100%"
-              if b.kind == "meta"
-                row gap="1ch" width="100%"
+          for b in page.blocks key=b.id:
+            column id=b.id width="100%":
+              if b.kind == "meta":
+                row gap="1ch" width="100%":
                   text b.label font-weight=700 color="light-dark(#005faf, #87afff)"
                   text b.body markup="markdown" flex=1
-              if b.kind == "heading"
-                text b.body font-weight=700 color=(b.level == 1 ? "light-dark(#9a4f00, #ffaf5f)" : "light-dark(#005faf, #87afff)")
-              if b.kind == "code"
-                column width="100%" padding="0 1ch" border-left="thin solid light-dark(#5f87af, #5f87af)"
-                  if b.label != ""
+              if b.kind == "heading":
+                text b.body font-weight=700
+                  color=(b.level == 1 ? "light-dark(#9a4f00, #ffaf5f)" : "light-dark(#005faf, #87afff)")
+              if b.kind == "code":
+                column width="100%" padding="0 1ch" border-left="thin solid light-dark(#5f87af, #5f87af)":
+                  if b.label != "":
                     text b.label color="light-dark(#666670, #808080)"
                   text b.body white-space="pre-wrap" color="light-dark(#6e4b1f, #d7af87)"
-              if b.kind == "table"
-                column width="100%" padding="0 1ch" border="thin solid light-dark(#8a8a94, #5f5f5f)"
+              if b.kind == "table":
+                column width="100%" padding="0 1ch" border="thin solid light-dark(#8a8a94, #5f5f5f)":
                   text b.body white-space="pre"
-              if b.kind == "rule"
+              if b.kind == "rule":
                 text "────────────────────────────────────────" color="light-dark(#9a9aa4, #5f5f5f)"
-              if b.kind == "text"
-                text b.body markup="markdown" color=(b.matched ? "light-dark(#9a4f00, #ffd700)" : "inherit")
+              if b.kind == "text":
+                text b.body markup="markdown"
+                  color=(b.matched ? "light-dark(#9a4f00, #ffd700)" : "inherit")
 
       // Optional inline find bar
-      if finding
-        row width="100%" padding="0 1ch" border-top="thin solid light-dark(#b25f00, #ffd700)" gap="1ch"
+      if finding:
+        row width="100%" padding="0 1ch" border-top="thin solid light-dark(#b25f00, #ffd700)" gap="1ch":
           text "Find:" color="light-dark(#9a4f00, #ffd700)"
-          input id="find-input" value=find input=editFind aria-label="Find" flex=1 testId="find-input"
-          button press=nextHit aria-keyshortcuts="n" padding="0 1ch" testId="find-next"
+          input id="find-input"
+            value=find
+            input=editFind
+            aria-label="Find"
+            flex=1
+            testId="find-input"
+          button press=nextHit aria-keyshortcuts="n" padding="0 1ch" testId="find-next":
             text "Next"
-          button press=clearFind aria-keyshortcuts="Escape" padding="0 1ch" testId="find-close"
+          button press=clearFind aria-keyshortcuts="Escape" padding="0 1ch" testId="find-close":
             text "Clear"
 
       // Status / key shortcut bar (wraps cleanly on narrow terminals so `[q]Quit` never clips)
-      row width="100%" padding="0 1ch" border-top="thin solid light-dark(#5f87af, #5f87af)" gap="1ch" flex-wrap="wrap"
-        button press=openTree aria-keyshortcuts="t" appearance="none" testId="btn-tree"
+      row width="100%" padding="0 1ch" border-top="thin solid light-dark(#5f87af, #5f87af)" gap="1ch" flex-wrap="wrap":
+        button press=openTree aria-keyshortcuts="t" appearance="none" testId="btn-tree":
           text "[t]Tree" white-space="nowrap" color="light-dark(#005faf, #87afff)"
-        button press=openOutline aria-keyshortcuts="o" appearance="none" testId="btn-outline"
+        button press=openOutline aria-keyshortcuts="o" appearance="none" testId="btn-outline":
           text "[o]Outline" white-space="nowrap" color="light-dark(#005faf, #87afff)"
-        button press=startFind aria-keyshortcuts="/" appearance="none" testId="btn-find"
+        button press=startFind aria-keyshortcuts="/" appearance="none" testId="btn-find":
           text "[/]Find" white-space="nowrap" color="light-dark(#005faf, #87afff)"
-        button press=nextHit aria-keyshortcuts="n" appearance="none" testId="btn-next-hit"
+        button press=nextHit aria-keyshortcuts="n" appearance="none" testId="btn-next-hit":
           text "[n]Next" white-space="nowrap" color="light-dark(#555560, #808080)"
-        button press=prevHit aria-keyshortcuts="Shift+N" appearance="none" testId="btn-prev-hit"
+        button press=prevHit aria-keyshortcuts="Shift+N" appearance="none" testId="btn-prev-hit":
           text "[N]Prev" white-space="nowrap" color="light-dark(#555560, #808080)"
-        button press=openLinks aria-keyshortcuts="l" appearance="none" testId="btn-links"
+        button press=openLinks aria-keyshortcuts="l" appearance="none" testId="btn-links":
           text "[l]Links" white-space="nowrap" color="light-dark(#005faf, #87afff)"
-        button press=openPrev aria-keyshortcuts="[" appearance="none" testId="btn-prev-doc"
+        button press=openPrev aria-keyshortcuts="[" appearance="none" testId="btn-prev-doc":
           text "[[]Prev" white-space="nowrap" color="light-dark(#555560, #808080)"
-        button press=openNext aria-keyshortcuts="]" appearance="none" testId="btn-next-doc"
+        button press=openNext aria-keyshortcuts="]" appearance="none" testId="btn-next-doc":
           text "[]]Next" white-space="nowrap" color="light-dark(#555560, #808080)"
-        button press=goBack aria-keyshortcuts="b" appearance="none" testId="btn-back"
+        button press=goBack aria-keyshortcuts="b" appearance="none" testId="btn-back":
           text "[b]Back" white-space="nowrap" color="light-dark(#555560, #808080)"
-        button press=quit aria-keyshortcuts="q" appearance="none" testId="btn-quit"
+        button press=quit aria-keyshortcuts="q" appearance="none" testId="btn-quit":
           text "[q]Quit" white-space="nowrap" color="light-dark(#cf222e, #ff5f5f)"
 
       // Corpus tree overlay
-      dialog id="tree" width="70ch" height="18lh" border="thin solid light-dark(#005faf, #87afff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)"
-        column width="100%" height="100%" gap="1lh"
-          row width="100%" justify-content="space-between"
-            text `Corpus (${idx.shown}/${idx.total})` font-weight=700 color="light-dark(#005faf, #87afff)" testId="tree-title"
+      dialog id="tree" width="70ch" height="18lh" border="thin solid light-dark(#005faf, #87afff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+        column width="100%" height="100%" gap="1lh":
+          row width="100%" justify-content="space-between":
+            text `Corpus (${idx.shown}/${idx.total})` font-weight=700
+              color="light-dark(#005faf, #87afff)"
+              testId="tree-title"
             text "Esc to close" color="light-dark(#555560, #808080)"
-          row gap="1ch" width="100%"
+          row gap="1ch" width="100%":
             text "Filter:" color="light-dark(#555560, #808080)"
-            input value=filter input=editFilter aria-label="Filter corpus" flex=1 testId="tree-filter"
-          scroll flex=1 width="100%"
-            column width="100%"
-              for e in idx.entries key=e.id
-                button press=open(e.path) appearance="none" width="100%" testId=`entry-${e.id}`
-                  row gap="1ch" width="100%"
-                    text e.number != "" ? e.number : e.id font-weight=700 color=(e.current ? "light-dark(#9a4f00, #ffd700)" : "light-dark(#005faf, #87afff)")
+            input value=filter
+              input=editFilter
+              aria-label="Filter corpus"
+              flex=1
+              testId="tree-filter"
+          scroll flex=1 width="100%":
+            column width="100%":
+              for e in idx.entries key=e.id:
+                button press=open(e.path) appearance="none" width="100%" testId=`entry-${e.id}`:
+                  row gap="1ch" width="100%":
+                    text e.number != "" ? e.number : e.id font-weight=700
+                      color=(e.current ? "light-dark(#9a4f00, #ffd700)" : "light-dark(#005faf, #87afff)")
                     text e.title flex=1
 
       // Outline overlay
-      dialog id="outline" width="60ch" height="16lh" border="thin solid light-dark(#b25f00, #ffaf5f)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)"
-        column width="100%" height="100%" gap="1lh"
+      dialog id="outline" width="60ch" height="16lh" border="thin solid light-dark(#b25f00, #ffaf5f)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+        column width="100%" height="100%" gap="1lh":
           text "Outline" font-weight=700 color="light-dark(#9a4f00, #ffaf5f)" testId="outline-title"
-          scroll flex=1 width="100%"
-            column width="100%"
-              for h in page.outline key=h.id
-                button press=jumpTo(h.id) appearance="none" width="100%" testId=`heading-${h.id}`
+          scroll flex=1 width="100%":
+            column width="100%":
+              for h in page.outline key=h.id:
+                button press=jumpTo(h.id) appearance="none" width="100%" testId=`heading-${h.id}`:
                   text h.text
 
       // Links overlay
-      dialog id="links" width="70ch" height="16lh" border="thin solid light-dark(#005faf, #5fafff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)"
-        column width="100%" height="100%" gap="1lh"
+      dialog id="links" width="70ch" height="16lh" border="thin solid light-dark(#005faf, #5fafff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+        column width="100%" height="100%" gap="1lh":
           text "Links" font-weight=700 color="light-dark(#005faf, #5fafff)" testId="links-title"
-          scroll flex=1 width="100%"
-            column width="100%"
-              for k in page.links key=k.id
-                button press=follow(k.href, k.inCorpus) appearance="none" width="100%" testId=`link-${k.id}`
-                  row gap="1ch" width="100%"
+          scroll flex=1 width="100%":
+            column width="100%":
+              for k in page.links key=k.id:
+                button press=follow(k.href, k.inCorpus) appearance="none" width="100%" testId=`link-${k.id}`:
+                  row gap="1ch" width="100%":
                     text k.text color="light-dark(#005faf, #5fafff)"
                     text k.title color="light-dark(#555560, #808080)" flex=1

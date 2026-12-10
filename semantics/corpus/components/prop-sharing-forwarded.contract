@@ -2,65 +2,69 @@
 // stays lazy, and the callee's handlers and actions evaluate it at event
 // time. An inject read twice in one binding is evaluated once. A shared
 // read in an input's `type` or a style's choice keeps that choice.
-component App
+component App:
   state n = -1
   state saved = -1
-  provide
+  provide:
     items = range(n)
-  action grow
+  action grow:
     n = n + 2
-  action save(value: number)
+  action save(value: number):
     saved = value
-  view
-    column
+  view:
+    column:
       Box(values=range(n), shown=(n >= 0), go=save)
-      button press=grow testId="grow"
+      button press=grow testId="grow":
         text "grow"
       text `${saved}` testId="saved"
 
-component Box
-  props
+component Box:
+  props:
     values: number[]
     shown: bool
     go: action
-  view
-    column
-      Counted(count=values.length + values.length, label=(shown ? values.length + values.length : -1), go=go)
+  view:
+    column:
+      Counted(
+        count=values.length + values.length,
+        label=(shown ? values.length + values.length : -1),
+        go=go
+      )
       Field(kind=(shown && shown ? "text" : "password"))
       Injected()
 
-component Counted
-  props
+component Counted:
+  props:
     count: number
     label: number
     go: action
-  action keep
+  action keep:
     go(count)
-  view
-    column
+  view:
+    column:
       text `${count}/${count}` testId="count"
       text `${label}/${label}` testId="label"
-      button press=go(count + label) testId="save"
+      button press=go(count + label) testId="save":
         text "save"
-      button press=keep testId="keep"
+      button press=keep testId="keep":
         text "keep"
 
-component Field
-  props
+component Field:
+  props:
     kind: string
-  view
-    column
+  view:
+    column:
       input type=kind aria-label=kind
-      row margin=(kind == "text" && kind == "text" ? 8 : "auto")
+      row margin=(kind == "text" && kind == "text" ? 8 : "auto"):
         text kind testId="kind"
 
-component Injected
-  inject
+component Injected:
+  inject:
     items: number[]
-  view
+  view:
     text `${items.length}/${items.length}` testId="injected"
 
-test "forwarded arguments share their reads and keep their timing"
+test "forwarded arguments share their reads and keep their timing":
   expect text "label" == "-1/-1"
   expect text "kind" == "password"
   expect text "saved" == "-1"

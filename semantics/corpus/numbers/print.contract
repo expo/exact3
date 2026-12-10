@@ -1,7 +1,7 @@
 // How numbers print (JavaScript's Number#toString): exponent at 1e21 and
 // below 1e-6, shortest round-trip digits. Literals have no exponent syntax,
 // so magnitudes are spelled out or computed.
-component App
+component App:
   state k = 1
   derive big = 1000000000000000000000 * k
   derive justBelow = 999999999999999900000 * k
@@ -17,12 +17,12 @@ component App
   derive scaled = 1024 * 1024 * k
   derive inv = 1 / scaled
   derive cents = 4.35 * 100 * k
-  action grow
+  action grow:
     k = k * 10
-  action shrink
+  action shrink:
     k = k / 10
-  view
-    column
+  view:
+    column:
       text `${big}|${justBelow}` testId="big"
       text `${micro}|${belowMicro}|${negSmall}` testId="small"
       text `${third}|${twoThirds}` testId="thirds"
@@ -36,7 +36,7 @@ component App
       button "grow" press=grow testId="grow"
       button "shrink" press=shrink testId="shrink"
 
-test "boot prints"
+test "boot prints":
   expect text "big" == "1e+21|999999999999999900000"
   expect text "small" == "0.000001|1e-7|-1e-7"
   expect text "thirds" == "0.3333333333333333|0.6666666666666666"
@@ -48,12 +48,12 @@ test "boot prints"
   expect text "ts" == "123.456"
   expect text "ts2" == "0.000001234"
 
-test "grow refused: maxd would overflow to Infinity"
+test "grow refused: maxd would overflow to Infinity":
   tap "grow"
   expect state k == 1
   expect text "big" == "1e+21|999999999999999900000"
 
-test "shrink by ten"
+test "shrink by ten":
   tap "shrink"
   expect state k == 0.1
   expect text "big" == "100000000000000000000|100000000000000000000"

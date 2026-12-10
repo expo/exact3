@@ -1,18 +1,18 @@
 // A non-finite handler argument refuses the action before its body runs.
-component App
+component App:
   state n = 0
   state last = "none"
-  action set(k: number)
+  action set(k: number):
     n = 1
     last = "ran"
-  view
-    column
+  view:
+    column:
       text `${n} ${last}` testId="state"
       button "inf" press=set(1 / 0) testId="inf"
       button "nan" press=set(0 / 0) testId="nan"
       button "one" press=set(1) testId="one"
 
-test "non-finite arguments are refused"
+test "non-finite arguments are refused":
   tap "inf"
   expect state last == "none"
   tap "nan"

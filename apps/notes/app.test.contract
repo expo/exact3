@@ -1,20 +1,20 @@
-test "Save before loading or editing releases no rename"
+test "Save before loading or editing releases no rename":
   at "/notes/1"
   before data
   tap "save"
   expect no requests
 
-test "Saving an edit sends the note ID and the new title"
+test "Saving an edit sends the note ID and the new title":
   at "/notes/1"
   before data
   type "title" "New title"
   tap "save"
-  expect request PATCH "https://notes.example/notes/1" {"id": "1", "title": "New title"}
+  expect request PATCH "https://notes.example/notes/1" { "id": "1", "title": "New title" }
 
-test "Saving a deliberate clear sends an empty title"
+test "Saving a deliberate clear sends an empty title":
   at "/notes/1"
   before data
   type "title" "New title"
   type "title" ""
   tap "save"
-  expect request PATCH "https://notes.example/notes/1" {"id": "1", "title": ""}
+  expect request PATCH "https://notes.example/notes/1" { "id": "1", "title": "" }

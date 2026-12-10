@@ -1,30 +1,32 @@
 // A mutation that refreshes a resource, and `refresh` as a statement.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-shape Ack
-  done: bool
+type Ack = {
+  done: bool,
+}
 
-component App
+component App:
   state q = "x"
   resource items = items(q) as shape Item[]
   mutation ack as shape Ack refreshes items
   derive n = items.length
   derive acked = match ack { case some(a) => a.done, case none => false }
-  action poke
+  action poke:
     send ack = poke(q)
-  action reload
+  action reload:
     refresh items
-  action setQ(v: string)
+  action setQ(v: string):
     q = v
-  view
-    column
+  view:
+    column:
       text `${n}` testId="n"
       input value=q change=setQ testId="q" aria-label="Query"
       button "poke" press=poke testId="poke"
       button "reload" press=reload testId="reload"
 
-test "poke and reload"
+test "poke and reload":
   tap "poke"
   tap "reload"
   type "q" "y"

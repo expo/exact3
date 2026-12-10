@@ -1,18 +1,19 @@
 // A resource argument that changes from 0 to -0: equal numbers, different
 // bits. Does the resource ask its source again?
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   state z = 0
   resource items = items(z) as shape Item[]
-  action negate
+  action negate:
     z = -z
-  view
-    column
+  view:
+    column:
       text `${items.length}` testId="n"
       button "negate" press=negate testId="negate"
 
-test "negate the argument"
+test "negate the argument":
   tap "negate"
   tap "negate"

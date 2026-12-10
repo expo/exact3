@@ -1,28 +1,29 @@
 // Records holding options and lists; options of records.
-shape Item
-  id: string
-  note: option<string>
-  tags: string[]
+type Item = {
+  id: string,
+  note: string?,
+  tags: string[],
+}
 
-fn itemId(i: Item): string = i.id
-fn noteText(i: Item): string = match i.note { case some(n) => n, case none => "(none)" }
+fn itemId(i: Item) -> string = i.id
+fn noteText(i: Item) -> string = match i.note { case some(n) => n, case none => "(none)" }
 
-component App
+component App:
   state it = Item(id="a", note=none, tags=[])
   state held = none
   derive text1 = noteText(it)
   derive tagCount = it.tags.length
   derive heldId = match held { case some(h) => itemId(h), case none => "-" }
-  action annotate(n: string)
+  action annotate(n: string):
     it = Item(it, note=some(n))
-  action unnote
+  action unnote:
     it = Item(it, note=none)
-  action hold
+  action hold:
     held = some(it)
-  action release
+  action release:
     held = none
-  view
-    column
+  view:
+    column:
       text text1 testId="note"
       text `${tagCount}` testId="tags"
       text heldId testId="held"
@@ -31,7 +32,7 @@ component App
       button "h" press=hold testId="hold"
       button "r" press=release testId="release"
 
-test "options in records"
+test "options in records":
   expect text "note" == "(none)"
   expect text "tags" == "0"
   tap "annotate"
@@ -39,7 +40,7 @@ test "options in records"
   tap "unnote"
   expect text "note" == "(none)"
 
-test "option of record"
+test "option of record":
   expect text "held" == "-"
   tap "hold"
   expect text "held" == "a"

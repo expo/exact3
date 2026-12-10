@@ -1,35 +1,36 @@
 // A refused continuation leaves another armed beside a timer due exactly now.
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state after = 0
   state ticks = 0
   mutation first as shape Ack then refuse
   mutation second as shape Ack then landed
-  action start
+  action start:
     send first = ping(1)
     send second = ping(2)
-  action refuse
+  action refuse:
     after = 1 / 0
-  action landed
+  action landed:
     after = after + 1
-  action tick
+  action tick:
     ticks = ticks + 1
-  task prime mount
+  task prime mount:
     after(1, start)
-  task timer mount
+  task timer mount:
     after(1, tick)
-  action change(s: string)
+  action change(s: string):
     send second = ping(s.length)
-  action one
+  action one:
     send second = ping(0)
-  view
-    column
+  view:
+    column:
       button "one" press=one testId="one"
       input change=change testId="entry" aria-label="Entry"
 
-test "the mutation clock lands the remaining then and timer"
+test "the mutation clock lands the remaining then and timer":
   clock +1
   expect state after == 1
   expect state ticks == 1
@@ -41,18 +42,18 @@ test "the mutation clock lands the remaining then and timer"
   clock +0
   expect state ticks == 1
 
-test "data with nothing armed"
+test "data with nothing armed":
   clock data
   expect state after == 0
   expect state ticks == 0
 
-test "inputs land their continuations before expectations"
+test "inputs land their continuations before expectations":
   tap "one"
   expect state after == 2
   type "entry" "hello"
   expect state after == 3
 
-test "settle follows the mutation clock"
+test "settle follows the mutation clock":
   clock +1
   expect state ticks == 1
   clock settle

@@ -1,7 +1,7 @@
-component Shadow
+component Shadow:
   state changed = false
-  action change
+  action change:
     changed = true
-  view
-    button box-shadow=(changed ? "3px -1px 4px 2px light-dark(#224466, #aaccee)" : "0px 2px 4px light-dark(#555555, #aaaaaa)") press=change testId="shadow"
+  view:
+    button box-shadow=(changed ? "3px -1px 4px 2px light-dark(#224466, #aaccee)" : "0px 2px 4px light-dark(#555555, #aaaaaa)") press=change testId="shadow":
       text "Change shadow"

@@ -1,37 +1,37 @@
-routes nav
+routes nav:
   home "/"
-component App
+component App:
   state stage = 0
   state clicks = 0
   state disabled = true
-  action advance
+  action advance:
     stage = stage + 1
-  action click
+  action click:
     clicks = clicks + 1
-  action enable
-    disabled = not disabled
-  view
-    column
-      button press=advance testId="advance"
+  action enable:
+    disabled = !disabled
+  view:
+    column:
+      button press=advance testId="advance":
         text "Advance"
       text `${clicks}` testId="count"
-      column opacity=(stage == 0 ? 0 : stage == 1 ? 0.5 : 1) role="group" aria-label="Fade" width=300 height=44 testId="faded"
-        button press=click width=300 height=44 testId="transparent-hit"
+      column opacity=(stage == 0 ? 0 : stage == 1 ? 0.5 : 1) role="group" aria-label="Fade" width=300 height=44 testId="faded":
+        button press=click width=300 height=44 testId="transparent-hit":
           text "Transparent hit"
-      column role="group" aria-label="Blocked" pointer-events="none" width=300 height=88 testId="blocked"
-        button press=click width=300 height=44 testId="inherited-none"
+      column role="group" aria-label="Blocked" pointer-events="none" width=300 height=88 testId="blocked":
+        button press=click width=300 height=44 testId="inherited-none":
           text "Inherited none"
-        button appearance="none" press=click pointer-events="auto" width=300 height=44 testId="restored"
+        button appearance="none" press=click pointer-events="auto" width=300 height=44 testId="restored":
           text "Restored auto"
-      button press=enable testId="toggle-disabled"
+      button press=enable testId="toggle-disabled":
         text "Toggle disabled"
-      button appearance="none" disabled=disabled press=click opacity=(disabled ? 0.4 : 1) color=(disabled ? "#ff0000" : "#0000ff") width=300 height=44 testId="styled-disabled"
+      button appearance="none" disabled=disabled press=click opacity=(disabled ? 0.4 : 1) color=(disabled ? "#ff0000" : "#0000ff") width=300 height=44 testId="styled-disabled":
         text "Authored disabled"
-      scroll height=100 width=300 scroll-snap-type=(stage == 0 ? "x mandatory" : stage == 1 ? "x proximity" : "none") testId="snap"
-        row width=900 height=100
-          column width=200 height=100 scroll-snap-align="start"
+      scroll height=100 width=300 scroll-snap-type=(stage == 0 ? "x mandatory" : stage == 1 ? "x proximity" : "none") testId="snap":
+        row width=900 height=100:
+          column width=200 height=100 scroll-snap-align="start":
             text "One"
-          column width=400 height=100 scroll-snap-align="center"
+          column width=400 height=100 scroll-snap-align="center":
             text "Two"
-          column width=300 height=100 scroll-snap-align="end"
+          column width=300 height=100 scroll-snap-align="end":
             text "Three"

@@ -1,11 +1,11 @@
-component App
+component App:
   mutation answer as shape number queue
-  action ask
+  action ask:
     send answer = read(1)
     send answer = read(2)
-  view
+  view:
     button "ask" press=ask testId="ask"
 
-test "queued sends wait for their own commit"
+test "queued sends wait for their own commit":
   tap "ask"
   clock +0

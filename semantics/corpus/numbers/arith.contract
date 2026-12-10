@@ -1,5 +1,5 @@
 // Basic arithmetic: precedence, unary minus, IEEE rounding of decimal sums.
-component App
+component App:
   state a = 7
   state b = 2
   derive sum = a + b
@@ -13,10 +13,10 @@ component App
   derive tenth = 0.1 + 0.2
   derive chain = a - b - 1
   derive divchain = 64 / 4 / 2
-  action setB(n: number)
+  action setB(n: number):
     b = n
-  view
-    column
+  view:
+    column:
       text `${sum} ${diff} ${prod} ${quot} ${rem}` testId="ops"
       text `${prec} ${paren} ${neg}` testId="prec"
       text `${tenth}` testId="tenth"
@@ -26,7 +26,7 @@ component App
       button "bneg" press=setB(-4) testId="bneg"
       button "bfrac" press=setB(0.5) testId="bfrac"
 
-test "initial values"
+test "initial values":
   expect state sum == 9
   expect state diff == 5
   expect state prod == 14
@@ -42,7 +42,7 @@ test "initial values"
   expect text "tenth" == "0.30000000000000004"
   expect text "float" == "0.30000000000000004 0.09999999999999998 0.19999999999999998"
 
-test "change divisor"
+test "change divisor":
   tap "b3"
   expect text "ops" == "10 4 21 2.3333333333333335 1"
   tap "bneg"

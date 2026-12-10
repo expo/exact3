@@ -1,19 +1,21 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collection"
   tab search "/search"
   tab cart "/cart"
   notfound
 
-shape Row
-  id: number
-  price: string
+type Row = {
+  id: number,
+  price: string,
+}
 
-shape Card
-  id: number
-  price: string
+type Card = {
+  id: number,
+  price: string,
+}
 
-component App
+component App:
   state n = 0
   state count = 0
   state cart = 0
@@ -21,83 +23,83 @@ component App
   derive rows = range(count >= 0 ? n : count).map(i => Row(id=i, price=`${i}.50`))
   derive cards = rows.map(row => Card(id=row.id, price=(match parseNumber(row.price) { case some(price) => price.toFixed(2), case none => "-" })))
   derive found = ["Alpha", "Beta", "Gamma", "Delta"].filter(s => s.includes(query))
-  action load(size: number)
+  action load(size: number):
     n = size
-  action more
+  action more:
     n = n + 1
-  action increment
+  action increment:
     count = count + 1
-  action refuse
+  action refuse:
     count = -1
-  action add
+  action add:
     cart = cart + 1
-  action edit(value: string)
+  action edit(value: string):
     query = value
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action open
+  action open:
     nav = push(nav, "/collection")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("search") testId="search"
+      button press=pick("search") testId="search":
         text "Search"
-      link href="/cart" testId="cart"
+      link href="/cart" testId="cart":
         text "Cart"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      button press=more testId="more"
+      button press=more testId="more":
         text "More"
-      button press=open testId="open"
+      button press=open testId="open":
         text "Collection"
-      button press=load(64) testId="load-64"
+      button press=load(64) testId="load-64":
         text "64"
-      button press=load(256) testId="load-256"
+      button press=load(256) testId="load-256":
         text "256"
-      button press=load(1024) testId="load-1024"
+      button press=load(1024) testId="load-1024":
         text "1024"
       text `${count}` testId="count"
       text `${cart}` testId="badge"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
-            if e.name == "home" or e.name == "collection"
-              list listStyle="none" height=240 overflow-y="auto" testId="rows"
-                for card in cards key=card.id
-                  column
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none"):
+            if e.name == "home" || e.name == "collection":
+              list listStyle="none" height=240 overflow-y="auto" testId="rows":
+                for card in cards key=card.id:
+                  column:
                     text card.price
                     text `${cards.length}`
                     text (match cards.at(card.id) { case some(value) => value.price, case none => "-" })
-            if e.name == "search"
+            if e.name == "search":
               input value=query input=edit testId="query" aria-label="Search"
               text found.join(",") testId="found"
-            if e.name == "home"
-              column
-                button press=increment testId="activation-0"
+            if e.name == "home":
+              column:
+                button press=increment testId="activation-0":
                   text `${count}`
-              column
-                button press=increment testId="activation-1"
+              column:
+                button press=increment testId="activation-1":
                   text `${count}`
-              column
-                button press=increment testId="activation-2"
+              column:
+                button press=increment testId="activation-2":
                   text `${count}`
-              column
-                button press=increment testId="activation-3"
+              column:
+                button press=increment testId="activation-3":
                   text `${count}`
-              column
-                button press=increment testId="activation-4"
+              column:
+                button press=increment testId="activation-4":
                   text `${count}`
-              column
-                button press=increment testId="activation-5"
+              column:
+                button press=increment testId="activation-5":
                   text `${count}`
-              column
-                button press=increment testId="activation-6"
+              column:
+                button press=increment testId="activation-6":
                   text `${count}`
-              column
-                button press=increment testId="activation-7"
+              column:
+                button press=increment testId="activation-7":
                   text `${count}`

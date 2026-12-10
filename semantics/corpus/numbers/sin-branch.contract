@@ -5,7 +5,7 @@
 // feeds one sin into another, and `chain` seven trig results from `s` on,
 // each into the next, so an input exists only once the result before it is
 // computed: more drives of the JS target than three.
-component App
+component App:
   state x = 4
   derive s = sin(x)
   derive branch = s < -0.7568024953079282 ? 9007199254740992 : 9007199254740994
@@ -15,17 +15,17 @@ component App
   derive b = sin(a * 11)
   derive c = cos(b * 13)
   derive chain = floor(sin(cos(c * 17) * 19) * 10000000000000000)
-  action set(v: number)
+  action set(v: number):
     x = v
-  view
-    column
+  view:
+    column:
       text `${s}` testId="s"
       text `${branch} ${digits}` testId="integers"
       text `${again} ${chain}` testId="again"
       button "four" press=set(4) testId="four"
       button "seven" press=set(7) testId="seven"
 
-test "sin's last bit picks no other branch"
+test "sin's last bit picks no other branch":
   expect text "integers" == "9007199254740994 7568024953079282"
   tap "seven"
   tap "four"

@@ -1,25 +1,30 @@
-routes nav
+routes nav:
   home "/"
-component App
-  view
-    column gap=12 align-items="start" width=320
-      h1 "Product details" font-weight=600 line-height=1.3 testId="heading"
-      text "A long product title that wraps onto two lines and ends with an ellipsis before the full description" width=200 line-clamp=2 text-overflow="ellipsis" testId="title"
-      row gap=8
+component App:
+  view:
+    column gap=12 align-items="start" width=320:
+      h1 "Product details" font-weight = 600 line-height = 1.3 testId = "heading"
+      text "A long product title that wraps onto two lines and ends with an ellipsis before the full description" width=200
+        line-clamp=2
+        text-overflow="ellipsis"
+        testId="title"
+      row gap=8:
         text "$129.00" text-decoration-line="line-through" testId="old-price"
         text "$099.00" font-variant-numeric="tabular-nums" testId="price"
       text "NEW ARRIVALS" letter-spacing=2 testId="caption"
       text "Made with care" font-style="italic" testId="note"
-      text "A comfortable everyday favourite with a generous fit and a soft finish." width=220 line-height=1.5 testId="paragraph"
+      text "A comfortable everyday favourite with a generous fit and a soft finish." width=220
+        line-height=1.5
+        testId="paragraph"
       text "Ships today" white-space="nowrap" testId="nowrap"
       text "Underlined details" text-decoration-line="underline" testId="underline"
       text "  Natural   spacing  " white-space="normal" testId="normal"
       text "  Preserved   spacing  " white-space="pre-wrap" testId="pre-wrap"
       text "Faded detail" opacity=0.5 testId="opacity"
       text "Decorative detail" pointer-events="none" testId="pointer"
-      button appearance="none" disabled=true opacity=0.6 color="red" testId="disabled"
+      button appearance="none" disabled=true opacity=0.6 color="red" testId="disabled":
         text "Unavailable"
-      scroll width=280 height=80 overflow="scroll" scroll-snap-type="x mandatory" testId="strip"
-        row gap=8
+      scroll width=280 height=80 overflow="scroll" scroll-snap-type="x mandatory" testId="strip":
+        row gap=8:
           text "First product" width=200 scroll-snap-align="start" testId="first"
           text "Second product" width=200 scroll-snap-align="start" testId="second"

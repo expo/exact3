@@ -5,29 +5,30 @@
 // left them, and the next event commits. (Booting straight into NaN
 // keys drops the oracle transcript on the runner side, so the Lean side
 // refuses for a different reason and the two agree by accident.)
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   mutation loaded as shape Item[]
   derive items = match loaded { case some(xs) => xs, case none => [] }
   state z = 0
   state k = 0
-  action load
+  action load:
     let wasK = k
     k = k + 1
     send loaded = items(wasK)
-  action fix
+  action fix:
     z = 1
-  view
-    column
+  view:
+    column:
       button "load" press=load testId="load"
       button "fix" press=fix testId="fix"
       text `${items.length} ${k}` testId="count"
-      for it, i in items key=(z / z)
+      for it, i in items key=(z / z):
         text it.id testId=`row-${i}`
 
-test "nan keys"
+test "nan keys":
   tap "load"
   expect state k == 1
   tap "load"

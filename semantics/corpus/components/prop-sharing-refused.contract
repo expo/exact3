@@ -1,21 +1,21 @@
-component App
+component App:
   state n = -1
-  action grow
+  action grow:
     n = 1
-  view
-    column
+  view:
+    column:
       Counted(values=range(n))
       text "alive" testId="alive"
-      button press=grow testId="grow"
+      button press=grow testId="grow":
         text "grow"
 
-component Counted
-  props
+component Counted:
+  props:
     values: number[]
-  view
+  view:
     text `${values.length + values.length}` testId="count"
 
-test "a shared prop refusal unsets only its display binding"
+test "a shared prop refusal unsets only its display binding":
   expect text "alive" == "alive"
   tap "grow"
   expect text "count" == "2"

@@ -1,15 +1,15 @@
 // toString on numbers, bools and strings.
-component App
+component App:
   state n = -12.5
   derive a = n.toString()
   derive b = (n > 0).toString()
   derive c = "already".toString()
   derive d = (n * 0).toString()
   derive e = (0.1 + 0.2).toString() + (1 / 3).toString()
-  view
+  view:
     text a testId="a"
 
-test "toString"
+test "toString":
   expect state a == "-12.5"
   expect state b == "false"
   expect state c == "already"

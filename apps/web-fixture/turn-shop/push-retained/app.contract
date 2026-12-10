@@ -1,43 +1,43 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail/:id"
   tab other "/other"
   notfound
 
-component App
+component App:
   state size = 8
-  action grow
+  action grow:
     size = size * 8
-  action open(id: number)
+  action open(id: number):
     nav = push(nav, path("detail", `${id}`))
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home"
-              button press=grow testId="grow"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home":
+              button press=grow testId="grow":
                 text "Grow"
-              column testId="list"
-                for item in range(size) key=item
+              column testId="list":
+                for item in range(size) key=item:
                   ListRow(id=item, open=open(item))
-            if visit.name == "detail"
-              column testId="detail"
+            if visit.name == "detail":
+              column testId="detail":
                 text visit.params.id
-                for group in [1, 2] key=group
-                  column
-                    for item in [1, 2] key=item
+                for group in [1, 2] key=group:
+                  column:
+                    for item in [1, 2] key=item:
                       text `${group}.${item}`
 
-component ListRow
-  props
+component ListRow:
+  props:
     id: number
     open: action
   state note = ""
-  action edit(value: string)
+  action edit(value: string):
     note = value
-  view
-    column
+  view:
+    column:
       input input=edit value=note testId=`note-${id}` aria-label="Note"
-      button press=open testId=`row-${id}`
+      button press=open testId=`row-${id}`:
         text `Open ${id}`

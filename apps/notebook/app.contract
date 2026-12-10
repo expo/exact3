@@ -2,58 +2,60 @@
 // and a button add a note; a row opens it, and its title is edited and saved by its key.
 // The list shows the most recently added or saved note first.
 
-shape Note
-  id: string
-  title: string
-  updatedAt: number
+type Note = {
+  id: string,
+  title: string,
+  updatedAt: number,
+}
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (updatedAt desc)
 
-shape Clock
-  epochAtZero: number
+type Clock = {
+  epochAtZero: number,
+}
 
-component Notebook
+component Notebook:
   state draft = ""
   state opened = ""
   state title = ""
   resource wall = exactTime() as shape Clock
   derive addWhy = match failure(added) { case some(f) => f.message, case none => "" }
   derive saveWhy = match failure(saved) { case some(f) => f.message, case none => "" }
-  action typeDraft(v: string)
+  action typeDraft(v: string):
     draft = v
-  action add
+  action add:
     write added = notes.add(Note(title=draft, updatedAt=(wall.epochAtZero + performanceNow())))
-  action open(n: Note)
+  action open(n: Note):
     opened = n.id
     title = n.title
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     title = v
-  action save
+  action save:
     write saved = notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))
-  action done
+  action done:
     opened = ""
-  view
-    column gap=8
-      if failed(notes)
+  view:
+    column gap=8:
+      if failed(notes):
         text "Notes are unavailable." role="status" testId="unavailable"
-      if not pending(notes) and opened == ""
+      if !pending(notes) && opened == "":
         input value=draft input=typeDraft aria-label="New note" testId="draft"
         button "Add note" press=add testId="add"
-        if pending(added)
+        if pending(added):
           text "Adding…" role="status" testId="adding"
-        if failed(added)
+        if failed(added):
           text `The note couldn't be added: ${addWhy}` role="status" testId="add-failed"
-      if opened != ""
+      if opened != "":
         input value=title input=typeTitle aria-label="Title" testId="title"
         button "Save" press=save testId="save"
         button "Done" press=done testId="done"
-        if pending(saved)
+        if pending(saved):
           text "Saving…" role="status" testId="saving"
-        if failed(saved)
+        if failed(saved):
           text `The note couldn't be saved: ${saveWhy}` role="status" testId="save-failed"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for n in notes
-          row height=48 testId=`row-${n.id}`
-            button press=open(n) appearance="none" testId=`open-${n.title}`
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for n in notes:
+          row height=48 testId=`row-${n.id}`:
+            button press=open(n) appearance="none" testId=`open-${n.title}`:
               text n.title

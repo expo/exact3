@@ -1,5 +1,5 @@
 // `+` on strings concatenates; templates print each part with toString.
-component App
+component App:
   state a = "foo"
   state b = "bar"
   state n = 3
@@ -11,12 +11,12 @@ component App
   derive dollar = `$${n}.00`
   derive escaped = "quote \" backslash \\ tab\tend"
   derive multi = a + " " + b + " " + a
-  action setA(v: string)
+  action setA(v: string):
     a = v
-  action toggle
-    flag = not flag
-  view
-    column
+  action toggle:
+    flag = !flag
+  view:
+    column:
       input value=a change=setA testId="a" aria-label="A"
       text cat testId="cat"
       text tpl testId="tpl"
@@ -26,7 +26,7 @@ component App
       text multi testId="multi"
       button "t" press=toggle testId="toggle"
 
-test "initial"
+test "initial":
   expect state cat == "foobar"
   expect state catNum == "foo3"
   expect text "tpl" == "foo-bar-3-true"
@@ -35,7 +35,7 @@ test "initial"
   expect state escaped == "quote \" backslash \\ tab\tend"
   expect text "multi" == "foo bar foo"
 
-test "after edits"
+test "after edits":
   type "a" ""
   expect state cat == "bar"
   expect text "nested" == "<[]>"

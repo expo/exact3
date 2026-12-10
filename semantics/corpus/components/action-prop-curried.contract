@@ -1,28 +1,28 @@
 // An action passed as a prop, called by the child with curried arguments
 // that mix the child's props and state.
-component App
+component App:
   state log = ""
-  action record(who: string, n: number)
+  action record(who: string, n: number):
     log = `${log}${who}${n};`
-  view
-    column
+  view:
+    column:
       text log testId="log"
       Stepper(name="a", onStep=record)
       Stepper(name="b", onStep=record)
 
-component Stepper
-  props
+component Stepper:
+  props:
     name: string
     onStep: action
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  view
-    row
+  view:
+    row:
       button "inc" press=inc testId=`inc-${name}`
       button "send" press=onStep(name, n * 10) testId=`send-${name}`
 
-test "curried action prop"
+test "curried action prop":
   tap "send-a"
   tap "inc-b"
   tap "inc-b"

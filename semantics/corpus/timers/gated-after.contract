@@ -1,30 +1,30 @@
 // A gated `after` (LLP 1092 D7, D8): idle while its gate is false, armed
 // from the commit that makes it true, dropped by one that makes it false,
 // and restarted by a new key. It fires at its deadline exactly.
-component App
+component App:
   state toast = ""
   state until = 0
   state fired = 0
   state at = 0
-  action show(t: string)
+  action show(t: string):
     toast = t
     until = performanceNow() + 500
-  action hide
+  action hide:
     toast = ""
-  action expire
+  action expire:
     fired = fired + 1
     at = performanceNow()
     toast = ""
-  task gone when toast != "" key=until
+  task gone when toast != "" key=until:
     after(500, expire)
-  view
-    column
+  view:
+    column:
       text toast testId="toast"
       button "a" press=show("a") testId="a"
       button "b" press=show("b") testId="b"
       button "hide" press=hide testId="hide"
 
-test "on then off fires nothing"
+test "on then off fires nothing":
   clock +100
   tap "a"
   clock +300
@@ -32,7 +32,7 @@ test "on then off fires nothing"
   clock +1000
   expect state fired == 0
 
-test "a new key restarts it"
+test "a new key restarts it":
   tap "a"
   clock +300
   tap "b"

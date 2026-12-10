@@ -2,51 +2,59 @@ use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
 
-routes nav
+routes nav:
   tab fold "/"
-  tab panes "/panes"
+  tab panes "/panes":
     panes-next "/panes/next"
   tab images "/images"
   tab reflow "/reflow"
-  tab combos "/combos"
+  tab combos "/combos":
     note "/combos/note"
-  tab keyboard "/keyboard"
+  tab keyboard "/keyboard":
     keyboard-editor "/keyboard/editor"
     keyboard-form "/keyboard/form"
     keyboard-search "/keyboard/search"
-  tab arrangement "/arrangement"
+  tab arrangement "/arrangement":
     arrangement-next "/arrangement/:depth"
 
-shape Viewport
-  width: number
-  height: number
-  devicePosture: string
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
-shape Item
-  id: number
-  title: string
-  summary: string
-  body: string[]
-shape ImageRow
-  id: number
-  asset: string
-  caption: string
-shape Block
-  id: number
-  text: string
-shape Document
-  blocks: Block[]
-shape FeedRow
-  id: number
-  who: string
-  body: string
-shape KeyboardRow
-  id: number
-shape ArrangementSupport
-  available: bool
+type Viewport = {
+  width: number,
+  height: number,
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+}
+type Item = {
+  id: number,
+  title: string,
+  summary: string,
+  body: string[],
+}
+type ImageRow = {
+  id: number,
+  asset: string,
+  caption: string,
+}
+type Block = {
+  id: number,
+  text: string,
+}
+type Document = {
+  blocks: Block[],
+}
+type FeedRow = {
+  id: number,
+  who: string,
+  body: string,
+}
+type KeyboardRow = {
+  id: number,
+}
+type ArrangementSupport = {
+  available: bool,
+}
 
-style Screen
+style Screen:
   position="absolute"
   top=0
   left=0
@@ -54,52 +62,52 @@ style Screen
   bottom=0
   display="flex"
   flex-direction="column"
-style ReadableList
+style ReadableList:
   margin-left="max(0px, calc(env(-exact-readable-content-corners-inset-left) - env(-exact-layout-margins-corners-inset-left)))"
   margin-right="max(0px, calc(env(-exact-readable-content-corners-inset-right) - env(-exact-layout-margins-corners-inset-right)))"
-style ReadingBody
+style ReadingBody:
   width="100%"
   box-sizing="border-box"
   padding-top=16
   padding-bottom=16
   padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-readable-content-corners-inset-left))"
   padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-readable-content-corners-inset-right))"
-style Safe
+style Safe:
   box-sizing="border-box"
   padding-top="env(-exact-safe-area-corners-inset-top)"
   padding-right="env(-exact-safe-area-corners-inset-right)"
   padding-bottom="env(-exact-safe-area-corners-inset-bottom)"
   padding-left="env(-exact-safe-area-corners-inset-left)"
-style Head
+style Head:
   padding-top="calc(env(-exact-safe-area-corners-inset-top) + 8px)"
   padding-right="calc(env(-exact-safe-area-corners-inset-right) + 16px)"
   padding-bottom=8
   padding-left="calc(env(-exact-safe-area-corners-inset-left) + 16px)"
-style Title
+style Title:
   font="-exact-title1"
   font-weight=700
   padding-left=16
   padding-right=16
   padding-top=12
   padding-bottom=4
-style Note
+style Note:
   font-size=13
   color="-exact-secondary-label"
   padding-left=16
   padding-right=16
-style Fact
+style Fact:
   font-size=15
   font-weight=600
   font-family="monospace"
-style Card
+style Card:
   background-color="-exact-secondary-background"
   border-radius=12
   padding=12
   box-sizing="border-box"
 
-fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
+fn sheetStop(projected: number) -> number = projected < 300 ? 200 : 400
 
-component DuoLab
+component DuoLab:
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
   resource viewport = exactViewport() as shape Viewport
   resource items = items() as shape Item[]
@@ -131,296 +139,427 @@ component DuoLab
   derive paneRight = twoAcross ? "0px" : gutter
   derive panePadLeft = `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
   derive panePadRight = twoAcross ? "env(-exact-safe-area-corners-inset-right)" : `max(0px, calc(env(-exact-readable-content-corners-inset-right) - 16px - ${gutter}))`
-  action choose(id: number)
+  action choose(id: number):
     selected = id
-  action selectTab(name: string)
+  action selectTab(name: string):
     nav = select(nav, name)
-  action openNote
+  action openNote:
     nav = push(nav, path("note"))
-  action openPanesNext
+  action openPanesNext:
     nav = push(nav, path("panes-next"))
-  action openArrangement(settings: ArrangementSettings, depth: number)
+  action openArrangement(settings: ArrangementSettings, depth: number):
     arrangementSeed = settings
     nav = push(nav, path("arrangement-next", depth))
-  action back
+  action back:
     nav = back(nav)
-  action navigate(location: string)
+  action navigate(location: string):
     let opened = open(nav, location)
     nav = opened.tab == nav.tab ? go(nav, location) : opened
-  action writeTitle(value: string)
+  action writeTitle(value: string):
     title = value
-  action write(value: string)
+  action write(value: string):
     draft = value
-  action focusIn
+  action focusIn:
     noteFocused = true
-  action focusOut
+  action focusOut:
     noteFocused = false
-  action snapSheet(height: number, velocity: number)
+  action snapSheet(height: number, velocity: number):
     sheetPx = sheetStop(height + velocity * 0.15)
-  action dismiss
+  action dismiss:
     blur()
-  action checkOpenEditor(claim: bool)
+  action checkOpenEditor(claim: bool):
     returnFocus = claim
     nav = push(nav, path("keyboard-editor"))
-  action checkOpen(name: string)
+  action checkOpen(name: string):
     returnFocus = false
     nav = push(nav, name)
-  action checkDismissBack
+  action checkDismissBack:
     returnFocus = false
     blur()
     nav = back(nav)
-  action checkFocusFirst
+  action checkFocusFirst:
     focus("keyboard-first")
-  action checkFocusLast
+  action checkFocusLast:
     focus("keyboard-last")
-  action checkWrite(v: string)
+  action checkWrite(v: string):
     checkText = v
-  action checkWriteUsername(v: string)
+  action checkWriteUsername(v: string):
     checkUsername = v
-  action checkWritePassword(v: string)
+  action checkWritePassword(v: string):
     checkPassword = v
-  action checkWriteEditor(v: string)
+  action checkWriteEditor(v: string):
     checkEditor = v
-  action checkWriteFirst(v: string)
+  action checkWriteFirst(v: string):
     checkFirst = v
-  action checkWriteLast(v: string)
+  action checkWriteLast(v: string):
     checkLast = v
-  action checkWriteQuery(v: string)
+  action checkWriteQuery(v: string):
     checkQuery = v
-  action checkCommit(v: string)
+  action checkCommit(v: string):
     checkCommitted = v
-  action checkSearchBlur
+  action checkSearchBlur:
     checkBlurs = checkBlurs + 1
-  view
-    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit="cover" interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui"
-      column flex=1 min-height=0 position="relative"
-        for t in nav.tabs key=t.name
-          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            for entry, i in t.stack key=entry.id
-              if t.name == "keyboard"
-                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
-                  header class=Head display="flex" align-items="center" gap=8
-                    text (entry.name == "keyboard" ? "Keyboard Check" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2
-                    if entry.name == "keyboard-form"
-                      button press=checkFocusFirst retainFocus=true testId="keyboard-focus-first"
+  view:
+    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit="cover" interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for entry, i in t.stack key=entry.id:
+              if t.name == "keyboard":
+                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" && returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" || entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`:
+                  header class=Head display="flex" align-items="center" gap=8:
+                    text (entry.name == "keyboard" ? "Keyboard Check" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading"
+                      aria-level=2
+                    if entry.name == "keyboard-form":
+                      button press=checkFocusFirst retainFocus=true testId="keyboard-focus-first":
                         text "First"
-                    if entry.name == "keyboard-search"
-                      input type="search" value=checkQuery input=checkWriteQuery change=checkCommit blur=checkSearchBlur autofocus=true placeholder="Type sample text" aria-label="Search" testId="keyboard-search-field"
-                  if entry.name == "keyboard"
-                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 listStyle="inset-grouped" class=ReadableList testId="keyboard-checks"
-                      section
-                        header
+                    if entry.name == "keyboard-search":
+                      input type="search"
+                        value=checkQuery
+                        input=checkWriteQuery
+                        change=checkCommit
+                        blur=checkSearchBlur
+                        autofocus=true
+                        placeholder="Type sample text"
+                        aria-label="Search"
+                        testId="keyboard-search-field"
+                  if entry.name == "keyboard":
+                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 listStyle="inset-grouped" class=ReadableList testId="keyboard-checks":
+                      section:
+                        header:
                           text "Start here"
-                        row
+                        row:
                           text "Tap Record in the bar. Run one check, then tap Share to send diagnostics. Use sample text, not a real password."
-                      section
-                        header
+                      section:
+                        header:
                           text "Back and keyboard"
-                        button press=checkOpenEditor(false) testId="keyboard-open-editor"
+                        button press=checkOpenEditor(false) testId="keyboard-open-editor":
                           text "Open editor"
-                        row
+                        row:
                           text "Type, swipe Back halfway and cancel, then complete a swipe. Repeat with the Back button. The returning screen should fill the window."
-                        button press=checkOpen("/keyboard/search") testId="keyboard-open-search"
+                        button press=checkOpen("/keyboard/search") testId="keyboard-open-search":
                           text "Open header search"
-                        row
+                        row:
                           text `Last committed search: ${checkCommitted == "" ? "(empty)" : checkCommitted}. Blurs: ${checkBlurs}.`
-                      section
-                        header
+                      section:
+                        header:
                           text "Native returning focus"
-                        row
-                          input id="keyboard-return" hatch="keyboard-field" value=checkText input=checkWrite placeholder="Returning field" aria-label="Returning field" testId="keyboard-return" flex=1
-                        button press=checkOpenEditor(true) retainFocus=true testId="keyboard-open-handoff"
+                        row:
+                          input id="keyboard-return"
+                            hatch="keyboard-field"
+                            value=checkText
+                            input=checkWrite
+                            placeholder="Returning field"
+                            aria-label="Returning field"
+                            testId="keyboard-return"
+                            flex=1
+                        button press=checkOpenEditor(true) retainFocus=true testId="keyboard-open-handoff":
                           text "Open editor; return focus here"
-                        row
+                        row:
                           text "A native UIKit focus claim during Back should keep the keyboard up. This case uses the hatched native field, not the queued focus() action. A cancelled swipe should restore focus to the editor without lowering the keyboard."
-                      section
-                        header
+                      section:
+                        header:
                           text "Text and password"
-                        row
-                          input id="keyboard-username" hatch="keyboard-field" value=checkUsername input=checkWriteUsername autocomplete="username" placeholder="Sample username" aria-label="Sample username" testId="keyboard-username" flex=1
-                        row
-                          input id="keyboard-password" hatch="keyboard-field" type="password" value=checkPassword input=checkWritePassword autocomplete="current-password" placeholder="Sample password" aria-label="Sample password" testId="keyboard-password" flex=1
-                        row
+                        row:
+                          input id="keyboard-username"
+                            hatch="keyboard-field"
+                            value=checkUsername
+                            input=checkWriteUsername
+                            autocomplete="username"
+                            placeholder="Sample username"
+                            aria-label="Sample username"
+                            testId="keyboard-username"
+                            flex=1
+                        row:
+                          input id="keyboard-password"
+                            hatch="keyboard-field"
+                            type="password"
+                            value=checkPassword
+                            input=checkWritePassword
+                            autocomplete="current-password"
+                            placeholder="Sample password"
+                            aria-label="Sample password"
+                            testId="keyboard-password"
+                            flex=1
+                        row:
                           text "Switch fields several times. Share a screen recording too if the form or keyboard jumps."
-                      section
-                        header
+                      section:
+                        header:
                           text "Offscreen focus"
-                        button press=checkOpen("/keyboard/form") testId="keyboard-open-form"
+                        button press=checkOpen("/keyboard/form") testId="keyboard-open-form":
                           text "Open the long form"
-                        row
+                        row:
                           text "Tap the first field, then Focus last. The last field and Done should appear above the keyboard. Use First to jump back, and repeat."
-                  if entry.name == "keyboard-editor"
-                    scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-editor-scroll"
-                      column class=ReadingBody gap=16
+                  if entry.name == "keyboard-editor":
+                    scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-editor-scroll":
+                      column class=ReadingBody gap=16:
                         text "Type sample text. Try a cancelled swipe, a completed swipe, and the native Back button."
-                        input id="keyboard-editor" hatch="keyboard-field" value=checkEditor input=checkWriteEditor placeholder="Type here" aria-label="Editor" testId="keyboard-editor" width="100%" box-sizing="border-box"
-                        button press=checkDismissBack testId="keyboard-dismiss-back"
+                        input id="keyboard-editor"
+                          hatch="keyboard-field"
+                          value=checkEditor
+                          input=checkWriteEditor
+                          placeholder="Type here"
+                          aria-label="Editor"
+                          testId="keyboard-editor"
+                          width="100%"
+                          box-sizing="border-box"
+                        button press=checkDismissBack testId="keyboard-dismiss-back":
                           text "Dismiss keyboard and go Back"
                         text "If a blank band appears, tap Share immediately. The file keeps the recent geometry from before the share sheet."
-                  if entry.name == "keyboard-form"
-                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 listStyle="inset-grouped" class=ReadableList testId="keyboard-long-form"
-                      section
-                        row
-                          input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
-                        button press=checkFocusLast retainFocus=true testId="keyboard-focus-last"
+                  if entry.name == "keyboard-form":
+                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 listStyle="inset-grouped" class=ReadableList testId="keyboard-long-form":
+                      section:
+                        row:
+                          input id="keyboard-first"
+                            hatch="keyboard-field"
+                            value=checkFirst
+                            input=checkWriteFirst
+                            placeholder="First field"
+                            aria-label="First field"
+                            testId="keyboard-first"
+                            flex=1
+                        button press=checkFocusLast retainFocus=true testId="keyboard-focus-last":
                           text "Focus last"
-                      section
-                        for r in keyboardRows key=r.id
-                          row
+                      section:
+                        for r in keyboardRows key=r.id:
+                          row:
                             text `Row ${r.id + 1}`
-                      section
-                        row
-                          input id="keyboard-last" hatch="keyboard-field" value=checkLast input=checkWriteLast placeholder="Last field" aria-label="Last field" testId="keyboard-last" flex=1
-                        button press=dismiss testId="keyboard-form-done"
+                      section:
+                        row:
+                          input id="keyboard-last"
+                            hatch="keyboard-field"
+                            value=checkLast
+                            input=checkWriteLast
+                            placeholder="Last field"
+                            aria-label="Last field"
+                            testId="keyboard-last"
+                            flex=1
+                        button press=dismiss testId="keyboard-form-done":
                           text "Done"
-                  if entry.name == "keyboard-search"
-                    scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-search-scroll"
-                      column class=ReadingBody
+                  if entry.name == "keyboard-search":
+                    scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-search-scroll":
+                      column class=ReadingBody:
                         text "Type sample text in the header, then use Back. The previous screen should show the final committed text and one blur. Repeat with a swipe. Check the committed text after Back, then Share from that screen; recording continues through Back." testId="keyboard-search-description"
-              if entry.name == "images"
-                column navigationKey=`${entry.id}` navigationScroll="image-list" class=Screen testId="screen-images"
-                  header class=Head
+              if entry.name == "images":
+                column navigationKey=`${entry.id}` navigationScroll="image-list" class=Screen testId="screen-images":
+                  header class=Head:
                     text "Images" role="heading" aria-level=1 testId="images-title"
                     text `${rows.length} ${rows.length == 1 ? "row" : "rows"} over four pictures; fold mid-scroll.`
-                  list id="image-list" listStyle="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list"
-                    for row in rows key=row.id
-                      column class=ReadingBody padding-top=12 padding-bottom=0 testId=`image-row-${row.id}`
-                        image row.asset aria-label=row.caption width="100%" height=190 border-radius=12 object-fit="cover" background-color="-exact-secondary-background" testId=`image-${row.id}`
-                        text row.caption font-size=13 padding-top=6 color="-exact-secondary-label" testId=`image-caption-${row.id}`
-              if entry.name == "reflow"
-                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" class=Screen testId="screen-reflow"
-                  header class=Head
+                  list id="image-list" listStyle="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list":
+                    for row in rows key=row.id:
+                      column class=ReadingBody padding-top=12 padding-bottom=0 testId=`image-row-${row.id}`:
+                        image row.asset aria-label=row.caption
+                          width="100%"
+                          height=190
+                          border-radius=12
+                          object-fit="cover"
+                          background-color="-exact-secondary-background"
+                          testId=`image-${row.id}`
+                        text row.caption font-size=13
+                          padding-top=6
+                          color="-exact-secondary-label"
+                          testId=`image-caption-${row.id}`
+              if entry.name == "reflow":
+                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" class=Screen testId="screen-reflow":
+                  header class=Head:
                     text "Reflow" role="heading" aria-level=1 testId="reflow-title"
-                  scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll"
-                    column class=ReadingBody gap=16
-                      column testId="document" width="100%" gap=26
-                        for block in doc.blocks key=block.id
-                          text block.text markup="markdown" width="100%" font-size=17 line-height="26px"
+                  scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll":
+                    column class=ReadingBody gap=16:
+                      column testId="document" width="100%" gap=26:
+                        for block in doc.blocks key=block.id:
+                          text block.text markup="markdown"
+                            width="100%"
+                            font-size=17
+                            line-height="26px"
                       text "Feed" font-size=22 font-weight=700 testId="feed-title"
-                      for post in feed key=post.id
-                        row gap=10 class=Card testId=`feed-${post.id}`
+                      for post in feed key=post.id:
+                        row gap=10 class=Card testId=`feed-${post.id}`:
                           text post.who font-size=14 font-weight=600 flex-shrink=0 width=72
                           text post.body font-size=14 flex=1 min-width=0
-              if t.name == "panes"
-                if entry.name == "panes"
-                  ArrangementScreen(routeKey=`${entry.id}`, routeName=entry.name, prefix="panes", title="Panes", nextTitle="Next", openNext=openPanesNext, nativeArrangement=paneSupport.available)
-                else
-                  ArrangementScreen(routeKey=`${entry.id}`, routeName=entry.name, prefix="pushed", title="Pushed panes", nextTitle="Back", openNext=back, nativeArrangement=paneSupport.available)
-              if t.name == "arrangement"
-                ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
-              if entry.name != "images" and entry.name != "reflow" and t.name != "keyboard" and t.name != "panes" and t.name != "arrangement"
-                column navigationKey=`${entry.id}` navigationBar="none" class=Screen testId=`screen-${entry.name}`
-                  if entry.name == "fold"
-                    if twoAcross
-                      column testId="pane-list" width="env(viewport-segment-width 0 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)"
+              if t.name == "panes":
+                if entry.name == "panes":
+                  ArrangementScreen(
+                    routeKey=`${entry.id}`,
+                    routeName=entry.name,
+                    prefix="panes",
+                    title="Panes",
+                    nextTitle="Next",
+                    openNext=openPanesNext,
+                    nativeArrangement=paneSupport.available
+                  )
+                else:
+                  ArrangementScreen(
+                    routeKey=`${entry.id}`,
+                    routeName=entry.name,
+                    prefix="pushed",
+                    title="Pushed panes",
+                    nextTitle="Back",
+                    openNext=back,
+                    nativeArrangement=paneSupport.available
+                  )
+              if t.name == "arrangement":
+                ArrangementView(
+                  routeKey=`${entry.id}`,
+                  depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }),
+                  native=paneSupport.available,
+                  seed=arrangementSeed,
+                  openNext=openArrangement
+                )
+              if entry.name != "images" && entry.name != "reflow" && t.name != "keyboard" && t.name != "panes" && t.name != "arrangement":
+                column navigationKey=`${entry.id}` navigationBar="none" class=Screen testId=`screen-${entry.name}`:
+                  if entry.name == "fold":
+                    if twoAcross:
+                      column testId="pane-list" width="env(viewport-segment-width 0 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)":
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                      column testId="pane-detail" position="absolute" top=0 left="env(viewport-segment-left 1 0)" width="env(viewport-segment-width 1 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" background-color="-exact-secondary-background"
+                      column testId="pane-detail" position="absolute" top=0 left="env(viewport-segment-left 1 0)" width="env(viewport-segment-width 1 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" background-color="-exact-secondary-background":
                         Detail(items=items, selected=selected)
-                    else
-                      if twoDown
-                        column testId="pane-list" width="100%" height="env(viewport-segment-height 0 0)" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-left="env(-exact-safe-area-corners-inset-left)"
+                    else:
+                      if twoDown:
+                        column testId="pane-list" width="100%" height="env(viewport-segment-height 0 0)" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-left="env(-exact-safe-area-corners-inset-left)":
                           Facts(viewport=viewport)
                           ItemList(items=items, selected=selected, choose=choose)
-                        column testId="pane-detail" position="absolute" left=0 top="env(viewport-segment-top 0 1)" bottom=0 width="100%" box-sizing="border-box" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)" background-color="-exact-secondary-background"
+                        column testId="pane-detail" position="absolute" left=0 top="env(viewport-segment-top 0 1)" bottom=0 width="100%" box-sizing="border-box" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)" background-color="-exact-secondary-background":
                           Detail(items=items, selected=selected)
-                      else
-                        column testId="pane-list" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-left="env(-exact-safe-area-corners-inset-left)"
+                      else:
+                        column testId="pane-list" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-left="env(-exact-safe-area-corners-inset-left)":
                           Facts(viewport=viewport)
                           ItemList(items=items, selected=selected, choose=choose)
-                        column testId="pane-detail" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)" background-color="-exact-secondary-background"
+                        column testId="pane-detail" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)" background-color="-exact-secondary-background":
                           Detail(items=items, selected=selected)
-                  if entry.name == "combos"
-                    column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
+                  if entry.name == "combos":
+                    column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight:
                       text "Combinations" class=Title testId="combos-title"
                       text "Push a screen, open its sheet, raise the keyboard, then fold. The note screen hides the tab bar on purpose; going back shows it again." class=Note
-                      column padding=16 gap=12
-                        button press=openNote testId="open-note" padding=14 border-radius=10 background-color="AccentColor"
-                          text "Push the note screen" font-size=16 font-weight=600 color="AccentColorText"
-                        text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo" font-size=14 color="-exact-secondary-label"
-                  if entry.name == "note"
-                    column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
-                      row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12
-                        button press=back testId="note-back" padding=8 border-radius=8 background-color="-exact-tertiary-fill"
+                      column padding=16 gap=12:
+                        button press=openNote testId="open-note" padding=14 border-radius=10 background-color="AccentColor":
+                          text "Push the note screen" font-size=16
+                            font-weight=600
+                            color="AccentColorText"
+                        text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
+                          font-size=14
+                          color="-exact-secondary-label"
+                  if entry.name == "note":
+                    column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight:
+                      row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12:
+                        button press=back testId="note-back" padding=8 border-radius=8 background-color="-exact-tertiary-fill":
                           text "Back" font-size=14 font-weight=600 color="AccentColor"
                         text "Note" font-size=20 font-weight=700 testId="note-title"
-                      text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note padding-top=8
-                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=0 left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? "min(calc(100% - env(-exact-safe-area-corners-inset-top) - 72px), max(calc(100% - env(viewport-segment-top 0 1)), calc((env(viewport-segment-top 0 1) - 100%) * 1000)))" : "calc(100% - 72px)") box-sizing="border-box" padding=16 padding-right=`calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)` padding-bottom="calc(env(-exact-safe-area-corners-inset-bottom) + 16px)" padding-left=`calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)` gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)"
-                      column heightDragFor="note-sheet" heightrelease=snapSheet touch-action="none" testId="sheet-handle" aria-label="Resize the note sheet" gap=3
+                      text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note
+                        padding-top=8
+                    column id="note-sheet" testId="note-sheet" position="absolute" bottom=0 left=paneLeft right=paneRight height=sheetPx max-height=(twoDown ? "min(calc(100% - env(-exact-safe-area-corners-inset-top) - 72px), max(calc(100% - env(viewport-segment-top 0 1)), calc((env(viewport-segment-top 0 1) - 100%) * 1000)))" : "calc(100% - 72px)") box-sizing="border-box" padding=16 padding-right=`calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)` padding-bottom="calc(env(-exact-safe-area-corners-inset-bottom) + 16px)" padding-left=`calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)` gap=12 background-color="-exact-secondary-background" border-top-left-radius=20 border-top-right-radius=20 transition="height -exact-spring(300, 30, 1)":
+                      column heightDragFor="note-sheet" heightrelease=snapSheet touch-action="none" testId="sheet-handle" aria-label="Resize the note sheet" gap=3:
                         text "Note" font-size=18 font-weight=600
                         text "Drag to resize" font-size=11 color="-exact-secondary-label"
-                      row gap=12 align-items="center"
-                        button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill"
+                      row gap=12 align-items="center":
+                        button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill":
                           text "Dismiss the keyboard" font-size=14 font-weight=600
-                        text (noteFocused ? "editing" : "idle") testId="note-state" font-size=13 color="-exact-secondary-label"
-                      input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
-                      textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
-      row role="tablist" testId="tab-bar" display=(current.name == "note" ? "none" : "flex") padding-left=(twoAcross ? "env(viewport-segment-left 1 0)" : "0px")
-        button role="tab" aria-controls="panel-fold" aria-selected=(nav.tab == "fold") press=selectTab("fold") testId="tab-fold" flex=1
+                        text (noteFocused ? "editing" : "idle") testId="note-state"
+                          font-size=13
+                          color="-exact-secondary-label"
+                      input appearance="none"
+                        value=title
+                        input=writeTitle
+                        focus=focusIn
+                        blur=focusOut
+                        placeholder="Title"
+                        testId="note-title-input"
+                        aria-label="Title"
+                        width="100%"
+                        box-sizing="border-box"
+                        padding=10
+                        border-width=1
+                        border-style="solid"
+                        border-color="-exact-separator"
+                        border-radius=10
+                        font-size=16
+                      textarea appearance="none"
+                        value=draft
+                        input=write
+                        focus=focusIn
+                        blur=focusOut
+                        placeholder="Write, then fold"
+                        testId="note-textarea"
+                        aria-label="Note"
+                        width="100%"
+                        min-height=96
+                        box-sizing="border-box"
+                        padding=12
+                        border-width=1
+                        border-style="solid"
+                        border-color="-exact-separator"
+                        border-radius=10
+                        font-size=16
+                        line-height="22px"
+      row role="tablist" testId="tab-bar" display=(current.name == "note" ? "none" : "flex") padding-left=(twoAcross ? "env(viewport-segment-left 1 0)" : "0px"):
+        button role="tab" aria-controls="panel-fold" aria-selected=(nav.tab == "fold") press=selectTab("fold") testId="tab-fold" flex=1:
           image "symbol:book"
           text "Fold"
-        button role="tab" aria-controls="panel-panes" aria-selected=(nav.tab == "panes") press=selectTab("panes") testId="tab-panes" flex=1
+        button role="tab" aria-controls="panel-panes" aria-selected=(nav.tab == "panes") press=selectTab("panes") testId="tab-panes" flex=1:
           image "symbol:layers"
           text "Panes"
-        button role="tab" aria-controls="panel-images" aria-selected=(nav.tab == "images") press=selectTab("images") testId="tab-images" flex=1
+        button role="tab" aria-controls="panel-images" aria-selected=(nav.tab == "images") press=selectTab("images") testId="tab-images" flex=1:
           image "symbol:photo"
           text "Images"
-        button role="tab" aria-controls="panel-reflow" aria-selected=(nav.tab == "reflow") press=selectTab("reflow") testId="tab-reflow" flex=1
+        button role="tab" aria-controls="panel-reflow" aria-selected=(nav.tab == "reflow") press=selectTab("reflow") testId="tab-reflow" flex=1:
           image "symbol:document"
           text "Reflow"
-        button role="tab" aria-controls="panel-combos" aria-selected=(nav.tab == "combos") press=selectTab("combos") testId="tab-combos" flex=1
+        button role="tab" aria-controls="panel-combos" aria-selected=(nav.tab == "combos") press=selectTab("combos") testId="tab-combos" flex=1:
           image "symbol:layers"
           text "Combos"
-        button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" flex=1
+        button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" flex=1:
           image "symbol:icon.keyboard"
           text "Keyboard"
-        button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" flex=1
+        button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" flex=1:
           image "symbol:icon.split"
           text "Arrange"
 
-component Facts
-  props
+component Facts:
+  props:
     viewport: Viewport
-  view
-    column padding-left=16 padding-right=16 padding-top=12 gap=2
+  view:
+    column padding-left=16 padding-right=16 padding-top=12 gap=2:
       text "Fold" class=Title padding=0 testId="fold-title"
-      row gap=8 align-items="baseline"
+      row gap=8 align-items="baseline":
         text "device-posture" class=Note padding=0
         text viewport.devicePosture class=Fact testId="fact-posture"
-      row gap=8 align-items="baseline"
+      row gap=8 align-items="baseline":
         text "horizontal-viewport-segments" class=Note padding=0
         text `${viewport.horizontalViewportSegments}` class=Fact testId="fact-h"
-      row gap=8 align-items="baseline"
+      row gap=8 align-items="baseline":
         text "vertical-viewport-segments" class=Note padding=0
         text `${viewport.verticalViewportSegments}` class=Fact testId="fact-v"
-      row gap=8 align-items="baseline"
+      row gap=8 align-items="baseline":
         text "viewport" class=Note padding=0
         text `${viewport.width}×${viewport.height}` class=Fact testId="fact-size"
 
-component ItemList
-  props
+component ItemList:
+  props:
     items: Item[]
     selected: number
     choose: action
-  view
-    scroll flex=1 min-height=0 width="100%" testId="item-list"
-      column padding=12 gap=8
-        for item in items key=item.id
-          button press=choose(item.id) testId=`item-${item.id}` class=Card display="flex" flex-direction="column" gap=3 align-items="flex-start" background-color=(item.id == selected ? "AccentColor" : "-exact-secondary-background") text-align="start"
-            text item.title font-size=16 font-weight=600 color=(item.id == selected ? "AccentColorText" : "-exact-label")
-            text item.summary font-size=13 color=(item.id == selected ? "AccentColorText" : "-exact-secondary-label")
+  view:
+    scroll flex=1 min-height=0 width="100%" testId="item-list":
+      column padding=12 gap=8:
+        for item in items key=item.id:
+          button press=choose(item.id) testId=`item-${item.id}` class=Card display="flex" flex-direction="column" gap=3 align-items="flex-start" background-color=(item.id == selected ? "AccentColor" : "-exact-secondary-background") text-align="start":
+            text item.title font-size=16
+              font-weight=600
+              color=(item.id == selected ? "AccentColorText" : "-exact-label")
+            text item.summary font-size=13
+              color=(item.id == selected ? "AccentColorText" : "-exact-secondary-label")
 
-component Detail
-  props
+component Detail:
+  props:
     items: Item[]
     selected: number
-  view
-    scroll flex=1 min-height=0 width="100%" testId="detail-scroll"
-      column padding=16 gap=10
-        for item in items key=item.id
-          if item.id == selected
+  view:
+    scroll flex=1 min-height=0 width="100%" testId="detail-scroll":
+      column padding=16 gap=10:
+        for item in items key=item.id:
+          if item.id == selected:
             text item.title font-size=24 font-weight=700 testId="detail-title"
             text item.summary font-size=15 color="-exact-secondary-label"
-            column gap=12 testId="detail-body"
-              for paragraph, i in item.body key=i
+            column gap=12 testId="detail-body":
+              for paragraph, i in item.body key=i:
                 text paragraph font-size=16 line-height="24px"

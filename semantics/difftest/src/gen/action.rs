@@ -100,14 +100,14 @@ impl Gen<'_> {
             1 => self.let_stmt(env, d, &pad, out),
             2 => {
                 let c = self.expr(env, &Ty::Bool, d, false);
-                out.push_str(&format!("{pad}if {c}\n"));
+                out.push_str(&format!("{pad}if {c}:\n"));
                 let n = self.rng.range(1, 2);
                 let (before, written) = (self.sent.clone(), self.written.clone());
                 self.block(env.clone(), w, depth - 1, indent + 2, n, out);
                 let then = std::mem::replace(&mut self.sent, before);
                 let then_written = std::mem::replace(&mut self.written, written);
                 if self.rng.chance(1, 2) {
-                    out.push_str(&format!("{pad}else\n"));
+                    out.push_str(&format!("{pad}else:\n"));
                     let n = self.rng.range(1, 2);
                     self.block(env.clone(), w, depth - 1, indent + 2, n, out);
                 }
@@ -118,13 +118,13 @@ impl Gen<'_> {
                 let inner = self.held(env, true);
                 let subject = self.expr(env, &Ty::opt(inner.clone()), 1, false);
                 let v = self.fresh("v");
-                out.push_str(&format!("{pad}match {subject}\n{pad}  case some({v})\n"));
+                out.push_str(&format!("{pad}match {subject}:\n{pad}  some({v}):\n"));
                 let n = self.rng.range(1, 2);
                 let (before, written) = (self.sent.clone(), self.written.clone());
                 self.block(env.with(&v, inner), w, depth - 1, indent + 4, n, out);
                 let some = std::mem::replace(&mut self.sent, before);
                 let some_written = std::mem::replace(&mut self.written, written);
-                out.push_str(&format!("{pad}  case none\n"));
+                out.push_str(&format!("{pad}  none:\n"));
                 let n = self.rng.range(1, 2);
                 self.block(env.clone(), w, depth - 1, indent + 4, n, out);
                 self.join_sent(some);
@@ -269,13 +269,13 @@ impl Gen<'_> {
             self.call_action(&env, &pad, &mut out);
         } else {
             let c = self.expr(&env, &Ty::Bool, 1, false);
-            out.push_str(&format!("{pad}if {c}\n"));
+            out.push_str(&format!("{pad}if {c}:\n"));
             // Nothing is assigned before either call, so each is written.
             let inner = " ".repeat(indent + 2);
             self.call_action(&env, &inner, &mut out);
             self.sent.clear();
             let then = std::mem::take(&mut self.written);
-            out.push_str(&format!("{pad}else\n"));
+            out.push_str(&format!("{pad}else:\n"));
             self.call_action(&env, &inner, &mut out);
             self.join_written(then);
         }

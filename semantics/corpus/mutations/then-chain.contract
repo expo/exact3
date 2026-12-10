@@ -1,28 +1,29 @@
 // A `then` that sends into another mutation arms that one's `then`, which
 // runs next in the same advance; a tap first runs the chain already due.
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state n = 0
   state log = ""
   mutation first as shape Ack then again
   mutation second as shape Ack then done
-  action start
+  action start:
     let wasN = n
     n = n + 1
     send first = ping(wasN)
-  action again
+  action again:
     log = log + "a"
     send second = pong(n)
-  action done
+  action done:
     log = log + "d"
-  view
-    column
+  view:
+    column:
       text log testId="log"
       button "start" press=start testId="start"
 
-test "chain"
+test "chain":
   tap "start"
   clock +1
   expect state log == "ad"

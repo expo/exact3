@@ -1,35 +1,35 @@
 // Text changes to inputs carrying attributes that constrain text on the
 // web: readonly, disabled, type="number".
-component App
+component App:
   state a = ""
   state b = ""
   state c = ""
   state d = ""
-  action setA(v: string)
+  action setA(v: string):
     a = v
-  action setB(v: string)
+  action setB(v: string):
     b = v
-  action setC(v: string)
+  action setC(v: string):
     c = v
-  action setD(v: string)
+  action setD(v: string):
     d = v
-  view
-    column
+  view:
+    column:
       input value=a change=setA testId="max" aria-label="Max"
       input value=b readonly=true change=setB testId="ro" aria-label="Read only"
       input value=c disabled=true change=setC testId="dis" aria-label="Disabled"
       input type="number" value=d change=setD testId="num" aria-label="Number"
 
-test "plain"
+test "plain":
   type "max" "abcdef"
   expect state a == "abcdef"
 
-test "readonly"
+test "readonly":
   type "ro" "x"
 
-test "disabled"
+test "disabled":
   type "dis" "x"
 
-test "number"
+test "number":
   type "num" "12"
   type "num" "abc"

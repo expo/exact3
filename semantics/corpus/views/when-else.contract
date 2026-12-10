@@ -1,25 +1,25 @@
 // `if` / `else` regions: only the taken branch renders; nested `if`s.
-component App
+component App:
   state n = 0
-  action inc
+  action inc:
     n = n + 1
-  action reset
+  action reset:
     n = 0
-  view
-    column
-      if n == 0
+  view:
+    column:
+      if n == 0:
         text "zero" testId="zero"
-      else
+      else:
         text `n=${n}` testId="nonzero"
-        if n > 2
+        if n > 2:
           text "many" testId="many"
-        else
+        else:
           text "few" testId="few"
-      if n % 2 == 1
+      if n % 2 == 1:
         button "odd reset" press=reset testId="reset"
       button "inc" press=inc testId="inc"
 
-test "branches"
+test "branches":
   expect tree has "zero"
   expect tree missing "nonzero"
   expect tree missing "reset"

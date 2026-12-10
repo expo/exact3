@@ -1,15 +1,15 @@
-component App
+component App:
   state count = 0
   state seen = 0
-  action tick
+  action tick:
     count = count + 1
     seen = performanceNow()
-  task t mount
+  task t mount:
     every(1, tick, wait=frame)
-  view
+  view:
     text `${count}`
 
-test "wait-frame-every"
+test "wait-frame-every":
   clock +100
   expect state count == 6
   clock +100

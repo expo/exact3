@@ -1,12 +1,12 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   resource entry = loadEntry() as shape Entry
   derive q = searchParam(entry, "q")
-  view
+  view:
     text q testId="q"
 
 // This schedule's source answers with entry id -1.
-test "an entry with a negative id refuses at boot"
+test "an entry with a negative id refuses at boot":
   expect tree missing "q"

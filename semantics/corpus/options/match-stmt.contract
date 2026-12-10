@@ -1,38 +1,38 @@
 // `match` as a statement: the bound name is local to its arm; both arms may
 // write; nested matches.
-component App
+component App:
   state draft = none
   state saved = ""
   state log = ""
   state n = none
-  action setDraft(v: string)
+  action setDraft(v: string):
     draft = some(v)
-  action save
-    match draft
-      case some(d)
+  action save:
+    match draft:
+      some(d):
         saved = d
         draft = none
         log = log + "s"
-      case none
+      none:
         log = log + "n"
-  action bump
-    match n
-      case some(v)
+  action bump:
+    match n:
+      some(v):
         n = some(v + 1)
-      case none
+      none:
         n = some(0)
-  action both
-    match draft
-      case some(d)
-        match n
-          case some(v)
+  action both:
+    match draft:
+      some(d):
+        match n:
+          some(v):
             saved = `${d}${v}`
-          case none
+          none:
             saved = `${d}?`
-      case none
+      none:
         saved = "-"
-  view
-    column
+  view:
+    column:
       text saved testId="saved"
       text log testId="log"
       button "d" press=setDraft("hi") testId="draft"
@@ -40,12 +40,12 @@ component App
       button "b" press=bump testId="bump"
       button "both" press=both testId="both"
 
-test "save with nothing"
+test "save with nothing":
   tap "save"
   expect state log == "n"
   expect state saved == ""
 
-test "save a draft"
+test "save a draft":
   tap "draft"
   tap "save"
   expect state saved == "hi"
@@ -54,7 +54,7 @@ test "save a draft"
   tap "save"
   expect state log == "sn"
 
-test "counter option"
+test "counter option":
   tap "bump"
   tap "bump"
   tap "bump"
@@ -62,7 +62,7 @@ test "counter option"
   tap "both"
   expect text "saved" == "hi2"
 
-test "nested none"
+test "nested none":
   tap "draft"
   tap "both"
   expect text "saved" == "hi?"

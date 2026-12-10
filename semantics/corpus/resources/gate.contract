@@ -3,32 +3,33 @@
 // it is asked again at the same arguments or at new ones. Closed before its
 // first answer it holds its type's zero. A gate may read a derive and
 // another resource's value.
-shape Hit
-  title: string
-  score: number
+type Hit = {
+  title: string,
+  score: number,
+}
 
-component App
+component App:
   state open = false
   state q = "a"
   resource hits = search(q) when open as shape Hit[]
-  resource top = best(q) when open and q.length >= 2 as shape Hit
+  resource top = best(q) when open && q.length >= 2 as shape Hit
   resource count = tally(q) when open as shape number
-  derive wanted = open and q != ""
-  resource more = extra(q) when wanted and count >= 0 as shape option<string>
+  derive wanted = open && q != ""
+  resource more = extra(q) when wanted && count >= 0 as shape string?
   derive fresh = current(hits)
   derive topFresh = current(top)
   derive moreFresh = current(more)
-  action show
+  action show:
     open = true
-  action hide
+  action hide:
     open = false
-  action setQ(v: string)
+  action setQ(v: string):
     q = v
-  action again
+  action again:
     refresh hits
     refresh count
-  view
-    column
+  view:
+    column:
       text `${hits.length} ${fresh}` testId="hits"
       text `${top.title} ${top.score} ${topFresh}` testId="top"
       text `${count} ${current(count)}` testId="count"
@@ -38,7 +39,7 @@ component App
       button "hide" press=hide testId="hide"
       button "again" press=again testId="again"
 
-test "close, refresh while idle, wake"
+test "close, refresh while idle, wake":
   expect state fresh == false
   expect state topFresh == false
   expect text "top" == " 0 false"
@@ -55,7 +56,7 @@ test "close, refresh while idle, wake"
   tap "show"
   expect state fresh == true
 
-test "wake with new arguments"
+test "wake with new arguments":
   tap "show"
   tap "hide"
   type "q" "bc"

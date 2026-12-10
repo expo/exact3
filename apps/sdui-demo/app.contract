@@ -4,84 +4,84 @@
 //   2. Sandboxed `X3WD` zero-JS interactive widgets: mortgage + live chart, quiz, math & diagram (`/widgets`)
 //   3. Tier 2b Hardened WebView / iframe jailed artifact sandbox (`/artifacts`)
 
-routes nav
-  home "/"
+routes nav:
+  home "/":
     section "/section/:section"
   widgets "/widgets"
   artifacts "/artifacts"
   notfound render=build
 
-source showcaseScreen(section: string) as remote X3RS
+source showcaseScreen(section: string) as remote X3RS:
   url "https://sdui-demo.example/api/screen?section={section}"
 
-component SduiDemo
+component SduiDemo:
   derive current = top(nav)
-  derive isFeed = current.name == "home" or current.name == "section"
-  derive activeSection = current.name == "section" and current.params.section != "" ? current.params.section : "overview"
+  derive isFeed = current.name == "home" || current.name == "section"
+  derive activeSection = current.name == "section" && current.params.section != "" ? current.params.section : "overview"
   resource feed = showcaseScreen(activeSection) when isFeed as remote X3RS else empty() keep
-  action follow(to: string)
+  action follow(to: string):
     nav = go(nav, to)
-  view
-    view navigationKey=`${current.id}` navigate=follow width="100%" height="100%"
-      main width="100%" height="100%"
-        column width="100%" gap=16
-          header
-            column gap=8
+  view:
+    view navigationKey=`${current.id}` navigate=follow width="100%" height="100%":
+      main width="100%" height="100%":
+        column width="100%" gap=16:
+          header:
+            column gap=8:
               h1 "Exact SDUI Showcase"
               text "One Contract app driving FirstParty X3RS screens, Sandboxed X3WD widgets, and Tier 2b jailed artifacts across Web, iOS, and Android."
-              nav aria-label="SDUI showcase sections"
-                row gap=8
-                  link href=path("home") testId="nav-home"
+              nav aria-label="SDUI showcase sections":
+                row gap=8:
+                  link href=path("home") testId="nav-home":
                     text "Live Feed (X3RS)"
-                  link href=path("widgets") testId="nav-widgets"
+                  link href=path("widgets") testId="nav-widgets":
                     text "Interactive Widgets (X3WD)"
-                  link href=path("artifacts") testId="nav-artifacts"
+                  link href=path("artifacts") testId="nav-artifacts":
                     text "Jailed Sandbox (Tier 2b)"
-          if isFeed
-            section
-              column gap=12
+          if isFeed:
+            section:
+              column gap=12:
                 h2 "FirstParty Remote Screen (X3RS)"
                 text "Server streams binary X3RS frames over HTTPS while Client Island state survives server refreshes."
-                nav aria-label="Feed sections"
-                  row gap=8
-                    link href=path("section", "overview") testId="section-overview"
+                nav aria-label="Feed sections":
+                  row gap=8:
+                    link href=path("section", "overview") testId="section-overview":
                       text "Overview"
-                    link href=path("section", "finance") testId="section-finance"
+                    link href=path("section", "finance") testId="section-finance":
                       text "Finance"
-                    link href=path("section", "study") testId="section-study"
+                    link href=path("section", "study") testId="section-study":
                       text "Study"
-                remote-surface testId="demo-remote-feed" width="100%"
+                remote-surface testId="demo-remote-feed" width="100%":
                   text "Connecting to X3RS server..."
-          if current.name == "widgets"
-            section
-              column gap=16
+          if current.name == "widgets":
+            section:
+              column gap=16:
                 h2 "Sandboxed AI-Streamed Widgets (X3WD)"
                 text "Zero JavaScript, bounded acyclic State Cells, native VectorScene charts, TeX math, and auto-laid-out diagrams."
-                column gap=8
+                column gap=8:
                   h3 "Mortgage Calculator & 30-Year Amortization Chart"
-                  widget-surface testId="demo-widget-mortgage" width="100%"
+                  widget-surface testId="demo-widget-mortgage" width="100%":
                     text "Loading mortgage X3WD widget..."
-                column gap=8
+                column gap=8:
                   h3 "Interactive Architecture Quiz"
-                  widget-surface testId="demo-widget-quiz" width="100%"
+                  widget-surface testId="demo-widget-quiz" width="100%":
                     text "Loading quiz X3WD widget..."
-                column gap=8
+                column gap=8:
                   h3 "Server-Laid-Out Math & Pipeline Diagram"
-                  widget-surface testId="demo-widget-math-diagram" width="100%"
+                  widget-surface testId="demo-widget-math-diagram" width="100%":
                     text "Loading math & diagram widget..."
-          if current.name == "artifacts"
-            section
-              column gap=12
+          if current.name == "artifacts":
+            section:
+              column gap=12:
                 h2 "Tier 2b Hardened WebView / Iframe Sandbox"
                 text "Zero live WebViews in lists. Opens one ephemeral, zero-egress sandbox on user tap."
-                column gap=8 testId="demo-artifact-preview"
+                column gap=8 testId="demo-artifact-preview":
                   h3 "Orbital Double-Pendulum Simulation"
                   text "Sandboxed HTML5 canvas running on a separate origin with connect-src 'none', 4 KiB gesture-gated WidgetEvents, and 60% viewport height clamp."
-                widget-surface testId="demo-artifact-host" width="100%"
+                widget-surface testId="demo-artifact-host" width="100%":
                   text "Sandbox closed (0 live WebViews)."
-          if current.name == "notfound"
-            section
-              column gap=8 testId="not-found"
+          if current.name == "notfound":
+            section:
+              column gap=8 testId="not-found":
                 h2 "Page not found"
-                link href=path("home") testId="not-found-home"
+                link href=path("home") testId="not-found-home":
                   text "Return to SDUI Showcase"

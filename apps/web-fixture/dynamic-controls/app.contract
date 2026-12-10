@@ -1,22 +1,23 @@
-shape Item
-  id: number
-source loadRows() as shape Item[]
+type Item = {
+  id: number,
+}
+source loadRows() -> Item[]:
   url "https://controls.example/rows"
-component App
+component App:
   state south = false
   resource rows = loadRows() as shape Item[] else empty()
-  action flip
-    south = not south
-  view
-    column
-      button press=flip aria-controls=(south ? "pane-south" : "pane-north") testId="choose"
+  action flip:
+    south = !south
+  view:
+    column:
+      button press=flip aria-controls=(south ? "pane-south" : "pane-north") testId="choose":
         text "Choose"
-      button aria-controls="pane-north" testId="north"
+      button aria-controls="pane-north" testId="north":
         text "North"
-      for name in ["north", "south"] key=name
+      for name in ["north", "south"] key=name:
         view id=`pane-${name}` testId=`pane-${name}`
-      for row in rows key=row.id
-        column
-          button aria-controls=`detail-${row.id}` testId=`control-${row.id}`
+      for row in rows key=row.id:
+        column:
+          button aria-controls=`detail-${row.id}` testId=`control-${row.id}`:
             text "Details"
           view id=`detail-${row.id}` testId=`detail-${row.id}`

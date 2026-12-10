@@ -1,84 +1,84 @@
 // Terminal entry for Notes (LLP 1211 D7): shares the exact URL routes, shapes,
 // and HTTP/fixture sources of `apps/notes/app.contract`, authored in cell units.
 
-routes nav
-  notes "/"
+routes nav:
+  notes "/":
     note "/notes/:id"
   notfound
 
-shape Note
-  id: Id<Note, number>
-  title: string
+type Note = {
+  id: Id<Note, number>,
+  title: string,
+}
 
-enum Draft
-  Clean
-  Editing(noteId: Id<Note, string>, text: string)
+enum Draft = Clean | Editing(noteId: Id<Note, string>, text: string)
 
-source allNotes() as shape Note[]
+source allNotes() -> Note[]:
   url "https://notes.example/notes"
 
-source oneNote(id: Id<Note, string>) as shape Note
+source oneNote(id: Id<Note, string>) -> Note:
   url "https://notes.example/notes/{id}"
 
-source rename(id: Id<Note, string>, title: string) as shape Note
+source rename(id: Id<Note, string>, title: string) -> Note:
   url "https://notes.example/notes/{id}"
   method "PATCH"
   body json
 
-component Notes
+component Notes:
   state draft = Draft.Clean
-  derive isOpen = top(nav).name == "note" and top(nav).params.id != ""
+  derive isOpen = top(nav).name == "note" && top(nav).params.id != ""
   derive openId = parseId<Note, string>(top(nav).params.id)
   derive title = match draft { case Clean => detail.title, case Editing(noteId, text) => noteId == openId ? text : detail.title }
   resource list = allNotes() as shape Note[] else empty() keep
   resource detail = oneNote(openId) when isOpen as shape Note else empty() keep
   mutation saved as shape Note refreshes list
-  action home
+  action home:
     nav = go(nav, path("notes"))
-  action open(id: Id<Note, number>)
+  action open(id: Id<Note, number>):
     nav = push(nav, path("note", id))
-  action edit(v: string)
+  action edit(v: string):
     draft = Draft.Editing(openId, v)
-  action save
+  action save:
     let hasDraft = match draft { case Clean => false, case Editing(noteId, _) => noteId == openId }
-    let loaded = not pending(detail) and not failed(detail) and detail.id == openId
-    if isOpen and (hasDraft or loaded)
+    let loaded = !pending(detail) && !failed(detail) && detail.id == openId
+    if isOpen && (hasDraft || loaded):
       send saved = rename(openId, title)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "notes"
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0 testId="list"
-            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "notes":
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0 testId="list":
+            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between":
               text "Notes" font-weight=700 color="light-dark(#005faf, #87afff)"
               text "Tab: focus  Enter: open  Esc: back  Ctrl-C: quit" color="light-dark(#555560, #808080)"
-            column flex=1 width="100%" padding="1lh 2ch" gap="1lh"
+            column flex=1 width="100%" padding="1lh 2ch" gap="1lh":
               text "All Notes" font-weight=700 color="light-dark(#9a4f00, #d7af87)"
-              for n in list key=n.id
-                button press=open(n.id) appearance="none" width="100%" padding="0 1ch" testId=`row-${formatId(n.id)}`
+              for n in list key=n.id:
+                button press=open(n.id) appearance="none" width="100%" padding="0 1ch" testId=`row-${formatId(n.id)}`:
                   text n.title testId=`title-${formatId(n.id)}`
-        if e.name == "note"
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0
-            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between"
+        if e.name == "note":
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0:
+            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between":
               text "Notes" font-weight=700 color="light-dark(#005faf, #87afff)"
               text "Tab: focus  Enter: open  Esc: back  Ctrl-C: quit" color="light-dark(#555560, #808080)"
-            column flex=1 width="100%" padding="1lh 2ch" gap="1lh"
+            column flex=1 width="100%" padding="1lh 2ch" gap="1lh":
               text `Note #${e.params.id}` font-weight=700 color="light-dark(#9a4f00, #d7af87)"
-              row gap="1ch" width="100%"
+              row gap="1ch" width="100%":
                 text "Title:" color="light-dark(#555560, #808080)"
                 input value=title input=edit aria-label="Title" flex=1 testId="title"
-              row gap="2ch"
-                button press=save padding="0 1ch" border="thin solid light-dark(#1a7f37, #5fd75f)" testId="save"
+              row gap="2ch":
+                button press=save padding="0 1ch" border="thin solid light-dark(#1a7f37, #5fd75f)" testId="save":
                   text "Save" color="light-dark(#1a7f37, #5fd75f)"
-              if failed(saved)
-                text "The note couldn't be saved." color="light-dark(#cf222e, #ff5f5f)" testId="error"
-        if e.name == "notfound"
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0 testId="not-found"
-            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between"
+              if failed(saved):
+                text "The note couldn't be saved." color="light-dark(#cf222e, #ff5f5f)"
+                  testId="error"
+        if e.name == "notfound":
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none") position="absolute" inset=0 testId="not-found":
+            row width="100%" padding="0 1ch" border-bottom="thin solid light-dark(#5f87af, #5f87af)" justify-content="space-between":
               text "Notes" font-weight=700 color="light-dark(#005faf, #87afff)"
               text "Tab: focus  Enter: open  Esc: back  Ctrl-C: quit" color="light-dark(#555560, #808080)"
-            column flex=1 width="100%" padding="1lh 2ch" gap="1lh"
-              h1 "Page not found" testId="not-found-title"
+            column flex=1 width="100%" padding="1lh 2ch" gap="1lh":
+              h1 "Page not found" testId = "not-found-title"
               text `There is no page at ${e.url}.` testId="not-found-message"
-              button press=home padding="0 1ch" border="thin solid light-dark(#005faf, #87afff)" testId="not-found-home"
+              button press=home padding="0 1ch" border="thin solid light-dark(#005faf, #87afff)" testId="not-found-home":
                 text "Home"

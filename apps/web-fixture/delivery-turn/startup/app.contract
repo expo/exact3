@@ -1,700 +1,702 @@
-routes nav
-  tab catalogue "/" render=build
+routes nav:
+  tab catalogue "/" render=build:
     arrival "/arrivals/:id" render=request
   tab other "/other"
   notfound
 
-shape Row
-  id: number
-  label: string
+type Row = {
+  id: number,
+  label: string,
+}
 
-shape Catalogue
-  rows: Row[]
+type Catalogue = {
+  rows: Row[],
+}
 
-source inventory() as shape Catalogue
+source inventory() -> Catalogue:
   url "https://delivery.example/inventory"
 
-source arrival(id: string) as shape Catalogue
+source arrival(id: string) -> Catalogue:
   url "https://delivery.example/arrival/{id}"
 
-component App
+component App:
   state marks = 0
   derive route = top(nav)
   derive atCatalogue = route.name == "catalogue"
   derive atArrival = route.name == "arrival"
   resource loaded = inventory() when atCatalogue as shape Catalogue else empty()
   resource incoming = arrival(atArrival ? route.params.id : "") when atArrival as shape Catalogue else empty()
-  action mark
+  action mark:
     marks = marks + 1
-  action refuse
+  action refuse:
     marks = -1
-  action retry
-    if atCatalogue
+  action retry:
+    if atCatalogue:
       refresh loaded
-    else
+    else:
       refresh incoming
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      button press=mark testId="mark"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      button press=mark testId="mark":
         text "Mark"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
       text `${range(marks).length}` testId="marked"
-      link href="/other" testId="away"
+      link href="/other" testId="away":
         text "Other"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "catalogue" or visit.name == "arrival"
-              column testId="collection"
-                if failed(loaded) or failed(incoming)
-                  button press=retry testId="retry"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "catalogue" || visit.name == "arrival":
+              column testId="collection":
+                if failed(loaded) || failed(incoming):
+                  button press=retry testId="retry":
                     text "Retry"
-                for row in (atCatalogue ? loaded.rows : incoming.rows) key=row.id
-                  column testId=`row-${row.id}`
+                for row in (atCatalogue ? loaded.rows : incoming.rows) key=row.id:
+                  column testId=`row-${row.id}`:
                     text row.label
                     text `Entry ${row.id}`
-            if visit.name == "other"
+            if visit.name == "other":
               text "Other pane" testId="other-pane"
-            if visit.name == "other" and marks != 0
-              column testId="panel-0"
-                button press=mark testId="marker-0"
+            if visit.name == "other" && marks != 0:
+              column testId="panel-0":
+                button press=mark testId="marker-0":
                   text "Mark panel 0"
                 text (marks == 0 ? "Panel 0" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 1
-              column testId="panel-1"
-                button press=mark testId="marker-1"
+            if visit.name == "other" && marks != 1:
+              column testId="panel-1":
+                button press=mark testId="marker-1":
                   text "Mark panel 1"
                 text (marks == 0 ? "Panel 1" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 2
-              column testId="panel-2"
-                button press=mark testId="marker-2"
+            if visit.name == "other" && marks != 2:
+              column testId="panel-2":
+                button press=mark testId="marker-2":
                   text "Mark panel 2"
                 text (marks == 0 ? "Panel 2" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 3
-              column testId="panel-3"
-                button press=mark testId="marker-3"
+            if visit.name == "other" && marks != 3:
+              column testId="panel-3":
+                button press=mark testId="marker-3":
                   text "Mark panel 3"
                 text (marks == 0 ? "Panel 3" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 4
-              column testId="panel-4"
-                button press=mark testId="marker-4"
+            if visit.name == "other" && marks != 4:
+              column testId="panel-4":
+                button press=mark testId="marker-4":
                   text "Mark panel 4"
                 text (marks == 0 ? "Panel 4" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 5
-              column testId="panel-5"
-                button press=mark testId="marker-5"
+            if visit.name == "other" && marks != 5:
+              column testId="panel-5":
+                button press=mark testId="marker-5":
                   text "Mark panel 5"
                 text (marks == 0 ? "Panel 5" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 6
-              column testId="panel-6"
-                button press=mark testId="marker-6"
+            if visit.name == "other" && marks != 6:
+              column testId="panel-6":
+                button press=mark testId="marker-6":
                   text "Mark panel 6"
                 text (marks == 0 ? "Panel 6" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 7
-              column testId="panel-7"
-                button press=mark testId="marker-7"
+            if visit.name == "other" && marks != 7:
+              column testId="panel-7":
+                button press=mark testId="marker-7":
                   text "Mark panel 7"
                 text (marks == 0 ? "Panel 7" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 8
-              column testId="panel-8"
-                button press=mark testId="marker-8"
+            if visit.name == "other" && marks != 8:
+              column testId="panel-8":
+                button press=mark testId="marker-8":
                   text "Mark panel 8"
                 text (marks == 0 ? "Panel 8" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 9
-              column testId="panel-9"
-                button press=mark testId="marker-9"
+            if visit.name == "other" && marks != 9:
+              column testId="panel-9":
+                button press=mark testId="marker-9":
                   text "Mark panel 9"
                 text (marks == 0 ? "Panel 9" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 10
-              column testId="panel-10"
-                button press=mark testId="marker-10"
+            if visit.name == "other" && marks != 10:
+              column testId="panel-10":
+                button press=mark testId="marker-10":
                   text "Mark panel 10"
                 text (marks == 0 ? "Panel 10" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 11
-              column testId="panel-11"
-                button press=mark testId="marker-11"
+            if visit.name == "other" && marks != 11:
+              column testId="panel-11":
+                button press=mark testId="marker-11":
                   text "Mark panel 11"
                 text (marks == 0 ? "Panel 11" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 12
-              column testId="panel-12"
-                button press=mark testId="marker-12"
+            if visit.name == "other" && marks != 12:
+              column testId="panel-12":
+                button press=mark testId="marker-12":
                   text "Mark panel 12"
                 text (marks == 0 ? "Panel 12" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 13
-              column testId="panel-13"
-                button press=mark testId="marker-13"
+            if visit.name == "other" && marks != 13:
+              column testId="panel-13":
+                button press=mark testId="marker-13":
                   text "Mark panel 13"
                 text (marks == 0 ? "Panel 13" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 14
-              column testId="panel-14"
-                button press=mark testId="marker-14"
+            if visit.name == "other" && marks != 14:
+              column testId="panel-14":
+                button press=mark testId="marker-14":
                   text "Mark panel 14"
                 text (marks == 0 ? "Panel 14" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 15
-              column testId="panel-15"
-                button press=mark testId="marker-15"
+            if visit.name == "other" && marks != 15:
+              column testId="panel-15":
+                button press=mark testId="marker-15":
                   text "Mark panel 15"
                 text (marks == 0 ? "Panel 15" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 16
-              column testId="panel-16"
-                button press=mark testId="marker-16"
+            if visit.name == "other" && marks != 16:
+              column testId="panel-16":
+                button press=mark testId="marker-16":
                   text "Mark panel 16"
                 text (marks == 0 ? "Panel 16" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 17
-              column testId="panel-17"
-                button press=mark testId="marker-17"
+            if visit.name == "other" && marks != 17:
+              column testId="panel-17":
+                button press=mark testId="marker-17":
                   text "Mark panel 17"
                 text (marks == 0 ? "Panel 17" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 18
-              column testId="panel-18"
-                button press=mark testId="marker-18"
+            if visit.name == "other" && marks != 18:
+              column testId="panel-18":
+                button press=mark testId="marker-18":
                   text "Mark panel 18"
                 text (marks == 0 ? "Panel 18" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 19
-              column testId="panel-19"
-                button press=mark testId="marker-19"
+            if visit.name == "other" && marks != 19:
+              column testId="panel-19":
+                button press=mark testId="marker-19":
                   text "Mark panel 19"
                 text (marks == 0 ? "Panel 19" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 20
-              column testId="panel-20"
-                button press=mark testId="marker-20"
+            if visit.name == "other" && marks != 20:
+              column testId="panel-20":
+                button press=mark testId="marker-20":
                   text "Mark panel 20"
                 text (marks == 0 ? "Panel 20" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 21
-              column testId="panel-21"
-                button press=mark testId="marker-21"
+            if visit.name == "other" && marks != 21:
+              column testId="panel-21":
+                button press=mark testId="marker-21":
                   text "Mark panel 21"
                 text (marks == 0 ? "Panel 21" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 22
-              column testId="panel-22"
-                button press=mark testId="marker-22"
+            if visit.name == "other" && marks != 22:
+              column testId="panel-22":
+                button press=mark testId="marker-22":
                   text "Mark panel 22"
                 text (marks == 0 ? "Panel 22" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 23
-              column testId="panel-23"
-                button press=mark testId="marker-23"
+            if visit.name == "other" && marks != 23:
+              column testId="panel-23":
+                button press=mark testId="marker-23":
                   text "Mark panel 23"
                 text (marks == 0 ? "Panel 23" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 24
-              column testId="panel-24"
-                button press=mark testId="marker-24"
+            if visit.name == "other" && marks != 24:
+              column testId="panel-24":
+                button press=mark testId="marker-24":
                   text "Mark panel 24"
                 text (marks == 0 ? "Panel 24" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 25
-              column testId="panel-25"
-                button press=mark testId="marker-25"
+            if visit.name == "other" && marks != 25:
+              column testId="panel-25":
+                button press=mark testId="marker-25":
                   text "Mark panel 25"
                 text (marks == 0 ? "Panel 25" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 26
-              column testId="panel-26"
-                button press=mark testId="marker-26"
+            if visit.name == "other" && marks != 26:
+              column testId="panel-26":
+                button press=mark testId="marker-26":
                   text "Mark panel 26"
                 text (marks == 0 ? "Panel 26" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 27
-              column testId="panel-27"
-                button press=mark testId="marker-27"
+            if visit.name == "other" && marks != 27:
+              column testId="panel-27":
+                button press=mark testId="marker-27":
                   text "Mark panel 27"
                 text (marks == 0 ? "Panel 27" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 28
-              column testId="panel-28"
-                button press=mark testId="marker-28"
+            if visit.name == "other" && marks != 28:
+              column testId="panel-28":
+                button press=mark testId="marker-28":
                   text "Mark panel 28"
                 text (marks == 0 ? "Panel 28" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 29
-              column testId="panel-29"
-                button press=mark testId="marker-29"
+            if visit.name == "other" && marks != 29:
+              column testId="panel-29":
+                button press=mark testId="marker-29":
                   text "Mark panel 29"
                 text (marks == 0 ? "Panel 29" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 30
-              column testId="panel-30"
-                button press=mark testId="marker-30"
+            if visit.name == "other" && marks != 30:
+              column testId="panel-30":
+                button press=mark testId="marker-30":
                   text "Mark panel 30"
                 text (marks == 0 ? "Panel 30" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 31
-              column testId="panel-31"
-                button press=mark testId="marker-31"
+            if visit.name == "other" && marks != 31:
+              column testId="panel-31":
+                button press=mark testId="marker-31":
                   text "Mark panel 31"
                 text (marks == 0 ? "Panel 31" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 32
-              column testId="panel-32"
-                button press=mark testId="marker-32"
+            if visit.name == "other" && marks != 32:
+              column testId="panel-32":
+                button press=mark testId="marker-32":
                   text "Mark panel 32"
                 text (marks == 0 ? "Panel 32" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 33
-              column testId="panel-33"
-                button press=mark testId="marker-33"
+            if visit.name == "other" && marks != 33:
+              column testId="panel-33":
+                button press=mark testId="marker-33":
                   text "Mark panel 33"
                 text (marks == 0 ? "Panel 33" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 34
-              column testId="panel-34"
-                button press=mark testId="marker-34"
+            if visit.name == "other" && marks != 34:
+              column testId="panel-34":
+                button press=mark testId="marker-34":
                   text "Mark panel 34"
                 text (marks == 0 ? "Panel 34" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 35
-              column testId="panel-35"
-                button press=mark testId="marker-35"
+            if visit.name == "other" && marks != 35:
+              column testId="panel-35":
+                button press=mark testId="marker-35":
                   text "Mark panel 35"
                 text (marks == 0 ? "Panel 35" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 36
-              column testId="panel-36"
-                button press=mark testId="marker-36"
+            if visit.name == "other" && marks != 36:
+              column testId="panel-36":
+                button press=mark testId="marker-36":
                   text "Mark panel 36"
                 text (marks == 0 ? "Panel 36" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 37
-              column testId="panel-37"
-                button press=mark testId="marker-37"
+            if visit.name == "other" && marks != 37:
+              column testId="panel-37":
+                button press=mark testId="marker-37":
                   text "Mark panel 37"
                 text (marks == 0 ? "Panel 37" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 38
-              column testId="panel-38"
-                button press=mark testId="marker-38"
+            if visit.name == "other" && marks != 38:
+              column testId="panel-38":
+                button press=mark testId="marker-38":
                   text "Mark panel 38"
                 text (marks == 0 ? "Panel 38" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 39
-              column testId="panel-39"
-                button press=mark testId="marker-39"
+            if visit.name == "other" && marks != 39:
+              column testId="panel-39":
+                button press=mark testId="marker-39":
                   text "Mark panel 39"
                 text (marks == 0 ? "Panel 39" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 40
-              column testId="panel-40"
-                button press=mark testId="marker-40"
+            if visit.name == "other" && marks != 40:
+              column testId="panel-40":
+                button press=mark testId="marker-40":
                   text "Mark panel 40"
                 text (marks == 0 ? "Panel 40" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 41
-              column testId="panel-41"
-                button press=mark testId="marker-41"
+            if visit.name == "other" && marks != 41:
+              column testId="panel-41":
+                button press=mark testId="marker-41":
                   text "Mark panel 41"
                 text (marks == 0 ? "Panel 41" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 42
-              column testId="panel-42"
-                button press=mark testId="marker-42"
+            if visit.name == "other" && marks != 42:
+              column testId="panel-42":
+                button press=mark testId="marker-42":
                   text "Mark panel 42"
                 text (marks == 0 ? "Panel 42" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 43
-              column testId="panel-43"
-                button press=mark testId="marker-43"
+            if visit.name == "other" && marks != 43:
+              column testId="panel-43":
+                button press=mark testId="marker-43":
                   text "Mark panel 43"
                 text (marks == 0 ? "Panel 43" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 44
-              column testId="panel-44"
-                button press=mark testId="marker-44"
+            if visit.name == "other" && marks != 44:
+              column testId="panel-44":
+                button press=mark testId="marker-44":
                   text "Mark panel 44"
                 text (marks == 0 ? "Panel 44" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 45
-              column testId="panel-45"
-                button press=mark testId="marker-45"
+            if visit.name == "other" && marks != 45:
+              column testId="panel-45":
+                button press=mark testId="marker-45":
                   text "Mark panel 45"
                 text (marks == 0 ? "Panel 45" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 46
-              column testId="panel-46"
-                button press=mark testId="marker-46"
+            if visit.name == "other" && marks != 46:
+              column testId="panel-46":
+                button press=mark testId="marker-46":
                   text "Mark panel 46"
                 text (marks == 0 ? "Panel 46" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 47
-              column testId="panel-47"
-                button press=mark testId="marker-47"
+            if visit.name == "other" && marks != 47:
+              column testId="panel-47":
+                button press=mark testId="marker-47":
                   text "Mark panel 47"
                 text (marks == 0 ? "Panel 47" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 48
-              column testId="panel-48"
-                button press=mark testId="marker-48"
+            if visit.name == "other" && marks != 48:
+              column testId="panel-48":
+                button press=mark testId="marker-48":
                   text "Mark panel 48"
                 text (marks == 0 ? "Panel 48" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 49
-              column testId="panel-49"
-                button press=mark testId="marker-49"
+            if visit.name == "other" && marks != 49:
+              column testId="panel-49":
+                button press=mark testId="marker-49":
                   text "Mark panel 49"
                 text (marks == 0 ? "Panel 49" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 50
-              column testId="panel-50"
-                button press=mark testId="marker-50"
+            if visit.name == "other" && marks != 50:
+              column testId="panel-50":
+                button press=mark testId="marker-50":
                   text "Mark panel 50"
                 text (marks == 0 ? "Panel 50" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 51
-              column testId="panel-51"
-                button press=mark testId="marker-51"
+            if visit.name == "other" && marks != 51:
+              column testId="panel-51":
+                button press=mark testId="marker-51":
                   text "Mark panel 51"
                 text (marks == 0 ? "Panel 51" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 52
-              column testId="panel-52"
-                button press=mark testId="marker-52"
+            if visit.name == "other" && marks != 52:
+              column testId="panel-52":
+                button press=mark testId="marker-52":
                   text "Mark panel 52"
                 text (marks == 0 ? "Panel 52" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 53
-              column testId="panel-53"
-                button press=mark testId="marker-53"
+            if visit.name == "other" && marks != 53:
+              column testId="panel-53":
+                button press=mark testId="marker-53":
                   text "Mark panel 53"
                 text (marks == 0 ? "Panel 53" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 54
-              column testId="panel-54"
-                button press=mark testId="marker-54"
+            if visit.name == "other" && marks != 54:
+              column testId="panel-54":
+                button press=mark testId="marker-54":
                   text "Mark panel 54"
                 text (marks == 0 ? "Panel 54" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 55
-              column testId="panel-55"
-                button press=mark testId="marker-55"
+            if visit.name == "other" && marks != 55:
+              column testId="panel-55":
+                button press=mark testId="marker-55":
                   text "Mark panel 55"
                 text (marks == 0 ? "Panel 55" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 56
-              column testId="panel-56"
-                button press=mark testId="marker-56"
+            if visit.name == "other" && marks != 56:
+              column testId="panel-56":
+                button press=mark testId="marker-56":
                   text "Mark panel 56"
                 text (marks == 0 ? "Panel 56" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 57
-              column testId="panel-57"
-                button press=mark testId="marker-57"
+            if visit.name == "other" && marks != 57:
+              column testId="panel-57":
+                button press=mark testId="marker-57":
                   text "Mark panel 57"
                 text (marks == 0 ? "Panel 57" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 58
-              column testId="panel-58"
-                button press=mark testId="marker-58"
+            if visit.name == "other" && marks != 58:
+              column testId="panel-58":
+                button press=mark testId="marker-58":
                   text "Mark panel 58"
                 text (marks == 0 ? "Panel 58" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 59
-              column testId="panel-59"
-                button press=mark testId="marker-59"
+            if visit.name == "other" && marks != 59:
+              column testId="panel-59":
+                button press=mark testId="marker-59":
                   text "Mark panel 59"
                 text (marks == 0 ? "Panel 59" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 60
-              column testId="panel-60"
-                button press=mark testId="marker-60"
+            if visit.name == "other" && marks != 60:
+              column testId="panel-60":
+                button press=mark testId="marker-60":
                   text "Mark panel 60"
                 text (marks == 0 ? "Panel 60" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 61
-              column testId="panel-61"
-                button press=mark testId="marker-61"
+            if visit.name == "other" && marks != 61:
+              column testId="panel-61":
+                button press=mark testId="marker-61":
                   text "Mark panel 61"
                 text (marks == 0 ? "Panel 61" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 62
-              column testId="panel-62"
-                button press=mark testId="marker-62"
+            if visit.name == "other" && marks != 62:
+              column testId="panel-62":
+                button press=mark testId="marker-62":
                   text "Mark panel 62"
                 text (marks == 0 ? "Panel 62" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 63
-              column testId="panel-63"
-                button press=mark testId="marker-63"
+            if visit.name == "other" && marks != 63:
+              column testId="panel-63":
+                button press=mark testId="marker-63":
                   text "Mark panel 63"
                 text (marks == 0 ? "Panel 63" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 64
-              column testId="panel-64"
-                button press=mark testId="marker-64"
+            if visit.name == "other" && marks != 64:
+              column testId="panel-64":
+                button press=mark testId="marker-64":
                   text "Mark panel 64"
                 text (marks == 0 ? "Panel 64" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 65
-              column testId="panel-65"
-                button press=mark testId="marker-65"
+            if visit.name == "other" && marks != 65:
+              column testId="panel-65":
+                button press=mark testId="marker-65":
                   text "Mark panel 65"
                 text (marks == 0 ? "Panel 65" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 66
-              column testId="panel-66"
-                button press=mark testId="marker-66"
+            if visit.name == "other" && marks != 66:
+              column testId="panel-66":
+                button press=mark testId="marker-66":
                   text "Mark panel 66"
                 text (marks == 0 ? "Panel 66" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 67
-              column testId="panel-67"
-                button press=mark testId="marker-67"
+            if visit.name == "other" && marks != 67:
+              column testId="panel-67":
+                button press=mark testId="marker-67":
                   text "Mark panel 67"
                 text (marks == 0 ? "Panel 67" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 68
-              column testId="panel-68"
-                button press=mark testId="marker-68"
+            if visit.name == "other" && marks != 68:
+              column testId="panel-68":
+                button press=mark testId="marker-68":
                   text "Mark panel 68"
                 text (marks == 0 ? "Panel 68" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 69
-              column testId="panel-69"
-                button press=mark testId="marker-69"
+            if visit.name == "other" && marks != 69:
+              column testId="panel-69":
+                button press=mark testId="marker-69":
                   text "Mark panel 69"
                 text (marks == 0 ? "Panel 69" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 70
-              column testId="panel-70"
-                button press=mark testId="marker-70"
+            if visit.name == "other" && marks != 70:
+              column testId="panel-70":
+                button press=mark testId="marker-70":
                   text "Mark panel 70"
                 text (marks == 0 ? "Panel 70" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 71
-              column testId="panel-71"
-                button press=mark testId="marker-71"
+            if visit.name == "other" && marks != 71:
+              column testId="panel-71":
+                button press=mark testId="marker-71":
                   text "Mark panel 71"
                 text (marks == 0 ? "Panel 71" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 72
-              column testId="panel-72"
-                button press=mark testId="marker-72"
+            if visit.name == "other" && marks != 72:
+              column testId="panel-72":
+                button press=mark testId="marker-72":
                   text "Mark panel 72"
                 text (marks == 0 ? "Panel 72" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 73
-              column testId="panel-73"
-                button press=mark testId="marker-73"
+            if visit.name == "other" && marks != 73:
+              column testId="panel-73":
+                button press=mark testId="marker-73":
                   text "Mark panel 73"
                 text (marks == 0 ? "Panel 73" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 74
-              column testId="panel-74"
-                button press=mark testId="marker-74"
+            if visit.name == "other" && marks != 74:
+              column testId="panel-74":
+                button press=mark testId="marker-74":
                   text "Mark panel 74"
                 text (marks == 0 ? "Panel 74" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 75
-              column testId="panel-75"
-                button press=mark testId="marker-75"
+            if visit.name == "other" && marks != 75:
+              column testId="panel-75":
+                button press=mark testId="marker-75":
                   text "Mark panel 75"
                 text (marks == 0 ? "Panel 75" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 76
-              column testId="panel-76"
-                button press=mark testId="marker-76"
+            if visit.name == "other" && marks != 76:
+              column testId="panel-76":
+                button press=mark testId="marker-76":
                   text "Mark panel 76"
                 text (marks == 0 ? "Panel 76" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 77
-              column testId="panel-77"
-                button press=mark testId="marker-77"
+            if visit.name == "other" && marks != 77:
+              column testId="panel-77":
+                button press=mark testId="marker-77":
                   text "Mark panel 77"
                 text (marks == 0 ? "Panel 77" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 78
-              column testId="panel-78"
-                button press=mark testId="marker-78"
+            if visit.name == "other" && marks != 78:
+              column testId="panel-78":
+                button press=mark testId="marker-78":
                   text "Mark panel 78"
                 text (marks == 0 ? "Panel 78" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 79
-              column testId="panel-79"
-                button press=mark testId="marker-79"
+            if visit.name == "other" && marks != 79:
+              column testId="panel-79":
+                button press=mark testId="marker-79":
                   text "Mark panel 79"
                 text (marks == 0 ? "Panel 79" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 80
-              column testId="panel-80"
-                button press=mark testId="marker-80"
+            if visit.name == "other" && marks != 80:
+              column testId="panel-80":
+                button press=mark testId="marker-80":
                   text "Mark panel 80"
                 text (marks == 0 ? "Panel 80" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 81
-              column testId="panel-81"
-                button press=mark testId="marker-81"
+            if visit.name == "other" && marks != 81:
+              column testId="panel-81":
+                button press=mark testId="marker-81":
                   text "Mark panel 81"
                 text (marks == 0 ? "Panel 81" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 82
-              column testId="panel-82"
-                button press=mark testId="marker-82"
+            if visit.name == "other" && marks != 82:
+              column testId="panel-82":
+                button press=mark testId="marker-82":
                   text "Mark panel 82"
                 text (marks == 0 ? "Panel 82" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 83
-              column testId="panel-83"
-                button press=mark testId="marker-83"
+            if visit.name == "other" && marks != 83:
+              column testId="panel-83":
+                button press=mark testId="marker-83":
                   text "Mark panel 83"
                 text (marks == 0 ? "Panel 83" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 84
-              column testId="panel-84"
-                button press=mark testId="marker-84"
+            if visit.name == "other" && marks != 84:
+              column testId="panel-84":
+                button press=mark testId="marker-84":
                   text "Mark panel 84"
                 text (marks == 0 ? "Panel 84" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 85
-              column testId="panel-85"
-                button press=mark testId="marker-85"
+            if visit.name == "other" && marks != 85:
+              column testId="panel-85":
+                button press=mark testId="marker-85":
                   text "Mark panel 85"
                 text (marks == 0 ? "Panel 85" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 86
-              column testId="panel-86"
-                button press=mark testId="marker-86"
+            if visit.name == "other" && marks != 86:
+              column testId="panel-86":
+                button press=mark testId="marker-86":
                   text "Mark panel 86"
                 text (marks == 0 ? "Panel 86" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 87
-              column testId="panel-87"
-                button press=mark testId="marker-87"
+            if visit.name == "other" && marks != 87:
+              column testId="panel-87":
+                button press=mark testId="marker-87":
                   text "Mark panel 87"
                 text (marks == 0 ? "Panel 87" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 88
-              column testId="panel-88"
-                button press=mark testId="marker-88"
+            if visit.name == "other" && marks != 88:
+              column testId="panel-88":
+                button press=mark testId="marker-88":
                   text "Mark panel 88"
                 text (marks == 0 ? "Panel 88" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 89
-              column testId="panel-89"
-                button press=mark testId="marker-89"
+            if visit.name == "other" && marks != 89:
+              column testId="panel-89":
+                button press=mark testId="marker-89":
                   text "Mark panel 89"
                 text (marks == 0 ? "Panel 89" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 90
-              column testId="panel-90"
-                button press=mark testId="marker-90"
+            if visit.name == "other" && marks != 90:
+              column testId="panel-90":
+                button press=mark testId="marker-90":
                   text "Mark panel 90"
                 text (marks == 0 ? "Panel 90" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 91
-              column testId="panel-91"
-                button press=mark testId="marker-91"
+            if visit.name == "other" && marks != 91:
+              column testId="panel-91":
+                button press=mark testId="marker-91":
                   text "Mark panel 91"
                 text (marks == 0 ? "Panel 91" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 92
-              column testId="panel-92"
-                button press=mark testId="marker-92"
+            if visit.name == "other" && marks != 92:
+              column testId="panel-92":
+                button press=mark testId="marker-92":
                   text "Mark panel 92"
                 text (marks == 0 ? "Panel 92" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 93
-              column testId="panel-93"
-                button press=mark testId="marker-93"
+            if visit.name == "other" && marks != 93:
+              column testId="panel-93":
+                button press=mark testId="marker-93":
                   text "Mark panel 93"
                 text (marks == 0 ? "Panel 93" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 94
-              column testId="panel-94"
-                button press=mark testId="marker-94"
+            if visit.name == "other" && marks != 94:
+              column testId="panel-94":
+                button press=mark testId="marker-94":
                   text "Mark panel 94"
                 text (marks == 0 ? "Panel 94" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 95
-              column testId="panel-95"
-                button press=mark testId="marker-95"
+            if visit.name == "other" && marks != 95:
+              column testId="panel-95":
+                button press=mark testId="marker-95":
                   text "Mark panel 95"
                 text (marks == 0 ? "Panel 95" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 96
-              column testId="panel-96"
-                button press=mark testId="marker-96"
+            if visit.name == "other" && marks != 96:
+              column testId="panel-96":
+                button press=mark testId="marker-96":
                   text "Mark panel 96"
                 text (marks == 0 ? "Panel 96" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 97
-              column testId="panel-97"
-                button press=mark testId="marker-97"
+            if visit.name == "other" && marks != 97:
+              column testId="panel-97":
+                button press=mark testId="marker-97":
                   text "Mark panel 97"
                 text (marks == 0 ? "Panel 97" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 98
-              column testId="panel-98"
-                button press=mark testId="marker-98"
+            if visit.name == "other" && marks != 98:
+              column testId="panel-98":
+                button press=mark testId="marker-98":
                   text "Mark panel 98"
                 text (marks == 0 ? "Panel 98" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 99
-              column testId="panel-99"
-                button press=mark testId="marker-99"
+            if visit.name == "other" && marks != 99:
+              column testId="panel-99":
+                button press=mark testId="marker-99":
                   text "Mark panel 99"
                 text (marks == 0 ? "Panel 99" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 100
-              column testId="panel-100"
-                button press=mark testId="marker-100"
+            if visit.name == "other" && marks != 100:
+              column testId="panel-100":
+                button press=mark testId="marker-100":
                   text "Mark panel 100"
                 text (marks == 0 ? "Panel 100" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 101
-              column testId="panel-101"
-                button press=mark testId="marker-101"
+            if visit.name == "other" && marks != 101:
+              column testId="panel-101":
+                button press=mark testId="marker-101":
                   text "Mark panel 101"
                 text (marks == 0 ? "Panel 101" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 102
-              column testId="panel-102"
-                button press=mark testId="marker-102"
+            if visit.name == "other" && marks != 102:
+              column testId="panel-102":
+                button press=mark testId="marker-102":
                   text "Mark panel 102"
                 text (marks == 0 ? "Panel 102" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 103
-              column testId="panel-103"
-                button press=mark testId="marker-103"
+            if visit.name == "other" && marks != 103:
+              column testId="panel-103":
+                button press=mark testId="marker-103":
                   text "Mark panel 103"
                 text (marks == 0 ? "Panel 103" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 104
-              column testId="panel-104"
-                button press=mark testId="marker-104"
+            if visit.name == "other" && marks != 104:
+              column testId="panel-104":
+                button press=mark testId="marker-104":
                   text "Mark panel 104"
                 text (marks == 0 ? "Panel 104" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 105
-              column testId="panel-105"
-                button press=mark testId="marker-105"
+            if visit.name == "other" && marks != 105:
+              column testId="panel-105":
+                button press=mark testId="marker-105":
                   text "Mark panel 105"
                 text (marks == 0 ? "Panel 105" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 106
-              column testId="panel-106"
-                button press=mark testId="marker-106"
+            if visit.name == "other" && marks != 106:
+              column testId="panel-106":
+                button press=mark testId="marker-106":
                   text "Mark panel 106"
                 text (marks == 0 ? "Panel 106" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 107
-              column testId="panel-107"
-                button press=mark testId="marker-107"
+            if visit.name == "other" && marks != 107:
+              column testId="panel-107":
+                button press=mark testId="marker-107":
                   text "Mark panel 107"
                 text (marks == 0 ? "Panel 107" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 108
-              column testId="panel-108"
-                button press=mark testId="marker-108"
+            if visit.name == "other" && marks != 108:
+              column testId="panel-108":
+                button press=mark testId="marker-108":
                   text "Mark panel 108"
                 text (marks == 0 ? "Panel 108" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 109
-              column testId="panel-109"
-                button press=mark testId="marker-109"
+            if visit.name == "other" && marks != 109:
+              column testId="panel-109":
+                button press=mark testId="marker-109":
                   text "Mark panel 109"
                 text (marks == 0 ? "Panel 109" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 110
-              column testId="panel-110"
-                button press=mark testId="marker-110"
+            if visit.name == "other" && marks != 110:
+              column testId="panel-110":
+                button press=mark testId="marker-110":
                   text "Mark panel 110"
                 text (marks == 0 ? "Panel 110" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 111
-              column testId="panel-111"
-                button press=mark testId="marker-111"
+            if visit.name == "other" && marks != 111:
+              column testId="panel-111":
+                button press=mark testId="marker-111":
                   text "Mark panel 111"
                 text (marks == 0 ? "Panel 111" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 112
-              column testId="panel-112"
-                button press=mark testId="marker-112"
+            if visit.name == "other" && marks != 112:
+              column testId="panel-112":
+                button press=mark testId="marker-112":
                   text "Mark panel 112"
                 text (marks == 0 ? "Panel 112" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 113
-              column testId="panel-113"
-                button press=mark testId="marker-113"
+            if visit.name == "other" && marks != 113:
+              column testId="panel-113":
+                button press=mark testId="marker-113":
                   text "Mark panel 113"
                 text (marks == 0 ? "Panel 113" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 114
-              column testId="panel-114"
-                button press=mark testId="marker-114"
+            if visit.name == "other" && marks != 114:
+              column testId="panel-114":
+                button press=mark testId="marker-114":
                   text "Mark panel 114"
                 text (marks == 0 ? "Panel 114" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 115
-              column testId="panel-115"
-                button press=mark testId="marker-115"
+            if visit.name == "other" && marks != 115:
+              column testId="panel-115":
+                button press=mark testId="marker-115":
                   text "Mark panel 115"
                 text (marks == 0 ? "Panel 115" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 116
-              column testId="panel-116"
-                button press=mark testId="marker-116"
+            if visit.name == "other" && marks != 116:
+              column testId="panel-116":
+                button press=mark testId="marker-116":
                   text "Mark panel 116"
                 text (marks == 0 ? "Panel 116" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 117
-              column testId="panel-117"
-                button press=mark testId="marker-117"
+            if visit.name == "other" && marks != 117:
+              column testId="panel-117":
+                button press=mark testId="marker-117":
                   text "Mark panel 117"
                 text (marks == 0 ? "Panel 117" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 118
-              column testId="panel-118"
-                button press=mark testId="marker-118"
+            if visit.name == "other" && marks != 118:
+              column testId="panel-118":
+                button press=mark testId="marker-118":
                   text "Mark panel 118"
                 text (marks == 0 ? "Panel 118" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 119
-              column testId="panel-119"
-                button press=mark testId="marker-119"
+            if visit.name == "other" && marks != 119:
+              column testId="panel-119":
+                button press=mark testId="marker-119":
                   text "Mark panel 119"
                 text (marks == 0 ? "Panel 119" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 120
-              column testId="panel-120"
-                button press=mark testId="marker-120"
+            if visit.name == "other" && marks != 120:
+              column testId="panel-120":
+                button press=mark testId="marker-120":
                   text "Mark panel 120"
                 text (marks == 0 ? "Panel 120" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 121
-              column testId="panel-121"
-                button press=mark testId="marker-121"
+            if visit.name == "other" && marks != 121:
+              column testId="panel-121":
+                button press=mark testId="marker-121":
                   text "Mark panel 121"
                 text (marks == 0 ? "Panel 121" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 122
-              column testId="panel-122"
-                button press=mark testId="marker-122"
+            if visit.name == "other" && marks != 122:
+              column testId="panel-122":
+                button press=mark testId="marker-122":
                   text "Mark panel 122"
                 text (marks == 0 ? "Panel 122" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 123
-              column testId="panel-123"
-                button press=mark testId="marker-123"
+            if visit.name == "other" && marks != 123:
+              column testId="panel-123":
+                button press=mark testId="marker-123":
                   text "Mark panel 123"
                 text (marks == 0 ? "Panel 123" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 124
-              column testId="panel-124"
-                button press=mark testId="marker-124"
+            if visit.name == "other" && marks != 124:
+              column testId="panel-124":
+                button press=mark testId="marker-124":
                   text "Mark panel 124"
                 text (marks == 0 ? "Panel 124" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 125
-              column testId="panel-125"
-                button press=mark testId="marker-125"
+            if visit.name == "other" && marks != 125:
+              column testId="panel-125":
+                button press=mark testId="marker-125":
                   text "Mark panel 125"
                 text (marks == 0 ? "Panel 125" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 126
-              column testId="panel-126"
-                button press=mark testId="marker-126"
+            if visit.name == "other" && marks != 126:
+              column testId="panel-126":
+                button press=mark testId="marker-126":
                   text "Mark panel 126"
                 text (marks == 0 ? "Panel 126" : `Marked ${marks}`)
-            if visit.name == "other" and marks != 127
-              column testId="panel-127"
-                button press=mark testId="marker-127"
+            if visit.name == "other" && marks != 127:
+              column testId="panel-127":
+                button press=mark testId="marker-127":
                   text "Mark panel 127"
                 text (marks == 0 ? "Panel 127" : `Marked ${marks}`)

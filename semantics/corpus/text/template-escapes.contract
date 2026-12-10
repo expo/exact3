@@ -1,9 +1,9 @@
 // Escapes inside templates decode as in string literals: \n \t \" \\ \` \$
 // \u{…} \uXXXX, and `\${` is literal text, not an interpolation.
-component App
+component App:
   state n = 1
-  view
-    column
+  view:
+    column:
       text "a\tb" testId="str-tab"
       text `a\tb` testId="tpl-tab"
       text `x\`y` testId="tpl-tick"
@@ -14,7 +14,7 @@ component App
       text "non\u{2011}breaking" testId="str-code"
       text `${n}\u2011${n}\u{1F600}` testId="tpl-code"
 
-test "escapes"
+test "escapes":
   expect text "str-tab" == "a\tb"
   expect text "str-quote" == "q\"q"
   expect text "tpl-tab" == "a\tb"

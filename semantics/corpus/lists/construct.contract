@@ -3,7 +3,7 @@
 // fractions truncate, an omitted end is the end), and `includes` is
 // SameValueZero (NaN is found, -0 is 0). HN's collapsed comments and mail's
 // selection, as session state.
-component App
+component App:
   state collapsed = []
   state picked = ["a"]
   state nums = [1, -0, 3]
@@ -21,19 +21,19 @@ component App
   derive hasB = both.includes("b")
   derive bools = [true, false].includes(false)
   derive text = "abc".includes("b")
-  action toggle(id: string)
+  action toggle(id: string):
     collapsed = collapsed.includes(id) ? collapsed.filter(c => c != id) : collapsed.concat([id])
-  action add(id: string)
+  action add(id: string):
     picked = picked.concat([id])
-  view
-    column
+  view:
+    column:
       text collapsed.join(",") testId="collapsed"
       text picked.join(",") testId="picked"
       button "x" press=toggle("x") testId="x"
       button "y" press=toggle("y") testId="y"
       button "add" press=add("z") testId="add"
 
-test "construct"
+test "construct":
   expect text "picked" == "a"
   tap "x"
   tap "y"

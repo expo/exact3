@@ -1,45 +1,46 @@
-shape Row
-  id: string
-  order: number
-  code: string
-  title: string
-  owner: string
-  category: string
-  status: string
-  amount: string
+type Row = {
+  id: string,
+  order: number,
+  code: string,
+  title: string,
+  owner: string,
+  category: string,
+  status: string,
+  amount: string,
+}
 
-source loadRows() as shape Row[]
+source loadRows() -> Row[]:
   url "https://long-list.example/rows"
 
-component App
+component App:
   resource rows = loadRows() as shape Row[] else empty()
   state query = ""
   state reversed = false
   state focusTarget = "row-950"
   derive needle = query.toLowerCase()
-  derive filtered = needle == "" ? rows : rows.filter(r => r.title.toLowerCase().includes(needle) or r.code.toLowerCase().includes(needle))
+  derive filtered = needle == "" ? rows : rows.filter(r => r.title.toLowerCase().includes(needle) || r.code.toLowerCase().includes(needle))
   derive shown = reversed ? sortBy(filtered, r => r.order, "desc") : filtered
-  action edit(value: string)
+  action edit(value: string):
     query = value
-  action toggleReverse
-    reversed = not reversed
-  action focusFar
+  action toggleReverse:
+    reversed = !reversed
+  action focusFar:
     focus(focusTarget)
-  view
-    column testId="page"
-      row testId="header" position="sticky" top=0 z-index=2 background-color="#ffffff" padding="8px 12px" gap=12 align-items="center" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0"
+  view:
+    column testId="page":
+      row testId="header" position="sticky" top=0 z-index=2 background-color="#ffffff" padding="8px 12px" gap=12 align-items="center" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0":
         text "Long list" font-weight=600
         input value=query input=edit aria-label="Filter rows" testId="filter"
-        button press=toggleReverse testId="reverse"
+        button press=toggleReverse testId="reverse":
           text (reversed ? "Order: reversed" : "Order: forward")
         text `${shown.length}` testId="count"
-        link href="#row-950" testId="jump-950"
+        link href="#row-950" testId="jump-950":
           text "Jump 950"
-        button press=focusFar testId="focus-950"
+        button press=focusFar testId="focus-950":
           text "Focus 950"
-      column testId="list"
-        for item in shown key=item.id
-          link href=`/detail/${item.id}` id=`row-${item.id}` testId=`row-${item.id}` height=36 content-visibility="auto" contain-intrinsic-height="auto 36px" box-sizing="border-box" display="grid" grid-template-columns="64px 2fr 1fr 1fr 1fr 80px" gap=8 padding="0 12px" align-items="center" color="inherit" text-decoration="none" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0"
+      column testId="list":
+        for item in shown key=item.id:
+          link href=`/detail/${item.id}` id=`row-${item.id}` testId=`row-${item.id}` height=36 content-visibility="auto" contain-intrinsic-height="auto 36px" box-sizing="border-box" display="grid" grid-template-columns="64px 2fr 1fr 1fr 1fr 80px" gap=8 padding="0 12px" align-items="center" color="inherit" text-decoration="none" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0":
             text item.code
             text item.title font-weight=600
             text item.owner

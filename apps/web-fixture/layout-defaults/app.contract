@@ -1,37 +1,37 @@
-routes nav
+routes nav:
   tab home "/"
   tab rebuilt "/rebuilt"
   notfound
 
-component App
+component App:
   state title = ""
   state retained = 8
-  action change(value: string)
+  action change(value: string):
     title = value
-  action resize(value: string)
+  action resize(value: string):
     retained = value == "64" ? 64 : 8
-  view
-    column
+  view:
+    column:
       input input=resize aria-label="Retained rows" testId="resize"
-      for i in range(retained) key=i
+      for i in range(retained) key=i:
         box height=1 testId=`kept-${i}`
       input input=change value=title aria-label="Title" testId="change"
-      for shown in (top(nav).name == "rebuilt" ? ["After"] : (title == "" ? [] : [title])) key=shown
+      for shown in (top(nav).name == "rebuilt" ? ["After"] : (title == "" ? [] : [title])) key=shown:
         Panel(title=shown)
 
-component Panel
-  props
+component Panel:
+  props:
     title: string
-  view
-    column
-      row testId="heading-row"
+  view:
+    column:
+      row testId="heading-row":
         text title role="heading" aria-level=2 height=60 font-size=17 testId="heading"
-      row
-        button width=80 height=32 padding=8 border-width=1 border-style="solid" testId="bordered"
+      row:
+        button width=80 height=32 padding=8 border-width=1 border-style="solid" testId="bordered":
           text "Button"
       box height=12 testId="below"
-      row testId="spaced-row"
+      row testId="spaced-row":
         text "Spaced" role="heading" aria-level=2 height=20 margin="7px 0 9px" testId="spaced"
-      row
-        button width=80 height=32 padding=8 border-width=1 border-style="solid" box-sizing="border-box" testId="budgeted"
+      row:
+        button width=80 height=32 padding=8 border-width=1 border-style="solid" box-sizing="border-box" testId="budgeted":
           text "Budgeted"

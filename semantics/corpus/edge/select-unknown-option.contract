@@ -1,19 +1,19 @@
 // A text change to a `select` that names no option. The runner checks it
 // against the options (HTML: a select reports one of its enabled options)
 // and refuses; the semantics delivers the string.
-component App
+component App:
   state choice = "a"
-  action pick(v: string)
+  action pick(v: string):
     choice = v
-  view
-    select value=choice change=pick testId="sel" aria-label="Choice"
+  view:
+    select value=choice change=pick testId="sel" aria-label="Choice":
       option "Alpha" value="a"
       option "Beta" value="b" disabled=true
 
-test "unknown option"
+test "unknown option":
   type "sel" "zzz"
   expect state choice == "a"
 
-test "disabled option"
+test "disabled option":
   type "sel" "b"
   expect state choice == "a"

@@ -1,29 +1,29 @@
 // Child components with props: a prop follows its argument expression in
 // the parent's scope; two uses are independent.
-component App
+component App:
   state n = 1
   state name = "x"
-  action inc
+  action inc:
     n = n + 1
-  action rename(v: string)
+  action rename(v: string):
     name = v
-  view
-    column
+  view:
+    column:
       Badge(label=name, count=n, tag="a")
       Badge(label=`${name}!`, count=n * 10, tag="b")
       button "inc" press=inc testId="inc"
       input value=name change=rename testId="name" aria-label="Name"
 
-component Badge
-  props
+component Badge:
+  props:
     label: string
     count: number
     tag: string
   derive shown = `${label}:${count}`
-  view
+  view:
     text shown testId=`badge-${tag}`
 
-test "props follow"
+test "props follow":
   expect text "badge-a" == "x:1"
   expect text "badge-b" == "x!:10"
   tap "inc"

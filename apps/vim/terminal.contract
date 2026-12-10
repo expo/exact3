@@ -2,92 +2,110 @@
 // Uses closed-variant span styles ("normal", "cursor", "visual", "search") and
 // routes every keyboard chord through `key=onKey` into the stateless `ibex3` reducer.
 
-shape Span
-  id: string
-  kind: string
-  text: string
+type Span = {
+  id: string,
+  kind: string,
+  text: string,
+}
 
-shape Line
-  id: string
-  gutter: string
-  tilde: bool
-  active: bool
-  spans: Span[]
+type Line = {
+  id: string,
+  gutter: string,
+  tilde: bool,
+  active: bool,
+  spans: Span[],
+}
 
-shape Viewport
-  width: number
-  height: number
+type Viewport = {
+  width: number,
+  height: number,
+}
 
-shape Frame
-  mode: string
-  file: string
-  dirty: bool
-  pos: string
-  pending: string
-  cmdline: string
-  help: bool
-  lines: Line[]
+type Frame = {
+  mode: string,
+  file: string,
+  dirty: bool,
+  pos: string,
+  pending: string,
+  cmdline: string,
+  help: bool,
+  lines: Line[],
+}
 
-component Editor
+component Editor:
   state seq = 0
   state lastKey = ""
 
   resource vp = exactViewport() as shape Viewport
   resource view = frame(seq, lastKey, vp.width, vp.height) as shape Frame
 
-  action onKey(k: string)
+  action onKey(k: string):
     lastKey = k
     seq = seq + 1
 
-  view
-    column width="100%" height="100%" keydown=onKey testId="vim-root"
+  view:
+    column width="100%" height="100%" keydown=onKey testId="vim-root":
       // Editor viewport rows (line-number gutter + closed-variant highlighted spans)
-      column flex=1 width="100%"
-        if view.help
-          column flex=1 width="100%" padding="1lh 2ch" border="thin solid light-dark(#005faf, #87afff)" gap="1lh" testId="vim-help"
-            text "Exact Vim — Key Reference (Esc / ? / q to close)" font-weight=700 color="light-dark(#9a4f00, #ffaf5f)"
+      column flex=1 width="100%":
+        if view.help:
+          column flex=1 width="100%" padding="1lh 2ch" border="thin solid light-dark(#005faf, #87afff)" gap="1lh" testId="vim-help":
+            text "Exact Vim — Key Reference (Esc / ? / q to close)" font-weight=700
+              color="light-dark(#9a4f00, #ffaf5f)"
             text "Motions:   h j k l  w b e  0 ^ $  gg G  Ctrl-d Ctrl-u  (counts: 5j, 3w)" white-space="pre"
             text "Modes:     i a I A o O (Insert)   v / V (Visual)   Esc (Normal)" white-space="pre"
             text "Editing:   x  r<c>  d/c/y + motion  dd cc yy  p P  u  Ctrl-r" white-space="pre"
             text "Search:    /<text> Enter   n (next)   N (prev)" white-space="pre"
             text "Commands:  :w [file]  :q  :q!  :wq  :e <file>  :<line>  :noh" white-space="pre"
-        else
-          for line in view.lines key=line.id
-            row width="100%"
-              if line.tilde
+        else:
+          for line in view.lines key=line.id:
+            row width="100%":
+              if line.tilde:
                 text line.gutter white-space="pre" color="light-dark(#5f87af, #5f87af)"
-              else
-                text line.gutter white-space="pre" color=(line.active ? "light-dark(#9a4f00, #ffd700)" : "light-dark(#767684, #6c6c6c)")
-              row flex=1
-                for s in line.spans key=s.id
-                  if s.kind == "cursor"
-                    text s.text white-space="pre" color="light-dark(#ffffff, #000000)" background-color="light-dark(#1c1c1c, #e4e4e4)"
-                  if s.kind == "visual"
-                    text s.text white-space="pre" color="light-dark(#000000, #ffffff)" background-color="light-dark(#b3d7ff, #264f78)"
-                  if s.kind == "search"
+              else:
+                text line.gutter white-space="pre"
+                  color=(line.active ? "light-dark(#9a4f00, #ffd700)" : "light-dark(#767684, #6c6c6c)")
+              row flex=1:
+                for s in line.spans key=s.id:
+                  if s.kind == "cursor":
+                    text s.text white-space="pre"
+                      color="light-dark(#ffffff, #000000)"
+                      background-color="light-dark(#1c1c1c, #e4e4e4)"
+                  if s.kind == "visual":
+                    text s.text white-space="pre"
+                      color="light-dark(#000000, #ffffff)"
+                      background-color="light-dark(#b3d7ff, #264f78)"
+                  if s.kind == "search":
                     text s.text white-space="pre" color="#000000" background-color="#ffd700"
-                  if s.kind == "normal"
+                  if s.kind == "normal":
                     text s.text white-space="pre"
 
       // Status bar
-      row width="100%" padding="0 1ch" background-color="light-dark(#e4e4ec, #262626)" justify-content="space-between" testId="vim-status"
-        row gap="1ch"
-          if view.mode == "INSERT"
-            text " INSERT " font-weight=700 color="light-dark(#ffffff, #000000)" background-color="light-dark(#1a7f37, #5faf5f)"
-          if view.mode == "VISUAL"
-            text " VISUAL " font-weight=700 color="light-dark(#ffffff, #000000)" background-color="light-dark(#6f42c1, #af87ff)"
-          if view.mode == "V-LINE"
-            text " V-LINE " font-weight=700 color="light-dark(#ffffff, #000000)" background-color="light-dark(#6f42c1, #af87ff)"
-          if view.mode != "INSERT" and view.mode != "VISUAL" and view.mode != "V-LINE"
-            text ` ${view.mode} ` font-weight=700 color="light-dark(#ffffff, #000000)" background-color="light-dark(#005faf, #5f87af)"
+      row width="100%" padding="0 1ch" background-color="light-dark(#e4e4ec, #262626)" justify-content="space-between" testId="vim-status":
+        row gap="1ch":
+          if view.mode == "INSERT":
+            text " INSERT " font-weight=700
+              color="light-dark(#ffffff, #000000)"
+              background-color="light-dark(#1a7f37, #5faf5f)"
+          if view.mode == "VISUAL":
+            text " VISUAL " font-weight=700
+              color="light-dark(#ffffff, #000000)"
+              background-color="light-dark(#6f42c1, #af87ff)"
+          if view.mode == "V-LINE":
+            text " V-LINE " font-weight=700
+              color="light-dark(#ffffff, #000000)"
+              background-color="light-dark(#6f42c1, #af87ff)"
+          if view.mode != "INSERT" && view.mode != "VISUAL" && view.mode != "V-LINE":
+            text ` ${view.mode} ` font-weight=700
+              color="light-dark(#ffffff, #000000)"
+              background-color="light-dark(#005faf, #5f87af)"
           text view.file color="light-dark(#1c1c1c, #e4e4e4)"
-          if view.dirty
+          if view.dirty:
             text "[+]" font-weight=700 color="light-dark(#9a4f00, #ffaf5f)"
-        row gap="1ch"
-          if view.pending != ""
+        row gap="1ch":
+          if view.pending != "":
             text view.pending color="light-dark(#9a4f00, #ffd700)"
           text view.pos color="light-dark(#444450, #a8a8a8)"
 
       // Command / search / status message bar
-      row width="100%" padding="0 1ch" testId="vim-cmdline"
+      row width="100%" padding="0 1ch" testId="vim-cmdline":
         text view.cmdline white-space="pre"

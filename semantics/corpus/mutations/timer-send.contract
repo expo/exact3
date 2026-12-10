@@ -1,20 +1,21 @@
 // A timer action that sends: each fire asks the source with its own
 // argument.
-shape Beat
-  n: number
+type Beat = {
+  n: number,
+}
 
-component App
+component App:
   state count = 0
   mutation beat as shape Beat
-  action tick
+  action tick:
     let wasCount = count
     count = count + 1
     send beat = heartbeat(wasCount)
-  task t mount
+  task t mount:
     every(50, tick)
-  view
+  view:
     text `${count}` testId="count"
 
-test "beats"
+test "beats":
   clock +200
   expect state count == 4

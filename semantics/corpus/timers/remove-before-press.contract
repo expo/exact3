@@ -1,24 +1,24 @@
-component App
+component App:
   state shown = true
   state hits = 0
-  action noop
+  action noop:
     hits = hits
-  action remove
+  action remove:
     shown = false
-  action press
+  action press:
     hits = hits + 1
-  task first key=0
+  task first key=0:
     change(noop)
-  task second key=0
+  task second key=0:
     change(remove)
-  view
-    column
-      if shown
+  view:
+    column:
+      if shown:
         button "Tap" press=press testId="old"
-      else
+      else:
         button "Replacement" press=press testId="old"
 
-test "a held press refuses after its selected button is removed"
+test "a held press refuses after its selected button is removed":
   tap "old"
   expect state shown == false
   expect state hits == 0

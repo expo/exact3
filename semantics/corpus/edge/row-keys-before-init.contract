@@ -1,28 +1,28 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   state count = 0
-  action more
+  action more:
     count = 2
-  action recover
+  action recover:
     count = 3
-  view
-    column
+  view:
+    column:
       button "More" press=more testId="more"
       button "Recover" press=recover testId="recover"
       text `${count}` testId="count"
-      for n in range(count == 3 ? 0 : count) key=(1 / (1 - n))
+      for n in range(count == 3 ? 0 : count) key=(1 / (1 - n)):
         Label(n=n)
 
-component Label
-  props
+component Label:
+  props:
     n: number
   state label = encodeRouteSegment(n == 0 ? "" : "x")
-  view
+  view:
     text label testId="row"
 
-test "the last key can refuse before the first row initializer traps"
+test "the last key can refuse before the first row initializer traps":
   tap "more"
   expect text "count" == "0"
   expect tree missing "row"

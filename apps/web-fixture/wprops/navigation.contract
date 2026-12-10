@@ -1,10 +1,10 @@
-component NavigationMetadata
-  view
-    column navigationKey="root"
-      main navigationKey="page" navigationBar="none" navigationScroll="content"
-        header
+component NavigationMetadata:
+  view:
+    column navigationKey="root":
+      main navigationKey="page" navigationBar="none" navigationScroll="content":
+        header:
           text "Heading" role="heading" aria-level=1
-          button
+          button:
             text "Action"
-        scroll id="content" overflow="auto" height=500
+        scroll id="content" overflow="auto" height=500:
           text "Content"

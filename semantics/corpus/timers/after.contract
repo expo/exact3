@@ -1,16 +1,16 @@
 // `after(ms, action)` fires once.
-component App
+component App:
   state fired = 0
   state at = 0
-  action ding
+  action ding:
     fired = fired + 1
     at = performanceNow()
-  task once mount
+  task once mount:
     after(500, ding)
-  view
+  view:
     text `${fired}` testId="f"
 
-test "fires once"
+test "fires once":
   clock +499
   expect state fired == 0
   clock +1

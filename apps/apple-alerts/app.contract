@@ -1,55 +1,55 @@
-routes nav
+routes nav:
   home "/"
-component App
+component App:
   state chosen = "none"
   state closes = 0
   state cancels = 0
   state actionLabel = "Keep"
   state actionDisabled = false
-  action remove
+  action remove:
     chosen = "remove"
-  action keep
+  action keep:
     chosen = "keep"
-  action block
+  action block:
     cancels = cancels + 1
     preventDefault()
-  action disableAction
+  action disableAction:
     actionDisabled = true
-  action widen
+  action widen:
     actionLabel = "Another action"
-  action closed
+  action closed:
     closes = closes + 1
-  view
-    column
+  view:
+    column:
       text `${chosen}|${closes}` testId="state"
       text `cancels:${cancels}` testId="cancels"
-      button press=disableAction
+      button press=disableAction:
         text "Disable action"
-      button press=widen testId="widen"
+      button press=widen testId="widen":
         text "Widen actions"
-      button commandfor="guarded" command="show-modal" testId="open-guarded"
+      button commandfor="guarded" command="show-modal" testId="open-guarded":
         text "Open guarded"
-      button commandfor="confirm" command="show-modal" testId="open"
+      button commandfor="confirm" command="show-modal" testId="open":
         text "Open alert"
-      button commandfor="sheet" command="show-modal" testId="open-sheet"
+      button commandfor="sheet" command="show-modal" testId="open-sheet":
         text "Open sheet"
-      button commandfor="confirm" command="request-close" testId="request-close"
+      button commandfor="confirm" command="request-close" testId="request-close":
         text "Request close"
-      dialog id="confirm" role="alertdialog" aria-label="Remove item?" close=closed testId="alert"
+      dialog id="confirm" role="alertdialog" aria-label="Remove item?" close=closed testId="alert":
         text "This cannot be undone."
-        button commandfor="confirm" command="close" testId="cancel"
+        button commandfor="confirm" command="close" testId="cancel":
           text "Cancel"
-        button commandfor="confirm" command="close" press=keep testId="keep"
+        button commandfor="confirm" command="close" press=keep testId="keep":
           text actionLabel
-        button commandfor="confirm" command="close" press=remove destructive=true disabled=actionDisabled testId="remove"
+        button commandfor="confirm" command="close" press=remove destructive=true disabled=actionDisabled testId="remove":
           text "Remove"
-      dialog id="guarded" role="alertdialog" aria-label="Guard close?" cancel=block close=closed testId="guarded"
+      dialog id="guarded" role="alertdialog" aria-label="Guard close?" cancel=block close=closed testId="guarded":
         text "Closing is prevented."
-        button commandfor="guarded" command="close"
+        button commandfor="guarded" command="close":
           text "Done guarded"
-      dialog id="sheet" width=360 height=240 close=closed testId="sheet"
-        column
+      dialog id="sheet" width=360 height=240 close=closed testId="sheet":
+        column:
           text "Edit item"
           input value="" aria-label="Item name" placeholder="Name"
-          button commandfor="sheet" command="close" testId="close-sheet"
+          button commandfor="sheet" command="close" testId="close-sheet":
             text "Done"

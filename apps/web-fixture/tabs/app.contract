@@ -1,62 +1,63 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collections/:id"
     product "/products/:id"
   tab search "/search"
   tab cart "/cart"
   notfound
 
-shape Product
-  id: string
-  title: string
+type Product = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Product
+source read(id: string) -> Product:
   url "https://tabs.example/products/{id}"
 
-component Shop
+component Shop:
   state count = 0
   derive entry = top(nav)
   derive identity = entry.name == "product" ? entry.params.id : ""
   resource product = read(identity) when identity != "" as shape Product else empty()
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action productPage
+  action productPage:
     nav = push(nav, "/products/a")
-  action collectionPage
+  action collectionPage:
     nav = push(nav, "/collections/a")
-  action increment
+  action increment:
     count = count + 1
-  view
-    main navigationKey=`${top(nav).id}`
-      button appearance="none" press=pick("home") testId="tab-home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button appearance="none" press=pick("home") testId="tab-home":
         text `Home ${count}`
-      button appearance="none" press=pick("search") testId="tab-search"
+      button appearance="none" press=pick("search") testId="tab-search":
         text "Search"
-      button appearance="none" press=pick("cart") testId="tab-cart"
+      button appearance="none" press=pick("cart") testId="tab-cart":
         text "Cart"
-      button appearance="none" press=productPage testId="push-product"
+      button appearance="none" press=productPage testId="push-product":
         text "Product"
-      button appearance="none" press=collectionPage testId="push-collection"
+      button appearance="none" press=collectionPage testId="push-collection":
         text "Collection"
-      button appearance="none" press=increment testId="increment"
+      button appearance="none" press=increment testId="increment":
         text "Increment"
       text `${count}` testId="count"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "notfound"
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "notfound":
               text ""
-            if e.name == "product"
+            if e.name == "product":
               Draft(active=e.id == top(nav).id)
       text entry.name testId="heading"
       text `${pending(product)}` testId="pending"
       text `${failed(product)}` testId="failed"
 
-component Draft
-  props
+component Draft:
+  props:
     active: bool
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input aria-label="Draft" value=draft input=edit testId=(active ? "title" : "inactive-draft")

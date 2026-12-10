@@ -1,15 +1,15 @@
-component App
+component App:
   state hits = 0
-  action bump
+  action bump:
     hits = hits + 1
-  view
-    column
+  view:
+    column:
       button "Bump" press=bump testId="bump"
       text `${hits}` testId="hits"
-      for n in [0] key=(1 / (1 - performanceNow()))
+      for n in [0] key=(1 / (1 - performanceNow())):
         text `${n}` testId="row"
 
-test "a retained key sees the clock of the current turn"
+test "a retained key sees the clock of the current turn":
   clock +1
   tap "bump"
   expect text "hits" == "0"

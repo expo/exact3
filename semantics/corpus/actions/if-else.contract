@@ -1,29 +1,29 @@
 // if/else statement blocks, nested, with empty-effect branches and writes
 // in only one arm.
-component App
+component App:
   state n = 0
   state msg = ""
-  action classify(v: number)
+  action classify(v: number):
     n = v
-    if v < 0
+    if v < 0:
       msg = "negative"
-    else
-      if v == 0
+    else:
+      if v == 0:
         msg = "zero"
-      else
-        if v < 10
+      else:
+        if v < 10:
           msg = "small"
-        else
+        else:
           msg = "large"
-  action onlyIf(v: number)
-    if v > 100
+  action onlyIf(v: number):
+    if v > 100:
       msg = "huge"
-  action ifNoElse
-    if n > 0
+  action ifNoElse:
+    if n > 0:
       n = n - 1
     msg = msg + "."
-  view
-    column
+  view:
+    column:
       text `${n} ${msg}` testId="r"
       button "neg" press=classify(-3) testId="neg"
       button "zero" press=classify(0) testId="zero"
@@ -33,7 +33,7 @@ component App
       button "tiny" press=onlyIf(5) testId="tiny"
       button "dec" press=ifNoElse testId="dec"
 
-test "classify"
+test "classify":
   tap "neg"
   expect state msg == "negative"
   tap "zero"
@@ -44,7 +44,7 @@ test "classify"
   expect state msg == "large"
   expect text "r" == "40 large"
 
-test "one-armed if"
+test "one-armed if":
   tap "tiny"
   expect state msg == ""
   tap "huge"
@@ -52,7 +52,7 @@ test "one-armed if"
   tap "tiny"
   expect state msg == "huge"
 
-test "statements after an if"
+test "statements after an if":
   tap "small"
   tap "dec"
   expect text "r" == "3 small."

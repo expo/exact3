@@ -1,20 +1,20 @@
-component App
+component App:
   state count = 0
   state divisor = 0
-  action reveal
+  action reveal:
     count = count + 1
     showModal("confirm")
-  action refuse
+  action refuse:
     showModal("confirm")
     count = 1 / divisor
-  view
-    column
+  view:
+    column:
       text count.toString() testId="count"
-      button press=reveal testId="reveal"
+      button press=reveal testId="reveal":
         text "Reveal"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      dialog id="confirm" role="alertdialog" testId="dialog"
+      dialog id="confirm" role="alertdialog" testId="dialog":
         text "Confirm the change"
-        button commandfor="confirm" command="close" testId="close"
+        button commandfor="confirm" command="close" testId="close":
           text "Close"

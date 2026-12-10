@@ -1,29 +1,29 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
 
-source read(key: string) as shape string
+source read(key: string) -> string:
   url "https://turn.example/detail-rows/{key}"
 
-component App
+component App:
   state key = "sample"
   derive keys = top(nav).name == "detail" ? [key] : []
   resource answer = read(id) for id in keys as shape string
   derive rows = answer.slice(0, answer.length)
-  action open
+  action open:
     nav = push(nav, "/detail")
-  view
-    main navigationKey=`${top(nav).id}`
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          if visit.name != "notfound"
-            column navigationKey=`${visit.id}`
-              if visit.name == "home"
-                button press=open testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          if visit.name != "notfound":
+            column navigationKey=`${visit.id}`:
+              if visit.name == "home":
+                button press=open testId="home":
                   text "Open detail"
-              if visit.name == "detail"
+              if visit.name == "detail":
                 text rows.join(",") testId="summary"
-                for row in rows key=row
+                for row in rows key=row:
                   text row testId="detail-row"

@@ -1,20 +1,21 @@
-routes nav
+routes nav:
   home "/" render=build
 
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    main testId="starter" padding=12
+  view:
+    main testId="starter" padding=12:
       h1 "A new workspace"
-      column testId="starter-rows" gap=12
-        button testId="starter-primary" press=increment color="control.accent" border-radius="control.radius"
+      column testId="starter-rows" gap=12:
+        button testId="starter-primary" press=increment color="control.accent" border-radius="control.radius":
           text "Start a task"
-        button testId="starter-secondary" press=increment color="control.accent" border-radius="control.radius"
+        button testId="starter-secondary" press=increment color="control.accent" border-radius="control.radius":
           text "Add a note"
-        button testId="starter-tertiary" press=increment color="control.accent" border-radius="control.radius"
+        button testId="starter-tertiary" press=increment color="control.accent" border-radius="control.radius":
           text "Make a list"
-      button testId="starter-icon" press=increment aria-label="Add an action"
+      button testId="starter-icon" press=increment aria-label="Add an action":
         image "symbol:add" aria-hidden=true
-      text `${count} ${count == 1 ? "action" : "actions"}` testId="starter-count" font-variant-numeric="tabular-nums"
+      text `${count} ${count == 1 ? "action" : "actions"}` testId="starter-count"
+        font-variant-numeric="tabular-nums"

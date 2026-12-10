@@ -478,8 +478,14 @@ fn state_edit(text: &str, op: &ContractOp) -> Result<String, String> {
                         indent(&all[at(a.span.line)]).saturating_sub(body).max(1)
                     });
                 let (pad, row_pad) = (" ".repeat(body), " ".repeat(body + deeper));
+                let slate = all[at(header)].trim_end().ends_with(':');
+                let state_hdr = if slate {
+                    format!("{pad}:{state}:")
+                } else {
+                    format!("{pad}:{state}")
+                };
                 all.insert(at(last) + 1, format!("{row_pad}{row} = {value}"));
-                all.insert(at(last) + 1, format!("{pad}:{state}"));
+                all.insert(at(last) + 1, state_hdr);
             }
         },
         ContractOp::SetRowAt(_)
@@ -504,7 +510,10 @@ fn state_edit(text: &str, op: &ContractOp) -> Result<String, String> {
                         let header = (0..at(line))
                             .rev()
                             .find(|&i| {
-                                let rest = all[i].trim().strip_prefix(&format!(":{state}"));
+                                let trimmed = all[i].trim();
+                                let rest = trimmed
+                                    .strip_prefix(&format!(":{state}:"))
+                                    .or_else(|| trimmed.strip_prefix(&format!(":{state}")));
                                 rest.is_some_and(|r| {
                                     r.trim().is_empty() || r.trim().starts_with("//")
                                 })

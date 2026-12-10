@@ -484,7 +484,10 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
         refusal.contains("initializer `draft`") && refusal.contains("reads state `draft`"),
         "{refusal}"
     );
-    let source=original.replace("component App", "source read() as shape Draft\n  url \"https://constructors.example/read\"\n\ncomponent App\n  resource answer = read() as shape Draft");
+    let source = original.replace(
+        "component App:",
+        "source read() -> Draft:\n  url \"https://constructors.example/read\"\n\ncomponent App:\n  resource answer = read() as shape Draft",
+    );
     let error = contract::compile(&source.replace(
         "Draft(Draft(title=\"seed\", tags=[\"one\"]), title=\"record\")",
         "Draft(answer, title=\"record\")",

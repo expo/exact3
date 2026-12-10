@@ -1,30 +1,31 @@
 // Rows keyed by a field that may repeat: duplicates are told apart by
 // order; a list change re-matches them.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   state page = 0
   resource items = items(page) as shape Item[]
-  action next
+  action next:
     page = page + 1
-  view
-    column
+  view:
+    column:
       button "next" press=next testId="next"
-      for it, i in items key=(it.id.length > 1 ? "long" : "short")
+      for it, i in items key=(it.id.length > 1 ? "long" : "short"):
         Row(index=i)
 
-component Row
-  props
+component Row:
+  props:
     index: number
   state hits = 0
-  action hit
+  action hit:
     hits = hits + 1
-  view
-    button "hit" press=hit testId=`hit-${index}`
+  view:
+    button "hit" press=hit testId=`hit-${index}`:
       text `${index}:${hits}` testId=`row-${index}`
 
-test "duplicate keys across pages"
+test "duplicate keys across pages":
   tap "hit-0"
   tap "hit-1"
   tap "hit-1"

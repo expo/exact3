@@ -1,54 +1,54 @@
-routes nav
+routes nav:
   tab home "/"
   tab away "/away"
   notfound
 
-component App
+component App:
   state primary = "First"
   state siblings = "Other"
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action label(value: string, valid: bool)
+  action label(value: string, valid: bool):
     primary = range(valid ? 0 : -1).length == 0 ? value : ""
-  action other
+  action other:
     siblings = "Changed siblings"
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("away") testId="away"
+      button press=pick("away") testId="away":
         text "Away"
-      button press=other testId="change-siblings"
+      button press=other testId="change-siblings":
         text siblings
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "away"
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "away":
               text "Away"
-            if e.name == "home"
-              button press=label("Plain changed", true) testId="plain"
+            if e.name == "home":
+              button press=label("Plain changed", true) testId="plain":
                 text "Plain"
-              column
-                button press=label("Changed", true) testId="independent-0"
+              column:
+                button press=label("Changed", true) testId="independent-0":
                   text primary
-              column
-                button press=label("Refused", false) testId="independent-1"
+              column:
+                button press=label("Refused", false) testId="independent-1":
                   text siblings
-              column
-                button press=label("</script><script>", true) testId="independent-2-</script><script>"
+              column:
+                button press=label("</script><script>", true) testId="independent-2-</script><script>":
                   text siblings
-              column
-                button press=label("Changed elsewhere", true) testId="independent-3"
+              column:
+                button press=label("Changed elsewhere", true) testId="independent-3":
                   text siblings
-              column
-                button press=label("Changed elsewhere", true) testId="independent-4"
+              column:
+                button press=label("Changed elsewhere", true) testId="independent-4":
                   text siblings
-              column
-                button press=label("Changed elsewhere", true) testId="independent-5"
+              column:
+                button press=label("Changed elsewhere", true) testId="independent-5":
                   text siblings
-              column
-                button press=label("Changed elsewhere", true) testId="independent-6"
+              column:
+                button press=label("Changed elsewhere", true) testId="independent-6":
                   text siblings
-              column
-                button press=label("Changed elsewhere", true) testId="independent-7"
+              column:
+                button press=label("Changed elsewhere", true) testId="independent-7":
                   text siblings

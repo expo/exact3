@@ -1,24 +1,24 @@
-component App
+component App:
   state removed = ""
   state opened = ""
   state locked = true
-  action remove(id: string)
+  action remove(id: string):
     removed = removed + id
-  action open(id: string)
+  action open(id: string):
     opened = id
-  action unlock
+  action unlock:
     locked = false
-  view
-    column
-      list listStyle="inset-grouped"
-        section
-          button press=open("a") delete=remove("a") testId="row-a"
+  view:
+    column:
+      list listStyle="inset-grouped":
+        section:
+          button press=open("a") delete=remove("a") testId="row-a":
             text "Alpha"
-          button press=open("b") delete=remove("b") disabled=locked testId="row-b"
+          button press=open("b") delete=remove("b") disabled=locked testId="row-b":
             text "Beta"
       button "Unlock" press=unlock testId="unlock"
 
-test "a row's delete button runs its action and respects its lock"
+test "a row's delete button runs its action and respects its lock":
   expect tree has "row-a-delete"
   expect tree has "row-b-delete"
   tap "row-b"

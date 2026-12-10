@@ -1,52 +1,53 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
   notfound
-shape Reply
-  value: string
-source read(id: string) as shape Reply
+type Reply = {
+  value: string,
+}
+source read(id: string) -> Reply:
   url "https://routed-items.example/read/{id}"
-source info() as shape Reply
+source info() -> Reply:
   url "https://routed-items.example/info"
-component App
+component App:
   resource header = info() as shape Reply else empty()
   state ids: string[2] = ["a", "b"]
   resource answers = read(id) for id in ids as shape Reply
-  action remove
+  action remove:
     ids = ids.filter(id => id != "a")
-  action reload
+  action reload:
     refresh answers
-  view
-    column
+  view:
+    column:
       text header.value testId="info"
       text answers.map(a => a.value).join(",") testId="answers"
-      button press=remove testId="remove"
+      button press=remove testId="remove":
         text "Remove"
-      button press=reload testId="reload"
+      button press=reload testId="reload":
         text "Reload"
-      if not pending(answers)
-        for answer, i in answers key=answer.value
+      if !pending(answers):
+        for answer, i in answers key=answer.value:
           Snapshot(seed=answer.value, identity=i.toString())
-      match first(answers)
-        case some(answer)
+      match first(answers):
+        some(answer):
           Bound(detail=answer)
-        case none
+        none:
           text "Empty"
-component Bound
-  props
+component Bound:
+  props:
     detail: Reply
   state snapshot = detail.value
   derive selected = detail.value + "!"
-  view
-    column
-      for item, i in ["x", "y"] key=item
-        column
+  view:
+    column:
+      for item, i in ["x", "y"] key=item:
+        column:
           text `${selected}:${i}` testId=`bound-${i}`
           text detail.value testId=`direct-${i}`
-component Snapshot
-  props
+component Snapshot:
+  props:
     seed: string
     identity: string
   state value = seed
-  view
+  view:
     text value testId=`snapshot-${identity}`

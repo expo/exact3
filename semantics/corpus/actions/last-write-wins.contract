@@ -1,49 +1,49 @@
 // Several writes to one slot in an action: the last one lands. Every read
 // in the body sees the state as it was when the event arrived.
-component App
+component App:
   state n = 1
   state seen = 0
   state seen2 = 0
-  action twice
+  action twice:
     let wasN = n
     n = n + 1
     n = wasN + 10
-  action readAfter
+  action readAfter:
     let wasN = n
     n = 100
     seen = wasN
-  action chain
+  action chain:
     let wasN = n
     let wasSeen = seen
     n = n * 2
     seen = wasN * 2
     seen2 = wasSeen + 1
-  action override
+  action override:
     n = 5
     n = 6
     n = 7
-  view
-    column
+  view:
+    column:
       text `${n} ${seen} ${seen2}` testId="r"
       button "twice" press=twice testId="twice"
       button "read" press=readAfter testId="read"
       button "chain" press=chain testId="chain"
       button "override" press=override testId="override"
 
-test "last write wins, reads see pre-state"
+test "last write wins, reads see pre-state":
   tap "twice"
   expect state n == 11
   tap "twice"
   expect state n == 21
 
-test "read after write sees old value"
+test "read after write sees old value":
   tap "read"
   expect state n == 100
   expect state seen == 1
   tap "read"
   expect state seen == 100
 
-test "chain uses pre-state throughout"
+test "chain uses pre-state throughout":
   tap "chain"
   expect state n == 2
   expect state seen == 2
@@ -51,6 +51,6 @@ test "chain uses pre-state throughout"
   tap "chain"
   expect text "r" == "4 4 3"
 
-test "three writes"
+test "three writes":
   tap "override"
   expect state n == 7

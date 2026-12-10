@@ -1,15 +1,16 @@
 // A refused action changes nothing at all: none of its many writes, its
 // sends, nor its commands land.
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state a = 1
   state b = "b"
   state c = true
   state z = 0
   mutation ack as shape Ack
-  action many
+  action many:
     let wasA = a
     a = 2
     b = "changed"
@@ -17,12 +18,12 @@ component App
     copyText("should not appear")
     send ack = ping(wasA)
     z = 1 / z
-  view
-    column
+  view:
+    column:
       text `${a} ${b} ${c}` testId="r"
       button "many" press=many testId="many"
 
-test "nothing lands"
+test "nothing lands":
   tap "many"
   expect state a == 1
   expect state b == "b"

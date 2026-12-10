@@ -1,33 +1,43 @@
-shape Photo
-  id: number
-  url: string
-source photos() as shape Photo[]
+type Photo = {
+  id: number,
+  url: string,
+}
+source photos() -> Photo[]:
   url "http://127.0.0.1:1/rows"
-component App
+component App:
   state replaced = false
   state visible = true
   state cached = false
   resource rows = photos() as shape Photo[] else empty()
-  action repoint
+  action repoint:
     replaced = true
-  action cache
+  action cache:
     cached = true
-  action retire
+  action retire:
     visible = false
-  view
-    column gap=8 align-items="start"
-      row gap=8
-        button press=repoint testId="repoint"
+  view:
+    column gap=8 align-items="start":
+      row gap=8:
+        button press=repoint testId="repoint":
           text "Repoint"
-        button press=retire testId="retire"
+        button press=retire testId="retire":
           text "Retire"
-        button press=cache testId="cache"
+        button press=cache testId="cache":
           text "Cache"
-      if visible
-        row width=280 gap=8 flex-wrap="wrap"
-          for r in rows key=r.id
-            image (replaced && r.id == 11 ? "http://127.0.0.1:1/fast" : r.url) width=80 height=80 object-fit=(r.id == 0 ? "fill" : r.id == 1 ? "contain" : r.id == 2 ? "cover" : r.id == 3 ? "none" : r.id == 4 ? "scale-down" : "contain") -exact-tint-color=(cached ? "red" : "blue") aria-label=(r.id == 10 ? "" : `Photo ${r.id}`) testId=`photo-${r.id}`
+      if visible:
+        row width=280 gap=8 flex-wrap="wrap":
+          for r in rows key=r.id:
+            image (replaced && r.id == 11 ? "http://127.0.0.1:1/fast" : r.url) width=80
+              height=80
+              object-fit=(r.id == 0 ? "fill" : r.id == 1 ? "contain" : r.id == 2 ? "cover" : r.id == 3 ? "none" : r.id == 4 ? "scale-down" : "contain")
+              -exact-tint-color=(cached ? "red" : "blue")
+              aria-label=(r.id == 10 ? "" : `Photo ${r.id}`)
+              testId=`photo-${r.id}`
       image "http://127.0.0.1:1/fast" testId="intrinsic" aria-label="Natural"
-      image "symbol:sf/star.fill" width=40 height=40 color="red" aria-label="Favourite" testId="symbol"
+      image "symbol:sf/star.fill" width=40
+        height=40
+        color="red"
+        aria-label="Favourite"
+        testId="symbol"
       image "assets/sample.png" width=80 height=40 aria-label="Bundled" testId="asset"
       image "http://127.0.0.1:1/fail" width=80 height=80 aria-label="Failed" testId="failed"

@@ -3,23 +3,26 @@
 // end; the last page says so and asks for nothing more. The search asks once its
 // text has rested for 300 ms, and only while it is open: closing it ends the wait.
 // Every row and answer is invented.
-shape Row
-  id: string
-  title: string
+type Row = {
+  id: string,
+  title: string,
+}
 
-shape Page
-  rows: Row[]
-  last: bool
+type Page = {
+  rows: Row[],
+  last: bool,
+}
 
-shape Found
-  rows: Row[]
+type Found = {
+  rows: Row[],
+}
 
-source page(n: number) as shape Page
+source page(n: number) -> Page:
   url "https://list.example/rows/{n}"
-source search(text: string) as shape Found
+source search(text: string) -> Found:
   url "https://list.example/search/{text}"
 
-component App
+component App:
   resource first = page(1) as shape Page else empty()
   state more: Row[] = []
   state next = 2
@@ -30,33 +33,33 @@ component App
   mutation loaded as shape Page then append
   mutation found as shape Found
   derive rows = first.rows.concat(more)
-  derive last = first.last or ended
-  action ask
+  derive last = first.last || ended
+  action ask:
     edges = edges + 1
-    if not last and not pending(first) and not pending(loaded)
+    if !last && !pending(first) && !pending(loaded):
       send loaded = page(next)
-  action append
-    match loaded
-      case some(p)
+  action append:
+    match loaded:
+      some(p):
         more = more.concat(p.rows)
         next = next + 1
         ended = p.last
-      case none
+      none:
         ended = ended
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action seek
+  action seek:
     send found = search(draft)
-  action closeSearch
+  action closeSearch:
     searching = false
-  task debounce when searching and draft != "" key=draft
+  task debounce when searching && draft != "" key=draft:
     after(300, seek)
-  view
-    column height="100%" width="100%"
-      if searching
+  view:
+    column height="100%" width="100%":
+      if searching:
         input value=draft input=edit testId="search" aria-label="Search"
       button "Close search" press=closeSearch testId="close-search"
       text `${rows.length}|${next}|${last}|${edges}` testId="state"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=ask testId="rows"
-        for row in rows key=row.id
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=ask testId="rows":
+        for row in rows key=row.id:
           text row.title height=44 testId=`row-${row.id}`

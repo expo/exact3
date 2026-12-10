@@ -1,19 +1,21 @@
-shape Product
-  id: string
-shape Group
-  id: string
-  products: Product[]
-source groups() as shape Group[]
+type Product = {
+  id: string,
+}
+type Group = {
+  id: string,
+  products: Product[],
+}
+source groups() -> Group[]:
   url "https://wprops.example/groups"
-component NestedReferences
+component NestedReferences:
   resource rows = groups() as shape Group[] else empty()
-  view
-    column
-      for group in rows key=group.id
-        column testId=`group-${group.id}`
+  view:
+    column:
+      for group in rows key=group.id:
+        column testId=`group-${group.id}`:
           text group.id id="outer"
-          for product in group.products key=product.id
-            column testId=`nested-${group.id}-${product.id}`
-              button aria-controls="details outer"
+          for product in group.products key=product.id:
+            column testId=`nested-${group.id}-${product.id}`:
+              button aria-controls="details outer":
                 text "Details"
               text product.id id="details"

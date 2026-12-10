@@ -157,6 +157,13 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        if a.name == "document" && tag != "scroll" {
+            return err(
+                "lower-attr-tag",
+                format!("`document` belongs to `scroll`, not `{tag}`"),
+                a.span,
+            );
+        }
         // The page's HTTP status, known at compile time: a not-found view's
         // 404 or 410, or a view of failed data's 503 (LLP 1048.003 D1, LLP
         // 1048.000 D11).

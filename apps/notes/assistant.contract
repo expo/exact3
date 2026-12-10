@@ -2,74 +2,79 @@
 // Keeps `apps/notes/app.contract` (the M1 baseline slice) unchanged while mounting
 // both a FirstParty (`X3RS`) remote screen and Sandboxed (`X3WD`) inline widget slots.
 
-routes nav
-  assistant "/"
+routes nav:
+  assistant "/":
     section "/section/:section"
   notfound render=build
 
-shape ChatMessage
-  id: Id<ChatMessage, string>
-  role: string
-  body: string
-  hasWidget: bool
+type ChatMessage = {
+  id: Id<ChatMessage, string>,
+  role: string,
+  body: string,
+  hasWidget: bool,
+}
 
-shape PromptReply
-  id: Id<ChatMessage, string>
-  status: string
+type PromptReply = {
+  id: Id<ChatMessage, string>,
+  status: string,
+}
 
-source assistantFeed(tab: string) as remote X3RS
+source assistantFeed(tab: string) as remote X3RS:
   url "https://notes.example/screens/assistant?tab={tab}"
 
-source assistantMessages(tab: string) as shape ChatMessage[]
+source assistantMessages(tab: string) -> ChatMessage[]:
   url "https://notes.example/assistant/messages?tab={tab}"
 
-source sendPrompt(prompt: string) as shape PromptReply
+source sendPrompt(prompt: string) -> PromptReply:
   url "https://notes.example/assistant/prompt"
   method "POST"
   body json
 
-component NotesAssistant
+component NotesAssistant:
   state prompt = ""
   derive current = top(nav)
-  derive activeTab = current.name == "section" and current.params.section != "" ? current.params.section : "recent"
+  derive activeTab = current.name == "section" && current.params.section != "" ? current.params.section : "recent"
   resource feed = assistantFeed(activeTab) as remote X3RS else empty() keep
   resource messages = assistantMessages(activeTab) as shape ChatMessage[] else empty() keep
   mutation asked as shape PromptReply refreshes feed
-  action follow(to: string)
+  action follow(to: string):
     nav = go(nav, to)
-  action editPrompt(v: string)
+  action editPrompt(v: string):
     prompt = v
-  action submitPrompt
-    if prompt != ""
+  action submitPrompt:
+    if prompt != "":
       send asked = sendPrompt(prompt)
       prompt = ""
-  view
-    view navigationKey=`${current.id}` navigate=follow width="100%" height="100%"
-      if current.name == "assistant" or current.name == "section"
-        main width="100%" height="100%"
-          column width="100%" height="100%" gap=12
-            nav aria-label="Notes sections"
-              row gap=8
-                link href=path("section", "recent") testId="tab-recent"
+  view:
+    view navigationKey=`${current.id}` navigate=follow width="100%" height="100%":
+      if current.name == "assistant" || current.name == "section":
+        main width="100%" height="100%":
+          column width="100%" height="100%" gap=12:
+            nav aria-label="Notes sections":
+              row gap=8:
+                link href=path("section", "recent") testId="tab-recent":
                   text "Recent"
-                link href=path("section", "pinned") testId="tab-pinned"
+                link href=path("section", "pinned") testId="tab-pinned":
                   text "Pinned"
-            remote-surface testId="notes-remote-feed" width="100%"
+            remote-surface testId="notes-remote-feed" width="100%":
               text "Loading dynamic notes feed..."
-            column width="100%" flex=1 gap=8 testId="assistant-chat-list"
-              for m in messages key=m.id
-                column gap=6 testId=`msg-${formatId(m.id)}`
+            column width="100%" flex=1 gap=8 testId="assistant-chat-list":
+              for m in messages key=m.id:
+                column gap=6 testId=`msg-${formatId(m.id)}`:
                   text m.body
-                  if m.hasWidget
-                    widget-surface testId=`widget-${formatId(m.id)}` width="100%"
+                  if m.hasWidget:
+                    widget-surface testId=`widget-${formatId(m.id)}` width="100%":
                       text "Generated widget"
-            row gap=8
-              input value=prompt input=editPrompt aria-label="Ask Notes Assistant" testId="assistant-prompt"
-              button press=submitPrompt testId="assistant-send"
+            row gap=8:
+              input value=prompt
+                input=editPrompt
+                aria-label="Ask Notes Assistant"
+                testId="assistant-prompt"
+              button press=submitPrompt testId="assistant-send":
                 text "Send"
-      if current.name == "notfound"
-        main
-          column gap=8 testId="not-found"
+      if current.name == "notfound":
+        main:
+          column gap=8 testId="not-found":
             h1 "Page not found"
-            link href=path("assistant") testId="not-found-home"
+            link href=path("assistant") testId="not-found-home":
               text "Back to Assistant"

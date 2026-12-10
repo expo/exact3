@@ -1,23 +1,24 @@
-shape Row
-  id: string
-  title: string
-  final: bool
+type Row = {
+  id: string,
+  title: string,
+  final: bool,
+}
 
-source page() as shape Row[]
+source page() -> Row[]:
   url "https://paging.example/rows"
   header "Accept" "application/json"
 
-component App
+component App:
   state edges = 0
   resource rows = page() as shape Row[] else empty()
   derive shown = rows
-  action more
+  action more:
     edges = edges + 1
-    if rows.length < 60 and not pending(rows)
+    if rows.length < 60 && !pending(rows):
       refresh rows
-  view
-    column
-      list virtualized=true estimated-item-height=40 reach-margin="0px 50%" reachend=more height=200 width=320 overflow-y="auto" testId="pages"
-        for row in shown key=row.id
+  view:
+    column:
+      list virtualized=true estimated-item-height=40 reach-margin="0px 50%" reachend=more height=200 width=320 overflow-y="auto" testId="pages":
+        for row in shown key=row.id:
           text row.title height=40 testId=`row-${row.id}`
       text `${rows.length}|${pending(rows)}|${failed(rows)}|${edges}` testId="state"

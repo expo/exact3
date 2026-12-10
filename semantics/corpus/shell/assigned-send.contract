@@ -1,10 +1,10 @@
-component App
+component App:
   mutation answer as shape number
-  action ask
+  action ask:
     send answer = read()
     answer = none
-  view
+  view:
     button "ask" press=ask testId="ask"
 
-test "an assignment supersedes the same action's send"
+test "an assignment supersedes the same action's send":
   tap "ask"

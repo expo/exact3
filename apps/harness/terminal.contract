@@ -5,67 +5,74 @@
 // Fullscreen mode keeps the transcript inside a scrolling container. Uses closed-variant
 // styles so `core-plan` admits every construct statically.
 
-shape Terminal
-  mode: string
-  images: string
-  colors: number
-  log: number
-  printed: string
-  seq: number
+type Terminal = {
+  mode: string,
+  images: string,
+  colors: number,
+  log: number,
+  printed: string,
+  seq: number,
+}
 
-shape Block
-  id: string
-  kind: string
-  lang: string
-  body: string
+type Block = {
+  id: string,
+  kind: string,
+  lang: string,
+  body: string,
+}
 
-shape Entry
-  id: string
-  kind: string
-  busy: bool
-  title: string
-  status: string
-  model: string
-  link: string
-  image: string
-  blocks: Block[]
+type Entry = {
+  id: string,
+  kind: string,
+  busy: bool,
+  title: string,
+  status: string,
+  model: string,
+  link: string,
+  image: string,
+  blocks: Block[],
+}
 
-shape Approval
-  id: string
-  tool: string
-  summary: string
-  detail: string
+type Approval = {
+  id: string,
+  tool: string,
+  summary: string,
+  detail: string,
+}
 
-shape ModelChoice
-  id: string
-  label: string
-  provider: string
-  available: bool
+type ModelChoice = {
+  id: string,
+  label: string,
+  provider: string,
+  available: bool,
+}
 
-shape Session
-  model: string
-  provider: string
-  cwd: string
-  busy: bool
-  phase: string
-  tokensIn: number
-  tokensOut: number
-  entries: Entry[]
-  approval: Approval
-  toast: string
-  models: ModelChoice[]
-  retired: number
-  queued: string[]
-  epoch: number
+type Session = {
+  model: string,
+  provider: string,
+  cwd: string,
+  busy: bool,
+  phase: string,
+  tokensIn: number,
+  tokensOut: number,
+  entries: Entry[],
+  approval: Approval,
+  toast: string,
+  models: ModelChoice[],
+  retired: number,
+  queued: string[],
+  epoch: number,
+}
 
-shape Cmd
-  name: string
-  help: string
+type Cmd = {
+  name: string,
+  help: string,
+}
 
-fn isCommand(s: string): bool = s.indexOf("/") == 0
-fn matching(cmds: Cmd[], draft: string): Cmd[] = cmds.filter(c => c.name.indexOf(draft.trim()) == 0)
+fn isCommand(s: string) -> bool = s.indexOf("/") == 0
+fn matching(cmds: Cmd[], draft: string) -> Cmd[] = cmds.filter(c => c.name.indexOf(draft.trim()) == 0)
 
-component Harness
+component Harness:
   resource terminal = exactSurface("terminal") as shape Terminal
   state actionSeq = 0
   state actionKind = ""
@@ -90,298 +97,321 @@ component Harness
 
   resource session = session(terminal.mode, terminal.printed, terminal.seq, actionSeq, actionKind, actionArg1, actionArg2) as shape Session
   derive inline = terminal.mode != "fullscreen"
-  derive matches = isCommand(draft) and not draft.includes(" ") ? matching(commands, draft) : []
+  derive matches = isCommand(draft) && !draft.includes(" ") ? matching(commands, draft) : []
 
-  action writeDraft(v: string)
+  action writeDraft(v: string):
     draft = v
     sel = 0
 
-  action completeSelected
-    match matches.at(sel)
-      case some(c)
+  action completeSelected:
+    match matches.at(sel):
+      some(c):
         draft = c.name == "/stress" ? `${c.name} ` : c.name
         sel = 0
-      case none
+      none:
         draft = draft
 
-  action onPromptKey(k: string)
-    if k == "Tab"
-      if matches.length > 0
+  action onPromptKey(k: string):
+    if k == "Tab":
+      if matches.length > 0:
         completeSelected()
-      else
+      else:
         focus("prompt")
-    else
-      if k == "ArrowDown" and matches.length > 0
+    else:
+      if k == "ArrowDown" && matches.length > 0:
         sel = (sel + 1) % matches.length
-      else
-        if k == "ArrowUp" and matches.length > 0
+      else:
+        if k == "ArrowUp" && matches.length > 0:
           sel = (sel + matches.length - 1) % matches.length
-        else
-          if k == "Enter"
-            if matches.length > 0
-              match matches.at(sel)
-                case some(c)
+        else:
+          if k == "Enter":
+            if matches.length > 0:
+              match matches.at(sel):
+                some(c):
                   submitText(c.name)
-                case none
+                none:
                   submitDraft()
-            else
+            else:
               submitDraft()
-          else
-            if k == "Control+o"
+          else:
+            if k == "Control+o":
               openModels()
-            else
-              if k == "Escape" and session.busy
+            else:
+              if k == "Escape" && session.busy:
                 interruptTurn()
-              else
-                if k == "Control+c"
-                  if session.busy
+              else:
+                if k == "Control+c":
+                  if session.busy:
                     interruptTurn()
-                  else
-                    if draft != ""
+                  else:
+                    if draft != "":
                       draft = ""
                       sel = 0
-                    else
+                    else:
                       close()
 
-  action dispatch(kind: string, a1: string, a2: string)
+  action dispatch(kind: string, a1: string, a2: string):
     actionKind = kind
     actionArg1 = a1
     actionArg2 = a2
     actionSeq = actionSeq + 1
 
-  action submitText(text: string)
-    if text != ""
-      if text == "/quit"
+  action submitText(text: string):
+    if text != "":
+      if text == "/quit":
         close()
-      else
-        if text == "/key"
+      else:
+        if text == "/key":
           keyDraft = ""
           draft = ""
           showModal("keys")
-        else
-          if text == "/model"
+        else:
+          if text == "/model":
             draft = ""
             showModal("models")
-          else
+          else:
             draft = ""
             dispatch("submit", text, "")
 
-  action submitDraft
+  action submitDraft:
     submitText(draft.trim())
 
-  action runCompletion(cmd: string)
+  action runCompletion(cmd: string):
     submitText(cmd)
 
-  action answerApproval(choice: string)
-    if session.approval.id != ""
+  action answerApproval(choice: string):
+    if session.approval.id != "":
       dispatch("approve", session.approval.id, choice)
 
-  action pickModel(id: string)
+  action pickModel(id: string):
     close("models")
     dispatch("setModel", id, "")
 
-  action openModels
+  action openModels:
     showModal("models")
 
-  action openKeys
+  action openKeys:
     keyDraft = ""
     showModal("keys")
 
-  action pickKeyFor(p: string)
+  action pickKeyFor(p: string):
     keyFor = p
 
-  action writeKey(v: string)
+  action writeKey(v: string):
     keyDraft = v
 
-  action dropKey
+  action dropKey:
     keyDraft = ""
 
-  action saveKey
+  action saveKey:
     let val = keyDraft.trim()
     keyDraft = ""
     close("keys")
     dispatch("setKey", keyFor, val)
 
-  action interruptTurn
-    if session.busy
+  action interruptTurn:
+    if session.busy:
       dispatch("interrupt", "", "")
 
-  view
-    column width="100%" height=(inline ? "auto" : "100%")
+  view:
+    column width="100%" height=(inline ? "auto" : "100%"):
       // Transcript: inline flows into terminal scrollback; fullscreen scrolls in place.
-      if inline
-        for epoch in [session.epoch] key=epoch
-          column role="log" testId="transcript" width="100%"
-            for e in session.entries key=e.id
-              column id=e.id aria-busy=e.busy testId=`entry-${e.id}` width="100%"
-                if e.kind == "banner"
-                  column border="thin solid light-dark(#b25f00, #d78700)" padding="0 1ch" width="100%"
-                    for b in e.blocks key=b.id
+      if inline:
+        for epoch in [session.epoch] key=epoch:
+          column role="log" testId="transcript" width="100%":
+            for e in session.entries key=e.id:
+              column id=e.id aria-busy=e.busy testId=`entry-${e.id}` width="100%":
+                if e.kind == "banner":
+                  column border="thin solid light-dark(#b25f00, #d78700)" padding="0 1ch" width="100%":
+                    for b in e.blocks key=b.id:
                       text b.body markup="markdown" color="light-dark(#9a4f00, #ffaf5f)"
-                if e.kind == "user"
-                  row background-color="light-dark(#ebedf2, #262626)" padding="0 1ch" width="100%"
+                if e.kind == "user":
+                  row background-color="light-dark(#ebedf2, #262626)" padding="0 1ch" width="100%":
                     text "› " white-space="pre" color="light-dark(#005faf, #87afff)" font-weight=700
-                    column flex=1
-                      for b in e.blocks key=b.id
+                    column flex=1:
+                      for b in e.blocks key=b.id:
                         text b.body markup="markdown"
-                if e.kind == "assistant"
-                  row width="100%"
-                    text (e.busy ? "✻ " : "⏺ ") white-space="pre" color=(e.busy ? "light-dark(#b25f00, #d78700)" : "light-dark(#444444, #d0d0d0)")
-                    column flex=1
-                      if e.model != ""
+                if e.kind == "assistant":
+                  row width="100%":
+                    text (e.busy ? "✻ " : "⏺ ") white-space="pre"
+                      color=(e.busy ? "light-dark(#b25f00, #d78700)" : "light-dark(#444444, #d0d0d0)")
+                    column flex=1:
+                      if e.model != "":
                         text e.model color="light-dark(#666670, #808080)" font-style="italic"
-                      for b in e.blocks key=b.id
-                        if b.kind == "code"
-                          column padding="0 1ch" border-left="thin solid light-dark(#5f87af, #5f87af)" width="100%"
-                            if b.lang != ""
+                      for b in e.blocks key=b.id:
+                        if b.kind == "code":
+                          column padding="0 1ch" border-left="thin solid light-dark(#5f87af, #5f87af)" width="100%":
+                            if b.lang != "":
                               text b.lang color="light-dark(#666670, #808080)"
                             text b.body white-space="pre-wrap" color="light-dark(#6e4b1f, #d7af87)"
-                        if b.kind == "diff_add"
+                        if b.kind == "diff_add":
                           text b.body white-space="pre" color="light-dark(#1a7f37, #5fd75f)"
-                        if b.kind == "diff_del"
+                        if b.kind == "diff_del":
                           text b.body white-space="pre" color="light-dark(#cf222e, #ff5f5f)"
-                        if b.kind != "code" and b.kind != "diff_add" and b.kind != "diff_del"
+                        if b.kind != "code" && b.kind != "diff_add" && b.kind != "diff_del":
                           text b.body markup="markdown"
-                if e.kind == "tool"
-                  column width="100%"
-                    row width="100%"
-                      text (e.status == "running" ? "⠋ " : "⏺ ") white-space="pre" color=(e.status == "ok" ? "light-dark(#1a7f37, #5fd75f)" : "light-dark(#b25f00, #ffaf00)")
+                if e.kind == "tool":
+                  column width="100%":
+                    row width="100%":
+                      text (e.status == "running" ? "⠋ " : "⏺ ") white-space="pre"
+                        color=(e.status == "ok" ? "light-dark(#1a7f37, #5fd75f)" : "light-dark(#b25f00, #ffaf00)")
                       text e.title font-weight=700 href=e.link
-                    row width="100%"
+                    row width="100%":
                       text "  ⎿  " white-space="pre" color="light-dark(#666670, #808080)"
-                      column flex=1
-                        for b in e.blocks key=b.id
+                      column flex=1:
+                        for b in e.blocks key=b.id:
                           text b.body white-space="pre-wrap" color="light-dark(#44444c, #a8a8a8)"
-                if e.kind == "image"
-                  column width="100%"
+                if e.kind == "image":
+                  column width="100%":
                     text e.title color="light-dark(#555560, #808080)"
                     image e.image width="24ch" height="8lh" aria-label=e.title
-                if e.kind == "notice" or e.kind == "error"
-                  row width="100%"
-                    text (e.kind == "error" ? "✗ " : "· ") white-space="pre" color=(e.kind == "error" ? "light-dark(#cf222e, #ff5f5f)" : "light-dark(#555560, #8a8a8a)")
-                    column flex=1
-                      for b in e.blocks key=b.id
-                        if b.kind == "code"
+                if e.kind == "notice" || e.kind == "error":
+                  row width="100%":
+                    text (e.kind == "error" ? "✗ " : "· ") white-space="pre"
+                      color=(e.kind == "error" ? "light-dark(#cf222e, #ff5f5f)" : "light-dark(#555560, #8a8a8a)")
+                    column flex=1:
+                      for b in e.blocks key=b.id:
+                        if b.kind == "code":
                           text b.body white-space="pre" color="light-dark(#6e4b1f, #d7af87)"
-                        if b.kind == "diff_add"
+                        if b.kind == "diff_add":
                           text b.body white-space="pre" color="light-dark(#1a7f37, #5fd75f)"
-                        if b.kind == "diff_del"
+                        if b.kind == "diff_del":
                           text b.body white-space="pre" color="light-dark(#cf222e, #ff5f5f)"
-                        if b.kind != "code" and b.kind != "diff_add" and b.kind != "diff_del"
+                        if b.kind != "code" && b.kind != "diff_add" && b.kind != "diff_del":
                           text b.body markup="markdown"
-      else
-        scroll flex=1 width="100%" testId="transcript-scroll"
-          for epoch in [session.epoch] key=epoch
-            column role="log" testId="transcript" width="100%"
-              for e in session.entries key=e.id
-                column id=e.id aria-busy=e.busy testId=`entry-${e.id}` width="100%"
-                  if e.kind == "banner"
-                    column border="thin solid light-dark(#b25f00, #d78700)" padding="0 1ch" width="100%"
-                      for b in e.blocks key=b.id
+      else:
+        scroll flex=1 width="100%" testId="transcript-scroll":
+          for epoch in [session.epoch] key=epoch:
+            column role="log" testId="transcript" width="100%":
+              for e in session.entries key=e.id:
+                column id=e.id aria-busy=e.busy testId=`entry-${e.id}` width="100%":
+                  if e.kind == "banner":
+                    column border="thin solid light-dark(#b25f00, #d78700)" padding="0 1ch" width="100%":
+                      for b in e.blocks key=b.id:
                         text b.body markup="markdown" color="light-dark(#9a4f00, #ffaf5f)"
-                  if e.kind == "user"
-                    row background-color="light-dark(#ebedf2, #262626)" padding="0 1ch" width="100%"
-                      text "› " white-space="pre" color="light-dark(#005faf, #87afff)" font-weight=700
-                      column flex=1
-                        for b in e.blocks key=b.id
+                  if e.kind == "user":
+                    row background-color="light-dark(#ebedf2, #262626)" padding="0 1ch" width="100%":
+                      text "› " white-space="pre"
+                        color="light-dark(#005faf, #87afff)"
+                        font-weight=700
+                      column flex=1:
+                        for b in e.blocks key=b.id:
                           text b.body markup="markdown"
-                  if e.kind == "assistant"
-                    row width="100%"
-                      text (e.busy ? "✻ " : "⏺ ") white-space="pre" color=(e.busy ? "light-dark(#b25f00, #d78700)" : "light-dark(#444444, #d0d0d0)")
-                      column flex=1
-                        if e.model != ""
+                  if e.kind == "assistant":
+                    row width="100%":
+                      text (e.busy ? "✻ " : "⏺ ") white-space="pre"
+                        color=(e.busy ? "light-dark(#b25f00, #d78700)" : "light-dark(#444444, #d0d0d0)")
+                      column flex=1:
+                        if e.model != "":
                           text e.model color="light-dark(#666670, #808080)" font-style="italic"
-                        for b in e.blocks key=b.id
+                        for b in e.blocks key=b.id:
                           text b.body markup="markdown"
-                  if e.kind == "tool"
-                    column width="100%"
+                  if e.kind == "tool":
+                    column width="100%":
                       text e.title font-weight=700 href=e.link
-                      for b in e.blocks key=b.id
+                      for b in e.blocks key=b.id:
                         text b.body white-space="pre-wrap" color="light-dark(#44444c, #a8a8a8)"
-                  if e.kind == "notice" or e.kind == "error"
-                    for b in e.blocks key=b.id
+                  if e.kind == "notice" || e.kind == "error":
+                    for b in e.blocks key=b.id:
                       text b.body markup="markdown"
 
       // Live tail redrawn below settled scrollback
-      column testId="live" width="100%"
-        if session.busy and session.approval.id == ""
-          row width="100%" padding="0 1ch"
+      column testId="live" width="100%":
+        if session.busy && session.approval.id == "":
+          row width="100%" padding="0 1ch":
             text `✻ ${session.phase}…` font-weight=700 color="light-dark(#b25f00, #d78700)"
-            button press=interruptTurn aria-keyshortcuts="Escape" appearance="none" padding="0 1ch" testId="btn-interrupt"
+            button press=interruptTurn aria-keyshortcuts="Escape" appearance="none" padding="0 1ch" testId="btn-interrupt":
               text "(esc to interrupt)" color="light-dark(#666670, #8a8a8a)"
 
         // Tool approval card: armed only after flush so typed-ahead keys never press it.
-        if session.approval.id != ""
-          column border="thin solid light-dark(#b25f00, #ffaf00)" padding="0 1ch" width="100%" testId="approval"
+        if session.approval.id != "":
+          column border="thin solid light-dark(#b25f00, #ffaf00)" padding="0 1ch" width="100%" testId="approval":
             text session.approval.summary font-weight=700 color="light-dark(#9a4f00, #ffaf00)"
             text session.approval.detail white-space="pre-wrap"
             text "Proceed? Press 1, 2, or 3."
-            button appearance="none" press=answerApproval("yes") aria-keyshortcuts="1" testId="approve-yes"
+            button appearance="none" press=answerApproval("yes") aria-keyshortcuts="1" testId="approve-yes":
               text "1. Yes"
-            button appearance="none" press=answerApproval("always") aria-keyshortcuts="2" testId="approve-always"
+            button appearance="none" press=answerApproval("always") aria-keyshortcuts="2" testId="approve-always":
               text `2. Always allow ${session.approval.tool}`
-            button appearance="none" press=answerApproval("no") aria-keyshortcuts="3 Escape" testId="approve-no"
+            button appearance="none" press=answerApproval("no") aria-keyshortcuts="3 Escape" testId="approve-no":
               text "3. No (esc)"
 
-        if matches.length > 0
-          column testId="completions" width="100%"
-            for c, i in matches key=c.name
-              button press=runCompletion(c.name) appearance="none" width="100%" padding="0 1ch" background-color=(i == sel ? "light-dark(#dde8ff, #303050)" : "transparent") testId=`complete-${c.name}`
-                row gap="1ch" width="100%"
-                  text (i == sel ? `▸ ${c.name}` : `  ${c.name}`) white-space="pre" color="light-dark(#005faf, #87afff)" font-weight=700
+        if matches.length > 0:
+          column testId="completions" width="100%":
+            for c, i in matches key=c.name:
+              button press=runCompletion(c.name) appearance="none" width="100%" padding="0 1ch" background-color=(i == sel ? "light-dark(#dde8ff, #303050)" : "transparent") testId=`complete-${c.name}`:
+                row gap="1ch" width="100%":
+                  text (i == sel ? `▸ ${c.name}` : `  ${c.name}`) white-space="pre"
+                    color="light-dark(#005faf, #87afff)"
+                    font-weight=700
                   text c.help color="light-dark(#555560, #8a8a8a)" flex=1
 
-        if session.queued.length > 0
-          column padding="0 1ch" testId="queued"
-            for q, i in session.queued key=i
+        if session.queued.length > 0:
+          column padding="0 1ch" testId="queued":
+            for q, i in session.queued key=i:
               text `⏵ queued: ${q}` color="light-dark(#555560, #8a8a8a)"
 
         // Prompt input row
-        row border="thin solid light-dark(#9898a8, #585858)" padding="0 1ch" width="100%"
+        row border="thin solid light-dark(#9898a8, #585858)" padding="0 1ch" width="100%":
           text "› " white-space="pre" color="light-dark(#005faf, #87afff)" font-weight=700
-          input id="prompt" value=draft input=writeDraft keydown=onPromptKey disabled=(session.approval.id != "") aria-label="Prompt" placeholder="Ask anything, or / for commands" flex=1 testId="prompt"
-          button press=submitDraft appearance="none" padding="0 1ch" testId="btn-send"
+          input id="prompt"
+            value=draft
+            input=writeDraft
+            keydown=onPromptKey
+            disabled=(session.approval.id != "")
+            aria-label="Prompt"
+            placeholder="Ask anything, or / for commands"
+            flex=1
+            testId="prompt"
+          button press=submitDraft appearance="none" padding="0 1ch" testId="btn-send":
             text "Send" color="light-dark(#005faf, #87afff)"
 
         // Status footer
-        row padding="0 1ch" gap="2ch" width="100%" justify-content="space-between"
-          row gap="2ch"
-            button appearance="none" press=openModels aria-keyshortcuts="Control+o" testId="model-button"
+        row padding="0 1ch" gap="2ch" width="100%" justify-content="space-between":
+          row gap="2ch":
+            button appearance="none" press=openModels aria-keyshortcuts="Control+o" testId="model-button":
               text `${session.model} (${session.provider})` color="light-dark(#005faf, #87afff)"
             text session.cwd color="light-dark(#555560, #808080)"
           text `↑ ${session.tokensIn} ↓ ${session.tokensOut} · retired ${session.retired}` color="light-dark(#555560, #808080)"
 
-        if session.toast != ""
+        if session.toast != "":
           text session.toast color="light-dark(#1a7f37, #5fd75f)" padding="0 1ch" testId="toast"
 
       // Model picker modal (inline anchors downward; fullscreen centres)
-      dialog id="models" width="60ch" height="9lh" border="thin solid light-dark(#005faf, #87afff)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="model-dialog"
-        column width="100%" height="100%"
+      dialog id="models" width="60ch" height="9lh" border="thin solid light-dark(#005faf, #87afff)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="model-dialog":
+        column width="100%" height="100%":
           text "Choose a model" font-weight=700 color="light-dark(#005faf, #87afff)"
           text "Click or press Enter · Esc to cancel" color="light-dark(#555560, #808080)"
-          scroll flex=1 width="100%" testId="model-list"
-            column width="100%"
-              for m in session.models key=m.id
-                button press=pickModel(m.id) disabled=(not m.available) appearance="none" width="100%" testId=`model-${m.id}`
-                  row gap="1ch" width="100%"
+          scroll flex=1 width="100%" testId="model-list":
+            column width="100%":
+              for m in session.models key=m.id:
+                button press=pickModel(m.id) disabled=(!m.available) appearance="none" width="100%" testId=`model-${m.id}`:
+                  row gap="1ch" width="100%":
                     text (m.id == session.model ? "●" : "○") color=(m.available ? "light-dark(#005faf, #87afff)" : "light-dark(#9a9aa4, #585858)")
-                    text m.label color=(m.available ? "inherit" : "light-dark(#8a8a94, #585858)") flex=1
+                    text m.label color=(m.available ? "inherit" : "light-dark(#8a8a94, #585858)")
+                      flex=1
                     text (m.available ? m.provider : `${m.provider} · no key`) color="light-dark(#555560, #808080)"
 
       // API key modal (password-masked, saved 0600, cancelled cleanly on Escape)
-      dialog id="keys" cancel=dropKey width="64ch" height="10lh" border="thin solid light-dark(#1a7f37, #5fd75f)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="key-dialog"
-        column width="100%" height="100%" gap="1lh"
+      dialog id="keys" cancel=dropKey width="64ch" height="10lh" border="thin solid light-dark(#1a7f37, #5fd75f)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="key-dialog":
+        column width="100%" height="100%" gap="1lh":
           text "Add an API key" font-weight=700 color="light-dark(#1a7f37, #5fd75f)"
           text "Saved with mode 0600; never enters the transcript." color="light-dark(#555560, #808080)"
-          row gap="2ch"
-            button appearance="none" press=pickKeyFor("openrouter") testId="key-openrouter"
+          row gap="2ch":
+            button appearance="none" press=pickKeyFor("openrouter") testId="key-openrouter":
               text (keyFor == "openrouter" ? "● OpenRouter" : "○ OpenRouter")
-            button appearance="none" press=pickKeyFor("anthropic") testId="key-anthropic"
+            button appearance="none" press=pickKeyFor("anthropic") testId="key-anthropic":
               text (keyFor == "anthropic" ? "● Anthropic" : "○ Anthropic")
-            button appearance="none" press=pickKeyFor("openai") testId="key-openai"
+            button appearance="none" press=pickKeyFor("openai") testId="key-openai":
               text (keyFor == "openai" ? "● OpenAI" : "○ OpenAI")
-          row gap="1ch" width="100%"
+          row gap="1ch" width="100%":
             text "key › " white-space="pre" color="light-dark(#1a7f37, #5fd75f)"
-            input type="password" value=keyDraft input=writeKey aria-label="API key" placeholder="paste API key, then Enter" flex=1 testId="key-input"
-            button press=saveKey appearance="none" padding="0 1ch" testId="key-save"
+            input type="password"
+              value=keyDraft
+              input=writeKey
+              aria-label="API key"
+              placeholder="paste API key, then Enter"
+              flex=1
+              testId="key-input"
+            button press=saveKey appearance="none" padding="0 1ch" testId="key-save":
               text "Save" color="light-dark(#1a7f37, #5fd75f)"

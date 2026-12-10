@@ -1,60 +1,61 @@
 // Static words-and-links routes beside live home and item routes in one component.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     about "/about" render=build
     item "/items/:id"
   notfound render=build
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source readCatalog() as shape Item[]
+source readCatalog() -> Item[]:
   url "https://words-beside-live.example/items"
 
-source readItem(id: string) as shape Item
+source readItem(id: string) -> Item:
   url "https://words-beside-live.example/items/{id}"
 
-source writeItem(id: string, title: string) as shape Item
+source writeItem(id: string, title: string) -> Item:
   url "https://words-beside-live.example/items/{id}"
   method "POST"
   body json
 
-component App
+component App:
   derive entry = top(nav)
   derive isHome = entry.name == "home"
   derive itemId = entry.name == "item" ? entry.params.id : ""
   resource catalog = readCatalog() when isHome as shape Item[] else empty()
   resource item = readItem(itemId) when itemId != "" as shape Item else empty()
   mutation saved as shape Item refreshes catalog
-  action save
-    if itemId != ""
+  action save:
+    if itemId != "":
       send saved = writeItem(itemId, item.title)
-  view
-    column
-      if entry.name == "home"
+  view:
+    column:
+      if entry.name == "home":
         text "Home" testId="heading"
         text `${pending(catalog)}` testId="catalog-pending"
-        for row in catalog key=row.id
-          link href=path("item", row.id)
+        for row in catalog key=row.id:
+          link href=path("item", row.id):
             text row.title
-        link href=path("about") testId="about-link"
+        link href=path("about") testId="about-link":
           text "About"
-      if entry.name == "item"
+      if entry.name == "item":
         text item.title testId="heading"
         text `${pending(item)}` testId="item-pending"
         text `${failed(saved)}` testId="saved-failed"
-        button press=save testId="save"
+        button press=save testId="save":
           text "Save"
-        link href=path("home") testId="home-link"
+        link href=path("home") testId="home-link":
           text "Home"
-      if entry.name == "about"
-        h1 "About" testId="heading"
+      if entry.name == "about":
+        h1 "About" testId = "heading"
         text "Build-rendered words beside live routes." testId="copy"
-        link href=path("home") testId="home-link"
+        link href=path("home") testId="home-link":
           text "Home"
-      if entry.name == "notfound"
-        h1 "Not found" testId="heading"
+      if entry.name == "notfound":
+        h1 "Not found" testId = "heading"
         text "This page does not exist." testId="copy"
-        link href=path("home") testId="home-link"
+        link href=path("home") testId="home-link":
           text "Home"

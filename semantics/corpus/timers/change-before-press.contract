@@ -1,17 +1,17 @@
-component App
+component App:
   state n = 0
-  action follow
+  action follow:
     n = 1
-  action next
+  action next:
     n = n + 1
-  task follow key=0
+  task follow key=0:
     change(follow)
-  view
-    column
+  view:
+    column:
       text `${n}` testId="seen"
       button "Next" press=next testId="next"
 
-test "an inert tap leaves the task due and the next press runs after it"
+test "an inert tap leaves the task due and the next press runs after it":
   tap "seen"
   expect state n == 0
   tap "next"

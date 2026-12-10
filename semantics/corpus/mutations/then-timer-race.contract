@@ -1,34 +1,35 @@
 // A `then` runs before a timer due at the same time: the answer landed
 // first. A timer whose commit lands an answer arms the `then` at its due
 // time, ahead of the next timer due then.
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state log = ""
   mutation ack as shape Ack then landed
-  action landed
+  action landed:
     log = log + "T"
-  action a
+  action a:
     let wasLog = log
     log = log + "a"
     send ack = ping(wasLog)
-  action b
+  action b:
     log = log + "b"
-  action poke
+  action poke:
     let wasLog = log
     log = log + "p"
     send ack = ping(wasLog)
-  task first mount
+  task first mount:
     every(10, a)
-  task second mount
+  task second mount:
     every(10, b)
-  view
-    column
+  view:
+    column:
       text log testId="log"
       button "poke" press=poke testId="poke"
 
-test "race"
+test "race":
   tap "poke"
   clock +10
   expect state log == "pTaTb"

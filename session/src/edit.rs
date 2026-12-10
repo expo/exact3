@@ -622,6 +622,16 @@ fn header_end(text: &str, head: Span, last_line: u32) -> Option<contract_syntax:
             TokenKind::Newline if end.line >= last_line => {
                 return Some(Span::point(end.line, end.end_col));
             }
+            // In Slate v1 (`LLP 1247` D1), an element header with children ends with a
+            // trailing `:`; insert appended attributes right before that `:` (or `{`).
+            TokenKind::Punct(":" | "{") if token.span.line >= last_line => {
+                if let Some(next) = tokens.iter().skip_while(|t| t.span <= token.span).next() {
+                    if matches!(next.kind, TokenKind::Newline | TokenKind::Eof) {
+                        return Some(Span::point(end.line, end.end_col));
+                    }
+                }
+                end = token.span;
+            }
             TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof => {}
             _ => end = token.span,
         }

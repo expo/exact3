@@ -1,20 +1,21 @@
-shape Reply
-  ok: bool
-component App
+type Reply = {
+  ok: bool,
+}
+component App:
   state phase = "idle"
   state n = 0
   mutation reply as shape Reply then landed
-  action step
+  action step:
     let wasN = n
     n = n + 1
     phase = "ready"
-    if wasN > 1000
+    if wasN > 1000:
       send reply = read()
-  action landed
+  action landed:
     phase = "late"
-  view
+  view:
     button "Step" testId="step" press=step
 
-test "a later answer has another literal"
+test "a later answer has another literal":
   tap "step"
   tap "step"

@@ -32,7 +32,7 @@ fn unbounded_control_targets_are_refused_by_name() {
     .unwrap();
     let original = include_str!("../../apps/web-fixture/dynamic-controls/app.contract");
     let state = "  state south = false";
-    let view = "\n  view\n    column\n";
+    let view = "\n  view:\n    column:\n";
     let reference = "aria-controls=(south ? \"pane-south\" : \"pane-north\")";
     for anchor in [state, view, reference] {
         assert_eq!(original.matches(anchor).count(), 1);
@@ -41,7 +41,7 @@ fn unbounded_control_targets_are_refused_by_name() {
         .replacen(state, "  state south = false\n  state target = \"pane-north\"", 1)
         .replacen(
             view,
-            "\n  action aim(value: string)\n    target = value\n  view\n    column\n      input aria-label=\"Target ID\" input=aim\n",
+            "\n  action aim(value: string):\n    target = value\n  view:\n    column:\n      input aria-label=\"Target ID\" input=aim\n",
             1,
         )
         .replacen(reference, "aria-controls=target", 1);

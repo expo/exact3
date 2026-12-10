@@ -1,23 +1,23 @@
 // An answer whose rows have an invalid key refuses the commit that lands
 // it: the mutation's slot and the view stay as before, and the next event
 // commits.
-component App
+component App:
   mutation answer as shape number
   derive items = match answer { case some(n) => [n], case none => [] }
   state n = 0
-  action ask
+  action ask:
     send answer = read()
-  action bump
+  action bump:
     n = n + 1
-  view
-    column
+  view:
+    column:
       button "ask" press=ask testId="ask"
       button "bump" press=bump testId="bump"
       text `${items.length} ${n}` testId="count"
-      for n in items key=(0 / 0)
+      for n in items key=(0 / 0):
         text `${n}`
 
-test "an answer that creates an invalid row key is refused and the app goes on"
+test "an answer that creates an invalid row key is refused and the app goes on":
   tap "ask"
   expect text "count" == "0 0"
   tap "bump"

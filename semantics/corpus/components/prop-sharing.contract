@@ -1,32 +1,32 @@
-fn stamp(): number = performanceNow()
-fn pick(n: number): number = n + 1
+fn stamp() -> number = performanceNow()
+fn pick(n: number) -> number = n + 1
 
-component App
+component App:
   state n = -1
   state saved = -1
   derive at = performanceNow()
-  action grow
+  action grow:
     n = n + 2
-  action save(value: number)
+  action save(value: number):
     saved = value
-  view
-    column
+  view:
+    column:
       Counted(values=range(n), shown=(n >= 0), at=stamp() + 0, via=at + 0, go=save)
       Same(value=n * 2)
-      button press=grow testId="grow"
+      button press=grow testId="grow":
         text "grow"
       text `${saved}` testId="saved"
 
-component Counted
-  props
+component Counted:
+  props:
     values: number[]
     shown: bool
     at: number
     via: number
     go: action
   derive size = values.length
-  view
-    column
+  view:
+    column:
       text `${shown && size + size > 0}` testId="and"
       text `${!shown || size + size > 0}` testId="or"
       text `${shown ? size + size : -1}` testId="ternary"
@@ -34,20 +34,20 @@ component Counted
       text `${(shown ? [1] : []).map(x => size + size + x).join(",")}` testId="arrow"
       text `${at}/${at}/${via}/${via}` testId="clock"
       text "alive" testId="alive"
-      button press=go(at + at) testId="save"
+      button press=go(at + at) testId="save":
         text "save"
 
-component Same
-  props
+component Same:
+  props:
     value: number
   derive pick = pick(1)
-  view
-    column
+  view:
+    column:
       text `${pick(5)}` testId="same-call"
       text `${pick}/${pick}` testId="same-value"
       text `${value}` testId="same-prop"
 
-test "sharing preserves lazy expressions and event-time reads"
+test "sharing preserves lazy expressions and event-time reads":
   expect text "and" == "false"
   expect text "or" == "true"
   expect text "ternary" == "-1"

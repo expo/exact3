@@ -3,47 +3,56 @@
 // + exact-gpu-painter Slice 2 EXGL v3 glyph atlas + GPU two-pass Gaussian blur) and provides
 // live telemetry and touch controls via `exactSurface("world")` and `postMessage(cmd, "world")`.
 
-shape SwarmHud
-  wave: number
-  score: number
-  combo: number
-  destroyed: number
-  alive: number
-  blur: bool
-  indirect: bool
-  painterReady: bool
-  painterKib: number
-  frames: number
-  mode: string
-  glyphBackend: string
+type SwarmHud = {
+  wave: number,
+  score: number,
+  combo: number,
+  destroyed: number,
+  alive: number,
+  blur: bool,
+  indirect: bool,
+  painterReady: bool,
+  painterKib: number,
+  frames: number,
+  mode: string,
+  glyphBackend: string,
+}
 
-component VectorSwarmApp
+component VectorSwarmApp:
   resource hud = exactSurface("world") as shape SwarmHud
 
-  action say(cmd: string)
+  action say(cmd: string):
     postMessage(cmd, "world")
 
-  view
-    main viewport-fit="cover" width="100%" height="100%" position="relative"
-      canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas"
-        column position="absolute" left=12 right=12 bottom=28 gap=10 pointer-events="none"
-          column background-color="#0b1228dc" border="1px solid #22d3ee66" border-radius=14 padding-top=10 padding-bottom=10 padding-left=14 padding-right=14 gap=6 pointer-events="auto" testId="hud-panel"
-            row justify-content="space-between" align-items="center"
+  view:
+    main viewport-fit="cover" width="100%" height="100%" position="relative":
+      canvas surface=world() width="100%" height="100%" position="relative" testId="world-canvas":
+        column position="absolute" left=12 right=12 bottom=28 gap=10 pointer-events="none":
+          column background-color="#0b1228dc" border="1px solid #22d3ee66" border-radius=14 padding-top=10 padding-bottom=10 padding-left=14 padding-right=14 gap=6 pointer-events="auto" testId="hud-panel":
+            row justify-content="space-between" align-items="center":
               text "VECTOR SWARM" font-size=15 font-weight=700 color="#e0f7ff"
               text hud.mode font-size=12 font-weight=600 color="#38bdf8" testId="gpu-mode"
-            row justify-content="space-between" align-items="center"
-              text `Wave ${hud.wave} · Score ${hud.score} · x${hud.combo}` font-size=13 color="#bae6fd" font-variant-numeric="tabular-nums"
-              text `Drones ${hud.alive}` font-size=12 color="#a5b4fc" font-variant-numeric="tabular-nums"
-            row justify-content="space-between" align-items="center"
-              text (hud.blur ? `Blur: GPU · ${hud.glyphBackend}` : `Blur: Flat · ${hud.glyphBackend}`) font-size=11 color="#94a3b8" testId="blur-mode"
-              text `Painter ${hud.painterKib} KiB · F${hud.frames}` font-size=11 color="#94a3b8" font-variant-numeric="tabular-nums"
+            row justify-content="space-between" align-items="center":
+              text `Wave ${hud.wave} · Score ${hud.score} · x${hud.combo}` font-size=13
+                color="#bae6fd"
+                font-variant-numeric="tabular-nums"
+              text `Drones ${hud.alive}` font-size=12
+                color="#a5b4fc"
+                font-variant-numeric="tabular-nums"
+            row justify-content="space-between" align-items="center":
+              text (hud.blur ? `Blur: GPU · ${hud.glyphBackend}` : `Blur: Flat · ${hud.glyphBackend}`) font-size=11
+                color="#94a3b8"
+                testId="blur-mode"
+              text `Painter ${hud.painterKib} KiB · F${hud.frames}` font-size=11
+                color="#94a3b8"
+                font-variant-numeric="tabular-nums"
 
-          row gap=8 pointer-events="auto"
-            button press=say("pulse") flex=1 min-height=44 background-color="#ec4899" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-pulse"
+          row gap=8 pointer-events="auto":
+            button press=say("pulse") flex=1 min-height=44 background-color="#ec4899" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-pulse":
               text "PULSE" font-size=14 font-weight=700 color="#ffffff"
-            button press=say("spawn") flex=1 min-height=44 background-color="#0ea5e9" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-spawn"
+            button press=say("spawn") flex=1 min-height=44 background-color="#0ea5e9" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-spawn":
               text "SPAWN" font-size=14 font-weight=700 color="#ffffff"
-            button press=say("toggle_blur") flex=1 min-height=44 background-color="#6366f1" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-blur"
+            button press=say("toggle_blur") flex=1 min-height=44 background-color="#6366f1" border-radius=12 padding-top=11 padding-bottom=11 justify-content="center" align-items="center" testId="btn-blur":
               text "BLUR" font-size=14 font-weight=700 color="#ffffff"
-            button press=say("reset") min-width=60 min-height=44 background-color="#1e293b" border="1px solid #475569" border-radius=12 padding-top=11 padding-bottom=11 padding-left=12 padding-right=12 justify-content="center" align-items="center" testId="btn-reset"
+            button press=say("reset") min-width=60 min-height=44 background-color="#1e293b" border="1px solid #475569" border-radius=12 padding-top=11 padding-bottom=11 padding-left=12 padding-right=12 justify-content="center" align-items="center" testId="btn-reset":
               text "RST" font-size=14 font-weight=700 color="#e2e8f0"

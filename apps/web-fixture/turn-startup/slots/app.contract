@@ -1,22 +1,22 @@
-component App
+component App:
   state title = "First"
   state label = "Other"
   state version = 1
   derive summary = version + 1
-  action choose(value: string)
+  action choose(value: string):
     title = value
-  action rename(value: string)
+  action rename(value: string):
     label = value
-  view
-    column
+  view:
+    column:
       input value=label input=rename change=rename aria-label="Label"
       text `${summary}`
-      for item in [1] key=item
+      for item in [1] key=item:
         text title
         text label
-      column
-        button press=choose("North") testId="north"
+      column:
+        button press=choose("North") testId="north":
           text title
-      column
-        button press=choose("South") testId="south"
+      column:
+        button press=choose("South") testId="south":
           text label

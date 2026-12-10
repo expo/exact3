@@ -1,15 +1,15 @@
 // Fractional clock advances accumulate; a timer fires when the clock
 // reaches its due time exactly.
-component App
+component App:
   state n = 0
-  action tick
+  action tick:
     n = n + 1
-  task t mount
+  task t mount:
     every(3, tick)
-  view
+  view:
     text `${n}` testId="n"
 
-test "fractions"
+test "fractions":
   clock +1.5
   clock +1.5
   expect state n == 1

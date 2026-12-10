@@ -1,11 +1,11 @@
-always "the state derive is even here"
+always "the state derive is even here":
   expect state twice whole
   expect state twice >= 2
-after "add" "add advances"
+after "add" "add advances":
   expect state n == old + 1
-after "edit" "typing reaches the input handler"
+after "edit" "typing reaches the input handler":
   expect state note == "hello"
-test "add twice"
+test "add twice":
   tap "add"
   tap "add"
   type "note" "hello"

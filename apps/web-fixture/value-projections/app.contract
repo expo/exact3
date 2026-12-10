@@ -1,5 +1,5 @@
-component App
-  view
-    column font="-exact-body" position="relative" width=200 height=100
+component App:
+  view:
+    column font="-exact-body" position="relative" width=200 height=100:
       text "Declared font" testId="font"
       view position="absolute" left="calc(50% + 6px)" top=20 width=10 height=10 testId="offset"

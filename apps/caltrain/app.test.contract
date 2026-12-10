@@ -3,12 +3,12 @@
 // host with `bun scripts/agent.mjs <host> --test apps/caltrain/app.test.contract`,
 // and by the smoke. There is no second evaluator: a test is this script.
 
-test "the home screen names the station"
+test "the home screen names the station":
   expect tree has "caltrain-main"
   expect text "station-name" == "Mountain View"
   expect state current.url == "/"
 
-test "changing the station goes through the stations screen"
+test "changing the station goes through the stations screen":
   tap "change-station"
   clock settle
   expect tree has "stations-screen"
@@ -22,18 +22,18 @@ test "changing the station goes through the stations screen"
   expect text "station-name" == "Palo Alto"
   expect state query == ""
 
-test "the clock is the driver's"
+test "the clock is the driver's":
   clock +60000
   expect state current.url == "/"
 
-after "chooseScheme" "chooseScheme writes only none"
+after "chooseScheme" "chooseScheme writes only none":
   writes none
 
-after clock "the clock writes only nowMs"
+after clock "the clock writes only nowMs":
   only writes nowMs
 
-always "material is one of 3 values"
+always "material is one of 3 values":
   expect state material in "crt" "glass" "ink"
 
-always "each screen has a route"
+always "each screen has a route":
   expect state screen in "home" "stations" "webDeck" "notfound"

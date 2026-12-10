@@ -1,16 +1,16 @@
 // performanceNow() read directly in a view and in a testId: shown as of the last
 // render, which an idle advance does not redo.
-component App
+component App:
   state n = 0
-  action poke
+  action poke:
     n = n + 1
-  view
-    column
+  view:
+    column:
       text `${performanceNow()}` testId="clock"
       text "x" testId=`at-${performanceNow()}`
       button "poke" press=poke testId="poke"
 
-test "view now"
+test "view now":
   clock +100
   tap "poke"
   expect text "clock" == "100"

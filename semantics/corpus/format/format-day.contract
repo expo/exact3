@@ -2,9 +2,9 @@
 // offset's calendar days, each mode across a midnight, the year's turn and
 // the week's edge (six days back is a weekday, seven a date), and "" for an
 // invalid instant or offset, as formatDate's.
-fn all(t: number, n: number, o: number): string = `${formatDay(t, n, o, "day")} / ${formatDay(t, n, o, "day-time")} / ${formatDay(t, n, o, "list")}`
+fn all(t: number, n: number, o: number) -> string = `${formatDay(t, n, o, "day")} / ${formatDay(t, n, o, "day-time")} / ${formatDay(t, n, o, "list")}`
 
-component App
+component App:
   // 2026-12-31T23:59:00Z, a Thursday.
   state now = 1798761540000
   state offset = 0
@@ -15,14 +15,14 @@ component App
   // when it is not now's.
   derive section = `${formatDay(now, now, offset, "section")} / ${formatDay(now - 86400000 * 3, now, offset, "section")} / ${formatDay(now + 86400000 * 3, now, offset, "section")} / ${formatDay(now - 86400000 * 7, now, offset, "section")} / ${formatDay(now - 86400000 * 400, now, offset, "section")} / ${formatDay(now + 86400000 * 7, now, offset, "section")}`
   derive bad = `[${formatDay(0 / 0, now, 0, "day")}][${formatDay(now, 253402300800000, 0, "list")}][${formatDay(now, now, 1081, "day-time")}]`
-  action tick
+  action tick:
     now = now + 120000
-  action east
+  action east:
     offset = offset + 60
-  action west
+  action west:
     offset = offset - 480
-  view
-    column
+  view:
+    column:
       text midnight testId="midnight"
       text week testId="week"
       text later testId="later"
@@ -32,7 +32,7 @@ component App
       button "east" press=east testId="east"
       button "west" press=west testId="west"
 
-test "the year turns at midnight"
+test "the year turns at midnight":
   expect text "midnight" == "Today / Today at 11:59 PM / 11:59 PM | Yesterday / Yesterday at 11:58 PM / Yesterday | Tomorrow / Tomorrow at 12:01 AM / 1/1/27"
   expect text "week" == "Dec 25, 2026 / Dec 25, 2026 at 11:59 PM / Friday | Dec 24, 2026 / Dec 24, 2026 at 11:59 PM / 12/24/26 | Yesterday / Yesterday at 11:59 PM / Yesterday"
   expect text "later" == "Jan 2, 2027 / Jan 2, 2027 at 11:59 PM / 1/2/27 | Dec 31, 2025 / Dec 31, 2025 at 11:59 PM / 12/31/25"
@@ -43,7 +43,7 @@ test "the year turns at midnight"
   expect text "week" == "Dec 26, 2026 / Dec 26, 2026 at 12:01 AM / Saturday | Dec 25, 2026 / Dec 25, 2026 at 12:01 AM / 12/25/26 | Yesterday / Yesterday at 12:01 AM / Yesterday"
   expect text "section" == "Today / Tuesday / Monday / Fri, Dec 25, 2026 / Thu, Nov 27, 2025 / Fri, Jan 8"
 
-test "an offset moves the days"
+test "an offset moves the days":
   tap "east"
   expect text "midnight" == "Today / Today at 12:59 AM / 12:59 AM | Today / Today at 12:58 AM / 12:58 AM | Today / Today at 1:01 AM / 1:01 AM"
   tap "west"

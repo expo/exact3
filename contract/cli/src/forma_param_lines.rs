@@ -150,17 +150,25 @@ pub(crate) fn add(text: &str, p: &ParamLine) -> Result<String, String> {
             all.insert(at + 1, format!("{pad}{line}"));
         }
         None => {
-            // Before the component's own `view`, at its members' indent.
+            // Before the component's own `view` / `view:`, at its members' indent.
             let view = body(&all, c)
-                .find(|&i| indent(&all[i]) == members && code(&all[i]) == "view")
+                .find(|&i| indent(&all[i]) == members && matches!(code(&all[i]), "view" | "view:"))
                 .ok_or_else(|| {
                     format!(
                         "`component {}` has no `view` to put `params` before",
                         p.component
                     )
                 })?;
+            let slate = code(&all[view]).ends_with(':');
             all.insert(view, format!("{}{line}", " ".repeat(members + 2)));
-            all.insert(view, format!("{}params", " ".repeat(members)));
+            all.insert(
+                view,
+                format!(
+                    "{}{}",
+                    " ".repeat(members),
+                    if slate { "params:" } else { "params" }
+                ),
+            );
         }
     }
     Ok(joined(&all, newline))
@@ -180,7 +188,7 @@ pub(crate) fn remove(text: &str, component_name: &str, name: &str) -> Result<Str
     let at = q.span.line as usize - 1;
     let header = (c.span.line as usize..at)
         .rev()
-        .find(|&i| indent(&all[i]) == members && code(&all[i]) == "params");
+        .find(|&i| indent(&all[i]) == members && matches!(code(&all[i]), "params" | "params:"));
     match c.params.list.len() {
         // The last: the section goes whole, its header and the comments
         // and blank lines inside it.

@@ -1,14 +1,14 @@
-component App
+component App:
   state hits = 0
-  action add
+  action add:
     hits = hits + 1
-  view
-    column
+  view:
+    column:
       button "No press" testId="plain"
       button "Add" press=add testId="add"
       text `${hits}` testId="hits"
 
-test "a button without a press handler refuses and the next press runs"
+test "a button without a press handler refuses and the next press runs":
   tap "plain"
   expect state hits == 0
   tap "add"

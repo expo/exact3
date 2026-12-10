@@ -2,7 +2,7 @@
 // panel, a filter radio group, an options group with a toggle, a progress row, a link and a
 // confirm dialog. Every element has a fixed size, so a hand-built UIKit screen of the same
 // content lays out to the same frames (`apple/tool/tests/accessibility.rs`).
-component ProductTabs
+component ProductTabs:
   state tab = "details"
   state filter = "all"
   state sorted = false
@@ -10,61 +10,62 @@ component ProductTabs
   state loading = true
   state promo = true
   state confirming = false
-  action pick(name: string)
+  action pick(name: string):
     tab = name
-  action choose(name: string)
+  action choose(name: string):
     filter = name
-  action sort
-    sorted = not sorted
-  action upload
-    uploaded = not uploaded
-  action load
-    loading = not loading
-  action hidePromo
-    promo = not promo
-  action ask
+  action sort:
+    sorted = !sorted
+  action upload:
+    uploaded = !uploaded
+  action load:
+    loading = !loading
+  action hidePromo:
+    promo = !promo
+  action ask:
     confirming = true
-  action dismiss
+  action dismiss:
     confirming = false
-  view
-    column width=360 height=760
-      row role="tablist" aria-label="Sections" width=360 height=44
-        button role="tab" aria-selected=(tab == "details") aria-controls="panel" press=pick("details") width=120 height=44
+  view:
+    column width=360 height=760:
+      row role="tablist" aria-label="Sections" width=360 height=44:
+        button role="tab" aria-selected=(tab == "details") aria-controls="panel" press=pick("details") width=120 height=44:
           text "Details"
-        button role="tab" aria-selected=(tab == "reviews") aria-controls="panel" press=pick("reviews") width=120 height=44
+        button role="tab" aria-selected=(tab == "reviews") aria-controls="panel" press=pick("reviews") width=120 height=44:
           text "Reviews"
-        button role="tab" aria-selected=(tab == "stock") aria-controls="panel" press=pick("stock") width=120 height=44
+        button role="tab" aria-selected=(tab == "stock") aria-controls="panel" press=pick("stock") width=120 height=44:
           text "Stock"
-      column role="tabpanel" id="panel" aria-busy=loading width=360 height=172
-        text (tab == "details" ? "A waxed canvas tote." : tab == "reviews" ? "4.8 from 210 reviews." : "12 in stock.") width=360 height=44
-        row role="radiogroup" aria-label="Filter" width=360 height=44
-          button role="radio" aria-checked=(filter == "all") press=choose("all") width=180 height=44
+      column role="tabpanel" id="panel" aria-busy=loading width=360 height=172:
+        text (tab == "details" ? "A waxed canvas tote." : tab == "reviews" ? "4.8 from 210 reviews." : "12 in stock.") width=360
+          height=44
+        row role="radiogroup" aria-label="Filter" width=360 height=44:
+          button role="radio" aria-checked=(filter == "all") press=choose("all") width=180 height=44:
             text "All"
-          button role="radio" aria-checked=(filter == "open") press=choose("open") width=180 height=44
+          button role="radio" aria-checked=(filter == "open") press=choose("open") width=180 height=44:
             text "Open"
-        row role="group" aria-label="Options" width=360 height=44
-          button aria-pressed=(sorted ? "true" : "false") press=sort width=180 height=44
+        row role="group" aria-label="Options" width=360 height=44:
+          button aria-pressed=(sorted ? "true" : "false") press=sort width=180 height=44:
             text "Sort by price"
-          button press=load width=180 height=44
+          button press=load width=180 height=44:
             text "Reload"
-        button press=hidePromo width=360 height=40
+        button press=hidePromo width=360 height=40:
           text "Hide promo"
-      row width=360 height=44
+      row width=360 height=44:
         progress aria-label="Loading reviews" width=44 height=44
         progress value=(uploaded ? "0.8" : "0.4") aria-label="Upload" width=316 height=44
-      button press=upload width=360 height=44
+      button press=upload width=360 height=44:
         text "Upload more"
-      link href="/returns" color="#0a5cc2" width=360 height=44
+      link href="/returns" color="#0a5cc2" width=360 height=44:
         text "Return policy"
-      column aria-hidden=(not promo) width=360 height=88
+      column aria-hidden=(!promo) width=360 height=88:
         text "Free shipping this week" width=360 height=44
         text "On orders over 50" width=360 height=44
-      button press=ask width=360 height=44
+      button press=ask width=360 height=44:
         text "Delete item"
-      if confirming
-        column role="alertdialog" aria-label="Delete item?" width=360 height=132
+      if confirming:
+        column role="alertdialog" aria-label="Delete item?" width=360 height=132:
           text "This cannot be undone." width=360 height=44
-          button press=dismiss width=360 height=44
+          button press=dismiss width=360 height=44:
             text "Cancel"
-          button press=dismiss width=360 height=44
+          button press=dismiss width=360 height=44:
             text "Delete"

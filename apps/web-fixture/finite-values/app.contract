@@ -1,17 +1,20 @@
-shape Item
-  id: number
-  active: bool
-source loadRows() as shape Item[]
+type Item = {
+  id: number,
+  active: bool,
+}
+source loadRows() -> Item[]:
   url "https://finite.example/rows"
-component App
+component App:
   resource rows = loadRows() as shape Item[] else empty()
   state selected = false
-  action flip
-    selected = not selected
-  view
-    column
-      button press=flip testId="flip"
+  action flip:
+    selected = !selected
+  view:
+    column:
+      button press=flip testId="flip":
         text "Flip"
-      text "State" color=(selected ? "#ff0000" : "#0000ff") font-weight=(selected ? 700 : 400) testId="state"
-      for row in rows key=row.id
+      text "State" color=(selected ? "#ff0000" : "#0000ff")
+        font-weight=(selected ? 700 : 400)
+        testId="state"
+      for row in rows key=row.id:
         text row.id.toString() color=(row.active ? "#ff0000" : "#0000ff") testId=`row-${row.id}`

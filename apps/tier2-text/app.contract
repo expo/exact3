@@ -2,38 +2,60 @@
 // text-wrap: balance + session-local CoreText shaping (regular, bold, italic,
 // generic families, color, decorations) + EXGL v3 interactive hit-testing,
 // selection/copy, VoiceOver, and CTFontDrawGlyphs rendering across 9 scripts.
-component Tier2Text
+component Tier2Text:
   state colWidth = 280
-  action setNarrow
+  action setNarrow:
     colWidth = 190
-  action setMedium
+  action setMedium:
     colWidth = 270
-  action setWide
+  action setWide:
     colWidth = 330
-  view
-    scroll width="100%" height="100%" overflow="scroll" background-color="#f5f5f7"
-      column padding=14 gap=10 width="100%"
+  view:
+    scroll width="100%" height="100%" overflow="scroll" background-color="#f5f5f7":
+      column padding=14 gap=10 width="100%":
         column height=96
-        column width="100%" padding=14 gap=6 background-color="#ffffff" border-radius=14
+        column width="100%" padding=14 gap=6 background-color="#ffffff" border-radius=14:
           text "Tier-2 Contract Slice" font-size=20 font-weight=700 color="#111111"
-          text `Contract → CoreLayout → exact-text · ${colWidth} pt · Long-press text to select & copy` font-size=12 color="#555555"
-          row gap=8 padding=4
-            button appearance="none" press=setNarrow background-color=(colWidth == 190 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
-              text "190 pt" font-size=13 font-weight=600 color=(colWidth == 190 ? "#ffffff" : "#111111")
-            button appearance="none" press=setMedium background-color=(colWidth == 270 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
-              text "270 pt" font-size=13 font-weight=600 color=(colWidth == 270 ? "#ffffff" : "#111111")
-            button appearance="none" press=setWide background-color=(colWidth == 330 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
-              text "330 pt" font-size=13 font-weight=600 color=(colWidth == 330 ? "#ffffff" : "#111111")
-        column width=colWidth padding=14 gap=10 background-color="#ffffff" border-radius=14
+          text `Contract → CoreLayout → exact-text · ${colWidth} pt · Long-press text to select & copy` font-size=12
+            color="#555555"
+          row gap=8 padding=4:
+            button appearance="none" press=setNarrow background-color=(colWidth == 190 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8:
+              text "190 pt" font-size=13
+                font-weight=600
+                color=(colWidth == 190 ? "#ffffff" : "#111111")
+            button appearance="none" press=setMedium background-color=(colWidth == 270 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8:
+              text "270 pt" font-size=13
+                font-weight=600
+                color=(colWidth == 270 ? "#ffffff" : "#111111")
+            button appearance="none" press=setWide background-color=(colWidth == 330 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8:
+              text "330 pt" font-size=13
+                font-weight=600
+                color=(colWidth == 330 ? "#ffffff" : "#111111")
+        column width=colWidth padding=14 gap=10 background-color="#ffffff" border-radius=14:
           text "TEXT-WRAP: BALANCE VS AUTO" font-size=11 font-weight=700 color="#007aff"
-          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17 font-weight=700 text-wrap="balance" color="#111111"
-          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17 font-weight=700 text-wrap="auto" color="#8e8e93"
-          text "RICH TEXT (SERIF · MONO · ITALIC · DECORATIONS)" font-size=11 font-weight=700 color="#007aff"
-          text "Editorial serif italic copy with crisp native Core Text shaping." font-size=16 font-family="ui-serif" font-style="italic" color="#1c1c1e"
-          text "const exgl = encodeGlyphLines(records, 3); // ui-monospace" font-size=13 font-family="ui-monospace" color="#5856d6"
+          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17
+            font-weight=700
+            text-wrap="balance"
+            color="#111111"
+          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17
+            font-weight=700
+            text-wrap="auto"
+            color="#8e8e93"
+          text "RICH TEXT (SERIF · MONO · ITALIC · DECORATIONS)" font-size=11
+            font-weight=700
+            color="#007aff"
+          text "Editorial serif italic copy with crisp native Core Text shaping." font-size=16
+            font-family="ui-serif"
+            font-style="italic"
+            color="#1c1c1e"
+          text "const exgl = encodeGlyphLines(records, 3); // ui-monospace" font-size=13
+            font-family="ui-monospace"
+            color="#5856d6"
           text "Underlined link style" font-size=15 text-decoration="underline" color="#007aff"
-          text "Deprecated strikethrough copy" font-size=15 text-decoration="line-through" color="#8e8e93"
-          text font-size=15 color="#1c1c1e"
+          text "Deprecated strikethrough copy" font-size=15
+            text-decoration="line-through"
+            color="#8e8e93"
+          text font-size=15 color="#1c1c1e":
             text "Inline runs: "
             strong "bold"
             text ", "
@@ -45,28 +67,35 @@ component Tier2Text
             text ", and "
             text "struck" color="#8e8e93" text-decoration="line-through"
             text " in one paragraph."
-          row gap=6
-            column width="fit-content" padding=6 background-color="#e5f1ff" border-radius=8
+          row gap=6:
+            column width="fit-content" padding=6 background-color="#e5f1ff" border-radius=8:
               text "EXGL v3" font-size=12 font-weight=700 color="#007aff"
-            column width="fit-content" padding=6 background-color="#f2eaff" border-radius=8
+            column width="fit-content" padding=6 background-color="#f2eaff" border-radius=8:
               text "Auto-Promote" font-size=12 font-weight=700 color="#5856d6"
-            column width="fit-content" padding=6 background-color="#e8f8ed" border-radius=8
+            column width="fit-content" padding=6 background-color="#e8f8ed" border-radius=8:
               text "Fit-Content" font-size=12 font-weight=700 color="#248a3d"
           text "LATIN" font-size=11 font-weight=700 color="#007aff"
-          text "Efficient typography shapes each paragraph once through Core Text and reflows across widths in pure Rust without re-shaping." font-size=15 color="#1c1c1e"
+          text "Efficient typography shapes each paragraph once through Core Text and reflows across widths in pure Rust without re-shaping." font-size=15
+            color="#1c1c1e"
           text "JAPANESE (日本語)" font-size=11 font-weight=700 color="#007aff"
           text "日本語の段落も禁則処理と約物の詰めを含めて、幅が変わるたびに再シェイプせず高速に折り返されます。" font-size=15 color="#1c1c1e"
           text "CHINESE (中文)" font-size=11 font-weight=700 color="#007aff"
           text "中文排版在改变容器宽度时无需重新塑形，只需在缓存的字形与断点表上执行线性折行。" font-size=15 color="#1c1c1e"
           text "ARABIC RTL (العربية)" font-size=11 font-weight=700 color="#007aff"
-          text "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الروابط بدقة كاملة عند تغيير العرض." font-size=16 direction="rtl" color="#1c1c1e"
+          text "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الروابط بدقة كاملة عند تغيير العرض." font-size=16
+            direction="rtl"
+            color="#1c1c1e"
           text "HEBREW RTL (עברית)" font-size=11 font-weight=700 color="#007aff"
-          text "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק 2026." font-size=16 direction="rtl" color="#1c1c1e"
+          text "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק 2026." font-size=16
+            direction="rtl"
+            color="#1c1c1e"
           text "KOREAN (한국어)" font-size=11 font-weight=700 color="#007aff"
           text "한국어 문단도 음절 경계와 단어 간격을 유지하면서 다양한 화면 너비에 맞춰 즉시 재배치됩니다." font-size=15 color="#1c1c1e"
           text "DEVANAGARI (हिन्दी)" font-size=11 font-weight=700 color="#007aff"
-          text "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर पुनः व्यवस्थित होती हैं।" font-size=15 color="#1c1c1e"
+          text "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर पुनः व्यवस्थित होती हैं।" font-size=15
+            color="#1c1c1e"
           text "THAI (ภาษาไทย)" font-size=11 font-weight=700 color="#007aff"
-          text "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้าง" font-size=15 color="#1c1c1e"
+          text "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้าง" font-size=15
+            color="#1c1c1e"
           text "MIXED BIDI & EMOJI" font-size=11 font-weight=700 color="#007aff"
           text "Mixed BiDi: Hello مرحبا שלום 世界 — 12345 🚀🎨📱" font-size=15 color="#1c1c1e"

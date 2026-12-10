@@ -1,22 +1,22 @@
 // The smallest program: a slot, a derive, two actions, a view.
-component App
+component App:
   state count = 0
   state label = "hi"
   derive double = count * 2
   derive msg = `${label}: ${count} (${double})`
-  action inc
+  action inc:
     count = count + 1
-  action add(k: number)
+  action add(k: number):
     let m = k * 2
     count = count + m
     label = label + "!"
-  view
-    column
+  view:
+    column:
       text msg testId="msg"
       button "Inc" press=inc testId="inc"
       button "Add" press=add(3) testId="add"
 
-test "increments"
+test "increments":
   tap "inc"
   expect state count == 1
   tap "add"

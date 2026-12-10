@@ -2,37 +2,38 @@
 // cannot be created, and the commit that would create it is refused.
 // Rows appear when `shown` grows; `shown` stays where the last accepted
 // commit left it, and the next event commits.
-shape Item
-  n: number
+type Item = {
+  n: number,
+}
 
-component App
+component App:
   resource a = items(1) as shape Item[]
   resource b = items(2) as shape Item[]
   derive items = a.length >= b.length ? a : b
   state shown = 0
   state other = 0
   derive visible = items.filter((it, i) => i < shown)
-  action more
+  action more:
     shown = shown + 1
-  action note
+  action note:
     other = other + 1
-  view
-    column
+  view:
+    column:
       text `${shown} ${other}` testId="shown"
       button "more" press=more testId="more"
       button "note" press=note testId="note"
-      for it, i in visible key=i
+      for it, i in visible key=i:
         Inv(item=it, index=i)
 
-component Inv
-  props
+component Inv:
+  props:
     item: Item
     index: number
   state inv = 1 / (item.n - item.n)
-  view
+  view:
     text `${inv}` testId=`inv-${index}`
 
-test "growing"
+test "growing":
   tap "more"
   tap "more"
   expect state shown == 0

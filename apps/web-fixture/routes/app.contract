@@ -1,18 +1,19 @@
 // URL state is read from the router; only the item route owns local state.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     about "/about"
     item "/items/:id"
     person "/people/:person"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
 
-component Routes
+component Routes:
   derive entry = top(nav)
   derive query = searchParam(entry, "q")
   derive order = searchParam(entry, "sort")
@@ -21,65 +22,65 @@ component Routes
   mutation saved as shape Item refreshes item
   state count = 0
   state destination = ""
-  action choose(value: string)
+  action choose(value: string):
     destination = value
-  action refreshItem
+  action refreshItem:
     refresh item
-  action save
+  action save:
     send saved = read(identity)
-  action pushTo(url: string)
+  action pushTo(url: string):
     nav = push(nav, url)
-  action replaceTo(url: string)
+  action replaceTo(url: string):
     nav = replace(nav, url)
-  action goTo(url: string)
+  action goTo(url: string):
     nav = go(nav, url)
-  action openTo(url: string)
+  action openTo(url: string):
     nav = open(nav, url)
-  action increment
+  action increment:
     count = count + 1
-  action next
+  action next:
     nav = push(nav, "/items/b?q=second")
-  action replaceItem
+  action replaceItem:
     nav = replace(nav, "/items/b?q=replaced")
-  action refused
+  action refused:
     nav = push(nav, "/items/b?unread=1")
-  view
-    column
+  view:
+    column:
       text entry.url testId="url"
       text query testId="query"
       text order testId="sort"
       input value=destination input=choose testId="destination" aria-label="Destination"
-      button press=pushTo(destination) testId="push"
+      button press=pushTo(destination) testId="push":
         text "Push"
-      button press=replaceTo(destination) testId="replaceTo"
+      button press=replaceTo(destination) testId="replaceTo":
         text "Replace destination"
-      button press=goTo(destination) testId="go"
+      button press=goTo(destination) testId="go":
         text "Go"
-      button press=openTo(destination) testId="open"
+      button press=openTo(destination) testId="open":
         text "Open"
-      button press=increment appearance="none" disabled=true testId="unavailable"
+      button press=increment appearance="none" disabled=true testId="unavailable":
         text "Unavailable"
-      if entry.name == "home"
+      if entry.name == "home":
         text "Home" testId="heading"
-      if entry.name == "about"
+      if entry.name == "about":
         text "About" testId="heading"
-      if entry.name == "person"
+      if entry.name == "person":
         text entry.params.person testId="heading"
-      if entry.name == "item"
+      if entry.name == "item":
         text item.title testId="heading"
         text `${pending(item)}` testId="pending"
         text `${failed(item)}` testId="failed"
         text `${count}` testId="count"
-        button press=increment testId="increment"
+        button press=increment testId="increment":
           text "Increment"
-        button press=next testId="next"
+        button press=next testId="next":
           text "Next"
-        button press=replaceItem testId="replace"
+        button press=replaceItem testId="replace":
           text "Replace"
-        button press=refused testId="refused"
+        button press=refused testId="refused":
           text "Refuse unread parameter"
-      button press=refreshItem testId="refresh"
+      button press=refreshItem testId="refresh":
         text "Refresh item"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
       text "End" testId="end" height=1800

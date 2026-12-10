@@ -1,26 +1,27 @@
 // `pending(r)`, `failed(r)` and `failure(r)`: with answers that arrive
 // synchronously a settled resource is neither, and says no why.
-shape Item
-  id: string
+type Item = {
+  id: string,
+}
 
-component App
+component App:
   state q = 1
   resource items = items(q) as shape Item[]
   derive loading = pending(items)
   derive broken = failed(items)
   derive why = match failure(items) { case some(f) => `${f.code}: ${f.message}`, case none => "none" }
-  action next
+  action next:
     q = q + 1
-  view
-    column
-      if pending(items)
+  view:
+    column:
+      if pending(items):
         text "loading" testId="loading"
-      else
+      else:
         text `${items.length}` testId="count"
       text why testId="why"
       button "next" press=next testId="next"
 
-test "never pending"
+test "never pending":
   expect state loading == false
   expect state broken == false
   expect state why == "none"

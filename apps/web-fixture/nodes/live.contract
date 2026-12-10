@@ -1,29 +1,32 @@
-shape Item
-  id: number
+type Item = {
+  id: number,
+}
 
-source loadRows() as shape Item[]
+source loadRows() -> Item[]:
   url "https://nodes.example/rows"
 
-component LiveNodes
+component LiveNodes:
   state disabled = false
   resource rows = loadRows() as shape Item[] else empty()
-  action flip()
-    disabled = not disabled
-  view
-    column
+  action flip():
+    disabled = !disabled
+  view:
+    column:
       input disabled=disabled testId="blocked" aria-label="Blocked"
-      button press=flip() testId="flip"
+      button press=flip() testId="flip":
         text "Flip"
-      for value in rows key=value.id
-        input disabled=(value.id == 2) testId=`row-disabled-${value.id}` aria-label=`Row ${value.id}`
-        svg width=64 height=64 viewBox="0 0 64 64" testId=`vector-${value.id}`
+      for value in rows key=value.id:
+        input disabled=(value.id == 2)
+          testId=`row-disabled-${value.id}`
+          aria-label=`Row ${value.id}`
+        svg width=64 height=64 viewBox="0 0 64 64" testId=`vector-${value.id}`:
           path d="M4 4H28V28H4Z" testId=`path-${value.id}`
           circle testId=`circle-${value.id}`
       view id="target"
-      button aria-controls="target" testId="control"
+      button aria-controls="target" testId="control":
         text "Control"
       progress value="25" max="100" testId="progress"
-      scroll overflow="auto" width=64 height=32 testId="scroll"
+      scroll overflow="auto" width=64 height=32 testId="scroll":
         view width=128 height=64
-      list listStyle="none" testId="list"
+      list listStyle="none" testId="list":
         text "One"

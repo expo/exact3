@@ -1,20 +1,21 @@
-shape Row
-  id: string
-source read() as shape Row[]
+type Row = {
+  id: string,
+}
+source read() -> Row[]:
   url "https://list-default.example/rows"
-component App
+component App:
   resource rows = read() as shape Row[] else empty()
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
-      list virtualized=true height=80 width=240 testId="list"
-        for row in rows key=row.id
+  view:
+    column:
+      list virtualized=true height=80 width=240 testId="list":
+        for row in rows key=row.id:
           text row.id height=40
-      column height=120 width=240
-        scroll flex=1 min-height=0 testId="scroll"
-          for row in rows key=row.id
+      column height=120 width=240:
+        scroll flex=1 min-height=0 testId="scroll":
+          for row in rows key=row.id:
             text row.id height=40 flex-shrink=0
-        button press=increment height=40 testId="after-scroll"
+        button press=increment height=40 testId="after-scroll":
           text `${count}`

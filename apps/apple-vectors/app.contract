@@ -1,37 +1,37 @@
-theme
-  vector-ink = "light-dark(#346789,#fedcba)"
+theme:
+  vector-ink="light-dark(#346789,#fedcba)"
 
-component App
+component App:
   state pressed = false
   state disabled = false
   state ticks = 0
-  action change
+  action change:
     pressed = !pressed
-  action disable
+  action disable:
     disabled = !disabled
-  action bump
+  action bump:
     ticks = ticks + 1
-  view
-    column gap=8 align-items="start"
-      button press=change aria-label="Change icon" testId="icon-button"
-        svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke=(pressed ? "red" : "blue") stroke-width=2 stroke-linecap="round" stroke-linejoin="round" aria-label="Search" testId="search"
+  view:
+    column gap=8 align-items="start":
+      button press=change aria-label="Change icon" testId="icon-button":
+        svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke=(pressed ? "red" : "blue") stroke-width=2 stroke-linecap="round" stroke-linejoin="round" aria-label="Search" testId="search":
           circle cx=11 cy=11 r=7
           path d="m20 20-4.35-4.35"
-      svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor" color="light-dark(#123456,#abcdef)" stroke-width=2 stroke-linecap="round" testId="plus"
+      svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor" color="light-dark(#123456,#abcdef)" stroke-width=2 stroke-linecap="round" testId="plus":
         path d="M12 5v14M5 12h14"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="vector-ink" aria-label="Next" testId="filled"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="vector-ink" aria-label="Next" testId="filled":
         path d="M13.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 0 1-1.4-1.4l4.3-4.3H4a1 1 0 1 1 0-2h13.6l-4.3-4.3a1 1 0 0 1 0-1.4Z"
-      for i in range(8) key=i
-        row testId=`list-row-${i}`
-          svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" aria-label="Row icon" testId=`row-icon-${i}`
+      for i in range(8) key=i:
+        row testId=`list-row-${i}`:
+          svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" aria-label="Row icon" testId=`row-icon-${i}`:
             path d="m9 18 6-6-6-6"
           text `Row ${i}`
-      button press=disable testId="disable"
+      button press=disable testId="disable":
         text "Disable"
-      button disabled=disabled press=change aria-label="Disabled icon" testId="disabled-button"
-        svg width=24 height=24 viewBox="0 0 24 24" fill=(disabled ? "gray" : "green") testId="disabled-icon"
+      button disabled=disabled press=change aria-label="Disabled icon" testId="disabled-button":
+        svg width=24 height=24 viewBox="0 0 24 24" fill=(disabled ? "gray" : "green") testId="disabled-icon":
           path d="M4 4H20V20H4Z"
       text (pressed ? "Pressed" : "Ready") testId="status"
-      button press=bump testId="unrelated"
+      button press=bump testId="unrelated":
         text "Unrelated"
       text `${ticks}` testId="ticks"

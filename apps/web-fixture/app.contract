@@ -1,6 +1,6 @@
 use FixtureArticle from "./article.contract"
 
-routes nav
+routes nav:
   marketing "/" render=build
   docs "/docs" render=build
   counter "/counter" render=build
@@ -10,14 +10,15 @@ routes nav
   live "/live" render=build
   notfound render=build
 
-shape Product
-  id: string
-  name: string
-  category: string
-  price: number
-  description: string
+type Product = {
+  id: string,
+  name: string,
+  category: string,
+  price: number,
+  description: string,
+}
 
-component App
+component App:
   state cart = 0
   state count = 0
   state email = ""
@@ -28,152 +29,165 @@ component App
   derive current = top(nav)
   derive category = searchParam(current, "category")
   derive products = [Product(id="fold-box", name="Fold box", category="storage", price=12, description="A small box for invented treasures."), Product(id="loop-tray", name="Loop tray", category="storage", price=18, description="A shallow tray with a circular rim."), Product(id="paper-lamp", name="Paper lamp", category="light", price=24, description="A folded shade for an imaginary desk.")]
-  derive shown = products.filter(p => category == "" or p.category == category)
-  derive valid = email.includes("@") and email.includes(".")
-  action follow(url: string)
+  derive shown = products.filter(p => category == "" || p.category == category)
+  derive valid = email.includes("@") && email.includes(".")
+  action follow(url: string):
     let next = go(nav, url)
-    if top(next).name == "live" and top(next).id != current.id
+    if top(next).name == "live" && top(next).id != current.id:
       tick = 0
       marked = false
     nav = next
-  action increment
+  action increment:
     count = count + 1
-  action add
+  action add:
     cart = cart + 1
-  action clear
+  action clear:
     cart = 0
-  action write(value: string)
+  action write(value: string):
     email = value
     submitted = false
-  action submit
+  action submit:
     submitted = true
 
-  action advance
+  action advance:
     tick = min(tick + 1, messages.length)
-  action markFeed
-    marked = not marked
-  task feed when current.name == "live" and tick < messages.length key=current.id
+  action markFeed:
+    marked = !marked
+  task feed when current.name == "live" && tick < messages.length key=current.id:
     every(1000, advance)
 
-  view
-    view navigationKey=`${current.id}` navigate=follow
-      header
-        nav aria-label="Fixture pages"
-          link href=path("marketing") testId="nav-home"
+  view:
+    view navigationKey=`${current.id}` navigate=follow:
+      header:
+        nav aria-label="Fixture pages":
+          link href=path("marketing") testId="nav-home":
             text "Foldroom"
-          link href=path("docs") testId="nav-docs"
+          link href=path("docs") testId="nav-docs":
             text "Fixture guide"
-          link href=path("counter") testId="nav-counter"
+          link href=path("counter") testId="nav-counter":
             text "Counter"
-          link href=path("products") testId="nav-products"
+          link href=path("products") testId="nav-products":
             text "Objects"
-          link href=path("form") testId="nav-form"
+          link href=path("form") testId="nav-form":
             text "Write to the shop"
-          link href=path("live") testId="nav-live"
+          link href=path("live") testId="nav-live":
             text "Packing feed"
-        if current.name == "products" or current.name == "product"
+        if current.name == "products" || current.name == "product":
           text `Cart: ${cart}` testId="cart-badge" font-variant-numeric="tabular-nums"
-      if current.name == "marketing"
-        main testId="marketing-page"
-          head title="Foldroom: a fixture shop" description="Fixed objects, local content and repeatable interactions."
+      if current.name == "marketing":
+        main testId="marketing-page":
+          head title="Foldroom: a fixture shop"
+            description="Fixed objects, local content and repeatable interactions."
           h1 "Room for a small idea"
-          image "assets/hero.svg" alt="Three folded objects on a shelf" width=960 height=480 fetchpriority="high" testId="hero-image"
+          image "assets/hero.svg" alt="Three folded objects on a shelf"
+            width=960
+            height=480
+            fetchpriority="high"
+            testId="hero-image"
           text "Foldroom is an invented shop. Its boxes, trays and lamps give this fixture something steady to show. Everything here stays inside this origin."
-          link href=path("products") testId="shop-link"
+          link href=path("products") testId="shop-link":
             text "Browse the objects"
-      if current.name == "docs"
-        main testId="docs-page"
+      if current.name == "docs":
+        main testId="docs-page":
           head title="How this fixture works"
-          nav aria-label="Article sections"
-            link href=(path("docs") + "#purpose") testId="article-purpose-link"
+          nav aria-label="Article sections":
+            link href=(path("docs") + "#purpose") testId="article-purpose-link":
               text "Purpose"
-            link href=(path("docs") + "#routes") testId="article-routes-link"
+            link href=(path("docs") + "#routes") testId="article-routes-link":
               text "Routes"
-            link href=(path("docs") + "#images") testId="article-images-link"
+            link href=(path("docs") + "#images") testId="article-images-link":
               text "Images"
-            link href=(path("docs") + "#repeat") testId="article-repeat-link"
+            link href=(path("docs") + "#repeat") testId="article-repeat-link":
               text "Repeat visits"
           FixtureArticle()
-      if current.name == "counter"
-        main testId="counter-page"
+      if current.name == "counter":
+        main testId="counter-page":
           head title="A small counter"
           h1 "Count a few folds"
           text `${count}` testId="counter-value" font-variant-numeric="tabular-nums"
-          button press=increment testId="counter-increment"
+          button press=increment testId="counter-increment":
             text "Add one fold"
-      if current.name == "products" or current.name == "product"
-        main testId="shop-page"
+      if current.name == "products" || current.name == "product":
+        main testId="shop-page":
           head title="Foldroom objects"
-          if current.name == "products"
+          if current.name == "products":
             h1 "Objects for an invented room"
-            nav aria-label="Object filters"
-              link href=path("products") testId="filter-all"
+            nav aria-label="Object filters":
+              link href=path("products") testId="filter-all":
                 text "All objects"
-              link href=(path("products") + "?category=storage") testId="filter-storage"
+              link href=(path("products") + "?category=storage") testId="filter-storage":
                 text "Storage"
-              link href=(path("products") + "?category=light") testId="filter-light"
+              link href=(path("products") + "?category=light") testId="filter-light":
                 text "Light"
-            column testId="product-list"
-              for p in shown key=p.id
-                link href=(path("product", p.id) + (category == "" ? "" : "?category=" + category)) testId=`product-${p.id}`
+            column testId="product-list":
+              for p in shown key=p.id:
+                link href=(path("product", p.id) + (category == "" ? "" : "?category=" + category)) testId=`product-${p.id}`:
                   text p.name
                   text `${p.price} ${p.price == 1 ? "token" : "tokens"}`
-          else
-            for p in products key=p.id
-              if p.id == current.params.id
-                section testId="product-detail"
+          else:
+            for p in products key=p.id:
+              if p.id == current.params.id:
+                section testId="product-detail":
                   h1 p.name
                   image "assets/object.svg" alt="An outline of a folded object" width=320 height=240
                   text p.description
                   text `${p.price} ${p.price == 1 ? "token" : "tokens"}`
-                  section testId="cart-region" aria-label="Cart"
-                    button press=add testId="cart-add"
+                  section testId="cart-region" aria-label="Cart":
+                    button press=add testId="cart-add":
                       text "Add to cart"
-                    button press=clear testId="cart-clear"
+                    button press=clear testId="cart-clear":
                       text "Empty cart"
-                    text `${cart} ${cart == 1 ? "object" : "objects"} in your cart` testId="cart-value" font-variant-numeric="tabular-nums"
-            if not products.map(p => p.id == current.params.id).includes(true)
+                    text `${cart} ${cart == 1 ? "object" : "objects"} in your cart` testId="cart-value"
+                      font-variant-numeric="tabular-nums"
+            if !products.map(p => p.id == current.params.id).includes(true):
               head title="Object not found" status=404
               text "That object is not in this shop." testId="product-missing"
-            link href=(path("products") + (category == "" ? "" : "?category=" + category)) testId="product-return"
+            link href=(path("products") + (category == "" ? "" : "?category=" + category)) testId="product-return":
               text "Return to objects"
-      if current.name == "form"
-        main testId="form-page"
+      if current.name == "form":
+        main testId="form-page":
           head title="Write a fixture message"
           h1 "Leave a reply address"
           text "This form validates locally and sends nothing."
-          input type="email" value=email input=write submit=submit aria-label="Reply address" testId="reply-address"
-          button press=submit testId="form-submit"
+          input type="email"
+            value=email
+            input=write
+            submit=submit
+            aria-label="Reply address"
+            testId="reply-address"
+          button press=submit testId="form-submit":
             text "Check address"
-          if submitted
-            if valid
+          if submitted:
+            if valid:
               text "Address accepted for this local check." role="status" testId="form-success"
-            else
-              text "Enter an address containing an at sign and a dot." role="alert" testId="form-error"
-      if current.name == "live"
-        main testId="live-page"
+            else:
+              text "Enter an address containing an at sign and a dot." role="alert"
+                testId="form-error"
+      if current.name == "live":
+        main testId="live-page":
           head title="A deterministic packing feed"
           h1 "Packing feed"
           PackingFeed(tick=tick, messages=messages, marked=marked, mark=markFeed)
-      if current.name == "notfound"
-        main testId="notfound-page"
+      if current.name == "notfound":
+        main testId="notfound-page":
           head title="Page not found" status=404
           h1 "That page is not in the fixture"
-          link href=path("marketing") testId="missing-home"
+          link href=path("marketing") testId="missing-home":
             text "Return home"
 
-component PackingFeed
-  props
+component PackingFeed:
+  props:
     tick: number
     messages: string[]
     marked: bool
     mark: action
-  view
-    column testId="live-region" aria-live="polite"
-      button press=mark testId="live-mark" aria-pressed=marked
+  view:
+    column testId="live-region" aria-live="polite":
+      button press=mark testId="live-mark" aria-pressed=marked:
         text "Mark packing feed"
       text (marked ? "Marked" : "Unmarked") testId="live-mark-state"
-      text `${tick} ${tick == 1 ? "update" : "updates"}` testId="live-count" font-variant-numeric="tabular-nums"
-      for message, i in messages key=i
-        if i < tick
+      text `${tick} ${tick == 1 ? "update" : "updates"}` testId="live-count"
+        font-variant-numeric="tabular-nums"
+      for message, i in messages key=i:
+        if i < tick:
           text message testId=`live-item-${i}`

@@ -1,13 +1,13 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
     about "/about"
-component Navigate
+component Navigate:
   state calls = 0
-  action follow(url: string)
+  action follow(url: string):
     calls = calls + 1
     nav = go(nav, url)
-  view
-    column navigationKey=`${top(nav).id}` navigate=follow testId="navigator"
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow testId="navigator":
       text top(nav).url testId="url"
       text `${calls}` testId="calls"

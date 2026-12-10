@@ -1,26 +1,27 @@
-routes nav
+routes nav:
   tab first "/"
   tab second "/second"
   notfound
-shape Info
-  value: string
-source load() as shape Info
+type Info = {
+  value: string,
+}
+source load() -> Info:
   url "https://navigation-shell.example/info"
-component App
+component App:
   resource info = load() as shape Info else empty()
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width=320 height=160
-      row role="tablist"
-        button role="tab" aria-controls="panel-first" press=increment
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width=320 height=160:
+      row role="tablist":
+        button role="tab" aria-controls="panel-first" press=increment:
           text "First"
-        button role="tab" aria-controls="panel-second" press=increment
+        button role="tab" aria-controls="panel-second" press=increment:
           text "Second"
-      for tab in nav.tabs key=tab.name
-        column position="absolute" inset=0 role="tabpanel" id=`panel-${tab.name}`
-          for entry in tab.stack key=entry.id
-            column navigationKey=`${entry.id}` position="absolute" inset=0
-              button press=increment testId=`press-${tab.name}` width=140 height=40
+      for tab in nav.tabs key=tab.name:
+        column position="absolute" inset=0 role="tabpanel" id=`panel-${tab.name}`:
+          for entry in tab.stack key=entry.id:
+            column navigationKey=`${entry.id}` position="absolute" inset=0:
+              button press=increment testId=`press-${tab.name}` width=140 height=40:
                 text `${count}`

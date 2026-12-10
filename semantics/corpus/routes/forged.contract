@@ -2,35 +2,35 @@
 // source can answer the compiler's shapes. The router slot must hold a
 // valid router after every commit (else the commit is refused), and a verb
 // or read of an invalid router traps; searchParam reads any entry.
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     post "/post/:post"
 
-component App
+component App:
   resource forged = loadRouter() as shape Router
   resource entry = loadEntry() as shape Entry
   state saved = nav
   state n = 0
   derive current = top(nav)
   derive q = searchParam(entry, "q")
-  action adopt
+  action adopt:
     nav = forged
-  action pushForged
+  action pushForged:
     nav = push(forged, "/post/1")
-  action readForged
+  action readForged:
     nav = push(nav, top(forged).url)
-  action depthForged
+  action depthForged:
     n = depth(forged)
-  action save
+  action save:
     saved = nav
-  action restore
+  action restore:
     nav = saved
-  action pushPost
+  action pushPost:
     nav = push(nav, "/post/1")
-  action back
+  action back:
     nav = back(nav)
-  view
-    column
+  view:
+    column:
       text current.url testId="url"
       text `${current.id}` testId="id"
       text q testId="q"
@@ -44,14 +44,14 @@ component App
       button "x" press=pushPost testId="push-post"
       button "x" press=back testId="back"
 
-test "a forged router is refused or traps"
+test "a forged router is refused or traps":
   tap "adopt"
   tap "push-forged"
   tap "read-forged"
   tap "depth-forged"
   tap "push-post"
 
-test "a router saved and restored is valid"
+test "a router saved and restored is valid":
   tap "push-post"
   tap "save"
   tap "back"

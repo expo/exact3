@@ -1,50 +1,51 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail/:id"
 
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(key: string) as shape Answer
+source read(key: string) -> Answer:
   url "https://reuse.example/read/{key}"
 
-source write(key: string) as shape Answer
+source write(key: string) -> Answer:
   url "https://reuse.example/write/{key}"
   method "POST"
   body json
 
-component App
+component App:
   state query = ""
   state count = 0
   derive entry = top(nav)
   derive key = entry.name == "detail" ? entry.params.id : query
   resource answer = read(key) when key != "" as shape Answer else empty()
   mutation saved as shape Answer refreshes answer
-  action typeQuery(value: string)
+  action typeQuery(value: string):
     query = value
-  action openDetail
+  action openDetail:
     nav = push(nav, "/detail/one")
-  action refreshAnswer
+  action refreshAnswer:
     refresh answer
-  action save
+  action save:
     send saved = write(key)
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
+  view:
+    column:
       text entry.name testId="route"
       text query testId="query-value"
       text answer.title testId="answer"
       text `${pending(answer)}` testId="pending"
       text `${failed(answer)}` testId="failed"
       text `${count}` testId="count"
-      if entry.name == "home"
+      if entry.name == "home":
         input value=query input=typeQuery testId="query" aria-label="Query"
-        button press=openDetail testId="open-detail"
+        button press=openDetail testId="open-detail":
           text "Open detail"
-      button press=refreshAnswer testId="refresh"
+      button press=refreshAnswer testId="refresh":
         text "Refresh"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
