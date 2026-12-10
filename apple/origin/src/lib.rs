@@ -388,6 +388,7 @@ fn start_with_registry(
             why: Why::Engine(reason),
         })?;
     let partition = collection_partition(&plan.plan().app_id, &name);
+    let row_pairs = registry.row_pairs;
     exact_origin_start::start_admitted(
         plan,
         product_links,
@@ -401,7 +402,9 @@ fn start_with_registry(
         descriptor,
         silent,
         wake,
-        move |launched, selection| open_styled(selection, session, platform, viewport, launched),
+        move |launched, selection| {
+            open_styled(selection, session, platform, viewport, launched, row_pairs)
+        },
     )
 }
 
@@ -412,6 +415,7 @@ fn open_styled(
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
     launched: Launched,
+    row_pairs: Option<exact_engine_origin::RowPairConfig>,
 ) -> Result<OriginEngine, String> {
     let origin = Origin {
         app_id: launched.app_id,
@@ -429,8 +433,10 @@ fn open_styled(
             key
         })),
     };
-    Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)
-        .map(OriginEngine)
+    let mut collecting =
+        Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
+    collecting.set_row_pairs(row_pairs);
+    Ok(OriginEngine(collecting))
 }
 
 #[cfg(not(all(test, target_os = "linux")))]

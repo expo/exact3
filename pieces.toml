@@ -328,6 +328,7 @@ grow = [
   [379, "Add opt-in Apple AVFoundation SceneVideoView host (apple/video/VideoView.swift), Table::VideoMedia side-text lookup, zero-#if Links.swift hooks, conditional AVFoundation/CoreMedia linking, and P9 symbol checks (LLP 1042)."],
   [531, "Add opt-in Apple Liquid Glass and system material presenter (apple/glass/GlassHost.swift) with UIGlassEffect, UIGlassContainerEffect, UIBlurEffect pre-iOS-26 fallback, UIButton.Configuration glass styles, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1053.000, LLP 1069.011)."],
   [757, "Add opt-in Apple native UITabBarController and UITabAccessory presenter (apple/tabs/TabBarHost.swift), Table::TabBarItem side-text lookup, testId sync, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1059, LLP 1212)."],
+  [287, "Wire opt-in Revision::replaces row-pair dispatch across Apple session, inputs, origin, account-origin, core_product, and CoreImageScene, fix direct-adoption accessibility/order/field resets in Swift, and add unit tests (LLP 1251.000)."],
 ]
 
 [[piece]]
@@ -512,6 +513,7 @@ grow = [
   [11, "Emit exact_scene::flag::FIELDMULTILINE for Kind::Field textarea nodes in engine/core-engine/src/publication.rs (LLP 1245.000 S2)."],
   [317, "Emit cfg-independent NativeTables selection, closed explicit border-color admission, open scalar/corner style bindings for compiled-once components, and account-keyed EXKP v2 KeptAnswers (open_kept_for_account, gated-resource seeding, and origin delegation) across engine/{core-data,core-plan,core-link,core-engine,origin} (LLP 1172.009 step 3, LLP 1240.002 D4)."],
   [280, "Add native root role=\"tablist\" and navigationTabAccessory projection (engine/core-engine/src/tab_bar.rs, exact_core_link::plan_uses_native_tab_bar) per LLP 1059 and LLP 1212."],
+  [230, "Expose mounted virtualized list slot IDs in core-plan, opt-in RowPairConfig function-pointer hook and single-walk companion snapshot in core-engine/origin, list-wrapper hover declaration guard in submit.rs, and reconcile engine slack absorbed by main (LLP 1251.000)."],
 ]
 
 [[piece]]
@@ -1462,6 +1464,7 @@ grow = [
   [9, "Show the door's own identity, drawn at random when it opens, and carry it on each capability the door hands out, so the door admits only its own capabilities and the account app.ts carrier binds each runtime to one door (LLP 1172.026.006 §8)."],
   [6, "Tell a host whether the shown partition's writer answered its first read, whatever a refresh waits on, and which sign-in attempt is open, so it shows the account's rows behind an expired login and stops a retired attempt's token exchange (LLP 1172.026.006 §8)."],
   [29, "Persist and isolate per-account EXKP v2 kept answers under <base>/Accounts/<account_key>/kept.exkp in AccountDoor::inside and AccountDoor::hand_reply (LLP 1172.009 step 3)."],
+  [7, "Forward opt-in RowPairConfig through auth_door::Product into Collecting::set_row_pairs (LLP 1251.000)."],
 ]
 
 [[piece]]

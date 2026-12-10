@@ -52,6 +52,10 @@ pub mod reorder_payload;
 pub use reorder_payload::{
     parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
 };
+pub mod row_pairs;
+#[cfg(test)]
+#[path = "row_pairs_tests.rs"]
+mod row_pairs_tests;
 mod sides;
 mod snapshot;
 pub mod text;

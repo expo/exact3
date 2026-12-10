@@ -16,6 +16,9 @@ pub struct Registry {
     pub list_seek: bool,
     pub router: bool,
     pub transport: bool,
+    /// Opt-in row-pair matcher callback populated only by list registration (`LLP 1251.000`, P9).
+    #[cfg(not(target_os = "android"))]
+    pub row_pairs: Option<exact_core_engine::RowPairConfig>,
 }
 
 pub type FixedRegistry = Registry;
@@ -54,11 +57,19 @@ impl Registry {
     pub fn select_lists(&mut self) {
         self.lists = true;
         self.list_seek = false;
+        #[cfg(not(target_os = "android"))]
+        {
+            self.row_pairs = Some(crate::default_row_pairs());
+        }
     }
 
     pub fn select_seek(&mut self) {
         self.lists = true;
         self.list_seek = true;
+        #[cfg(not(target_os = "android"))]
+        {
+            self.row_pairs = Some(crate::default_row_pairs());
+        }
     }
 
     /// Check that the selected session links satisfy an ordinary plan's list-seek requirement.

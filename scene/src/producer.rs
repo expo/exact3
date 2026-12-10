@@ -192,6 +192,12 @@ impl Producer {
 }
 
 impl Producer {
+    /// The consumer's last acknowledged tables, if any revision has been acknowledged.
+    #[doc(hidden)]
+    pub fn acknowledged_tables(&self) -> Option<&Tables> {
+        self.acknowledged.as_ref().map(|(_, tables)| tables)
+    }
+
     #[doc(hidden)]
     pub fn session(&self) -> u64 {
         self.session

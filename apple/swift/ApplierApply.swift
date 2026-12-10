@@ -406,10 +406,6 @@ extension SessionView {
             expand(Array(kids[k...]), into: &tailOrdered)
             continue
           }
-          if m < kids.count {
-            expand(Array(kids[0..<m]), into: &ordered)
-            continue
-          }
         }
         expand(kids, into: &ordered)
       }

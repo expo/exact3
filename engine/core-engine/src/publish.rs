@@ -7,6 +7,53 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Enable or disable opt-in virtualized list row replacement pairs (`LLP 1251.000`).
+    #[cfg(not(target_os = "android"))]
+    pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>) {
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            self.view.row_pairs = config;
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn virtualized_list_node_ids_with(
+        &self,
+        numbers: &exact_core::scene_names::NodeNumbers,
+    ) -> Vec<u32> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return Vec::new();
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        session
+            .virtualized_list_slots()
+            .into_iter()
+            .filter_map(|slot| numbers.held(slot))
+            .collect()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn attach_row_pairs(
+        &self,
+        held: &exact_scene::Tables,
+        held_rows: Option<&exact_core::scene_names::PublishedRows>,
+        held_numbers: &exact_core::scene_names::NodeNumbers,
+        list_parents: &[u32],
+        rev: &mut Revision,
+    ) {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return;
+        }
+        let Some(config) = self.view.row_pairs else {
+            return;
+        };
+        if rev.header.whole != 0 || rev.removals.is_empty() || list_parents.is_empty() {
+            return;
+        }
+        rev.replaces = (config.collect)(held, held_rows, held_numbers, list_parents, rev);
+    }
+
     pub(super) fn settle(&mut self, shown: Acknowledgement, present: bool) -> Verdict {
         if shown.session != self.view.scene.session() {
             return Verdict::WrongSession;
@@ -176,7 +223,27 @@ where
         };
         #[cfg(not(exact_core_no_std))]
         self.resolve_dialog_commands(&numbers);
-        let next = self.view.scene.walked(tables)?;
+        #[allow(unused_mut)]
+        let mut next = self.view.scene.walked(tables)?;
+        #[cfg(not(target_os = "android"))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if self.view.row_pairs.is_some() {
+                if let Some(rev) = next.as_mut() {
+                    if rev.header.whole == 0 && !rev.removals.is_empty() {
+                        if let Some(held) = self.view.scene.acknowledged_tables() {
+                            let list_parents = self.virtualized_list_node_ids_with(&numbers);
+                            self.attach_row_pairs(
+                                held,
+                                None,
+                                &self.view.numbers,
+                                &list_parents,
+                                rev,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         let next = match next {
             Some(rev) => Some(rev),
@@ -236,7 +303,26 @@ where
             if self.tests.seed == Seed::Unordered {
                 change.items.reverse();
             }
-            let next = self.view.scene.change(&last.tables.roots, change)?;
+            #[allow(unused_mut)]
+            let mut next = self.view.scene.change(&last.tables.roots, change)?;
+            #[cfg(not(target_os = "android"))]
+            if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                if self.view.row_pairs.is_some() {
+                    if let Some(rev) = next.as_mut() {
+                        if rev.header.whole == 0 && !rev.removals.is_empty() {
+                            let list_parents =
+                                self.virtualized_list_node_ids_with(&self.view.numbers);
+                            self.attach_row_pairs(
+                                &last.tables,
+                                Some(&last.rows),
+                                &self.view.numbers,
+                                &list_parents,
+                                rev,
+                            );
+                        }
+                    }
+                }
+            }
             #[cfg(test)]
             let held = (self.tests.check.is_some())
                 .then(|| (last.tables.clone(), self.view.numbers.clone()));
@@ -303,7 +389,25 @@ where
             c.entries_compared += entries + held.map_or(0, |t| publication::extent(t).0);
             c.whole_projections += u64::from(self.view.scene.based() && held.is_some());
         });
-        let next = self.view.scene.make(held, &projection.tables)?;
+        #[allow(unused_mut)]
+        let mut next = self.view.scene.make(held, &projection.tables)?;
+        #[cfg(not(target_os = "android"))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if self.view.row_pairs.is_some() {
+                if let (Some(rev), Some(last_proj)) = (next.as_mut(), self.view.last.as_ref()) {
+                    if rev.header.whole == 0 && !rev.removals.is_empty() {
+                        let list_parents = self.virtualized_list_node_ids_with(&numbers);
+                        self.attach_row_pairs(
+                            &last_proj.tables,
+                            Some(&last_proj.rows),
+                            &self.view.numbers,
+                            &list_parents,
+                            rev,
+                        );
+                    }
+                }
+            }
+        }
         self.view.numbers = numbers;
         self.view.last = Some(projection);
         Ok(next)

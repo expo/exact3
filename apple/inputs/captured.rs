@@ -60,8 +60,10 @@ fn create<E: Engine>(engine: Result<E, String>, open: bool) -> *mut c_void {
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
+/// When `PAIR` is true, forwards `links.row_pairs` onto the engine; image companions pass
+/// `PAIR = false` so the discarded inner engine skips duplicate row pairing (`LLP 1251.000`).
 #[cfg(not(exact_apple_canvas))]
-pub unsafe fn unstyled_engine(
+pub unsafe fn unstyled_engine_with<const PAIR: bool>(
     (bytes, len): (*const u8, usize),
     id: u64,
     viewport: Viewport,
@@ -69,25 +71,57 @@ pub unsafe fn unstyled_engine(
     links: *mut c_void,
 ) -> Result<exact_apple_session::CoreEngine, String> {
     #[cfg(not(exact_core_product))]
-    let _ = Registry::take(links);
+    let reg = Registry::take(links);
     #[cfg(exact_core_product)]
     let _ = links;
     if bytes.is_null() || len == 0 {
         return Err("empty plan; embed a compiled plan".into());
     }
     let measure = measure.ok_or("missing text measurer; supply the platform callback")?;
-    exact_apple_session::core_engine(
+    #[allow(unused_mut)]
+    let mut engine = exact_apple_session::core_engine(
         slice::from_raw_parts(bytes, len),
         id,
         Box::new(PlatformMeasure(measure)),
         viewport,
-    )
+    )?;
+    #[cfg(all(not(exact_core_product), not(target_os = "android")))]
+    if PAIR {
+        engine.set_row_pairs(reg.row_pairs);
+    }
+    Ok(engine)
 }
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
 #[cfg(not(exact_apple_canvas))]
-pub unsafe fn styled_engine(
+pub unsafe fn unstyled_engine(
+    plan: (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: Option<Measure>,
+    links: *mut c_void,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    unstyled_engine_with::<false>(plan, id, viewport, measure, links)
+}
+
+/// # Safety
+/// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn unstyled_engine_paired(
+    plan: (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: Option<Measure>,
+    links: *mut c_void,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    unstyled_engine_with::<true>(plan, id, viewport, measure, links)
+}
+
+/// # Safety
+/// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn styled_engine_with<const PAIR: bool>(
     (bytes, len): (*const u8, usize),
     id: u64,
     viewport: Viewport,
@@ -95,18 +129,50 @@ pub unsafe fn styled_engine(
     links: *mut c_void,
 ) -> Result<exact_apple_session::CoreEngine, String> {
     #[cfg(not(exact_core_product))]
-    let _ = Registry::take(links);
+    let reg = Registry::take(links);
     #[cfg(exact_core_product)]
     let _ = links;
     if bytes.is_null() || len == 0 {
         return Err("empty plan; embed a compiled plan".into());
     }
-    exact_apple_session::core_styled_engine(
+    #[allow(unused_mut)]
+    let mut engine = exact_apple_session::core_styled_engine(
         slice::from_raw_parts(bytes, len),
         id,
         Box::new(PlatformStyledMeasure(measure)),
         viewport,
-    )
+    )?;
+    #[cfg(all(not(exact_core_product), not(target_os = "android")))]
+    if PAIR {
+        engine.set_row_pairs(reg.row_pairs);
+    }
+    Ok(engine)
+}
+
+/// # Safety
+/// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn styled_engine(
+    plan: (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: StyledMeasure,
+    links: *mut c_void,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    styled_engine_with::<false>(plan, id, viewport, measure, links)
+}
+
+/// # Safety
+/// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn styled_engine_paired(
+    plan: (*const u8, usize),
+    id: u64,
+    viewport: Viewport,
+    measure: StyledMeasure,
+    links: *mut c_void,
+) -> Result<exact_apple_session::CoreEngine, String> {
+    styled_engine_with::<true>(plan, id, viewport, measure, links)
 }
 
 pub fn capture_shown<E: ShownInputs>(session: &mut Session<E>) -> *mut ShownIdentity {
@@ -607,10 +673,10 @@ macro_rules! host {
             $(enable!($extra, $prefix $(, $flag)?);)*
             #[cfg(not(exact_apple_canvas))]
             constructors!($prefix,
-                plain: "create", unstyled_engine, Option<Measure>;
-                styled: "create_styled", styled_engine, StyledMeasure;
-                plain_scroll: "create_inputs", unstyled_engine, Option<Measure>;
-                styled_scroll: "create_styled_inputs", styled_engine, StyledMeasure;
+                plain: "create", unstyled_engine_paired, Option<Measure>;
+                styled: "create_styled", styled_engine_paired, StyledMeasure;
+                plain_scroll: "create_inputs", unstyled_engine_paired, Option<Measure>;
+                styled_scroll: "create_styled_inputs", styled_engine_paired, StyledMeasure;
             );
             #[cfg(all(exact_core_product, not(exact_apple_canvas)))]
             #[export_name = concat!($prefix, "create_in_app")]
@@ -840,22 +906,22 @@ pub(crate) mod dialogs {
 
     constructor!(
         exact_clock_shown_create_dialogs,
-        unstyled_engine,
+        unstyled_engine_paired,
         Option<Measure>
     );
     constructor!(
         exact_clock_shown_create_inputs_dialogs,
-        unstyled_engine,
+        unstyled_engine_paired,
         Option<Measure>
     );
     constructor!(
         exact_clock_shown_create_styled_dialogs,
-        styled_engine,
+        styled_engine_paired,
         StyledMeasure
     );
     constructor!(
         exact_clock_shown_create_styled_inputs_dialogs,
-        styled_engine,
+        styled_engine_paired,
         StyledMeasure
     );
 
@@ -908,10 +974,10 @@ mod back_guards {
     use super::*;
 
     constructors!("exact_clock_shown_",
-        plain: "create_back_guards", unstyled_engine, Option<Measure>, select_back_guard_carrier;
-        styled: "create_styled_back_guards", styled_engine, StyledMeasure, select_back_guard_carrier;
-        plain_scroll: "create_inputs_back_guards", unstyled_engine, Option<Measure>, select_back_guard_carrier;
-        styled_scroll: "create_styled_inputs_back_guards", styled_engine, StyledMeasure, select_back_guard_carrier;
+        plain: "create_back_guards", unstyled_engine_paired, Option<Measure>, select_back_guard_carrier;
+        styled: "create_styled_back_guards", styled_engine_paired, StyledMeasure, select_back_guard_carrier;
+        plain_scroll: "create_inputs_back_guards", unstyled_engine_paired, Option<Measure>, select_back_guard_carrier;
+        styled_scroll: "create_styled_inputs_back_guards", styled_engine_paired, StyledMeasure, select_back_guard_carrier;
     );
 }
 

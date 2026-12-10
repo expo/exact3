@@ -56,6 +56,23 @@ impl StyledPlatform for Plain {
     }
 }
 
+#[cfg(all(exact_core_product, not(exact_apple_world)))]
+fn maybe_enable_row_pairs(engine: &mut Interim, plan: &exact_plan::Plan) {
+    #[cfg(not(exact_core_dynamic))]
+    {
+        let _ = plan;
+        if const { LINKS.selection() & exact_core_plan::WINDOWS != 0 } {
+            engine.set_row_pairs(Some(crate::default_row_pairs()));
+        }
+    }
+    #[cfg(exact_core_dynamic)]
+    {
+        if crate::plan_has_list(plan) {
+            engine.set_row_pairs(Some(crate::default_row_pairs()));
+        }
+    }
+}
+
 /// The core for the plan bytes the session was lent: it owns the plan it decodes.
 pub(super) fn engine(
     bytes: &[u8],
@@ -74,8 +91,12 @@ pub(super) fn engine(
         platform: Box::new(Plain(measure)),
         column,
     };
+    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine);
     Ok(engine)
@@ -97,6 +118,8 @@ pub(super) fn engine_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(not(exact_apple_world))]
+    maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine);
     Ok(engine)
@@ -118,6 +141,8 @@ pub(super) fn engine_styled_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(not(exact_apple_world))]
+    maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine);
     Ok(engine)
@@ -138,8 +163,12 @@ pub(super) fn engine_styled(
         platform,
         column,
     };
+    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine);
     Ok(engine)

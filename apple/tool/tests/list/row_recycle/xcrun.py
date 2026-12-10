@@ -67,8 +67,8 @@ args.append(str(fixtures / "RowChecks.swift"))
 
 recycle_edits = [
     (
-        "        views[new] = view",
-        "        views[new] = view\n        rowRecycleChecks?.adopted(view, as: new)",
+        "        (views[new], view.tag) = (view, Int(new))",
+        "        (views[new], view.tag) = (view, Int(new))\n        rowRecycleChecks?.adopted(view, as: new)",
     ),
 ]
 if mode == "no-recycle":
@@ -96,19 +96,19 @@ elif mode != "":
 
 recycle_seeds = {
     "press": (
-        "          if control.isTracking { control.cancelTracking(with: nil) }",
-        "          // Seeded: leave UIKit tracking the old touch.",
+        "      if control.isTracking { control.cancelTracking(with: nil) }",
+        "      // Seeded: leave UIKit tracking the old touch.",
     ),
     "highlight": (
-        "          control.isHighlighted = false\n          control.isSelected = false",
-        "          // Seeded: preserve old highlight and selection.",
+        "      (control.isHighlighted, control.isSelected) = (false, false)",
+        "      // Seeded: preserve old highlight and selection.",
     ),
     "access": (
-        "        view.accessibilityElements = nil\n        if #available(iOS 17.0, *) { view.automationElements = nil }",
-        "        // Seeded: preserve old accessibility and automation children.",
+        "    (view.accessibilityIdentifier, view.accessibilityElements) = (nil, nil)\n    if #available(iOS 17.0, *) { view.automationElements = nil }",
+        "    view.accessibilityIdentifier = nil\n    // Seeded: preserve old accessibility and automation children.",
     ),
     "adopt-rebuilt": (
-        "        views[new] = view\n        rowRecycleChecks?.adopted(view, as: new)",
+        "        (views[new], view.tag) = (view, Int(new))\n        rowRecycleChecks?.adopted(view, as: new)",
         "        // Seeded: report the adoption, then mount a freshly made view instead.\n"
         "        view.removeFromSuperview()\n        rowRecycleChecks?.adopted(view, as: new)",
     ),
@@ -164,9 +164,9 @@ reports_edits = [
         "    rowRecycleChecks?.recordAfterScrollReset(scroll)",
     ),
     (
-        "    let header = snapshot.header",
+        "    let (header, offset) = (snapshot.header, mainAxis(scroll).offset)",
         "    rowRecycleChecks?.recordScrollOffset(scroll, id, CGFloat(mainAxis(scroll).offset))\n"
-        "    let header = snapshot.header",
+        "    let (header, offset) = (snapshot.header, mainAxis(scroll).offset)",
     ),
 ]
 if seed == "scroll":
@@ -244,6 +244,7 @@ if "ImageView.swift" in original:
             (
                 "    cancelImage()\n"
                 "    source = \"\"\n"
+                "    label = nil\n"
                 "    kind = 0\n"
                 "    fit = 0\n"
                 "    loader = nil\n"
@@ -255,20 +256,26 @@ if "ImageView.swift" in original:
         image_edits.append(
             (
                 "    frame = .zero\n",
-                "    // Seeded: keep the leaving item's frame, so the entering item first asks at it.\n",
+                "    // Seeded: keep a stale non-matching frame size from the leaving item.\n"
+                "    frame = CGRect(x: 0, y: 0, width: 64, height: 64)\n",
             )
         )
     edit("ImageView.swift", image_edits)
-    edit(
-        "ImageHost.swift",
-        [
+    host_edits = [
+        (
+            "      self.pendingImageSizes[id] = (r, source)",
+            "      self.rowRecycleChecks?.recordImageSize(id)\n"
+            "      self.pendingImageSizes[id] = (r, source)",
+        )
+    ]
+    if seed == "image-asks":
+        host_edits.append(
             (
-                "      self.pendingImageSizes[id] = (r, source)",
-                "      self.rowRecycleChecks?.recordImageSize(id)\n"
-                "      self.pendingImageSizes[id] = (r, source)",
+                "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))",
+                "      (view.superview == nil && !view.recycledImage)",
             )
-        ],
-    )
+        )
+    edit("ImageHost.swift", host_edits)
 elif seed in ("image", "image-asks"):
     sys.exit(f"{seed} seed requires ImageView.swift")
 

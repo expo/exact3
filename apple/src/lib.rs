@@ -485,7 +485,12 @@ impl Session {
         {
             #[cfg(not(exact_core_no_std))]
             links.check_session_bytes(bytes)?;
-            Self::boot_core(bytes, id, viewport, measure, links.open_at_creation)
+            let column = core_product::COLUMN;
+            #[allow(unused_mut)]
+            let mut engine = core_product::engine(bytes, id, measure, viewport, column)?;
+            #[cfg(not(target_os = "android"))]
+            engine.set_row_pairs(links.row_pairs);
+            Self::prepare(engine, links.open_at_creation)
         }
     }
 }
@@ -723,9 +728,28 @@ use canvas as exact_engine_selected;
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+#[cfg(not(target_os = "android"))]
+#[doc(hidden)]
+pub use exact_core_engine::RowPairConfig;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use exact_core_engine::{ImageNodeRow, VectorNodeRow};
+
+/// Default Apple list row-pair matcher callback (`LLP 1251.000`).
+#[cfg(not(target_os = "android"))]
+#[doc(hidden)]
+pub fn default_row_pairs() -> RowPairConfig {
+    RowPairConfig::DEFAULT
+}
+
+/// Whether `plan` declares any `List` node (`LLP 1251.000`).
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub fn plan_has_list(plan: &exact_plan::Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| node.node_type == exact_schema::NodeType::List as u8)
+}
 
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]

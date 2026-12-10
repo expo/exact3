@@ -65,6 +65,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// Mounted virtualized list container slots (`LLP 1251.000`).
+    /// Returns empty with zero code linked when `WINDOWS == 0`.
+    pub fn virtualized_list_slots(&self) -> Vec<SlotId> {
+        if const { SELECT & crate::WINDOWS == 0 } {
+            return Vec::new();
+        }
+        let Some(region) = self.state.as_ref().and_then(|s| s.region.as_ref()) else {
+            return Vec::new();
+        };
+        if let Some(windows) = region.windows() {
+            return windows.mounted_slots();
+        }
+        if region
+            .rows
+            .as_ref()
+            .is_some_and(|(_, held)| held.downcast_ref::<List>().is_some())
+        {
+            return alloc::vec![region.position.parent];
+        }
+        Vec::new()
+    }
+
     /// Returns the total logical row count of a virtualized list (`LLP 1215.004`).
     pub fn list_total_count(&self, id: SlotId) -> Option<usize> {
         self.list(id).map(List::len)

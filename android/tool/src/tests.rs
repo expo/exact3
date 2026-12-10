@@ -252,10 +252,11 @@ fn android_piece_ceilings_are_independent() {
         // and capabilities = true world_table + vector-swarm bundle verification (+26, LLP 1239 D3) grow android/tool.
         // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
         // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
-        // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1) and chronobounce bundle dispatch (+1) grow android/tool;
+        // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
+        // and bundled .mp4/.m4v verification (+38, LLP 1042) grow android/tool;
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
         ("android", 2852, false),
-        ("android/tool", 3456, false),
+        ("android/tool", 3494, false),
         ("android/hello", 85, true),
         ("android/shell", 5119, false),
     ] {

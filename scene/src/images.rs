@@ -19,6 +19,11 @@ mod entry_index;
 mod producer;
 #[path = "read.rs"]
 mod read;
+#[path = "row_pairs.rs"]
+pub mod row_pairs;
+#[cfg(test)]
+#[path = "row_pairs_tests.rs"]
+mod row_pairs_tests;
 #[path = "sides.rs"]
 mod sides;
 #[path = "snapshot.rs"]

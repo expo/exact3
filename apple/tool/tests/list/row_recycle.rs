@@ -49,6 +49,76 @@ fn row_recycle_seed_wrapper_refuses_missing_anchor() -> Result<()> {
 }
 
 #[test]
+fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> {
+    let scratch = root()
+        .join("target/row-recycle-anchors")
+        .join(format!("pid-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let bin = scratch.join("bin");
+    fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    fs::create_dir_all(scratch.join("out")).map_err(|e| e.to_string())?;
+    let fake_xcrun = bin.join("xcrun");
+    fs::write(&fake_xcrun, "#!/bin/sh\nexit 0\n").map_err(|e| e.to_string())?;
+    fs::set_permissions(&fake_xcrun, fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
+    let links = scratch.join("Links.swift");
+    fs::write(
+        &links,
+        "@inline(__always) func attachAcceptanceSuites() {}\n",
+    )
+    .map_err(|e| e.to_string())?;
+
+    let swift_dir = root().join("apple/swift");
+    let sources = [
+        links.clone(),
+        swift_dir.join("RowRecycle.swift"),
+        swift_dir.join("Applier.swift"),
+        swift_dir.join("ApplierTake.swift"),
+        swift_dir.join("Reports.swift"),
+        swift_dir.join("Hover.swift"),
+        swift_dir.join("ImageView.swift"),
+        swift_dir.join("ImageHost.swift"),
+    ];
+    let fixtures = root().join("apple/tool/tests/list/row_recycle");
+    let cases = [
+        ("", ""),
+        ("no-recycle", ""),
+        ("field-pair", ""),
+        ("", "press"),
+        ("", "highlight"),
+        ("", "access"),
+        ("", "adopt-rebuilt"),
+        ("", "unchecked-index"),
+        ("", "early-mutation"),
+        ("", "scroll"),
+        ("", "hover"),
+        ("", "image"),
+        ("", "image-asks"),
+    ];
+    for (mode, seed) in cases {
+        let mut cmd = Command::new("python3");
+        cmd.arg(fixtures.join("xcrun.py"))
+            .args(["--sdk", "iphonesimulator", "swiftc"]);
+        for src in &sources {
+            cmd.arg(src);
+        }
+        cmd.args(["-o", scratch.join("out/Hello").to_str().unwrap()])
+            .env("EXACT_ROW_RECYCLE_TOOL_PATH", &bin)
+            .env("EXACT_ROW_RECYCLE_FIXTURES", &fixtures)
+            .env("EXACT_ROW_RECYCLE_MODE", mode)
+            .env("EXACT_ROW_RECYCLE_SEED", seed);
+        let output = cmd.output().map_err(|e| e.to_string())?;
+        assert!(
+            output.status.success(),
+            "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&scratch);
+    Ok(())
+}
+
+#[test]
 #[ignore = "exercises row recycling, 200-item tree equality, refusal invariance, and all 7 reset surfaces with W1 seeds in development and release on a simulator"]
 fn row_recycle_resets_all_surfaces_and_matches_fresh_trees_in_dev_and_release() -> Result<()> {
     if std::env::var_os("EXACT_TEST_BOOTED_SIMULATOR").is_some() {

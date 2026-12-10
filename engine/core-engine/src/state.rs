@@ -288,6 +288,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) key_receiver_installed: bool,
     #[cfg(all(exact_native, not(exact_core_no_std)))]
     pub(super) dialogs: dialogs::DialogState,
+    /// Opt-in row-pair matcher callback installed only by Apple list sessions (`LLP 1251.000`, P9).
+    #[cfg(not(target_os = "android"))]
+    pub(super) row_pairs: Option<RowPairConfig>,
 }
 
 impl<const SELECT: u32> PublicationState<SELECT> {
@@ -311,6 +314,8 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             key_receiver_installed: false,
             #[cfg(all(exact_native, not(exact_core_no_std)))]
             dialogs: dialogs::DialogState::default(),
+            #[cfg(not(target_os = "android"))]
+            row_pairs: None,
         }
     }
 

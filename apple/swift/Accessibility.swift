@@ -94,6 +94,7 @@ import UIKit
       accessObjects.removeValue(forKey: id)
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
+      containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
       view.accessibilityViewIsModal = false
     }

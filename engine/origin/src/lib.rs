@@ -21,6 +21,8 @@ use exact_collection_door::{
     collection_id, CollectionKind, CollectionOp, CollectionReply, CollectionWork, Collections,
     Edit, EditDelivery, EditReply, OperationId, OriginHead, OriginRefusal, ReplaceRefusal, Write,
 };
+#[cfg(not(target_os = "android"))]
+pub use exact_core_engine::RowPairConfig;
 use exact_core_engine::{Capability as CoreCapability, CoreEngine, HostInputs};
 use exact_core_plan::{Links, StyleColumn};
 use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
@@ -225,6 +227,13 @@ pub struct Collecting {
 const SHAPE_VERSION: u32 = 1;
 
 impl Collecting {
+    /// Enable or disable opt-in virtualized list row replacement pairs on the inner engine
+    /// (`LLP 1251.000`).
+    #[cfg(not(target_os = "android"))]
+    pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>) {
+        self.engine.set_row_pairs(config);
+    }
+
     /// Open an ascending primary-key origin or a flat served collection with
     /// [`CollectionLinks::FLAT`]: a declaration that needs another entry is refused by name,
     /// and [`Collecting::new_selected`] opens it with the links its build emitted.

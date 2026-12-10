@@ -51,6 +51,7 @@ final class SceneImageView: UIImageView {
     frame = .zero
     cancelImage()
     source = ""
+    label = nil
     kind = 0
     fit = 0
     loader = nil

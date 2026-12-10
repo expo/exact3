@@ -20,6 +20,11 @@ extension SessionView {
     }
     (view.accessibilityIdentifier, view.accessibilityElements) = (nil, nil)
     if #available(iOS 17.0, *) { view.automationElements = nil }
+    (view.accessibilityElementsHidden, view.accessibilityLabel) = (false, nil)
+    let isLabel = view is UILabel
+    (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
+      isLabel, isLabel ? .staticText : [], .unspecified
+    )
     resetRecycledAccess(id, view)
     resetRecycledHover(view)
     resetRecycledColourScope(id, view)
@@ -34,13 +39,7 @@ extension SessionView {
     guard isPoolableView(vt), (pool.views[k]?.count ?? 0) < 128 else { return false }
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
-    (view.isHidden, view.alpha, view.accessibilityElementsHidden, view.accessibilityLabel) = (
-      false, 1, false, nil
-    )
-    let isLabel = view is UILabel
-    (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
-      isLabel, isLabel ? .staticText : [], .unspecified
-    )
+    (view.isHidden, view.alpha) = (false, 1)
     (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     view.removeFromSuperview()

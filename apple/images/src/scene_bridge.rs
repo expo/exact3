@@ -83,6 +83,24 @@ impl CoreImageScene {
         engine: &mut CoreEngine,
         accessible: bool,
     ) -> Result<Option<scene::Revision>, String> {
+        self.take_inner(engine, accessible, false)
+    }
+
+    #[cfg(feature = "reports")]
+    pub fn take_paired_with_access(
+        &mut self,
+        engine: &mut CoreEngine,
+        accessible: bool,
+    ) -> Result<Option<scene::Revision>, String> {
+        self.take_inner(engine, accessible, true)
+    }
+
+    fn take_inner(
+        &mut self,
+        engine: &mut CoreEngine,
+        accessible: bool,
+        paired: bool,
+    ) -> Result<Option<scene::Revision>, String> {
         if self.producer.taken {
             return Ok(None);
         }
@@ -93,20 +111,21 @@ impl CoreImageScene {
         }
         if let Some(inner_rev) = &inner {
             let h = inner_rev.header;
-            if self.producer.snapshot().header.revision == 0
-                && self.producer.generation != h.generation
-            {
+            if self.producer.generation != h.generation {
                 self.producer.inner = scene::Producer::new(h.session, h.generation)?;
                 self.producer.generation = h.generation;
             }
         }
-        let Some(core_tables) = engine.project_tables()? else {
+        let Some((core_tables, images, vectors, list_parents)) =
+            engine.project_companion_snapshot()?
+        else {
             return Ok(None);
         };
-        let (images, vectors) = engine.image_and_vector_rows()?;
         self.with_access = accessible;
         let tables = convert_tables(core_tables, &images, &vectors, accessible)?;
-        let Some(rev) = self.producer.inner.walked(tables)? else {
+        #[allow(unused_mut)]
+        let Some(mut rev) = self.producer.inner.walked(tables)?
+        else {
             if let Some(inner_rev) = inner {
                 let h = inner_rev.header;
                 let ack = Acknowledgement::new(h.session, h.revision, h.generation);
@@ -115,21 +134,21 @@ impl CoreImageScene {
             }
             return Ok(None);
         };
+        #[cfg(feature = "reports")]
+        if paired && rev.header.whole == 0 && !rev.removals.is_empty() && !list_parents.is_empty() {
+            if let Some(held) = self.producer.inner.acknowledged_tables() {
+                rev.replaces =
+                    scene::row_pairs::collect_from_revision(held, &rev, &list_parents, None);
+            }
+        }
+        #[cfg(not(feature = "reports"))]
+        let _ = (paired, list_parents);
         if let Some(inner_rev) = inner {
             let h = inner_rev.header;
             self.inner_flight = Some(Acknowledgement::new(h.session, h.revision, h.generation));
         }
         self.producer.taken = true;
         Ok(Some(rev))
-    }
-
-    #[cfg(feature = "reports")]
-    pub fn take_paired_with_access(
-        &mut self,
-        engine: &mut CoreEngine,
-        accessible: bool,
-    ) -> Result<Option<scene::Revision>, String> {
-        self.take_with_access(engine, accessible)
     }
 
     fn check_flight(&self, a: Acknowledgement) -> Result<(), Verdict> {
@@ -473,4 +492,149 @@ fn convert_tables(
         items,
         sides,
     })
+}
+
+#[cfg(all(test, feature = "reports"))]
+mod row_pairs_tests {
+    use super::*;
+
+    struct Fixed;
+    impl Platform for Fixed {
+        fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+            Metrics::new((text.len() as f32) * (size / 2.), size, size * 0.75)
+        }
+    }
+
+    #[test]
+    fn take_paired_emits_image_list_pairs_while_take_with_access_emits_none_and_fields_stay_unpaired(
+    ) {
+        let cards_src = include_str!("../../tool/tests/list/row_recycle/cards.contract");
+        let cards_plan = contract::compile(cards_src).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 17.,
+        };
+        let mut engine =
+            exact_apple_session::core_engine(&cards_plan, 77, Box::new(Fixed), viewport).unwrap();
+        assert_eq!(engine.open("/").unwrap(), "/");
+        let mut companion = CoreImageScene::new(77).unwrap();
+
+        // First revision is whole: 0 pairs.
+        let whole = companion
+            .take_paired_with_access(&mut engine, false)
+            .unwrap()
+            .expect("initial image scene");
+        assert_eq!(whole.header.whole, 1);
+        assert!(whole.replaces.is_empty());
+        let h = whole.header;
+        assert_eq!(
+            companion.acknowledge(
+                &mut engine,
+                Acknowledgement::new(h.session, h.revision, h.generation)
+            ),
+            Verdict::Accepted
+        );
+
+        // Scroll to swap rows: `take_paired_with_access` must emit pairs over `Kind::Image` subtrees.
+        let list_id = companion
+            .producer
+            .snapshot()
+            .tables()
+            .items
+            .iter()
+            .find(|i| i.node.flags & scene::flag::SCROLLS != 0)
+            .expect("list scroller")
+            .node
+            .node;
+        let list_gen = companion
+            .producer
+            .snapshot()
+            .item(list_id)
+            .unwrap()
+            .node
+            .generation;
+        let value = "640".as_bytes().to_vec();
+        let record = exact_core_scene::Observation {
+            session: h.session,
+            revision: h.revision,
+            generation: h.generation,
+            node: list_id,
+            node_generation: list_gen,
+            interaction: 0,
+            kind: exact_core_scene::Observed::Scroll as u32,
+            phase: exact_core_scene::Phase::Changed as u32,
+            value_offset: 0,
+            value_count: value.len() as u32,
+        };
+        assert_eq!(
+            engine.post(Event::Observed { record, value }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+
+        let delta = companion
+            .take_paired_with_access(&mut engine, false)
+            .unwrap()
+            .expect("paired image delta");
+        assert_eq!(delta.header.whole, 0);
+        assert!(
+            !delta.replaces.is_empty(),
+            "CoreImageScene::take_paired_with_access must emit row pairs for cards.contract"
+        );
+        assert!(
+            delta
+                .nodes
+                .iter()
+                .any(|n| n.kind == scene::Kind::Image as u32),
+            "companion revision must carry Kind::Image nodes"
+        );
+        let dh = delta.header;
+        assert_eq!(
+            companion.acknowledge(
+                &mut engine,
+                Acknowledgement::new(dh.session, dh.revision, dh.generation)
+            ),
+            Verdict::Accepted
+        );
+
+        // Unpaired `take_with_access` must emit 0 pairs on the next scroll.
+        let list_gen2 = companion
+            .producer
+            .snapshot()
+            .item(list_id)
+            .unwrap()
+            .node
+            .generation;
+        let value2 = "1280".as_bytes().to_vec();
+        let record2 = exact_core_scene::Observation {
+            session: dh.session,
+            revision: dh.revision,
+            generation: dh.generation,
+            node: list_id,
+            node_generation: list_gen2,
+            interaction: 0,
+            kind: exact_core_scene::Observed::Scroll as u32,
+            phase: exact_core_scene::Phase::Changed as u32,
+            value_offset: 0,
+            value_count: value2.len() as u32,
+        };
+        assert_eq!(
+            engine.post(Event::Observed {
+                record: record2,
+                value: value2,
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let unpaired = companion
+            .take_with_access(&mut engine, false)
+            .unwrap()
+            .expect("unpaired image delta");
+        assert_eq!(unpaired.header.whole, 0);
+        assert!(
+            unpaired.replaces.is_empty(),
+            "unpaired take_with_access must emit 0 pairs"
+        );
+    }
 }

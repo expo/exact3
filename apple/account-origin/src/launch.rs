@@ -121,13 +121,18 @@ impl Launch<NativeDirectory> {
     ) -> Result<Self, String> {
         let (auth, grants) = read_record(record)?;
         let read = CollectionPlan::decode_extended;
-        let _opened = CollectionPlan::decode_with_account(&envelope, Admission::Open, read)
+        let opened = CollectionPlan::decode_with_account(&envelope, Admission::Open, read)
             .map_err(|error| error.to_string())?;
+        #[cfg(not(target_os = "android"))]
+        let row_pairs = exact_apple_session::plan_has_list(opened.plan())
+            .then(exact_apple_session::default_row_pairs);
         let product = Product {
             session: SESSION,
             viewport,
             platform: Rc::new(move || Box::new(Lent(measure))),
             draw: Rc::new(draw),
+            #[cfg(not(target_os = "android"))]
+            row_pairs,
         };
         let config = DoorConfig {
             auth,

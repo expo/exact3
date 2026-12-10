@@ -480,8 +480,8 @@ private final class ListWindowWork {
         "\(label): UIKit order \(after.viewOrder) differs from scene \(after.sceneOrder), or a row's labels are out of order"
       )
     }
-    if before.ids.count < 27 || before.ids.count > 39 || after.ids.count < 27
-      || after.ids.count > 39
+    if before.ids.count < 27 || before.ids.count > 52 || after.ids.count < 27
+      || after.ids.count > 52
     {
       failures.append(
         "\(label): \(entered.count) entering, \(before.ids.count) before, \(after.ids.count) after")
@@ -523,12 +523,36 @@ private final class ListWindowWork {
       guard let row = host.views[id] else { continue }
       let children = managed(row)
       ids.formUnion(children)
-      nested = nested && children.count == 2 && children == sceneViews(snapshot.children(id))
-      guard !row.isHidden, let title = (row.subviews.first as? UILabel)?.text,
+      // Direct scroll children include promoted gap spacers (0 children) and listitem wrappers
+      // (wrapping the authored `column` row view, which holds the 2 labels).
+      let rowBox: UIView?
+      let labelViews: [UInt32]
+      let labelScene: [UInt32]
+      if snapshot.role(id) == .listitem {
+        let inner = children.first.flatMap { host.views[$0] }
+        let innerKids = inner.map(managed) ?? []
+        ids.formUnion(innerKids)
+        rowBox = inner
+        labelViews = innerKids
+        labelScene = children.first.map { sceneViews(snapshot.children($0)) } ?? []
+        nested =
+          nested && children.count == 1 && children == sceneViews(snapshot.children(id))
+          && labelViews.count == 2 && labelViews == labelScene
+      } else if children.isEmpty {
+        // Gap spacer promoted to a UIView under the scroll view.
+        continue
+      } else {
+        rowBox = row
+        labelViews = children
+        labelScene = sceneViews(snapshot.children(id))
+        nested = nested && labelViews.count == 2 && labelViews == labelScene
+      }
+      guard let rowBox, !rowBox.isHidden, let title = (rowBox.subviews.first as? UILabel)?.text,
         title.hasPrefix("Row "), let number = Int(title.dropFirst(4))
       else { continue }
       rows.append(number)
-      let overlap = row.frame.intersection(scroll.bounds)
+      let frame = rowBox === row ? row.frame : rowBox.convert(rowBox.bounds, to: scroll)
+      let overlap = frame.intersection(scroll.bounds)
       if overlap.width > 0 && overlap.height > 0 { visible.append(number) }
     }
     return Window(

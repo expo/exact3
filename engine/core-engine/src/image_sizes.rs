@@ -87,6 +87,39 @@ where
         Ok(Some(projection.tables))
     }
 
+    /// Single-walk companion snapshot returning projected scene tables, image/vector rows, and
+    /// active virtualized list container node IDs using one consistent `NodeNumbers` map
+    /// (`LLP 1251.000`).
+    #[cfg(not(target_os = "android"))]
+    #[allow(clippy::type_complexity)]
+    pub fn project_companion_snapshot(
+        &self,
+    ) -> Result<
+        Option<(
+            exact_scene::Tables,
+            Vec<ImageNodeRow>,
+            Vec<VectorNodeRow>,
+            Vec<u32>,
+        )>,
+        String,
+    > {
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        let core = session.core();
+        let style_reader = session.style_reader();
+        let reader = style_reader.reader();
+        let mut numbers = self.view.numbers.clone();
+        let projection =
+            self.view
+                .sites
+                .project::<EDITS>(&style_reader, &self.view.entries, &mut numbers)?;
+        let (images, vectors) =
+            self.collect_image_and_vector_rows(core, &style_reader, &reader, &numbers)?;
+        let list_parents = self.virtualized_list_node_ids_with(&numbers);
+        Ok(Some((projection.tables, images, vectors, list_parents)))
+    }
+
     /// Snapshot all currently mounted `Image` and `Svg`/`SvgPart` side rows for hosts that
     /// project companion image/vector tables.
     pub fn image_and_vector_rows(&self) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
@@ -101,6 +134,16 @@ where
             self.view
                 .sites
                 .project::<EDITS>(&style_reader, &self.view.entries, &mut numbers)?;
+        self.collect_image_and_vector_rows(core, &style_reader, &reader, &numbers)
+    }
+
+    fn collect_image_and_vector_rows(
+        &self,
+        core: &exact_core::CoreSession,
+        style_reader: &exact_core_plan::paint::Reader<'_>,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        numbers: &exact_core::scene_names::NodeNumbers,
+    ) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
         #[cfg(exact_canvas_images)]
         let portable = self.view.sites.portable_symbols;
         #[cfg(not(exact_canvas_images))]

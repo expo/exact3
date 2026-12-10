@@ -479,6 +479,8 @@ pub fn product(draws: Rc<Cell<u128>>) -> Product {
             draws.set(next + 1);
             next.to_be_bytes()
         }),
+        #[cfg(not(target_os = "android"))]
+        row_pairs: None,
     }
 }
 

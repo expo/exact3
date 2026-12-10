@@ -2994,7 +2994,7 @@
       "rust": "Replace",
       "swift": "ExactSceneReplace",
       "sparse": true,
-      "doc": "List row roots the engine paired (LLP 1078): each created `node` may take the views of the removed `from`, and its descendants those of `from`'s, in order; both subtrees have the same node kinds in the same order with the same child counts. Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+      "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
     }
   ],
   "records": [

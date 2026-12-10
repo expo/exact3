@@ -649,3 +649,84 @@ fn snapshot_tracks_modals_scroll_extent_and_lazy_order() {
 
     unsafe { exact_snapshot_free(snap) };
 }
+
+#[test]
+fn styled_selected_with_lists_registry_emits_row_pairs_while_without_lists_emits_none() {
+    let source = r#"component App:
+  state rows: number[] = range(100)
+  view:
+    column width=320 height=240:
+      list virtualized=true height=96 width=320 estimated-item-height=32:
+        for i in rows key=i:
+          column height=32:
+            text `Row ${i}` height=16
+            text `Sub ${i}` height=16
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let viewport = Viewport {
+        width: 320.,
+        height: 240.,
+        font: 16.,
+    };
+    struct StyledFixed;
+    impl exact_scene::text::StyledPlatform for StyledFixed {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+            let size = r.runs[0].style.font_size;
+            Metrics::new((text.len() as f32) * (size / 2.), size, size * 0.75)
+        }
+    }
+
+    let run = |select_lists: bool| {
+        let mut links = crate::links::Registry::core();
+        if select_lists {
+            links.select_lists();
+        }
+        let mut session = Session::boot_styled_selected::<false>(
+            &plan,
+            if select_lists { 801 } else { 802 },
+            viewport,
+            Box::new(StyledFixed),
+            links,
+        )
+        .unwrap();
+        let whole = presented(&mut session);
+        let list_id = whole
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::SCROLLS != 0)
+            .expect("list scroller")
+            .node;
+        let list_gen = whole
+            .nodes
+            .iter()
+            .find(|n| n.node == list_id)
+            .unwrap()
+            .generation;
+        let value = "640".as_bytes().to_vec();
+        let record = exact_scene::Observation {
+            session: whole.header.session,
+            revision: whole.header.revision,
+            generation: whole.header.generation,
+            node: list_id,
+            node_generation: list_gen,
+            interaction: 0,
+            kind: exact_scene::Observed::Scroll as u32,
+            phase: exact_scene::Phase::Changed as u32,
+            value_offset: 0,
+            value_count: value.len() as u32,
+        };
+        assert!(session.post(Event::Observed { record, value }));
+        assert_eq!(session.engine().unwrap().run(), Verdict::Accepted);
+        presented(&mut session).replaces
+    };
+
+    assert!(
+        run(false).is_empty(),
+        "boot_styled_selected without select_lists must emit 0 pairs"
+    );
+    assert!(
+        !run(true).is_empty(),
+        "boot_styled_selected with select_lists must emit row pairs"
+    );
+}

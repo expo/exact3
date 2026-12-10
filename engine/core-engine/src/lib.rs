@@ -226,6 +226,72 @@ pub struct CoreEngine<
 
 pub use data::SurfaceMessage;
 
+/// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).
+/// Installed only by Apple list constructors so `CoreEngine` never statically references
+/// `exact_scene::row_pairs::collect_from_revision` or sorts `held_pos` in non-list builds.
+#[cfg(not(target_os = "android"))]
+#[derive(Clone, Copy)]
+pub struct RowPairConfig {
+    pub collect: fn(
+        &exact_scene::Tables,
+        Option<&exact_core::scene_names::PublishedRows>,
+        &exact_core::scene_names::NodeNumbers,
+        &[u32],
+        &exact_scene::Revision,
+    ) -> Vec<exact_scene::Replace>,
+}
+
+/// Default Apple list row-pair collector (`LLP 1251.000`).
+/// Kept out of `CoreEngine` publication paths and referenced only through `RowPairConfig`
+/// from Apple list entry points so `-dead_strip` eliminates both the matcher and `held_pos`
+/// indexing/sorting from `apps/hello` and `apps/notes` (`P9`).
+#[cfg(not(target_os = "android"))]
+pub fn collect_core_row_pairs(
+    held: &exact_scene::Tables,
+    held_rows: Option<&exact_core::scene_names::PublishedRows>,
+    held_numbers: &exact_core::scene_names::NodeNumbers,
+    list_parents: &[u32],
+    rev: &exact_scene::Revision,
+) -> Vec<exact_scene::Replace> {
+    let held_pos_buf = held_rows.map(|rows| {
+        let node_table = exact_scene::Table::Node as u32;
+        let mut pos = Vec::with_capacity(list_parents.len() + rev.removals.len());
+        let mut push = |node_id: u32| {
+            if let Some(slot) = held_numbers.id(node_id) {
+                if let Some(idx) = rows.index(slot) {
+                    pos.push((node_id, idx));
+                }
+            }
+        };
+        for &p in list_parents {
+            push(p);
+        }
+        for r in &rev.removals {
+            if r.table == node_table {
+                push(r.key as u32);
+            }
+        }
+        pos.sort_unstable_by_key(|&(id, _)| id);
+        pos.dedup_by_key(|&mut (id, _)| id);
+        pos
+    });
+    exact_scene::row_pairs::collect_from_revision(held, rev, list_parents, held_pos_buf.as_deref())
+}
+
+#[cfg(not(target_os = "android"))]
+impl RowPairConfig {
+    pub const DEFAULT: Self = Self {
+        collect: collect_core_row_pairs,
+    };
+}
+
+#[cfg(not(target_os = "android"))]
+impl core::fmt::Debug for RowPairConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RowPairConfig(..)")
+    }
+}
+
 /// What a host supplies at construction: its viewport, the styled text measurement the
 /// platform engine also receives, and the kernel text-style column its platform shows.
 pub struct HostInputs {

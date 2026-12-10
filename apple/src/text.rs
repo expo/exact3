@@ -163,7 +163,17 @@ impl Session {
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::boot_core_styled(bytes, id, viewport, measure, links.open_at_creation)
+        {
+            #[cfg(not(exact_core_no_std))]
+            links.check_session_bytes(bytes)?;
+            let column = crate::core_product::COLUMN;
+            #[allow(unused_mut)]
+            let mut engine =
+                crate::core_product::engine_styled(bytes, id, measure, viewport, column)?;
+            #[cfg(not(target_os = "android"))]
+            engine.set_row_pairs(links.row_pairs);
+            Self::prepare(engine, links.open_at_creation)
+        }
     }
 }
 /// # Safety

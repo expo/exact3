@@ -21,6 +21,9 @@ pub struct Product {
     pub platform: Rc<dyn Fn() -> Box<dyn Platform>>,
     /// A fresh row key for each add.
     pub draw: Rc<dyn Fn() -> [u8; 16]>,
+    /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`).
+    #[cfg(not(target_os = "android"))]
+    pub row_pairs: Option<exact_engine_origin::RowPairConfig>,
 }
 
 impl Product {
@@ -35,7 +38,12 @@ impl Product {
             };
             let (session, viewport) = (self.session, self.viewport);
             let platform = (self.platform)();
-            Collecting::opened_with_accounts(selection, session, platform, viewport, origin)
+            #[allow(unused_mut)]
+            let mut collecting =
+                Collecting::opened_with_accounts(selection, session, platform, viewport, origin)?;
+            #[cfg(not(target_os = "android"))]
+            collecting.set_row_pairs(self.row_pairs);
+            Ok(collecting)
         })
     }
 }

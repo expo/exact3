@@ -127,6 +127,7 @@ pub(super) fn native_flags<const SELECT: u32>(
         flags |= field_flags(&sites.plan, site, props, sites.submit);
     }
     if sites.hover
+        && site.declaration != exact_core_plan::lists::VIEW
         && sites
             .plan
             .node(NodesId(site.declaration))

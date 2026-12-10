@@ -84,7 +84,7 @@ extension SessionView {
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   @inline(__always)
   func fieldCompletionInputSettled<T>(_ id: T) {}
-  @inline(__always) func textInputListensFocus<T>(_ flags: T, _ kind: SceneNativeEvent) -> Bool {
+  @inline(__always) func textInputListensFocus<T, K>(_ flags: T, _ kind: K) -> Bool {
     true
   }
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
@@ -97,7 +97,7 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
-  @inline(__always) func textInputFocus<T>(_ input: T, _ kind: SceneNativeEvent) {}
+  @inline(__always) func textInputFocus<T, K>(_ input: T, _ kind: K) {}
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
@@ -250,10 +250,12 @@ extension SessionView: UITextFieldDelegate {
       return flags & SceneFlag.fieldReadonly == 0
         && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
     }
-    func textInputListensFocus(_ flags: UInt32, _ kind: SceneNativeEvent) -> Bool {
-      flags & SceneFlag.fieldPolicy == 0
-        || flags & (kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur) != 0
-    }
+    #if CANVAS_FIELD_EVENTS
+      func textInputListensFocus(_ flags: UInt32, _ kind: SceneNativeEvent) -> Bool {
+        flags & SceneFlag.fieldPolicy == 0
+          || flags & (kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur) != 0
+      }
+    #endif
     func textInputReadsValue(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy == 0
         || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
@@ -331,13 +333,17 @@ extension SessionView: UITextFieldDelegate {
   }
   func textInputDidBegin(_ input: TextInputView) {
     beginTextInputChange(UInt32(clamping: input.tag), input)
-    textInputFocus(input, .focus)
+    #if CANVAS_FIELD_EVENTS
+      textInputFocus(input, SceneNativeEvent.focus)
+    #endif
   }
   func textInputDidEnd(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
     finishTextInputChange(id, input)
     clearTextInputHeldKeys(id)
-    textInputFocus(input, .blur)
+    #if CANVAS_FIELD_EVENTS
+      textInputFocus(input, SceneNativeEvent.blur)
+    #endif
   }
   func textInputDidChangeSelection(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
