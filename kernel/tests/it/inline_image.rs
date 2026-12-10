@@ -93,7 +93,7 @@ fn frame(k: &Kernel, id: u32) -> Frame {
 }
 
 fn close(a: f32, b: f32) -> bool {
-    (a - b).abs() < 1e-3
+    (a - b).abs() <= 2.0 / 64.0
 }
 
 #[test]

@@ -21,7 +21,6 @@ paths = [
     "kernel/tables",
     "kernel/style/build.rs",
     "textflow",
-    "vendor/taffy",
     "kernel/tests/it/browser_cases.rs",
     "kernel/tests/it/browser_columns.rs",
     "kernel/tests/it/browser_controls.rs",

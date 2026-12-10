@@ -90,7 +90,7 @@ impl LayoutTree {
                     self.field_minima.remove(&node);
                 }
                 if let Some(&minimum) = self.field_minima.get(&node) {
-                    style.min_size.height = taffy::LengthPercentageAuto::length(minimum);
+                    style.min_size.height = crate::taffy::LengthPercentageAuto::length(minimum);
                 }
                 self.set_style(node, style);
             } else {
@@ -134,7 +134,7 @@ impl LayoutTree {
                 visible &= self
                     .taffy
                     .style(n)
-                    .is_ok_and(|s| s.display != taffy::Display::None);
+                    .is_ok_and(|s| s.display != crate::taffy::Display::None);
                 if n == root {
                     inside = true;
                     break;
@@ -192,7 +192,7 @@ impl LayoutTree {
         for (node, minimum) in minima {
             self.field_minima.insert(node, minimum);
             let mut style = self.taffy.style(node).expect("measured node").clone();
-            let next = taffy::LengthPercentageAuto::length(minimum);
+            let next = crate::taffy::LengthPercentageAuto::length(minimum);
             if style.min_size.height != next {
                 style.min_size.height = next;
                 self.set_style(node, style);
@@ -226,7 +226,7 @@ pub(super) fn text(
     }
 }
 
-fn add_chrome(style: &mut taffy::Style, chrome: FieldChrome) {
+fn add_chrome(style: &mut crate::taffy::Style, chrome: FieldChrome) {
     // Authored borders are absolute lengths. Chrome is kept in a separate
     // record, but is represented as additional border inset inside Taffy so
     // parents, flex/grid probes and constraints all see the full outer frame.
@@ -236,7 +236,7 @@ fn add_chrome(style: &mut taffy::Style, chrome: FieldChrome) {
         (&mut style.border.bottom, chrome.bottom),
         (&mut style.border.left, chrome.left),
     ] {
-        *edge = taffy::LengthPercentage::length(
+        *edge = crate::taffy::LengthPercentage::length(
             edge.resolve_or_zero(None, crate::style::resolve_calc) + extra,
         );
     }
@@ -249,7 +249,7 @@ pub(super) fn minimum(
     arena: &NodeArena,
     slot: u32,
     inputs: LayoutInput,
-    style: &taffy::Style,
+    style: &crate::taffy::Style,
     chrome: FieldChrome,
 ) -> Option<f32> {
     if chrome.minimum_height == 0.0
@@ -263,7 +263,7 @@ pub(super) fn minimum(
         + style
             .border
             .resolve_or_zero(inputs.parent_size.width, crate::style::resolve_calc);
-    let floor = if style.box_sizing == taffy::BoxSizing::ContentBox {
+    let floor = if style.box_sizing == crate::taffy::BoxSizing::ContentBox {
         (chrome.minimum_height - inset.top - inset.bottom).max(0.0)
     } else {
         chrome.minimum_height

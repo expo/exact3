@@ -408,9 +408,17 @@ pub(crate) fn record_node<S: Sink>(
     }
     if flags & flag::SCROLLS != 0 && !n.children().is_empty() {
         let env = kernel.env_of(node);
-        let overflow = exact_kernel::StyleTaffy::to_taffy(n.style, n.node_type, &env).overflow;
+        let s = n.style;
+        let overflow_y =
+            if !s.mask.has(exact_kernel::StyleId::OverflowY) && n.node_type.scrolls_by_default() {
+                exact_kernel::Overflow::Auto
+            } else {
+                s.overflow_y
+            };
+        let overflow_x = s.overflow_x.computed(overflow_y);
+        let overflow_y = overflow_y.computed(s.overflow_x);
         // The kernel's solver default is visible; Clip also clips without scrolling.
-        let clips = [overflow.x, overflow.y].map(|v| v != Default::default());
+        let clips = [overflow_x, overflow_y].map(|v| v != exact_kernel::Overflow::Visible);
         if clips[0] != clips[1] {
             return Err(format!(
                 "node {node} has one-axis overflow clipping; add an axis-aware clip record before publishing it"

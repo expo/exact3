@@ -12,8 +12,6 @@ browser_limit = 4
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus" = "The shell command and its preparation retain Cargo build ownership."
 "cd semantics && lake build" = "The shell command and its preparation retain Cargo build ownership."
 "cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = "The shell command and its preparation retain Cargo build ownership."
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel" = "The standalone workspace compiles its declared targets."
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse" = "The standalone workspace compiles its declared targets."
 
 [settings.hourly_tools]
 
@@ -30,8 +28,6 @@ browser_limit = 4
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus" = ["build-directory"]
 "cd semantics && lake build" = ["build-directory"]
 "cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = ["build-directory"]
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel" = ["build:taffy"]
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse" = ["build:taffy"]
 "bun canvas/tests/cases.mjs --chrome" = ["build-directory","browser","bun-install"]
 "cargo run -p contract-difftest -- corpus" = ["build-directory"]
 "cargo test -p contract-difftest --no-fail-fast" = ["build-directory"]

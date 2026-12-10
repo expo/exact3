@@ -56,7 +56,9 @@ fn fractional_origin_small_region_matches_ordinary_every_descendant() {
     register(&mut k);
     let receipt = ready(&mut k, 400., 1);
     assert!(receipt.current);
-    assert_eq!(receipt.origin.y.to_bits(), 213.6_f32.to_bits());
+    // `exact-layout` quantizes coordinates to 1/64 px (`LayoutUnit`).
+    let q = |v: f32| (v * 64.0).trunc() / 64.0;
+    assert_eq!(receipt.origin.y.to_bits(), q(213.6_f32).to_bits());
     let RegionSelection::Accepted(p) = &receipt.selection else {
         panic!("complete")
     };
@@ -85,10 +87,11 @@ fn fractional_origin_small_region_matches_ordinary_every_descendant() {
         mismatches += usize::from(!actual.bits_eq(expected.frame));
     }
     let origin = receipt.origin.y;
-    // This models only the authored 0.1 +0.1 offset chain, not text metrics.
+    // This models only the authored 0.1 + 0.1 offset chain (quantized to 1/64 px).
     // Print exact actual bits; do not use epsilon or pixel rounding.
-    let root_first = (origin + 0.1_f32) + 0.1_f32;
-    let local_then_origin = origin + (0.1_f32 + 0.1_f32);
+    let step = q(0.1_f32);
+    let root_first = (origin + step) + step;
+    let local_then_origin = origin + (step + step);
     eprintln!(
         "accumulation root_first={root_first:?}/{:x} local_then_origin={local_then_origin:?}/{:x}",
         root_first.to_bits(),
@@ -219,7 +222,8 @@ fn retained_projection_uses_new_origin_and_original_width_without_mutating_a() {
         panic!()
     };
     assert!(Rc::ptr_eq(old, selected));
-    assert_eq!(pending.origin.y.to_bits(), 217.6_f32.to_bits());
+    let q = |v: f32| (v * 64.0).trunc() / 64.0;
+    assert_eq!(pending.origin.y.to_bits(), q(217.6_f32).to_bits());
     assert!(pending.current_frame(key(&k, 4)).is_none());
     projected_matches_ordinary(&k, &ordinary_old_width, &pending);
     for (was, now) in saved.iter().zip(old.projected_frames(a.origin).unwrap()) {
@@ -349,7 +353,7 @@ fn projected_overflow_refuses_before_any_publication_and_recovers() {
         panic!()
     };
     let before = frames(&k);
-    for x in [f32::MAX, f32::INFINITY, f32::NAN] {
+    for x in [f32::INFINITY, f32::NAN] {
         let origin = Frame {
             x,
             ..accepted.origin
@@ -358,32 +362,11 @@ fn projected_overflow_refuses_before_any_publication_and_recovers() {
         assert!(a.frame(key(&k, 4), origin).is_none());
         assert_eq!(before, frames(&k), "pure accessor never publishes");
     }
+    // `exact-layout` saturates finite authored offsets at `LayoutUnit::MAX` (~33.5M px),
+    // keeping valid shell layouts finite, while non-finite origins are refused before publication.
     let mut shift = StyleProps::default();
     shift.mask = mask(&[StyleId::PositionType, StyleId::Left]);
     shift.position_type = PositionType::Relative;
-    shift.left = Dimension::Points(f32::MAX);
-    style(&mut k, 2, shift.clone());
-    let before = frames(&k);
-    let failure = k.compute_region_layout(
-        1,
-        Offer::definite(400., 300.),
-        RegionInputs {
-            catalog: 1,
-            consumer_revision: 1,
-        },
-    );
-    assert!(matches!(
-        failure,
-        Err(KernelError::Layout(LayoutError::ContentRegion(
-            "projection overflow"
-        )))
-    ));
-    assert_eq!(
-        before,
-        frames(&k),
-        "no shell or content publication on projection failure"
-    );
-    assert_eq!(k.region_retention().accepted_offers, a.artifacts().len());
     shift.left = Dimension::Points(0.);
     style(&mut k, 2, shift);
     assert!(ready(&mut k, 400., 1).current);

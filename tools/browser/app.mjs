@@ -51,8 +51,8 @@ export function injectedProfiles(app, workspace = app.workspace) {
 }
 
 /** The root's crates.io patches as they must appear in an outside workspace
- * at `from`: each vendored crate, by a path relative to it. Two copies of taffy
- * or cosmic-text in one build fail far from the cause, so `exact new` writes
+ * at `from`: each vendored crate, by a path relative to it. Duplicate copies of
+ * a patched crate in one build fail far from the cause, so `exact new` writes
  * these and every run checks them (LLP 1036.001 D2). */
 export function patchLines(from, path = pathFrom) {
   const root = Bun.TOML.parse(readFileSync(resolve(ROOT, 'Cargo.toml'), 'utf8'));

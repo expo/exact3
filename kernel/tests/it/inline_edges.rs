@@ -137,7 +137,7 @@ fn a_runs_padding_takes_room_beside_its_text() {
         ]
     );
     assert!(
-        (width(&k) - (5.0 * ADVANCE + 4.8)).abs() < 1e-3,
+        (width(&k) - (5.0 * ADVANCE + 4.8)).abs() <= 1.0 / 64.0,
         "{}",
         width(&k)
     );

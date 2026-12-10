@@ -115,6 +115,17 @@ impl PositionedBox {
         env: EnvRevision,
         tree: &dyn LayoutTree,
     ) -> Result<Self, UnitDiagnostic> {
+        Self::new_with_clearance(entry, solver, containing, LayoutSides::default(), env, tree)
+    }
+
+    pub fn new_with_clearance(
+        entry: OutOfFlow,
+        solver: Solver,
+        containing: PositioningContainer,
+        clearance: LayoutSides,
+        env: EnvRevision,
+        tree: &dyn LayoutTree,
+    ) -> Result<Self, UnitDiagnostic> {
         let containing = entry.containing_block.unwrap_or(containing);
         let rect = containing.padding_box;
         let bounds = [rect.width, rect.height];
@@ -122,7 +133,7 @@ impl PositionedBox {
         let inline = usize::from(s.writing.mode != WritingMode::HorizontalTb);
         let basis = [bounds[inline], bounds[1 - inline]];
         let calc = tree.calc_table();
-        let insets = resolve_lengths(
+        let mut insets = resolve_lengths(
             s.inset,
             [
                 Some(rect.height),
@@ -132,6 +143,22 @@ impl PositionedBox {
             ],
             calc,
         )?;
+        let credit = s.inset_credit;
+        if credit != 0 {
+            let cl = [
+                clearance.top,
+                clearance.right,
+                clearance.bottom,
+                clearance.left,
+            ];
+            for i in 0..4 {
+                if (credit & (1 << i)) != 0 && cl[i] > Z {
+                    if let Some(v) = insets[i].as_mut() {
+                        *v = (*v - cl[i]).max(Z);
+                    }
+                }
+            }
+        }
         let margin = physical_sides(
             resolve_lengths(s.margin, [Some(basis[0]); 4], calc)?.map(Option::unwrap_or_default),
         );

@@ -21,7 +21,7 @@
 use crate::arena::NodeArena;
 use crate::generated::{Direction, Display, NodeType, PropId, StyleId, VerticalAlign};
 use crate::style::{cells, Dimension, DimensionFloor as _, DimensionTaffy as _};
-use taffy::prelude::{auto, length, zero, Rect};
+use crate::taffy::prelude::{auto, length, zero, Rect};
 
 /// HTML's UA `border-spacing: 2px`: between neighbouring cells, and between
 /// the outer cells and the table's padding edge (CSS 2.1 §17.6.1).
@@ -189,7 +189,7 @@ pub(crate) fn table_of(arena: &NodeArena, slot: u32) -> Option<u32> {
 
 /// The UA sheet's layout for `slot`, over its authored rows in `s`; the
 /// grid placement is `layout/table.rs`'s, which only the table's tree knows.
-pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     let style = arena.style(slot);
     match arena.props(slot).str(PropId::SemanticTag) {
         // `margin-block: 1em`.
@@ -235,13 +235,13 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     };
     match part {
         Part::Table => {
-            s.display = taffy::style::Display::Grid;
+            s.display = crate::taffy::style::Display::Grid;
             // Shrink-to-fit in block flow, as an auto-width table is.
             s.item_is_table = true;
             // HTML's UA sheet: `box-sizing: border-box`, so a width holds
             // the spacing at the table's edges.
             if !style.mask.has(StyleId::BoxSizing) {
-                s.box_sizing = taffy::style::BoxSizing::BorderBox;
+                s.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
             }
             // Under a terminal's space rule each in whole cells on its
             // axis, as `StyleProps::lower` takes every padding and gap.
@@ -254,7 +254,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
                 top: padding(&style.padding_top, cells::ROW, down),
                 bottom: padding(&style.padding_bottom, cells::ROW, down),
             };
-            s.gap = taffy::geometry::Size {
+            s.gap = crate::taffy::geometry::Size {
                 width: length(across),
                 height: length(down),
             };
@@ -344,8 +344,8 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             s.padding = zero();
             s.margin = zero();
             s.border = zero();
-            s.overflow.x = taffy::style::Overflow::Visible;
-            s.overflow.y = taffy::style::Overflow::Visible;
+            s.overflow.x = crate::taffy::style::Overflow::Visible;
+            s.overflow.y = crate::taffy::style::Overflow::Visible;
             least(style, env, s);
         }
         Part::Cell => {
@@ -355,8 +355,8 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             // `vertical-align: middle`, the UA's for a cell; any other
             // keyword aligns a cell at its baseline (CSS 2.1 §17.5.4), its
             // first line's at the top of the cell's content.
-            if s.display == taffy::style::Display::Block {
-                use taffy::style::AlignContent;
+            if s.display == crate::taffy::style::Display::Block {
+                use crate::taffy::style::AlignContent;
                 let said = style.mask.has(StyleId::VerticalAlign);
                 s.align_content = Some(match style.rare.vertical_align {
                     VerticalAlign::Middle => AlignContent::SAFE_CENTER,
@@ -369,7 +369,11 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
 }
 
 /// HTML's UA padding of a `th` or `td`, on each side its author left unsaid.
-fn cell_padding(style: &crate::StyleProps, env: &crate::style::Env, s: &mut taffy::style::Style) {
+fn cell_padding(
+    style: &crate::StyleProps,
+    env: &crate::style::Env,
+    s: &mut crate::taffy::style::Style,
+) {
     for (id, side, cell) in [
         (StyleId::PaddingLeft, &mut s.padding.left, cells::COLUMN),
         (StyleId::PaddingRight, &mut s.padding.right, cells::COLUMN),
@@ -384,7 +388,7 @@ fn cell_padding(style: &crate::StyleProps, env: &crate::style::Env, s: &mut taff
 
 /// A row's or a cell's width and height are its least (CSS 2.1 §17.5.2.2,
 /// §17.5.3): the box fills its grid area, as a cell fills its slot.
-fn least(style: &crate::StyleProps, env: &crate::style::Env, s: &mut taffy::style::Style) {
+fn least(style: &crate::StyleProps, env: &crate::style::Env, s: &mut crate::taffy::style::Style) {
     if let Some(floor) = floor(style, env, StyleId::Width, StyleId::MinWidth) {
         s.min_size.width = floor;
         s.size.width = auto();
@@ -404,7 +408,7 @@ fn floor(
     env: &crate::style::Env,
     size: StyleId,
     least: StyleId,
-) -> Option<taffy::style::LengthPercentageAuto> {
+) -> Option<crate::taffy::style::LengthPercentageAuto> {
     let dimension = |id| match id {
         StyleId::Width => style.width.clone(),
         StyleId::Height => style.height.clone(),

@@ -306,6 +306,9 @@ pub struct GridContainerStyle {
     pub justify_items: GridAlignment,
     pub align_items: GridAlignment,
     pub flow_tolerance: GridFlowTolerance,
+    /// Optional per-container track limit override (e.g. HTML tables laid out as
+    /// grids, which allow up to `i16::MAX` rows). `None` uses `MAX_GRID_TRACKS`.
+    pub track_limit: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridAutoRepeat {
@@ -403,6 +406,12 @@ pub struct BoxStyle {
     pub grid: GridStyle,
     pub grid_container: GridContainerStyle,
     pub grid_item: GridItemStyle,
+    /// Physical native-chrome clearance inside the padding box for out-of-flow
+    /// positioned children (LLP 1123 D3). Zero unless set by a host cover.
+    pub absolute_clearance: LayoutSides,
+    /// Bitmask (top=1, right=2, bottom=4, left=8) of positioned insets that
+    /// already reference the cleared safe area and should credit clearance once.
+    pub inset_credit: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
 }
@@ -445,6 +454,8 @@ impl Default for BoxStyle {
             grid: GridStyle::default(),
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
+            absolute_clearance: LayoutSides::default(),
+            inset_credit: 0,
             resolved_deps: SubtreeDeps::default(),
         }
     }

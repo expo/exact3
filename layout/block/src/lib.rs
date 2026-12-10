@@ -179,6 +179,16 @@ pub fn block_factory_with_measured_leaves(
     Ok(Box::new(MeasuredBlockFrame::new(kind)))
 }
 
+/// Block flow for measured leaves with CSS Box Alignment 3 §6.1 block inline alignment enabled.
+pub fn block_factory_with_measured_leaves_and_alignment(
+    _: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    let mut frame = MeasuredBlockFrame::new(kind);
+    frame.justify = Some(&flow::ALIGNMENT);
+    Ok(Box::new(frame))
+}
+
 /// The inline formatting phase of one run of inline content, linked only by
 /// a frame built with it.
 pub(crate) trait InlinePhase {

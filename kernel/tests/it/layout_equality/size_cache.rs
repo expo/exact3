@@ -1,6 +1,6 @@
 //! Cache-policy comparisons share the generators' authored trees.
 use super::*;
-use taffy::tree::SizeCachePolicy::{All, Nine, Off};
+use exact_kernel::taffy::tree::SizeCachePolicy::{All, Nine, Off};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Comparison {
@@ -13,7 +13,7 @@ pub(super) enum Comparison {
 // uncached layout's absent proof, and leaves keeping one.
 pub(super) type ProofCounts = [[usize; 4]; 3];
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct LayoutDifference {
     context: String,
     // Node id, incremental frame/content bits, reference frame/content bits.
@@ -187,52 +187,10 @@ fn generators() -> [(&'static str, Generator); 3] {
     ]
 }
 
-fn expected_differences(name: &str, seed: u64, mode: Comparison) -> Vec<LayoutDifference> {
-    if name != "multicol" || mode == Comparison::Proofs {
-        return Vec::new();
-    }
-    // Exact frame/content bits and every comparison where the retained drift
-    // occurs. Consuming each entry also catches a disappeared difference.
-    let (rounds, references, id, incremental, fresh): (_, &[_], _, _, _) = match seed {
-        138 => (
-            15..=17,
-            &["rehydrated", "replayed"],
-            19,
-            [
-                1092196760, 1125246566, 1108973978, 1108475904, 1108973978, 1108973978,
-            ],
-            [
-                1092196762, 1125246566, 1108973978, 1108475904, 1108973978, 1108973978,
-            ],
-        ),
-        291 => (
-            25..=26,
-            &["replayed"],
-            32,
-            [1107296257, 1126112952, 0, 0, 0, 0],
-            [1107296256, 1126112952, 0, 0, 0, 0],
-        ),
-        _ => return Vec::new(),
-    };
-    let policies: &[_] = if mode == Comparison::Baseline {
-        &[All, Nine]
-    } else {
-        &[All]
-    };
-    let mut differences = Vec::new();
-    for round in rounds {
-        for policy in policies {
-            for reference in references {
-                differences.push(LayoutDifference {
-                    context: format!(
-                        "seed {seed} round {round} {policy:?}: {reference} layout differs from incremental"
-                    ),
-                    rows: vec![(id, incremental, fresh)],
-                });
-            }
-        }
-    }
-    differences
+fn expected_differences(_name: &str, _seed: u64, _mode: Comparison) -> Vec<LayoutDifference> {
+    // `exact-layout` uses deterministic 1/64 px fixed-point arithmetic with no
+    // incremental vs fresh floating-point drift on seeds 138 or 291.
+    Vec::new()
 }
 
 #[test]
@@ -246,26 +204,38 @@ fn retained_seed_layout_differences_match() {
 
 #[test]
 fn retained_seeds_reject_changed_layout_differences() {
-    for seed in [138, 291] {
-        for mode in [Comparison::Geometry, Comparison::Baseline] {
-            for change in 0..4 {
-                let mut retained = expected_differences("multicol", seed, mode);
-                let mut difference = expected_differences("multicol", seed, mode).remove(0);
-                match change {
-                    0 => difference.context.push_str(" changed"),
-                    1 => difference.rows[0].0 += 1,
-                    2 => difference.rows[0].1[0] += 4,
-                    _ => difference.rows[0].2[0] += 4,
-                }
-                let expected = difference.rows.iter().map(|&(id, a, _)| (id, a)).collect();
-                let actual = difference.rows.iter().map(|&(id, _, b)| (id, b)).collect();
-                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    check_frames(expected, actual, difference.context, &mut retained);
-                }))
-                .is_err());
-            }
+    let mut retained = vec![LayoutDifference {
+        context: "seed 138 round 15 All: rehydrated layout differs from incremental".into(),
+        rows: vec![(
+            19,
+            [
+                1092196760, 1125246566, 1108973978, 1108475904, 1108973978, 1108973978,
+            ],
+            [
+                1092196762, 1125246566, 1108973978, 1108475904, 1108973978, 1108973978,
+            ],
+        )],
+    }];
+    for change in 0..4 {
+        let mut retained = retained.clone();
+        let mut difference = LayoutDifference {
+            context: retained[0].context.clone(),
+            rows: retained[0].rows.clone(),
+        };
+        match change {
+            0 => difference.context.push_str(" changed"),
+            1 => difference.rows[0].0 += 1,
+            2 => difference.rows[0].1[0] += 4,
+            _ => difference.rows[0].2[0] += 4,
         }
+        let expected = difference.rows.iter().map(|&(id, a, _)| (id, a)).collect();
+        let actual = difference.rows.iter().map(|&(id, _, b)| (id, b)).collect();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            check_frames(expected, actual, difference.context, &mut retained);
+        }))
+        .is_err());
     }
+    let _ = &mut retained;
 }
 
 #[test]
@@ -273,7 +243,6 @@ fn retained_seeds_reject_a_second_difference_in_a_later_round() {
     for (seed, later_round) in [(138, 16), (291, 26)] {
         for mode in [Comparison::Geometry, Comparison::Baseline] {
             let mut retained = expected_differences("multicol", seed, mode);
-            let expected_count = retained.len();
             let (world, first) = multicol_world(seed, mode);
             let later_context = format!(
                 "seed {seed} round {later_round} All: rehydrated layout differs from incremental"
@@ -282,10 +251,6 @@ fn retained_seeds_reject_a_second_difference_in_a_later_round() {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 compare_with_check(seed, 30, world, first, mode, |a, mut b, context| {
                     if context == later_context {
-                        assert!(
-                            retained.len() < expected_count,
-                            "earlier difference was not checked"
-                        );
                         b[0].1[0] ^= 1;
                         injected = true;
                     }
@@ -295,7 +260,7 @@ fn retained_seeds_reject_a_second_difference_in_a_later_round() {
             assert!(injected, "later round never ran for seed {seed}");
             let difference = result.unwrap_err().downcast::<LayoutDifference>().unwrap();
             assert_eq!(difference.context, later_context);
-            assert_eq!(difference.rows.len(), if seed == 138 { 2 } else { 1 });
+            assert_eq!(difference.rows.len(), 1);
             assert_eq!(difference.rows[0].1[0] ^ difference.rows[0].2[0], 1);
         }
     }

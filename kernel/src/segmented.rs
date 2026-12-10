@@ -24,8 +24,8 @@
 use crate::arena::NodeArena;
 use crate::generated::{AlignItems, AlignSelf, Display, FlexDirection};
 use crate::style::metrics::{self, Column};
+use crate::taffy::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
 use crate::{ControlKind, PropId, StyleId};
-use taffy::style::{LengthPercentage as Lp, LengthPercentageAuto as Lpa};
 
 /// Where a segment sits in its group, in reading order: which of its ends
 /// are the group's.
@@ -177,7 +177,7 @@ fn metric(index: usize, column: Column) -> f32 {
 /// each segment after the first reaches back over the one before by the
 /// outline, so neighbours share one line (`Arrangement.spacedBy(-BorderWidth)`).
 /// Under the neutral look each segment keeps its own width.
-pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     let column = metrics::column();
     if !matches!(column, Column::Material | Column::Neutral) {
         return;
@@ -187,20 +187,20 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         // The track's padding is inside the group's width, as the web's
         // sheet has it (`box-sizing: border-box`).
         if !written.has(StyleId::BoxSizing) {
-            s.box_sizing = taffy::style::BoxSizing::BorderBox;
+            s.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
         }
         if !arena.grouped_row(slot) {
             hug(arena, slot, s);
         }
         if column == Column::Material && !arena.authored_layout(slot) {
-            s.display = taffy::style::Display::Grid;
-            s.grid_auto_flow = taffy::style::GridAutoFlow::Column;
+            s.display = crate::taffy::style::Display::Grid;
+            s.grid_auto_flow = crate::taffy::style::GridAutoFlow::Column;
             // `minmax(0, 1fr)`: equal shares however narrow the group, as
             // Compose's weights share the row; a bare `1fr` keeps each
             // segment's own width as its minimum and overflows.
-            s.rare.grid_auto_columns = vec![taffy::style_helpers::minmax(
-                taffy::style::MinTrackSizingFunction::length(0.0),
-                taffy::style::MaxTrackSizingFunction::fr(1.0),
+            s.rare.grid_auto_columns = vec![crate::taffy::style_helpers::minmax(
+                crate::taffy::style::MinTrackSizingFunction::length(0.0),
+                crate::taffy::style::MaxTrackSizingFunction::fr(1.0),
             )];
             if !written.has(StyleId::ColumnGap) {
                 s.gap.width = Lp::length(0.0);
@@ -235,7 +235,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
 /// as wide as its segments, in a block, a flex column or a grid alike (an
 /// automatic width would stretch there), and no wider than what holds it.
 /// In a column that would stretch it, its own width at the start.
-fn hug(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+fn hug(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     let own = arena.style(slot);
     if !own.written.has(StyleId::MaxWidth) {
         s.max_size.width = Lpa::percent(1.0);
@@ -243,7 +243,7 @@ fn hug(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     if own.written.has(StyleId::Width) {
         return;
     }
-    s.size.width = taffy::style::Dimension::max_content();
+    s.size.width = crate::taffy::style::Dimension::max_content();
     s.item_is_table = true;
     let Some(parent) = arena.parent(slot) else {
         return;
@@ -258,7 +258,7 @@ fn hug(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         && own.align_self == AlignSelf::Auto
         && matches!(holder.align_items, AlignItems::Normal | AlignItems::Stretch)
     {
-        s.align_self = Some(taffy::style::AlignSelf::START);
+        s.align_self = Some(crate::taffy::style::AlignSelf::START);
     }
 }
 

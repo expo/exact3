@@ -4,39 +4,40 @@
 use crate::generated::{
     AlignContent, AlignItems, Display, FlexDirection, FlexWrap, JustifyContent,
 };
+use crate::taffy::geometry::{Rect, Size};
+use crate::taffy::tree::{LayoutInput, LayoutOutput};
 use crate::{Frame, StyleProps};
-use taffy::geometry::{Rect, Size};
-use taffy::tree::{LayoutInput, LayoutOutput};
 
 pub(super) fn compute(
     arena: &crate::arena::NodeArena,
     slot: Option<u32>,
     inputs: LayoutInput,
-    style: &taffy::Style,
-    mut measure: impl FnMut(Size<Option<f32>>, Size<taffy::AvailableSpace>) -> Size<f32>,
+    style: &crate::taffy::Style,
+    mut measure: impl FnMut(Size<Option<f32>>, Size<crate::taffy::AvailableSpace>) -> Size<f32>,
 ) -> (LayoutOutput, Option<Frame>) {
     if !slot.is_some_and(|s| {
         arena.node_type(s) == crate::NodeType::Text && arena.style(s).display == Display::Grid
     }) {
         return (
-            taffy::compute_leaf_layout(inputs, style, crate::style::resolve_calc, measure),
+            crate::taffy::compute_leaf_layout(inputs, style, crate::style::resolve_calc, measure),
             None,
         );
     }
     // The grid algorithm sizes and places the anonymous item; the arena
     // still owns one paragraph, with no authored child box.
-    let mut tree = taffy::TaffyTree::<super::MeasureContext>::new();
+    let mut tree = crate::taffy::TaffyTree::<()>::new();
     tree.disable_rounding();
     tree.set_calc_resolver(crate::style::resolve_calc);
-    let item = tree.new_leaf(taffy::Style::default()).unwrap();
+    let item = tree
+        .new_leaf_with_context(crate::taffy::Style::default(), ())
+        .unwrap();
     let root = tree.new_with_children(style.clone(), &[item]).unwrap();
     // Its output keeps the grid's own overflow, which holds the item where
     // the grid placed it, so a scrolling ancestor reaches its lines.
-    let leaf: &mut super::LeafMeasure<'_> = &mut |input, _, _, style| {
-        taffy::compute_leaf_layout(input, style, crate::style::resolve_calc, &mut measure)
-    };
-    let output = tree.compute_boundary_with_measure(root, inputs, leaf);
-    use taffy::util::ResolveOrZero;
+    let output = tree.compute_boundary_with_measure(root, inputs, |input, _, _, style| {
+        crate::taffy::compute_leaf_layout(input, style, crate::style::resolve_calc, &mut measure)
+    });
+    use crate::taffy::util::ResolveOrZero;
     let padding = style
         .padding
         .resolve_or_zero(inputs.parent_size.width, crate::style::resolve_calc);
@@ -111,7 +112,7 @@ pub(super) fn baseline_offset(
     slot: Option<u32>,
     inset: Rect<f32>,
     lines: f32,
-    output: &taffy::tree::LayoutOutput,
+    output: &crate::taffy::tree::LayoutOutput,
 ) -> f32 {
     let Some(slot) = slot else { return 0.0 };
     if arena.is_native_text_control(slot)
@@ -128,7 +129,7 @@ pub(super) fn baseline_offset(
 pub(crate) fn from_layout(
     arena: &crate::arena::NodeArena,
     slot: u32,
-    layout: taffy::tree::Layout,
+    layout: crate::taffy::tree::Layout,
 ) -> f32 {
     if arena.node_type(slot) != crate::NodeType::Text {
         return 0.0;
@@ -148,7 +149,7 @@ pub(crate) fn from_layout(
 }
 
 impl super::LayoutTree {
-    pub(crate) fn text_item(&self, node: taffy::NodeId) -> Option<Frame> {
+    pub(crate) fn text_item(&self, node: crate::taffy::NodeId) -> Option<Frame> {
         self.taffy.get_node_context(node)?.text_item
     }
 }

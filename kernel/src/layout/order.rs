@@ -5,8 +5,8 @@
 //! painting and focus follow (LLP 1001 §2 declares the paint half).
 
 use crate::arena::NodeArena;
+use crate::taffy::prelude::NodeId;
 use crate::{Display, StyleId};
-use taffy::prelude::NodeId;
 
 /// `parent`'s children's engine handles in the order its layout takes them;
 /// `before` is generated content before its authored children;

@@ -20,7 +20,7 @@ pub(crate) mod defaults;
 mod inline_image;
 pub mod text_style;
 
-use taffy::NodeId;
+use crate::taffy::NodeId;
 
 use crate::error::ApplyError;
 use crate::generated::{

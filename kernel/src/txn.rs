@@ -1022,7 +1022,7 @@ struct Detach {
     parents: Vec<(u32, crate::arena::defaults::DefaultContext)>,
     seen: IdSet<u32>,
     selectors: Vec<(String, u32)>,
-    nodes: Vec<taffy::NodeId>,
+    nodes: Vec<crate::taffy::NodeId>,
     /// Where each op's subtree starts in `nodes`: root first, then preorder.
     runs: Vec<usize>,
 }

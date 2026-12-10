@@ -5,24 +5,24 @@ use super::{
     GridTrackComponent, GridTrackMax, GridTrackMin, GridTracks, StyleProps,
 };
 use crate::generated::{GridAutoFlow, Overflow};
-use taffy::prelude::{
+use crate::taffy::prelude::{
     auto, fit_content, fr, length, line, max_content, min_content, minmax, percent, span,
 };
-use taffy::style::{
+use crate::taffy::style::{
     GridPlacement as TaffyPlacement, GridTemplateComponent as TaffyComponent,
     GridTemplateRepetition as TaffyRepeat, MaxTrackSizingFunction, MinTrackSizingFunction,
     RepetitionCount as TaffyRepeatCount, TrackSizingFunction,
 };
 
-pub(super) fn rare(style: &StyleProps, env: &Env) -> taffy::style::Rare {
-    taffy::style::RareStyle {
+pub(super) fn rare(style: &StyleProps, env: &Env) -> crate::taffy::style::Rare {
+    crate::taffy::style::RareStyle {
         grid_template_columns: taffy_components(&style.rare.grid_template_columns, env),
         grid_template_column_names: style.rare.grid_template_columns.line_names(),
         grid_template_rows: taffy_components(&style.rare.grid_template_rows, env),
         grid_template_row_names: style.rare.grid_template_rows.line_names(),
         grid_column: taffy_placement(&style.rare.grid_column),
         grid_row: taffy_placement(&style.rare.grid_row),
-        ..taffy::style::RareStyle::DEFAULT
+        ..crate::taffy::style::RareStyle::DEFAULT
     }
     .into()
 }
@@ -104,17 +104,19 @@ fn max_track(value: GridTrackMax, env: &Env) -> MaxTrackSizingFunction {
     }
 }
 
-fn taffy_placement(placement: &GridPlacement) -> taffy::geometry::Line<TaffyPlacement<String>> {
+fn taffy_placement(
+    placement: &GridPlacement,
+) -> crate::taffy::geometry::Line<TaffyPlacement<String>> {
     #[cfg(target_arch = "wasm32")]
     return {
         let _ = placement;
-        taffy::geometry::Line {
+        crate::taffy::geometry::Line {
             start: TaffyPlacement::Auto,
             end: TaffyPlacement::Auto,
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    taffy::geometry::Line {
+    crate::taffy::geometry::Line {
         start: grid_line(&placement.start),
         end: grid_line(&placement.end),
     }
@@ -131,20 +133,20 @@ fn grid_line(value: &GridLine) -> TaffyPlacement<String> {
     }
 }
 
-pub(super) fn overflow(v: Overflow) -> taffy::style::Overflow {
+pub(super) fn overflow(v: Overflow) -> crate::taffy::style::Overflow {
     match v {
-        Overflow::Visible => taffy::style::Overflow::Visible,
-        Overflow::Hidden => taffy::style::Overflow::Hidden,
-        Overflow::Clip => taffy::style::Overflow::Clip,
-        Overflow::Scroll | Overflow::Auto => taffy::style::Overflow::Scroll,
+        Overflow::Visible => crate::taffy::style::Overflow::Visible,
+        Overflow::Hidden => crate::taffy::style::Overflow::Hidden,
+        Overflow::Clip => crate::taffy::style::Overflow::Clip,
+        Overflow::Scroll | Overflow::Auto => crate::taffy::style::Overflow::Scroll,
     }
 }
 
-pub(super) fn grid_auto_flow(v: GridAutoFlow) -> taffy::style::GridAutoFlow {
+pub(super) fn grid_auto_flow(v: GridAutoFlow) -> crate::taffy::style::GridAutoFlow {
     match v {
-        GridAutoFlow::Row => taffy::style::GridAutoFlow::Row,
-        GridAutoFlow::Column => taffy::style::GridAutoFlow::Column,
-        GridAutoFlow::Dense | GridAutoFlow::RowDense => taffy::style::GridAutoFlow::RowDense,
-        GridAutoFlow::ColumnDense => taffy::style::GridAutoFlow::ColumnDense,
+        GridAutoFlow::Row => crate::taffy::style::GridAutoFlow::Row,
+        GridAutoFlow::Column => crate::taffy::style::GridAutoFlow::Column,
+        GridAutoFlow::Dense | GridAutoFlow::RowDense => crate::taffy::style::GridAutoFlow::RowDense,
+        GridAutoFlow::ColumnDense => crate::taffy::style::GridAutoFlow::ColumnDense,
     }
 }

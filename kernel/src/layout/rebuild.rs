@@ -5,7 +5,12 @@ use std::collections::HashMap;
 
 impl LayoutTree {
     /// Allocate a leaf; `measured` leaves carry their slot for the measure closure.
-    pub fn new_leaf(&mut self, style: taffy::style::Style, slot: u32, measured: bool) -> NodeId {
+    pub fn new_leaf(
+        &mut self,
+        style: crate::taffy::style::Style,
+        slot: u32,
+        measured: bool,
+    ) -> NodeId {
         // The raw constructor has no arena. The first layout classifies this slot.
         self.alloc_leaf(style, slot, measured, true)
     }
@@ -13,7 +18,7 @@ impl LayoutTree {
     pub(crate) fn new_leaf_for(
         &mut self,
         arena: &NodeArena,
-        style: taffy::Style,
+        style: crate::taffy::Style,
         slot: u32,
         measured: bool,
     ) -> NodeId {
@@ -22,13 +27,13 @@ impl LayoutTree {
 
     pub(super) fn alloc_leaf(
         &mut self,
-        style: taffy::Style,
+        style: crate::taffy::Style,
         slot: u32,
         measured: bool,
         field_candidate: bool,
     ) -> NodeId {
         let boundary = replayable(&style);
-        let absolute = style.position == taffy::Position::Absolute;
+        let absolute = style.position == crate::taffy::Position::Absolute;
         let style = self.share(style);
         let result = if measured {
             self.taffy.new_leaf_with_context(

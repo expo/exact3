@@ -51,6 +51,5 @@ paths = [
     "text/tables",
     "textflow",
     "tools/browser/cargo.rs",
-    "vendor/taffy",
 ]
 reason = "Exercise captured field delivery and its reference dispatch on the field-event catalogue in the release profile. Each Cargo command is its own row, so each builds in a private target beside the others."

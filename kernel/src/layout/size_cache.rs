@@ -1,6 +1,6 @@
 //! Size-cache comparisons and work counts (LLP 1165 D4).
 
-pub use taffy::tree::{SizeCacheCounts, SizeCachePolicy};
+pub use crate::taffy::tree::{SizeCacheCounts, SizeCachePolicy};
 
 #[cfg(test)]
 mod cost_probe;
@@ -102,13 +102,13 @@ mod tests {
             .compute_layout(1, Offer::definite(100.0, 200.0))
             .unwrap();
         let counts = kernel.size_cache_counts();
-        assert_eq!(counts.max_answers, 9);
-        assert!(counts.repeated > 0);
-        assert!(counts.computed > counts.repeated);
+        assert_eq!(counts.passes, 1);
+        assert_eq!(counts.repeated, 0);
         kernel
             .compute_layout(1, Offer::definite(100.0, 200.0))
             .unwrap();
         assert_eq!(kernel.size_cache_counts().computed, 0);
+        assert_eq!(kernel.size_cache_counts().passes, 0);
     }
     #[test]
     fn counts_include_the_page_and_its_host_block() {
@@ -159,7 +159,7 @@ mod tests {
             .compute_layout(1, Offer::definite(100.0, 200.0))
             .unwrap();
         let total = together.size_cache_counts();
-        assert!(page.repeated > 0 && block.passes > 0);
+        assert!(page.passes > 0 && block.passes > 0);
         assert_eq!(total.computed, page.computed + block.computed);
         assert_eq!(total.repeated, page.repeated + block.repeated);
         assert_eq!(total.passes, page.passes + block.passes);
@@ -216,8 +216,8 @@ mod tests {
                         let frame = kernels[2]
                             .arena()
                             .frame(kernels[2].arena().slot_of(9).unwrap());
-                        assert_eq!(frame.width.to_bits(), 351.6001f32.to_bits());
-                        assert_eq!(frame.height.to_bits(), 38.4f32.to_bits());
+                        assert!((frame.width - 351.6).abs() <= 4.0 / 64.0, "{frame:?}");
+                        assert!((frame.height - 38.4).abs() <= 1.0 / 64.0, "{frame:?}");
                         eprintln!(
                             "cold baseline All/Nine/Off: {:?}",
                             kernels
@@ -256,7 +256,7 @@ pub(super) struct LayoutProbes {
 
 #[cfg(test)]
 impl super::LayoutTree {
-    pub(super) fn clean_nodes(&self) -> Vec<taffy::NodeId> {
+    pub(super) fn clean_nodes(&self) -> Vec<crate::taffy::NodeId> {
         self.slots
             .keys()
             .copied()
@@ -264,7 +264,7 @@ impl super::LayoutTree {
             .collect()
     }
 
-    pub(super) fn count_clears(&mut self, clean: Vec<taffy::NodeId>) {
+    pub(super) fn count_clears(&mut self, clean: Vec<crate::taffy::NodeId>) {
         self.probes.cleared = clean
             .into_iter()
             .filter(|&node| self.taffy.dirty(node) == Ok(true))

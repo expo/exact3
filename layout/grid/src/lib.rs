@@ -287,6 +287,7 @@ impl GridFrame {
             style.grid_container.auto_flow,
             (self.children_of)(ctx.node),
             ctx.tree.children(ctx.node).len(),
+            style.grid_container.track_limit,
         )?;
         placement.coverage = core::array::from_fn(|axis| {
             style.grid_container.auto_repeat[axis]

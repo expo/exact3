@@ -55,7 +55,7 @@ impl Kernel {
         let previous = engine(&mut self.layout).height_samples(self.epoch);
         engine(&mut self.layout).present_heights(&self.arena, &[]);
         let mut auto = taffy_style(&self.arena, key.index);
-        auto.size.height = taffy::style::Dimension::auto();
+        auto.size.height = crate::taffy::style::Dimension::auto();
         engine(&mut self.layout).set_style(node, auto);
         let measured = engine(&mut self.layout)
             .compute(root, offer, &self.arena, self.measurer.as_mut())
@@ -118,7 +118,7 @@ impl Kernel {
     /// measured first, as the next layout would (`measure_symbols`). `None`
     /// as for [`Kernel::laid_out_frame`], or when the trial's layout fails.
     pub fn fit_content_height(&mut self, key: NodeKey) -> Option<f32> {
-        use taffy::style::{Dimension, LengthPercentage, LengthPercentageAuto};
+        use crate::taffy::style::{Dimension, LengthPercentage, LengthPercentageAuto};
         let (frame, _) = self.laid_out_frame(key)?;
         self.measure_symbols(false);
         let slot = key.index;
@@ -169,7 +169,7 @@ impl Kernel {
         let (mut tree, nodes) = LayoutTree::of_subtrees(&self.arena, &roots);
         let root = nodes[&slot];
         let presented = engine(&mut self.layout).height_samples(self.epoch);
-        let derive = |s: u32, mut t: taffy::style::Style| {
+        let derive = |s: u32, mut t: crate::taffy::style::Style| {
             // A scroller the platform insets fits by its content alone: the
             // detent leaves those insets to UIKit (LLP 1116.000 D1.2).
             super::cover::without_inset(&self.arena, s, &mut t);
@@ -193,7 +193,7 @@ impl Kernel {
         // The siblings set its width alone: aligned to the start of the
         // line, it takes its own height, not a taller sibling's stretch.
         if shares {
-            style.align_self = Some(taffy::style::AlignSelf::START);
+            style.align_self = Some(crate::taffy::style::AlignSelf::START);
         }
         tree.set_style(root, style);
         // The parent, as the containing block: its published width, its
@@ -204,7 +204,7 @@ impl Kernel {
         let lp = LengthPercentage::length;
         let mut outer = match holder {
             Some((p, _)) => taffy_style(&self.arena, p),
-            None => taffy::style::Style::default(),
+            None => crate::taffy::style::Style::default(),
         };
         let width = match block {
             Some(b) => b.width.length(),
@@ -212,13 +212,13 @@ impl Kernel {
         };
         if let Some((_, Some(laid))) = holder {
             let (pad, border) = (laid.padding, laid.border);
-            outer.padding = taffy::geometry::Rect {
+            outer.padding = crate::taffy::geometry::Rect {
                 left: lp(pad.left),
                 right: lp(pad.right),
                 top: lp(pad.top),
                 bottom: lp(pad.bottom),
             };
-            outer.border = taffy::geometry::Rect {
+            outer.border = crate::taffy::geometry::Rect {
                 left: lp(border.left),
                 right: lp(border.right),
                 top: lp(border.top),
@@ -226,29 +226,29 @@ impl Kernel {
             };
         }
         let width = width.max(0.0);
-        outer.box_sizing = taffy::style::BoxSizing::BorderBox;
-        outer.size = taffy::geometry::Size {
+        outer.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
+        outer.size = crate::taffy::geometry::Size {
             width: Dimension::length(width),
             height: Dimension::auto(),
         };
-        outer.min_size = taffy::geometry::Size {
+        outer.min_size = crate::taffy::geometry::Size {
             width: LengthPercentageAuto::auto(),
             height: LengthPercentageAuto::auto(),
         };
         outer.max_size = outer.min_size;
-        outer.margin = taffy::geometry::Rect {
+        outer.margin = crate::taffy::geometry::Rect {
             left: LengthPercentageAuto::length(0.0),
             right: LengthPercentageAuto::length(0.0),
             top: LengthPercentageAuto::length(0.0),
             bottom: LengthPercentageAuto::length(0.0),
         };
-        outer.inset = taffy::geometry::Rect {
+        outer.inset = crate::taffy::geometry::Rect {
             left: LengthPercentageAuto::auto(),
             right: LengthPercentageAuto::auto(),
             top: LengthPercentageAuto::auto(),
             bottom: LengthPercentageAuto::auto(),
         };
-        outer.position = taffy::style::Position::Relative;
+        outer.position = crate::taffy::style::Position::Relative;
         let holder_slot = parent.unwrap_or(slot);
         let holder_node = tree.new_leaf_for(&self.arena, outer, holder_slot, false);
         match parent {

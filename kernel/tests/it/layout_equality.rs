@@ -688,7 +688,8 @@ fn block_intrinsic_probes_cannot_leave_cached_final_children_wrapped() {
     // Mounting Discard triggers min-content probes on the retained Save button.
     // Its outer box stays 99x43, but the probe used to leave its child at 41x38.
     // These are the observed CoreText metrics, without a platform dependency.
-    use taffy::prelude::*;
+    use exact_kernel::taffy;
+    use exact_kernel::taffy::prelude::*;
     let mut tree = TaffyTree::<bool>::new();
     let label = tree.new_leaf_with_context(Style::default(), true).unwrap();
     let button = tree
@@ -993,7 +994,8 @@ fn moving_exclusions_equal_fresh_replay_and_rehydration() {
 
 #[test]
 fn upstream_leaf_keeps_border_box_compute_size_inputs() {
-    use taffy::{
+    use exact_kernel::taffy;
+    use exact_kernel::taffy::{
         compute_leaf_layout,
         geometry::Size,
         style::{Dimension as D, Style},

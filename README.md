@@ -43,7 +43,7 @@ scripts/gate
 - **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (13 locked Beta packages and registry), `auth/`, `secrets/`.
 - **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
 - **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
-- **Retiring exact2 reference copies (`copied/`):** `runner/` has been retired and deleted ([LLP 1230](llp/1230-retiring-exact-runner.rfc.md)); `kernel/` + `vendor/taffy/` + `textflow/` are being retired as their remaining compiler and test consumers finish cutting over.
+- **Retiring exact2 reference copies (`copied/`):** `runner/` ([LLP 1230](llp/1230-retiring-exact-runner.rfc.md)) and `vendor/taffy/` have been retired and deleted; `kernel/` (backed by `exact-layout`) and `textflow/` are being retired as their remaining compiler and test consumers finish cutting over.
 
 ## Where things are
 

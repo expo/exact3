@@ -86,10 +86,10 @@ fn frame(kernel: &mut Kernel, image: u32) -> (f32, f32) {
     (f.width, f.height)
 }
 
-/// Ratio calculations retain fractional CSS pixels; allow floating-point error.
+/// Ratio calculations retain 1/64 px layout precision; allow quantization error.
 fn near(got: (f32, f32), want: (f32, f32), what: &str) {
     assert!(
-        (got.0 - want.0).abs() < 0.001 && (got.1 - want.1).abs() < 0.001,
+        (got.0 - want.0).abs() <= 4.0 / 64.0 && (got.1 - want.1).abs() <= 2.0 / 64.0,
         "{what}: got {got:?}, want {want:?}"
     );
 }

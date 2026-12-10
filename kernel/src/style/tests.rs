@@ -29,7 +29,7 @@ fn cursor_is_inherited_non_layout_css_with_its_keyword_vocabulary() {
             .is_err());
     }
 }
-use taffy::prelude::{line, span};
+use crate::taffy::prelude::{line, span};
 
 #[test]
 fn percent_converts_exactly_once() {
@@ -139,31 +139,31 @@ fn env_lengths_parse_by_the_css_grammar_and_resolve_against_the_environment() {
 
 #[test]
 fn defaults_are_the_css_defaults() {
-    assert!(std::mem::size_of::<taffy::Style>() <= 304);
+    assert!(std::mem::size_of::<crate::taffy::Style>() <= 304);
     let s = StyleProps::default().to_taffy(NodeType::View, &Env::default());
     assert!(s.rare.is_initial());
-    assert_eq!(s.display, taffy::style::Display::Block);
-    assert_eq!(s.box_sizing, taffy::style::BoxSizing::ContentBox);
-    assert_eq!(s.flex_direction, taffy::style::FlexDirection::Row);
+    assert_eq!(s.display, crate::taffy::style::Display::Block);
+    assert_eq!(s.box_sizing, crate::taffy::style::BoxSizing::ContentBox);
+    assert_eq!(s.flex_direction, crate::taffy::style::FlexDirection::Row);
     assert_eq!(s.flex_shrink, 1.0);
     // `normal`, which each layout mode resolves (flex: stretch).
     assert_eq!(s.align_items, None);
     assert_eq!(s.justify_content, None);
     assert_eq!(s.align_content, None);
     assert_eq!(s.justify_items, None);
-    assert_eq!(s.position, taffy::style::Position::Static);
-    assert_eq!(s.overflow.y, taffy::style::Overflow::Visible);
+    assert_eq!(s.position, crate::taffy::style::Position::Static);
+    assert_eq!(s.overflow.y, crate::taffy::style::Overflow::Visible);
 }
 
 #[test]
 fn scroll_containers_scroll_on_the_block_axis_by_default() {
     let s = StyleProps::default().to_taffy(NodeType::ScrollView, &Env::default());
-    assert_eq!(s.overflow.y, taffy::style::Overflow::Scroll);
+    assert_eq!(s.overflow.y, crate::taffy::style::Overflow::Scroll);
     // CSS Overflow §3: a `visible` axis beside a non-visible one computes
     // to `auto` — `scroll` here — so a scroll container clips both axes.
-    assert_eq!(s.overflow.x, taffy::style::Overflow::Scroll);
+    assert_eq!(s.overflow.x, crate::taffy::style::Overflow::Scroll);
     let plain = StyleProps::default().to_taffy(NodeType::View, &Env::default());
-    assert_eq!(plain.overflow.x, taffy::style::Overflow::Visible);
+    assert_eq!(plain.overflow.x, crate::taffy::style::Overflow::Visible);
     // Symmetric: a hidden x makes an unset y scrollable, not hidden.
     let mut hidden_x = StyleProps::default();
     hidden_x.overflow_x = Overflow::Hidden;
@@ -172,8 +172,8 @@ fn scroll_containers_scroll_on_the_block_axis_by_default() {
     assert_eq!(
         (t.overflow.x, t.overflow.y),
         (
-            taffy::style::Overflow::Hidden,
-            taffy::style::Overflow::Scroll
+            crate::taffy::style::Overflow::Hidden,
+            crate::taffy::style::Overflow::Scroll
         )
     );
     let mut explicit = StyleProps::default();
@@ -184,7 +184,7 @@ fn scroll_containers_scroll_on_the_block_axis_by_default() {
             .to_taffy(NodeType::ScrollView, &Env::default())
             .overflow
             .y,
-        taffy::style::Overflow::Hidden
+        crate::taffy::style::Overflow::Hidden
     );
 }
 
@@ -449,7 +449,7 @@ fn grid_tracks_lower_to_engine_tracks() {
 #[test]
 fn unpadded_reads_what_the_engine_style_would() {
     let env = Env::new(62.0, 0.0, 0.0, 0.0);
-    let zero = |x: taffy::style::LengthPercentage| x == length(0.) || x == percent(0.);
+    let zero = |x: crate::taffy::style::LengthPercentage| x == length(0.) || x == percent(0.);
     let engine = |p: &StyleProps| {
         let s = p.to_taffy(NodeType::View, &env);
         [s.padding, s.border]
@@ -546,7 +546,7 @@ fn calc_lengths_parse_one_percent_and_one_pixel_term_and_resolve_by_basis() {
     else {
         panic!("a percentage beside a term is a tree");
     };
-    let taffy::style::ExpandedLengthPercentageAuto::Calc(tree_handle) =
+    let crate::taffy::style::ExpandedLengthPercentageAuto::Calc(tree_handle) =
         Dimension::Compare(tree).to_lpa(&Env::default()).expand()
     else {
         panic!("a tree with a percentage is a calc handle");
@@ -565,7 +565,7 @@ fn calc_lengths_parse_one_percent_and_one_pixel_term_and_resolve_by_basis() {
     assert_eq!(length, Dimension::Calc(100.0, -89.0).to_lpa(&env));
     assert_ne!(length, Dimension::Calc(100.0, -88.0).to_lpa(&env));
     let mut handle = None;
-    if let taffy::style::ExpandedLengthPercentageAuto::Calc(h) = length.expand() {
+    if let crate::taffy::style::ExpandedLengthPercentageAuto::Calc(h) = length.expand() {
         handle = Some(h);
     }
     let handle = handle.expect("a calc() is a calc handle");
@@ -804,8 +804,8 @@ fn overflow_auto_has_scroll_sizing_and_zero_automatic_minimum() {
     assert_eq!(
         (t.overflow.x, t.overflow.y),
         (
-            taffy::style::Overflow::Scroll,
-            taffy::style::Overflow::Scroll
+            crate::taffy::style::Overflow::Scroll,
+            crate::taffy::style::Overflow::Scroll
         )
     );
 }
@@ -959,7 +959,7 @@ fn takes_text_is_what_set_dynamic_reads_on_a_number_row() {
 
 #[test]
 fn clip_keeps_content_minimums_without_becoming_a_scroll_container() {
-    use taffy::Overflow as O;
+    use crate::taffy::Overflow as O;
     for (x, y, expected) in [
         ("clip", "clip", (O::Clip, O::Clip)),
         ("clip", "visible", (O::Clip, O::Visible)),

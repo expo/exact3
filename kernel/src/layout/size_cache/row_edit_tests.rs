@@ -189,7 +189,7 @@ fn settle_oracle(seed: Option<Seed>) -> Result<usize, String> {
                         Seed::NeverDirtyParent => true,
                         Seed::SkipParentWithCleanChild => {
                             let parent = tree.taffy.parent(leaf).unwrap();
-                            use taffy::TraversePartialTree;
+                            use crate::taffy::TraversePartialTree;
                             tree.taffy
                                 .child_ids(parent)
                                 .any(|n| n != leaf && !tree.is_dirty(n))

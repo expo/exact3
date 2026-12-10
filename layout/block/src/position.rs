@@ -50,6 +50,7 @@ impl MeasuredBlockFrame {
                 return FrameStep::Continue;
             }
             let b = style.padding_edge_inset();
+            let cl = style.absolute_clearance;
             let physical = logical::final_physical_size(
                 style.writing,
                 self.metrics.used(0, self.width),
@@ -57,16 +58,27 @@ impl MeasuredBlockFrame {
             );
             let cb = PositioningContainer {
                 padding_box: LayoutRect {
-                    x: b.left,
-                    y: b.top,
-                    width: physical.width - b.left - b.right,
-                    height: physical.height - b.top - b.bottom,
+                    x: b.left + cl.left,
+                    y: b.top + cl.top,
+                    width: (physical.width - b.left - b.right - cl.left - cl.right).max(Z),
+                    height: (physical.height - b.top - b.bottom - cl.top - cl.bottom).max(Z),
                 },
                 writing: style.writing,
             };
             #[cfg(debug_assertions)]
             let e = self.seeded_static_entry(e, e.containing_block.unwrap_or(cb));
-            match PositionedBox::new(e, solver(child), cb, self.space.env, ctx.tree) {
+            match PositionedBox::new_with_clearance(
+                e,
+                solver(child),
+                cb,
+                if e.containing_block.is_some() {
+                    LayoutSides::default()
+                } else {
+                    cl
+                },
+                self.space.env,
+                ctx.tree,
+            ) {
                 #[cfg(debug_assertions)]
                 Ok(position) if !self.applies(BlockRule::StaticPositionInContainingBlock) => {
                     self.extras().position = Some(Box::new(position.resolving_in_the_exporter()))

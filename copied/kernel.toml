@@ -73,19 +73,8 @@ quiet = true
 gate = false
 gate_reason = "A kernel edit with the whole suite overran the 30 s gate in five of five runs; the library subset below blocks."
 package = "exact-kernel"
-paths = ["kernel", "vendor/taffy"]
+paths = ["kernel"]
 warm_seconds = 14.681
-
-[[copy]]
-path = "vendor/taffy"
-from = "exact2 9d95ed765:vendor/taffy"
-oracle = "Own layout and parser tests plus kernel recorded Chrome and layout-equality tests"
-check = "cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel"
-quiet = true
-gate = false
-gate_reason = "Its second command is the whole kernel suite, hourly with the kernel record; the Taffy suite below blocks, and the kernel subset is selected by the same paths."
-paths = ["vendor/taffy"]
-warm_seconds = 14.128
 
 [[copy]]
 path = "kernel/tables/scale-measured.md"
@@ -107,14 +96,6 @@ check = "cargo test -p exact-kernel --no-fail-fast -- --ignored --skip table_pub
 gate = false
 package = "exact-kernel"
 
-[[copy]]
-path = "vendor/taffy"
-from = "exact2 9d95ed765:vendor/taffy"
-oracle = "Hourly full size-cache, seeded differential, row-rebinding, content-source, shape and proof checks; multicolumn probe"
-check = "cargo test -p exact-kernel --no-fail-fast -- --ignored --skip table_publication_cost --skip layout_cost_by_shape_and_size --skip measure_calls_by_depth --skip feed_layout_heap --skip layout::size_cache::row_edit_tests::button_findings::an_invalid_host_block_answer_leaves_the_page_publication_intact"
-gate = false
-package = "exact-kernel"
-
 # Blocking subsets of the hourly records above. Each is a unit: a command the
 # gate runs as written, selected by its package or paths.
 [[gate_subset]]
@@ -124,14 +105,4 @@ budget_ms = 36900
 measured_ms = 18443
 # Processor readings_ms = [18438, 18443, 17543, 17979, 17703]
 package = "exact-kernel"
-paths = ["vendor/taffy"]
 reason = "The kernel's library tests: 7.9 s warm, measured alone; the integration harnesses stay hourly."
-
-[[gate_subset]]
-check = "cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse"
-gate = true
-budget_ms = 1800
-measured_ms = 852
-# Processor readings_ms = [852, 710, 758, 780, 733]
-paths = ["vendor/taffy"]
-reason = "Taffy's own suite: 0.4 s warm, measured alone."

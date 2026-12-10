@@ -332,9 +332,9 @@ fn optional_hello_plans(
         ])),
     );
     recipe.insert("profile".into(), root["profile"].clone());
-    recipe.insert("patch".into(), root["patch"].clone());
-    recipe["patch"]["crates-io"]["taffy"]["path"] =
-        toml::Value::String(workspace.join("vendor/taffy").to_str().unwrap().into());
+    if let Some(patch) = root.get("patch") {
+        recipe.insert("patch".into(), patch.clone());
+    }
     let absolutize = |deps: &mut toml::Value| {
         for (_, dependency) in deps.as_table_mut().unwrap().iter_mut() {
             // A registry dependency resolves from the copied lockfile.

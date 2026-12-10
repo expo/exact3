@@ -246,7 +246,7 @@ impl NodeArena {
         &self,
         layout: &mut dyn crate::layout::LayoutMirror,
         parent: u32,
-        node: taffy::NodeId,
+        node: crate::taffy::NodeId,
     ) {
         if !self.neutral_alert(parent) && !self.alert_group(parent) {
             return;
@@ -433,13 +433,13 @@ impl NodeArena {
         .into_iter()
         .fold(StyleMask::EMPTY, |mask, s| mask.union(s.mask))
     }
-    pub(crate) fn alert_layout(&self, slot: u32, s: &mut taffy::style::Style) {
+    pub(crate) fn alert_layout(&self, slot: u32, s: &mut crate::taffy::style::Style) {
         // A part box its `if` leaves empty takes no room. The compiler writes
         // the box's `display`, which a default row cannot override
         // (`effective_style`), so the layout leaves it out here (the web says
         // it with `!important`).
         if self.alert_context(slot) == 8 {
-            s.display = taffy::Display::None;
+            s.display = crate::taffy::Display::None;
             return;
         }
         let content_popover = self.neutral_content_popover(slot);
@@ -452,7 +452,8 @@ impl NodeArena {
             |m| metrics::length_in(m, metrics::Column::Neutral, em, self.root_font_size()).unwrap();
         if content_popover {
             // The neutral sheet's 1rem follows the page, even under an authored font.
-            let padding = taffy::style::LengthPercentage::length(px(metric::POPOVER_PADDING));
+            let padding =
+                crate::taffy::style::LengthPercentage::length(px(metric::POPOVER_PADDING));
             for (row, side) in [
                 (StyleId::PaddingTop, &mut s.padding.top),
                 (StyleId::PaddingRight, &mut s.padding.right),
@@ -466,7 +467,7 @@ impl NodeArena {
             return;
         }
         if self.neutral_alert(slot) && !own.has(StyleId::Width) {
-            s.size.width = taffy::style::Dimension::length(
+            s.size.width = crate::taffy::style::Dimension::length(
                 px(metric::ALERT_WIDTH)
                     .min((self.env().viewport_width - px(metric::ALERT_MARGIN)).max(0.)),
             );

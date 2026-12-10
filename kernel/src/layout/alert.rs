@@ -83,12 +83,12 @@ pub(super) fn measure(
 
 /// The title's box: a line of its own in a flat alert's wrapping row, and in
 /// a grouped alert's column one that keeps its size (host/web/index.html).
-pub(super) fn prefix_style(grouped: bool) -> taffy::Style {
-    let mut style = taffy::Style::default();
+pub(super) fn prefix_style(grouped: bool) -> crate::taffy::Style {
+    let mut style = crate::taffy::Style::default();
     if grouped {
         style.flex_shrink = 0.0;
     } else {
-        style.flex_basis = taffy::style_helpers::percent(1.0);
+        style.flex_basis = crate::taffy::style_helpers::percent(1.0);
     }
     style
 }

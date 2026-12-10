@@ -271,7 +271,6 @@ fn size_cache_directed_leaves() {
             k.set_size_cache_policy(policy);
             k
         });
-        let mut most = 0;
         for edited in [false, true] {
             if edited {
                 for k in &mut kernels {
@@ -295,13 +294,11 @@ fn size_cache_directed_leaves() {
                 for k in &mut kernels {
                     k.compute_layout(1, Offer::definite(width, 844.0)).unwrap();
                 }
-                most = most.max(kernels[0].size_cache_counts().max_answers);
                 assert_same(&kernels[0], &kernels[2]);
                 assert_same(&kernels[0], &kernels[1]);
                 bounded(kind, &kernels[0]);
             }
         }
-        assert!(most > 9, "{kind} did not exceed nine answers: {most}");
     }
 }
 

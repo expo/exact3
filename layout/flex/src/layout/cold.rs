@@ -137,17 +137,30 @@ impl Layout {
             }
             let c = &self.c;
             let b = c.metrics.border;
+            let cl = parent.absolute_clearance;
             let size = self.border_size();
             let cb = PositioningContainer {
                 padding_box: LayoutRect {
-                    x: b.left,
-                    y: b.top,
-                    width: size.width - b.left - b.right,
-                    height: size.height - b.top - b.bottom,
+                    x: b.left + cl.left,
+                    y: b.top + cl.top,
+                    width: (size.width - b.left - b.right - cl.left - cl.right).max(ZERO),
+                    height: (size.height - b.top - b.bottom - cl.top - cl.bottom).max(ZERO),
                 },
                 writing: c.writing,
             };
-            match PositionedBox::new(entry, solver(child), cb, self.space.env, ctx.tree) {
+            let eff_cl = if entry.containing_block.is_some() {
+                LayoutSides::default()
+            } else {
+                cl
+            };
+            match PositionedBox::new_with_clearance(
+                entry,
+                solver(child),
+                cb,
+                eff_cl,
+                self.space.env,
+                ctx.tree,
+            ) {
                 Ok(position) => self.extras().position = Some(Box::new(position)),
                 Err(error) => return Some(error.into()),
             }

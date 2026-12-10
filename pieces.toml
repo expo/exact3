@@ -174,6 +174,7 @@ grow = [
   [5, "Re-export exact_schema::text measurement vocabulary in scene/src/text.rs when kernel feature is absent (LLP 1237.000 D2)."],
   [10, "Generate TIER2_VECTORS_HEADERS (-images-vectors*-tier2) and fix RFC 4648 base64 sextet 56 typo in scene/codegen_exgl.rs."],
   [4, "Raise isolating or non-level-0 PaintOrder nodes (rank != 1 || isolated != 0) to UIKit View tier in scene/build.rs."],
+  [8, "Compute overflow clipping directly from exact-kernel StyleProps in scene/src/walk.rs after retiring StyleTaffy."],
 ]
 
 [[piece]]
@@ -484,6 +485,7 @@ grow = [
   [7, "Skip stale entries in CoreEngine batched apply_image_sizes, preserve Position::Sticky and authored sticky insets in CoreLayoutDriver, and resolve sibling/nested list ids in seek_window_by_id (LLP 1245 Wave 2)."],
   [9, "Support Tier-2 single-line white-space:nowrap + overflow-x:hidden + text-overflow:ellipsis truncation in engine/core-layout/src/inline.rs."],
   [21, "Pass tree callbacks from DevStyleSnapshot into exact_plan_kernel_helpers::head so exact-plan-kernel-helpers drops its exact-kernel dependency."],
+  [4, "Allow empty [patch.crates-io] in engine/carrier/src/build.rs after retiring vendor/taffy."],
 ]
 
 [[piece]]
@@ -717,16 +719,6 @@ ceiling = 400
 path = "tools/browser"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/web.toml)."
-
-[[piece]]
-path = "vendor"
-exception = "vendored"
-reason = "Third-party sources retain their licences and project tests."
-
-[[piece]]
-path = "vendor/taffy"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
 path = "loader"
@@ -1202,6 +1194,7 @@ grow = [
   [2108, "LLP 1244 D2: admit vertical writing modes (vertical-rl/vertical-lr), orthogonal block/flex/grid items, native non-flex intrinsic keywords (min-content/max-content/fit-content/stretch), LastBaseline alignment, clearing <br>, display: flow-root, multi-occurrence/unknown named grid lines, and abspos self-alignment across layout/{api,block,flex,grid,corpus} (49 -> 345 WPT matches, 0 differs)."],
   [9, "Evaluate calc() edge padding/margin against zero basis during intrinsic sizing to preserve fixed length terms per CSS Box Sizing 3 §5.2.1 (LLP 1245 Wave 2)."],
   [18, "Add ButtonFrame::with_clamped_labels opt-in in layout/block so Tier-2 card buttons admit line-clamp text labels without altering default parity refusals."],
+  [140, "Add native absolute_clearance/inset_credit, optional grid track_limit override, O(1) definite placement and duplicate span coalescing, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
 ]
 
 [[piece]]
