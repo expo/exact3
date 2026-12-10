@@ -15,9 +15,9 @@ component App:
   derive tagCount = it.tags.length
   derive heldId = match held { case some(h) => itemId(h), case none => "-" }
   action annotate(n: string):
-    it = Item(it, note=some(n))
+    it = it with { note: some(n) }
   action unnote:
-    it = Item(it, note=none)
+    it = it with { note: none }
   action hold:
     held = some(it)
   action release:

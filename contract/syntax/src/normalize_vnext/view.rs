@@ -485,6 +485,9 @@ fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
         Expr::Call(_, args, _) | Expr::List(args, _) | Expr::EnumVariant { args, .. } => {
             args.iter().any(|a| expr_mentions_free(a, target))
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            expr_mentions_free(base, target) || fields.iter().any(|a| expr_mentions_free(a, target))
+        }
         Expr::Template(parts, _) => parts.iter().any(|p| match p {
             TemplatePart::Expr(e) => expr_mentions_free(e, target),
             TemplatePart::Text(_) => false,

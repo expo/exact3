@@ -461,8 +461,8 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
             "  state other = Draft(title=\"other\", tags=[])\n  state draft =",
         )
         .replace(
-            "Draft(Draft(title=\"seed\", tags=[\"one\"]), title=\"record\")",
-            "Draft(other, title=\"record\")",
+            "Draft(title=\"seed\", tags=[\"one\"]) with { title: \"record\" }",
+            "other with { title: \"record\" }",
         );
     let plan = contract::compile(&source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
@@ -489,8 +489,8 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
         "source read() -> Draft:\n  url \"https://constructors.example/read\"\n\ncomponent App:\n  resource answer = read() as shape Draft",
     );
     let error = contract::compile(&source.replace(
-        "Draft(Draft(title=\"seed\", tags=[\"one\"]), title=\"record\")",
-        "Draft(answer, title=\"record\")",
+        "Draft(title=\"seed\", tags=[\"one\"]) with { title: \"record\" }",
+        "answer with { title: \"record\" }",
     ))
     .unwrap_err();
     assert_eq!(error.id, "type-initializer-scope");

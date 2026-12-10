@@ -307,6 +307,10 @@ fn walk(e: &mut Expr, value: bool, quoted: bool, f: &mut Visit<'_>) {
             items.iter_mut().for_each(|a| walk(a, false, quoted, f))
         }
         Expr::Call(_, args, _) => args.iter_mut().for_each(|a| walk(a, false, quoted, f)),
+        Expr::RecordUpdate { base, fields, .. } => {
+            walk(base, false, quoted, f);
+            fields.iter_mut().for_each(|a| walk(a, false, quoted, f));
+        }
         Expr::Some(x, _)
         | Expr::Member(x, _, _)
         | Expr::NamedArg(_, x, _)

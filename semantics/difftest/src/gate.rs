@@ -21,6 +21,7 @@ const PROGRAMS: &[&str] = &[
     "mutations/then-timer-race.contract",
     "mutations/queue-then.contract",
     "rows/mutation-rows-reset.contract",
+    "records/build-copy.contract",
     "components/hidden-resets-state.contract",
     "trace/tasks.contract",
 ];

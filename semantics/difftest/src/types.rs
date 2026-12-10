@@ -260,6 +260,10 @@ fn walk_expr(e: &mut Expr, role: Role, f: &mut dyn FnMut(&mut Expr, Role) -> boo
         Expr::Call(_, args, _) | Expr::List(args, _) => {
             args.iter_mut().any(|a| walk_expr(a, Role::Plain, f))
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            walk_expr(base, Role::Plain, f)
+                || fields.iter_mut().any(|a| walk_expr(a, Role::Plain, f))
+        }
         Expr::Binary(_, a, b, _) => walk_expr(a, Role::Plain, f) || walk_expr(b, Role::Plain, f),
         Expr::Ternary(c, a, b, _) => {
             walk_expr(c, Role::Cond, f)
@@ -297,8 +301,12 @@ fn applies(kind: Kind, e: &Expr, role: Role) -> bool {
             role != Role::HostArg && matches!(e, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..))
         }
         Kind::Field => matches!(e, Expr::Member(..)),
-        Kind::ArgAdd => matches!(e, Expr::Call(..)),
-        Kind::ArgDrop | Kind::ArgType => matches!(e, Expr::Call(_, args, _) if !args.is_empty()),
+        Kind::ArgAdd => matches!(e, Expr::Call(..) | Expr::RecordUpdate { .. }),
+        Kind::ArgDrop => matches!(e, Expr::Call(_, args, _) if !args.is_empty()),
+        Kind::ArgType => {
+            matches!(e, Expr::Call(_, args, _) if !args.is_empty())
+                || matches!(e, Expr::RecordUpdate { fields, .. } if !fields.is_empty())
+        }
         Kind::Eq => matches!(e, Expr::Binary(BinOp::Eq | BinOp::Ne, ..)),
         Kind::Cond => role == Role::Cond,
     }
@@ -372,9 +380,9 @@ fn mutate(file: &mut File, kind: Kind, rng: &mut Rng) -> Option<String> {
                 args.pop();
                 format!("`{name}` given one argument fewer")
             }
-            // A record's arguments are fields (`Shape(base, field=value)`): an
-            // added one names a field the shape lacks, and a retyped one keeps
-            // its name.
+            // A record's arguments are fields (`Shape(field=value)` or
+            // `base with { field: value }`): an added one names a field the
+            // shape lacks, and a retyped one keeps its name.
             (Kind::ArgAdd, Expr::Call(name, args, _)) if shapes.contains(name) => {
                 args.push(Expr::NamedArg(
                     "zz".into(),
@@ -382,6 +390,14 @@ fn mutate(file: &mut File, kind: Kind, rng: &mut Rng) -> Option<String> {
                     span,
                 ));
                 format!("`{name}` given a field `zz`")
+            }
+            (Kind::ArgAdd, Expr::RecordUpdate { fields, .. }) => {
+                fields.push(Expr::NamedArg(
+                    "zz".into(),
+                    Box::new(Expr::Number(1.0, span)),
+                    span,
+                ));
+                "`with { … }` given a field `zz`".into()
             }
             (Kind::ArgAdd, Expr::Call(name, args, _)) => {
                 args.push(Expr::Number(1.0, span));
@@ -399,6 +415,17 @@ fn mutate(file: &mut File, kind: Kind, rng: &mut Rng) -> Option<String> {
                     let w = format!("argument {} of `{name}` → {}", i + 1, describe(&new));
                     args[i] = new;
                     w
+                }
+            }
+            (Kind::ArgType, Expr::RecordUpdate { fields, .. }) => {
+                let i = rng.below(fields.len() as u64) as usize;
+                if let Expr::NamedArg(field, value, _) = &mut fields[i] {
+                    let new = other_literal(value, rng);
+                    let w = format!("field `{field}` of `with {{ … }}` → {}", describe(&new));
+                    **value = new;
+                    w
+                } else {
+                    unreachable!("`RecordUpdate` fields are always `NamedArg`")
                 }
             }
             (Kind::Eq, Expr::Binary(op, a, b, _)) => {

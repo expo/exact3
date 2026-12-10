@@ -15,9 +15,9 @@ component App:
   resource hits = search(query, cursor) as shape Hit[]
   derive ids = hits.map(h => h.id).join(",")
   action more:
-    query = Query(query, limit=query.limit + 1)
+    query = query with { limit: query.limit + 1 }
   action same:
-    query = Query(query, limit=query.limit)
+    query = query with { limit: query.limit }
   action page:
     cursor = some(1)
   view:

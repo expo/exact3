@@ -29,7 +29,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `searchParam(entry, name)` · `path("route", args…)` · `encodeRouteSegment(s)`.
 - **Requests:** `pending(x)` · `failed(resource)` ·
   `failure(resource) -> option<Failure>`.
-- **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `Shape(base, field=value)` ·
+- **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `base with { field: value, … }` ·
   `empty(field=value)` (a resource placeholder).
 
 Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,

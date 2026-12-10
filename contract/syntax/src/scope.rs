@@ -1416,6 +1416,10 @@ impl Rewriter<'_> {
                 }
                 self.exprs(args)
             }
+            Expr::RecordUpdate { base, fields, .. } => {
+                self.expr(base)?;
+                self.exprs(fields)
+            }
             Expr::EnumMatch {
                 subject,
                 outcome,

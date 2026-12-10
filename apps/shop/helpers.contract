@@ -132,7 +132,7 @@ fn searchView(d: SearchData, query: string, loaded: bool, extra: APICard[]) -> S
     loaded=loaded,
     total=d.search.totalCount,
     hasNext=d.search.pageInfo.hasNextPage,
-    results=d.search.nodes.concat(extra).map((c, i) => ResultRow(key=c.id, kind="card", card=Card(card(c, i), image=imageURL(c.featuredImage, 240))))
+    results=d.search.nodes.concat(extra).map((c, i) => ResultRow(key=c.id, kind="card", card=card(c, i) with { image: imageURL(c.featuredImage, 240) }))
   )
 
 fn variant(v: APIVariant) -> Variant:

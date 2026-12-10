@@ -133,11 +133,11 @@ component Caltrain:
       following = true
   action delayTrain:
     if trackedId != "":
-      send activitySend = updateActivity(trackedId, DepartureState(departureState, at=departureState.at + 600000, status="Delayed by 10 minutes"))
+      send activitySend = updateActivity(trackedId, departureState with { at: departureState.at + 600000, status: "Delayed by 10 minutes" })
       trainDelay = trainDelay + 600000
   action endTracking:
     if trackedId != "":
-      send activitySend = endActivity(trackedId, DepartureState(departureState, status="Arrived"), "immediate")
+      send activitySend = endActivity(trackedId, departureState with { status: "Arrived" }, "immediate")
       trainDelay = 0
       following = false
 

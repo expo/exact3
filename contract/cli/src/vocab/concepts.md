@@ -792,9 +792,9 @@ component App
 ## shape: a record type, and the type of a data answer
 names: record, struct, interface, typedef, model
 
-`shape Item` over indented `field: type` lines declares a record; a type is `number`, `string`, `bool`,
-`option<T>`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and copied with one base and the changes, `Item(item, done=true)`. A resource's `as shape T` and a data
+`type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
+`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
+and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -807,7 +807,7 @@ type Item = {
 component App
   state item = Item(id="1", title="Milk", done=false)
   action toggle
-    item = Item(item, done=!item.done)
+    item = item with { done: !item.done }
   view
     button press=toggle testId="item"
       text `${item.title}: ${item.done ? "done" : "to buy"}`

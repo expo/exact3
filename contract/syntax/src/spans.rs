@@ -498,6 +498,11 @@ impl VisitSpans for Expr {
                 args.visit_spans(visit);
                 visit(span);
             }
+            Self::RecordUpdate { base, fields, span } => {
+                base.visit_spans(visit);
+                fields.visit_spans(visit);
+                visit(span);
+            }
             Self::Binary(_, lhs, rhs, span) => {
                 lhs.visit_spans(visit);
                 rhs.visit_spans(visit);

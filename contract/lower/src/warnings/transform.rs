@@ -428,6 +428,12 @@ impl<'a> Walk<'a> {
                     self.collect_dependencies(e, out);
                 }
             }
+            Expr::RecordUpdate { base, fields, .. } => {
+                self.collect_dependencies(base, out);
+                for e in fields {
+                    self.collect_dependencies(e, out);
+                }
+            }
             Expr::Template(parts, _) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {

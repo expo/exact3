@@ -837,6 +837,26 @@ impl Emitter<'_> {
                 }
                 format!("(.record {} {base} [{}])", string(name), fields.join(", "))
             }
+            Expr::RecordUpdate { base, fields, span } => {
+                let Some(shape) = shapes.record_update_shape(*span) else {
+                    return Err(refuse(
+                        "cannot resolve record shape for `with { … }` in Lean emission",
+                        *span,
+                    ));
+                };
+                let base_lean = format!("(.some {})", self.expr(base)?);
+                let mut out = Vec::with_capacity(fields.len());
+                for a in fields {
+                    if let Expr::NamedArg(n, v, _) = a {
+                        out.push(format!("({}, {})", string(n), self.expr(v)?));
+                    }
+                }
+                format!(
+                    "(.record {} {base_lean} [{}])",
+                    string(&shape),
+                    out.join(", ")
+                )
+            }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
                 // `t("key", name=value, …)` as the compiler lowers it: the
                 // locale slot, the key, then each placeholder's name and its

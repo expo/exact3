@@ -659,7 +659,7 @@ component A:
   state lane = Lane(name="kick", length=16)
   state lanes = [Lane(name="a", length=8), Lane(name="bb", length=12)]
   action grow:
-    lane = Lane(lane, length=lane.length + 1)
+    lane = lane with { length: lane.length + 1 }
   view:
     column:
       text `${lane.length} ${steps(lane)} ${lane.name.length}` testId="lane"

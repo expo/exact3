@@ -194,6 +194,9 @@ fn untyped_literal_in(
         | Expr::Unary(_, x, _)
         | Expr::ParseId { expr: x, .. } => part(x),
         Expr::EnumVariant { args, .. } => args.iter().find_map(part),
+        Expr::RecordUpdate { base, fields, .. } => {
+            part(base).or_else(|| fields.iter().find_map(part))
+        }
         Expr::EnumMatch {
             subject,
             outcome,

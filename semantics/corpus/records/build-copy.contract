@@ -14,17 +14,17 @@ type Box = {
 component App:
   state p = Point(x=1, y=2)
   state box = Box(name="b", corner=Point(x=0, y=0), size=Point(x=10, y=5))
-  derive moved = Point(p, x=p.x + 10)
+  derive moved = p with { x: p.x + 10 }
   derive area = box.size.x * box.size.y
   derive label = `${box.name}@${box.corner.x},${box.corner.y}`
   action right:
-    p = Point(p, x=p.x + 1)
+    p = p with { x: p.x + 1 }
   action grow:
-    box = Box(box, size=Point(box.size, y=box.size.y * 2))
+    box = box with { size: box.size with { y: box.size.y * 2 } }
   action rename(n: string):
-    box = Box(box, name=n)
+    box = box with { name: n }
   action place(q: Point):
-    box = Box(box, corner=q)
+    box = box with { corner: q }
   view:
     column:
       text `${p.x},${p.y}` testId="p"

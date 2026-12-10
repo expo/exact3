@@ -14,7 +14,7 @@ component App:
   derive longest = lanes.filter(l => l.length > 10).length
   derive total = sum(lanes.map(l => l.length))
   action grow:
-    lane = Lane(lane, length=lane.length + 1)
+    lane = lane with { length: lane.length + 1 }
   view:
     column:
       text `${lane.length} ${steps(lane)} ${lane.name.length} ${lane.hits.length}` testId="lane"

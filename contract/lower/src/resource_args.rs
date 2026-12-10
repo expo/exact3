@@ -276,6 +276,10 @@ impl LaunchWalk<'_> {
             Expr::List(items, _) | Expr::EnumVariant { args: items, .. } => {
                 items.iter().try_for_each(|e| self.expr(e))
             }
+            Expr::RecordUpdate { base, fields, .. } => {
+                self.expr(base)?;
+                fields.iter().try_for_each(|e| self.expr(e))
+            }
             Expr::Some(e, _)
             | Expr::Member(e, ..)
             | Expr::NamedArg(_, e, _)

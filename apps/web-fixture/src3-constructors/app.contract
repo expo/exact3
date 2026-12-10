@@ -4,11 +4,11 @@ type Draft = {
 }
 
 component App:
-  state draft = Draft(Draft(title="seed", tags=["one"]), title="record")
-  state selected = some(Draft(Draft(title="seed", tags=["two"]), title="variant"))
+  state draft = Draft(title="seed", tags=["one"]) with { title: "record" }
+  state selected = some(Draft(title="seed", tags=["two"]) with { title: "variant" })
   mutation saved as shape Draft
   action change:
-    draft = Draft(draft, title="changed")
+    draft = draft with { title: "changed" }
     selected = some(Draft(title="changed option", tags=["three"]))
   view:
     column:

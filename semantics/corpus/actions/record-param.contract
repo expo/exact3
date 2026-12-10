@@ -14,7 +14,7 @@ component App:
   view:
     column:
       text `${at.x},${at.y}` testId="at"
-      button "m" press=move(P(at, x=at.x + 1)) testId="right"
+      button "m" press=move(at with { x: at.x + 1 }) testId="right"
       button "d" press=move(P(x=at.y, y=at.x)) testId="swap"
       button "n" press=annotate(some("hi")) testId="note"
       button "nn" press=annotate(none) testId="unnote"

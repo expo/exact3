@@ -322,6 +322,9 @@ fn emit(
             ty
         }
         Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, scope, locals),
+        Expr::RecordUpdate { base, fields, span } => {
+            return compile_record_update(l, asm, base, fields, *span, scope, locals)
+        }
         Expr::Unary(op, inner, _) => {
             compile(l, asm, inner, scope, locals)?;
             match op {
@@ -913,10 +916,10 @@ fn compile_let(
     Ok(ty)
 }
 
-/// `Shape(field=expr, …)` or `Shape(base, field=expr, …)` (LLP 1035.005.000
-/// D3), checked already: each field's value in declaration order, then
-/// `Record`. A copy binds its base once as a local and reads each field it
-/// keeps from there.
+/// `Shape(field=expr, …)` (LLP 1035.005.000 D3) and `base with { field: expr, … }`
+/// (LLP 1249 D3), checked already: each field's value in declaration order, then
+/// `Record`. An update binds its base once as a local and reads each kept field
+/// from there, compiling `base` once without re-inferring.
 fn record(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
@@ -925,15 +928,58 @@ fn record(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    let fields: Vec<(String, Ty)> = l.types.shapes.map[shape].clone();
     let base = match contract_types::records::base(args) {
         Some(b) => {
             compile(l, asm, b, scope, locals)?;
             asm.bind_local();
-            Some(crate::next_local(locals, b.span())?)
+            Some((crate::next_local(locals, b.span())?, b.span()))
         }
         None => None,
     };
+    emit_record_fields(l, asm, shape, args, base, scope, locals)
+}
+
+#[inline(never)]
+fn compile_record_update(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    base_expr: &Expr,
+    fields: &[Expr],
+    span: Span,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    let base_ty = compile(l, asm, base_expr, scope, locals)?;
+    let Ty::Record(shape) = base_ty else {
+        return err(
+            "lower-record-base",
+            format!("`with {{ … }}` updates a record value, given `{base_ty}`"),
+            span,
+        );
+    };
+    asm.bind_local();
+    let local = crate::next_local(locals, base_expr.span())?;
+    emit_record_fields(
+        l,
+        asm,
+        &shape,
+        fields,
+        Some((local, base_expr.span())),
+        scope,
+        locals,
+    )
+}
+
+fn emit_record_fields(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    shape: &str,
+    args: &[Expr],
+    base: Option<(u16, Span)>,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    let fields: Vec<(String, Ty)> = l.types.shapes.map[shape].clone();
     for (i, (field, want_ty)) in fields.iter().enumerate() {
         let named = args.iter().find_map(|a| match a {
             Expr::NamedArg(n, value, _) if n == field => Some(value.as_ref()),
@@ -944,10 +990,9 @@ fn record(
                 let have = compile(l, asm, value, scope, locals)?;
                 crate::tagged_enums::coerce_id(asm, &have, want_ty);
             }
-            (None, Some(local)) => {
+            (None, Some((local, base_span))) => {
                 asm.load_local(local);
-                let at = args.first().map(Expr::span).unwrap_or_default();
-                asm.field(field_operand(i, field, at)?);
+                asm.field(field_operand(i, field, base_span)?);
             }
             (None, None) => {
                 return err(

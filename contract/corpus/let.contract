@@ -35,8 +35,8 @@ component App:
   action place(maybe: Point?):
     match maybe:
       some(p):
-        let moved = Point(p, x=p.x + 1)
-        let lifted = Point(moved, y=moved.y + count)
+        let moved = p with { x: p.x + 1 }
+        let lifted = moved with { y: moved.y + count }
         spot = lifted
       none:
         spot = Point(x=0, y=0)

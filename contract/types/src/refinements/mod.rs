@@ -876,7 +876,7 @@ impl<'a> Checker<'a, '_> {
                 for a in args {
                     self.check_expr(a, env, scope, comp);
                 }
-                // 1. Shape constructor (positional, named, or copy-update).
+                // 1. Shape constructor (positional or named).
                 if let Some(fields) = self.types.shapes.map.get(name) {
                     let has_named = args.iter().any(|a| matches!(a, Expr::NamedArg(..)));
                     if has_named {
@@ -920,6 +920,47 @@ impl<'a> Checker<'a, '_> {
                 // 3. Component action call (e.g. in a handler `press=setAge(x)`).
                 if let Some(c) = comp {
                     self.check_action_call_args(name, args, env, scope, c);
+                }
+            }
+            Expr::RecordUpdate { base, fields, span } => {
+                self.check_expr(base, env, scope, comp);
+                for f in fields {
+                    self.check_expr(f, env, scope, comp);
+                }
+                let shape = self.types.shapes.record_update_shape(*span).or_else(|| {
+                    match infer(base, scope, &self.types.shapes) {
+                        Ok(Ty::Record(s)) => Some(s),
+                        _ => None,
+                    }
+                });
+                let Some(shape) = shape else {
+                    // Fail closed if any refined shape field exists and this update's
+                    // shape could not be resolved (LLP 1249 D2.3).
+                    if self
+                        .by_target
+                        .keys()
+                        .any(|k| matches!(k, RefinementTarget::ShapeField { .. }))
+                    {
+                        self.sink.push(TypeError {
+                            id: "type-refinement-unproved",
+                            message:
+                                "cannot resolve record shape for `with { … }` refinement check"
+                                    .into(),
+                            span: *span,
+                        });
+                    }
+                    return;
+                };
+                for f in fields {
+                    if let Expr::NamedArg(fname, val, _) = f {
+                        let key = RefinementTarget::ShapeField {
+                            shape: shape.clone(),
+                            field: fname.clone(),
+                        };
+                        if let Some(r) = self.by_target.get(&key).copied() {
+                            self.verify_expr(val, r, env, scope);
+                        }
+                    }
                 }
             }
             Expr::Number(..)

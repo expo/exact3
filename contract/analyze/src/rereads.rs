@@ -20,18 +20,19 @@ struct Write<'a> {
 }
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
 
-/// The fields a record copy replaces. Other fields retain their value.
+/// The fields a record update replaces. Other fields retain their value.
 fn copied<'a>(target: &str, expr: &'a Expr) -> Option<BTreeSet<&'a str>> {
-    let Expr::Call(_, args, _) = expr else {
+    let Expr::RecordUpdate { base, fields, .. } = expr else {
         return None;
     };
-    let (Some(Expr::Ident(from, _)), rest) = (args.first(), args.get(1..)?) else {
+    let Expr::Ident(from, _) = base.as_ref() else {
         return None;
     };
     if from != target {
         return None;
     }
-    rest.iter()
+    fields
+        .iter()
         .map(|a| match a {
             Expr::NamedArg(field, _, _) => Some(field.as_str()),
             _ => None,

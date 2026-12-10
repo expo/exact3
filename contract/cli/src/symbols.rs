@@ -1209,6 +1209,21 @@ impl<'a> Resolver<'a> {
                     self.refer("field", field, *span, None, Some(&shape));
                 }
             }
+            Expr::RecordUpdate { base, fields, span } => {
+                self.expr(base);
+                let shape = match self.infer(base) {
+                    Ty::Record(s) => Some(s),
+                    _ => self.types.shapes.record_update_shape(*span),
+                };
+                for arg in fields {
+                    if let Expr::NamedArg(field, value, at) = arg {
+                        if let Some(s) = &shape {
+                            self.refer("field", field, *at, None, Some(s));
+                        }
+                        self.expr(value);
+                    }
+                }
+            }
             Expr::Call(name, args, span) => {
                 if contract_types::records::is_record_call(name, &self.types.shapes) {
                     // `Shape(field=…)` (LLP 1035.005.000 D3): the shape and

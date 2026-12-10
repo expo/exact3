@@ -257,6 +257,7 @@ authored_kinds! {
     Some(..) => "some(1)",
     Ident(..) => "x",
     Member(..) => "x.field",
+    RecordUpdate { .. } => "x with { a: 1 }",
     Call(..) => "read(x)",
     NamedArg(..) => "read(value=x)",
     Unary(..) => "-1",

@@ -811,6 +811,15 @@ fn try_map_children(
         Expr::Some(x, s) => Expr::Some(Box::new(f(x)?), *s),
         Expr::Unary(op, x, s) => Expr::Unary(*op, Box::new(f(x)?), *s),
         Expr::Member(x, field, s) => Expr::Member(Box::new(f(x)?), field.clone(), *s),
+        Expr::RecordUpdate { base, fields, span } => {
+            let base = Box::new(f(base)?);
+            let fields: Result<Vec<_>, SyntaxError> = fields.iter().map(&mut *f).collect();
+            Expr::RecordUpdate {
+                base,
+                fields: fields?,
+                span: *span,
+            }
+        }
         Expr::NamedArg(n, x, s) => Expr::NamedArg(n.clone(), Box::new(f(x)?), *s),
         Expr::Typed(x, t, s) => Expr::Typed(Box::new(f(x)?), t.clone(), *s),
         Expr::ParseId {

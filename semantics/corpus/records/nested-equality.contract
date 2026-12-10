@@ -14,11 +14,11 @@ component App:
   state b = Outer(name="n", inner=Inner(tags=[], note=none))
   derive same = a == b
   action noteA:
-    a = Outer(a, inner=Inner(a.inner, note=some("x")))
+    a = a with { inner: a.inner with { note: some("x") } }
   action noteB:
-    b = Outer(b, inner=Inner(b.inner, note=some("x")))
+    b = b with { inner: b.inner with { note: some("x") } }
   action renameB:
-    b = Outer(b, name="m")
+    b = b with { name: "m" }
   view:
     column:
       text `${same}` testId="same"

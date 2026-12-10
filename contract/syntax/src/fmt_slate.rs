@@ -302,6 +302,7 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
                 && code_trimmed.contains('}'))
             || (code_trimmed.contains("= match ") && code_trimmed.ends_with('{'))
             || (code_trimmed.contains("=> match ") && code_trimmed.ends_with('{'))
+            || code_trimmed.ends_with(" with {")
             || is_inline_match_expr
         {
             if code_trimmed.ends_with('{') && !code_trimmed.ends_with('}') {
@@ -448,7 +449,12 @@ fn rewrite_single_line_header(
     if let Some((head, inner)) = split_single_line_brace_block(&work) {
         let head_t = head.trim();
         let inner_t = inner.trim();
-        if !inner_t.is_empty() && !head_t.contains("match ") && !head_t.starts_with("fn ") {
+        if !inner_t.is_empty()
+            && !head_t.contains("match ")
+            && !head_t.starts_with("fn ")
+            && !head_t.ends_with(" with")
+            && head_t != "with"
+        {
             let child_indent = " ".repeat(indent + 2);
             let mut s = rewrite_block_head_text(head_t);
             s.push(':');

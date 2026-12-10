@@ -380,6 +380,7 @@ impl Expr {
             Expr::List(items, _)
             | Expr::Call(_, items, _)
             | Expr::EnumVariant { args: items, .. } => ([None, None, None], items, &[], &[]),
+            Expr::RecordUpdate { base, fields, .. } => ([free(base), None, None], fields, &[], &[]),
             Expr::Some(a, _)
             | Expr::Member(a, _, _)
             | Expr::NamedArg(_, a, _)
@@ -485,6 +486,9 @@ impl Expr {
             | Expr::Call(_, items, _)
             | Expr::EnumVariant { args: items, .. } => {
                 ([None, None, None], items, &mut [], &mut [])
+            }
+            Expr::RecordUpdate { base, fields, .. } => {
+                ([free(base), None, None], fields, &mut [], &mut [])
             }
             Expr::Some(a, _)
             | Expr::Member(a, _, _)

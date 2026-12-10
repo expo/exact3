@@ -1177,6 +1177,15 @@ pub enum Expr {
     Ident(String, Span),
     /// `expr.field`.
     Member(Box<Expr>, String, Span),
+    /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
+    RecordUpdate {
+        /// Base record expression (inferred as `Ty::Record(shape)`).
+        base: Box<Expr>,
+        /// Updated fields stored as `Expr::NamedArg(field, value, field_span)` in source order.
+        fields: Vec<Expr>,
+        /// Span anchored at `with`.
+        span: Span,
+    },
     /// `name(args)`.
     Call(String, Vec<Expr>, Span),
     /// An authored named surface argument.
@@ -1310,6 +1319,7 @@ impl Expr {
             | Expr::Some(_, s)
             | Expr::Ident(_, s)
             | Expr::Member(_, _, s)
+            | Expr::RecordUpdate { span: s, .. }
             | Expr::Call(_, _, s)
             | Expr::NamedArg(_, _, s)
             | Expr::Unary(_, _, s)
@@ -1339,6 +1349,7 @@ impl Expr {
             | Expr::Some(_, s)
             | Expr::Ident(_, s)
             | Expr::Member(_, _, s)
+            | Expr::RecordUpdate { span: s, .. }
             | Expr::Call(_, _, s)
             | Expr::NamedArg(_, _, s)
             | Expr::Unary(_, _, s)

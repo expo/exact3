@@ -275,6 +275,28 @@ impl Parser<'_> {
                 self.record_expression(start, &mut e);
                 continue;
             }
+            // Postfix record update: `base with { field: expr, ... }` (LLP 1249 D1).
+            // Guarded by strict two-token lookahead (`with` followed immediately by `{`)
+            // so `resource ... with ctx`, `style X = Base with:`, and `with style(...):`
+            // are unaffected.
+            if self.at_ident("with")
+                && matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Punct("{"))
+                )
+            {
+                let below = self.last;
+                let with_span = self.next().span; // consume `with`
+                let fields = self.record_update_fields(with_span)?;
+                self.built(below.max(self.last), with_span)?;
+                e = Expr::RecordUpdate {
+                    base: Box::new(e),
+                    fields,
+                    span: with_span,
+                };
+                self.record_expression(start, &mut e);
+                continue;
+            }
             if !self.at_punct(".") {
                 break;
             }
@@ -464,6 +486,91 @@ impl Parser<'_> {
         }
         self.built(deepest, span)?;
         Ok(Expr::List(items, span))
+    }
+
+    /// Parse `{ field: expr, ... }` for postfix record updates (`LLP 1249` D1).
+    /// Skips `Newline` tokens inside braces so both single-line and multi-line
+    /// updates with trailing commas parse cleanly.
+    #[inline(never)]
+    fn record_update_fields(&mut self, with_span: Span) -> R<Vec<Expr>> {
+        self.expect_punct("{")?;
+        let (mut fields, mut deepest) = (Vec::new(), 0);
+        self.skip_newlines();
+        if self.eat_punct("}") {
+            return Err(SyntaxError {
+                id: "syntax-record-empty-update",
+                message: "empty record update `with {}`: provide at least one `field: expr` update, or use the base expression directly".into(),
+                span: with_span,
+            });
+        }
+        while !self.at_punct("}") {
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next(); // `/-`
+                let _ = self.discarding(|p| {
+                    let _ = p.field_name()?;
+                    p.expect_punct(":")?;
+                    let _ = p.expr()?;
+                    Ok(())
+                })?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                self.skip_newlines();
+                let _ = self.eat_punct(",");
+                self.skip_newlines();
+                continue;
+            }
+            let field_start = self.pos;
+            let (name, field_span) = self.field_name()?;
+            self.skip_newlines();
+            if self.at_punct("=") {
+                return self.err(
+                    "syntax-record-field-colon",
+                    format!("record update fields use `:`, not `=`: write `{name}: <value>`"),
+                );
+            }
+            if matches!(
+                self.peek_kind(),
+                TokenKind::Punct("," | "}") | TokenKind::Newline
+            ) {
+                return Err(SyntaxError {
+                    id: "syntax-record-field-colon",
+                    message: format!(
+                        "record update fields require explicit `: value` (no field punning): write `{name}: {name}`"
+                    ),
+                    span: field_span,
+                });
+            }
+            self.expect_punct(":")?;
+            self.skip_newlines();
+            let value = self.expr()?;
+            deepest = deepest.max(self.last);
+            let mut arg = Expr::NamedArg(name, Box::new(value), field_span);
+            self.record_expression(field_start, &mut arg);
+            fields.push(arg);
+            self.skip_newlines();
+            if !self.eat_punct(",") {
+                break;
+            }
+            self.skip_newlines();
+        }
+        if !self.eat_punct("}") {
+            return self.err(
+                "syntax-expected",
+                format!(
+                    "expected `,` or `}}` in record update, found {}",
+                    describe(self.peek_kind())
+                ),
+            );
+        }
+        if fields.is_empty() {
+            return Err(SyntaxError {
+                id: "syntax-record-empty-update",
+                message: "empty record update `with {}`: provide at least one `field: expr` update, or use the base expression directly".into(),
+                span: with_span,
+            });
+        }
+        self.last = deepest;
+        Ok(fields)
     }
 
     #[inline(never)]

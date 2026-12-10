@@ -244,6 +244,8 @@ pub struct Shapes {
     pub effects: std::collections::BTreeSet<String>,
     /// Where `x.length` reads a record's field (`lists::LengthReads`).
     pub(crate) lengths: Arc<std::sync::Mutex<lists::LengthReads>>,
+    /// Nominal shape resolved for each `base with { ... }` span (`records::RecordUpdateShapes`).
+    pub(crate) record_updates: Arc<std::sync::Mutex<records::RecordUpdateShapes>>,
     /// Set while the expanded root is checked: a comparison a substituted
     /// child body makes is flagged here, and judged as written
     /// (`enums::check_authored_root`).
@@ -841,6 +843,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
         }
         Expr::Call(name, args, span) => return calls::infer_call(name, args, *span, scope, shapes),
+        Expr::RecordUpdate { base, fields, span } => {
+            return records::infer_record_update(base, fields, *span, scope, shapes)
+        }
         Expr::Unary(op, inner, span) => {
             if let Some(e) = calls::unquoted_token(*op, inner, scope, *span) {
                 return Err(e);

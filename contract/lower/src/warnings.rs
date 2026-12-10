@@ -493,6 +493,9 @@ impl Clock<'_> {
             Expr::List(items, _) | Expr::EnumVariant { args: items, .. } => {
                 items.iter().fold(0, |acc, e| acc | k(e))
             }
+            Expr::RecordUpdate { base, fields, .. } => {
+                fields.iter().fold(k(base), |acc, e| acc | k(e))
+            }
             Expr::Some(inner, _)
             | Expr::NamedArg(_, inner, _)
             | Expr::Typed(inner, _, _)

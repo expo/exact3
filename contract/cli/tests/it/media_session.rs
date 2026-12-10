@@ -91,12 +91,8 @@ fn metadata_lowers_to_four_props_from_literals_state_and_a_fn() {
             ],
             "{tag}"
         );
-        // A copy with one field replaced is a `MediaMetadata` too.
-        let copied = app(
-            "",
-            tag,
-            "metadata=MediaMetadata(meta(ep), album=\"Season 2\")",
-        );
+        // An update with one field replaced is a `MediaMetadata` too.
+        let copied = app("", tag, "metadata=(meta(ep) with { album: \"Season 2\" })");
         assert_eq!(props(&copied)[2], some("Season 2"), "{tag}");
     }
 }

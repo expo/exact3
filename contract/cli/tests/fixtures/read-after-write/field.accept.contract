@@ -8,7 +8,7 @@ component App:
   state m = 0
   state r = R(a=0, b=0)
   action go:
-    r = R(r, a=1)
+    r = r with { a: 1 }
     m = r.b
   view:
     button "go" press=go testId="go"

@@ -14,7 +14,7 @@ component Options
   state options: Choice[] = [Choice(id=0, text=""), Choice(id=1, text="")]
   state nextId = 2
   action edit(id: number, v: string)
-    options = options.map(o => o.id == id ? Choice(o, text=v) : o)
+    options = options.map(o => o.id == id ? o with { text: v } : o)
   action add
     options = options.concat([Choice(id=nextId, text="")])
     nextId = nextId + 1

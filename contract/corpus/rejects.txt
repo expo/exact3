@@ -1494,13 +1494,13 @@ component A:
     text f.title
 ---
 == type-record-base
-# A copy's one positional argument is the record it copies, of its shape.
+# `with { ... }` updates a record value, not a scalar.
 type Fields = {
   title: string,
 }
 component A
   state name = "a"
-  derive f = Fields(name, title="b")
+  derive f = name with { title: "b" }
   view
     text f.title
 ---

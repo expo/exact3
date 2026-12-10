@@ -264,6 +264,12 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                 rewrite_outcome_expr(a, ctx);
             }
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            rewrite_outcome_expr(base, ctx);
+            for a in fields {
+                rewrite_outcome_expr(a, ctx);
+            }
+        }
         Expr::Template(parts, _) => {
             for p in parts {
                 if let TemplatePart::Expr(inner) = p {

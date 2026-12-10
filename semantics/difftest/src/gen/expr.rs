@@ -482,10 +482,10 @@ impl Gen<'_> {
                     let mut fields = Vec::new();
                     for (f, ft) in &shape.fields {
                         if fields.is_empty() || self.rng.chance(1, 3) {
-                            fields.push(format!("{f}={}", self.expr(env, ft, d, true)));
+                            fields.push(format!("{f}: {}", self.expr(env, ft, d, true)));
                         }
                     }
-                    format!("{}({base}, {})", shape.name, fields.join(", "))
+                    format!("(({base}) with {{ {} }})", fields.join(", "))
                 }
             }
         }

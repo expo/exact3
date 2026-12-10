@@ -856,7 +856,7 @@ fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
     // LLP 1035.005.000 D2 and D3.
     let fixture = Fixture::new("let-records");
     let graph = fixture.query(
-        "type F = {\n  title: string,\n  done: bool,\n}\ncomponent App:\n  state f = F(title=\"a\", done=false)\n  action go:\n    let next = F(f, done=true)\n    f = next\n  view:\n    text f.title\n",
+        "type F = {\n  title: string,\n  done: bool,\n}\ncomponent App:\n  state f = F(title=\"a\", done=false)\n  action go:\n    let next = f with { done: true }\n    f = next\n  view:\n    text f.title\n",
     );
     let local = definition(&graph, "local", "next", Some("go"));
     assert_eq!(
@@ -867,12 +867,10 @@ fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
     assert_eq!(reads.len(), 1);
     assert_eq!(target(&graph, reads[0]), local);
     let shape = definition(&graph, "shape", "F", None);
-    for line in [6, 8] {
-        let uses = at_line(&graph, "F", line);
-        assert_eq!(uses.len(), 1, "line {line}");
-        assert_eq!(target(&graph, uses[0]), shape);
-        assert_eq!(spelling(uses[0]), "F");
-    }
+    let uses = at_line(&graph, "F", 6);
+    assert_eq!(uses.len(), 1, "line 6");
+    assert_eq!(target(&graph, uses[0]), shape);
+    assert_eq!(spelling(uses[0]), "F");
     let done = definition(&graph, "field", "done", Some("F"));
     for line in [6, 8] {
         let uses = at_line(&graph, "done", line);

@@ -25,7 +25,7 @@ component App
   action back
     nav = back(nav)
   action save(id: string, reps: number)
-    lifts = lifts.map(l => l.id == id ? Lift(l, reps=reps) : l)
+    lifts = lifts.map(l => l.id == id ? l with { reps: reps } : l)
     nav = back(nav)
   view
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"

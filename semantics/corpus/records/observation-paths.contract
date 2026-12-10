@@ -20,7 +20,7 @@ component App:
   action start:
     send saved = save()
   action opened:
-    gateway = Gateway(gateway, phase=Phase(gateway.phase, state="ready", count=2))
+    gateway = gateway with { phase: gateway.phase with { state: "ready", count: 2 } }
   view:
     button "Start" testId="start" press=start
 

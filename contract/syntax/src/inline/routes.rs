@@ -60,6 +60,12 @@ pub fn collect_expr_idents(expr: &Expr, bound: &mut BTreeSet<String>, out: &mut 
                 collect_expr_idents(a, bound, out);
             }
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            collect_expr_idents(base, bound, out);
+            for a in fields {
+                collect_expr_idents(a, bound, out);
+            }
+        }
         Expr::Let {
             name, value, body, ..
         } => {

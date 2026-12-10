@@ -276,6 +276,11 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             }
         }
         Expr::Member(o, f, span) => Expr::Member(Box::new(subst_expr(o, s)), f.clone(), *span),
+        Expr::RecordUpdate { base, fields, span } => Expr::RecordUpdate {
+            base: Box::new(subst_expr(base, s)),
+            fields: fields.iter().map(|a| subst_expr(a, s)).collect(),
+            span: *span,
+        },
         Expr::Typed(value, ty, span) => {
             Expr::Typed(Box::new(subst_expr(value, s)), ty.clone(), *span)
         }

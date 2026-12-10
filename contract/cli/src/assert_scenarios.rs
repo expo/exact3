@@ -1075,6 +1075,11 @@ fn subst_expr(expr: &Expr, map: &BTreeMap<&str, &Expr>) -> Expr {
             args.iter().map(|a| subst_expr(a, map)).collect(),
             *s,
         ),
+        Expr::RecordUpdate { base, fields, span } => Expr::RecordUpdate {
+            base: Box::new(subst_expr(base, map)),
+            fields: fields.iter().map(|a| subst_expr(a, map)).collect(),
+            span: *span,
+        },
         Expr::NamedArg(k, v, s) => Expr::NamedArg(k.clone(), Box::new(subst_expr(v, map)), *s),
         Expr::List(xs, s) => Expr::List(xs.iter().map(|x| subst_expr(x, map)).collect(), *s),
         Expr::Template(parts, s) => Expr::Template(

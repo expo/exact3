@@ -62,6 +62,10 @@ fn strict_calls(e: &Expr, is_fn: &dyn Fn(&str) -> bool, out: &mut Vec<Expr>) {
         Expr::List(items, _) | Expr::EnumVariant { args: items, .. } => {
             items.iter().for_each(|a| strict_calls(a, is_fn, out))
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            strict_calls(base, is_fn, out);
+            fields.iter().for_each(|a| strict_calls(a, is_fn, out));
+        }
         Expr::Binary(BinOp::And | BinOp::Or, a, _, _) => strict_calls(a, is_fn, out),
         Expr::Binary(_, a, b, _) => {
             strict_calls(a, is_fn, out);

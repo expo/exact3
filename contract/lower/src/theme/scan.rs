@@ -1108,6 +1108,12 @@ fn walk_strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
                 walk_strings(item, strict, out);
             }
         }
+        Expr::RecordUpdate { base, fields, .. } => {
+            walk_strings(base, strict, out);
+            for field in fields {
+                walk_strings(field, strict, out);
+            }
+        }
         Expr::Some(a, _)
         | Expr::Member(a, _, _)
         | Expr::NamedArg(_, a, _)

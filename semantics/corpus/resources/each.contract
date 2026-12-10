@@ -27,7 +27,7 @@ component App:
   action twice:
     urls = urls.concat(["b"])
   action rename:
-    rows = rows.map(r => Row(r, url=`${r.url}!`))
+    rows = rows.map(r => r with { url: `${r.url}!` })
   action reorder:
     rows = rows.slice(1).concat(rows.slice(0, 1))
   view:

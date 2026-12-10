@@ -1065,6 +1065,27 @@ impl<'a> HoleWalker<'a, '_> {
             Expr::Call(name, args, _) => {
                 self.check_call_expr(name, args, expected, scope, comp);
             }
+            Expr::RecordUpdate { base, fields, span } => {
+                self.check_expr(base, expected, "record update base", scope, comp);
+                let shape = match infer(base, scope, &self.types.shapes) {
+                    Ok(Ty::Record(s)) => Some(s),
+                    _ => self.types.shapes.record_update_shape(*span),
+                };
+                let shape_fields = shape.as_deref().and_then(|s| self.types.shapes.map.get(s));
+                for arg in fields {
+                    if let Expr::NamedArg(fname, val, _) = arg {
+                        let exp = shape_fields
+                            .and_then(|fs| fs.iter().find(|(n, _)| n == fname))
+                            .map(|(_, t)| Expected::Ty(t.clone()))
+                            .unwrap_or(Expected::Any);
+                        let ctx = match &shape {
+                            Some(s) => format!("{s}.{fname}"),
+                            None => format!("with.{fname}"),
+                        };
+                        self.check_expr(val, &exp, &ctx, scope, comp);
+                    }
+                }
+            }
             Expr::Member(obj, _, _) | Expr::OutcomeIs { subject: obj, .. } => {
                 self.check_expr(obj, &Expected::Any, context, scope, comp);
             }

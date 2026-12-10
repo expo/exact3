@@ -15,11 +15,11 @@ component App:
   state q = P(x=1, y=2)
   derive same = p == q
   derive diff = p != q
-  derive copySame = P(p, x=1) == p
-  derive copyDiff = P(p, y=3) == p
+  derive copySame = (p with { x: 1 }) == p
+  derive copyDiff = (p with { y: 3 }) == p
   derive negZero = P(x=0, y=0) == P(x=-0, y=0)
   action setQx(v: number):
-    q = P(q, x=v)
+    q = q with { x: v }
   view:
     column:
       text `${same} ${diff}` testId="r"

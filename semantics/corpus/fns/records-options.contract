@@ -5,7 +5,7 @@ type P = {
 }
 
 fn origin() -> P = P(x=0, y=0)
-fn shift(p: P, dx: number) -> P = P(p, x=p.x + dx)
+fn shift(p: P, dx: number) -> P = p with { x: p.x + dx }
 fn orElse(o: P?, d: P) -> P = match o { case some(p) => p, case none => d }
 fn show(p: P) -> string = `(${p.x}, ${p.y})`
 fn maybeShift(o: P?, dx: number) -> P? = match o { case some(p) => some(shift(p, dx)), case none => none }

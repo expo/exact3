@@ -1,6 +1,6 @@
-//! LLP 1035.005.000 D3: records built in expressions, `Shape(field=…)` and
-//! `Shape(base, field=…)`, lowered to the plan's `Record` and proven on the
-//! runner over `contract/corpus/records.contract`.
+//! LLP 1035.005.000 D3 / LLP 1249: records built in expressions,
+//! `Shape(field=…)` and postfix `base with { field: … }`, lowered to the plan's
+//! `Record` and proven on the runner over `contract/corpus/records.contract`.
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
@@ -158,19 +158,32 @@ fn a_record_names_every_field_once_and_nothing_else() {
 }
 
 #[test]
-fn a_copy_takes_one_base_of_its_shape_first() {
+fn a_copy_updates_a_record_with_postfix_with_and_retires_legacy_form() {
     for derive in ["F(a=\"x\", f)", "F(f, f, a=\"x\")"] {
         let e = refused(derive);
-        assert_eq!(e.id, "type-record-base", "{derive}: {e}");
+        assert!(
+            matches!(
+                e.id.as_str(),
+                "type-record-base" | "type-legacy-record-copy"
+            ),
+            "{derive}: {e}"
+        );
     }
-    let e = refused("F(s, a=\"x\")");
+    for derive in ["F(f)", "F(s, a=\"x\")", "F(f, a=\"x\")"] {
+        let e = refused(derive);
+        assert_eq!(e.id, "type-legacy-record-copy", "{derive}: {e}");
+        assert!(e.message.contains("base with { field: value"), "{e}");
+    }
+    let e = refused("s with { a: \"x\" }");
     assert_eq!(e.id, "type-record-base", "{e}");
-    assert!(e.message.contains("copies a `F`, given `string`"), "{e}");
-    // A copy with every field named, or none, is still a copy.
-    for derive in ["F(f)", "F(f, a=\"x\", b=2, c=false)"] {
-        let src = format!("{SHAPES}  derive d = {derive}\n  view\n    text d.a\n");
-        contract::compile(&src).unwrap_or_else(|e| panic!("{derive}: {e}"));
-    }
+    assert!(
+        e.message.contains("updates a record value, given `string`"),
+        "{e}"
+    );
+    // Updating every field in postfix `with { ... }` compiles cleanly.
+    let derive = "f with { a: \"x\", b: 2, c: false }";
+    let src = format!("{SHAPES}  derive d = {derive}\n  view\n    text d.a\n");
+    contract::compile(&src).unwrap_or_else(|e| panic!("{derive}: {e}"));
 }
 
 #[test]
@@ -214,7 +227,7 @@ fn points(xs: &[f64]) -> Value {
 /// still refused).
 #[test]
 fn a_record_is_built_and_copied_inside_list_callbacks() {
-    let src = "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  state offset = 0\n  derive fs = nums.map(n => F(x=n + offset))\n  derive gs = fs.map(f => F(f, x=f.x + 1))\n  derive at = nums.map((n, i) => F(x=n * 10 + i))\n  derive kept = gs.filter(g => g != F(x=3))\n  derive copied = fs.filter(f => F(f, x=f.x * 2) == F(x=4))\n  action add:\n    offset = offset + 10\n  view:\n    column:\n      text gs.length.toString() testId=\"count\"\n      text kept.map(k => k.x.toString()).join(\",\") testId=\"kept\"\n      button press=add testId=\"add\":\n        text \"add\"\n";
+    let src = "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  state offset = 0\n  derive fs = nums.map(n => F(x=n + offset))\n  derive gs = fs.map(f => f with { x: f.x + 1 })\n  derive at = nums.map((n, i) => F(x=n * 10 + i))\n  derive kept = gs.filter(g => g != F(x=3))\n  derive copied = fs.filter(f => (f with { x: f.x * 2 }) == F(x=4))\n  action add:\n    offset = offset + 10\n  view:\n    column:\n      text gs.length.toString() testId=\"count\"\n      text kept.map(k => k.x.toString()).join(\",\") testId=\"kept\"\n      button press=add testId=\"add\":\n        text \"add\"\n";
     let mut r = boot(src);
     assert_eq!(r.derive("fs"), Some(&points(&[1.0, 2.0, 3.0])));
     assert_eq!(r.derive("gs"), Some(&points(&[2.0, 3.0, 4.0])));
@@ -236,7 +249,7 @@ fn a_record_is_built_and_copied_inside_list_callbacks() {
     assert_eq!(e.id, "type-callback-view", "{e}");
     // A `filter` callback that builds a record says it returns a bool.
     let e = contract::compile(
-        "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  derive fs = nums.map(n => F(x=n)).filter(f => F(f, x=2))\n  view:\n    text \"a\"\n",
+        "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  derive fs = nums.map(n => F(x=n)).filter(f => f with { x: 2 })\n  view:\n    text \"a\"\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");
@@ -251,7 +264,7 @@ fn expansion_keeps_a_record_constructors_head() {
     const SHAPE: &str = "type F = {\n  x: number,\n}\n";
     // A child's `state F` beside a `state f = F(x=1)`.
     let src = format!(
-        "{SHAPE}component App\n  view\n    Child()\ncomponent Child\n  state F = 7\n  state f = F(x=1)\n  action bump\n    f = F(f, x=f.x + F)\n  view\n    button press=bump testId=\"bump\"\n      text `${{f.x}} ${{F}}` testId=\"state\"\n"
+        "{SHAPE}component App\n  view\n    Child()\ncomponent Child\n  state F = 7\n  state f = F(x=1)\n  action bump\n    f = f with {{ x: f.x + F }}\n  view\n    button press=bump testId=\"bump\"\n      text `${{f.x}} ${{F}}` testId=\"state\"\n"
     );
     let mut r = boot(&src);
     assert_eq!(text(&r, "state"), "1 7");
@@ -267,7 +280,7 @@ fn expansion_keeps_a_record_constructors_head() {
     // `match` arm, in a child whose prop's value builds an `F` (so each
     // expression binder is renamed apart from it).
     let src = format!(
-        "{SHAPE}component App\n  resource nums = numbers() as shape number[]\n  view\n    Child(v=F(x=2), vs=nums.map(n => F(x=n)))\ncomponent Child\n  props\n    v: F\n    vs: F[]\n  derive d = match some(v) {{ case some(F) => F(F, x=F.x + 1), case none => v }}\n  derive m = vs.map(F => F(F, x=F.x * v.x))\n  view\n    column\n      text `${{d.x}} ${{m.map(q => q.x.toString()).join(\",\")}}` testId=\"binders\"\n      for F in vs key=F.x\n        text F(F, x=F.x + 40).x.toString() testId=`each-${{F.x}}`\n      text (match some(v) {{ case some(F) => F(F, x=F.x + 50).x, case none => 0 }}).toString() testId=\"arm\"\n"
+        "{SHAPE}component App\n  resource nums = numbers() as shape number[]\n  view\n    Child(v=F(x=2), vs=nums.map(n => F(x=n)))\ncomponent Child\n  props\n    v: F\n    vs: F[]\n  derive d = match some(v) {{ case some(F) => F with {{ x: F.x + 1 }}, case none => v }}\n  derive m = vs.map(F => F with {{ x: F.x * v.x }})\n  view\n    column\n      text `${{d.x}} ${{m.map(q => q.x.toString()).join(\",\")}}` testId=\"binders\"\n      for F in vs key=F.x\n        text (F with {{ x: F.x + 40 }}).x.toString() testId=`each-${{F.x}}`\n      text (match some(v) {{ case some(F) => (F with {{ x: F.x + 50 }}).x, case none => 0 }}).toString() testId=\"arm\"\n"
     );
     let r = boot(&src);
     assert_eq!(text(&r, "binders"), "3 2,4,6");
