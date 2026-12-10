@@ -42,7 +42,14 @@ impl CoreEngine {
         bytes.extend_from_slice(&vp.font.to_bits().to_le_bytes());
         bytes.extend_from_slice(&(self.url.len() as u64).to_le_bytes());
         bytes.extend_from_slice(self.url.as_bytes());
-        bytes.push(u8::from(self.window.dual_screen));
+        let env = self.window.layout_env();
+        bytes.push(u8::from(env.fold.cols >= 2));
+        bytes.push(env.fold.posture);
+        bytes.push(env.fold.cols);
+        bytes.push(env.fold.rows);
+        bytes.push(u8::from(env.fold.separating));
+        bytes.push(u8::from(env.regions.present));
+        bytes.extend_from_slice(&env.keyboard_height.to_bits().to_le_bytes());
         bytes.push(u8::from(self.window.rooted));
 
         let (_visit_map, _ticket_map) = match self.session.as_ref() {

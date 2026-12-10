@@ -14,5 +14,6 @@ const NON_APPLIER: &[&str] = &[
     "GestureBridge.swift",
     "WindowHost.swift",
     "SplitHost.swift",
+    "FoldHost.swift",
     "GlyphTextView.swift",
 ];

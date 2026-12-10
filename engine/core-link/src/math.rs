@@ -1,12 +1,14 @@
 //! Intern and resolve CSS math and environment length expressions (`min()`,
 //! `max()`, `clamp()`, `env()`) using `exact_kernel`'s parsed `Dimension` trees.
-use exact_core::layout_seam::LayoutDriver;
-use exact_core_layout::math::{
-    AuthoredPercentage, CalcExpression, CalcFunction, CalcId, CalcOperator, CalcValue, LengthValue,
-};
+//!
+//! Both dynamic `core-link` resolution and static `#![no_std]` `MathTable` emission
+//! lower through [`lower_dimension`] and evaluate through the single shared
+//! `exact_core_layout::math::eval_ops` evaluator (`P11`).
+use exact_core::layout_seam::{LayoutDriver, LayoutEnv};
+use exact_core_layout::math::{CalcId, CalcValue, LengthValue, MathOp};
 use exact_kernel_style::style::{
     calc::{EnvTerm, Node, Unit},
-    Dimension, Env,
+    Dimension, Env, Rect,
 };
 use std::sync::{LazyLock, Mutex, Once};
 
@@ -37,22 +39,61 @@ pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, St
     exact_core_layout::with_math(driver, resolve)
 }
 
+/// Convert `LayoutEnv` into a `kernel_style::Env` solely for dynamic CSS `env()` fallback
+/// substitution (when an authored `env(var, fallback)` carries fallback tokens).
+fn to_kernel_env(env: &LayoutEnv) -> Env {
+    let mut k = Env::new(
+        env.safe_area[0],
+        env.safe_area[1],
+        env.safe_area[2],
+        env.safe_area[3],
+    );
+    k.viewport_width = env.viewport[0];
+    k.viewport_height = env.viewport[1];
+    if env.regions.present {
+        k.regions = Some(env.regions.edges);
+    }
+    k.cols = env.fold.cols.max(1);
+    k.rows = env.fold.rows.max(1);
+    if env.fold.segment_count > 0 {
+        k.segments = env
+            .fold
+            .active_segments()
+            .iter()
+            .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+            .collect();
+    }
+    k
+}
+
 /// Evaluate a dynamically interned CSS math expression directly (exposed for parity tests).
+///
+/// Routes every lowered expression through the exact same `lower_dimension` +
+/// `exact_core_layout::math::eval_ops` pipeline used by `#![no_std]` `MathTable` (`P11`).
 pub fn resolve(
     id: u32,
-    safe: [f32; 4],
-    vp: [f32; 2],
+    env: &LayoutEnv,
     signed: bool,
     intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
 ) -> Option<LengthValue> {
-    let dim = {
-        let table = TABLE.lock().unwrap_or_else(|e| e.into_inner());
-        table.get(id.checked_sub(1)? as usize)?.clone()
+    let dim = dimension(id)?;
+    let mut ops = Vec::new();
+    if let Some(root) = lower_dimension(&dim, &mut ops) {
+        return exact_core_layout::math::eval_ops(&ops, root, env, signed, intern_calc);
+    }
+    // Dynamic-only fallback text (`env(var, fallback)`): substitute once and evaluate
+    // through the same `lower_dimension` + `eval_ops` path.
+    let Dimension::Compare(comp) = &dim else {
+        return None;
     };
-    let mut env = Env::new(safe[0], safe[1], safe[2], safe[3]);
-    env.viewport_width = vp[0];
-    env.viewport_height = vp[1];
-    eval_dimension(&dim, &env, signed, intern_calc)
+    if comp.node().is_some() {
+        return None;
+    }
+    let kenv = to_kernel_env(env);
+    let sub = comp.resolve_substituted(&kenv)?;
+    ops.clear();
+    let root = lower_dimension(&sub, &mut ops)?;
+    exact_core_layout::math::eval_ops(&ops, root, env, signed, intern_calc)
 }
 
 #[allow(dead_code)]
@@ -66,9 +107,6 @@ pub fn driver_terminal() -> Box<dyn LayoutDriver> {
     attach(exact_core_layout::driver_terminal()).expect("CoreLayoutDriver accepts math resolver")
 }
 
-/// Lower a `Dimension` into `#![no_std]` `exact_core_layout::math::MathOp` entries.
-/// Returns the root index inside `ops`, or `None` if the expression cannot be represented
-/// statically (e.g. `env()` with fallback text, viewport segments, or title-bar overlays).
 #[allow(dead_code)]
 fn lower_viewport_unit(
     u: exact_kernel_style::style::ViewportUnit,
@@ -84,7 +122,7 @@ fn lower_viewport_unit(
 }
 
 #[allow(dead_code)]
-fn lower_node(node: &Node, ops: &mut Vec<exact_core_layout::math::MathOp>) -> Option<u16> {
+fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
     use exact_core_layout::math::MathOp as Op;
     let push = |ops: &mut Vec<Op>, op: Op| -> Option<u16> {
         let idx = u16::try_from(ops.len()).ok()?;
@@ -99,10 +137,14 @@ fn lower_node(node: &Node, ops: &mut Vec<exact_core_layout::math::MathOp>) -> Op
             push(ops, Op::ViewportF64(lower_viewport_unit(*u), *v))
         }
         Node::Value(v, Unit::Rem) => push(ops, Op::Rem(*v)),
-        Node::Env(EnvTerm::Inset(edge)) | Node::Env(EnvTerm::Local(edge)) => {
-            push(ops, Op::EnvInset(*edge as u8))
+        Node::Env(EnvTerm::Inset(edge)) => push(ops, Op::EnvInset(*edge as u8)),
+        Node::Env(EnvTerm::Region(region, edge)) => {
+            push(ops, Op::Region(*region as u8, *edge as u8))
         }
-        Node::Env(EnvTerm::Region(..) | EnvTerm::Segment(..) | EnvTerm::TitleBar(..)) => None,
+        Node::Env(EnvTerm::Segment(var, x, y)) => push(ops, Op::Segment(*var as u8, *x, *y)),
+        // `EnvTerm::Local` (`var(--exact-safe-area-inset-*)`) is deferred to Slice S3 alongside
+        // per-container `OwnerId` tracking; fail closed rather than aliasing document safe_area.
+        Node::Env(EnvTerm::Local(_) | EnvTerm::TitleBar(_)) => None,
         Node::Negate(inner) => {
             let child = lower_node(inner, ops)?;
             push(ops, Op::Negate(child))
@@ -125,9 +167,6 @@ fn lower_node(node: &Node, ops: &mut Vec<exact_core_layout::math::MathOp>) -> Op
                 let child_root = lower_node(child, &mut child_ops)?;
                 lowered.push((child_ops, child_root));
             }
-            // Reserve contiguous child slots in `ops`, then emit subtrees.
-            // Each child's root op goes directly into the contiguous slice `[start..start+len]`,
-            // while any nested descendants are emitted beforehand so all child indices are valid.
             let mut direct_ops = Vec::with_capacity(children.len());
             for (sub_ops, sub_root) in lowered {
                 let root_op = emit_sub_into(ops, &sub_ops, sub_root)?;
@@ -163,11 +202,7 @@ fn lower_node(node: &Node, ops: &mut Vec<exact_core_layout::math::MathOp>) -> Op
 /// relocated root `MathOp` (without pushing the root itself so callers can place
 /// sibling roots contiguously).
 #[allow(dead_code)]
-fn emit_sub_into(
-    ops: &mut Vec<exact_core_layout::math::MathOp>,
-    sub_ops: &[exact_core_layout::math::MathOp],
-    sub_root: u16,
-) -> Option<exact_core_layout::math::MathOp> {
+fn emit_sub_into(ops: &mut Vec<MathOp>, sub_ops: &[MathOp], sub_root: u16) -> Option<MathOp> {
     use exact_core_layout::math::MathOp as Op;
     let op = *sub_ops.get(usize::from(sub_root))?;
     match op {
@@ -182,7 +217,11 @@ fn emit_sub_into(
         | Op::Px(_)
         | Op::PercentF64(_)
         | Op::ViewportF64(..)
-        | Op::EnvInset(_) => Some(op),
+        | Op::EnvInset(_)
+        | Op::Region(..)
+        | Op::RegionPlus(..)
+        | Op::Segment(..)
+        | Op::SegmentPlus(..) => Some(op),
         Op::Negate(c) => {
             let child = emit_sub_into(ops, sub_ops, c)?;
             let idx = u16::try_from(ops.len()).ok()?;
@@ -240,10 +279,7 @@ fn emit_sub_into(
 
 /// Lower a `Dimension` into `ops`, returning its root index, or `None` when not representable.
 #[allow(dead_code)]
-pub fn lower_dimension(
-    dim: &Dimension,
-    ops: &mut Vec<exact_core_layout::math::MathOp>,
-) -> Option<u16> {
+pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
     use exact_core_layout::math::MathOp as Op;
     let push = |ops: &mut Vec<Op>, op: Op| -> Option<u16> {
         let idx = u16::try_from(ops.len()).ok()?;
@@ -256,15 +292,45 @@ pub fn lower_dimension(
         Dimension::Percent(p) => push(ops, Op::Percent(*p)),
         Dimension::Calc(p, v) => push(ops, Op::Calc(*p, *v)),
         Dimension::Env(edge, plus) => push(ops, Op::Env(*edge as u8, *plus)),
+        Dimension::Region(region, edge, plus) => {
+            if *plus == 0.0 {
+                push(ops, Op::Region(*region as u8, *edge as u8))
+            } else {
+                push(ops, Op::RegionPlus(*region as u8, *edge as u8, *plus))
+            }
+        }
+        Dimension::Segment(var, x, y, plus) => {
+            if *plus == 0.0 {
+                push(ops, Op::Segment(*var as u8, *x, *y))
+            } else {
+                push(ops, Op::SegmentPlus(*var as u8, *x, *y, *plus))
+            }
+        }
         Dimension::Viewport(unit, n) => push(ops, Op::Viewport(lower_viewport_unit(*unit), *n)),
         Dimension::Compare(comp) => lower_node(comp.node()?, ops),
-        Dimension::Region(..) | Dimension::Segment(..) => None,
     }
+}
+
+/// Whether a lowered slice of `MathOp`s reads any environment-dependent term (safe area,
+/// layout region, or viewport segment) that must arm `StyleUnit::insets` invalidation.
+#[allow(dead_code)]
+pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
+    ops.iter().any(|op| {
+        matches!(
+            op,
+            MathOp::Env(..)
+                | MathOp::EnvInset(_)
+                | MathOp::Region(..)
+                | MathOp::RegionPlus(..)
+                | MathOp::Segment(..)
+                | MathOp::SegmentPlus(..)
+        )
+    })
 }
 
 /// Format one `MathOp` as a valid Rust expression assuming `exact_core_layout::math::{MathOp::*, ViewportAxis::*}` are in scope.
 #[allow(dead_code)]
-pub(crate) fn format_op(op: exact_core_layout::math::MathOp) -> String {
+pub(crate) fn format_op(op: MathOp) -> String {
     use exact_core_layout::math::{MathOp as Op, ViewportAxis as A};
     let axis = |a: A| match a {
         A::Width => "Width",
@@ -287,6 +353,10 @@ pub(crate) fn format_op(op: exact_core_layout::math::MathOp) -> String {
         Op::PercentF64(v) => format!("PercentF64({})", f64_lit(v)),
         Op::ViewportF64(a, v) => format!("ViewportF64({}, {})", axis(a), f64_lit(v)),
         Op::EnvInset(e) => format!("EnvInset({e})"),
+        Op::Region(r, e) => format!("Region({r}, {e})"),
+        Op::RegionPlus(r, e, v) => format!("RegionPlus({r}, {e}, {})", f32_lit(v)),
+        Op::Segment(var, x, y) => format!("Segment({var}, {x}, {y})"),
+        Op::SegmentPlus(var, x, y, v) => format!("SegmentPlus({var}, {x}, {y}, {})", f32_lit(v)),
         Op::Sum(s, l) => format!("Sum({s}, {l})"),
         Op::Product(s, l) => format!("Product({s}, {l})"),
         Op::Negate(i) => format!("Negate({i})"),
@@ -300,7 +370,7 @@ pub(crate) fn format_op(op: exact_core_layout::math::MathOp) -> String {
 /// Build an immutable `#![no_std]` `MathTable` representation for a sequence of
 /// interned `StyleValue::Math(id)` values, returning `(roots, ops)`.
 #[allow(dead_code)]
-pub fn build_table(ids: &[u32]) -> Option<(Vec<u16>, Vec<exact_core_layout::math::MathOp>)> {
+pub fn build_table(ids: &[u32]) -> Option<(Vec<u16>, Vec<MathOp>)> {
     let mut roots = Vec::with_capacity(ids.len());
     let mut ops = Vec::new();
     for &id in ids {
@@ -309,173 +379,4 @@ pub fn build_table(ids: &[u32]) -> Option<(Vec<u16>, Vec<exact_core_layout::math
         roots.push(root);
     }
     Some((roots, ops))
-}
-
-fn clamp_px(v: f32, signed: bool) -> Option<LengthValue> {
-    if !v.is_finite() {
-        return None;
-    }
-    Some(LengthValue::Px(if signed { v } else { v.max(0.0) }))
-}
-
-fn eval_dimension(
-    dim: &Dimension,
-    env: &Env,
-    signed: bool,
-    intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
-) -> Option<LengthValue> {
-    match dim {
-        Dimension::Auto => Some(LengthValue::Auto),
-        Dimension::Points(v) => clamp_px(*v, signed),
-        Dimension::Percent(p) => {
-            let bp = (f64::from(*p) * 100.0).round() as i32;
-            if (f64::from(bp) / 100.0) as f32 == *p {
-                Some(LengthValue::AuthoredPercent(
-                    AuthoredPercentage::from_basis_points(bp),
-                ))
-            } else {
-                Some(LengthValue::Percent(*p / 100.0))
-            }
-        }
-        Dimension::Calc(p, v) => {
-            let expr = CalcExpression {
-                px: f64::from(*v),
-                fraction: f64::from(*p) / 100.0,
-                percent: AuthoredPercentage::from_basis_points(0),
-            };
-            let val = if signed {
-                CalcValue::Linear(expr)
-            } else {
-                CalcValue::compare(
-                    CalcFunction::Max,
-                    vec![
-                        CalcValue::Linear(CalcExpression::default()),
-                        CalcValue::Linear(expr),
-                    ],
-                )
-                .ok()?
-            };
-            Some(LengthValue::Calc(intern_calc(val)))
-        }
-        Dimension::Env(edge, plus) => clamp_px(env.inset(*edge) + *plus, signed),
-        Dimension::Region(region, edge, plus) => {
-            clamp_px(env.region_inset(*region, *edge) + *plus, signed)
-        }
-        Dimension::Segment(var, x, y, plus) => {
-            let rect = env.segment(*x, *y)?;
-            clamp_px(var.of(rect) + *plus, signed)
-        }
-        Dimension::Viewport(unit, n) => clamp_px(unit.basis(env) * *n / 100.0, signed),
-        Dimension::Compare(comp) => {
-            if let Some(tree) = comp.node() {
-                let calc = node_to_calc(tree, env)?;
-                if !calc.reads_basis() {
-                    let v = comp.value(env, None)?;
-                    return clamp_px(v, signed);
-                }
-                let val = if signed {
-                    calc
-                } else {
-                    CalcValue::compare(
-                        CalcFunction::Max,
-                        vec![CalcValue::Linear(CalcExpression::default()), calc],
-                    )
-                    .ok()?
-                };
-                Some(LengthValue::Calc(intern_calc(val)))
-            } else {
-                let sub = comp.resolve_substituted(env)?;
-                eval_dimension(&sub, env, signed, intern_calc)
-            }
-        }
-    }
-}
-
-fn linear_px(px: f64) -> CalcValue {
-    CalcValue::Linear(CalcExpression {
-        px,
-        fraction: 0.0,
-        percent: AuthoredPercentage::from_basis_points(0),
-    })
-}
-
-fn node_to_calc(node: &Node, env: &Env) -> Option<CalcValue> {
-    match node {
-        Node::Value(v, Unit::Px) => Some(linear_px(*v)),
-        Node::Value(v, Unit::Percent) => Some(CalcValue::Linear(CalcExpression {
-            px: 0.0,
-            fraction: *v / 100.0,
-            percent: AuthoredPercentage::from_basis_points(0),
-        })),
-        Node::Value(v, Unit::Number) => Some(CalcValue::Number(*v)),
-        Node::Value(v, Unit::Viewport(u)) => Some(linear_px(f64::from(u.basis(env)) * *v / 100.0)),
-        Node::Value(v, Unit::Rem) => Some(linear_px(f64::from(env.root_font_size) * *v)),
-        Node::Env(term) => {
-            let px = match *term {
-                EnvTerm::Inset(edge) => f64::from(env.inset(edge)),
-                EnvTerm::Region(region, edge) => f64::from(env.region_inset(region, edge)),
-                EnvTerm::Segment(var, x, y) => f64::from(var.of(env.segment(x, y)?)),
-                EnvTerm::TitleBar(var) => f64::from(env.titlebar(var)?),
-                EnvTerm::Local(edge) => f64::from(env.root_inset(edge)),
-            };
-            Some(linear_px(px))
-        }
-        Node::Sum(children) => {
-            let mut iter = children.iter();
-            let mut acc = node_to_calc(iter.next()?, env)?;
-            for c in iter {
-                let rhs = node_to_calc(c, env)?;
-                acc = CalcValue::binary(CalcOperator::Add, acc, rhs).ok()?;
-            }
-            Some(acc)
-        }
-        Node::Product(children) => {
-            let mut iter = children.iter();
-            let mut acc = node_to_calc(iter.next()?, env)?;
-            for c in iter {
-                let rhs = node_to_calc(c, env)?;
-                acc = CalcValue::binary(CalcOperator::Multiply, acc, rhs).ok()?;
-            }
-            Some(acc)
-        }
-        Node::Negate(inner) => {
-            let v = node_to_calc(inner, env)?;
-            CalcValue::binary(CalcOperator::Multiply, CalcValue::Number(-1.0), v).ok()
-        }
-        Node::Invert(inner) => {
-            let v = node_to_calc(inner, env)?;
-            CalcValue::binary(CalcOperator::Divide, CalcValue::Number(1.0), v).ok()
-        }
-        Node::Min(children) => {
-            let args: Vec<_> = children
-                .iter()
-                .map(|c| node_to_calc(c, env))
-                .collect::<Option<_>>()?;
-            CalcValue::compare(CalcFunction::Min, args).ok()
-        }
-        Node::Max(children) => {
-            let args: Vec<_> = children
-                .iter()
-                .map(|c| node_to_calc(c, env))
-                .collect::<Option<_>>()?;
-            CalcValue::compare(CalcFunction::Max, args).ok()
-        }
-        Node::Clamp(c) => {
-            let val = node_to_calc(c[1].as_ref()?, env)?;
-            match (c[0].as_ref(), c[2].as_ref()) {
-                (Some(lo), Some(hi)) => CalcValue::compare(
-                    CalcFunction::Clamp,
-                    vec![node_to_calc(lo, env)?, val, node_to_calc(hi, env)?],
-                )
-                .ok(),
-                (Some(lo), None) => {
-                    CalcValue::compare(CalcFunction::Max, vec![node_to_calc(lo, env)?, val]).ok()
-                }
-                (None, Some(hi)) => {
-                    CalcValue::compare(CalcFunction::Min, vec![val, node_to_calc(hi, env)?]).ok()
-                }
-                (None, None) => Some(val),
-            }
-        }
-    }
 }

@@ -565,6 +565,7 @@ final class SessionView: UIView {
     session = nil
     closeDeliveryHost(self)
     closeRowRasterHost(self)
+    closeFoldHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -633,6 +634,10 @@ private func closeAuthHost<T: UIView>(_: T) {}
 // Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
 @inline(__always)
 private func closeRowRasterHost<T: UIView>(_: T) {}
+
+// Fold/layout-region observer teardown for an app that does not opt in (LLP 1245.000 S1).
+@inline(__always)
+private func closeFoldHost<T: UIView>(_: T) {}
 
 // Accessibility cache teardown for an app that does not link `Accessibility.swift`.
 @inline(__always)

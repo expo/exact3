@@ -173,6 +173,15 @@ impl CoreLayoutDriver {
             }
             self.viewport_space = space;
         }
+        if let Some(held) = self.env.as_deref_mut() {
+            let vp = [space.width as f32 / 64., space.height as f32 / 64.];
+            if held.viewport != vp {
+                if self.txn_active && self.env_before.is_none() {
+                    self.env_before = Some(Some(Box::new(*held)));
+                }
+                held.viewport = vp;
+            }
+        }
     }
 
     /// Update every out-of-flow modal dialog viewport when the document viewport resizes.

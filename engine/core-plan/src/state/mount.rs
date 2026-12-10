@@ -29,6 +29,20 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         .viewport_points
         .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
     let insets = inputs.insets;
+    let initial_env = inputs.layout_env;
+    let viewport_sample = initial_env.as_ref().map_or_else(
+        || exact_core_data::viewport::Sample {
+            points,
+            safe_area: [
+                insets[0] as f32 / 64.0,
+                insets[1] as f32 / 64.0,
+                insets[2] as f32 / 64.0,
+                insets[3] as f32 / 64.0,
+            ],
+            ..exact_core_data::viewport::Sample::from_points(points)
+        },
+        exact_core_data::viewport::Sample::from_env,
+    );
     let mut session = Session {
         plan: plan.clone(),
         now_ms,
@@ -47,7 +61,11 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
     };
     let core = &mut session.core;
     if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
-        enable(core, insets);
+        if let Some(env) = initial_env {
+            exact_core::layout_seam::enable_layout_env(core, env);
+        } else {
+            enable(core, insets);
+        }
     }
     let driver = selection::build_layout_driver(
         p,
@@ -89,7 +107,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
         marker,
         &layout,
         location,
-        points,
+        viewport_sample,
         links,
         launch_rooted,
         split_geom,
@@ -107,7 +125,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     marker: Option<(exact_plan::NodesId, usize)>,
     layout: &[u8],
     location: &str,
-    points: [f32; 2],
+    viewport_sample: exact_core_data::viewport::Sample,
     links: crate::Links,
     launch_rooted: Option<crate::LaunchRoute>,
     split_geom: exact_core_eval::routes::ViewportGeometry,
@@ -121,7 +139,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         marker,
         layout,
         location,
-        points,
+        viewport_sample,
         links,
         launch_rooted,
         split_geom,
@@ -140,7 +158,7 @@ pub(super) fn stateful_with_carry<const DATA: bool, const SELECT: u32>(
     marker: Option<(exact_plan::NodesId, usize)>,
     layout: &[u8],
     location: &str,
-    points: [f32; 2],
+    viewport_sample: exact_core_data::viewport::Sample,
     links: crate::Links,
     carry: &mut terminal_reload::CarrySeed<'_>,
 ) -> Result<Session<DATA, SELECT>, String> {
@@ -151,7 +169,7 @@ pub(super) fn stateful_with_carry<const DATA: bool, const SELECT: u32>(
         marker,
         layout,
         location,
-        points,
+        viewport_sample,
         links,
         None,
         exact_core_eval::routes::ViewportGeometry::default(),
@@ -170,7 +188,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     marker: Option<(exact_plan::NodesId, usize)>,
     layout: &[u8],
     location: &str,
-    points: [f32; 2],
+    viewport_sample: exact_core_data::viewport::Sample,
     links: crate::Links,
     launch_rooted: Option<crate::LaunchRoute>,
     split_geom: exact_core_eval::routes::ViewportGeometry,
@@ -240,7 +258,10 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 links.fetches,
                 failure_readers,
                 &dependent_joins,
-                links.data.and_then(|d| d.viewport).map(|p| (p, points)),
+                links
+                    .data
+                    .and_then(|d| d.viewport)
+                    .map(|p| (p, viewport_sample)),
                 links.data.and_then(|d| d.terminal_surface),
                 links.data.and_then(|d| d.host_facts),
             )?)

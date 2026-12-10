@@ -105,6 +105,10 @@ final class SplitHost {
   private func computeFrames(view: SessionView, outlet: UInt32, activeCols: [UInt32]) -> [CGRect] {
     let totalWidth = max(0, view.bounds.width)
     let height = max(0, view.bounds.height)
+    let engineFrames = engineSplitColumnFrames(view, activeCols: activeCols, height: height)
+    if engineFrames.count == activeCols.count {
+      return engineFrames
+    }
     let specs = columnWidths[outlet] ?? [:]
     let count = activeCols.count
     var widths = [CGFloat](repeating: 0, count: count)
@@ -158,3 +162,9 @@ final class SplitHost {
     nav.removeFromParent()
   }
 }
+
+// Default zero-cost split column rect hook when `FoldHost.swift` is not linked (`P9`).
+@inline(__always)
+private func engineSplitColumnFrames<T: UIView>(
+  _: T, activeCols: [UInt32], height: CGFloat
+) -> [CGRect] { [] }

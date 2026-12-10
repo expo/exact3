@@ -60,7 +60,7 @@ class ExactActivity : Activity() {
     private var windowSessionId: Long = 0L
     private var isPrimaryWindow: Boolean = true
     private var isRootedWindow: Boolean = false
-    private var foldBridge: ExactFoldBridge? = null
+    @Volatile private var foldBridge: ExactFoldBridge? = null
     private val worldHost = ExactWorldHost()
     private val pendingWorldPosts = ArrayDeque<Pair<String, String>>(16)
     private var worldRetryScheduled: Boolean = false
@@ -299,6 +299,21 @@ class ExactActivity : Activity() {
                     } catch (_: UnsatisfiedLinkError) {
                     }
                 }
+                val initialFold = foldBridge?.latestGeometry
+                if (initialFold != null && initialFold.dualScreen) {
+                    try {
+                        Native.setFoldGeometry(
+                            h,
+                            true,
+                            initialFold.horizontal,
+                            initialFold.hingeXDp,
+                            initialFold.hingeWDp,
+                            initialFold.hingeYDp,
+                            initialFold.hingeHDp,
+                        )
+                    } catch (_: UnsatisfiedLinkError) {
+                    }
+                }
                 sessionHandle = h
                 drainOwner()
             }
@@ -471,12 +486,20 @@ class ExactActivity : Activity() {
                 }
             }
         }
-        foldBridge = ExactFoldBridge(this) { dual, hx, hw ->
+        foldBridge = ExactFoldBridge(this) { geom ->
             owner.execute {
                 val h = sessionHandle
                 if (h != 0L) {
                     try {
-                        Native.setFoldGeometry(h, dual, hx, hw)
+                        Native.setFoldGeometry(
+                            h,
+                            geom.dualScreen,
+                            geom.horizontal,
+                            geom.hingeXDp,
+                            geom.hingeWDp,
+                            geom.hingeYDp,
+                            geom.hingeHDp,
+                        )
                         drainOwner()
                     } catch (_: UnsatisfiedLinkError) {
                     }

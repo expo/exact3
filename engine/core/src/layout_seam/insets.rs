@@ -7,6 +7,7 @@ use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
 /// product that never enables the sample links none of them.
 pub(super) struct Insets {
     pub values: [i32; 4],
+    pub env: LayoutEnv,
     readers: Box<dyn Readers>,
 }
 
@@ -107,10 +108,56 @@ impl LayoutSeam {
             .fold(0, |edges, edge| edges | 1 << edge);
         let readers = held.readers.reading(changed)?;
         j.before_insets(held.values)?;
+        j.before_layout_env(held.env)?;
         held.values = values;
+        held.env.safe_area = [
+            values[0] as f32 / 64.0,
+            values[1] as f32 / 64.0,
+            values[2] as f32 / 64.0,
+            values[3] as f32 / 64.0,
+        ];
         if let Some(driver) = driver.as_deref_mut() {
-            driver.set_insets(values)?;
+            driver.set_env(&held.env)?;
         }
+        self.needs_flush = true;
+        for id in readers {
+            self.restyle(id, j, driver)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_layout_env(
+        &mut self,
+        env: LayoutEnv,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        if env.validate().is_err() {
+            return Err(CoreFault::OutOfBounds);
+        }
+        let values = env.safe_area_units().ok_or(CoreFault::OutOfBounds)?;
+        let held = self.insets.as_deref_mut().ok_or(CoreFault::InvalidPlan)?;
+        if held.env == env && held.values == values {
+            return Ok(());
+        }
+        let changed = (0..4)
+            .filter(|&edge| values[edge] != held.values[edge])
+            .fold(0, |edges, edge| edges | 1 << edge);
+        let readers = if changed != 0 {
+            held.readers.reading(changed)?
+        } else {
+            Vec::new()
+        };
+        if held.values != values {
+            j.before_insets(held.values)?;
+            held.values = values;
+        }
+        j.before_layout_env(held.env)?;
+        held.env = env;
+        if let Some(driver) = driver.as_deref_mut() {
+            driver.set_env(&held.env)?;
+        }
+        self.needs_flush = true;
         for id in readers {
             self.restyle(id, j, driver)?;
         }
@@ -121,6 +168,10 @@ impl LayoutSeam {
         self.insets.as_mut().expect("linked safe-area state").values = values;
     }
 
+    pub(crate) fn restore_layout_env(&mut self, env: LayoutEnv) {
+        self.insets.as_mut().expect("linked safe-area state").env = env;
+    }
+
     pub(crate) fn restore_inset_reader(&mut self, id: SlotId, before: u8, after: u8) {
         self.insets
             .as_mut()
@@ -128,15 +179,42 @@ impl LayoutSeam {
             .readers
             .restore(id, before, after);
     }
+
+    pub fn layout_env(&self) -> Option<&LayoutEnv> {
+        self.insets.as_deref().map(|held| &held.env)
+    }
 }
 
 pub fn enable(session: &mut crate::CoreSession, values: [i32; 4]) {
+    let env = LayoutEnv {
+        safe_area: [
+            values[0] as f32 / 64.0,
+            values[1] as f32 / 64.0,
+            values[2] as f32 / 64.0,
+            values[3] as f32 / 64.0,
+        ],
+        ..LayoutEnv::default()
+    };
     session.layout.insets = Some(Box::new(Insets {
         values,
+        env,
         readers: Box::new(Subscribed::default()),
     }));
     if let Some(driver) = session.layout_links.driver.as_deref_mut() {
-        let _ = driver.set_insets(values);
+        let _ = driver.set_env(&env);
+    }
+}
+
+/// Enable session-owned `LayoutEnv` storage with an initial full environment sample.
+pub fn enable_with_env(session: &mut crate::CoreSession, env: LayoutEnv) {
+    let values = env.safe_area_units().unwrap_or([0; 4]);
+    session.layout.insets = Some(Box::new(Insets {
+        values,
+        env,
+        readers: Box::new(Subscribed::default()),
+    }));
+    if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+        let _ = driver.set_env(&env);
     }
 }
 
@@ -145,6 +223,13 @@ impl crate::Turn<'_> {
         self.stage(|s| {
             s.layout
                 .set_insets(values, &mut s.scratch.journal, &mut s.layout_links.driver)
+        })
+    }
+
+    pub fn set_layout_env(&mut self, env: LayoutEnv) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            s.layout
+                .set_layout_env(env, &mut s.scratch.journal, &mut s.layout_links.driver)
         })
     }
 }

@@ -197,6 +197,15 @@ pub trait LayoutDriver: core::any::Any {
     fn set_insets(&mut self, _values: [i32; 4]) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update the complete document layout environment (`LLP 1245.000` S1).
+    /// Defaults to forwarding quantized safe-area insets to [`Self::set_insets`].
+    fn set_env(&mut self, env: &super::LayoutEnv) -> Result<(), CoreFault> {
+        if let Some(units) = env.safe_area_units() {
+            self.set_insets(units)
+        } else {
+            Ok(())
+        }
+    }
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
     /// changing its authored `ComputedStyle`.
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {

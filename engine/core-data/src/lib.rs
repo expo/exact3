@@ -89,7 +89,7 @@ pub type DataLink = fn(
     Option<FetchLink>,
     Vec<usize>,
     &[usize],
-    Option<(viewport::Project, [f32; 2])>,
+    Option<(viewport::Project, viewport::Sample)>,
     Option<terminal_surface::Project>,
     Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
@@ -882,7 +882,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     fetch: Option<FetchLink>,
     failure_readers: Vec<usize>,
     dependent_joins: &[usize],
-    viewport: Option<(viewport::Project, [f32; 2])>,
+    viewport: Option<(viewport::Project, viewport::Sample)>,
     terminal_surface: Option<terminal_surface::Project>,
     host_facts: Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String> {
@@ -934,15 +934,15 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             .flatten();
         let sampled = sampled_viewport || sampled_surface || sampled_host || sampled_poll.is_some();
         if sampled_viewport {
-            let (project, points) = viewport.ok_or("link viewport sampling")?;
-            if row.args.len != 0 || each.is_some() || project(plan, ty, points).is_none() {
+            let (project, initial) = viewport.ok_or("link viewport sampling")?;
+            if row.args.len != 0 || each.is_some() || project(plan, ty, &initial).is_none() {
                 return Err(format!("declare the viewport fields observed by {name}"));
             }
             samples
                 .get_or_insert_with(|| {
                     Box::new(viewport::Samples {
                         rows: Vec::new(),
-                        points,
+                        sample: initial,
                         project,
                     })
                 })

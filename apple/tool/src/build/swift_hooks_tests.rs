@@ -1,0 +1,342 @@
+use super::{DeliveryHooks, SwiftHooks, DELIVERY_HOOKS, ORIGIN_DELIVERY_HOOKS};
+
+fn keeps(hooks: SwiftHooks) -> bool {
+    let mut out = String::new();
+    hooks.emit_host_hooks(&mut out);
+    out.contains("exact_session_keep_turns(session)")
+}
+
+#[test]
+fn a_resident_session_is_not_asked_to_keep_turn_records() {
+    let created = |resident| super::create_app_session("create", "measure", resident);
+    assert!(created(false).contains("keepTurnRecords(made)"));
+    assert!(!created(true).contains("keepTurnRecords"));
+}
+
+#[test]
+fn a_label_defers_only_to_the_controls_a_product_selects() {
+    let hook = |hooks: SwiftHooks| {
+        let mut out = String::new();
+        hooks.emit_host_hooks(&mut out);
+        out.lines()
+            .find(|line| line.contains("func drawsItsOwnText"))
+            .map(str::to_owned)
+    };
+    let typography = || SwiftHooks {
+        typography: true,
+        ..SwiftHooks::default()
+    };
+    assert_eq!(hook(typography()), None);
+    assert_eq!(
+        hook(SwiftHooks {
+            button: true,
+            ..SwiftHooks::default()
+        }),
+        None
+    );
+    let button = hook(SwiftHooks {
+        button: true,
+        ..typography()
+    })
+    .unwrap();
+    assert!(button.contains("view is UIButton") && !button.contains("UITextField"));
+    let both = hook(SwiftHooks {
+        button: true,
+        field: true,
+        ..typography()
+    })
+    .unwrap();
+    assert!(both.contains("view is UIButton || view is UITextField"));
+}
+
+#[test]
+fn only_a_product_with_a_drive_caller_keeps_turn_records() {
+    let default = SwiftHooks::default;
+    assert!(!keeps(default()));
+    assert!(keeps(SwiftHooks {
+        development: true,
+        ..default()
+    }));
+    assert!(keeps(SwiftHooks {
+        list_acceptance: true,
+        ..default()
+    }));
+}
+
+#[test]
+fn row_recycle_hooks_are_void_without_lists_and_stub_only_unselected_features() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(plain.contains("typealias RowRecyclePlan = Void"));
+    assert!(plain.contains("func prepareRowRecycle("));
+    assert!(!plain.contains("func rowRecycleShapeFlags("));
+
+    let mut list = String::new();
+    SwiftHooks {
+        row_recycle: true,
+        images: true,
+        hover: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut list);
+    assert!(!list.contains("typealias RowRecyclePlan = Void"));
+    assert!(list.contains("SceneFlag.nativeHover"));
+    assert!(!list.contains("func resetRecycledImage("));
+    assert!(!list.contains("func resetRecycledHover("));
+    assert!(!list.contains("Field("), "a field row is never paired");
+    assert!(!list.contains("clearImageLoadFailure"));
+}
+
+#[test]
+fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(plain.contains("@inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }"));
+    assert!(!plain.contains("IbexCarrierHost"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
+    assert!(!wired.contains("DeliveryHost"));
+    assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
+
+    let mut delivered = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        delivery: DeliveryHooks::View,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut delivered);
+    assert!(delivered.contains(
+        "DeliveryHost.loadPlanAndAsset(attachedTo: view, planName: \"hello.plan\", assetName: \"app.ibc\")"
+    ));
+    assert!(delivered.contains("host.onDemoted"));
+    assert!(delivered.contains("carrier.reload(plan: p, ibc: b)"));
+
+    let mut origin_delivered = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        delivery: DeliveryHooks::Origin,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut origin_delivered);
+    assert!(origin_delivered.contains("planName: \"origin.plan\", assetName: \"app.ibc\""));
+}
+
+#[test]
+fn delivery_hooks_are_emitted_only_when_opted_in() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        !plain.contains("Delivery"),
+        "an app without delivery.json names no hook"
+    );
+
+    let mut wired = String::new();
+    SwiftHooks {
+        delivery: DeliveryHooks::View,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert_eq!(wired.matches(DELIVERY_HOOKS).count(), 1);
+    assert!(
+        !DELIVERY_HOOKS.contains("try"),
+        "a refused launch must fall back, not throw"
+    );
+    assert!(!wired.contains("OriginStartup"));
+
+    let mut origin = String::new();
+    SwiftHooks {
+        delivery: DeliveryHooks::Origin,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut origin);
+    assert_eq!(origin.matches(ORIGIN_DELIVERY_HOOKS).count(), 1);
+    assert!(origin.contains("DeliveryHost.originPlanPath(attachedTo: startup)"));
+    assert!(origin.contains("DeliveryHost.transfer(from: startup, to: view)"));
+}
+
+/// The origin start reads the delivered envelope, so the plan is resolved before
+/// `exact_origin_begin`, and the host reaches the mounted view before it opens.
+#[test]
+fn origin_startup_resolves_delivery_before_its_start_and_hands_the_host_to_its_view() {
+    let source = include_str!("../../../swift/OriginStartup.swift");
+    let at = |needle: &str| {
+        source
+            .find(needle)
+            .unwrap_or_else(|| panic!("OriginStartup.swift names {needle}"))
+    };
+    assert!(at("originDeliveryPlan(self)") < at("start = exact_origin_begin("));
+    assert!(at("transferOriginDelivery(self, to: host)") < at("host.open(\"exact3:///\""));
+    assert!(at("closeOriginDelivery(self)") > at("func sceneDidDisconnect"));
+}
+
+#[test]
+fn gesture_bridge_hooks_are_empty_stubs_until_opted_in() {
+    let mut plain = String::new();
+    SwiftHooks {
+        appearance: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut plain);
+    assert!(
+        plain.contains("@inline(__always) func hasGestureBridge(_ view: UIView) -> Bool { false }")
+    );
+    assert!(plain.contains("@inline(__always) func attachGestureBridge("));
+    assert!(plain.contains("@inline(__always) func gestureFace(_ id: UInt32) {}"));
+    assert!(plain.contains("@inline(__always) func resetRecycledGesture(_ view: UIView) {}"));
+    assert!(plain.contains("@inline(__always) func syncGestureBridge("));
+    assert!(plain.contains("@inline(__always) func detachAllGestureBridges() {}"));
+    assert!(!plain.contains("ExactGestureBridge"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        appearance: true,
+        gestures: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains("ExactGestureBridge(nodeId: nodeId, dsl: dsl)"));
+    assert!(wired.contains("func hasGestureBridge(_ view: UIView) -> Bool { view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge || $0 is ExactReorderRecognizer }) == true }"));
+    assert!(wired.contains("ExactSceneGesture?"));
+    assert!(wired.contains("SceneTable.gesture.rawValue"));
+    assert!(wired.contains(
+        "ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: layers[id])"
+    ));
+    assert!(wired.contains("ExactGestureBridge.closeSession(self)"));
+    assert!(wired.contains("ExactGestureBridge.detach(view)"));
+    assert!(wired.contains("(bridge as? ExactGestureBridge)?.close()"));
+    assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_sample_transform"));
+    assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_handoff_bounds"));
+    assert_eq!(
+        super::scene_catalogue(false, false, true, true, false),
+        "rust-native"
+    );
+    assert_eq!(
+        super::scene_catalogue(true, false, true, true, true),
+        "rust-vectors-native-images"
+    );
+}
+
+#[test]
+fn tier2_hooks_keep_standalone_glyph_text_interactive_and_control_labels_non_interactive() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        plain.contains(
+            "@inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }"
+        ),
+        "{plain}"
+    );
+
+    let mut tier2 = String::new();
+    SwiftHooks {
+        tier2_text: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut tier2);
+    assert!(tier2.contains("guard view is GlyphTextView else { return false }"));
+    assert!(tier2.contains("if ancestor is UIControl { return true }"));
+    assert!(tier2.contains("if ancestor === self { return false }"));
+    assert!(!tier2.contains("view is UILabel || view is GlyphTextView"));
+}
+
+#[test]
+fn sdui_hooks_are_void_without_surfaces_and_bind_session_bridge_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(plain.contains("typealias ExactSduiHostRef = Void"));
+    assert!(plain.contains("func hasSduiBridge() -> Bool { false }"));
+    assert!(plain.contains("func attachSduiBridgeIfSelected("));
+    assert!(!plain.contains("ExactSduiSessionBridge"));
+
+    let mut enabled = String::new();
+    SwiftHooks {
+        sdui: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut enabled);
+    assert!(enabled.contains("typealias ExactSduiHostRef = ExactSduiSessionBridge"));
+    assert!(enabled.contains("ExactSduiSessionBridge(sessionId: sessionId"));
+    assert!(enabled.contains("viewportHeight: bounds.height"));
+    assert!(enabled.contains("func hasSduiBridge() -> Bool { true }"));
+}
+
+#[test]
+fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        !plain.contains("FoldHost"),
+        "P9: default Links.swift must not mention FoldHost"
+    );
+    assert!(!plain.contains("sendViewportSample"));
+    assert!(!plain.contains("prepareFoldHost"));
+    assert!(!plain.contains("closeFoldHost"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        viewport: true,
+        fold_env: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(
+        wired.contains("func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }")
+    );
+    assert!(wired.contains("func foldSampleNeedsReport(_ view: SessionView) -> Bool"));
+    assert!(wired.contains("func sendViewportSample(_ view: SessionView"));
+    assert!(wired.contains("func engineSplitColumnFrames(_ view: SessionView"));
+    assert!(
+        wired.contains("func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }")
+    );
+}
+
+#[test]
+fn fold_env_selection_omits_hello_and_selects_fold_regions_and_splits_1245() {
+    let hello = contract::compile_path(&crate::root().join("apps/hello/app.contract")).unwrap();
+    assert!(
+        !crate::selection::fold_env(&hello),
+        "P9: apps/hello must never select FoldHost.swift"
+    );
+
+    let notes = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    assert!(
+        !crate::selection::fold_env(&notes),
+        "P9: apps/notes must not select FoldHost.swift"
+    );
+
+    let segments = contract::compile(include_str!(
+        "../../../../contract/corpus/segments.contract"
+    ))
+    .unwrap();
+    assert!(crate::selection::fold_env(&segments));
+
+    let regions_only = contract::compile(
+        "component App\n  view\n    view padding-top=\"env(-exact-layout-margins-inset-top)\"\n      text \"Hi\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::fold_env(&regions_only));
+
+    let segment_style_only = contract::compile(
+        "component App\n  view\n    view width=\"env(viewport-segment-width 0 0)\"\n      text \"Hi\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::fold_env(&segment_style_only));
+
+    let split_plan = contract::compile(
+        "routes nav\n  inbox \"/\" split Inbox width=240 minWidth=600 empty=Empty\n    item \"/item/:id: uint\" Item\n  notfound NotFound\ncomponent App\n  view\n    main\n      outlet\ncomponent Inbox\n  view\n    text \"Inbox\"\ncomponent Empty\n  view\n    text \"Empty\"\ncomponent Item\n  props\n    id: number\n  view\n    text `${id}`\ncomponent NotFound\n  props\n    url: string\n  view\n    text url\n",
+    )
+    .unwrap();
+    assert!(crate::selection::fold_env(&split_plan));
+
+    let plain_viewport_pointer = contract::compile(
+        "shape Viewport\n  pointer: string\ncomponent App\n  resource vp = exactViewport() as shape Viewport\n  view\n    text vp.pointer\n",
+    )
+    .unwrap();
+    assert!(!crate::selection::fold_env(&plain_viewport_pointer));
+}

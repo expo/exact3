@@ -99,7 +99,41 @@ const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t
 
 #ifdef NATIVE_HINTS
 typedef struct { float top, right, bottom, left; } ExactSafeAreaInsets;
+typedef struct { float x, y, width, height; } ExactSegmentRect;
+typedef struct {
+    uint8_t posture;
+    uint8_t cols;
+    uint8_t rows;
+    bool separating;
+    float hinge_x;
+    float hinge_w;
+    float hinge_y;
+    float hinge_h;
+    uint8_t segment_count;
+    ExactSegmentRect segments[4];
+} ExactViewportFold;
+typedef struct {
+    bool present;
+    float edges[5][4];
+} ExactLayoutRegions;
+typedef struct {
+    float width;
+    float height;
+    float font;
+    ExactSafeAreaInsets safe_area;
+    ExactLayoutRegions regions;
+    float keyboard_height;
+    ExactViewportFold fold;
+} ExactViewportSample;
+typedef struct {
+    uint32_t column;
+    uint32_t x_px;
+    uint32_t width_px;
+    bool visible;
+} ExactColumnRect;
 int32_t exact_session_resize_with_insets(void *, float, float, float, ExactSafeAreaInsets);
+int32_t exact_session_resize_with_sample(void *, const ExactViewportSample *);
+size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 bool exact_session_viewport_cover(void *);
 uint64_t exact_session_viewport_layout_pass(void *);
 bool exact_session_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);

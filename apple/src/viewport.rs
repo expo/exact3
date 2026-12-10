@@ -1,5 +1,15 @@
 use super::*;
 
+/// C-ABI mirror of settled outlet-local split column geometry (`LLP 1212.003` D1, `LLP 1245.000` S1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColumnRectC {
+    pub column: u32,
+    pub x_px: u32,
+    pub width_px: u32,
+    pub visible: bool,
+}
+
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn record_resize_with_insets(&mut self, result: Result<Verdict, String>) -> i32 {
@@ -46,7 +56,63 @@ pub unsafe extern "C" fn exact_session_resize_with_insets(
 }
 
 /// # Safety
+/// The session is live and exclusive; `sample` is non-null and readable.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_resize_with_sample(
+    raw: *mut c_void,
+    sample: *const ViewportSample,
+) -> i32 {
+    let s = &mut *raw.cast::<Session>();
+    let result = if sample.is_null() {
+        Err("viewport sample pointer must be non-null; pass a valid ExactViewportSample".into())
+    } else {
+        s.engine().map(|e| e.engine.resize_with_sample(*sample))
+    };
+    s.record_resize_with_insets(result)
+}
+
+/// Copy up to `cap` settled split column rectangles into `out` and return the number written
+/// (`LLP 1245.000` S1). Returns `0` when `raw` is null, `out` is null, or `cap == 0`.
+///
+/// # Safety
+/// `raw` is a live exclusive `Session` pointer; `out` is writable for `cap` elements when non-null.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_column_rects(
+    raw: *mut c_void,
+    out: *mut ColumnRectC,
+    cap: usize,
+) -> usize {
+    if raw.is_null() || out.is_null() || cap == 0 {
+        return 0;
+    }
+    let s = &mut *raw.cast::<Session>();
+    #[cfg(not(exact_core_no_std))]
+    {
+        let Ok(loaded) = s.engine() else {
+            return 0;
+        };
+        let rects = loaded.engine.column_rects();
+        let n = rects.len().min(cap);
+        for (i, rect) in rects.into_iter().take(n).enumerate() {
+            *out.add(i) = ColumnRectC {
+                column: u32::from(rect.column),
+                x_px: rect.x_px,
+                width_px: rect.width_px,
+                visible: rect.visible,
+            };
+        }
+        n
+    }
+    #[cfg(exact_core_no_std)]
+    {
+        let _ = s;
+        0
+    }
+}
+
+/// # Safety
 /// The session is live and exclusive.
+#[cfg(exact_native)]
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_viewport_cover(raw: *mut c_void) -> bool {
     (*raw.cast::<Session>())
@@ -88,6 +154,53 @@ macro_rules! viewport_entries {
                 .engine()
                 .map(|e| e.engine.resize_with_insets(viewport, insets));
             s.record_resize_with_insets(result)
+        }
+
+        /// # Safety
+        /// The session is live and exclusive; `sample` is non-null and readable.
+        #[export_name = concat!($prefix, "resize_with_sample")]
+        pub unsafe extern "C" fn exact_session_resize_with_sample(
+            raw: *mut c_void,
+            sample: *const $crate::ViewportSample,
+        ) -> i32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let result = if sample.is_null() {
+                Err(
+                    "viewport sample pointer must be non-null; pass a valid ExactViewportSample"
+                        .into(),
+                )
+            } else {
+                s.engine().map(|e| e.engine.resize_with_sample(*sample))
+            };
+            s.record_resize_with_insets(result)
+        }
+
+        /// # Safety
+        /// `raw` is a live exclusive session pointer; `out` is writable for `cap` elements.
+        #[export_name = concat!($prefix, "column_rects")]
+        pub unsafe extern "C" fn exact_session_column_rects(
+            raw: *mut c_void,
+            out: *mut $crate::ColumnRectC,
+            cap: usize,
+        ) -> usize {
+            if raw.is_null() || out.is_null() || cap == 0 {
+                return 0;
+            }
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let Ok(loaded) = s.engine() else {
+                return 0;
+            };
+            let rects = loaded.engine.column_rects();
+            let n = rects.len().min(cap);
+            for (i, rect) in rects.into_iter().take(n).enumerate() {
+                *out.add(i) = $crate::ColumnRectC {
+                    column: u32::from(rect.column),
+                    x_px: rect.x_px,
+                    width_px: rect.width_px,
+                    visible: rect.visible,
+                };
+            }
+            n
         }
 
         /// # Safety

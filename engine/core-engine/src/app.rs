@@ -358,34 +358,57 @@ where
     }
 
     /// Set dual-screen foldable posture and optional vertical hinge bounds in logical px/pt
-    /// (`LLP 1212.003` D1). Degenerate bounds (`hinge_w == 0`, `hinge_x == 0`, or out-of-range)
-    /// normalize to `hinge: None` so no host ever produces a zero-width column.
+    /// (`LLP 1212.003` D1, `LLP 1245.000` S1). Thin delegate over [`Self::resize_with_sample`]
+    /// resending the last viewport sample with only `fold` updated. Degenerate bounds
+    /// (`hinge_w == 0`, `hinge_x == 0`, or out-of-range) leave `separating = false` and
+    /// derive symmetric fallback segments so no host ever produces a zero-width column.
     pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
-        let geom = crate::routing::viewport_geometry_with_hinge(
-            self.window.viewport,
-            dual_screen,
-            hinge_x,
-            hinge_w,
-        );
-        if self.window.dual_screen == geom.dual_screen && self.window.hinge == geom.hinge {
-            return;
-        }
-        self.window.dual_screen = geom.dual_screen;
-        self.window.hinge = geom.hinge;
-        if let Some(session) = &mut self.session {
-            let _ = session.set_split_geometry(geom);
-            if ROUTES {
-                crate::routing::reproject::<DATA, ROUTES, SELECT>(
-                    &self.plan,
-                    session,
-                    self.window.split_geometry(),
-                    &mut self.url,
-                    &mut self.view.entries,
-                    &self.view.covered,
-                );
-                self.view.status.changed(true);
+        let mut next = self.viewport_sample();
+        let vp_w = next.width;
+        let vp_h = next.height;
+        next.fold = if dual_screen {
+            let hx = hinge_x as f32;
+            let hw = hinge_w as f32;
+            if hinge_w > 0 && hinge_x > 0 && hx + hw < vp_w {
+                let left = exact_engine_api::SegmentRect::new(0.0, 0.0, hx, vp_h);
+                let right_x = hx + hw;
+                let right = exact_engine_api::SegmentRect::new(right_x, 0.0, vp_w - right_x, vp_h);
+                exact_engine_api::ViewportFold {
+                    posture: 1,
+                    cols: 2,
+                    rows: 1,
+                    separating: true,
+                    hinge_x: hx,
+                    hinge_w: hw,
+                    hinge_y: 0.0,
+                    hinge_h: 0.0,
+                    segment_count: 2,
+                    segments: [left, right, Default::default(), Default::default()],
+                }
+            } else {
+                // Degenerate `(true, 0, 0)` or out-of-range vertical hinge: still dual-screen
+                // for `split.is_open` (`cols = 2`) with `separating = false` so route split
+                // projection normalizes to `hinge: None` (authored split widths, never 0-px col).
+                let half = (vp_w * 0.5).max(0.0);
+                let left = exact_engine_api::SegmentRect::new(0.0, 0.0, half, vp_h);
+                let right = exact_engine_api::SegmentRect::new(half, 0.0, vp_w - half, vp_h);
+                exact_engine_api::ViewportFold {
+                    posture: 1,
+                    cols: 2,
+                    rows: 1,
+                    separating: false,
+                    hinge_x: 0.0,
+                    hinge_w: 0.0,
+                    hinge_y: 0.0,
+                    hinge_h: 0.0,
+                    segment_count: 2,
+                    segments: [left, right, Default::default(), Default::default()],
+                }
             }
-        }
+        } else {
+            exact_engine_api::ViewportFold::continuous()
+        };
+        let _ = self.resize_with_sample(next);
     }
 
     /// Compute the settled outlet-local split column rectangles for the current committed

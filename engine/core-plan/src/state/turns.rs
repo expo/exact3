@@ -82,9 +82,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.state.as_mut().and_then(|s| {
                 let prev = s.split_geometry?;
                 let next_geom = match prev.hinge {
-                    Some(h) => exact_core_eval::routes::ViewportGeometry::with_hinge(
+                    Some(h) => exact_core_eval::routes::ViewportGeometry::with_separating_hinge(
                         next_width_px,
                         prev.dual_screen,
+                        true,
                         h.x_px,
                         h.width_px,
                     ),
@@ -156,6 +157,98 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .as_mut()
                 .expect("viewport source")
                 .replace_viewport(previous);
+        }
+        result.map(drop)
+    }
+
+    /// Atomically apply a complete viewport, `LayoutEnv`, `exactViewport()` sample, and
+    /// split geometry in one staged turn (`LLP 1245.000` S1), rolling back all copies
+    /// on refusal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resize_env_sample(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        body: exact_core::style_ir::BodyFont,
+        viewport_sample: exact_core_data::viewport::Sample,
+        env: Option<exact_core::layout_seam::LayoutEnv>,
+        split_geom: Option<exact_core_eval::routes::ViewportGeometry>,
+    ) -> Result<(), super::ActionError> {
+        let edit = move |turn: &mut exact_core::Turn<'_>| {
+            if let Some(env) = env {
+                turn.set_layout_env(env)?;
+            }
+            turn.set_body_font(roots, body)?;
+            roots
+                .iter()
+                .try_for_each(|&id| turn.constrain_root(id, space))
+        };
+        let prev_split_geom = if !self.plan.route_splits.is_empty() {
+            split_geom.and_then(|next_geom| {
+                let state = self.state.as_mut()?;
+                let prev = state.split_geometry.replace(next_geom);
+                Some((prev, next_geom))
+            })
+        } else {
+            None
+        };
+        let previous = if DATA {
+            self.state
+                .as_mut()
+                .and_then(|s| s.data.as_mut())
+                .and_then(|d| d.replace_viewport_sample(viewport_sample))
+        } else {
+            None
+        };
+        let Some(previous) = previous else {
+            let plan = &self.plan;
+            let mut state_ref = self.state.as_mut();
+            let result = self
+                .core
+                .turn(|turn| {
+                    edit(turn)?;
+                    if let (Some(state), Some((_, geom))) =
+                        (state_ref.as_deref_mut(), prev_split_geom)
+                    {
+                        super::splits::apply_column_styles(plan, state, None, turn, geom)?;
+                    }
+                    Ok(())
+                })
+                .map_err(super::ActionError::Core);
+            if result.is_err() {
+                if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
+                    state.split_geometry = prev;
+                }
+            }
+            return result;
+        };
+        let result = self.settle(
+            &Default::default(),
+            |_, state| {
+                Ok(super::ActionIntents {
+                    refresh: state
+                        .data
+                        .as_ref()
+                        .expect("viewport source")
+                        .sampled_rows()
+                        .iter()
+                        .copied()
+                        .collect(),
+                    ..Default::default()
+                })
+            },
+            |turn, _| edit(turn),
+        );
+        if result.is_err() {
+            let state = self.state.as_mut().expect("sampled viewport");
+            if let Some((prev, _)) = prev_split_geom {
+                state.split_geometry = prev;
+            }
+            state
+                .data
+                .as_mut()
+                .expect("viewport source")
+                .replace_viewport_sample(previous);
         }
         result.map(drop)
     }

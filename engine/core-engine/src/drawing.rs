@@ -641,6 +641,24 @@ where
     }
 }
 
+#[cfg(exact_native)]
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    exact_engine_api::EnvViewport for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
+        if let Err(verdict) = self.drain_events() {
+            return verdict;
+        }
+        let verdict = self.core.resize_with_sample(sample);
+        if verdict == Verdict::Accepted {
+            self.committed_inputs();
+        }
+        verdict
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 where

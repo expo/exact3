@@ -54,6 +54,8 @@ pub use exact_plan::is_literal;
 pub use style::math::build_table as build_math_table;
 /// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
 pub use style::math::dimension as math_dimension;
+/// Lower a single `Dimension` into `#![no_std]` `MathOp` instructions (`P11`).
+pub use style::math::lower_dimension;
 /// Dynamic `StyleValue::Math` evaluator (for parity tests against static `MathTable`).
 pub use style::math::resolve as resolve_math;
 /// The current engine's style parser for one declaration.
@@ -825,7 +827,11 @@ fn style_entries(
                         (pos + 1) as u32
                     } else {
                         let dim = style::math::dimension(orig_id)?;
+                        let start = math_ops.len();
                         let root = style::math::lower_dimension(&dim, &mut math_ops)?;
+                        if style::math::reads_env(&math_ops[start..]) {
+                            insets = true;
+                        }
                         math_ids.push(orig_id);
                         math_roots.push(root);
                         math_ids.len() as u32
@@ -1112,7 +1118,7 @@ fn style_entries(
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "Some(|d| {{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ use exact_core_layout::math::{{MathOp::*, ViewportAxis::*}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops_src}] }} }}; exact_core_layout::with_math(d, |id, safe, vp, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, safe, vp, signed, intern)) }})"
+            "Some(|d| {{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ use exact_core_layout::math::{{MathOp::*, ViewportAxis::*}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops_src}] }} }}; exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)) }})"
         )
     };
     let insets = if insets {

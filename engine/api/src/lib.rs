@@ -784,6 +784,10 @@ pub trait DialogCommands: Engine {
 mod drawing;
 #[cfg(exact_canvas_draw)]
 pub use drawing::*;
+mod viewport;
+pub use viewport::{
+    EnvViewport, LayoutEnv, LayoutRegions, SegmentRect, ViewportFold, ViewportSample,
+};
 
 /// The host's safe area, in points. The default is zero on all four edges.
 #[repr(C)]

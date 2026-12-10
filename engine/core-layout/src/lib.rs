@@ -320,6 +320,8 @@ pub struct CoreLayoutDriver {
     viewport_space_before: Option<Constraints>,
     safe_area: [i32; 4],
     safe_area_before: Option<[i32; 4]>,
+    env: Option<Box<exact_core::layout_seam::LayoutEnv>>,
+    env_before: Option<Option<Box<exact_core::layout_seam::LayoutEnv>>>,
     covered: BTreeSet<SlotId>,
     covered_before: Option<BTreeSet<SlotId>>,
     math: Option<math::MathResolver>,
@@ -405,6 +407,7 @@ impl CoreLayoutDriver {
         self.text_runs_before = None;
         self.viewport_space_before = None;
         self.safe_area_before = None;
+        self.env_before = None;
         self.covered_before = None;
         self.tables_before = None;
         self.commit_inline();
@@ -453,6 +456,9 @@ impl CoreLayoutDriver {
         }
         if let Some(safe) = self.safe_area_before.take() {
             self.safe_area = safe;
+        }
+        if let Some(env) = self.env_before.take() {
+            self.env = env;
         }
         if let Some(covered) = self.covered_before.take() {
             self.covered = covered;
@@ -578,6 +584,8 @@ impl CoreLayoutDriver {
             viewport_space_before: None,
             safe_area: [0; 4],
             safe_area_before: None,
+            env: None,
+            env_before: None,
             covered: BTreeSet::new(),
             covered_before: None,
             math: None,
@@ -1207,6 +1215,11 @@ impl LayoutDriver for CoreLayoutDriver {
     fn set_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
         unmounted!(self, "set_insets");
         self.update_safe_area(values)
+    }
+
+    fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
+        unmounted!(self, "set_env");
+        self.update_env(env)
     }
 
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {

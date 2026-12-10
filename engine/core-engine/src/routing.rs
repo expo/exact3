@@ -36,33 +36,48 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
     exact_core_route::canonical_url(plan, Some(&top.location())).ok()
 }
 
-pub(super) fn viewport_geometry(
+pub(super) fn viewport_geometry_from_fold(
     viewport: Constraints,
-    dual_screen: bool,
-    hinge: Option<exact_route::HingeRect>,
+    fold: &exact_core::layout_seam::ViewportFold,
 ) -> exact_route::ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    match hinge {
-        Some(h) => {
-            exact_route::ViewportGeometry::with_hinge(width_px, dual_screen, h.x_px, h.width_px)
-        }
-        None => exact_route::ViewportGeometry::new(width_px, dual_screen),
+    let dual_screen = fold.cols >= 2;
+    if !dual_screen {
+        return exact_route::ViewportGeometry::new(width_px, false);
+    }
+    let vp_width = viewport.width as f32 / 64.0;
+    if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
+        let hinge_x = round_u32(left_w);
+        let hinge_end = round_u32(right_x);
+        let hinge_w = hinge_end.saturating_sub(hinge_x);
+        exact_route::ViewportGeometry::with_separating_hinge(
+            width_px,
+            true,
+            fold.separating || hinge_w == 0,
+            hinge_x,
+            hinge_w,
+        )
+    } else {
+        exact_route::ViewportGeometry::new(width_px, true)
     }
 }
 
-#[cfg(not(exact_core_no_std))]
-pub(super) fn viewport_geometry_with_hinge(
-    viewport: Constraints,
-    dual_screen: bool,
-    hinge_x: u32,
-    hinge_w: u32,
-) -> exact_route::ViewportGeometry {
-    let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    exact_route::ViewportGeometry::with_hinge(width_px, dual_screen, hinge_x, hinge_w)
+#[inline]
+fn round_u32(v: f32) -> u32 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0;
+    }
+    let x = f64::from(v) + 0.5;
+    if x >= f64::from(u32::MAX) {
+        u32::MAX
+    } else {
+        x as u32
+    }
 }
 
 pub(super) fn width_class(viewport: Constraints) -> exact_route::WidthClass {
-    viewport_geometry(viewport, false, None).width_class()
+    let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
+    exact_route::ViewportGeometry::new(width_px, false).width_class()
 }
 
 /// Inspect the committed scene reader for outlet `(x_px, width_px, rtl)` and whether any
@@ -111,8 +126,8 @@ pub(super) fn split_thresholds_crossed(plan: &Plan, old: Constraints, next: Cons
     if plan.route_splits.is_empty() {
         return false;
     }
-    let old_px = viewport_geometry(old, false, None).width_px;
-    let next_px = viewport_geometry(next, false, None).width_px;
+    let old_px = u32::try_from((old.width / 64).max(0)).unwrap_or(0);
+    let next_px = u32::try_from((next.width / 64).max(0)).unwrap_or(0);
     plan.route_splits
         .iter()
         .any(|s| (old_px >= s.min_width) != (next_px >= s.min_width))

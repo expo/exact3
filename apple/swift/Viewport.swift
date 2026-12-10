@@ -116,6 +116,7 @@ extension SessionView {
 
   func prepareOpeningViewport() -> String? {
     fitViewport(cover: viewportCover)
+    prepareFoldHost(self)
     layoutIfNeeded()
     return reportViewport(publish: false)
   }
@@ -146,6 +147,13 @@ extension SessionView {
     guard size.width > 0, size.height > 0 else {
       return publish ? nil : "lay out a positive viewport before opening"
     }
+    if size == viewport && font == self.font && insets == viewportInsets
+      && foldSampleNeedsReport(self)
+    {
+      // Force the exact seed_patches anchor below to run when fold/region state changed at fixed size.
+      return reportFoldSample(
+        session: session, size: size, font: font, insets: insets, publish: publish)
+    }
     guard size != viewport || font != self.font || insets != viewportInsets else { return nil }
     let sample = ExactSafeAreaInsets(
       top: Float(insets.top), right: Float(insets.right),
@@ -154,9 +162,7 @@ extension SessionView {
       #if DEVELOPMENT
         operationWork["viewport-updates", default: 0] += 1
       #endif
-      return exact_session_resize_with_insets(
-        session, Float(size.width), Float(size.height), font, sample
-      )
+      return sendViewportSample(self, session, size, font, sample)
     }
     let result = send()
     guard result >= 0 else { return sessionError() }
@@ -166,4 +172,39 @@ extension SessionView {
     if publish && result > 0 { take() }
     return nil
   }
+
+  private func reportFoldSample(
+    session: UnsafeMutableRawPointer,
+    size: CGSize,
+    font: Float,
+    insets: UIEdgeInsets,
+    publish: Bool
+  ) -> String? {
+    let sample = ExactSafeAreaInsets(
+      top: Float(insets.top), right: Float(insets.right),
+      bottom: Float(insets.bottom), left: Float(insets.left))
+    let result = sendViewportSample(self, session, size, font, sample)
+    guard result >= 0 else { return sessionError() }
+    if publish && result > 0 { take() }
+    return nil
+  }
+}
+
+// Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
+// Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
+@inline(__always)
+private func prepareFoldHost<T: UIView>(_: T) {}
+
+@inline(__always)
+private func foldSampleNeedsReport<T: UIView>(_: T) -> Bool { false }
+
+@inline(__always)
+private func sendViewportSample<T: UIView>(
+  _: T,
+  _ session: UnsafeMutableRawPointer,
+  _ size: CGSize,
+  _ font: Float,
+  _ insets: ExactSafeAreaInsets
+) -> Int32 {
+  exact_session_resize_with_insets(session, Float(size.width), Float(size.height), font, insets)
 }

@@ -510,3 +510,17 @@ impl<E: CoreLifecycle + InsetViewport, P: LifecyclePublisher<E>> InsetViewport f
         self.drive(|engine, _| engine.resize_with_insets(viewport, insets))
     }
 }
+
+impl<E: CoreLifecycle + exact_engine_api::EnvViewport, P: LifecyclePublisher<E>>
+    exact_engine_api::EnvViewport for Lifecycle<E, P>
+{
+    fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
+        if self.suspended() {
+            return Verdict::Suspended;
+        }
+        if let Err(verdict) = self.drain_before_direct() {
+            return verdict;
+        }
+        self.drive(|engine, _| engine.resize_with_sample(sample))
+    }
+}

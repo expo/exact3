@@ -63,6 +63,7 @@ pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
+pub use exact_core_data::viewport as viewport_data;
 pub(crate) use links::{forest, held};
 pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
@@ -389,7 +390,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 && (r.args.len != 0
                     || r.each.len != 0
                     || viewport
-                        .and_then(|project| project(p, r.ty, [0.; 2]))
+                        .and_then(|project| {
+                            project(p, r.ty, &exact_core_data::viewport::Sample::default())
+                        })
                         .is_none())
             {
                 mapped("resources.viewport-fields".into(), 1);

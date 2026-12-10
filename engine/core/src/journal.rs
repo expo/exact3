@@ -31,6 +31,7 @@ pub(crate) enum Undo {
     Body(crate::style_ir::BodyFont),
     Named(u32),
     Insets([i32; 4]),
+    LayoutEnv(Box<crate::layout_seam::LayoutEnv>),
     InsetReader(SlotId, u8, u8),
     /// The place among the layout seam's kept styles a new style took, and the style it
     /// replaced there.
@@ -230,6 +231,14 @@ impl TxnJournal {
         self.records.push(Undo::Insets(values));
         Ok(())
     }
+    pub(crate) fn before_layout_env(
+        &mut self,
+        env: crate::layout_seam::LayoutEnv,
+    ) -> Result<(), CoreFault> {
+        self.records.try_reserve(1)?;
+        self.records.push(Undo::LayoutEnv(Box::new(env)));
+        Ok(())
+    }
     pub(crate) fn before_inset_reader(
         &mut self,
         id: SlotId,
@@ -365,6 +374,7 @@ impl TxnJournal {
                 Undo::LayoutPage(slot) => session.layout.rollback_page(slot)?,
                 Undo::Body(old) => session.layout.body = old,
                 Undo::Insets(old) => session.layout.restore_insets(old),
+                Undo::LayoutEnv(old) => session.layout.restore_layout_env(*old),
                 Undo::InsetReader(id, before, after) => {
                     session.layout.restore_inset_reader(id, before, after)
                 }

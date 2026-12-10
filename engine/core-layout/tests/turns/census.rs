@@ -207,6 +207,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_intrinsic_size",
             "set_table_span",
             "set_insets",
+            "set_env",
             "set_covered",
             "constrain_root",
         ],

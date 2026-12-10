@@ -481,6 +481,7 @@ grow = [
   [37, "Replace dense O(rows * total_colspan) table grid matrix with sparse downward-span intervals in engine/core-layout, decouple navigationBack guard selection from dialog_commands_required, and bound Event::Clock seek timer fires (LLP 1245 Wave 1)."],
   [30, "Admit and carry dynamic TextInput PropId::Type bindings in engine/core-plan and resolve live FieldHints.secure and keyboard traits in engine/core-engine publication (LLP 1246.000 D1)."],
   [7, "Skip stale entries in CoreEngine batched apply_image_sizes, preserve Position::Sticky and authored sticky insets in CoreLayoutDriver, and resolve sibling/nested list ids in seek_window_by_id (LLP 1245 Wave 2)."],
+  [892, "Add atomic #[repr(C)] ViewportSample, boxed LayoutEnv/LayoutRegions/ViewportFold, single eval_ops Region/Segment math evaluator, live exactViewport() posture/segments/insets projection, and transactional resize_with_sample rollback across engine/{api,core-data,core-layout,core-link,core-plan,core-engine} (LLP 1245.000 S1)."],
 ]
 
 [[piece]]

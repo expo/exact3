@@ -253,6 +253,18 @@ impl CapturedInputs {
             "int32_t",
             "void *, float, float, float, ExactSafeAreaInsets",
         );
+        emit(
+            native,
+            "resize_with_sample",
+            "int32_t",
+            "void *, const ExactViewportSample *",
+        );
+        emit(
+            native,
+            "column_rects",
+            "size_t",
+            "void *, ExactColumnRect *, size_t",
+        );
         emit(native, "viewport_cover", "bool", "void *");
         emit(native, "viewport_layout_pass", "uint64_t", "void *");
         emit(self.clock, "live_clock", "bool", "void *, ExactNow");
