@@ -477,6 +477,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       var orderParents: Set<ObjectIdentifier> = []
     #endif
     for (outlet, nav) in navigation {
+      if tabBarOwnsOutletHook(self, outlet) {
+        layoutTabBarHostHook(self)
+        continue
+      }
       if splitColumnCount(outlet) > 1 {
         layoutSplitColumns(outlet)
         continue
@@ -616,7 +620,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
           for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == id {
             sec.view.superview?.bringSubviewToFront(sec.view)
           }
-        } else if let view = navigation[id]?.view {
+        } else if let view = navigation[id]?.view, !tabBarOwnsOutletHook(self, id) {
           view.superview?.bringSubviewToFront(view)
         }
       }
@@ -758,6 +762,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     runPosted()
   }
 }
+@inline(__always)
+private func tabBarOwnsOutletHook<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always)
+private func layoutTabBarHostHook<T: UIView>(_: T) {}
 
 #if BACK_GUARDS
   private final class GuardedNavigationController: UINavigationController {

@@ -26,6 +26,7 @@ extension SessionView {
     #if ALERTS
       dialogues.setTestIdentifier(id, identifier)
     #endif
+    updateTabBarTestIdentifierHook(self, id, identifier)
     guard let view = views[id] else { return }
     guard view.accessibilityIdentifier != identifier else { return }
     view.accessibilityIdentifier = identifier
@@ -95,3 +96,5 @@ extension SessionView {
     return [element] + children()
   }
 }
+@inline(__always)
+private func updateTabBarTestIdentifierHook<T: UIView>(_: T, _: UInt32, _: String?) {}

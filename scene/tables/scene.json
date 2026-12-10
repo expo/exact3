@@ -2641,6 +2641,110 @@
       }
     },
     {
+      "name": "TabBar",
+      "rows": "tab_bars",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "outlet",
+          "u32"
+        ],
+        [
+          "accessory",
+          "u32"
+        ],
+        [
+          "hidden",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "selected_index",
+          "u32"
+        ],
+        [
+          "item_count",
+          "u32"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
+      "name": "TabBarAccessory",
+      "rows": "tab_bar_accessories",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "bar",
+          "u32"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
+      "name": "TabBarItem",
+      "rows": "tab_bar_items",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "bar",
+          "u32"
+        ],
+        [
+          "ordinal",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "spec",
+          "str"
+        ]
+      ],
+      "rules": {
+        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab); spec is NUL-delimited title\\0sfSymbol\\0badge"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
@@ -3252,8 +3356,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 27,
-  "admission_version": 28,
+  "native_version": 29,
+  "admission_version": 30,
   "field_traits": {
     "content": [
       [
@@ -3630,8 +3734,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 108,
-  "native_vector_version": 113,
-  "admission_vector_version": 114,
+  "native_vector_version": 115,
+  "admission_vector_version": 116,
   "vector_kinds": [
     {
       "name": "Svg",

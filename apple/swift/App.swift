@@ -310,6 +310,10 @@ final class ScreenController: LaunchScreen {
       #if ALERTS
         if dialogues.coversAccessibility(of: dialogues.hostController()) { return [] }
       #endif
+      return appendTabBarAccessibility(self, rootAccessibilityCore(content))
+    }
+    @inline(__always)
+    private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any] {
       #if NAVIGATION
         if !navigation.isEmpty, let snapshot {
           let bars =
@@ -406,3 +410,5 @@ private func ensureSharedExactApp<T: UIResponder>(
 ) -> UnsafeMutableRawPointer? { nil }
 @inline(__always)
 private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMutableRawPointer?) {}
+@inline(__always)
+private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }

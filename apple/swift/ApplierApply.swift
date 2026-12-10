@@ -591,6 +591,7 @@ extension SessionView {
       observePaintCommit()
     #endif
     syncReorderScene()
+    syncTabBarHostHook(self)
     finishRowRasterApply(self, snapshot)
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
@@ -646,6 +647,7 @@ extension SessionView {
       detachGestureBridge(id)
       retireVideo(self, view)
       retireMaterial(self, id, view)
+      retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
     #if SCROLL && VIEWPORT
@@ -963,6 +965,7 @@ extension SessionView {
       #if ALERTS && FIELD
         if adoptedPromptFields.contains(id) { return target }
       #endif
+      if mountTabBarAccessoryHook(self, id, object, frame, framing) { return target }
       if tail && !skipOrder {
         worked("parented", id)
         target.addSubview(object)
@@ -1067,3 +1070,8 @@ private func materialFace<T: UIView>(_: T, _: UInt32) {}
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
 @inline(__always)
 private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always) private func syncTabBarHostHook<T: UIView>(_: T) {}
+@inline(__always) private func mountTabBarAccessoryHook<T: UIView>(
+  _: T, _: UInt32, _: UIView, _: CGRect, _: Bool
+) -> Bool { false }
+@inline(__always) private func retireTabBarAccessoryHook<T: UIView>(_: T, _: UInt32) {}

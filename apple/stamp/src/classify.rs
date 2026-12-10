@@ -586,6 +586,21 @@ fn classify_plan(
             None,
         );
     }
+    if exact_core_link::plan_uses_native_tab_bar(plan)
+        && template.engine == "core"
+        && !template.supports_surface("exact/tab-bar", "tab-bar")
+    {
+        push(
+            reasons,
+            "tab_bar_unsupported",
+            format!(
+                "host `{}` does not yet link native UITabBarController projection",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     for h in &plan.hatches {
         push(
             reasons,

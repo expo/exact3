@@ -105,6 +105,8 @@ mod reorder;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
 mod state;
+#[cfg(exact_native)]
+mod tab_bar;
 mod viewport;
 pub use refusal::ActionRefusal;
 use state::*;

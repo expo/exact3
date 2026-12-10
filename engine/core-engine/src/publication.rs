@@ -380,6 +380,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         if let Some(tree) = &navigation {
             tree.publish(&reader, numbers, &mut tables.sides, &entries.pushed)?;
+            #[cfg(exact_canvas_images)]
+            let emit_covered = !self.portable_symbols;
+            #[cfg(not(exact_canvas_images))]
+            let emit_covered = true;
+            crate::tab_bar::publish_tab_bars(
+                &self.plan,
+                &reader,
+                numbers,
+                &mut tables,
+                emit_covered,
+            );
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
@@ -614,6 +625,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         if let Some(nav) = &next.nav {
             nav.publish(&reader, numbers, &mut next.tables.sides, &entries.pushed)?;
+            #[cfg(exact_canvas_images)]
+            let emit_covered = !self.portable_symbols;
+            #[cfg(not(exact_canvas_images))]
+            let emit_covered = true;
+            crate::tab_bar::publish_tab_bars(
+                &self.plan,
+                &reader,
+                numbers,
+                &mut next.tables,
+                emit_covered,
+            );
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {

@@ -16,6 +16,7 @@ extension SessionView {
     return chrome(entry.node)?.mode == 2 ? c.view.bounds : c.view.safeAreaLayoutGuide.layoutFrame
   }
   var nativeContentRect: CGRect? {
+    if let rect = tabBarContentRectHook(self) { return rect }
     guard let outlet = viewportOutlet, let e = entryGroups()[outlet]?.last,
       let c = controllers[e.visit]
     else { return nil }
@@ -74,3 +75,5 @@ extension SessionView {
     }
   }
 }
+@inline(__always)
+private func tabBarContentRectHook<T: UIView>(_: T) -> CGRect? { nil }

@@ -86,6 +86,19 @@ where
                         core.table_work()
                             .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
                         built.install(core, &mut numbers, &mut next, &self.view.entries.pushed)?;
+                        if self.view.sites.navigation {
+                            #[cfg(exact_canvas_images)]
+                            let emit_covered = !self.view.sites.portable_symbols;
+                            #[cfg(not(exact_canvas_images))]
+                            let emit_covered = true;
+                            crate::tab_bar::publish_tab_bars(
+                                &self.plan,
+                                &core.reader(),
+                                &numbers,
+                                &mut next.tables,
+                                emit_covered,
+                            );
+                        }
                         self.view.sites.update_stacking_inputs(
                             &mut next,
                             &removed_slots,

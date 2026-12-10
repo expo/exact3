@@ -29,6 +29,64 @@ impl Lowerer<'_> {
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "navigationTabAccessory" => {
+                // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
+                // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the
+                // kernel `SCHEMA_DIGEST` (LLP 1212).
+                let expr = match &a.value {
+                    Expr::Bool(true, span) => Expr::Str("tab-accessory".into(), *span),
+                    Expr::Bool(false, span) => Expr::Str(String::new(), *span),
+                    Expr::Str(s, span) if s == "tab-accessory" || s == "bottom" || s.is_empty() => {
+                        Expr::Str(
+                            if s.is_empty() {
+                                String::new()
+                            } else {
+                                "tab-accessory".into()
+                            },
+                            *span,
+                        )
+                    }
+                    Expr::Str(s, span) => {
+                        return err(
+                            "lower-attr-value",
+                            format!(
+                                "`navigationTabAccessory` takes a bool, \"tab-accessory\", \"bottom\", or \"\"; given \"{s}\""
+                            ),
+                            *span,
+                        );
+                    }
+                    Expr::Number(_, span) => {
+                        return err(
+                            "lower-attr-value",
+                            "`navigationTabAccessory` takes a bool expression or \"tab-accessory\"",
+                            *span,
+                        );
+                    }
+                    other => {
+                        let (_, ty) = self.typed_code(other, scope, locals)?;
+                        if ty != Ty::Bool {
+                            return err(
+                                "lower-attr-type",
+                                format!("`navigationTabAccessory` expects a bool expression, got `{ty}`"),
+                                a.span,
+                            );
+                        }
+                        Expr::Ternary(
+                            Box::new(other.clone()),
+                            Box::new(Expr::Str("tab-accessory".into(), a.span)),
+                            Box::new(Expr::Str(String::new(), a.span)),
+                            a.span,
+                        )
+                    }
+                };
+                let (code, _) = self.typed_code(&expr, scope, locals)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::ToolbarPlacement,
+                    code,
+                    a.written,
+                ));
+                return Ok(());
+            }
             "window" if tag == "link" => {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",

@@ -187,17 +187,38 @@ impl Snapshot {
         self.inert_reading(node, Some(&facts), self.has_authored_inert())
     }
 
-    pub(crate) fn inert_reading(
+    pub(crate) fn inert_reading(&self, node: u32, facts: Option<&Facts>, inherits: bool) -> bool {
+        self.inert_reading_skipping(node, facts, inherits, None)
+    }
+
+    fn inert_reading_skipping(
         &self,
         node: u32,
         facts: Option<&Facts>,
         mut inherits: bool,
+        skip_table_cover: Option<u32>,
     ) -> bool {
         let coverage = self.has_coverage();
         let mut at = Some(node);
         while let Some(id) = at.filter(|_| coverage || inherits) {
-            if coverage && self.covered_at(id, facts) {
-                return true;
+            if coverage {
+                let table_covered = if skip_table_cover == Some(id) {
+                    false
+                } else {
+                    #[cfg(exact_native)]
+                    {
+                        (facts.is_some() || !Covered::of(&self.sides).is_empty())
+                            && input_read(facts, || self.row::<Covered>(id))
+                                .is_some_and(|(r, _)| r.whole != 0)
+                    }
+                    #[cfg(not(exact_native))]
+                    {
+                        false
+                    }
+                };
+                if table_covered || input_read(facts, || self.covered.contains(&id)) {
+                    return true;
+                }
             }
             if inherits {
                 let own = input_read(facts, || {
@@ -235,6 +256,33 @@ impl Snapshot {
             return true;
         }
         input_read(facts, || self.covered.contains(&id))
+    }
+
+    /// Whether `node` is an active tab control projected onto a native `UITabBarController`
+    /// item (`Table::TabBarItem` under a visible `Table::TabBar`). Skips ONLY the tablist's own
+    /// native-chrome cover while preserving authored `inert`, open modals, and any other cover.
+    fn is_native_tab_item(&self, id: u32, facts: Option<&Facts>) -> bool {
+        #[cfg(exact_native)]
+        {
+            if let Some((item, _)) = input_read(facts, || self.row::<crate::TabBarItem>(id)) {
+                if let Some((bar, _)) = input_read(facts, || self.row::<crate::TabBar>(item.bar)) {
+                    let bar_visible = bar.hidden == 0;
+                    let enabled = item.flags & (1 << 1) == 0;
+                    let modal_open = !self.modals.is_empty();
+                    if !bar_visible || !enabled || modal_open {
+                        return false;
+                    }
+                    return !self.inert_reading_skipping(
+                        id,
+                        facts,
+                        self.authored_inert != 0,
+                        Some(item.bar),
+                    );
+                }
+            }
+        }
+        let _ = (id, facts);
+        false
     }
 
     fn authored_in_walk(&self, item: &Item, inherited: bool) -> bool {
@@ -481,7 +529,10 @@ impl Snapshot {
             Some(_) if !observed_scroll && !input_read(facts, || self.native_pointer(node)) => {
                 Some(TargetRefusal::Pointer)
             }
-            Some(_) if self.inert_reading(node, facts, self.authored_inert != 0) => {
+            Some(_)
+                if self.inert_reading(node, facts, self.authored_inert != 0)
+                    && !self.is_native_tab_item(node, facts) =>
+            {
                 Some(TargetRefusal::Inert)
             }
             Some((_, flags)) if !observed_scroll && !takes(flags) => Some(TargetRefusal::Kind),

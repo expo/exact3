@@ -447,6 +447,7 @@ fn build_at(
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
     let mut material = false;
+    let mut native_tab_bar = false;
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -552,6 +553,17 @@ fn build_at(
         if material {
             sources.push(root().join("apple/glass/GlassHost.swift"));
         }
+        let uses_native_tab_bar = exact_core_link::plan_uses_native_tab_bar(&plan);
+        if canvas && uses_native_tab_bar {
+            return Err(
+                "plans combining Canvas and native UITabBarController are not yet supported on Apple"
+                    .into(),
+            );
+        }
+        native_tab_bar = !canvas && (resident.is_some() || uses_native_tab_bar);
+        if native_tab_bar {
+            sources.push(root().join("apple/tabs/TabBarHost.swift"));
+        }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
         accessibility =
@@ -582,7 +594,7 @@ fn build_at(
         hrefs |= crate::selection::hrefs(&plan);
         let fold_env = resident.is_some() || crate::selection::fold_env(&plan);
         viewport |= crate::selection::viewport(&plan) || fold_env;
-        nav_chrome |= crate::selection::navigation_chrome(&plan);
+        nav_chrome |= crate::selection::navigation_chrome(&plan) || native_tab_bar;
         if hrefs {
             sources.push(root().join("apple/swift/Href.swift"));
         }
@@ -664,7 +676,8 @@ fn build_at(
             || hover
             || gestures
             || video
-            || material;
+            || material
+            || native_tab_bar;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -696,6 +709,7 @@ fn build_at(
             || colour_scopes
             || hover
             || material
+            || native_tab_bar
             || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
         box_paint = plan_paints || resident.is_some() || dynamic_core || notes_checks;
@@ -987,6 +1001,7 @@ fn build_at(
             images,
             video,
             material,
+            native_tab_bar,
             hover,
             visual_effects,
             document_head,
@@ -1190,6 +1205,7 @@ fn build_at(
             images,
             video,
             material,
+            native_tab_bar,
             vectors,
             sdui,
             canvas,
