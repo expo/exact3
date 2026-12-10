@@ -10,7 +10,7 @@ import { decodeReplies } from '../../web/shared/replies.mjs';
 const built = new URL('../../target/replay-tests/', import.meta.url);
 await mkdir(built, { recursive: true });
 const source = (await readFile(new URL('../ring.mjs', import.meta.url), 'utf8')).replaceAll("from './", "from '../../ring/");
-const encoder = 'const wasm=new WebAssembly.Instance(module).exports;';
+const encoder = 'const wasm=(imports?new WebAssembly.Instance(module,imports):new WebAssembly.Instance(module)).exports;';
 const view = 'const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));';
 assert(source.includes(encoder) && source.includes(view), 'the boundary double replaces the encoder exports and can rebuild its byte view');
 const doubled = source.replace(encoder, 'const wasm=encoders.get(module);').replace(view, `${view}if(wasm.seedView)void new Uint8Array(bytes);`);
