@@ -160,7 +160,7 @@ pub struct FallbackJournalEvent {
 }
 
 /// Two-slot SHA-256-checksummed `0600` file record preserving integrity across torn writes.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct ChecksummedSlot {
     seq: u64,
     entries: BTreeMap<String, String>,
@@ -172,9 +172,8 @@ impl ChecksummedSlot {
         let mut hasher = Sha256::new();
         hasher.update(b"exact-secret-slot-v1\0");
         hasher.update(seq.to_le_bytes());
-        let body = serde_json::to_vec(entries).expect("map serialization is infallible");
-        hasher.update(&body);
-        hex_lower(&hasher.finalize())
+        serde_json::to_writer(&mut hasher, entries).expect("map serialization is infallible");
+        format!("{:x}", hasher.finalize())
     }
 
     fn new(seq: u64, entries: BTreeMap<String, String>) -> Self {
@@ -275,8 +274,8 @@ impl JournaledFileFallback {
     pub fn read(&self, target_name: &str) -> Result<Option<String>, SecretStoreError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let (dir_fd, _flock) = self.open_dir_locked()?;
-        let (_, entries) = self.load_latest_locked(&dir_fd)?;
-        Ok(entries.get(target_name).cloned())
+        let (_, mut entries) = self.load_latest_locked(&dir_fd)?;
+        Ok(entries.remove(target_name))
     }
 
     pub fn write(&self, target_name: &str, value: Option<&str>) -> Result<(), SecretStoreError> {
@@ -305,7 +304,6 @@ impl JournaledFileFallback {
         write_atomic_private_in(&dir_fd, &self.dir, slot_name, &bytes, tmp_seq)?;
 
         // Append fallback audit record to journal (never logs secret value!).
-        let target_hash = hex_lower(&Sha256::digest(target_name.as_bytes()));
         let event = FallbackJournalEvent {
             seq: next_seq,
             event: if value.is_some() {
@@ -313,7 +311,7 @@ impl JournaledFileFallback {
             } else {
                 "fallback-0600-delete".into()
             },
-            target_hash,
+            target_hash: format!("{:x}", Sha256::digest(target_name.as_bytes())),
         };
         let mut line = serde_json::to_string(&event).map_err(|e| SecretStoreError::Io {
             message: e.to_string(),
@@ -751,8 +749,4 @@ fn io_err(e: std::io::Error) -> SecretStoreError {
     SecretStoreError::Io {
         message: e.to_string(),
     }
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
