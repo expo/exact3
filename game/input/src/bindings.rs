@@ -394,6 +394,13 @@ impl Bindings {
         })
     }
 
+    /// Whether this player binds a controller button or axis.
+    pub fn wants_gamepad(&self, player: Player) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.0 == player && e.2.device_kind() == DeviceKind::Gamepad)
+    }
+
     /// Whether this player binds a wheel direction.
     pub fn wants_wheel(&self, player: Player) -> bool {
         self.entries.iter().any(|e| {
