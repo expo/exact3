@@ -83,7 +83,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
   }
 });
 
-async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseRestored = false, missing, mutate = source => source } = {}) {
+async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseSample = false, refuseRestored = false, missing, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
   const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
@@ -121,7 +121,10 @@ async function controllerPage({ pointerLock = true, held = true, now = () => 0, 
         advance() { calls.push(['tick']); return 0; },
         devices_focus(_, on) { calls.push(['focus', !!on]); return 0; },
         devices_pad_join(_, i) { calls.push(['join', i]); return 0; },
-        devices_pad_button(_, i, button, down) { calls.push(['button', i, button, down]); return 0; },
+        devices_pad_button(_, i, button, down) {
+          calls.push(['button', i, button, down]);
+          return refuseSample && !epoch && button === 1 && down ? 1 : 0;
+        },
         devices_pad_axis(_, i, axis, value) {
           calls.push(['axis', i, axis, value]);
           return refuseRestored === 'stick' && epoch ? 1 : 0;
@@ -239,8 +242,11 @@ test('late pointer and disconnect callbacks cannot put new controller levels bef
 test('fatal worker failure stops gamepad polling even without pointer lock', async () => {
   for (const end of ['error', 'failure']) {
     const p = await controllerPage({ pointerLock: false });
+    p.canvas.dispatch('keydown', {code: 'KeyW'});
     if (end === 'error') p.worker.onerror({message: 'worker stopped', preventDefault() {}});
     else p.worker.onmessage({data: {type: 'failure', error: 'worker stopped'}});
+    await turns();
+    assert.equal(p.errors.length, 1, 'a fatal error also rejected the pending key');
     assert(!p.polling());
     p.clear();
     p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
@@ -252,6 +258,21 @@ test('fatal worker failure stops gamepad polling even without pointer lock', asy
 test('the worker refuses missing gamepad exports before playing', async () => {
   for (const missing of ['devices_pad_resume', 'devices_pad_axis']) {
     await assert.rejects(controllerPage({ missing }), /export_gamepad/);
+  }
+});
+
+test('a refused East press before a load reports once and leaves the replacement and next tick intact', async () => {
+  const p = await controllerPage({refuseSample: true});
+  try {
+    p.calls.length = 0;
+    p.pad.buttons[1] = {pressed: true};
+    await Promise.all([p.game.load([]), p.game.advance(1)]);
+    assert.equal(p.errors.length, 1);
+    assert.deepEqual(p.calls, [['button', 3, 1, 1], ['load'], down[1], ['tick']]);
+    assert.deepEqual(p.resumed, [sampleOf([[3, 3]])]);
+    assert.equal(p.replacements.at(-1), 1);
+  } finally {
+    await p.game.close();
   }
 });
 

@@ -49,7 +49,7 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
 export async function devicePage({ pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, browser = {} } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
   pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, gamepad, startText: '{}' } : { name: 'keys', startText: '{}' });
-  const win = target(browser), doc = target({ hidden: false, querySelector: () => null }), sent = [];
+  const win = target(browser), doc = target({ hidden: false, querySelector: () => null }), sent = [], errors = [];
   const canvas = element('canvas');
   doc.activeElement = canvas;
   doc.hasFocus = () => !!doc.activeElement;
@@ -70,10 +70,10 @@ export async function devicePage({ pointerLock = false, wheel = true, bridge = f
   const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance: browser.performance ?? performance, actions: ['act'],
     record: (type, data) => ({ type, ...data }), console: { error() {} }, ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target() };
   const open = compile(mutate(built['./host.mjs']), env, 'open');
-  const game = await open(canvas, { held, onError() {}, ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
+  const game = await open(canvas, { held, onError: error => errors.push(error), ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
   await turns();
   const events = () => sent.filter(m => m.type === 'device').map(({event:{world: _, ...event}}) => event);
-  return { game, canvas, win, doc, worker, reason: () => reason, sent, events, pauses: () => pauses, grants: () => grants, clear: () => { sent.length = 0; } };
+  return { game, canvas, win, doc, worker, reason: () => reason, sent, errors, events, pauses: () => pauses, grants: () => grants, clear: () => { sent.length = 0; } };
 }
 
 // A pointer's event: `button` is the one that changed (none for a move, which a chord's change still is), `buttons` what it holds.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { poll } from './gamepad.mjs';
 
-export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
+export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(${game.gamepad ? 'error => !error.reported && report(error)' : 'failure'});
   // The keys whose down was sent, each owed its up; the one pointer whose contact is admitted, from its down on the canvas to its
   // up, cancel or lost capture, its last position and the buttons it holds (\`buttons\`' bits, which a chord changes with no down
   // or up of its own, and a touch's move reporting none does not change). Another pointer is not sent until that contact ends.
