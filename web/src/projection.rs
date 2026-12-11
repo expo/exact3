@@ -1261,7 +1261,9 @@ fn emit_checked(
             }
         ));
     }
-    page.elements.insert(path.into(), range);
+    if census.development {
+        page.elements.insert(path.into(), range);
+    }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
         page.html
