@@ -11,7 +11,9 @@ use exact_core_plan::{
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
-use exact_core_plan::{grid_literal, grid_literals, paint, style_operand, THEME};
+use exact_core_plan::{
+    grid_literal, grid_literals, paint, style_operand, theme_fixed_literal, THEME,
+};
 mod fonts;
 mod grid;
 mod style;
@@ -308,6 +310,19 @@ fn hostless() -> Links {
 /// Inspect table rows and referenced bodies, without issuing work or booting.
 pub fn admit(plan: &Plan) -> Result<Admission, String> {
     hostless().admit(plan)
+}
+
+/// Inspect and require support under iOS literal-colour admission (`StyleColumn::Ios`,
+/// `allow_roles = false`, `role_paint = false`) so macOS build hosts reject plans that an
+/// iOS archive would refuse at runtime (`P13`).
+pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
+    let mut links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
+    if with_images {
+        links.property_mask |= exact_core_plan::IMAGES;
+    }
+    let admission = links.admit(plan)?;
+    admission.require_supported()?;
+    Ok(admission)
 }
 
 /// Compile a complete admitted stateless plan to the core wire format. Root

@@ -145,13 +145,19 @@ fn binding_in<const SELECT: u32>(
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
-                Value::Str(s)
-                    if id == StylePropId::COLOR || links.theme.is_some_and(|t| t.contextual) =>
-                {
-                    let named = links.theme.and_then(|t| (t.colour)(plan, plan.str(s)));
-                    styles::Literal::Str(named.unwrap_or(plan.str(s)))
+                Value::Str(s) => {
+                    let raw = plan.str(s);
+                    let named = links.theme.and_then(|t| {
+                        if t.contextual {
+                            (t.colour)(plan, raw)
+                        } else if id == StylePropId::COLOR {
+                            (t.colour)(plan, raw)
+                        } else {
+                            crate::theme::fixed_scalar(plan, raw)
+                        }
+                    });
+                    styles::Literal::Str(named.unwrap_or(raw))
                 }
-                Value::Str(s) => styles::Literal::Str(plan.str(s)),
             };
             if let Some(v) = styles::value_in(id, value, names) {
                 return Some(Binding::Style(id, v));
@@ -409,6 +415,8 @@ pub(super) fn scene<const SELECT: u32>(
         }
         let kind = if let Some(progress) = crate::sites::progress(p, &n) {
             progress
+        } else if let Some(control) = crate::sites::form_control(p, &n) {
+            control
         } else if let Some(part) = crate::sites::table_part(p, &n) {
             part
         } else {
@@ -441,8 +449,14 @@ fn resolve_theme_literal(
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    if let Some(theme) = theme.filter(|t| t.contextual) {
-        if let Some(resolved) = value.as_str().and_then(|name| (theme.colour)(plan, name)) {
+    if let Some(theme) = theme {
+        if let Some(resolved) = value.as_str().and_then(|name| {
+            if theme.contextual {
+                (theme.colour)(plan, name)
+            } else {
+                crate::theme::fixed_literal(plan, name)
+            }
+        }) {
             return exact_plan::Value::str(resolved);
         }
     }

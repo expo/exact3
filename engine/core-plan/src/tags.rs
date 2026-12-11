@@ -50,18 +50,7 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
                     .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
             };
             if word == "textarea" && n.node_type == NodeType::TextInput as u8 {
-                if let Some(rows) = prop(PropId::Rows) {
-                    let ordinary = |v: exact_plan::Value| !matches!(v, exact_plan::Value::Number(n) if crate::vocab::f64_fract_is_zero(n) && n > 0. && n != 2.);
-                    if !crate::literal_value(p, &rows).map_or_else(
-                        || {
-                            crate::code::closed_values(p, &rows, |v| ordinary(v).then_some(()))
-                                .is_some()
-                        },
-                        ordinary,
-                    ) {
-                        missing("value.prop.rows".into(), 1);
-                    }
-                }
+                let _ = prop(PropId::Rows);
             }
             let refused = match word {
                 _ if n.node_type != NodeType::View as u8 => false,

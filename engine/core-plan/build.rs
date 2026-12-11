@@ -38,8 +38,14 @@ macro_rules! admission {
                     p if native && [$(PropId::$shown),*].contains(&p) => continue,
                     $($(PropId::$scene_reader if native && !metadata => continue,)*)*
                     // The kernel's table of attribute lengths: a value outside a
-                    // property's grammar is unset by the current engine.
-                    p if p.svg_attribute_length_spec().is_some() => continue,
+                    // property's grammar is unset by the current engine. Coordinate
+                    // endpoints (`x1`/`y1`/`x2`/`y2`) are carried as columns so inline
+                    // `<svg><line>` shapes admit and bake cleanly without layout boxes.
+                    p if p.svg_attribute_length_spec().is_some()
+                        && !matches!(p, PropId::X1 | PropId::Y1 | PropId::X2 | PropId::Y2) =>
+                    {
+                        continue;
+                    }
                     p => {
                         carried.insert(p as u16, p.kind() as u8);
                         continue;

@@ -1,9 +1,10 @@
 # iOS `exact-apple-tool build simulator` succeeds silently then launches to a blank white screen when `engine/core` refuses the plan (same P0 root cause as Android & `exact test`)
 
-**Status:** Open
-**Systems:** `engine/core`, `engine/core-plan`, `apple/tool`, `android/hybrid`, `exact test`
+**Status:** Closed
+**Systems:** `engine/core`, `engine/core-layout`, `engine/core-plan`, `engine/core-link`, `apple/tool`, `android/hybrid`, `exact test`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Admitted `rem` lengths, form control metrics, computed inherited styles above controls, fixed Forma tokens, textarea `rows`, and implied `-exact-separator` on `<hr>` for iOS literal colours; updated `apple/tool/src/build.rs` to call `exact_core_link::admit_ios` (which enforces `require_supported()` under `StyleColumn::Ios` + `literal_colours`) at build time (P13).
 **Severity:** P0
 
 ### Summary

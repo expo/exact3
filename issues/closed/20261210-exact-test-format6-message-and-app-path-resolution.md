@@ -1,9 +1,10 @@
 # `exact test` rejects valid Contract apps with stale "implement missing format-6 constructs" error and cannot resolve app directory from test path
 
-**Status:** Open
-**Systems:** `engine/core/src/vm.rs`, `engine/core` admission, `cli/` `exact test`
+**Status:** Closed
+**Systems:** `engine/core/src/vm.rs`, `engine/core-plan`, `session/src/cli.rs`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Updated refusal string to `format-7` in `engine/core/src/vm.rs`, resolved directory targets and parent `app.contract` in `session/src/cli.rs`, and closed `engine/core` admission gaps (`rem`, `layout.control-metrics`, `style-binding.control-inheritance`, fixed Forma tokens, `textarea rows`).
 **Severity:** P1
 
 ### Summary

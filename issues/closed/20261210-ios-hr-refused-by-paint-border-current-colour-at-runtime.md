@@ -1,9 +1,10 @@
 # Bare `<hr>` fails at iOS runtime with `paint.border-current-colour` and `value.style.text_color` (`-exact-separator`)
 
-**Status:** Open
-**Systems:** `engine/core-plan`, `apple/tool/src/build.rs`
+**Status:** Closed
+**Systems:** `engine/core-link`, `engine/core-plan`, `apple/tool/src/build.rs`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Resolved implied (`!binding.written`) `TextColor` colour roles (such as `<hr>`'s `-exact-separator`) to their Apple light/dark fallback `ColorPair` in `engine/core-link/src/style.rs` when `!allow_roles`, and updated `apple/tool/src/build.rs` to call `exact_core_link::admit_ios` (enforcing `require_supported()` under iOS literal-colour admission) at build time.
 **Severity:** P1
 
 ### Summary

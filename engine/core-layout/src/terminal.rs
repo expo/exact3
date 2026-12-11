@@ -123,6 +123,7 @@ fn terminal_kind(kind: LayoutKind) -> LayoutKind {
         | LayoutKind::Video
         | LayoutKind::Canvas
         | LayoutKind::Svg => LayoutKind::Container,
+        other if other.is_form_control() => LayoutKind::Container,
         other => other,
     }
 }

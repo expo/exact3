@@ -37,7 +37,42 @@ pub fn family<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     font_family_stack(p, value).map(|_| value)
 }
 
-/// A text colour or font family naming a fixed theme entry, as the entry's value.
+/// A fixed length (`kind == 1`) or number (`kind == 2`) theme entry whose value is a concrete
+/// literal (`px`, `rem`, `em`, `%`, or plain number, never `calc(...)` or another token).
+pub fn fixed_scalar<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    let row = p.theme.iter().find(|r| p.str(r.name) == name)?;
+    if row.slices.len != 0 || !p.str(row.role).is_empty() {
+        return None;
+    }
+    let value = p.str(row.value).trim();
+    match row.kind {
+        1 => {
+            let num = value
+                .strip_suffix("px")
+                .or_else(|| value.strip_suffix("rem"))
+                .or_else(|| value.strip_suffix("em"))
+                .or_else(|| value.strip_suffix('%'))
+                .unwrap_or(value);
+            num.parse::<f32>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .map(|_| value)
+        }
+        2 => value
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|_| value),
+        _ => None,
+    }
+}
+
+/// Any fixed theme entry's literal value (colour, length, or number).
+pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    colour(p, name).or_else(|| fixed_scalar(p, name))
+}
+
+/// A text colour, font family, or fixed scalar naming a fixed theme entry, as the entry's value.
 pub fn themed(p: &Plan, field: Field, v: Value) -> Value {
     match field {
         Field::Style(StylePropId::COLOR, _) => match v.as_str().and_then(|name| colour(p, name)) {
@@ -51,6 +86,12 @@ pub fn themed(p: &Plan, field: Field, v: Value) -> Value {
                 .and_then(|raw| font_family_stack(p, raw))
             {
                 Some(idx) => Value::Number(f64::from(idx)),
+                None => v,
+            }
+        }
+        Field::Style(..) | Field::HostStyle(..) => {
+            match v.as_str().and_then(|name| fixed_literal(p, name)) {
+                Some(value) => Value::str(value),
                 None => v,
             }
         }
