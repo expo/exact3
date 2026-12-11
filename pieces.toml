@@ -1170,6 +1170,7 @@ grow = [
     [3, "Check assets and looks together with the game's locked description and the linked engine's checker (LLP 1183.009 O4)."],
     [14, "Copy only the files named by the bake and account for their bytes outside the page tier (LLP 1183 D12)."],
     [5, "Hold the page content lock through publication (LLP 1183.009 O4)."],
+    [10, "Verify the bake list, separate asset byte rows and total against disk (LLP 1183.006 B6)."],
 ]
 
 [[piece]]

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentAssets, runtimeAssets } from '../build.mjs';
+import { currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
 
 test('the manifest includes the complete baked asset closure and refuses an omission', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'exact-manifest-'));
@@ -14,6 +14,14 @@ test('the manifest includes the complete baked asset closure and refuses an omis
     const check = listed => assert.deepEqual(listed, paths, 'every runtime asset is listed');
     check(await runtimeAssets(dir));
     assert.throws(() => check((awaited => awaited.slice(1))(paths)), /runtime asset/);
+    const files = paths.map(file => ({ file, raw: file.length })), raw = files.reduce((n, f) => n + f.raw, 0);
+    const verify = assets => verifyByteTable(dir, { files: [], total: { raw: 0, gzip: 0, brotli: 0 }, assets });
+    await verify({ files, raw });
+    for (const bad of [{ files, raw: raw + 1 }, { files: files.slice(1), raw }, { files: [...files, { file: 'assets/ghost', raw: 127 }], raw: raw + 127 }]) {
+      await assert.rejects(verify(bad), /asset/);
+    }
+    await writeFile(join(dir, paths[0]), 'truncated');
+    await assert.rejects(verify({ files, raw }), /asset/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -26,6 +34,10 @@ test('only records named by this bake leave the cache', async () => {
     for (const name of [...files, '.lock', 'memo', 'records/000000000000002b']) await writeFile(join(cache, name), name);
     await writeFile(list, files.join('\n'));
     assert.deepEqual(await currentAssets(cache), files);
+    for (const invalid of [files.slice(1), [...files, files.at(-1)], files.toReversed()]) {
+      await writeFile(list, invalid.join('\n'));
+      await assert.rejects(currentAssets(cache), /runtime-files/);
+    }
     for (const invalid of ['../memo', 'records/../facts', '/abs', 'memo', '.lock', 'records/not-a-digest']) {
       await writeFile(list, [...files, invalid].join('\n'));
       await assert.rejects(currentAssets(cache), /runtime-files/);

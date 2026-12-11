@@ -383,8 +383,10 @@ async function hasAssetInput(dir) {
 // The cache can hold records from older bakes. Only the baker knows which digests are current.
 export async function currentAssets(cache) {
   const list = join(cache, 'runtime-files'), files = (await readFile(list, 'utf8')).split('\n');
-  assert(files.every(name => /^(?:catalogue(?:\.paths)?|facts|model-clips|records\/[0-9a-f]{16})$/.test(name)),
-    `${list} contains an invalid asset path; fix: rebuild the asset cache`);
+  const required = ['catalogue', 'catalogue.paths', 'facts'];
+  assert(required.every((name, i) => files[i] === name) && files.slice(required.length).every((name, i) =>
+    name > files[required.length + i - 1] && /^(?:model-clips|records\/[0-9a-f]{16})$/.test(name)),
+    `${list} is not a sorted list of runtime assets; fix: rebuild the asset cache`);
   return files;
 }
 export async function runtimeAssets(dist, at = 'assets') {
@@ -401,6 +403,13 @@ export async function verifyByteTable(root, table) {
   const files = await Promise.all(table.files.map(async ({ file }) => ({ file, ...sizes(await readFile(resolve(root, file))) })));
   assert.deepEqual(files, table.files, 'byte table files differ from disk');
   assert.deepEqual(summed(files), table.total, 'byte table total differs from the files on disk');
+  if (table.assets) {
+    const page = new Set(files.map(row => row.file));
+    const names = (await runtimeAssets(root)).filter(name => !page.has(name));
+    const assets = await Promise.all(names.map(async file => ({ file, raw: (await stat(join(root, file))).size })));
+    assert.deepEqual(assets, table.assets.files, 'asset byte rows differ from the files on disk');
+    assert.equal(assets.reduce((sum, row) => sum + row.raw, 0), table.assets.raw, 'asset byte total differs from disk');
+  }
 }
 function functionsOf(counted) {
   const names = demangle(counted.functions.map(f => f.name)), kinds = {};
@@ -551,7 +560,8 @@ async function buildPage(argv, game, place) {
   // Sharing one checked description between page assets and looks, with separate Cargo manifests for standalone games, adds 3 build lines.
   // Publishing the current bake and reporting its bytes separately from the page adds 14 build lines.
   // The content lock covers the build through publication, including the checker output and constants, in 5 build lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5];
+  // Verifying the bake list and asset bytes against the files on disk adds 10 build lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
