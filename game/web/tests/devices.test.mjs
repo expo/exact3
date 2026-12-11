@@ -65,6 +65,30 @@ test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', 
   assert.deepEqual(presses.map(kind => kind[0]).sort(), ['act', 'jump']);
 }), 600_000);
 
+test('Grey box Wasm keeps a queued release on refusal and drops old input on replacement', () => greyboxSession(({wasm, session, put, holding}) => {
+  assert.equal(wasm.save(session), 0);
+  const save = new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session)).slice();
+  assert.equal(wasm.devices_pad_button(session, 3, 0, 1), 0);
+  assert.equal(wasm.advance(session, 1n), 0);
+  assert.deepEqual(holding(), [{name: 'Pressed', 0: 'jump'}]);
+
+  wasm.stamp(session, 10);
+  assert.equal(wasm.devices_pad_button(session, 3, 0, 0), 0);
+  put([]);
+  assert.equal(wasm.load(session), 1);
+  assert(wasm.message_len(session) > 0);
+  assert.equal(wasm.advance(session, 1n), 0);
+  assert.deepEqual(holding(), []);
+
+  wasm.stamp(session, 20);
+  assert.equal(wasm.devices_pad_button(session, 3, 0, 1), 0);
+  put(save);
+  assert.equal(wasm.load(session), 0);
+  assert.equal(wasm.message_len(session), 0);
+  assert.equal(wasm.advance(session, 1n), 0);
+  assert.deepEqual(holding(), []);
+}), 600_000);
+
 function loadFullBuffer({wasm, session, put, gamepadShape}) {
   for (let i = 0; i < 256; i++) {
     put(new TextEncoder().encode('z' + i));
