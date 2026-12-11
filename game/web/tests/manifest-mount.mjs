@@ -18,7 +18,7 @@ try {
       import { mock } from 'bun:test';
       const path = ${JSON.stringify(resolve('game/web/pages.mjs'))};
       const pages = await import(path), page = await pages.selectGame(['--game', 'easel']);
-      mock.module(path, () => ({ ...pages, selectGame: async () => ({ ...page, embed: { html: page.html, command: 'commands' } }) }));
+      mock.module(path, () => ({ ...pages, selectGame: async () => ({ ...page, embed: { html: page.html } }) }));
       const { build } = await import(${JSON.stringify(resolve('game/web/build.mjs'))});
       await build(['--game', 'easel', ...${JSON.stringify(flags)}]);
     `;
@@ -27,6 +27,7 @@ try {
       assert.equal(await child.exited, 0); child = undefined;
     });
     const manifest = JSON.parse(await readFile(join(built, 'bridge.json')));
+    assert.equal(manifest.command, undefined, 'the asset-only mount has no message bridge');
     assert(manifest.files.includes('assets/facts') && manifest.files.includes('assets/catalogue'));
     await rm(served, { recursive: true, force: true });
     for (const file of manifest.files) { assert(!file.startsWith('/') && !file.split('/').includes('..')); await mkdir(dirname(join(served, file)), { recursive: true }); await copyFile(join(built, file), join(served, file)); }

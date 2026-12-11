@@ -363,11 +363,11 @@ export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExpo
 }
 const sizes = body => ({ raw: body.length, gzip: gzipSync(body).length, brotli: brotliCompressSync(body).length });
 const summed = rows => rows.reduce((sum, b) => ({ raw: sum.raw + b.raw, gzip: sum.gzip + b.gzip, brotli: sum.brotli + b.brotli }), { raw: 0, gzip: 0, brotli: 0 });
-export function embedSource(source, command, messagesIn) {
-  const shape = Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
-  assert(shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0),
+export function embedSource(source, command, messagesIn, bridge) {
+  const shape = typeof command === 'string' && Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
+  assert(bridge ? shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0) : command === undefined,
     `embed.command "${command}" must name a text input in the game's schema`);
-  return source.replace('EMBED_COMMAND', () => JSON.stringify(command));
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null));
 }
 export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
@@ -607,7 +607,6 @@ export async function build(argv = process.argv) {
   if (game.embed || game.away) await writeFile(schemaBuild, shapes);
   const schemaValues = (game.embed || game.away) && await import(schemaBuild);
   if (game.embed || game.away) { await rm(schemaBuild); written.delete(output(schemaBuild)); }
-  const embed = game.embed && embedSource(await readFile('game/web/embed.mjs', 'utf8'), game.embed.command, schemaValues.messagesIn);
   if (game.away) assert(schemaValues.messagesIn?.[game.away.topic] === 'U64', 'away topic must take U64 milliseconds; fix: export its message shape');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
   await writeFile(`${dist}/names.json`, JSON.stringify(sidecar));
@@ -618,6 +617,7 @@ export async function build(argv = process.argv) {
   if (!development) assertNoCheckOnly(exports, ''); // Where the exports are first read: a proof's build taken for a delivery is named as one, before any other scan refuses what else it holds.
   assertStoreLinks(game, exports, functionsOf(inspectWasm(compiler)).names);
   const heard = assertHeard(game.name, sidecar, exports), bridge = exports.includes('bridge_new');
+  const embed = game.embed && embedSource(await readFile('game/web/embed.mjs', 'utf8'), game.embed.command, schemaValues.messagesIn, bridge);
   if (development) {
     const { names } = functionsOf(inspectWasm(compiler));
     assertOneCallDriver(names, game.check?.singleView);

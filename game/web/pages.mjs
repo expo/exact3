@@ -87,7 +87,7 @@ export async function readPage(dir) {
     assert(save !== settings, `${file}'s store save and settings names are the same; fix: give each a distinct name`);
   }
   if (page.away !== undefined) assert(typeof page.away?.topic === 'string' && page.away.topic.length > 0 && Number.isSafeInteger(page.away.most) && page.away.most > 0, `${file}'s away is invalid; fix: write away: { topic: 'a duration topic', most: positive milliseconds }`);
-  if (page.embed !== undefined) assert(typeof page.embed?.html === 'string' && typeof page.embed?.command === 'string', `${file}'s embed is invalid; fix: write embed: { html: 'web/embed.html', command: 'the-message-topic' }`);
+  if (page.embed !== undefined) assert(typeof page.embed?.html === 'string' && (page.embed.command === undefined || typeof page.embed.command === 'string'), `${file}'s embed is invalid; fix: write embed: { html: 'web/embed.html', command: 'the-message-topic' }`);
   const start = parseAst(text).body.find(s => s.type === 'ExportDefaultDeclaration')?.declaration.properties?.find(p => p.key?.name === 'start')?.value;
   assert(start?.type === 'ArrowFunctionExpression' && !start.async && start.params.map(p => p.name).join() === 'options' && start.body.type === 'ObjectExpression', `${file}'s start is not written options => ({ ... }); fix: write it so, an object of the game's arguments over the page's options`);
   const loose = notAlone(start.body, text);
