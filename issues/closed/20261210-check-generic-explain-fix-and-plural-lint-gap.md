@@ -1,9 +1,10 @@
 # `exact check` emits generic `exact explain check.finding` fix boilerplate and `lower-count-plural` misses `"X of Y <plural>"`
 
-**Status:** Open
-**Systems:** CLI (`cli/src/ops/check.rs`), Contract lowering (`contract/lower/`)
+**Status:** Closed
+**Systems:** CLI (`cli/src/ops/check.rs`, `cli/src/ops/fmt.rs`), Contract lowering (`contract/lower/src/warnings/counts.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Omitted generic `Explain check.finding` / `Explain check.warning` command fix boilerplate for generic compiler diagnostics in `cli/src/ops/check.rs` and `cli/src/ops/fmt.rs`, and removed the `" of "` exemption in `contract/lower/src/warnings/counts.rs` so `lower-count-plural` checks nouns after `${a} of ${b}` counts.
 **Severity:** P3
 
 ### Summary

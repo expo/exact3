@@ -356,10 +356,25 @@ pub(crate) fn cold_doors(
 }
 
 #[derive(Default, serde::Serialize)]
+pub(crate) struct ControlSource {
+    pub site: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<&'static str>,
+}
+
+#[derive(Default, serde::Serialize)]
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,
     controls: Vec<(usize, Vec<&'static str>)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) control_sources: Vec<ControlSource>,
     pub(crate) union: BTreeSet<&'static str>,
 }
 
@@ -394,7 +409,7 @@ fn editable(plan: &Plan, site: usize) -> bool {
 }
 
 /// Model parts selected by each managed control and their per-document union.
-pub(crate) fn needs(plan: &Plan) -> Needs {
+pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs {
     let turns = crate::projection::nodes::turns(plan);
     let mut needs = Needs {
         early_input: {
@@ -436,6 +451,20 @@ pub(crate) fn needs(plan: &Plan) -> Needs {
         ].into_iter().filter_map(|(name, selected)| selected.then_some(name)).collect();
         if !parts.is_empty() {
             needs.union.extend(parts.iter().copied());
+            let tag = crate::projection::nodes::plan_element(plan, &node)
+                .ok()
+                .map(|(tag, _)| tag);
+            let test_id = props::literal(plan, site, PropId::TestId);
+            let source = crate::provenance::range(map, site, app)
+                .ok()
+                .map(|r| format!("{}:{}", r.file, r.line));
+            needs.control_sources.push(ControlSource {
+                site,
+                tag,
+                test_id,
+                source,
+                parts: parts.clone(),
+            });
             needs.controls.push((site, parts));
         }
     }

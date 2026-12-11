@@ -453,7 +453,10 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"url\":");
             q(url, s);
             s.push_str(",\"body\":");
-            q(body, s);
+            match body {
+                Some(b) => q(b, s),
+                None => s.push_str("null"),
+            }
         }
         Step::ExpectNoRequests { .. } => s.push_str("{\"op\":\"expect-no-requests\""),
         Step::ExpectNoFailures { .. } => s.push_str("{\"op\":\"expect-no-failures\""),

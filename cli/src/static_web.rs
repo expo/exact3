@@ -46,6 +46,12 @@ pub fn main() {
             exact_static_web::usage("Arguments must be UTF-8"),
         ),
     };
+    let include_closure = args.iter().any(|s| s == "--closure");
+    if !include_closure {
+        if let Some(obj) = envelope.result.as_object_mut() {
+            obj.remove("closure");
+        }
+    }
     envelope.receipt.argv = args.clone();
     let output = if args.iter().any(|s| s == "--json") {
         serde_json::to_string(&envelope).expect("An operation envelope serializes")
@@ -84,6 +90,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let mut previous = None;
     let mut development = false;
     let mut json = false;
+    let mut closure = false;
     let mut agent_manifest = false;
     let mut embed_flag = false;
     let mut history: Option<String> = None;
@@ -93,6 +100,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         match args[i].as_str() {
             "--dev" if !development => development = true,
             "--json" if !json => json = true,
+            "--closure" if !closure => closure = true,
             "--agent-manifest" if !agent_manifest => agent_manifest = true,
             "--embed" if !embed_flag => embed_flag = true,
             flag @ ("--out" | "--fragment" | "--previous" | "--history" | "--element") => {
@@ -239,6 +247,15 @@ mod tests {
             "--agent-manifest"
         ]))
         .is_err());
+        assert!(parse(&s(&[
+            "build",
+            "app",
+            "--out",
+            "dist",
+            "--json",
+            "--closure"
+        ]))
+        .is_ok());
         assert!(parse(&s(&[
             "build",
             "app",

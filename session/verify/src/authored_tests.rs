@@ -6,8 +6,8 @@ fn request_assertion_checks_count_method_url_and_json() {
     let expect = Expected {
         method: "PATCH",
         url: "/1",
-        body,
-        value: Body::read(serde_json::from_str(body).unwrap(), 0).unwrap(),
+        body: Some(body),
+        value: json::parse_expected(Some(body)).unwrap(),
     };
     let request =
         |method: &str, url: &str, body: &str| (method.into(), url.into(), body.as_bytes().to_vec());
@@ -64,4 +64,34 @@ fn duplicate_expected_members_and_missing_methods_are_refused() {
         assert_eq!(error.id, "syntax-expected-step");
         assert!(error.to_string().contains("GET, POST, PUT, PATCH or DELETE"));
     }
+}
+
+#[test]
+fn bodiless_and_null_get_request_assertions_match_empty_body() {
+    let tests = contract::tests(
+        r#"test "get bodiless"
+  before data
+  tap "load"
+  expect request GET "https://api.example/items"
+
+test "get null"
+  before data
+  tap "load"
+  expect request GET "https://api.example/items" null
+"#,
+    )
+    .unwrap();
+    let bodiless = Schedule::from(&tests[0]).unwrap().request.unwrap();
+    assert!(bodiless.body.is_none());
+    assert!(bodiless
+        .matches(&[("GET".into(), "https://api.example/items".into(), vec![])])
+        .unwrap());
+    assert!(!bodiless
+        .matches(&[("GET".into(), "https://api.example/items".into(), b"{}".to_vec())])
+        .unwrap());
+
+    let null_body = Schedule::from(&tests[1]).unwrap().request.unwrap();
+    assert!(null_body
+        .matches(&[("GET".into(), "https://api.example/items".into(), vec![])])
+        .unwrap());
 }

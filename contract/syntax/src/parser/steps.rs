@@ -1212,7 +1212,10 @@ impl Parser<'_> {
                     "request" => {
                         let method = self.request_method()?;
                         let url = self.str_lit("the full request URL")?;
-                        let body = self.json_value(true)?;
+                        let body = match self.peek_kind() {
+                            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof => None,
+                            _ => Some(self.json_value(true)?),
+                        };
                         Step::ExpectRequest { method, url, body, span }
                     }
                     "no" if self.at_ident("requests") => {

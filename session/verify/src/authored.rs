@@ -8,11 +8,8 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, Verdict};
 use exact_session::api::{Answer, Handler, Input, Op, Range};
 use exact_session::client::Client;
+use exact_session::request_json::{self as json, Body};
 use exact_session::{Hosts, Started};
-#[path = "authored_json.rs"]
-mod json;
-use json::Body;
-use serde_json::value::RawValue;
 use std::path::Path;
 use std::time::Instant;
 
@@ -39,22 +36,13 @@ type Request = (String, String, Vec<u8>);
 struct Expected<'a> {
     method: &'a str,
     url: &'a str,
-    body: &'a str,
-    value: Body,
+    body: Option<&'a str>,
+    value: Option<Body>,
 }
 
 impl Expected<'_> {
     fn matches(&self, issued: &[Request]) -> Result<bool, String> {
-        let [(method, url, body)] = issued else { return Ok(false) };
-        if method != self.method || url != self.url {
-            return Ok(false);
-        }
-        let Ok(raw) = serde_json::from_slice::<&RawValue>(body) else { return Ok(false) };
-        match Body::read(raw, 0) {
-            Ok(value) => Ok(value == self.value),
-            Err(json::Error::Invalid(_)) => Ok(false),
-            Err(other) => Err(other.to_string()),
-        }
+        json::matches_request(self.method, self.url, self.value.as_ref(), issued)
     }
 }
 
@@ -74,12 +62,8 @@ impl<'a> Schedule<'a> {
             Step::ExpectRequest { method, url, body, .. } => Some(Expected {
                 method,
                 url,
-                body,
-                value: Body::read(
-                    serde_json::from_str(body).map_err(|e| format!("expected JSON body: {e}"))?,
-                    0,
-                )
-                .map_err(|e| format!("expected JSON body: {e}"))?,
+                body: body.as_deref(),
+                value: json::parse_expected(body.as_deref())?,
             }),
             _ => return Err("place the request assertion immediately after the last tap".into()),
         };
@@ -256,7 +240,10 @@ pub fn check(
             return Ok((Outcome::Held { evidence }, format!("the final tap released {actual}")));
         }
         let wanted = match schedule.request {
-            Some(ref r) => format!("exactly one {} {} {}", r.method, r.url, r.body),
+            Some(ref r) => match r.body {
+                Some(b) => format!("exactly one {} {} {b}", r.method, r.url),
+                None => format!("exactly one {} {}", r.method, r.url),
+            },
             None => "no HTTP requests".into(),
         };
         let again = run(app, &bytes, options.built, &schedule)?;

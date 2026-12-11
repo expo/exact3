@@ -44,6 +44,7 @@ mod origin;
 #[cfg(test)]
 mod origin_tests;
 mod paint_requests;
+pub mod request_json;
 mod startup;
 mod state;
 pub mod test_driver;

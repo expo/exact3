@@ -144,11 +144,13 @@ pub fn run(request: &Request) -> Outcome {
         }
 
         if item.fixes.is_empty() {
-            diag = diag.fix(Fix::command(
-                format!("Explain `{}`", id.name),
-                Applicability::None,
-                ["exact", "explain", id.name],
-            ));
+            if !is_generic {
+                diag = diag.fix(Fix::command(
+                    format!("Explain `{}`", id.name),
+                    Applicability::None,
+                    ["exact", "explain", id.name],
+                ));
+            }
         } else {
             for fix in &item.fixes {
                 diag = diag.fix(to_diag_fix(&request.cwd, fix));

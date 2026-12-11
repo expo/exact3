@@ -1,9 +1,10 @@
 # `exact --version` fails with `cli.missing-verb` and `web/AUTHORING.md` omits `setScheme`, reserved type names (`Entry`), and expression stdlib methods
 
-**Status:** Open
+**Status:** Closed
 **Systems:** CLI (`cli/`), Authoring documentation (`web/AUTHORING.md`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Added `exact --version` support in `cli/src/parse.rs`, documented `setScheme`, reserved `Entry`, stdlib helpers (including `split`), `early-control-interference`, and disabled button opacity in `web/AUTHORING.md`, and gated verbose `result.closure` behind `--closure` in `cli/src/static_web.rs`.
 **Severity:** P3
 
 ### Summary

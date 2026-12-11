@@ -488,14 +488,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// The final tap released exactly this HTTP request and JSON body.
+    /// The final tap released exactly this HTTP request (and optional JSON body).
     ExpectRequest {
         /// HTTP method.
         method: String,
         /// Complete request URL.
         url: String,
-        /// Expected JSON value.
-        body: String,
+        /// Expected JSON value, or `None` for a bodiless request (such as `GET`).
+        body: Option<String>,
         /// Where.
         span: Span,
     },

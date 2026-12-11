@@ -1,9 +1,10 @@
 # `exact test` refuses `Type`/`ExpectRequest`/`ExpectNoRequests` steps and `expect request GET` can never hold in `exact verify`
 
-**Status:** Open
-**Systems:** `session/src/test_driver.rs`, `session/verify/src/authored.rs`
+**Status:** Closed
+**Systems:** `session/src/test_driver.rs`, `session/src/request_json.rs`, `session/verify/src/authored.rs`, `contract/syntax/src/parser/steps.rs`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Added `Step::Type`, `Step::ExpectRequest`, and `Step::ExpectNoRequests` execution to `session/src/test_driver.rs` sharing decimal-preserving JSON matching in `session/src/request_json.rs`, and made `expect request` body optional (also matching `null` against empty GET bodies) across `contract/syntax` and `session/verify`.
 **Severity:** P1
 
 ### Summary

@@ -1,9 +1,10 @@
 # `exact --static-web build --json` `control_needs` reports raw node indices without `testId` or source location
 
-**Status:** Open
-**Systems:** Static web emitter (`web/src/control/admission.rs` / `web/src/build.rs`)
+**Status:** Closed
+**Systems:** Static web emitter (`web/src/control.rs`, `web/src/projection.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Added `control_sources` to `control::Needs` carrying each control's `site`, `tag`, `test_id`, `source` (`file:line`), and `parts` while preserving existing `controls` tuple shape for backward compatibility; covered by `control_needs_includes_source_location_tag_and_test_id`.
 **Severity:** P3
 
 ### Summary

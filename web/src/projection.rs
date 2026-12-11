@@ -504,7 +504,7 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str(&page.shape_data);
     }
     page.html.push_str(&page.activation);
-    page.control_needs = crate::control::needs(plan);
+    page.control_needs = crate::control::needs(plan, context.map, context.app);
     context.census.local_insets |= plan.facts.local_insets.get();
     Ok(page)
 }

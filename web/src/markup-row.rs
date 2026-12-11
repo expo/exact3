@@ -48,6 +48,20 @@ fn refusal(
     Box::new(diagnostic)
 }
 
+fn mutable_markdown_refusal(
+    site: usize,
+    map: &contract::SourceMap,
+    app: &Path,
+) -> Box<exact_diag::Diagnostic> {
+    let mut diagnostic = crate::diagnostic::refusal(
+        crate::diagnostic::STATIC,
+        "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state",
+        "Use constant Markdown or a static `data` field, or render plain `text` for live editable content",
+    );
+    diagnostic.range = crate::provenance::range(map, site, app).ok();
+    Box::new(diagnostic)
+}
+
 impl Readers {
     pub(crate) fn inspect(
         plan: &Plan,
@@ -72,10 +86,15 @@ impl Readers {
                     readers.insert(site, reader);
                 }
                 Err(reason) => {
-                    let diag = *refusal(site, &reason, map, app);
-                    if crate::active::depends(plan, text.expr)
-                        || !crate::static_pages::has_static_pages(plan)
-                    {
+                    let mutable = crate::active::depends(plan, text.expr);
+                    let in_each =
+                        frames(plan, node.arm).any(|id| plan.region(id).kind == RegionKind::Each);
+                    let diag = if mutable && !in_each && reason == "text is not a row field path" {
+                        *mutable_markdown_refusal(site, map, app)
+                    } else {
+                        *refusal(site, &reason, map, app)
+                    };
+                    if mutable || !crate::static_pages::has_static_pages(plan) {
                         return Err(Box::new(diag));
                     }
                     deferred_refusals.insert(site, diag);

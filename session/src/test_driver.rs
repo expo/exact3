@@ -161,6 +161,31 @@ fn drive(client: &mut Client, test: &TestDecl, faults: Faults) -> TestResult {
         carrier_asks: table.carrier_asks,
     }
 }
+fn take_work_requests(client: &mut Client) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+    let Answer::Work(work) = call(client, Op::TakeWork)? else {
+        return Err("the session did not return its released work".into());
+    };
+    Ok(work
+        .into_iter()
+        .map(|w| (w.method, w.url, w.body))
+        .collect())
+}
+
+fn format_requests(issued: &[(String, String, Vec<u8>)]) -> String {
+    if issued.is_empty() {
+        return "no HTTP requests".into();
+    }
+    issued
+        .iter()
+        .map(|(method, url, body)| {
+            format!("{method} {url} {}", String::from_utf8_lossy(body))
+                .trim_end()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn run_lines(
     client: &mut Client,
     test: &TestDecl,
@@ -194,6 +219,12 @@ fn run_lines(
             span: test.span,
         },
     )?;
+    let has_request_assertions = steps.iter().any(|step| {
+        matches!(
+            step,
+            Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. }
+        )
+    });
     for step in steps {
         if faults.lock().arm(step) {
             continue;
@@ -208,21 +239,58 @@ fn run_lines(
                     assertions.push(format!("expected tree to {verb} {target:?}"));
                 }
             }
-            Step::ExpectText { target, value, .. } => {
-                let actual = match find(client, target)? {
-                    Some(node) => match call(client, Op::Sync(Question::Text { node }))? {
-                        Answer::Answered(Answered::Texts(text)) => Some(text.join(" ")),
+            Step::ExpectText { target, value, .. } => match find(client, target)? {
+                Some(node) => {
+                    let actual = match call(client, Op::Sync(Question::Text { node }))? {
+                        Answer::Answered(Answered::Texts(text)) => text.join(" "),
                         _ => return Err(format!("could not read text for {target:?}")),
-                    },
-                    None => None,
-                };
-                if actual.as_deref() != Some(value) {
+                    };
+                    if actual != *value {
+                        assertions.push(format!(
+                            "expected text {target:?} to be {value:?}, got Some({actual:?})"
+                        ));
+                    }
+                }
+                None => assertions.push(format!(
+                    "expected text {target:?} to be {value:?}, but no node has testId {target:?}"
+                )),
+            },
+            Step::ExpectNoRequests { .. } => {
+                let issued = take_work_requests(client)?;
+                if !issued.is_empty() {
                     assertions.push(format!(
-                        "expected text {target:?} to be {value:?}, got {actual:?}"
+                        "expected no HTTP requests, released {}",
+                        format_requests(&issued)
                     ));
                 }
             }
-            _ => run_step(client, step)?,
+            Step::ExpectRequest {
+                method, url, body, ..
+            } => {
+                let expected = crate::request_json::parse_expected(body.as_deref())?;
+                let issued = take_work_requests(client)?;
+                if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
+                    let wanted = match body {
+                        Some(b) => format!("exactly one {method} {url} {b}"),
+                        None => format!("exactly one {method} {url}"),
+                    };
+                    assertions.push(format!(
+                        "expected {wanted}, released {}",
+                        format_requests(&issued)
+                    ));
+                }
+            }
+            _ => {
+                if has_request_assertions
+                    && matches!(
+                        step,
+                        Step::Tap { .. } | Step::Type { .. } | Step::Back { .. }
+                    )
+                {
+                    let _ = take_work_requests(client)?;
+                }
+                run_step(client, step)?;
+            }
         }
     }
     Ok(())
@@ -263,6 +331,25 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
             let node = find(client, target)?
                 .ok_or_else(|| format!("the Contract test found no control {target:?}"))?;
             Event::Press { node }
+        }
+        Step::Type {
+            target,
+            text,
+            append,
+            ..
+        } => {
+            let node = find(client, target)?
+                .ok_or_else(|| format!("the Contract test found no field {target:?}"))?;
+            let text = if *append {
+                let current = match call(client, Op::Sync(Question::Text { node }))? {
+                    Answer::Answered(Answered::Texts(parts)) => parts.join(""),
+                    _ => return Err(format!("could not read field text for {target:?}")),
+                };
+                format!("{current}{text}")
+            } else {
+                text.clone()
+            };
+            Event::Text { node, text }
         }
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "settle" => return settle(client),

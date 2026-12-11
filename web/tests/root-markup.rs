@@ -97,9 +97,45 @@ fn seeded_mutable_markdown_refuses_before_publication() {
         assert_eq!(finding.id, "web.static-required");
         assert_eq!(
             finding.message,
-            "Row Markdown text is not a row field path; read an ungated baked resource's list field directly or use constant Markdown"
+            "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state"
         );
         assert_eq!(finding.range.as_ref().unwrap().line, 7);
         assert!(!out.exists());
     }
+}
+
+#[test]
+fn control_needs_includes_source_location_tag_and_test_id() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        root().join("apps/hello/app.json"),
+        dir.path().join("app.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component Form\n  state tip = \"15\"\n  action setTip(v: string)\n    tip = v\n  action reset\n    tip = \"15\"\n  view\n    column\n      input type=\"text\" value=tip input=setTip aria-label=\"Tip\" testId=\"tip-box\"\n      button press=reset\n        text \"Reset\"\n",
+    )
+    .unwrap();
+    let out = dir.path().join("site");
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app: dir.path().into(),
+        out,
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let sources = result.result["control_needs"]["index.html"]["control_sources"]
+        .as_array()
+        .expect("control_sources array");
+    assert_eq!(sources.len(), 1, "{sources:?}");
+    assert_eq!(sources[0]["test_id"], "tip-box");
+    assert_eq!(sources[0]["tag"], "input");
+    assert!(
+        sources[0]["source"]
+            .as_str()
+            .is_some_and(|s| s.ends_with("app.contract:9")),
+        "expected app.contract:9 source location, got {:?}",
+        sources[0]
+    );
 }

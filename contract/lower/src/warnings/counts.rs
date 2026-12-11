@@ -7,8 +7,8 @@
 //! named, nor anything it cannot type. A template under a choice made on
 //! the count (`n == 1 ? … : …`, `if n == 1` in a view or an action) is the
 //! author's choice already; a unit's abbreviation (`lbs`, `mins`) is the
-//! same for one, `%` is no word, and a total after `of` (`${done} of
-//! ${total} cards`) is rarely one.
+//! same for one, and `%` is no word. Counts after `of` (`${done} of
+//! ${total} cards`) are checked too, since the total can be 1.
 
 use crate::LowerError;
 use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
@@ -101,17 +101,10 @@ impl Counts<'_> {
     }
 
     fn template(&mut self, parts: &[TemplatePart], span: Span, scope: &Scope) {
-        for (i, pair) in parts.windows(2).enumerate() {
+        for pair in parts.windows(2) {
             let [TemplatePart::Expr(x), TemplatePart::Text(text)] = pair else {
                 continue;
             };
-            // `${done} of ${total} cards`: the noun counts a total, which is
-            // rarely one.
-            if i > 0
-                && matches!(&parts[i - 1], TemplatePart::Text(before) if before.ends_with(" of "))
-            {
-                continue;
-            }
             let Some((many, one)) = plural_after(text) else {
                 continue;
             };

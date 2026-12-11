@@ -880,6 +880,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
     for (view, function) in [
         ("text `${total} people`", ""),
         ("text `${events.length} events`", ""),
+        ("text `${known} of ${total} cards`", ""),
         (
             "text daysText(total)",
             "fn daysText(d: number) -> string = `${d} days`",
@@ -919,12 +920,11 @@ fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
             "fn cardsText(n: number) -> string = n == 1 ? \"1 card\" : `${n} cards`",
         ),
         // A string, a unit's abbreviation, a percent, a word that is no
-        // plural, a total after `of`.
+        // plural.
         ("text `${name} votes`", ""),
         ("text `${total} lbs · ${total} ms · ${total} kg`", ""),
         ("text `${total}% done`", ""),
         ("text `${total} plus tax, ${total} was`", ""),
-        ("text `${known} of ${total} cards`", ""),
     ] {
         let src = counted(view, function);
         assert_eq!(warned(&src), [], "{src}");

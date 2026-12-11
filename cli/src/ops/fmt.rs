@@ -27,12 +27,7 @@ pub fn run(request: &Request) -> Outcome {
         Err(err) => {
             let mut diag =
                 Diagnostic::new(ids::CHECK_FINDING, format!("[{}] {}", err.id, err.message))
-                    .actual(format!("[{}]", err.id))
-                    .fix(Fix::command(
-                        "Explain `check.finding`",
-                        Applicability::None,
-                        ["exact", "explain", ids::CHECK_FINDING.name],
-                    ));
+                    .actual(format!("[{}]", err.id));
             if let Some((start, end)) = contract::edits::span_byte_range(&src, err.span) {
                 diag = diag.range(Range::in_text(target, &src, start, end));
             }
