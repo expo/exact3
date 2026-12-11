@@ -874,6 +874,9 @@ func macImageLoader(_ host: SessionView) -> MacImageLoader {{
   host.imageLoaderStorage = loader
   return loader
 }}
+func macImagesPending(_ host: SessionView) -> Bool {{
+  (host.imageLoaderStorage as? MacImageLoader)?.hasPendingLoads ?? false
+}}
 func configureMacImageView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ testId: String?
@@ -884,7 +887,7 @@ func configureMacImageView(
     exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(id), $0)
   }}
   let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)
-  let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+  let dark = host.isDarkAppearance
   let tint: NSColor? =
     (style?.tint == 1) ? packedNSColor(dark ? (style?.dark ?? 0) : (style?.light ?? 0)) : nil
   let revision = snapshot.header.revision
@@ -896,7 +899,7 @@ func configureMacImageView(
   let bgColor: CGColor? = (bgRgba & 255) != 0 ? packedNSColor(bgRgba).cgColor : nil
   imgView.applyBoxChrome(cornerRadius: cornerRadius, backgroundColor: bgColor)
   imgView.configure(
-    source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
+    source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, dark: dark,
     label: snapshot.name(id), loader: macImageLoader(host)
   ) {{ [weak host] size in
     guard let host, let session = host.session, let size, size.width > 0, size.height > 0 else {{ return }}
@@ -920,6 +923,7 @@ func configureMacImageView(
             r#"@inline(__always) func isImageSceneKind(_ kind: UInt32) -> Bool { false }
 @inline(__always) func makeMacImageView(_ id: UInt32) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
 @inline(__always) func isMacImageView(_ view: NSView) -> Bool { false }
+@inline(__always) func macImagesPending(_ host: SessionView) -> Bool { false }
 @inline(__always) func resetRecycledMacImage(_ view: NSView, newId: UInt32) {}
 @inline(__always) func configureMacImageView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,

@@ -508,10 +508,12 @@ extension SessionView {
 
   func refreshAllAppearances() {
     guard let snapshot else { return }
+    let ap = window?.appearance ?? appearance
     for (id, view) in views {
       if let box = view as? SceneBoxView {
         box.needsDisplay = true
         applyAppBoxShadow(box, id, snapshot, self)
+        refreshAppMaterialAppearance(box, ap)
       } else if let textView = view as? SceneTextView {
         let fontSize = CGFloat(snapshot.font(id) ?? 15)
         let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)

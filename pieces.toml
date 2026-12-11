@@ -567,6 +567,7 @@ grow = [
   [92, "Add text-transform across engine/core, core-plan, core-layout, and core-engine, admit cursor as UIKit metadata, project outer Table::BoxShadow rows, and add exact_core_link::plan_uses_box_shadow."],
   [14, "Resolve authored named colour roles (e.g. AccentColor, AccentColorText) to Apple light-dark literal pairs under literal_colours emission in engine/core-link/src/{style,paint_values}.rs (Wave 1 macOS dogfood)."],
   [136, "Allow Select children in LayoutKind, admit prop.navigationPresentation and SVG role=img without images cfg, format numeric Value bindings, and handle select/range text input and declarative dialog command buttons in CoreEngine."],
+  [5, "Record open computed border-width/border-style bindings in painted_edges in engine/core-link/src/lib.rs so conditional border bindings do not refuse at launch with style.border-binding-unlinked (Wave 3b macOS dogfood)."],
 ]
 
 [[piece]]

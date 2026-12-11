@@ -1274,6 +1274,11 @@ fn style_entries(
                 {
                     computed = true;
                     open_scalar = true;
+                    if style_operand(id).is_some_and(|p| {
+                        p.border_width_side().is_some() || p.border_style_side().is_some()
+                    }) {
+                        painted_edges.insert(b.id);
+                    }
                 }
             }
             continue;

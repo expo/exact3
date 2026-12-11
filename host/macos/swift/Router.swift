@@ -34,6 +34,9 @@ extension SessionView {
     let entries = snapshot.entries
     guard !entries.isEmpty else { return }
     let active = activeEntryNodes(in: snapshot) ?? []
+    // Match iOS UINavigationController: each pushed/active route entry is opaque against the
+    // window background if the author left its root box transparent, and non-top stack entries
+    // stay hidden (`Wave 3a B2`).
     for e in entries where e.node != 0 {
       guard let view = views[e.node] else { continue }
       let hide = !active.contains(e.node)

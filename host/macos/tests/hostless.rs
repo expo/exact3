@@ -506,4 +506,28 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "short-circuit && inside style ternary guard + box-shadow must admit whole: {:?}",
         emitted_gs.err()
     );
+
+    // Wave 3b Bug #1 regression: `svg` WITHOUT `image` must set `archive_plan.images = true`
+    // so Rust compiles with `exact_canvas_images` matching `exact_scene_images::VECTORS_*` Swift
+    // headers (`SceneTable` / `SceneArray` ABI alignment).
+    let svg_only = contract::compile(
+        r##"component App:
+  view:
+    column width=200 height=100 box-shadow="0 2px 6px rgba(0, 0, 0, 0.2)":
+      svg width=24 height=24 viewBox="0 0 24 24":
+        circle cx=12 cy=12 r=10 fill="none" stroke="#0066e6" stroke-width=2
+"##,
+    )
+    .unwrap();
+    let sel_svg = select_for_plan(&svg_only, &cfg, false);
+    assert!(sel_svg.vectors);
+    assert!(
+        sel_svg.archive_plan.images,
+        "svg-without-image plan must enable archive_plan.images so Rust SceneTable ordinals match exact_scene_images::VECTORS_* Swift headers"
+    );
+    let (_, svg_args) = preview_recipe_args(&svg_only, &cfg, false).unwrap();
+    assert!(
+        svg_args.iter().any(|a| a.contains("exact_canvas_images")),
+        "svg-without-image archive recipe must pass --cfg exact_canvas_images: {svg_args:?}"
+    );
 }

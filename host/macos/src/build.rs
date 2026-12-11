@@ -74,8 +74,12 @@ pub fn swift_target_triple(minimum_os: &str) -> String {
 
 /// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
 pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
-    let images = selection::native(plan, "Image");
     let vectors = selection::native(plan, "Svg");
+    // `scene_headers(..., vectors=true, ...)` always selects `exact_scene_images::VECTORS_*`
+    // headers which include `Images`/`Imagery` tables (2 table ordinals). Keep Rust's
+    // `exact_canvas_images` cfg aligned whenever `vectors` is enabled so `SceneTable` and
+    // `SceneArray` discriminants never drift between Rust and Swift (`Wave 3b Bug #1`).
+    let images = selection::native(plan, "Image") || vectors;
     let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
     let typography =
         selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);

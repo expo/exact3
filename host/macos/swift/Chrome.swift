@@ -191,6 +191,13 @@ final class MacMaterialView: NSView {
 
   override var isFlipped: Bool { true }
 
+  func syncAppearance(_ ap: NSAppearance?) {
+    appearance = ap
+    effectView.appearance = ap
+    effectView.needsDisplay = true
+    needsDisplay = true
+  }
+
   func applyMaterial(_ ordinal: UInt32, cornerRadius: CGFloat) {
     switch ordinal {
     case 1, 6, 11, 22:

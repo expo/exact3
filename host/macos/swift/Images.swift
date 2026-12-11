@@ -340,6 +340,26 @@ final class MacImageLoader {
     }
   }
 
+  private var decodeWaiters = 0
+  private var onDrain: [() -> Void] = []
+
+  var hasPendingLoads: Bool { !flights.isEmpty || decodeWaiters > 0 }
+
+  func whenIdle(_ block: @escaping () -> Void) {
+    if !hasPendingLoads {
+      block()
+    } else {
+      onDrain.append(block)
+    }
+  }
+
+  private func checkDrained() {
+    guard !hasPendingLoads, !onDrain.isEmpty else { return }
+    let callbacks = onDrain
+    onDrain.removeAll()
+    for cb in callbacks { cb() }
+  }
+
   func loadBundledAsset(
     _ relPath: String, pixels: CGSize, scale: CGFloat,
     done: @escaping (Result<MacLoadedImage, Error>) -> Void
@@ -354,6 +374,7 @@ final class MacImageLoader {
       return
     }
     let fileURL = resDir.appendingPathComponent(relPath)
+    decodeWaiters += 1
     decodeQueue.async { [weak self] in
       guard let self else { return }
       let result: Result<MacLoadedImage, Error>
@@ -364,8 +385,10 @@ final class MacImageLoader {
         result = .failure(error)
       }
       DispatchQueue.main.async {
+        self.decodeWaiters = max(0, self.decodeWaiters - 1)
         if case .success(let img) = result { self.remember(img, key) }
         done(result)
+        self.checkDrained()
       }
     }
   }
@@ -433,7 +456,7 @@ final class SceneImageView: NSView {
   }
 
   func configure(
-    source: String, kind: UInt32, fit: UInt32, tint: NSColor?, label: String,
+    source: String, kind: UInt32, fit: UInt32, tint: NSColor?, dark: Bool = false, label: String,
     loader: MacImageLoader, onNatural: ((CGSize?) -> Void)?
   ) {
     self.loader = loader
@@ -460,7 +483,7 @@ final class SceneImageView: NSView {
         return
       }
       if kind == 2 {
-        renderSymbol(source, tint: tint)
+        renderSymbol(source, tint: tint, dark: dark)
         return
       }
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
@@ -485,13 +508,13 @@ final class SceneImageView: NSView {
         loader.loadBundledAsset(source, pixels: pixels, scale: scale, done: finish)
       }
     } else if kind == 2 {
-      renderSymbol(source, tint: tint)
+      renderSymbol(source, tint: tint, dark: dark)
     } else {
       applyImageLayer()
     }
   }
 
-  private func renderSymbol(_ name: String, tint: NSColor?) {
+  private func renderSymbol(_ name: String, tint: NSColor?, dark: Bool) {
     let symbolName = name.hasPrefix("sf/") ? String(name.dropFirst(3)) : name
     let cfg = NSImage.SymbolConfiguration(
       pointSize: max(14, min(bounds.width, bounds.height) * 0.8), weight: .regular)
@@ -500,12 +523,17 @@ final class SceneImageView: NSView {
         .withSymbolConfiguration(cfg)
     else { return }
     let targetSize = bounds.width > 1 && bounds.height > 1 ? bounds.size : img.size
+    // Untinted template SF Symbols default to adaptive light/dark foreground ink instead of
+    // hard black so they remain legible in dark mode (`Wave 3b Bug #6`).
+    let effectiveTint =
+      tint
+      ?? (dark
+        ? NSColor(srgbRed: 0.92, green: 0.93, blue: 0.96, alpha: 1)
+        : NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
     let tinted = NSImage(size: targetSize, flipped: false) { rect in
       img.draw(in: rect)
-      if let tint {
-        tint.set()
-        rect.fill(using: .sourceAtop)
-      }
+      effectiveTint.set()
+      rect.fill(using: .sourceAtop)
       return true
     }
     var rect = NSRect(origin: .zero, size: targetSize)

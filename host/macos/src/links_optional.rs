@@ -378,21 +378,32 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
             r#"func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {
   guard let row: ExactSceneMaterial = snapshot.row(id, .material), row.material != 0 else { return }
   let radius = CGFloat((snapshot.row(id, .paint) as ExactScenePaint?)?.top_left_x ?? 0)
+  let ap = box.window?.appearance ?? box.enclosingSessionView()?.appearance
   if let existing = box.subviews.first(where: { $0 is MacMaterialView }) as? MacMaterialView {
     existing.frame = box.bounds
     existing.applyMaterial(row.material, cornerRadius: radius)
+    existing.syncAppearance(ap)
   } else {
     let mv = MacMaterialView(frame: box.bounds)
     mv.autoresizingMask = [.width, .height]
     mv.applyMaterial(row.material, cornerRadius: radius)
+    mv.syncAppearance(ap)
     box.addSubview(mv, positioned: .below, relativeTo: box.subviews.first)
+  }
+}
+func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
+  for sub in box.subviews {
+    if let mv = sub as? MacMaterialView {
+      mv.syncAppearance(ap)
+    }
   }
 }
 "#,
         );
     } else {
         swift.push_str(
-            "@inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n",
+            "@inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n\
+             @inline(__always) func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {}\n",
         );
     }
 

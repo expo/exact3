@@ -148,9 +148,10 @@ final class SceneVectorView: NSView {
 
   func repaint() {
     guard let rec = record else { return }
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let ap = window?.appearance ?? superview?.appearance ?? effectiveAppearance
+    let dark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     var defaultCG = NSColor.labelColor.cgColor
-    effectiveAppearance.performAsCurrentDrawingAppearance {
+    ap.performAsCurrentDrawingAppearance {
       defaultCG = NSColor.labelColor.cgColor
     }
     func resolve(_ paint: VectorPaint, opacity: CGFloat) -> CGColor? {

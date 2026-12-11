@@ -206,6 +206,11 @@ final class SessionView: NSView {
 
   func take() {
     guard let session else { return }
+    // Always re-arm the repeating clock before checking whether this turn produced a visible
+    // scene revision (`Wave 3b Bug #2`, matching iOS `ApplierTake.swift`): a tick whose state
+    // update produces no visual delta returns `nil` from `exact_session_take`, and returning
+    // before `rearmAppClock` permanently kills repeating `every(...)` timers!
+    rearmAppClock(self)
     guard let raw = exact_session_take(session) else {
       let err = sessionError()
       if !err.isEmpty { presentRefusal(err) }
@@ -305,6 +310,12 @@ final class SessionView: NSView {
       try? data.write(to: URL(fileURLWithPath: outPath))
     }
     if let snapIdx = args.firstIndex(of: "--exact-snapshot-png"), snapIdx + 1 < args.count {
+      // Wait briefly (up to 1.5 s) for any in-flight bundled/local image decodes to land so
+      // first-frame screenshots don't race blank against off-main `CGImageSource` decode (`Wave 3a B3`).
+      let deadline = Date(timeIntervalSinceNow: 1.5)
+      while macImagesPending(self) && Date() < deadline {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      }
       captureSnapshotPNG(to: args[snapIdx + 1])
     }
     if args.contains("--exact-exit-after-probe") {
