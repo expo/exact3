@@ -1086,6 +1086,7 @@ ceiling = 5097
 grow = [
     [7, "Allow development web pages to opt out of GPU timestamps via page.timestamps = false or --no-timestamps."],
     [291, "Add opt-in OffscreenCanvas 2D OS text bridge (game/web/os-text.mjs), compute staged detection and custom_hooks export arm, and OS_TEXT deletion-equivalence gate (0 B when unused)."],
+    [21, "Support page-controlled backing-store render scale (maxPixelRatio, renderScale, and serialized live handle.renderScale committing only after worker ack) in game/web/host.mjs, update build.mjs ceilings and resize seed, and add W1 seeded tests."],
 ]
 
 [[piece]]

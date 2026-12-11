@@ -25,7 +25,8 @@ test('the host and shipped script source stay within their ceilings', async () =
   // Compile-time gated Web Gamepad polling (`game/web/gamepad.mjs`, 0 B when `GAMEPAD=false`, LLP 1226.002 D3) adds 1 host line and 69 shipped lines.
   // WebGPU feature negotiation and WASM capability threading (LLP 1232.001 D3) add 2 worker lines.
   // Opt-in OS_TEXT OffscreenCanvas 2D bridge (`game/web/os-text.mjs`, 0 B when `OS_TEXT=false`) adds 3 worker lines and 256 shipped lines.
-  const ceiling = { host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3, shipped: 1314 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 33 + 17 + 3 + 6 + 69 + 2 + 256 };
+  // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 host lines.
+  const ceiling = { host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19, shipped: 1314 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 33 + 17 + 3 + 6 + 69 + 2 + 256 + 19 };
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);
   assert.throws(() => accept(ceiling.host + 1, shipped), /host/);

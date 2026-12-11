@@ -124,7 +124,7 @@ const nativeAdvance = advance;
   if (seed === 'contact-blur') host = host.replace("listen(canvas, 'blur', release); listen(window, 'blur', release);", '');
   if (seed === 'contact-suspend') host = host.replace('if (value) release();', '');
   if (seed === 'atomic-resize') replace("invoke('resize', 0, width, height, ratio);", "try { invoke('resize', 0, width, height, ratio); } catch { return; }");
-  if (seed === 'resize') host = host.replace('ratio: devicePixelRatio }', 'ratio: 1 }');
+  if (seed === 'resize') { const from = 'ratio: Math.min(devicePixelRatio, s.max) * s.factor }'; if (!host.includes(from)) throw Error(`seed source missing: ${seed}`); host = host.replace(from, 'ratio: 1 }'); }
   if (seed === 'loss') replace("invoke('rebuild', device.generation());", '/* missing rebuild */');
   if (seed === 'panic') replace('losses >= 5 || wasm?.panicked(pointer)', 'losses >= 5');
   if (seed === 'save') replace("invoke('load'); if (away)", "/* ignored load */ if (away)");

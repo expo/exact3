@@ -3,6 +3,10 @@ import { record } from './record.mjs';
 /** Owns page input and size; all world and device work belongs to the worker. */
 export async function open(canvas, options = {}) {
   MARKS && performance.mark('start.open');
+  const fail = text => { throw Error(text); };
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) fail('invalid options; fix: pass an options object');
+  const checkScale = (max, factor) => { if (typeof max !== 'number' || typeof factor !== 'number' || !(max > 0) || !Number.isFinite(factor) || !(factor > 0) || factor > 4 || !(max * factor > 0)) fail(`invalid renderScale (${factor}, max ${max}); fix: pass renderScale in (0, 4] and maxPixelRatio > 0`); return { max, factor }; };
+  const scaled = checkScale(options.maxPixelRatio === undefined ? Infinity : options.maxPixelRatio, options.renderScale === undefined ? 1 : options.renderScale);
   // The page's HTML starts the worker as it is parsed (`build.mjs` writes that script). The first `open` takes it when
   // it runs the script this module would, and ends it otherwise.
   const url = new URL('./worker.mjs', import.meta.url).href, early = document.querySelector('script[data-worker]');
@@ -101,8 +105,9 @@ export async function open(canvas, options = {}) {
     postInput({ name: 'Pointer', 0: pointer }, e);
   });
   /* PAGE_KEYS_END */
-  const size = () => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: devicePixelRatio }; };
+  const size = (s = scaled) => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: Math.min(devicePixelRatio, s.max) * s.factor }; };
   const { onError: _, ...workerOptions } = options;
+  delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
   if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
   workerOptions.origin = performance.timeOrigin;
@@ -125,6 +130,20 @@ export async function open(canvas, options = {}) {
   const resized = () => {
     const next = size(); if (JSON.stringify(next) === JSON.stringify(facts) || !next.width || !next.height) return;
     facts = next; request('resize', { facts: next }).catch(failure);
+  };
+  let scaling = Promise.resolve();
+  const rescale = (next = {}) => {
+    const run = async () => {
+      if (closing) fail('session closed; fix: open a new game');
+      if (next === null || typeof next !== 'object' || Array.isArray(next)) fail('invalid options; fix: pass { maxPixelRatio, renderScale }');
+      if (!Object.keys(next).length) return { maxPixelRatio: scaled.max, renderScale: scaled.factor, ratio: facts.ratio };
+      const chosen = checkScale(next.maxPixelRatio === undefined ? scaled.max : next.maxPixelRatio, next.renderScale === undefined ? scaled.factor : next.renderScale), nextFacts = size(chosen);
+      if (!nextFacts.width || !nextFacts.height) fail('zero canvas size; fix: size canvas before renderScale');
+      if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) { await request('resize', { facts: nextFacts }); facts = nextFacts; }
+      Object.assign(scaled, chosen); resized();
+      return { maxPixelRatio: scaled.max, renderScale: scaled.factor, ratio: facts.ratio };
+    };
+    const pendingScale = scaling.then(run, run); scaling = pendingScale.catch(() => {}); return pendingScale;
   };
   const observer = new ResizeObserver(resized); observer.observe(canvas);
   const ratioChanged = () => {
@@ -164,7 +183,7 @@ export async function open(canvas, options = {}) {
     state: () => request('state'), save: () => request('save')/* PAGE_SAVE */, load: bytes => request('load', { bytes }),
     /* PAGE_STORE_API */
     /* PAGE_DEVICES_API */
-    barrier: () => request('barrier'),
+    barrier: () => request('barrier'), renderScale: rescale,
     // Test control seam.
     close: () => {
       if (closing) return closing;
