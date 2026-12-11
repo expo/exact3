@@ -5,10 +5,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[package.metadata.exact.world]
+renderer = "baked"
+capabilities = true
+
+[[bin]]
+name = "exact-game-greybox"
+path = "src/main.rs"
+required-features = ["native-window"]
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 
 [features]
+default = ["native-window"]
+native-window = ["dep:exact-game-native", "dep:exact-game-native-sound"]
 screen-hud = ["dep:exact-game-2d"]
 
 [dependencies]
@@ -39,8 +50,14 @@ exact-gpu-device.workspace = true
 serde_json = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-exact-game-native = { workspace = true }
-exact-game-native-sound = { path = "../../native/sound" }
+exact-game-native = { workspace = true, optional = true }
+exact-game-native-sound = { path = "../../native/sound", optional = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+exact-apple-world.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+exact-game-bake.workspace = true
 
 [dev-dependencies]
 exact-game-replay = { workspace = true }

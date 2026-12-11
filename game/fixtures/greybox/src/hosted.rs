@@ -106,3 +106,15 @@ pub fn hosted_from_args(args: &str, bundle: Option<&[u8]>) -> Result<HostedWorld
     }
     hosted_with_bundle(args, bundle)
 }
+
+/// The generated Apple world table supplies the baked bundle and live capabilities.
+#[cfg(target_vendor = "apple")]
+pub fn apple_world(
+    _args: &str,
+    kept: Option<&[u8]>,
+    at: WallTime,
+    sides: exact_apple_world::Sides,
+) -> Result<Made<exact_apple_world::AppleDeviceEvent>, Refusal> {
+    let hosted = hosted_with_bundle_for(Args::default(), sides.shaders, sides.capabilities, false)?;
+    exact_apple_world::RenderedWorld::from_hosted(hosted, sides, kept, at)
+}

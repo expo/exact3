@@ -4,7 +4,7 @@
 #![cfg(target_os = "macos")]
 
 use exact_apple_world::host::CAPABILITIES;
-use exact_apple_world::{AppleWindow, RenderedWorld, Sides, WorldSession};
+use exact_apple_world::{AppleWindow, RenderedWorld, Sides, WorldRow, WorldSession};
 use exact_game_host::{Frame, FrameClock, HostTime, Made, Refusal, ViewFacts, WallTime};
 use exact_game_render_core::{Renderer, ShaderKeys};
 use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
@@ -326,22 +326,23 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             w.fetch_add(1, Ordering::Relaxed);
         });
-        let sides = Sides::new(wake);
-        let sides_inner = sides.clone();
-        let hosted_fn = spec.hosted;
-        let bundle_mount = bundle.clone();
-        let session = WorldSession::start_rendered(
-            spec.name,
-            AppleWindow::Standalone,
-            facts(),
-            sides,
-            None,
-            move |_args, kept, at| {
-                let hosted = hosted_fn("{}", Some(&bundle_mount))?;
-                RenderedWorld::from_hosted(hosted, sides_inner, kept, at)
+        let mut sides = Sides::new(wake);
+        // A generated world table embeds these bytes for the life of the program.
+        sides.shaders = Some(bundle.leak());
+        let row = WorldRow {
+            surface: spec.name,
+            make: if spec.name == "greybox" {
+                exact_game_greybox::apple_world
+            } else {
+                |_, kept, at, sides| {
+                    let hosted = exact_game_drift::hosted_from_args("{}", sides.shaders)?;
+                    RenderedWorld::from_hosted(hosted, sides, kept, at)
+                }
             },
-        )
-        .expect("start_rendered");
+        };
+        let session =
+            WorldSession::start_row_with(&row, AppleWindow::Standalone, facts(), sides, None)
+                .expect("start_row_with");
 
         let target_pictures = if spec.name == "drift" { 3 } else { 1 };
         assert!(
