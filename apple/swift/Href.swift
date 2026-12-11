@@ -31,6 +31,7 @@ extension SessionView {
   }
   func hrefFace(_ id: UInt32) {
     guard let control = views[id] as? LinkTextControl, let s = snapshot else { return }
+    clearAttributedForTypography(self, control.label)
     control.label.text = s.text(id)
     control.label.numberOfLines = 0
     control.label.font = platformFont(id)
@@ -40,3 +41,5 @@ extension SessionView {
     control.setNeedsLayout()
   }
 }
+@inline(__always)
+private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}

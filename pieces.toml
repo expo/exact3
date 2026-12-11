@@ -349,6 +349,7 @@ grow = [
   [48, "Use sRGB color space in RowRasterPainter, size RowRasterShelf dynamically to 4.5x screen bytes, and keep refusedPinnedBudget offscreen rows off-main so 3k-6k flings lock at 119.9 fps / 8.3 ms max dt (LLP 1250.002)."],
   [61, "Skip popoverPresentationController anchoring for .alert UIAlertController and anchor .actionSheet and .popover in owner-container coordinates with generation-checked ancestor-clipped invoker bounds or centered 1x1 fallback in apple/swift/Dialogs.swift."],
   [175, "Export build_target_dynamic_core_archive, build_target_origin_archive, build_target_world_archive, and captured image_sizes in apple/{tool,inputs,src} for macOS host reuse (P11, LLP 1252)."],
+  [74, "Clear UILabel attributedText, TypographyApplied cache, and rounded layer clipping on recycle and before textAlignment/lineBreakMode/plain-text updates across apple/swift/{RowRecycle,Typography,TextStyle,Button,Href,Style}.swift with generated Links.swift hooks."],
 ]
 
 [[piece]]

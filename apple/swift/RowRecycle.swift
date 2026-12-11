@@ -25,11 +25,16 @@ extension SessionView {
     (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
       isLabel, isLabel ? .staticText : [], .unspecified
     )
+    if isLabel {
+      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+      if view.layer.masksToBounds { view.layer.masksToBounds = false }
+    }
     resetRecycledAccess(id, view)
     resetRecycledHover(view)
     resetRecycledColourScope(id, view)
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
+    resetRecycledLabel(self, view)
     resetRecycledVideo(self, view)
     resetRecycledMaterial(self, id, view)
   }
@@ -172,6 +177,8 @@ extension SessionView {
     #endif
   }
 }
+@inline(__always)
+private func resetRecycledLabel<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func resetRecycledVideo<T: UIView>(_: T, _: UIView) {}
 @inline(__always)

@@ -11,14 +11,18 @@ extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
     if button.configuration != nil { button.configuration = nil }
-    guard let label = button.titleLabel else { return }
-    label.textAlignment = .natural
-    label.numberOfLines = 1
-    label.lineBreakMode = .byTruncatingMiddle
+    if let label = button.titleLabel {
+      clearAttributedForTypography(self, label)
+      button.setTitle(nil, for: .normal)
+      label.textAlignment = .natural
+      label.numberOfLines = 1
+      label.lineBreakMode = .byTruncatingMiddle
+    }
   }
   func buttonFace(_ id: UInt32) {
     guard let snapshot = snapshot, let button = views[id] as? SceneButton else { return }
     let ids = snapshot.subtree([id])
+    if let label = button.titleLabel { clearAttributedForTypography(self, label) }
     button.setTitle(
       ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " "), for: .normal)
     let size = ids.compactMap { snapshot.font($0) }.first
@@ -44,3 +48,5 @@ extension SessionView {
       } ?? .zero
   }
 }
+@inline(__always)
+private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}

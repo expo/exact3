@@ -295,10 +295,12 @@ extension SessionView {
       }
     }
     let clearDirectBackground = {
-      if let view = self.views[id], view is SceneBox || view is UILabel,
-        view.layer.backgroundColor != nil
-      {
-        view.layer.backgroundColor = nil
+      if let view = self.views[id], view is SceneBox || view is UILabel {
+        if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
+        if view is UILabel {
+          if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+          if view.layer.masksToBounds { view.layer.masksToBounds = false }
+        }
       }
     }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
@@ -340,6 +342,8 @@ extension SessionView {
       if r > 0 {
         if view.layer.cornerCurve != .circular { view.layer.cornerCurve = .circular }
         if view is UILabel && !view.layer.masksToBounds { view.layer.masksToBounds = true }
+      } else if view is UILabel && view.layer.masksToBounds {
+        view.layer.masksToBounds = false
       }
       clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)

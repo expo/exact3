@@ -46,8 +46,25 @@ final class TypographyLabel: UILabel, TypographyApplied {
     key: (ObjectIdentifier, String, TypographyAttrKey, UInt32)
   ) {
     (hadTracking, skipKernScan, applied) = (hadTracking || tracked, true, key)
-    if let attributed { attributedText = attributed } else { text = plain }
+    if let attributed {
+      attributedText = attributed
+    } else {
+      if attributedText != nil { attributedText = nil }
+      text = plain
+    }
     skipKernScan = false
+  }
+  fileprivate func clearAttributedTextPreservingTracking() {
+    guard attributedText != nil else { return }
+    skipKernScan = true
+    attributedText = nil
+    skipKernScan = false
+  }
+  fileprivate func resetRecycledTypographyState() {
+    skipKernScan = true
+    attributedText = nil
+    text = nil
+    (applied, skipKernScan) = (nil, false)
   }
   // UIKit retains private tracking after removing its public attribute. A projection
   // of the whole current string has no history and keeps the mounted view's identity.
@@ -151,13 +168,24 @@ extension SessionView {
     #endif
     return false
   }
+  func clearAttributedWithoutKernScan(_ label: UILabel) {
+    if let typo = label as? TypographyLabel {
+      typo.clearAttributedTextPreservingTracking()
+    } else if label.attributedText != nil {
+      label.attributedText = nil
+    }
+    if let cached = label as? TypographyApplied { cached.applied = nil }
+  }
   func applyTypography(_ label: UILabel, _ id: UInt32, text rawText: String? = nil) {
     let row = textStyle(id)
     let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     if label.numberOfLines != lines { label.numberOfLines = lines }
-    if label.lineBreakMode != mode { label.lineBreakMode = mode }
+    if label.lineBreakMode != mode {
+      clearAttributedWithoutKernScan(label)
+      label.lineBreakMode = mode
+    }
     let (spacing, dir, dec) = (
       CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0
     )
@@ -183,6 +211,7 @@ extension SessionView {
         typo.setText(text, key: next)
       } else {
         cached?.applied = next
+        if label.attributedText != nil { label.attributedText = nil }
         label.text = text
       }
       return
@@ -203,6 +232,15 @@ extension SessionView {
     } else {
       cached?.applied = next
       label.attributedText = final
+    }
+  }
+  func resetRecycledTypography(_ view: UIView) {
+    if let typo = view as? TypographyLabel {
+      typo.resetRecycledTypographyState()
+    } else if let label = view as? UILabel {
+      label.attributedText = nil
+      label.text = nil
+      if let cached = label as? TypographyApplied { cached.applied = nil }
     }
   }
 }
