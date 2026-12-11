@@ -35,6 +35,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub own: &'a core_product::Selected,
     pub images: bool,
     pub video: bool,
+    pub native_views: bool,
     pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -570,6 +571,13 @@ fn link_and_finalize(
     }
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());
+    }
+    let native_view_roots: Vec<&str> = ["NativeViewHost", "SceneNativeViewContainer"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.native_views && !native_view_roots.is_empty() {
+        return Err(format!("an app without native views reaches {native_view_roots:?}; select NativeViewHost.swift only by use").into());
     }
     let material_roots: Vec<&str> = ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"]
         .into_iter()

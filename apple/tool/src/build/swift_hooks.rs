@@ -280,6 +280,7 @@ pub(super) struct SwiftHooks {
     pub hrefs: bool,
     pub images: bool,
     pub video: bool,
+    pub native_views: bool,
     pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -1041,6 +1042,17 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView) { view.retireVideoView(child) }\n\
                  @MainActor @inline(__always) func disposeVideoViews(_ view: SessionView) { view.disposeAllVideoViews() }\n\
                  @MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) { view.resetRecycledVideoView(child) }\n",
+            );
+        }
+        if self.native_views {
+            out.push_str(
+                "@MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
+                 @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
+                 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
+                 @MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
+                 @MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeView(child) }\n\
+                 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
+                 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeView(child) }\n",
             );
         }
         if self.material {

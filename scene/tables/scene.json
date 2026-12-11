@@ -1272,7 +1272,10 @@
         "painted": "View",
         "android": "View"
       },
-      "presented": []
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Canvas",
@@ -2654,6 +2657,28 @@
       }
     },
     {
+      "name": "NativeViewData",
+      "rows": "native_views",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "rules": {
+        "payload": "tag NUL props_json (LLP 1024)"
+      }
+    },
+    {
       "name": "Material",
       "rows": "materials",
       "feature": "native",
@@ -3765,8 +3790,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 36,
-  "admission_version": 37,
+  "native_version": 37,
+  "admission_version": 38,
   "field_traits": {
     "content": [
       [
@@ -4138,6 +4163,18 @@
     [
       "control-change",
       20
+    ],
+    [
+      "load",
+      21
+    ],
+    [
+      "message",
+      22
+    ],
+    [
+      "submit",
+      23
     ]
   ],
   "native_field_events": [],
@@ -4296,8 +4333,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 109,
-  "native_vector_version": 122,
-  "admission_vector_version": 123,
+  "native_vector_version": 123,
+  "admission_vector_version": 124,
   "vector_kinds": [
     {
       "name": "Svg",

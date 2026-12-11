@@ -22,6 +22,8 @@ pub enum UrlSink {
     Href,
     /// Raster image `src` sink.
     ImageSrc,
+    /// HTML `<video>` / `<audio>` `src` sink.
+    MediaSrc,
     /// SVG `<use href>` or `<image href>` sink.
     SvgHref,
 }
@@ -57,7 +59,7 @@ fn valid_scheme_ident(s: &str) -> bool {
 /// `vbscript`, and `data`.
 pub fn allowed_schemes(sink: UrlSink, declared_custom_schemes: &[&str]) -> Vec<String> {
     let mut allowed: Vec<String> = match sink {
-        UrlSink::ImageSrc => vec!["http".into(), "https".into()],
+        UrlSink::ImageSrc | UrlSink::MediaSrc => vec!["http".into(), "https".into()],
         UrlSink::Href | UrlSink::SvgHref => {
             vec!["http".into(), "https".into(), "mailto".into(), "tel".into()]
         }
@@ -163,7 +165,7 @@ pub fn admit_url_scheme(
             Err(UrlRefusal::DisallowedDataUrl)
         }
         "http" | "https" => Ok(()),
-        "mailto" | "tel" if sink != UrlSink::ImageSrc => Ok(()),
+        "mailto" | "tel" if !matches!(sink, UrlSink::ImageSrc | UrlSink::MediaSrc) => Ok(()),
         other => {
             if declared_custom_schemes
                 .iter()
