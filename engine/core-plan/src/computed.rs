@@ -276,7 +276,7 @@ fn parse_pixel_length_open(token: &str) -> Option<f32> {
     Some(value as f32)
 }
 
-fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 2], f32)> {
+pub(crate) fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 2], f32)> {
     let mut parts = text
         .split(['\t', '\n', '\u{c}', '\r', ' '])
         .filter(|s| !s.is_empty());

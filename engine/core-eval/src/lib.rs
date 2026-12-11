@@ -610,7 +610,7 @@ fn evaluate(
         locals: Vec::new(),
         plan,
         scope,
-        stack: Vec::new(),
+        stack: Vec::with_capacity(16),
         next: 0,
         fuel,
         depth,

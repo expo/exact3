@@ -675,6 +675,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             rows: exact_scene::Sides::default(),
             removals: Vec::new(),
         };
+        let mut fresh = exact_scene::Sides::default();
         for (at, row) in changes {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             // A keyed row, a back action or an entry's node is the structural builder's.
@@ -689,7 +690,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             let held = &last.tables.items[at];
             // The record reads only whether the node has children; its children stay.
             let stand_in = held.children.first().map_or(Vec::new(), |&c| vec![c]);
-            let mut fresh = exact_scene::Sides::default();
             let host = HostRow::update(node, row, stand_in).map_err(fault)?;
             let record = self.row(core, host, &mut fresh)?.node;
             self.keep_paint_order(node, &last.tables.sides, &mut fresh);
@@ -717,6 +717,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &mut staged.rows,
                 &mut staged.removals,
             );
+            remove_rows(&mut fresh, node);
             core.table_work().count(|c| c.entries_compared += compared);
             if record != held.node {
                 staged.records.push((at, record));

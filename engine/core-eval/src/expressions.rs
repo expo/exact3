@@ -66,10 +66,23 @@ pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let (Some(a), Some(b)) = (a.as_str(), b.as_str()) else {
         return Err(s.mismatch(Opcode::Concat));
     };
-    if a.len().saturating_add(b.len()) > MAX_STRING {
+    let total = a.len().saturating_add(b.len());
+    if total > MAX_STRING {
         return Err(Trap::StringTooLong { pc: s.pc });
     }
-    f.stack.push(Value::str(&[a, b].concat()));
+    if total <= 32 {
+        let mut buf = [0u8; 32];
+        buf[..a.len()].copy_from_slice(a.as_bytes());
+        buf[a.len()..total].copy_from_slice(b.as_bytes());
+        // SAFETY: `a` and `b` are valid UTF-8 strings.
+        let joined = core::str::from_utf8(&buf[..total]).unwrap();
+        f.stack.push(Value::str(joined));
+    } else {
+        let mut s = alloc::string::String::with_capacity(total);
+        s.push_str(a);
+        s.push_str(b);
+        f.stack.push(Value::str(&s));
+    }
     Ok(())
 }
 fn arithmetic(

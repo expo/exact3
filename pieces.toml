@@ -599,6 +599,7 @@ grow = [
   [350, "Add zero-leak ChoicePairs inline storage in scene_delta_styles, CSS-exact dynamic translate parsing in core-plan, Table::Transform projection and in-place native update in core-engine, and plan_uses_translate in core-link."],
   [100, "Optimize per-frame keyed updates: deduplicate shared binding expressions per node, skip no-op KeyedEdit::Update and leaf descend, lazy Readers clone in rows/install, early-return PropertyStorage::update, and O(changed) Staged::install_both."],
   [280, "Add direct binding-level reactive update fast path (LeafBindingPlan in core-regions + rows.rs), inline PropertyWrite::Choice/ChoicePair variants, and fast integer px parsing in computed.rs."],
+  [70, "Optimize core-eval stack-buffered concat and integer to_string, preallocate eval stack, direct parse_translate_parts_open in paint.rs, and reuse Sides scratch in update_in_place."],
 ]
 
 [[piece]]

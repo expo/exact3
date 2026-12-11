@@ -544,16 +544,48 @@ impl PaintRows {
         turn: &mut exact_core::Turn<'_>,
         site: exact_core::SlotId,
     ) -> Result<(), exact_core::CoreFault> {
-        let decl = if matches!(value, exact_plan::Value::Option(None)) {
-            Declaration::Clear
-        } else {
-            let parse = self
-                .dynamic
-                .as_ref()
-                .ok_or(exact_core::CoreFault::InvalidPlan)?
-                .parse;
-            parse(plan, binding, value).ok_or(exact_core::CoreFault::InvalidPlan)?
-        };
+        if matches!(value, exact_plan::Value::Option(None)) {
+            return match kind {
+                InlineTranslateKind::Translate | InlineTranslateKind::TranslatePercent => {
+                    turn.clear_style_choice_pair(site, ordinal)
+                }
+                InlineTranslateKind::TranslateZ => turn.clear_style_choice(site, ordinal),
+            };
+        }
+        if let Some(text) = value.as_str() {
+            let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+            if trimmed.eq_ignore_ascii_case("none") {
+                return match kind {
+                    InlineTranslateKind::Translate | InlineTranslateKind::TranslatePercent => {
+                        turn.clear_style_choice_pair(site, ordinal)
+                    }
+                    InlineTranslateKind::TranslateZ => turn.clear_style_choice(site, ordinal),
+                };
+            }
+            if let Some((px, pct, z)) = crate::computed::parse_translate_parts_open(text) {
+                return match kind {
+                    InlineTranslateKind::Translate => turn.set_style_choice_pair(
+                        site,
+                        ordinal,
+                        [px[0].to_bits(), px[1].to_bits()],
+                    ),
+                    InlineTranslateKind::TranslatePercent => turn.set_style_choice_pair(
+                        site,
+                        ordinal,
+                        [pct[0].to_bits(), pct[1].to_bits()],
+                    ),
+                    InlineTranslateKind::TranslateZ => {
+                        turn.set_style_choice(site, ordinal, z.to_bits())
+                    }
+                };
+            }
+        }
+        let parse = self
+            .dynamic
+            .as_ref()
+            .ok_or(exact_core::CoreFault::InvalidPlan)?
+            .parse;
+        let decl = parse(plan, binding, value).ok_or(exact_core::CoreFault::InvalidPlan)?;
         match (kind, decl) {
             (
                 InlineTranslateKind::Translate | InlineTranslateKind::TranslatePercent,

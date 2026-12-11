@@ -77,7 +77,34 @@ macro_rules! roster {
 }
 fn text_of(v: &Value) -> Option<Value> {
     Some(match v {
-        Value::Number(n) => Value::str(&exact_num::js(*n)),
+        Value::Number(n) => {
+            if n.is_finite() && *n >= -9_999_999.0 && *n <= 9_999_999.0 {
+                let i = *n as i32;
+                if f64::from(i) == *n {
+                    let mut buf = [0u8; 12];
+                    let mut idx = buf.len();
+                    let neg = i < 0;
+                    let mut u = i.unsigned_abs();
+                    if u == 0 {
+                        idx -= 1;
+                        buf[idx] = b'0';
+                    } else {
+                        while u > 0 {
+                            idx -= 1;
+                            buf[idx] = b'0' + (u % 10) as u8;
+                            u /= 10;
+                        }
+                        if neg {
+                            idx -= 1;
+                            buf[idx] = b'-';
+                        }
+                    }
+                    let s = core::str::from_utf8(&buf[idx..]).unwrap();
+                    return Some(Value::str(s));
+                }
+            }
+            Value::str(&exact_num::js(*n))
+        }
         Value::Bool(b) => Value::str(if *b { "true" } else { "false" }),
         v if v.is_str() => v.clone(),
         _ => return None,
