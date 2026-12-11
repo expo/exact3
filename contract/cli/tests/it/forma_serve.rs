@@ -721,7 +721,7 @@ fn compare_revert_plan_and_import_plan() {
     assert!(astryx["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("bun exact.mjs forma import astryx"));
+        .contains("pre-resolved theme package"));
     // Nothing was written.
     assert_eq!(
         std::fs::read_to_string(dir.join("app.forma")).unwrap(),

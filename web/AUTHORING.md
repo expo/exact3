@@ -80,6 +80,14 @@ component App:
 
 For build-time data, declare a finite list of URLs in `web.url_states` and map request URLs to response files in `web.snapshots`. See the [snapshot example](../apps/web-fixture/products) and the [URL snapshots guide](README.md#url-snapshots).
 
+## Data layers and `app.ts`
+
+Author app logic on the `Contract -> .ts -> Rust` ladder:
+
+- **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header "Authorization" "Bearer {secret:name}"`) in Contract and call them from `resource` and `mutation` (`send`).
+- **Durable local rows:** declare Contract `collection`s and write through closed `write` operations.
+- **TypeScript (`app.ts`):** export one named function per declared Contract source (`export function load(...)` / `export async function load(...)`) rather than a single `answer(...)` dispatcher. On static web, `app.ts` is currently specialized as a single import-free pure ES module (`<= 256 KiB`) for non-`each` resources; mutations, multi-file imports, `each` resource families, and network/storage globals are refused at build time, so HTTP mutations and authenticated requests belong in declared Contract `source` blocks.
+
 ## When a page ships script
 
 A static page can ship without script in a release build. A tab list can add script for keyboard focus. Links and browser controls can work without app script. Measure delivered bytes with a release build. A build with `--dev` can add script for inspection.

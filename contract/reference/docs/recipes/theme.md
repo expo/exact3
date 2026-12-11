@@ -61,6 +61,5 @@ component App
 - **The scheme:** `setScheme("light" | "dark" | "system")` sets the app's (in its action, and a
   `mount` task for a kept one); `color-scheme`
   fixes a subtree in one. Modes the person picks (Dim, Black) are axes ([a brand](forma.md)).
-- **Check it:** `bun exact.mjs forma check .` (`pair=` warns below 4.5:1); a drive or a test
-  says `prefer prefers-color-scheme dark` (then `light`) before an `expect` or
-  `screenshot`; `check both` judges both schemes.
+- **Check it:** `contract forma check .` (`pair=` warns below 4.5:1); verify screens and
+  style values in a session with `exact open /`, `exact style`, and `exact set-token`.

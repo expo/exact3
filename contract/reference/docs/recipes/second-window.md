@@ -40,8 +40,9 @@ component App
             text `This window is ${page.name}` testId="window-name"
 ```
 
-Drive it on the Mac: `bun exact.mjs agent macos "tap new-message" state` opens
-it and lists each window's `name`, `location` and whether it is rooted.
+Run it on the Mac with `exact dev macos` or `exact build macos`, or check the
+route transitions in a hostless session (`exact open /`, `exact press new-message`,
+`exact show`).
 
 What to know:
 

@@ -153,3 +153,37 @@ fn listed_keywords_compile_and_refused_ones_are_named() {
         contract::compile(&at("buttonStyle", v)).unwrap_or_else(|e| panic!("{v}: {e}"));
     }
 }
+
+#[test]
+fn diagnostics_and_recipes_name_no_retired_exact_mjs_tooling() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../reference/docs");
+    for entry in std::fs::read_dir(format!("{root}/recipes")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|s| s.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for forbidden in [
+            "exact.mjs",
+            "ExactModule",
+            "agent ios",
+            "agent web",
+            "agent macos",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{} still references `{forbidden}`",
+                path.display()
+            );
+        }
+    }
+    let notif = contract::compile(
+        "component App:\n  action ping:\n    showNotification(title=\"Hi\")\n  view:\n    button press=ping:\n      text \"Ping\"\n",
+    )
+    .unwrap_err();
+    assert_eq!(notif.id, "type-unknown-command");
+    assert!(
+        !notif.message.contains("exact.mjs") && notif.message.contains("scheduleLocal"),
+        "{notif}"
+    );
+}

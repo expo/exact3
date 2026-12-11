@@ -1,6 +1,6 @@
 //! `contract forma import <kind> <source> [--app <dir>] [--prefix <p>]`
 //! (LLP 1121 D14, stage 3): another system's theme as a proposal, printed as
-//! JSON for the wire (`bun exact.mjs forma import` holds it on the design
+//! JSON for the wire (`contract forma import` holds it on the design
 //! server): the transaction's operations in `forma/1`'s shape, each role
 //! override offered apart, the unmapped report and the count it was checked
 //! against. Planned against the app's design as it is, so an unchanged
@@ -247,10 +247,9 @@ pub fn plan(request: &Value, design: Option<&str>, kept: &[String]) -> Result<Va
         );
     }
     let kind = field("kind")?.ok_or_else(|| bad("`kind` is shadcn, tailwind, dtcg or pen"))?;
-    // Astryx's theme resolved by a Bun install on this machine (`resolved`,
-    // which only `bun exact.mjs forma import` sets; the wire never forwards it).
+    // Astryx's theme requires pre-resolution before calling import-plan (`resolved: true`).
     if kind == "astryx" && request["resolved"] != true {
-        return Err(bad("Astryx resolves its theme package with a Bun install: run `bun exact.mjs forma import astryx <source> <url> --app <app>`"));
+        return Err(bad("Astryx requires a pre-resolved theme package (`resolved: true`) before calling `import-plan`"));
     }
     // One file's text (`source`, named by `name`), or several (`sources`, each
     // `{name, text}`): a DTCG export of several modes, a set and its themes.

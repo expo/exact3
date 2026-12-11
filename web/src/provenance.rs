@@ -151,10 +151,14 @@ fn location(
         lines.map(str::len).sum::<usize>() + col.saturating_sub(1) as usize
     };
     let (start, end) = (offset(at[0], at[1]), offset(at[2], at[3]));
-    let file = file
-        .strip_prefix(app.parent().unwrap_or(app))
-        .map_err(|_| "Source lies outside the app tree")?;
-    Ok(Range::in_text(file.to_string_lossy(), text, start, end))
+    let display = if file.to_str().is_some_and(|s| s.starts_with("exact:")) {
+        file.to_string_lossy()
+    } else {
+        file.strip_prefix(app.parent().unwrap_or(app))
+            .map_err(|_| format!("Source {} lies outside the app tree", file.display()))?
+            .to_string_lossy()
+    };
+    Ok(Range::in_text(display, text, start, end))
 }
 
 /// Read the same plan-bound compiler table installed by the engine's development host.
@@ -255,7 +259,10 @@ pub(crate) fn input<'a>(
     path.strip_prefix(app).map_err(|_| {
         crate::diagnostic::refusal(
             crate::diagnostic::INPUT,
-            "A static input is outside the app directory",
+            format!(
+                "Static input `{}` is outside the app directory",
+                path.display()
+            ),
             "Keep this static app's sources inside its directory",
         )
         .into()

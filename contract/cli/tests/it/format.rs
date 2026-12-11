@@ -2,8 +2,8 @@
 //! post's date line and its like count, formatted in the view from numbers
 //! the view holds, so an optimistic `+1` is a view change.
 
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel_style::PropId;
 
 struct NoData;
@@ -357,11 +357,32 @@ fn a_total_its_currency_and_a_share() {
             r#"formatNumber(total, "percent", 0)"#,
             r#"fraction digit count only with `"decimal"`"#,
         ),
+        (
+            r#"formatNumber(total, "percent", 1 + 1)"#,
+            r#"two arguments"#,
+        ),
     ] {
         let e =
             contract::compile(&src.replace(r#"formatNumber(total, "decimal")"#, call)).unwrap_err();
         assert_eq!(e.id, "type-format-style", "{call}: {e}");
         assert!(e.message.contains(says), "{call}: {e}");
+    }
+    // Computed or negative fraction digits with `"decimal"` report `type-literal-digits`
+    // (never ISO 4217 currency codes).
+    for (call, given) in [
+        (
+            r#"formatNumber(total, "decimal", 1 + 1)"#,
+            "given an expression",
+        ),
+        (r#"formatNumber(total, "decimal", -1)"#, "given `-1`"),
+    ] {
+        let e =
+            contract::compile(&src.replace(r#"formatNumber(total, "decimal")"#, call)).unwrap_err();
+        assert_eq!(e.id, "type-literal-digits", "{call}: {e}");
+        assert!(
+            e.message.contains(given) && !e.message.contains("USD"),
+            "{call}: {e}"
+        );
     }
     let e = contract::compile("component A\n  view\n    text formatNumber(1)\n").unwrap_err();
     assert_eq!(e.id, "type-arity", "{e}");

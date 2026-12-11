@@ -273,7 +273,10 @@ fn entry(name: &str) -> Option<Entry> {
     });
     let command = match name {
         "exactMIDI" => Some(MIDI_SOURCE.to_string()),
-        "showNotification"
+        "scheduleLocal"
+        | "subscribePush"
+        | "unsubscribePush"
+        | "showNotification"
         | "closeNotification"
         | "notificationclick"
         | "setAppBadge"
@@ -386,7 +389,7 @@ fn one_json(name: &str) -> (Value, bool) {
             json!({ "name": recipe, "path": format!("docs/recipes/{recipe}.md"), "text": text });
     }
     if let Some((pattern, about)) = pattern {
-        doc["pattern"] = json!({ "name": pattern, "about": about, "write": format!("bun exact.mjs pattern {pattern}") });
+        doc["pattern"] = json!({ "name": pattern, "about": about, "write": format!("contract/reference/docs/patterns/{pattern}/app.contract") });
     }
     (doc, true)
 }
@@ -612,7 +615,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         }
     }
     if let Some((pattern, about)) = pattern {
-        println!("{name}: a pattern, a tested app (`bun exact.mjs pattern {pattern}` writes it here): {about}");
+        println!("{name}: a pattern, a tested app (`contract/reference/docs/patterns/{pattern}/app.contract`): {about}");
     }
     true
 }
@@ -667,7 +670,7 @@ fn refused(name: &str) -> String {
     if !near.is_empty() {
         out += &format!("; try {}", near.join(", "));
     } else if means(name).is_none() {
-        out += "; `bun exact.mjs docs <words>` prints the guides' section on a topic";
+        out += "; run `exact help` or `contract vocab` to list commands and vocabulary";
     }
     out
 }
@@ -713,8 +716,8 @@ const MEANS: &[(&[&str], &str)] = &[
         "transitions, keyframes, exit and layout animation are the recipe `motion`",
     ),
     (
-        &["NativeModules", "TurboModule", "requireNativeModule", "ExactModule"],
-        "a module in Swift that `app.ts` asks is the recipe `native-module`",
+        &["NativeModules", "TurboModule", "requireNativeModule"],
+        "standard device packages live under `@exact/*` (`modules/registry/declarations/`); see the recipe `native-module`",
     ),
     (
         &["useColorScheme", "Appearance", "darkMode"],
@@ -848,9 +851,9 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
-/// `@exact/notifications`' names (LLP 1133.004), which a package declares and
-/// no table of the compiler's holds.
-const NOTIFICATIONS: &str = "a name of the standard module `@exact/notifications` (LLP 1133.004): `bun exact.mjs add notifications`, then `use showNotification, notificationclick, NotificationEvent from \"@exact/notifications\"` and the grant `device.notifications purpose.notifications`. A post is a statement in an action, `showNotification(title=\"Build finished\", tag=t, silent=true, data=\"/thread/3\")`; `closeNotification(tag=t)` takes it away. Its click is `notificationclick=opened` on the root component's outermost node (`action opened(tag: string, e: NotificationEvent)`, `e.data`); with `navigate=\"/thread/3\"` the click opens that route. `actions=[NotificationAction(action=\"approve\", title=\"Approve\", foreground=false, destructive=false, authenticationRequired=true, placeholder=none)]`, written out, gives a post its buttons (a push names the list by `aps.category`, \"approve\"); a choice is the click with `e.action` and `e.reply`, and one with `foreground=false` runs its handler in the background, its work held to completion. `setAppBadge(contents=3)`, `setAppBadge()` (a flag) and `clearAppBadge()` set the app icon's badge; `notificationStatus()` reads the permission and `requestNotificationPermission()` asks. Data code calls the same names through the package's binding. Under the agent `state.notifications` lists each post, `tap @ref` clicks one (`tap @ref approve` chooses an action), and `state.badge` is the badge (docs/reference.md#notifications)";
+/// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
+/// in `modules/registry/declarations/notifications.json`.
+const NOTIFICATIONS: &str = "a name of the standard package `@exact/notifications` (`modules/registry/declarations/notifications.json`, LLP 1209.003 D1/D2): declare `@exact/notifications` in `app.json`, then `use scheduleLocal, subscribePush, unsubscribePush from \"@exact/notifications\"` with the `notifications.deliver` / `notifications.push` capability grants. `scheduleLocal(id, title)` schedules a local reminder whose tap routes via URL; `subscribePush()` and `unsubscribePush()` manage push subscriptions (`showNotification`, `closeNotification`, `notificationclick`, `setAppBadge`, `clearAppBadge`, and `notificationStatus` are not part of `@exact/notifications`)";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {

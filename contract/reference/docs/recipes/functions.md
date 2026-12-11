@@ -1,6 +1,6 @@
 # Recipe: the standard functions
 
-Every function an expression may call; `bun exact.mjs contract vocab <name>` has one's rules, or
+Every function an expression may call; `contract vocab <name>` has one's rules, or
 what to write for a name Contract lacks. The web's methods are called on their value
 (`s.trim()`, `xs.length`), the rest as functions (`first(xs)`).
 

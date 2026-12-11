@@ -4114,14 +4114,14 @@ Usage: exact fmt [path] [--canonical] [--check] [--stdout]
 
 Formats a Contract source file (default `app.contract`) using the compiler's
 source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
-to normalize into canonical Option B `{ ... }` syntax, `--check` to exit nonzero
+to normalize into canonical Contract Slate v1 syntax, `--check` to exit nonzero
 with `fmt.unformatted` if formatting would change the file, or `--stdout` to
 return formatted text.
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to format (default app.contract).
 Flags:
-  --canonical  Normalize into canonical Option B `{ ... }` vNext syntax.
+  --canonical  Normalize into canonical Contract Slate v1 syntax.
   --check      Check formatting without writing files.
   --stdout     Return formatted source in the result without writing.
 Global flags: --json, --strict, --help.

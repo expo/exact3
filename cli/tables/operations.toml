@@ -2067,14 +2067,14 @@ summary = "Format a Contract source file without changing literal spelling."
 description = """
 Formats a Contract source file (default `app.contract`) using the compiler's
 source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
-to normalize into canonical Option B `{ ... }` syntax, `--check` to exit nonzero
+to normalize into canonical Contract Slate v1 syntax, `--check` to exit nonzero
 with `fmt.unformatted` if formatting would change the file, or `--stdout` to
 return formatted text."""
 handler = "crate::ops::fmt::run"
 hosts = []
 target = { name = "path", required = false, help = "Contract file to format (default app.contract)." }
 flags = [
-  { name = "canonical", help = "Normalize into canonical Option B `{ ... }` vNext syntax." },
+  { name = "canonical", help = "Normalize into canonical Contract Slate v1 syntax." },
   { name = "check", help = "Check formatting without writing files." },
   { name = "stdout", help = "Return formatted source in the result without writing." },
 ]

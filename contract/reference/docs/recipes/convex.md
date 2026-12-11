@@ -1,10 +1,10 @@
 # Recipe: a Convex backend (live queries, mutations)
 
-`@exact/convex` keeps Convex queries live over one socket: a write anyone makes
-shows in every query it changes, in one commit, with nothing polled. Install:
-`EXACT_APP_DIR=$PWD bun <exact3>/scripts/exact.mjs add convex`, `bun add convex`,
-then `npx convex dev`, Convex's own. The rest (errors, tokens, tests, the HTTP
-client): `bun exact.mjs docs convex live queries`. A whole app: `apps/mosaic`.
+`@exact/convex` is not part of the beta package set (`modules/registry/declarations/`);
+when wiring Convex from an app's TypeScript data layer (`app.ts`), install `convex`
+and run `npx convex dev` alongside your app. Where a live Convex bridge is available,
+the pattern below keeps Convex queries live over one socket: a write anyone makes
+shows in every query it changes, in one commit, with nothing polled.
 
 ```ts
 import { convex, ConvexFailure } from '@exact/convex';
@@ -17,13 +17,19 @@ const CONVEX = 'wss://happy-otter-123.convex.cloud';
 export const grants = `net.websocket ${CONVEX}`;
 
 const cx = convex(CONVEX, { getFunctionName, convexToJson, jsonToConvex });
-const sources: Sources = {
-  live: () => cx.live(),
-  messages: ([channel, rev]) => cx.query(rev, api.messages.list, { channel }),
-  send: ([channel, body]) => cx.mutation(api.messages.send, { channel, body }).then(
+
+export function live() {
+  return cx.live();
+}
+export function messages(channel: string, rev: number) {
+  return cx.query(rev, api.messages.list, { channel });
+}
+export function send(channel: string, body: string) {
+  return cx.mutation(api.messages.send, { channel, body }).then(
     () => ({ ok: true, error: '' }),
-    (e) => ({ ok: false, error: e instanceof ConvexFailure ? e.message : 'Try again.' })),
-};
+    (e) => ({ ok: false, error: e instanceof ConvexFailure ? e.message : 'Try again.' }),
+  );
+}
 ```
 
 ```text
@@ -66,4 +72,4 @@ component Chat
   a source that does both before its first `await` is refused.
 - **A drive against a real deployment** takes a new `--seed` each
   launch, or Convex answers the second launch's writes without running them.
-- **Convex Auth** signs in through three of the deployment's mutations: `bun exact.mjs docs convex auth`.
+- **Convex Auth** signs in through the deployment's auth mutations and passes the resulting token to `cx.setAuth(jwt)`.

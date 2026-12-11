@@ -352,6 +352,55 @@ fn llp1223_multifile_check_and_machine_fixes() {
         rep4.diagnostics
     );
 
+    // Case 4b: `contract_syntax::migrate::migrate` rewrites legacy Contract (including `shape`,
+    // `fn : R`, `and`/`or`/`not` inside `${...}` and `open = not open`) to Slate v1, and
+    // `check_and_fix_path` repairs local retired spellings (`type-legacy-record-copy`, `:`, `and`/`or`/`not`, `else if`).
+    let legacy_src = concat!(
+        "shape Reply\n",
+        "  ok: bool\n",
+        "  error: string\n\n",
+        "fn both(a: bool, b: bool): bool = a and b\n\n",
+        "component App\n",
+        "  state open = false\n",
+        "  state r = Reply(ok=true, error=\"\")\n",
+        "  action toggle\n",
+        "    open = not open\n",
+        "  view\n",
+        "    column\n",
+        "      text `${both(r.ok, not false) and not open ? \"yes\" : \"no\"}`\n",
+        "      button press=toggle\n",
+        "        text \"Toggle\"\n",
+    );
+    let migrated = contract_syntax::migrate::migrate(legacy_src)
+        .expect("migrate must rewrite legacy Contract to Slate v1");
+    assert!(
+        migrated.contains("type Reply = {")
+            && migrated.contains("fn both(a: bool, b: bool) -> bool = a && b")
+            && migrated.contains("open = !open")
+            && migrated.contains("${both(r.ok, !false) && !open"),
+        "migrated Slate v1:\n{migrated}"
+    );
+    contract::compile(&migrated).expect("migrated Slate v1 source must compile");
+
+    let app4b_path = dir.join("app4b.contract");
+    std::fs::write(
+        &app4b_path,
+        "type Reply = {\n  ok: bool,\n  error: string,\n}\ncomponent App:\n  state r = Reply(ok=true, error=\"\")\n  action clear:\n    r = Reply(r, ok=false)\n  view:\n    button press=clear:\n      text (r.ok ? \"yes\" : \"no\")\n",
+    )
+    .unwrap();
+    let (fixed4b, applied4b) = contract::check_and_fix_path(&app4b_path).unwrap();
+    assert!(
+        applied4b > 0 && fixed4b.ok,
+        "type-legacy-record-copy must auto-repair cleanly: {:?}",
+        fixed4b.diagnostics
+    );
+    assert!(
+        std::fs::read_to_string(&app4b_path)
+            .unwrap()
+            .contains("r with { ok: false }"),
+        "repaired source must use `with`"
+    );
+
     // Case 5: Possibly-wrong suggestion (e.g. single-candidate `?` hole) is emitted but NEVER auto-applied.
     let app5_path = dir.join("app5.contract");
     std::fs::write(

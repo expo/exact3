@@ -88,10 +88,10 @@ component App
           text t
 ```
 
-- The build asks each source once and bakes its answer into the first frame. Storage,
-  the network and the native module refuse it there with `code: 'bake'`: let that throw (`catch (e) { if (e.code
-  === 'bake') throw e; … }`) so the placeholder shows and the source is asked at launch.
-  Caught and answered as an error, the error is baked into every launch's first frame.
+- Declare HTTP reads as top-level `source` / `api` declarations (or local synced data as a
+  Contract collection) when no custom JS logic is needed; when TypeScript data code is needed,
+  export one named function per source from `app.ts` (or drop to Rust for compute-heavy work).
+  Until a resource's first answer arrives, its `else` placeholder shows (`!feed.loaded` above).
 - A refresh keeps the last answer on screen (`pending(feed)` is true meanwhile): show the
   spinner only while nothing is loaded.
 
@@ -269,9 +269,9 @@ component App
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
 - A deep link (`protocol_handlers` in app.json, docs/recipes/app-json.md) arrives at `navigate`.
-  A drive delivers one as the system would, without iOS's "Open in …?" alert: `bun exact.mjs
-  agent ios "type <root> sample://p/abc"`, the root being the node with `navigate=` (macOS and
-  iOS; a path such as `/recipe/Ramen` works on every host).
+  In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
+  `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
+  as `/recipe/Ramen` works on every host).
 
 More: docs/recipes/navigation-stack.md (a list, its detail, a create sheet, a delete alert)
 
@@ -624,11 +624,10 @@ More: docs/recipes/after-a-write.md
 ## resource: a read from the data module
 names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, volatile, ephemeral
 
-`resource name = source(args) as shape T else empty()` asks the source in `app.ts`
-(or a declared `source`) and shows its answer as `name`; the arguments are state, so a change asks again. Until the first answer it is
-`else empty()`, the shape's zero. `pending(name)`: a request out; `failed(name)`: no answer;
-`current(name)`: it shows its arguments' answer. `when cond` asks nothing while `cond` is
-false. Only the root declares one.
+`resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
+collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
+again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
+`current(name)`: matches current args. `when cond` skips while false. Root only.
 
 ```contract
 component App
@@ -642,23 +641,24 @@ component App
       text `${hits.length} found` testId="n"
 ```
 
-- `app.ts` answers exactly the shape (an extra field fails it); a failed fetch is data, not
-  an exception; `refresh name` in an action asks again. A child takes what it shows as props.
-- `transient` after the shape: the answer is never kept for the next launch.
+- Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
+  per source in `app.ts` when JS logic is needed; use Rust only when necessary. Answers match the
+  shape strictly; `refresh name` re-reads. `transient` skips launch caching.
 
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer
 
-`source name(param: type) as shape T`, at the top of `app.contract`, then `fetch()`'s lines:
-`url` (required; `{param}` puts the argument in, encoded), `method` (`GET` unless named),
-`header "Name" "value"` (`{param}`, or `{secret:name}` for a secret the data module keeps),
-`body json` (the parameters as one JSON object) or `graphql "…"` (a `POST` of the operation and
-its variables), and `pointer "/data/items"` (a JSON Pointer to the answer). The runner makes the
-request, so an app whose sources are all declared needs no `app.ts` and its native build links no
-JavaScript engine. The URL's origin is its grant. The answer reads the shape's fields by name
-and ignores the rest; an absent `option` field is `none`.
+`source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
+an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
+encoded), `method` (`GET` unless named), `header "Name" "value"` (`{param}`, or `{secret:name}`
+for a held secret), `body json` (the parameters as one JSON object) or `graphql "…"` (a `POST` of
+the operation and its variables), and `pointer "/data/items"` (a JSON Pointer to the answer). The
+engine makes the request, so an app whose sources are declared in Contract (or backed by a
+declared collection) needs no `app.ts` and links no JavaScript runtime (`P9`). The URL's origin is
+its grant. The answer reads the shape's fields by name and ignores the rest; an absent `option`
+field is `none`.
 
 ```contract
 type Current = {
@@ -677,7 +677,8 @@ component App
 
 - `failure(now)`: `offline`, `timeout` or `refused` as the network failed, `error` for a status
   outside 200–299 or a GraphQL `errors` (its `extensions.code` is `reason`), `shape` for an answer
-  outside the shape. Token refresh, pagination, offline queues and overlays stay in `app.ts`.
+  outside the shape. Custom transforms, token refresh, pagination, and offline queues use named
+  exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
 
 More: docs/recipes/declared-source.md
@@ -1474,7 +1475,7 @@ A file's names are its own declarations and those its `use` lines list: `use A, 
 there is no `export`, and nothing comes along unnamed: a name `parts.contract` itself uses is
 this file's only once its own `use` line names it. `app.contract` stays the root, its first
 component the app. A name another file declares is unknown here until a `use` line names it;
-`bun exact.mjs contract fmt --uses app.contract` writes every file's missing `use` lines.
+`contract fmt --uses app.contract` writes every file's missing `use` lines.
 
 ```text
 // parts.contract
@@ -1635,7 +1636,7 @@ component App
       text "3 patterns" color="ink"
 ```
 
-- `bun exact.mjs forma import css tokens.css` writes a stylesheet's `:root` custom properties
+- `contract forma import css tokens.css` writes a stylesheet's `:root` custom properties
   into `app.forma`, a `prefers-color-scheme: dark` redeclaration as `light-dark()`, between
   `// forma:import tokens.css` and `// forma:end`; after an edit, import again. A `.dark` or
   `[data-theme]` scope, or a value built around a `var()`, is refused by name.
@@ -1682,7 +1683,7 @@ styles, by CSS's name and value (`padding=16`, `font-family="Georgia, serif"`). 
 inherits are inherited, so `font-family` and `color` on the root reach every text below it. A
 `style Name` block at file scope is a class that an element takes with `class=Name`; its own
 attributes win over the class's. A stylesheet's custom properties become the app's design:
-`bun exact.mjs forma import css tokens.css`, then `var(--name)` names one (`contract vocab var`).
+`contract forma import css tokens.css`, then `var(--name)` names one (`contract vocab var`).
 
 ```contract
 style Card

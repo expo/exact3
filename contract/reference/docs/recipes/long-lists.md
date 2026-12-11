@@ -55,9 +55,10 @@ In `app.ts`, append the page before `refreshes` re-reads the resource's answer
 replace `fetchPage` with your API and its next cursor, and name its origin in `grants`:
 
 ```ts
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Catalog, Product, Reply } from './app.contract.d.ts';
+
 export const grants = '';
-type Product = Result<'loadCatalog'>['rows'][number]['cards'][number];
+
 let items: Product[] = [];
 async function fetchPage(page: number) {
   return { items: Array.from({ length: 20 }, (_, i) => {
@@ -72,15 +73,20 @@ async function append() {
   items = items.concat(page.items);
   cursor = page.next;
 }
-const sources: Sources = {
-  loadCatalog: async () => {
-    if (cursor === 0) await append();
-    return { hasNext: cursor !== null, rows: items.filter((_, i) => i % 2 === 0)
-      .map((p, i) => ({ id: p.id, cards: items.slice(i * 2, i * 2 + 2) })) };
-  },
-  nextPage: async () => { await append(); return { ok: true }; },
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+
+export async function loadCatalog(): Promise<Catalog> {
+  if (cursor === 0) await append();
+  return {
+    hasNext: cursor !== null,
+    rows: items.filter((_, i) => i % 2 === 0)
+      .map((p, i) => ({ id: p.id, cards: items.slice(i * 2, i * 2 + 2) })),
+  };
+}
+
+export async function nextPage(): Promise<Reply> {
+  await append();
+  return { ok: true };
+}
 ```
 
 - The loading row is last in the collection while a page is out, never a sibling
@@ -89,4 +95,4 @@ export const answer: Answer = (source, args, store, storage, native) => sources[
 - `reach-margin` is a nonnegative px or % of the list's port (default one port,
   `"100%"`); increase it to prefetch earlier. A fling can extend the lead. A first
   page shorter than two ports loads the next on first paint.
-- Toward the start too (a chat): `bun exact.mjs pattern chat`.
+- Toward the start too (a chat): [chat pattern](../patterns/chat/app.contract) (`contract vocab chat`).

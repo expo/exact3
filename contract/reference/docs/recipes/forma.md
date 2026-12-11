@@ -40,9 +40,9 @@ component App
 
 What to know:
 
-- **Names, not values.** `bun exact.mjs forma check .` checks the design;
-  `forma eval . --mode dark-style=dim` prints each token in that mode;
-  `forma fmt .` formats it.
+- **Names, not values.** `contract forma check .` checks the design;
+  `contract forma eval . --mode dark-style=dim` prints each token in that mode;
+  `contract forma fmt .` formats it.
   `no-tells` reads the design: a token is not a literal.
 - **An axis is the app's.** `under scheme=dark` keeps the light side; a `when`
   line gives the mode's value; the first value is the default.
@@ -57,14 +57,11 @@ What to know:
   #ffffff  scheme=fixed`; an unmarked one-colour token is warned once, at its
   line here.
 - **One way to write a colour:** a role if the platform has one, a token if it
-  is the brand: `ink`, or `var(--ink)`. `forma import css <file>` writes a
+  is the brand: `ink`, or `var(--ink)`. `contract forma import css <file>` writes a
   stylesheet's here.
 - **The brand's states** (the focus ring, selection, a filled button's hover,
   a sheet's corners, a row's `:hover`): `contract-for-agents.md`, Forma.
-- **Edit it while it runs** (development only): the dev loop serves
-  `/__forma`; `bun exact.mjs forma op <url> '{"method":"describe"}'` reads,
-  and `history` and `revert` read and undo token edits. `bun exact.mjs forma
-  tool .` opens the design tool on it (LLP 1122) at `http://127.0.0.1:7740`,
-  one per machine: to switch, ctrl-c it and run `forma tool <other app>`
-  (`--via <its URL>` when its dev loop runs).
-  Reference: `docs/forma-protocol.md`.
+- **Edit it while it runs** (development only): `exact set-token` edits a Forma
+  token or dial in a live session (and `exact undo` reverts the last accepted source
+  edit); `exact studio edit` applies a token edit across live Studio scenarios.
+  For JSON-lines tooling over stdio, run `contract forma serve --stdio <app dir>`.

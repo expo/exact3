@@ -44,11 +44,9 @@ test "a fresh install starts from the declared values"
   expect state units == "C"
 ```
 
-Run it with `bun exact.mjs test web` (or `test ios`, `test linux`). To see it by
-hand, drive twice with the same store: `bun exact.mjs agent web --storage s1 "tap
-tip-20"`, then `bun exact.mjs agent web --storage s1 --keep-storage state` shows `tipPercent:
-20`. A drive without `--storage` starts from the declared values and keeps nothing
-past the drive.
+Run it with `exact test` (hostless, one fresh session per test). To drive it
+interactively in a session, run `exact open /`, `exact press tip-20`, and
+`exact show` (or `exact open web /` / `exact open ios /` against a host).
 
 What to know:
 

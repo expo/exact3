@@ -122,6 +122,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
             comp,
             &vnext_snapshot,
             &styles_map,
+            &file.shapes,
             route_comps.contains(&comp.name),
         )?;
     }
@@ -767,6 +768,7 @@ fn normalize_component(
     c: &mut Component,
     vnext: &VNextSyntax,
     styles: &BTreeMap<String, StyleDecl>,
+    shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
 ) -> Result<(), SyntaxError> {
     // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
@@ -861,7 +863,7 @@ fn normalize_component(
 
     // 4. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    rewrite_component_outcomes(c);
+    rewrite_component_outcomes(c, shapes);
 
     Ok(())
 }

@@ -1,74 +1,69 @@
 # Recipe: phone release builds
 
-Run in the app directory. `--json` reports the artifact's absolute `path`,
-`target`, `trust` and (Apple) `signing`; failures report `code` and `error`.
-Logs: stderr. Releases omit the agent; no `--run`, `--prebuild` or `--test`.
+Run `exact build` in the app directory (`exact help build` lists every flag).
+Pass `--json` for the structured result envelope (target, flavor, profile,
+`build_mode`, artifact paths, and diagnostics). Progress events print on stderr.
 
-Production bakes with updates need `deploy.signing.keys` and
-`EXACT_UPDATE_RECEIPT` (authenticated receipt) or `EXACT_UPDATE_GENESIS=1`
-(new stream). Without updates, set the store to `"0"`: `deploy.store.ios`
-for iOS, `deploy.store.linux` for Android's shared Linux bake. An absent
-Linux store defaults to updates.
-
-**iOS Simulator**, no installation or signing team:
+**Check readiness first:**
 
 ```sh
-bun exact.mjs ios --release --no-install --json
+exact setup --check
 ```
 
-`--sim <udid|name>` selects it; omit `--no-install` to install.
+`exact setup --check` checks the host triple and readiness for Web, iOS, macOS,
+and Android builds.
 
-**Signed iPhone:** needs a paired phone, Apple Development identity with
-private key, and profile covering its UDID, bundle id and entitlements:
+**Inspect iOS stampability and release requirements without building or downloading hosts:**
 
 ```sh
-DEVELOPMENT_TEAM=<team-id> bun exact.mjs ios --device --phone <udid> --release --no-install --json
+exact build ios --plan --json
+exact build ios --release --plan --json
 ```
 
-The team picks an installed profile and identity. `EXACT_PROFILE=<file.mobileprovision>`
-and `EXACT_IDENTITY=<certificate-sha1>` override them. If no profile covers
-this app and phone, use Xcode's automatic signing for that bundle id and team.
-
-**No team or phone:** an ad-hoc signed device `.app`, no installation:
+**iOS Simulator development build** (stamps onto a prebuilt `ios-sim-host`):
 
 ```sh
-bun exact.mjs ios --device --release --unsigned --json
+exact build ios --sdk simulator --json
 ```
 
-No profile, identity or icon needed. `--unsigned --run` refuses: stock iPhones
-cannot launch it. `--archive .exact/app.ipa` adds an IPA for re-signing and
-requires a square AppIcon of at least 512 px; its path is relative to the
-working directory. iOS builds balanced (games: speed); `--optimize` overrides.
+Add `--out <dir>` to choose the output directory, or `--host-pack <dir>` to
+supply a local unpacked host pack.
 
-**Android APK**, no adb contact:
+**iOS Device development build** (stamps onto a prebuilt `ios-dev-host`):
 
 ```sh
-EXACT_UPDATE_TRUST=production bun exact.mjs android --release --no-install --json
+exact build ios --sdk device --json
 ```
 
-Omit `--no-install` to install on a device (`ANDROID_SERIAL` selects
-one). Maven modules need `--write-locks` once; keep the generated
-lock/verification files. Missing locks name the command before compiling.
-
-**Android App Bundle:** supply all four upload-key variables:
-`EXACT_KEYSTORE` (file path), `EXACT_KEYSTORE_PASSWORD`, `EXACT_KEY_ALIAS`
-and `EXACT_KEY_PASSWORD`. An APK uses them too.
-`EXACT_VERSION` sets `versionName` (default `0.1.0`); `EXACT_BUILD_NUMBER`
-sets `versionCode` (default `1`, integer 1–2100000000). Raise it per upload.
+On macOS, `codesign` signs the stamped bundle; on hosts without Apple codesign
+(or to produce an unsigned `.app` and `entitlements.plist`), pass `--unsigned`:
 
 ```sh
-bun exact.mjs android --bundle --json
+exact build ios --sdk device --unsigned --json
 ```
 
-Release and production trust, no adb installation.
-Under `target/android/app/outputs/`, the bundle is
-`bundle/release/app-release.aab`; the APK is `apk/release/app-release.apk`.
+Override bundle metadata without mutating `app.json` via `--bundle-id`,
+`--version`, and `--build-number`.
+
+**iOS release builds** cannot stamp prebuilt development hosts: `--release`
+requires per-app dead-stripped catalogue linking on macOS with Xcode (or a
+configured `EXACT_REMOTE_IOS_HOST`), and produces the privacy manifest and
+sidecar symbol archive (`exact symbolicate <fault.json> --symbols <archive.json>`).
+
+**Android builds:**
+
+```sh
+exact build android --profile play --release --json
+```
+
+`--profile` selects the distribution profile (`app-store`, `play`, `enterprise`,
+`app-drop`, or `direct`).
 
 With [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
-you supply the upload key. Google holds the app signing key and signs the
-APKs delivered to users. This command uploads nothing to Play; submission
-remains unverified.
+you supply the upload key and Google holds the app signing key for APKs
+delivered to users. `exact build` produces local build outputs and uploads
+nothing to Play.
 
-Before a first build, `bun <exact3>/scripts/exact.mjs setup --check --platform ios`
-(or `android`) names what it lacks; CI:
-[native CI preparation](../reference.md#native-ci-preparation).
+**Signed OTA updates:** publish with `exact push --profile <profile>` (pass
+`--recovery` and `--candidate` evolution manifests to verify rollback safety
+before publishing).

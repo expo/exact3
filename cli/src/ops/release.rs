@@ -483,6 +483,9 @@ pub fn build(request: &Request) -> Outcome {
         .lost("No build was started.")
         .expected("`exact build macos --release [--dmg] [--sign-identity <identity>]`")]);
     }
+    if platform == ReleasePlatform::Web {
+        return build_web(request, profile, release);
+    }
     if platform == ReleasePlatform::Ios {
         return build_ios(request, profile, release);
     }
@@ -510,6 +513,83 @@ pub fn build(request: &Request) -> Outcome {
         }),
         format!("build {host_str} ({}): ok", profile.as_str()),
     )
+}
+
+fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+    let env = detect_host_env();
+    let mode = match plan_host_target(current_target(), ReleasePlatform::Web, env) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
+        }
+    };
+    let flavor = if release { "release" } else { "development" };
+    if request.flag("plan") {
+        return Outcome::new(
+            json!({
+                "target": "web",
+                "release": release,
+                "flavor": flavor,
+                "sdk": null,
+                "profile": profile.as_str(),
+                "build_mode": mode,
+                "permits_native_code_ota": profile.permits_native_code_ota(),
+                "privacy_manifest": null,
+                "symbol_archive": null,
+                "bundle": null,
+            }),
+            format!("build web ({}, plan): ok", profile.as_str()),
+        );
+    }
+    let out_dir = request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| request.cwd.join(".exact/build/web"));
+    let revision = match crate::build_why::revision() {
+        Ok(r) => r,
+        Err(message) => {
+            return Outcome::refused(vec![
+                Diagnostic::new(ids::CLI_INTERNAL, message).lost("No web site was published.")
+            ]);
+        }
+    };
+    let recording = exact_static_web::build_record::Recording {
+        toolchain: &revision,
+        previous: None,
+    };
+    let options = exact_static_web::Build {
+        app: request.cwd.clone(),
+        out: out_dir.clone(),
+        development: !release,
+        fragment: None,
+    };
+    let envelope = exact_static_web::build_recorded(&options, Some(&recording));
+    if envelope.verdict != exact_op::Verdict::Pass {
+        return Outcome::refused(envelope.findings);
+    }
+    let mut outcome = Outcome::new(
+        json!({
+            "target": "web",
+            "release": release,
+            "flavor": flavor,
+            "sdk": null,
+            "profile": profile.as_str(),
+            "build_mode": mode,
+            "permits_native_code_ota": profile.permits_native_code_ota(),
+            "privacy_manifest": null,
+            "symbol_archive": null,
+            "bundle": out_dir.display().to_string(),
+        }),
+        format!(
+            "build web ({}, {}): {}",
+            profile.as_str(),
+            flavor,
+            envelope.text
+        ),
+    );
+    outcome.artifacts = envelope.artifacts;
+    outcome.findings = envelope.findings;
+    outcome
 }
 
 fn build_macos(
@@ -780,6 +860,8 @@ pub fn migrate(request: &Request) -> Outcome {
     }
     let from_exact2 = request.flag("from-exact2");
     let checklist = vec![
+        "contract: run `contract migrate <file.contract>` to rewrite retired syntax to Contract Slate v1, then `exact fix` for local repairs (`Name(base, k=v)` -> `base with { k: v }`)",
+        "data-layer: declare HTTP reads and mutations as Contract `source` blocks (using `{secret:name}` headers), durable local rows as Contract `collection`s, and TypeScript logic as one named export per source in `app.ts` (instead of a single `answer` dispatcher)",
         "persist: declare exact3 persisted slots explicitly (LLP 1209.008 D4)",
         "secret.keep: preserve Keychain/Keystore entries under same bundle ID via recoverable namespace rebinding",
         "storage.fs: copy files by key before atomic activation",

@@ -2,7 +2,7 @@
 //! "month-year"`) or a digit count (`0..=100`).
 
 use crate::{err, TypeError};
-use contract_syntax::{Expr, Span};
+use contract_syntax::{Expr, Span, UnOp};
 
 /// A roster parameter spelled as string literals (`"medium" | "month-year"`)
 /// takes one of them, written as a literal: a style is chosen where the call
@@ -56,6 +56,12 @@ pub(crate) fn digits_argument(
                 return Ok(());
             }
             format!("`{v}`")
+        }
+        Expr::Unary(UnOp::Neg, inner, _) if matches!(inner.as_ref(), Expr::Number(..)) => {
+            let Expr::Number(v, _) = inner.as_ref() else {
+                unreachable!()
+            };
+            format!("`-{v}`")
         }
         _ => "an expression".into(),
     };

@@ -1267,7 +1267,8 @@ fn a_recipe_name_prints_the_recipe_in_its_place() {
     assert!(!out.contains("native module"), "{out}");
     let out = stdout(&vocab(&["tabs"]));
     assert!(
-        out.contains("# Recipe: tabs") && out.contains("bun exact.mjs pattern tabs"),
+        out.contains("# Recipe: tabs")
+            && out.contains("contract/reference/docs/patterns/tabs/app.contract"),
         "{out}"
     );
     let docs: Value =
@@ -1275,7 +1276,7 @@ fn a_recipe_name_prints_the_recipe_in_its_place() {
     assert_eq!(docs[0]["recipe"]["text"], form.as_str());
     assert_eq!(
         docs[1]["pattern"]["write"],
-        "bun exact.mjs pattern one-screen"
+        "contract/reference/docs/patterns/one-screen/app.contract"
     );
     let output = vocab(&["tabz"]);
     assert_eq!(output.status.code(), Some(1));
@@ -1422,7 +1423,9 @@ fn every_recipe_and_pattern_answers_by_name() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         let out = stdout(&vocab(&[&name]));
         assert!(
-            out.contains(&format!("`bun exact.mjs pattern {name}`")),
+            out.contains(&format!(
+                "`contract/reference/docs/patterns/{name}/app.contract`"
+            )),
             "{name}: add it to vocab/recipes.rs"
         );
     }

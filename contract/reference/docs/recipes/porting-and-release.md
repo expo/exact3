@@ -1,40 +1,44 @@
 # Recipe: porting an app, a release build, splitting the work
 
-**Name the port when you make it:** `exact new <path> --name "sample" --bundle-id com.yourcompany.sample`,
-with the original's name and bundle id if it replaces the original on a device. Changing the bundle id makes the next build cold and leaves the old app installed.
-Change app.json's `app.id` and any `appId` exported by app.ts together. An app ships the platforms app.json names: a native verb names
-its own on its first run, and `bun exact.mjs update --without <platform>` stops shipping one
-(LLP 1153 D1). A port that ran `linux` once hears each `symbol:sf/…` warn that Linux draws it
-blank until `update --without linux`; one that ran `mac` hears `forma-unreachable` name a Mac
-control that ignores the design (NSSlider's accent) until `update --without macos`. The SF
-Symbols the web draws blank are one warning line.
+**Name the app in `app.json` before the first build:** set `app.id` and `app.name`
+to the target bundle identifier and display name. Changing the bundle id makes the
+next native build cold and leaves the old app installed on simulators or devices.
+Check target admission for each platform you ship with `exact check web`,
+`exact check ios`, `exact check macos`, and `exact check android`.
 
-**Comparing a port with the original.** `agent ios --touch platform` makes each tap a real touch,
-opening UIKit menus and native module controls to compare screens with the original ([driving iOS](ios-driving.md)).
+**Driving and comparing on iOS.** Use `exact dev ios` for live reload on an iOS
+Simulator, or drive a deterministic iOS session with `exact open ios /`,
+`exact press ios <test-id>`, `exact type ios <test-id> --text <value>`, and
+`exact show ios` ([driving iOS](ios-driving.md)).
 
-**What ships.** `ios --release` builds what ships; it ignores `EXACT_AGENT`, so drive the
-development build. The first takes two minutes: start `--prebuild --release`; later
-`ios --release` waits for a build still running, then takes seconds.
-Apple bundles declare Exact's required-reason APIs. Add app disclosures in
-`PrivacyInfo.xcprivacy` beside `app.json` ([privacy manifests](../reference.md#apple-privacy-manifests)).
-A `--touch platform` drive turns the simulator's accessibility on while it runs (an app launched
-with it on loads UIKit's accessibility runtime: 1.4 s) and restores what it found at its end. A
-launch that slow (`main→didFinishLaunching` over a second) had it on before; turn it off:
+**What ships.** `exact build ios --release --plan --json` inspects release build
+requirements and native blockers without downloading hosts; release iOS builds
+use per-app dead-stripped catalogue linking on macOS with Xcode (or a configured
+`EXACT_REMOTE_IOS_HOST`), and emit `PrivacyInfo.xcprivacy` and a sidecar symbol
+archive (`exact symbolicate <fault.json> --symbols <archive.json>`). For
+development-flavor simulator or device bundles, `exact build ios --sdk simulator`
+or `exact build ios --sdk device` stamps a prebuilt host (`--unsigned` when
+codesigning is unavailable; [mobile builds](mobile-build.md)). On macOS,
+`exact build macos --release [--dmg] [--sign-identity <id>]` produces a native
+AppKit `.app` bundle (and optional `.dmg`). On the web, `exact build web --release`
+or `exact --static-web build . --out dist` publishes the static bundle.
+
+Add app-specific required-reason disclosures in `PrivacyInfo.xcprivacy` beside
+`app.json`. If a simulator launch is unexpectedly slow because UIKit's
+accessibility runtime was left enabled, clear those defaults:
 
 ```sh
 for k in AutomationEnabled AccessibilityEnabled ApplicationAccessibilityEnabled; do xcrun simctl spawn <udid> defaults delete com.apple.Accessibility $k; done
 ```
 
-Time the installed build, not a plan swapped in by `agent ios`: `bun exact.mjs
-ios` each variant first. `SIMCTL_CHILD_EXACT_SMOKE=1 xcrun simctl launch --console-pty <udid>
-<bundle id>` prints Exact's phases to first draw (exec→main, scene, runner and layout, apply,
-painted) and exits; a data module's first answer is a hook's to stamp.
+Time the installed bundle directly with `xcrun simctl launch --console-pty <udid> <bundle id>`
+after building with `exact build ios --sdk simulator`.
 
 **Contract's sampler, MIDI and transport** ([guide](../contract-for-agents.md#sound-midi-and-media)):
 do not replace them in a native module. Continuous or synthesized sound Contract lacks may use
-a GPU module's output, with session and
-lifecycle handling and no Contract sound journal.
+a GPU/audio crate on the native game track, with session and lifecycle handling and no
+Contract sound journal.
 
 **Splitting a port among helpers:** commit the seam between the halves first (the shared types,
-the native module's interface), then start each helper in the background from that commit,
-owning its half and stubbing none of another's. Keep test screens off branches you merge, and keep working.
+the package or source interface), then run helpers in parallel from that commit,
+owning their half and stubbing none of another's. Keep test screens off branches you merge.

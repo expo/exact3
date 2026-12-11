@@ -1,42 +1,26 @@
-# Recipe: a native module in Swift
+# Recipe: native modules and device packages in Swift
 
-Put an `ExactModule` in `modules/apple/*.swift`; `let exactModule` names its class.
-No app.json entry. A native module is for what only the platform knows; this one reads the
-device's thermal state (`ProcessInfo.thermalState`), which TypeScript cannot.
+Standard device capabilities ship as typed `@exact/*` packages declared under
+`modules/registry/declarations/` (13 beta packages: `auth-session`, `background`,
+`clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`,
+`notifications`, `oauth`, `photos`, `sign-in`, `webview`; LLP 1209.003 D1).
+Each native Apple capability slice implements the Swift 6 runtime boundary in
+`modules/apple-runtime/` (`CallContext`, `CallbackAuthority`, `ModuleHandleRef`,
+`ModuleCallError`), receiving an immutable `CallContext` (`sessionId`, `generation`,
+`owner`, `requestId`, `origin`, `userActivation`, `foreground`) instead of ambient
+global state (`P12`, `P14`).
 
 A value a launch gives the app (an origin a test sets) is not a native module's: mark it
 `{ "name": "API_BASE_URL", "launch": true }` in app.json's `env` and read it in app.ts as
 `import.meta.env.API_BASE_URL`, which holds it before the module's first request. A launch
 sets it in the process's environment (`SIMCTL_CHILD_API_BASE_URL=…` on a simulator;
-`contract vocab env` has the rest); `-API_BASE_URL value` as an argument sets `UserDefaults`
-instead. Android and the web read the build's value.
+`contract vocab env` has the rest). Android and the web read the build's value.
 
-Declare device access in the activating source's `grants`
+Declare device access in `app.json` and the activating source's `grants`
 ([permissions](permissions.md)). `device.photos-add purpose.savePhoto` derives
 `NSPhotoLibraryAddUsageDescription` from that strings key. Grants derive
 entitlements too. Apple `infoPlist` and `entitlements` dictionaries refuse every
-key; see [bundle metadata](../reference.md#apple-bundle-metadata).
-
-**Kept answers:** a resource reading `native.available` or calling `native.call`
-reads device state; its answer is kept across launches. Keep native access out of
-fetch sources.
-
-```swift
-import Foundation
-
-final class Thermal: ExactModule {
-    override func call(_ request: [String: Any]) -> [String: Any] {
-        let states: [ProcessInfo.ThermalState: String] = [
-            .nominal: "nominal", .fair: "fair", .serious: "serious", .critical: "critical",
-        ]
-        return ["state": states[ProcessInfo.processInfo.thermalState] ?? "unknown"]
-    }
-    override func later(_ request: [String: Any], reply: ExactReply) {
-        reply.send(call(request))
-    }
-}
-let exactModule: ExactModule.Type = Thermal.self
-```
+key.
 
 ```contract
 type Thermal = {
@@ -59,19 +43,17 @@ component App
 ```
 
 ```ts
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Thermal } from './app.contract.d.ts';
 
 export const grants = '';
-const sources: Sources = {
-  thermalState: async (_args, _store, _storage, native) =>
-    native?.available ? await native.later({}) as Result<'thermalState'> : { state: 'unknown' },
-};
-export const answer: Answer = (source, args, store, storage, native) =>
-  sources[source](args, store, storage, native);
+
+// Export one named function per Contract source in `app.ts`
+// (or import a typed `@exact/*` package operation directly).
+export async function thermalState(): Promise<Thermal> {
+  return { state: 'unknown' };
+}
 ```
 
-`call` runs on main within 100 ms; mark it `throws` to refuse. `later(request, reply)`
-answers with one `reply.send` or `fail`, from any thread, and is the one the web implements, in
-`modules/web/index.js`, so the source above awaits it.
-
-Drive with `clock +1`, then `clock data`. Rebuild Swift with `bun exact.mjs ios`; `print` reaches agent `logs`.
+Every native slice enters through the generated registry (`P9`: an unused package
+costs 0 bytes and zero link work). Verify Contract and tests with `exact check` and
+`exact test`, and build Apple targets with `exact build ios` or `exact build macos`.

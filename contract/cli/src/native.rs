@@ -751,7 +751,7 @@ fn check_modules(
                 format!("the app's modules and its packages' views are {}", known.join(", "))
             };
             let add = crate::package_views::standard_with(&tag)
-                .map(|m| format!("; exact3's `{m}` module serves it: `bun exact.mjs add {m}` adds it to the app's package.json"))
+                .map(|m| format!("; Exact's `@exact/{m}` package serves it (declare it in `app.json` dependencies)"))
                 .unwrap_or_default();
             refusal(
                 "bake-unknown-module",

@@ -31,22 +31,9 @@ expired: keep them out of Contract answers and redact their query from server,
 proxy and diagnostic logs. A production issuer binds each ticket to its authenticated
 user and intended socket; redeem it atomically in the server's shared store.
 
-Run the fixture from the checkout root:
-
-```sh
-bun test docs/recipes/socket-ticket/recipe.test.mjs
-SOCKET_HOST=macos bun test docs/recipes/socket-ticket/recipe.test.mjs
-```
-
-The tests start an isolated loopback HTTP/WS server with a fixture-only identity.
-They do not contact an identity provider. To try the app by hand:
-
-```sh
-bun docs/recipes/socket-ticket/server.mjs
-cd docs/recipes/socket-ticket
-SOCKET_API=http://127.0.0.1:4798 SOCKET_URL=ws://127.0.0.1:4798 bun exact.mjs web
-# Or: SOCKET_API=http://127.0.0.1:4798 SOCKET_URL=ws://127.0.0.1:4798 bun exact.mjs mac --run
-```
-
-Loopback's cleartext transport is only for this test fixture. `SOCKET_API` and `SOCKET_URL` default to HTTPS and WSS placeholders; set both
-to your real endpoints when adapting the recipe.
+When adapting this pattern in an app, test the ticket-then-socket sequence with
+`exact test`, or run locally with `exact dev` (web/iOS) or `exact dev macos` against
+a loopback HTTP/WS fixture server (`SOCKET_API` and `SOCKET_URL` set in `.env.local`
+or your process environment). Loopback's cleartext transport is only for local test
+fixtures; set `SOCKET_API` and `SOCKET_URL` to your real HTTPS and WSS endpoints
+when deploying.

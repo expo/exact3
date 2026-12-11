@@ -188,12 +188,37 @@ where
     }
 
     /// Drain host commands emitted by committed actions (`close`, `openURL`,
-    /// `scrollIntoView`, `scrollBy`, `focus`, `showModal`).
+    /// `scrollIntoView`, `scrollBy`, `focus`, `blur`, `setScheme`, `showModal`).
     pub fn drain_terminal_commands(&mut self) -> Vec<(String, Vec<exact_plan::Value>)> {
-        self.session
-            .as_mut()
-            .map(|s| s.drain_commands())
-            .unwrap_or_default()
+        let mut out = Vec::new();
+        #[cfg(not(exact_core_no_std))]
+        if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
+            for cmd in core::mem::take(&mut self.window.pending_host_commands) {
+                match cmd {
+                    crate::state::PendingHostCommand::FocusId(id) => {
+                        out.push(("focus".into(), alloc::vec![exact_plan::Value::str(&id)]));
+                    }
+                    crate::state::PendingHostCommand::Blur => {
+                        out.push(("blur".into(), Vec::new()));
+                    }
+                    crate::state::PendingHostCommand::SetScheme(scheme) => {
+                        let name = match scheme {
+                            1 => "light",
+                            2 => "dark",
+                            _ => "system",
+                        };
+                        out.push((
+                            "setScheme".into(),
+                            alloc::vec![exact_plan::Value::str(name)],
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(s) = self.session.as_mut() {
+            out.extend(s.drain_commands());
+        }
+        out
     }
 
     /// Dispatch a keyboard chord to `node` (bubbling through ancestors up to `modal_node`

@@ -213,7 +213,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         "{line}"
     );
     assert!(
-        line.ends_with("; not shipping one? `bun exact.mjs update --without linux` removes linux; otherwise delete its keys"),
+        line.ends_with("; not shipping one? removing `linux` from `app.json` removes linux; otherwise delete its keys"),
         "{line}"
     );
 }

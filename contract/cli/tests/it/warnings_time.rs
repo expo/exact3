@@ -124,3 +124,32 @@ fn a_banked_duration_with_a_reset_is_not_named() {
     );
     assert_eq!(warned(&reading), [(PERSISTED.to_string(), 16)]);
 }
+
+#[test]
+fn epoch_at_zero_passed_as_child_prop_is_recognized_as_wall_clock() {
+    let src = r#"type Time = {
+  epochAtZero: number,
+}
+type Ack = {
+  ok: bool,
+}
+component App:
+  resource time = exactTime() as shape Time
+  view:
+    Child(clockZero=time.epochAtZero)
+
+component Child:
+  props:
+    clockZero: number
+  mutation wrote as shape Ack
+  action save:
+    send wrote = keep(clockZero + performanceNow())
+  view:
+    button "save" press=save
+"#;
+    assert_eq!(
+        warned(src),
+        [],
+        "clockZero + performanceNow() is wall clock"
+    );
+}

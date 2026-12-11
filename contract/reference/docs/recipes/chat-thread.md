@@ -53,16 +53,20 @@ component Chat
 ```
 
 ```ts
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Message, Reply } from './app.contract.d.ts';
 
 export const grants = '';
 
-const messages: Result<'loadThread'> = [];
-const sources: Sources = {
-  loadThread: () => messages,
-  sendMessage: ([body]) => (messages.push({ id: String(messages.length + 1), body, mine: true }), { error: '' }),
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+const messages: Message[] = [];
+
+export function loadThread(): Message[] {
+  return messages;
+}
+
+export function sendMessage(body: string): Reply {
+  messages.push({ id: String(messages.length + 1), body, mine: true });
+  return { error: '' };
+}
 ```
 
 ```contract-test
@@ -75,5 +79,5 @@ test "a send lands"
 ```
 
 - `interactive-widget` keeps the composer over the keyboard; Send keeps it up.
-- A send scrolls to the end; `scrollFollowEnd` follows only from there. Paging: `bun exact.mjs pattern chat`.
+- A send scrolls to the end; `scrollFollowEnd` follows only from there. Paging: [chat pattern](../patterns/chat/app.contract) (`contract vocab chat`).
 - `pre-wrap` keeps line breaks; `break-word` breaks a URL. Yours: no name; groups name others'.

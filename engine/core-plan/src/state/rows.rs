@@ -918,6 +918,11 @@ impl Rows {
                 }
             }
         } else {
+            if all_readers_dirty {
+                for &cell in changed {
+                    dirty.extend(self.readers.ids(cell));
+                }
+            }
             let kept = Recurring(self, Default::default());
             let (items, subject) = reading(scope, |scope| {
                 (program.links.occurrences)(program.program, p, self.region, scope, &kept)

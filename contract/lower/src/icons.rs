@@ -488,12 +488,11 @@ pub(crate) fn non_apple_targets(cx: &LowerCx) -> Vec<Target> {
         .collect()
 }
 
-/// How the app stops shipping `target`, when one step does: the Linux
-/// crate (and Android, which builds it) goes with `update --without`; the
-/// web host is the dev loop's and the agent's, so it stays.
+/// How the app stops shipping `target`, when one step does: deleting its
+/// `app.json` host/deploy keys (and `linux/` crate for Linux) removes it; the
+/// web host is the dev loop's, so it stays.
 pub(crate) fn without(target: &str) -> Option<String> {
-    matches!(target, "linux" | "android")
-        .then(|| format!("`bun exact.mjs update --without {target}`"))
+    matches!(target, "linux" | "android").then(|| format!("removing `{target}` from `app.json`"))
 }
 
 /// The icons the plan keeps: those a literal named or `exports` keeps,

@@ -122,7 +122,19 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact setup --check", &[]),
-        ("exact build web --release --profile direct", &[]),
+        (
+            "exact build web --release --profile direct",
+            &[
+                (
+                    "app.contract",
+                    b"component Example:\n  view:\n    text \"Hello\"\n",
+                ),
+                (
+                    "app.json",
+                    b"{\"name\":\"Example\",\"app\":{\"id\":\"com.exact.example\",\"name\":\"Example\"}}\n",
+                ),
+            ],
+        ),
         ("exact push --profile app-store", &[]),
         (
             "exact symbolicate fault.json --symbols symbols.json",

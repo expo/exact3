@@ -821,6 +821,30 @@ component App:
     assert_eq!(text_of(&r, "mapped-r"), "shadowed-local");
     assert_eq!(text_of(&r, "shadow-r"), "shadowed-local");
 
+    // 1b. A resource whose declared record shape defines `ok: bool` or `err: string`
+    //     reads its record fields directly (`access.ok`, `access.err`) rather than hijacking
+    //     them into `Outcome` projections (`access is Ok` / `failure(access)` still work).
+    let shape_ok_src = r#"
+type Access = {
+  user: string,
+  ok: bool,
+  err: string,
+}
+source load() -> Access:
+  url "https://repro.example/access"
+component App:
+  resource access = load() as shape Access else empty()
+  derive real = access.user == "u" && access.ok
+  derive msg = access.err
+  derive ready = access is Ok
+  view:
+    column:
+      text (real ? "yes" : "no") testId="real"
+      text msg testId="msg"
+      text (ready ? "ok" : "wait") testId="ready"
+"#;
+    let (_plan, _r) = boot(shape_ok_src, EmptySource);
+
     // 2. Non-resource `is Ok` is refused (`type-outcome-subject`).
     let bad_is = r#"
 component App:

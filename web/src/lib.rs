@@ -470,10 +470,15 @@ fn prepare_inner(
     let selected_design = map.compiled_design();
     let mut editable_inputs = std::collections::BTreeSet::new();
     let mut inputs = BTreeMap::from([("app.json".to_string(), manifest_bytes.to_vec())]);
-    let pinned: std::collections::BTreeSet<_> = graph
+    let non_app: std::collections::BTreeSet<_> = graph
         .sources
         .iter()
-        .filter(|s| matches!(s.origin, contract::Origin::Pinned(_)))
+        .filter(|s| {
+            matches!(
+                s.origin,
+                contract::Origin::Builtin | contract::Origin::Pinned(_)
+            )
+        })
         .map(|s| s.path.as_path())
         .collect();
     for path in graph
@@ -481,7 +486,7 @@ fn prepare_inner(
         .iter()
         .map(|s| s.path.as_path())
         .chain(compiled_text.keys().copied())
-        .filter(|path| !pinned.contains(path))
+        .filter(|path| !non_app.contains(path))
     {
         let name = provenance::input(&app, path)?;
         if editable

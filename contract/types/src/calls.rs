@@ -101,12 +101,35 @@ pub(super) fn infer_call(
         let mut given = Vec::with_capacity(args.len());
         for (i, (arg, spec)) in args.iter().zip(f.params()).enumerate() {
             // String literals that end in a digit range (`formatNumber`'s
-            // code or fraction digits) take a number literal in it.
+            // code or fraction digits) dispatch on the style when known so
+            // `formatNumber(x, "decimal", n)` asks for a digit literal rather
+            // than listing ISO 4217 currency codes.
             let range = spec.rsplit(" | ").next().and_then(|r| r.split_once("..="));
-            if let (true, Some(range), Expr::Number(..)) = (spec.starts_with('"'), range, arg) {
-                literals::digits_argument(name, i, range, arg)?;
-                given.push(Ty::Number);
-                continue;
+            if let (true, Some(range)) = (spec.starts_with('"'), range) {
+                let decimal_style = f == Stdlib::FormatNumber
+                    && i == 2
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal");
+                let no_third_arg_style = f == Stdlib::FormatNumber
+                    && i == 2
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "percent");
+                if decimal_style {
+                    if let Expr::Str(..) = arg {
+                        literals::currency_code(args, span)?;
+                    }
+                    literals::digits_argument(name, i, range, arg)?;
+                    given.push(Ty::Number);
+                    continue;
+                }
+                if no_third_arg_style {
+                    literals::currency_code(args, span)?;
+                    given.push(Ty::String);
+                    continue;
+                }
+                if matches!(arg, Expr::Number(..)) {
+                    literals::digits_argument(name, i, range, arg)?;
+                    given.push(Ty::Number);
+                    continue;
+                }
             }
             if spec.starts_with('"') {
                 let spec = spec

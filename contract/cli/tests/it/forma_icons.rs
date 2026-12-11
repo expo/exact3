@@ -392,7 +392,7 @@ fn a_shipped_target_without_a_source_is_refused() {
         panic!("compiled")
     };
     assert!(
-        all.iter().any(|e| e.message.contains("linux and the web draw it blank, with a warning at each use. Not shipping linux? `bun exact.mjs update --without linux` removes it")),
+        all.iter().any(|e| e.message.contains("linux and the web draw it blank, with a warning at each use. Not shipping linux? removing `linux` from `app.json` removes it")),
         "{all:?}"
     );
     // An SF Symbol that is a role's Apple name is that role, drawn everywhere: no "blank" advice.
@@ -665,7 +665,7 @@ fn the_platform_warning_names_what_ships_and_how_to_stop() {
         "web (app.json `host.web`)",
         "The role `pencil` draws on every host (Apple's `pencil.line`): write `symbol:pencil`",
         "filled `<path>`s in one opaque colour",
-        "`bun exact.mjs update --without linux`",
+        "removing `linux` from `app.json`",
     ] {
         assert!(pencil.contains(part), "{part}: {pencil}");
     }
@@ -814,7 +814,9 @@ fn a_grouped_row_carries_an_svg_only_icon() {
         .filter(|n| n.node_type == exact_kernel_style::NodeType::Image)
         .map(|n| {
             (
-                n.props.str(exact_kernel_style::PropId::ImageSource).map(str::to_owned),
+                n.props
+                    .str(exact_kernel_style::PropId::ImageSource)
+                    .map(str::to_owned),
                 n.style.symbol_rendering,
             )
         })

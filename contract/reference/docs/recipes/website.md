@@ -1,8 +1,8 @@
 # Recipe: a website
 
-`bun exact.mjs pattern site` writes a tested one: a list built ahead, a page per item
-rendered for each request, and an API's origin as a setting
-([the site starter](../patterns/site/app.contract)).
+[The site starter](../patterns/site/app.contract) (`contract vocab site`) shows a tested
+multi-page site: a list built ahead, a page per item rendered per request, and an API's
+origin as a setting. See also `web/AUTHORING.md`.
 
 ## Which policy fits which data
 
@@ -10,23 +10,22 @@ A route's `render` says when its page is made:
 
 | Policy | Made | Fits |
 |---|---|---|
-| `render=build` | by `web-build` / `--static-web` | what the build has: docs, a landing page, `data` + `pages=` |
-| `render=request` | by `serve`, per request | a live API's data, at each visit |
-| `render=cached` | by `serve`, kept 60 s | an API's answer every reader may share for a while |
+| `render=build` | by `exact --static-web build` / `exact build web` | what the build has: docs, a landing page, `data` + `pages=` |
+| `render=request` | per request (HTML shell for parameterized routes) | a live API's data, at each visit |
+| `render=cached` | cached per request (60 s) | an API's answer every reader may share for a while |
 | `render=client`, the default | in the browser, after its script | one reader's own, behind a sign-in |
 
-The starter's planet page is `render=request`: its figures are a live API's, and a build
-makes a parameterised route's pages only from a `pages=` list. `serve` sends it whole, with
-its data.
+The starter's planet page is `render=request`: its figures are a live API's, and a static build
+makes a parameterized route's pages at build time only from a `pages=` list.
 
 ## Serving
 
-`bun exact.mjs web-build --out dist` writes the site to `dist/`, and `bun exact.mjs serve
-dist` serves it on 127.0.0.1:8765 (`--port`, else `PORT`), rebuilding it when you edit.
-A page it renders asks the API: start the stand-in (`bun server.ts`) first, or set
-`API_BASE_URL` to one that answers.
-`npm run build` and `npm start` do the same, as hosts run them. A static host serves
-`dist/` by the rule `serve --help` states.
+`exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
+`dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
+`exact --static-web build . --out dist --json > dist.json` followed by
+`bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
+per-document Content Security Policy (see `web/AUTHORING.md`). Configure static hosts to serve
+`404.html` with HTTP status 404 for unknown paths.
 
 ## The markup
 
@@ -36,9 +35,9 @@ aria-labelledby` (a region), `h1`–`h6`, `table` with `caption`, `th scope` and
 `dl`, `select`, `input type="search"`, `link href` (an `a`), `image "src" alt=""` (an
 `img`). Use `list` for links or cards: it supplies the item roles and keeps each link's
 role. A field's label is a `text id=` the field names with `aria-labelledby`.
-`curl` a page `serve` renders to read it.
+Inspect the built HTML directly under `dist/`.
 An analytics script or site-wide JSON-LD goes in `app.json`'s `host.web.head`, which every
-page's `<head>` carries (`bun exact.mjs docs head tags`).
+page's `<head>` carries (see `web/AUTHORING.md`).
 
 ## A setting
 
@@ -54,7 +53,7 @@ app.ts    export const API = import.meta.env.API_BASE_URL;
 The value is the environment's, else `.env.local`'s (out of git), else `.env`'s, else a
 default written after the read (`?? 'https://…'`); with none the build fails. Every host
 inlines it in the module: it is public, never a secret. A value changed since the
-build makes `test`, `agent`, `web` and `serve` build again.
+build makes `exact test`, `exact dev`, and `exact build web` rebuild.
 
 ## A deep link
 

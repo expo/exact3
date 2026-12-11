@@ -664,6 +664,25 @@ fn sent(
     locals.truncate(scope);
 }
 
+fn collect_action_call_args(nodes: &[Node], out: &mut BTreeMap<String, Vec<Vec<Expr>>>) {
+    for node in nodes {
+        if let Node::Element { attrs, .. } = node {
+            for attr in attrs {
+                if contract_types::is_handler(&attr.name, &attr.value) {
+                    if let Expr::Call(name, args, _) = &attr.value {
+                        if !args.is_empty() {
+                            out.entry(name.clone()).or_default().push(args.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for list in node.child_lists() {
+            collect_action_call_args(list, out);
+        }
+    }
+}
+
 /// `type-performance-now-persisted`: a value made from `performanceNow()`
 /// without `epochAtZero` added, given to a source by a `send` or kept in a
 /// persisted state (LLP 1116 D6, D5).
@@ -687,10 +706,36 @@ fn performance_now(root: &contract_syntax::Component, fns: &[FnDecl], out: &mut 
     // its placeholder (`state start = 0`), only a reading there counting,
     // unless an assignment computes the state from itself, whose first run
     // reads that number; one never assigned is its initial value.
+    // Collect curried action arguments passed at event handler sites (including
+    // child component `@capture:N:I` parameters) so a prop carrying `time.epochAtZero`
+    // propagates `EPOCH` into lifted child actions instead of falling back to `UNSEEN`.
+    let mut call_args: BTreeMap<String, Vec<Vec<Expr>>> = BTreeMap::new();
+    collect_action_call_args(&root.view, &mut call_args);
+    let action_locals = |clock: &Clock<'_>, a: &contract_syntax::Action| -> Vec<(String, Kinds)> {
+        let Some(sites) = call_args.get(&a.name) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (idx, param) in a.params.iter().enumerate() {
+            let mut kinds = 0u8;
+            let mut saw = false;
+            for args in sites {
+                if let Some(arg) = args.get(idx) {
+                    kinds |= clock.kinds(arg, &[], 4);
+                    saw = true;
+                }
+            }
+            if saw && kinds != 0 {
+                out.push((param.name.clone(), kinds));
+            }
+        }
+        out
+    };
     let mut targets = BTreeMap::new();
     let mut selfish = BTreeSet::new();
     for a in &root.actions {
-        assigned(&clock, &a.body, &mut Vec::new(), &mut targets);
+        let mut locals = action_locals(&clock, a);
+        assigned(&clock, &a.body, &mut locals, &mut targets);
         self_assigned(&a.body, &mut selfish);
     }
     let rounds = (clock.names.len() + 1) * ALL.len();
@@ -705,7 +750,8 @@ fn performance_now(root: &contract_syntax::Component, fns: &[FnDecl], out: &mut 
             *names.entry(d.name.clone()).or_default() |= clock.kinds(&d.expr, &[], 4);
         }
         for a in &root.actions {
-            assigned(&clock, &a.body, &mut Vec::new(), &mut names);
+            let mut locals = action_locals(&clock, a);
+            assigned(&clock, &a.body, &mut locals, &mut names);
         }
         if names == clock.names {
             break;
@@ -714,7 +760,8 @@ fn performance_now(root: &contract_syntax::Component, fns: &[FnDecl], out: &mut 
     }
     let mut found = Vec::new();
     for a in &root.actions {
-        sent(&clock, &a.body, &mut Vec::new(), &mut found);
+        let mut locals = action_locals(&clock, a);
+        sent(&clock, &a.body, &mut locals, &mut found);
     }
     // A persisted state outlives the launch as a source's copy does (D5).
     for s in root.states.iter().filter(|s| root.persists(&s.name)) {

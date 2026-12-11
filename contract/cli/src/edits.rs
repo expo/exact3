@@ -5,6 +5,8 @@
 //! revisions, `"text"` replacements, and kebab-case `"machine-applicable" | "possibly-wrong" | "none"`
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
+mod slate_legacy;
+
 use crate::CompileError;
 use contract_syntax::Span;
 use sha2::{Digest, Sha256};
@@ -430,6 +432,12 @@ fn fixes_for_error_with_hole(
                 return fixes;
             }
         }
+    }
+
+    // 8b. Contract Slate v1 / LLP 1249 local retired spellings (`exact fix`).
+    if let Some(fix) = slate_legacy::slate_legacy_fix(error, file_display, text, range) {
+        fixes.push(fix);
+        return fixes;
     }
 
     // 9. `PossiblyWrong` suggestions (never auto-applied).

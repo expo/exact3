@@ -1,7 +1,10 @@
 # Recipe: devices on the local network
 
-A light, a printer or a NAS is found by DNS-SD with `@exact/local-network` and
-reached with `fetch` (LLP 1133.036). `apps/lights` is the whole app.
+A light, a printer or a NAS on the local network is discovered by DNS-SD and
+reached with `fetch` where a local-network package is installed. `@exact/local-network`
+is not part of the beta package set (`modules/registry/declarations/`); the
+Contract and grant structure below shows the pattern for local-network discovery
+when that capability slice is available.
 
 1. **Declare** the purpose, each service type, and the reach:
 
@@ -49,14 +52,7 @@ component App
 - A tool's or a wake's browse only joins one the app runs, and its local
   `fetch` fails `NotAllowedError` (`person-required`) until access is allowed.
 
-**Under the agent** the network is the drive's (macOS, iOS, Android; the web
-and Linux read `available` false):
-
-```sh
-bun exact.mjs agent macos --permission local-network=prompt \
-  'prefer extension local-network.browseServices=[{"name":"Desk","type":"_wled._tcp","host":"127.0.0.1","port":4790}]' \
-  'tap @1 allow' tree
-```
-
-A development build admits loopback under `net.fetch local-network`, so a
-fixture on `127.0.0.1` stands in for the device (`apps/lights/fixture/server.ts`).
+**Testing locally:** verify state transitions and permission fallbacks in a
+hostless session (`exact test` / `exact open /`, answering released requests
+with `exact answer`), or run against a local loopback HTTP fixture during
+development (`exact dev macos` or `exact dev ios`).

@@ -1,6 +1,6 @@
 # Recipe: tabs
 
-`bun exact.mjs pattern tabs` gives native tabs with separate stacks: iOS's bar, a sidebar on iPad and
+[The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives native tabs with separate stacks: iOS's bar, a sidebar on iPad and
 wide Mac/web windows.
 
 For an **app-drawn bar**, use `appearance="none"`: iOS lays routes full-height.

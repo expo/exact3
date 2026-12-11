@@ -1,7 +1,7 @@
 // Starter: two tabs, each its own stack: a list that pushes a detail in each.
 // The root tablist is the iOS tab bar; a screen a tab pushed survives a visit to the other.
 // Each tab's list has the bar's search field, its own query (`contract vocab search`).
-// App-drawn bars have a different layout: run `bun exact.mjs contract vocab tabs`.
+// App-drawn bars have a different layout: run `contract vocab tabs`.
 // A native badge uses its box's inner text; XCUITest finds the tab by `tab-saved`.
 use EmptyState from "exact:content"
 

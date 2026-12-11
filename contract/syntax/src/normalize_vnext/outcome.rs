@@ -1,12 +1,18 @@
 //! Lexically hygienic `Outcome` rewriting and gated-resource `when` hoisting (`LLP 1223.001` D6).
 
 use crate::ast::vnext::{OutcomeSubject, OutcomeVariant};
-use crate::ast::{BinOp, Binding, Component, Expr, Node, Stmt, TemplatePart, UnOp};
+use crate::ast::{
+    BinOp, Binding, Component, Expr, Node, ShapeDecl, Stmt, TemplatePart, TypeExpr, UnOp,
+};
 use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct OutcomeCtx {
     res_gates: BTreeMap<String, Option<Expr>>,
+    /// Resources whose declared record shape defines a field named `"ok"` or `"err"`.
+    /// Field access (`r.ok`, `r.err`) on those resources reads the record field rather than
+    /// hijacking it for an `Outcome` projection (`r is Ok` / `match r` / `failure(r)` remain).
+    res_shape_fields: BTreeMap<String, (bool, bool)>,
     muts: BTreeSet<String>,
     shadowed: BTreeSet<String>,
     used_gates: BTreeSet<String>,
@@ -16,7 +22,7 @@ struct OutcomeCtx {
 /// strictly on demand when `r` is observed via `Outcome` (`r.ok`, `r is Ok|Idle`, `match r`),
 /// then rewrite unshadowed `.ok`, `.err`, `is Variant`, and attach `OutcomeSubject` metadata.
 /// Pay-for-what-you-use (`P9`): gated resources without `Outcome` readers emit 0 extra derives.
-pub(super) fn rewrite_component_outcomes(c: &mut Component) {
+pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]) {
     let res_gates: BTreeMap<String, Option<Expr>> = c
         .resources
         .iter()
@@ -28,6 +34,19 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component) {
             (r.name.clone(), gate_ref)
         })
         .collect();
+    let res_shape_fields: BTreeMap<String, (bool, bool)> = c
+        .resources
+        .iter()
+        .filter_map(|r| {
+            let TypeExpr::Named(shape_name, _) = &r.shape else {
+                return None;
+            };
+            let shape = shapes.iter().find(|s| s.name == *shape_name)?;
+            let has_ok = shape.fields.iter().any(|f| f.name == "ok");
+            let has_err = shape.fields.iter().any(|f| f.name == "err");
+            (has_ok || has_err).then(|| (r.name.clone(), (has_ok, has_err)))
+        })
+        .collect();
     let muts: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
     if res_gates.is_empty() && muts.is_empty() {
         return;
@@ -35,6 +54,7 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component) {
 
     let mut ctx = OutcomeCtx {
         res_gates,
+        res_shape_fields,
         muts,
         shadowed: BTreeSet::new(),
         used_gates: BTreeSet::new(),
@@ -138,7 +158,12 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                 let name = name.clone();
                 if !ctx.shadowed.contains(name.as_str()) {
                     if let Some(gate) = ctx.res_gates.get(name.as_str()).cloned() {
-                        if field == "ok" {
+                        let (has_ok_field, has_err_field) = ctx
+                            .res_shape_fields
+                            .get(name.as_str())
+                            .copied()
+                            .unwrap_or((false, false));
+                        if field == "ok" && !has_ok_field {
                             if gate.is_some() {
                                 ctx.used_gates.insert(name.clone());
                             }
@@ -151,7 +176,7 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                             );
                             return;
                         }
-                        if field == "err" {
+                        if field == "err" && !has_err_field {
                             *e = Expr::Call("failure".into(), vec![Expr::Ident(name, nspan)], sp);
                             return;
                         }

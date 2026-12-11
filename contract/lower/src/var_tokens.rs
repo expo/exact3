@@ -840,7 +840,7 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
                 .map(|(n, _)| n.as_str())
                 .collect();
             let listed = match declared.len() {
-                0 if !tokens.designed => "this app has no design: a `var(--name)` names a token its `app.forma` declares (`bun exact.mjs forma import css <file>` writes a stylesheet's custom properties there)".to_string(),
+                0 if !tokens.designed => "this app has no design: a `var(--name)` names a token its `app.forma` declares".to_string(),
                 0 => format!("the design declares no {said} token"),
                 n => {
                     let shown: Vec<String> = declared.iter().take(20).map(|n| format!("`{n}`")).collect();

@@ -37,7 +37,7 @@ step. `after` checks an eligible commit and its landed continuations; extra comm
 can make a line counted only. The [grammar](../contract-grammar.md#authored-tests)
 defines each form.
 
-Run `bun exact.mjs contract verify app.contract`. It delivers test prefixes, explores
+Run `contract verify app.contract`. It delivers test prefixes, explores
 controls and searches 20 walks of up to 40 chosen events, plus automatic clock
 advances. Set `--walks`, `--steps` and
 `--walk-seed` to reproduce another search; `--confirm` sets how many walks Lean
@@ -58,9 +58,6 @@ clock. Reloads, late answers and host inputs are outside that world. A property
 about a mutation result is therefore about the seeded answer, and a successful
 search establishes only what those scripts observed.
 
-`bun exact.mjs test web` (or `test ios`) checks `always` at boot, after inputs and
-reloads, and after every clock step.
-`verify` runs both checks; either failure fails it. Its verdict gives counts and
-the report and receipt's path, `.exact/verify/properties.txt`. Device and
-headless JS runs count unchecked `after`, frame, command and `never refuses` lines:
-neither exposes the commit trace they need.
+`exact test` runs authored tests in fresh hostless sessions and checks `always`
+properties; `exact verify` runs bounded hostless walks over reachable states, controls,
+URLs, and reply orders and prints a verification receipt (`--depth`, `--states`, `--merge`).

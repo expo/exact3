@@ -1,10 +1,11 @@
 # Recipe: sign in with OAuth (Google, Microsoft, Auth0, Okta and more)
 
-`@exact/oauth` handles PKCE in the system browser, token requests, refresh
-and sign-out. Install it in the app's directory with
-`EXACT_APP_DIR=$PWD bun <exact3>/scripts/exact.mjs add oauth`.
-Devices need trusted HTTPS or a tunnel; simulators can use loopback HTTP.
-Provider settings and fake-provider tests: `bun exact.mjs docs sign-in providers`.
+`@exact/oauth` (`modules/registry/declarations/oauth.json`, paired with
+`@exact/auth-session` and `@exact/sign-in`) handles OAuth sign-in and token
+refresh (`signIn`, `refresh`, `TokenBundle`). Declare `@exact/oauth` in
+`app.json` with the required `net.fetch` origin grants. Devices need trusted
+HTTPS or a tunnel; simulators can use loopback HTTP. See
+`modules/registry/declarations/oauth.json` and [sign-in](sign-in.md).
 
 ```ts
 import { oauth } from '@exact/oauth';
@@ -19,14 +20,21 @@ export const grants = ['net.fetch https://login.example.com', 'net.fetch https:/
 const provider = oauth({ issuer: 'https://login.example.com/oauth2/default', clientId: 'abc123',
   scopes: ['openid', 'profile', 'offline_access'], key: 'example.session',
   apis: ['https://api.example.com'] }); // fetch and json send the token only here
-const sources: Sources = {
-  session: (_a, store) => provider.session(store),
-  signIn: (_a, store) => provider.signIn(store),
-  signOut: (_a, store) => provider.signOut(store),
-  me: async ([signedIn], store) => signedIn
-    ? { name: String(((await provider.json(store, 'https://api.example.com/me')) as { name?: string }).name ?? '') }
-    : { name: '' },
-};
+
+export function session() {
+  return provider.session();
+}
+export function signIn() {
+  return provider.signIn();
+}
+export function signOut() {
+  return provider.signOut();
+}
+export async function me(signedIn: boolean) {
+  return signedIn
+    ? { name: String(((await provider.json('https://api.example.com/me')) as { name?: string }).name ?? '') }
+    : { name: '' };
+}
 ```
 
 ```text

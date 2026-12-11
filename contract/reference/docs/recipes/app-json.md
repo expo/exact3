@@ -4,7 +4,7 @@
 
 ```json
 {
-  "$schema": "../exact3/scripts/app.schema.json",
+  "$schema": "./tools/browser/app.schema.json",
   "app": { "id": "com.yourcompany.sample", "name": "sample" },
   "name": "sample",
   "modules": ["waveform-view"],
@@ -17,10 +17,11 @@
 - **`assets/` and `deck/`** ship except `.DS_Store` files. Contract paths start at the app
   (no leading slash): `image "assets/logo.png"`, a `sound` and `playSound`, a `font` block's
   `400 = "assets/Inter-Regular.ttf"` (then `font-family="Inter"`).
-- **`modules/apple/*.swift`** (or `*.xcframework`) is the app's native module;
-  `modules/web/index.js` answers on the web ([native module](native-module.md)). `modules`
-  lists the hyphenated tags of native views ([native views](native-views.md)): a tag the
-  list lacks is `bake-unknown-module`.
+- **Native modules and views:** standard packages are declared under
+  `modules/registry/declarations/` and linked only when declared (`P9`,
+  [native module](native-module.md)). `modules` lists the hyphenated tags of
+  native views ([native views](native-views.md)): a tag the list lacks is
+  `bake-unknown-module`.
 - **`audio_session`**: `ambient` (default), `playback`, or `playback-mix` for sound over
   other apps' audio. [Sessions](../reference.md#sounds).
 - **`app.id` and `app.name`** are set before the first build (`exact new --name --bundle-id`,
@@ -33,8 +34,8 @@
   selected tab, `open` on its route's (`vocab navigate`).
 - **Other keys:** `userInterfaceStyle` (`dark`/`light`), `categories` (store, Game Mode),
   `data` (`data-*` words a hatch reads), `forma` (design file),
-  `typescript.sources` (outside directories `app.ts` imports), `commands` (the app's
-  `exact.mjs` verbs).
+  `typescript.sources` (outside directories `app.ts` imports), `commands` (app helper
+  commands such as a local test server).
 - **`strings`**: `{ "base": "en" }` sets the base locale for `strings/<locale>.json`.
 - **`env`**: settings inlined at build, so never a secret
   ([a REST server](rest-backend.md)). **`host.web.head`**: [a website](website.md).
@@ -44,6 +45,7 @@
   `device.photos-add purpose.savePhoto` for `NSPhotoLibraryAddUsageDescription`.
   `host.ios` and `host.macos` dictionaries `infoPlist` and `entitlements` refuse
   every key; see [bundle metadata](../reference.md#apple-bundle-metadata).
-- **Binary inputs** (`app.json`, assets, Swift, grants, `appId`, canvas surfaces, fonts,
-  strings) require `bun exact.mjs ios`. Other `.contract`, `app.ts` and imported edits
-  reach a running app in seconds; Rust data inputs rebuild ([driving iOS](ios-driving.md)).
+- **Binary inputs** (`app.json`, assets, native slices, grants, `appId`, canvas surfaces,
+  fonts, strings) require rebuilding the target (`exact build ios`, `exact build macos`,
+  `exact build android`, or `exact build web`). Other `.contract` and `app.ts` edits
+  reload directly under `exact dev` ([driving iOS](ios-driving.md)).

@@ -1,7 +1,7 @@
 # Recipe: tests
 
-`app.test.contract` drives `testId`s on every host (`bun exact.mjs test web`,
-`test ios`, `verify`). Each test starts with empty storage after its
+`app.test.contract` drives `testId`s in fresh hostless sessions (`exact test`,
+`exact verify`). Each test starts with empty storage after its
 first data lands. Against
 [Start here](../start-here.md)'s Groceries:
 
@@ -44,10 +44,11 @@ every screen its own ids; tap a tab before reading in it.
 
 ## Before you call it done
 
-`verify` (`verify ios`) runs these tests, then `check`s the first screen and each test's end
-screen, light and dark at two widths; on the web it reloads each end screen (a saved value that
-comes back changed is a finding), then relaunches on a test's storage and checks what it stored
-came back. Screenshots: `.exact/verify/`. A clean `verify` is
-done; a screen no test ends on is not checked, so end a test there. A finding that is the design
-is listed, not counted, with `"verify": {"accept": [{"finding": "contrast", "node": "<testId>",
-"why": "…"}]}` in app.json. Drive by hand to see why a step fails (`agent web --storage s1 …`).
+`exact verify` runs authored tests and bounded hostless walks over the app's screens,
+URLs, controls, and reply orders, printing a structured receipt (pass `--depth`, `--states`,
+or `--merge` to configure the walk). A clean `exact verify` checks every reachable state
+against the authored assertions. A finding that is the design is listed, not counted, with
+`"verify": {"accept": [{"finding": "contrast", "node": "<testId>", "why": "…"}]}` in
+`app.json`. Drive a failing flow step by step in a session with `exact open /`,
+`exact press <test-id>`, `exact type <test-id> --text <value>`, `exact requests`,
+`exact answer`, and `exact show` (or pass `web` / `ios` as the host).

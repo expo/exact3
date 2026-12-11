@@ -29,11 +29,23 @@ pub fn format_slate(src: &str) -> Result<String, SyntaxError> {
     Ok(out)
 }
 
+/// Rewrite legacy pre-Slate Contract source into canonical Contract Slate v1 syntax without
+/// requiring the retired legacy parser, validating that the rewritten result parses cleanly
+/// as Slate v1 (`P13`, `P17`, `LLP 1248` D3).
+pub(crate) fn migrate_to_slate(src: &str) -> Result<String, Vec<SyntaxError>> {
+    let step1 = rewrite_tokens_slate(src);
+    let step2 = rewrite_declarations_and_blocks_slate(&step1);
+    let out = format(&step2).map_err(|e| vec![e])?;
+    parse_source_partial_raw(&out, 0).map_err(|p| p.errors)?;
+    Ok(out)
+}
+
 /// Phase 1: token-level Slate canonicalizations preserving comments, strings, templates,
 /// and exact whitespace:
 /// - `option<T>` -> `T?` (non-nested only)
 /// - `as shape T` on `source` headers -> `-> T`
-/// - `and` / `or` / `not` -> `&&` / `||` / `!` (outside string/template/comment/property/test lines)
+/// - `and` / `or` / `not` -> `&&` / `||` / `!` (including inside `${...}` template interpolations,
+///   outside string/comment/property/test lines)
 /// - `fn name(...): Ret` -> `fn name(...) -> Ret`
 fn rewrite_tokens_slate(src: &str) -> String {
     let raw = scan_raw(src);
@@ -119,8 +131,78 @@ fn rewrite_tokens_slate(src: &str) -> String {
             }
         }
 
+        // 4b. Rewrite `${...}` interpolations inside backtick template literals.
+        if rt.kind == RawKind::Template && text.contains("${") {
+            out.push_str(&rewrite_template_slate(text));
+            i += 1;
+            continue;
+        }
+
         out.push_str(text);
         i += 1;
+    }
+    out
+}
+
+/// Apply token-level Slate rewrites inside `${...}` interpolations of a backtick template literal.
+fn rewrite_template_slate(tpl: &str) -> String {
+    let bytes = tpl.as_bytes();
+    let mut out = String::with_capacity(tpl.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = tpl[i + 1..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&tpl[i..i + 1 + next]);
+            i += 1 + next;
+            continue;
+        }
+        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            let expr_start = i + 2;
+            let mut j = expr_start;
+            let mut depth = 1usize;
+            while j < bytes.len() && depth > 0 {
+                match bytes[j] {
+                    b'"' => {
+                        j += 1;
+                        while j < bytes.len() && bytes[j] != b'"' {
+                            if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                                j += 2;
+                            } else {
+                                j += 1;
+                            }
+                        }
+                        if j < bytes.len() {
+                            j += 1;
+                        }
+                    }
+                    b'`' => {
+                        let end = crate::lexer::template_literal_end(tpl, j).unwrap_or(bytes.len());
+                        j = end.max(j + 1);
+                    }
+                    b'{' => {
+                        depth += 1;
+                        j += 1;
+                    }
+                    b'}' => {
+                        depth -= 1;
+                        if depth > 0 {
+                            j += 1;
+                        }
+                    }
+                    _ => j += 1,
+                }
+            }
+            if depth == 0 {
+                out.push_str("${");
+                out.push_str(&rewrite_tokens_slate(&tpl[expr_start..j]));
+                out.push('}');
+                i = j + 1;
+                continue;
+            }
+        }
+        let ch = tpl[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -1191,34 +1273,52 @@ fn is_fn_return_colon(raw: &[RawToken], i: usize, src: &str) -> bool {
 }
 
 fn is_opaque_word_line(raw: &[RawToken], i: usize, src: &str) -> bool {
+    let line = raw[i].line;
+    let mut j = i;
+    while j > 0 && raw[j - 1].line == line {
+        j -= 1;
+    }
+    while j < raw.len()
+        && raw[j].line == line
+        && matches!(raw[j].kind, RawKind::Whitespace | RawKind::Bom)
+    {
+        j += 1;
+    }
+    let Some(first) = raw.get(j).filter(|t| t.kind == RawKind::Ident) else {
+        return false;
+    };
+    // An assignment statement (`open = not open`, `type = ...`) is Contract code, not a test step.
+    if next_non_ws(raw, j + 1).is_some_and(|n| {
+        raw[n].line == line && raw[n].kind == RawKind::Punct && raw[n].text(src) == "="
+    }) {
+        return false;
+    }
     matches!(
-        line_first_ident(raw, i, src),
-        Some(
-            "url"
-                | "method"
-                | "header"
-                | "body"
-                | "pointer"
-                | "keep"
-                | "expect"
-                | "tap"
-                | "type"
-                | "press"
-                | "clock"
-                | "fail"
-                | "scroll"
-                | "drag"
-                | "swipe"
-                | "viewport"
-                | "scheme"
-                | "prefers"
-                | "locale"
-                | "zone"
-                | "date"
-                | "seed"
-                | "open"
-                | "back"
-                | "reload"
-        )
+        first.text(src),
+        "url"
+            | "method"
+            | "header"
+            | "body"
+            | "pointer"
+            | "keep"
+            | "expect"
+            | "tap"
+            | "type"
+            | "press"
+            | "clock"
+            | "fail"
+            | "scroll"
+            | "drag"
+            | "swipe"
+            | "viewport"
+            | "scheme"
+            | "prefers"
+            | "locale"
+            | "zone"
+            | "date"
+            | "seed"
+            | "open"
+            | "back"
+            | "reload"
     )
 }
