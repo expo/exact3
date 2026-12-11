@@ -93,7 +93,11 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, miss
     pointerLock, gamepad: true, bridge: true,
     browser: {
       navigator: { getGamepads: () => pads },
-      requestAnimationFrame(fn) { next = fn; return 1; },
+      requestAnimationFrame(fn) {
+        assert.equal(next, undefined, 'one pending poll per page');
+        next = fn;
+        return 1;
+      },
       cancelAnimationFrame() { next = undefined; },
     },
     connect: (built, receive) => gameWorker(mutate(built['./worker.mjs']), {
@@ -133,7 +137,9 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, miss
   };
   const sample = async () => {
     assert(next, 'page schedules the next pad sample');
-    next();
+    const callback = next;
+    next = undefined;
+    callback();
     await turns();
   };
   return { ...page, calls, resumed, replacements, pad, pads, sample, polling: () => !!next };
@@ -141,6 +147,82 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, miss
 
 const sampleOf = (pads, keys = [], actions = [], buttons = []) => ({keys, actions, buttons, pads});
 const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
+
+test('load samples releases and stick centering before the next frame', async () => {
+  const p = await controllerPage();
+  try {
+    p.calls.length = 0;
+    p.pad.buttons[0].pressed = false;
+    p.pad.axes[0] = 0;
+    await Promise.all([p.game.load([]), p.game.advance(1)]);
+    assert.deepEqual(p.resumed, [sampleOf([[3, 0]])]);
+    assert.deepEqual(p.calls.slice(-2), [['load'], ['tick']]);
+    p.calls.length = 0;
+    await p.sample();
+    assert.deepEqual(p.calls, []);
+  } finally {
+    await p.game.close();
+  }
+});
+
+test('controller handoff never releases a held button between owners in either index order', async () => {
+  for (const index of [0, 4]) {
+    const p = await controllerPage();
+    try {
+      const other = { ...p.pad, index, buttons: [], axes: [] };
+      p.pads[index] = other;
+      p.pad.buttons[1] = {pressed: true};
+      await p.sample();
+      p.calls.length = 0;
+      other.buttons[1] = {pressed: true};
+      p.pad.buttons[1].pressed = false;
+      await p.sample();
+      assert.deepEqual(p.calls, [['button', index, 1, 1], ['button', 3, 1, 0]]);
+    } finally {
+      await p.game.close();
+    }
+  }
+});
+
+test('disconnect samples a new owner before releasing the old pad', async () => {
+  const p = await controllerPage();
+  try {
+    p.calls.length = 0;
+    p.pads[4] = { ...p.pad, index: 4, axes: [] };
+    p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
+    await turns();
+    assert.deepEqual(p.calls, [['join', 4], ['button', 4, 0, 1], ['leave', 3]]);
+  } finally {
+    await p.game.close();
+  }
+});
+
+test('releasing E between frames lets a newly held East take over at the same timestamp', async () => {
+  const p = await controllerPage();
+  try {
+    p.canvas.dispatch('keydown', {code: 'KeyE', timeStamp: 10});
+    p.clear();
+    p.pad.buttons[1] = {pressed: true};
+    p.canvas.dispatch('keyup', {code: 'KeyE', timeStamp: 20});
+    await turns();
+    assert.deepEqual(p.sent.map(m => [m.event.name, m.at]), [['PadButton', 20], ['Key', 20]]);
+  } finally {
+    await p.game.close();
+  }
+});
+
+test('fatal worker failure stops gamepad polling even without pointer lock', async () => {
+  for (const end of ['error', 'failure']) {
+    const p = await controllerPage({ pointerLock: false });
+    if (end === 'error') p.worker.onerror({message: 'worker stopped', preventDefault() {}});
+    else p.worker.onmessage({data: {type: 'failure', error: 'worker stopped'}});
+    assert(!p.polling());
+    p.clear();
+    p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
+    assert.deepEqual(p.events(), []);
+    await p.game.close();
+  }
+});
 
 test('the worker refuses missing gamepad exports before playing', async () => {
   for (const missing of ['devices_pad_resume', 'devices_pad_axis']) {

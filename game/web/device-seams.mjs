@@ -111,8 +111,7 @@ ${withWheel ? "      if (captured) canvas.addEventListener('wheel', wheel, {pass
     if (captured && owns()) device({name:'Motion', 0:[e.movementX,e.movementY]}, e);
   });
 `;
-// Device generations belong to the world. Physical levels belong to this worker
-// until their release or focus loss, including while a replacement notice is in flight.
+// Physical releases can arrive before the page learns the new world generation.
 const PHYSICAL = `let world;
 const physical = {Key:new Set(), Button:new Set(), Action:new Set()};
 const forwardControl = (name, code, down) => {
@@ -158,16 +157,16 @@ const DEVICE_CASES = game => `case 'device': {
 export function deviceSeams(sources, game) {
   const host = sources['./host.mjs'], from = host.indexOf('  /* PAGE_KEYS */'), to = host.indexOf('  /* PAGE_KEYS_END */\n');
   assert(from > 0 && to > from, './host.mjs holds no single PAGE_KEYS block; fix: write the block\'s two seams once');
-  if (game.devices) sources['./host.mjs'] = host.slice(0, from + '  /* PAGE_KEYS */'.length) + '\n' + host.slice(to);
-  const own = game.devices ? [
-    ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down }, at: performance.now() })`],
-    ['./host.mjs', 'const { onError: _, ...workerOptions } = options;', 'const { onError: _, keyTarget: __, ...workerOptions } = options;'],
-  ] : [];
+  const own = [];
   const whole = ([id, seam, text]) => [id, game.devices ? seam : sources[id].match(new RegExp(`^ *${seam.replaceAll('*', '\\*')}\\n`, 'm'))?.[0] ?? seam, text];
   if (game.devices) {
+    sources['./host.mjs'] = host.slice(0, from + '  /* PAGE_KEYS */'.length) + '\n' + host.slice(to);
+    if (game.gamepad) own.push(['./host.mjs', 'const id = ++sequence, message =', "if (type === 'load' || (type === 'device' && data.event[1] === false && ['Key', 'Button', 'Action'].includes(data.event.name))) gamepads?.step({timeStamp: data.at});\n    const id = ++sequence, message ="]);
     if (game.gamepad) own.push(['./worker.mjs', 'import { input, argumentsShape', 'import { gamepadShape, input, argumentsShape']);
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
+      ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down }, at: performance.now() })`],
+      ['./host.mjs', 'const { onError: _, ...workerOptions } = options;', 'const { onError: _, keyTarget: __, ...workerOptions } = options;'],
       ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? `\nconst pads = new Map(), padCalls = ${JSON.stringify(PAD_CALLS)};` : '') + '\nlet chain = Promise.resolve();'],
       ['./worker.mjs', bridgeRestore, `const epoch = world === undefined ? world : wasm.devices_epoch(pointer);
   const replaced = epoch !== world;
@@ -184,24 +183,24 @@ export function deviceSeams(sources, game) {
   }`],
     );
   }
-  if (game.pointerLock) {
-    own.push(
-      ['./host.mjs', "if (data.type === 'failure')", "if (data.type === 'pointerWanted') return want(data.value, data.world);\n    if (data.type === 'failure')"],
-      ['./worker.mjs', 'const ran = n => {', `let wanted;
+  if (game.pointerLock || game.gamepad) own.push(
+    ['./host.mjs', 'if (fatal) failed = true;', 'if (fatal) { failed = true; abort.abort(); }'],
+    ['./host.mjs', "if (closing && type !== 'stop')", "if (failed) return type === 'stop' ? resolve() : reject(Object.assign(Error('worker stopped; fix: reopen the game'), {reported:true}));\n    if (closing && type !== 'stop')"],
+    ['./host.mjs', "request('stop')];", "request('stop').catch(e => { if (!e.reported) throw e; })];"],
+  );
+  if (game.pointerLock) own.push(
+    ['./host.mjs', "if (data.type === 'failure')", "if (data.type === 'pointerWanted') return want(data.value, data.world);\n    if (data.type === 'failure')"],
+    ['./worker.mjs', 'const ran = n => {', `let wanted;
 const pointerWanted = (replaced = false) => {
   const value = !!wasm.devices_wants(pointer);
   if (replaced || value !== wanted) { wanted = value; postMessage(record('pointerWanted', {value, world})); }
 };
 const ran = n => { pointerWanted();`],
-      ['./worker.mjs', "invoke('input'); if (BRIDGE)", "invoke('input'); pointerWanted(); if (BRIDGE)"],
-      ['./host.mjs', 'if (fatal) failed = true;', 'if (fatal) { failed = true; abort.abort(); }'],
-      ['./host.mjs', "if (closing && type !== 'stop')", "if (failed) return type === 'stop' ? resolve() : reject(Object.assign(Error('worker stopped; fix: reopen the game'), {reported:true}));\n    if (closing && type !== 'stop')"],
-      ['./host.mjs', "request('stop')];", "request('stop').catch(e => { if (!e.reported) throw e; })];"],
-      ['./host.mjs', 'const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, keyTarget: __, onPointerLockLost: ___, ...workerOptions } = options;'],
-      ['./host.mjs', 'const resized = () =>', 'world = started.world ?? 0; want(started.wantsPointer); const resized = () =>'],
-      ['./worker.mjs', 'return { ...state(),', 'return { ...state(), world, wantsPointer: wanted = !!wasm.devices_wants(pointer),'],
-    );
-  }
+    ['./worker.mjs', "invoke('input'); if (BRIDGE)", "invoke('input'); pointerWanted(); if (BRIDGE)"],
+    ['./host.mjs', 'const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, keyTarget: __, onPointerLockLost: ___, ...workerOptions } = options;'],
+    ['./host.mjs', 'const resized = () =>', 'world = started.world ?? 0; want(started.wantsPointer); const resized = () =>'],
+    ['./worker.mjs', 'return { ...state(),', 'return { ...state(), world, wantsPointer: wanted = !!wasm.devices_wants(pointer),'],
+  );
   const checkPad = game.gamepad ? `for (const name of ${JSON.stringify(PAD_EXPORTS)}) if (typeof wasm[name] !== 'function') throw Error(name + ' missing; fix: add export_gamepad!()');\n      ` : '';
   assert(!game.gamepad || game.devices, 'gamepad requires devices: true and export_gamepad!()');
   return [
