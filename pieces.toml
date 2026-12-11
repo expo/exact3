@@ -125,6 +125,7 @@ grow = [
   [23, "Retire completed, cancelled, startup-cancelled, and pagehide/platformRetire request entries out of book in release web builds so book.size and release() scans stay O(live) while shrinking Brotli bytes (LLP 1247.002)."],
   [1, "Allocate resizable route-split panes from a single spare width budget preserving the 240 px detail minimum."],
   [21, "Add pitch-scaled velocity-adaptive overscan and synchronous large-wheel materialization in web/src/list-window.js to eliminate fast-wheel blanking (LLP 1250.003 D3)."],
+  [24, "Match concrete pages= prerendered route URLs in web/serve/static-publication.mjs and give bare <hr> default width:100% via LayoutDefaults in web/src/styles.rs."],
 ]
 
 [[piece]]
@@ -541,6 +542,7 @@ grow = [
   [91, "Add literal_colours threading through exact_core_link::emit_native_with_colours and exact_no_scene_colours cfg gating in engine/core-engine and engine/core-plan (LLP 1252 D2.2)."],
   [8, "Add plan_uses_color_scheme and --has-color-scheme CLI check in engine/core-link so Android hybrid enables exact_scene_admission only when a plan declares color-scheme."],
   [146, "Emit Table::ChromeItem rows with length-prefixed specs, ancestor outlet navigationBack resolution, modal-stack pushed tracking, commandfor/popovertarget opens detection, and multi-text label joining in engine/core-engine."],
+  [12, "Gate structural row-pair emission on self.view.row_pairs.is_some() in engine/core-engine/src/publish.rs, and support StyleValue::Rem and -exact-hairline in engine/core/src/style_ir/."],
 ]
 
 [[piece]]

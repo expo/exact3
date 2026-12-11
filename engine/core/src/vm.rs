@@ -77,7 +77,7 @@ impl Admission {
             Ok(())
         } else {
             Err(alloc::format!(
-                "implement missing format-6 constructs: {:?}",
+                "implement missing format-7 constructs: {:?}",
                 self.missing
             ))
         }

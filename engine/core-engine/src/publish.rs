@@ -142,7 +142,11 @@ where
                     change,
                     &self.view.entries.rows,
                 )? {
-                    let (items, rows, removals, replaces) = built.native_change();
+                    let (items, rows, removals, mut replaces) = built.native_change();
+                    #[cfg(not(target_os = "android"))]
+                    if self.view.row_pairs.is_none() {
+                        replaces.clear();
+                    }
                     let roots = last.tables.roots.clone();
                     // Clone the delta items/rows before dropping the borrow of `built` so
                     // `built.install` can mutate `self.view.last` in place with zero full-scene clone.
@@ -303,7 +307,11 @@ where
         #[allow(unused_mut)]
         let mut next = self.view.scene.walked(tables)?;
         if let Some(rev) = next.as_mut() {
-            if rev.header.whole == 0 && !structural_replaces.is_empty() {
+            #[cfg(not(target_os = "android"))]
+            let emit_pairs = self.view.row_pairs.is_some();
+            #[cfg(target_os = "android")]
+            let emit_pairs = true;
+            if emit_pairs && rev.header.whole == 0 && !structural_replaces.is_empty() {
                 rev.replaces = structural_replaces;
             }
         }
@@ -382,6 +390,10 @@ where
         if let Some((mut built, last, removed_slots, fresh_stacking)) = last {
             #[allow(unused_mut)]
             let mut change = built.change();
+            #[cfg(not(target_os = "android"))]
+            if self.view.row_pairs.is_none() {
+                change.replaces.clear();
+            }
             #[cfg(test)]
             if self.tests.seed == Seed::Unordered {
                 change.items.reverse();

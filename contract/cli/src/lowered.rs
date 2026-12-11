@@ -35,7 +35,7 @@ pub(crate) fn compile_path_warned_in(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     compile_path_lowered(
-        cx, path, src, capture, surfaces, profile, warned, false, None,
+        cx, path, src, capture, surfaces, profile, warned, false, false, None,
     )
     .map(ordinary)
 }
@@ -62,9 +62,16 @@ pub(crate) fn compile_path_warned_with_holes_in(
         profile,
         warned,
         false,
+        true,
         Some(&mut holes),
     )
-    .map(ordinary);
+    .map(|(plan, map)| {
+        let plan = match plan {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(collection, _) => collection.into_plan(),
+        };
+        (plan, map)
+    });
     (res, holes)
 }
 
@@ -78,7 +85,7 @@ pub(crate) fn compile_path_warned_inline(
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
     compile_path_lowered(
-        &mut cx, path, src, capture, surfaces, profile, warned, true, None,
+        &mut cx, path, src, capture, surfaces, profile, warned, true, false, None,
     )
     .map(ordinary)
 }
@@ -93,6 +100,7 @@ fn compile_path_lowered(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
     inline: bool,
+    port: bool,
     mut holes_out: Option<&mut TypedHoles>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let app_root = app_root(path)?;
@@ -107,7 +115,7 @@ fn compile_path_lowered(
             capture,
             surfaces,
             profile,
-            false,
+            port,
             if inline {
                 ComponentTier::Inline
             } else {

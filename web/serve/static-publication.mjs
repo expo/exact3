@@ -101,12 +101,26 @@ function selectRow(shapes, parts) {
 }
 
 // Whether a route table row addresses the given route pattern. The notfound row, and a
-// concrete URL that selects no pattern row, address the notfound route's empty pattern.
+// concrete URL that selects no pattern row, address the notfound route's empty pattern,
+// unless the concrete URL matches the route's own pattern (e.g. prerendered `pages=` routes).
+function patternShape(pattern) {
+  return decodedPath(canonical(pattern)).map(part => (part?.startsWith(':') ? null : part));
+}
+
+function matchesPattern(url, pattern) {
+  if (!pattern) return false;
+  const parts = decodedPath(canonical(url).split('?', 1)[0]);
+  const shape = patternShape(pattern);
+  return shape.length === parts.length
+    && shape.every((part, i) => (part === null ? parts[i] !== '' && parts[i] !== null : part === parts[i]));
+}
+
 function servesPattern(row, pattern, shapes) {
   if (row.notfound) return true;
   if (typeof row.pattern === 'string') return canonical(row.pattern) === canonical(pattern);
   const selected = selectRow(shapes, decodedPath(canonical(row.url).split('?', 1)[0]));
-  return selected ? canonical(selected.pattern) === canonical(pattern) : pattern === '';
+  if (selected) return canonical(selected.pattern) === canonical(pattern);
+  return pattern === '' || matchesPattern(row.url, pattern);
 }
 
 // The route-to-template manifest a continuation opens later routes by: its first statement,

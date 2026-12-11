@@ -902,12 +902,12 @@ fn emit_checked(
     if plan.facts.authored_tab_keys.contains(&site.0) {
         attrs.push_str(" data-exact-key=\"\"");
     }
-    if let Some(marker) = census.layout_defaults.mark(
-        heading.is_some(),
-        pressable,
-        node.style.mask.union(node.style.written),
-    ) {
-        attrs.push_str(&format!(" data-exact-layout=\"{marker}\""));
+    let mask = node.style.mask.union(node.style.written);
+    if let Some(m) = census
+        .layout_defaults
+        .mark(tag, heading.is_some(), pressable, mask)
+    {
+        attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();

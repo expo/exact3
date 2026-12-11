@@ -90,6 +90,11 @@ pub fn value_in(
     if property.border_width_side().is_some() {
         let n = match value {
             Literal::Number(n) => n,
+            Literal::Str("-exact-hairline") => 1.0,
+            Literal::Str(s) if s.ends_with("rem") => {
+                let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
+                return n.is_finite().then_some(V::Rem(n.to_bits()));
+            }
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             _ => return None,
         };
@@ -111,6 +116,10 @@ pub fn value_in(
             Literal::Str("auto") => return Some(V::Auto),
             Literal::Str(s) if s.ends_with('%') => {
                 return basis_points(s.strip_suffix('%')?).map(V::Percent);
+            }
+            Literal::Str(s) if s.ends_with("rem") => {
+                let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
+                return n.is_finite().then_some(V::Rem(n.to_bits()));
             }
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             Literal::Bool(_) => return None,
@@ -219,6 +228,29 @@ pub fn value_in(
             | P::PAD_LEFT,
             Literal::Str(s),
         ) if s.ends_with('%') => basis_points(s.strip_suffix('%')?).map(V::Percent),
+        (
+            P::WIDTH
+            | P::HEIGHT
+            | P::MIN_WIDTH
+            | P::MIN_HEIGHT
+            | P::MAX_WIDTH
+            | P::MAX_HEIGHT
+            | P::FLEX_BASIS
+            | P::FONT_SIZE
+            | P::PADDING
+            | P::PAD_TOP
+            | P::PAD_RIGHT
+            | P::PAD_BOTTOM
+            | P::PAD_LEFT
+            | P::ROW_GAP
+            | P::COLUMN_GAP
+            | P::GAP
+            | P::BORDER,
+            Literal::Str(s),
+        ) if s.ends_with("rem") => {
+            let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
+            (n.is_finite() && n >= 0.).then_some(V::Rem(n.to_bits()))
+        }
         (
             P::WIDTH
             | P::HEIGHT

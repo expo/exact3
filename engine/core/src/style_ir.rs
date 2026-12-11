@@ -226,15 +226,23 @@ impl StylePropId {
             | Self::MARGIN_TOP
             | Self::MARGIN_RIGHT
             | Self::MARGIN_BOTTOM
-            | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..)),
+            | Self::MARGIN_LEFT => {
+                matches!(
+                    v,
+                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
+                )
+            }
             Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS => {
                 matches!(
                     v,
-                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2)
+                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2) | Rem(_)
                 )
             }
             Self::MIN_WIDTH | Self::MIN_HEIGHT | Self::MAX_WIDTH | Self::MAX_HEIGHT => {
-                matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..))
+                matches!(
+                    v,
+                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
+                )
             }
             Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
             Self::GAP
@@ -245,10 +253,10 @@ impl StylePropId {
             | Self::PAD_RIGHT
             | Self::PAD_BOTTOM
             | Self::PAD_LEFT => {
-                matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..))
+                matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
             Self::BORDER | Self::FONT_SIZE => {
-                matches!(v, Length(_) | Percent(_) | Calc(_))
+                matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
             }
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
@@ -352,6 +360,8 @@ pub enum StyleValue {
     AutoRatio([u32; 2]),
     /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
     Math(u32),
+    /// Root-font-relative length (`rem`), stored as `f32` bits.
+    Rem(u32),
 }
 impl StyleValue {
     /// The scene identity of a closed border width or style, preserved at equal geometry.

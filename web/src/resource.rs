@@ -547,7 +547,7 @@ fn nested(
         let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
         let layout = census
             .layout_defaults
-            .mark(heading.is_some(), pressable, declared);
+            .mark(tag, heading.is_some(), pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
             attrs.push(format!("'data-exact-layout':'{marker}'"));
         }

@@ -106,7 +106,10 @@ impl StyleSite {
                         relative.push((prop, bits));
                         continue;
                     }
-                    let v = if let StyleValue::Inset(inset) = v {
+                    let v = if let StyleValue::Rem(bits) = v {
+                        let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
+                        StyleValue::Points(resolved.to_bits())
+                    } else if let StyleValue::Inset(inset) = v {
                         if style.inset_hidden {
                             continue;
                         }
@@ -291,5 +294,50 @@ mod tests {
             })
             .unwrap();
         assert_eq!(s.computed_style(c2).unwrap().font_size, 20 * 64);
+    }
+
+    #[test]
+    fn rem_length_resolves_against_root_body_font_and_roundtrips_wire() {
+        let parsed = literal::value(StylePropId::MAX_WIDTH, literal::Literal::Str("42rem"))
+            .expect("42rem should parse");
+        assert_eq!(parsed, StyleValue::Rem(42.0f32.to_bits()));
+        let ir = StyleIr::compile(&[rule(StylePropId::MAX_WIDTH, parsed)]).unwrap();
+        let encoded = ir.encode().unwrap();
+        let decoded = StyleIr::decode(&encoded).unwrap();
+        assert_eq!(ir.rules, decoded.rules);
+        let site = StyleSite::new(decoded);
+        let mut s = CoreSession::new(1);
+        s.set_layout_driver(Some(alloc::boxed::Box::new(
+            crate::layout_seam::tests::MockDriver::default(),
+        )));
+        let _node = s
+            .turn(|t| {
+                t.layout_node(
+                    "",
+                    None,
+                    crate::layout_seam::LayoutKind::Container,
+                    Constraints::new(1000 * 64, 1000 * 64),
+                    site,
+                )
+            })
+            .unwrap();
+        let parsed_w = literal::value(StylePropId::WIDTH, literal::Literal::Str("10rem"))
+            .expect("10rem should parse");
+        let ir_w = StyleIr::compile(&[rule(StylePropId::WIDTH, parsed_w)]).unwrap();
+        let node_w = s
+            .turn(|t| {
+                t.layout_node(
+                    "",
+                    None,
+                    crate::layout_seam::LayoutKind::Container,
+                    Constraints::new(1000 * 64, 1000 * 64),
+                    StyleSite::new(ir_w),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            s.computed_style(node_w).unwrap().width,
+            StyleValue::Points((10.0f32 * BodyFont::default().points()).to_bits())
+        );
     }
 }

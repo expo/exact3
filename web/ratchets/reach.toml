@@ -10,7 +10,8 @@
 # A key change also places the accepted mounted band in that task.
 # The page resource preserves its original commit refusal after settlement.
 # Streaming 64 MiB fetch response body ceiling in request-transport.js adds 470 raw / 165 Brotli bytes (LLP 1241 Wave 1).
-raw = 26609
-brotli = 7942
-script = 26004
-script_brotli = 7792
+# Pitch-scaled velocity-adaptive overscan and synchronous large-wheel materialization in web/src/list-window.js (LLP 1250.003 D3).
+raw = 27076
+brotli = 8119
+script = 26464
+script_brotli = 7949

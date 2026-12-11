@@ -165,11 +165,13 @@ pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
 pub(crate) struct LayoutDefaults {
     heading: bool,
     button: bool,
+    rule: bool,
 }
 
 impl LayoutDefaults {
     pub fn mark(
         &mut self,
+        tag: &str,
         heading: bool,
         button: bool,
         declared: StyleMask,
@@ -186,6 +188,9 @@ impl LayoutDefaults {
         } else if button && !declared.has(BoxSizing) {
             self.button = true;
             Some("b")
+        } else if tag == "hr" && !declared.has(Width) {
+            self.rule = true;
+            Some("r")
         } else {
             None
         }
@@ -202,8 +207,13 @@ impl LayoutDefaults {
         } else {
             ""
         };
-        if self.heading || self.button {
-            format!("@layer{{{heading}{button}}}")
+        let rule = if self.rule {
+            ":where([data-exact-layout=r]){width:100%}"
+        } else {
+            ""
+        };
+        if self.heading || self.button || self.rule {
+            format!("@layer{{{heading}{button}{rule}}}")
         } else {
             String::new()
         }
