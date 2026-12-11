@@ -1,9 +1,10 @@
 # `js/ibex` gaps: `ExactFsCarrier` omits `DenialSink`, `check_origin_grant` fails on `:443`/case, and `wire.rs` depth-64 off-by-one
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Ibex capability carriers, actor runtime, and wire codec (`js/ibex/src/capsec_carriers.rs`, `js/ibex/src/actor.rs`, `js/ibex/src/wire.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Emitted `DenialRecord` through `self.session.emit_denial` on `realize_path` failures in `ExactFsCarrier::read_text` and `write_text`; delegated origin normalization in `IbexActorRuntime` (both `allowed_origins` and `check_origin_grant`) to `exact_grants::origin_of`; aligned initial depth to `1` across `validate_plan_list_bytes`, `validate_plan_args_bytes`, `decode_plan_bytes_args_to_vm`, and `encode_plan_args_to_vm` (matching `PlanValue::from_bytes`); and applied the `RESERVE = 1024` initial capacity cap in `plan_value_to_js`.
 **Severity:** P2
 **Related:** LLP 1184 (Dropped plumbing, Normalization mismatch, Off-by-one boundaries)
 

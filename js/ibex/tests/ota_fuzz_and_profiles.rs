@@ -706,3 +706,188 @@ fn intl_number_format_percent_scaling_and_compact_style_parity() {
         )
     );
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn seeded_intl_error_paths_preserve_gc_roots_bound_sparse_lists_and_enforce_ecma402() {
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US"]),
+        calendars: Some(&["gregory"]),
+    })
+    .expect("pack en-US icu.postcard");
+
+    let module = compile_module(
+        "intl_hardening.ts",
+        r#"
+        export function runChecks(): string {
+            const catchName = (fn: () => unknown): string => {
+                try {
+                    fn();
+                    return "ok";
+                } catch (e) {
+                    return (e as Error).name;
+                }
+            };
+
+            // 1. Constructor error paths must not leak GC roots (previously SIGABRT).
+            const badDateStyle = catchName(() => new Intl.DateTimeFormat("en-US", { dateStyle: "bad" }));
+            const badTz = catchName(() => new Intl.DateTimeFormat("en-US", { timeZone: "Bogus/Zone" }));
+            const badPlural = catchName(() => new Intl.PluralRules("en-US", { type: "bad" }));
+            const badListType = catchName(() => new Intl.ListFormat("en-US", { type: "bad" }));
+            const badListStyle = catchName(() => new Intl.ListFormat("en-US", { style: "bad" }));
+            const badRelStyle = catchName(() => new Intl.RelativeTimeFormat("en-US", { style: "bad" }));
+            const badRelNum = catchName(() => new Intl.RelativeTimeFormat("en-US", { numeric: "bad" }));
+            const getterThrows = catchName(() =>
+                new Intl.DateTimeFormat("en-US", {
+                    get dateStyle(): string {
+                        throw new TypeError("getter-boom");
+                    },
+                } as any)
+            );
+
+            // 2. ECMA-402 ToNumber coercion on NumberFormat, PluralRules, RelativeTimeFormat,
+            //    default maxFractionDigits = 3, and non-finite affixes / PluralRules.select(NaN).
+            const nf = new Intl.NumberFormat("en-US");
+            const numStr = nf.format("42" as any);
+            const numNull = nf.format(null as any);
+            const numDefaultMax = nf.format(1.23456);
+            const usdInf = new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+            }).format(Infinity);
+            const pctInf = new Intl.NumberFormat("en-US", {
+                style: "percent",
+            }).format(-Infinity);
+            const pluralNan = new Intl.PluralRules("en-US").select(NaN);
+            const pluralStr = new Intl.PluralRules("en-US").select("1" as any);
+            const relStr = new Intl.RelativeTimeFormat("en-US").format("2" as any, "day");
+
+            // 3. ListFormat enforces ECMA-402 iterable protocol + string element check.
+            const lf = new Intl.ListFormat("en-US");
+            const listUndef = lf.format(undefined as any);
+            const listSet = lf.format(new Set(["x", "y"]) as any);
+            const listObjErr = catchName(() => lf.format({ 0: "a", length: 1 } as any));
+            const listNonStrErr = catchName(() => lf.format(["a", 1] as any));
+            let iterClosed = false;
+            const customBadIter = {
+                [Symbol.iterator]() {
+                    return {
+                        next() {
+                            return { done: false, value: 123 };
+                        },
+                        return() {
+                            iterClosed = true;
+                            return { done: true, value: undefined };
+                        },
+                    };
+                },
+            };
+            const listCloseErr = catchName(() => lf.format(customBadIter as any));
+
+            // 4. Sparse array with huge length fails cleanly on non-string hole (undefined)
+            //    without pre-allocating a multi-GiB Vec on the host!
+            const sparse: any[] = [];
+            sparse.length = 4_000_000_000;
+            const sparseErr = catchName(() => lf.format(sparse));
+
+            return [
+                badDateStyle,
+                badTz,
+                badPlural,
+                badListType,
+                badListStyle,
+                badRelStyle,
+                badRelNum,
+                getterThrows,
+                numStr,
+                numNull,
+                numDefaultMax,
+                usdInf,
+                pctInf,
+                pluralNan,
+                pluralStr,
+                relStr,
+                listUndef,
+                listSet,
+                listObjErr,
+                listNonStrErr,
+                listCloseErr,
+                String(iterClosed),
+                sparseErr,
+            ].join("|");
+        }
+        "#,
+    )
+    .expect("compile intl_hardening.ts");
+
+    let mut engine = IbexEngine::new(EngineConfig {
+        memory_limit_bytes: 16 * 1024 * 1024,
+        ..EngineConfig::default()
+    })
+    .expect("engine")
+    .with_intl_postcard(&blob)
+    .expect("attach icu.postcard");
+
+    let out = engine
+        .call_stateless(&module, "runChecks", &[], None)
+        .expect("intl hardening checks run without abort or OOM");
+    let text = PlanValue::from_bytes(&out.value_bytes).expect("decode");
+    assert_eq!(
+        text.as_str(),
+        Some(
+            "RangeError|RangeError|RangeError|RangeError|RangeError|RangeError|RangeError|TypeError|42|0|1.235|$∞|-∞%|other|one|in 2 days||x and y|TypeError|TypeError|TypeError|true|TypeError"
+        )
+    );
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn seeded_intl_cache_stays_bounded_across_high_cardinality_locales() {
+    use exact_js_intl_catalogue::MAX_FORMATTER_CACHE_ENTRIES;
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US"]),
+        calendars: Some(&["gregory"]),
+    })
+    .expect("pack en-US icu.postcard");
+
+    let module = compile_module(
+        "intl_cache_bound.ts",
+        r#"
+        export function churn(n: number): string {
+            let last = "";
+            for (let i = 0; i < n; i++) {
+                last = new Intl.NumberFormat("en-US-x-t" + i).format(i);
+            }
+            return last;
+        }
+        "#,
+    )
+    .expect("compile intl_cache_bound.ts");
+
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .expect("engine")
+        .with_intl_postcard(&blob)
+        .expect("attach icu.postcard");
+
+    let out = engine
+        .call_stateless(&module, "churn", &[PlanValue::Number(200.0)], None)
+        .expect("churn succeeds");
+    assert_eq!(
+        PlanValue::from_bytes(&out.value_bytes).unwrap().as_str(),
+        Some("199")
+    );
+    let (nums, dts, plurals, lists, rels) = engine.intl_provider().unwrap().cache_len();
+    assert_eq!(
+        nums, 1,
+        "private-use -x-* variants must canonicalize to 1 cache entry"
+    );
+    assert!(nums <= MAX_FORMATTER_CACHE_ENTRIES);
+    assert!(dts <= MAX_FORMATTER_CACHE_ENTRIES);
+    assert!(plurals <= MAX_FORMATTER_CACHE_ENTRIES);
+    assert!(lists <= MAX_FORMATTER_CACHE_ENTRIES);
+    assert!(rels <= MAX_FORMATTER_CACHE_ENTRIES);
+}

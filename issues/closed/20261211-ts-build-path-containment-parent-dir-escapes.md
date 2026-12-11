@@ -1,9 +1,10 @@
 # `js/ts-build` path containment gaps in `tsc --listFiles` lexical `starts_with` and `node_modules` `package.json` traversal
 
-**Status:** Open
+**Status:** Closed
 **Systems:** TypeScript build checker and snapshotter (`js/ts-build/src/check.rs`, `js/ts-build/src/snapshot.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected `Component::ParentDir` and verified canonicalized containment against `stage` (or canonicalized `checker` stdlib directory) for every `tsc --listFiles` path in `check.rs`, and added `normalize_within_dir` in `snapshot.rs` so `package.json` entry targets and package subpaths stay strictly inside `pkg_dir`.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundary, Path containment), LLP 1207 D3
 

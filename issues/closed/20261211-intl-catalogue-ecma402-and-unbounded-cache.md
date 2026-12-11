@@ -1,9 +1,10 @@
 # `IntlCatalogue` ECMA-402 bugs: `PluralRules.select(NaN)` throws, default `max=3` missing, non-finite drops affixes, unbounded cache
 
-**Status:** Open
-**Systems:** JS Intl catalogue (`js/intl/src/catalogue.rs`)
+**Status:** Closed
+**Systems:** JS Intl catalogue (`js/intl/src/catalogue.rs`, `js/intl-collator/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Returned `"other"` for non-finite inputs in `select_plural` after locale validation (ECMA-402 §16.5.2), applied ECMA-402 §15.1.3 default `maximumFractionDigits = max(minimumFractionDigits, 3)` for standard decimal formatting, validated locale/options and preserved currency/percent affixes on non-finite values in `format_number`, and canonicalized locale keys (stripping private-use/non-formatting extensions) behind FIFO-bounded (`MAX_FORMATTER_CACHE_ENTRIES = 64`) caches in both `IntlCatalogue` and `CollatorCatalogue`.
 **Severity:** P1
 **Related:** LLP 1184 (Boundaries, Unbounded growth, Spec compliance), LLP 1198 D4, LLP 1208 D5, ECMA-402 §15.1.3, ECMA-402 §16.5.2
 

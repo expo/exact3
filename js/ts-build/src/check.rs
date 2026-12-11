@@ -4,7 +4,7 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Command;
 
 const HARNESS: &str = r#"import type { TypeScriptSources } from "./app.contract";
@@ -69,14 +69,12 @@ pub fn types(
             &String::from_utf8_lossy(&out.stderr),
         ));
     }
+    let checker_dir = checker.parent().and_then(|p| p.canonicalize().ok());
     for line in raw.lines() {
-        let path = Path::new(line);
-        let stdlib = path.parent() == checker.parent()
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.starts_with("lib.") && s.ends_with(".d.ts"));
-        if !path.starts_with(stage) && !stdlib {
+        if line.is_empty() {
+            continue;
+        }
+        if !is_contained_checker_input(line, stage, checker_dir.as_deref()) {
             return Err(BuildError::new(
                 "contract-ts-typecheck",
                 format!("checker input {line:?} is outside the staged sources"),
@@ -84,6 +82,27 @@ pub fn types(
         }
     }
     tool_digest("tsc", checker, output)
+}
+
+fn is_contained_checker_input(line: &str, stage: &Path, checker_dir: Option<&Path>) -> bool {
+    let path = Path::new(line);
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let resolved = match path.canonicalize() {
+        Ok(canon) => canon,
+        Err(_) => return false,
+    };
+    if resolved.starts_with(stage) {
+        return true;
+    }
+    checker_dir.is_some_and(|dir| {
+        resolved.parent() == Some(dir)
+            && resolved
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.starts_with("lib.") && s.ends_with(".d.ts"))
+    })
 }
 
 fn diagnostic(

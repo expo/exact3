@@ -352,7 +352,7 @@ impl Stager {
         if !staged_manifest_targets {
             match subpath {
                 Some(sub) => {
-                    if let Some(target) = normalize_relative(&pkg_dir.join(sub)) {
+                    if let Some(target) = normalize_within_dir(pkg_dir, sub) {
                         self.stage_candidates_for_path(&target)?;
                     }
                 }
@@ -410,7 +410,7 @@ impl Stager {
             if cleaned.is_empty() || cleaned.contains('*') {
                 continue;
             }
-            if let Some(rel) = normalize_relative(&pkg_dir.join(cleaned)) {
+            if let Some(rel) = normalize_within_dir(pkg_dir, cleaned) {
                 self.stage_candidates_for_path(&rel)?;
                 staged_any = true;
             }
@@ -435,6 +435,13 @@ fn is_reserved_top_level(rel: &Path) -> bool {
         "app.contract.d.ts" | "tsconfig.json" | "meta.json" | ".git"
     ) || display.starts_with("__exact_")
         || display.starts_with("app.bundle.")
+}
+
+fn normalize_within_dir(dir: &Path, sub: &str) -> Option<PathBuf> {
+    let dir_norm = normalize_relative(dir)?;
+    let sub_norm = normalize_relative(Path::new(sub))?;
+    let joined = dir_norm.join(sub_norm);
+    joined.starts_with(&dir_norm).then_some(joined)
 }
 
 fn normalize_relative(path: &Path) -> Option<PathBuf> {

@@ -126,10 +126,32 @@ export function echo(x) { return x; }
     assert!(actor
         .check_origin_grant("https://api.notes.example/v1/notes")
         .is_ok());
+    assert!(actor
+        .check_origin_grant("https://api.notes.example:443/v1/notes")
+        .is_ok());
+    assert!(actor
+        .check_origin_grant("HTTPS://API.NOTES.EXAMPLE/v1/notes")
+        .is_ok());
+    assert!(matches!(
+        actor.check_origin_grant("https://api.notes.example:8443/v1/notes"),
+        Err(RuntimeFault::ForbiddenGlobal { .. })
+    ));
     assert!(matches!(
         actor.check_origin_grant("https://evil.example/steal"),
         Err(RuntimeFault::ForbiddenGlobal { .. })
     ));
+
+    // Allowed origins themselves are normalized on construction (uppercase + default port).
+    let norm_actor = IbexActorRuntime::new(
+        EngineConfig::default(),
+        6,
+        ExecutionMode::StatefulActor,
+        ["HTTPS://API.NOTES.EXAMPLE:443".into()],
+    )
+    .unwrap();
+    assert!(norm_actor
+        .check_origin_grant("https://api.notes.example/v1")
+        .is_ok());
     assert!(matches!(
         actor.call_turn(4, &module, "echo", &[Value::Number(1.0)], None),
         Err(RuntimeFault::EngineRetired { .. })

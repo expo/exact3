@@ -18,6 +18,7 @@ exact-js-api = { path = "../api" }
 exact-js-intl-catalogue = { path = "../intl", optional = true }
 exact-js-value = { path = "../value" }
 exact-plan = { path = "../../plan" }
+url = "2.5"
 ibex-bc.workspace = true
 ibex-heap.workspace = true
 ibex-seam.workspace = true

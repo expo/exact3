@@ -13,8 +13,8 @@ use exact_js_ibex::capsec_carriers::{
     HttpTransport, NativeModuleDispatcher,
 };
 use ibex_compile::{
-    CompileOptions, ModuleFormat, ModuleResolver, PackagePolicy, ResolveError, ResolveRequest,
-    ResolvedModule, compile_with_resolver,
+    compile_with_resolver, CompileOptions, ModuleFormat, ModuleResolver, PackagePolicy,
+    ResolveError, ResolveRequest, ResolvedModule,
 };
 use ibex_value::Value as JsValue;
 use ibex_vm::{Vm, VmConfig};
@@ -363,10 +363,9 @@ fn three_gate_lifecycle_live_env_narrowing_and_coordinated_revocation() {
     assert_eq!(v_sdk_str, "production");
     assert_eq!(v_imp_str, "haptics:impact:light");
     // Disallowed native module op ("vibrate") fails closed at Gate 3!
-    assert!(
-        vm.call_value(vm.root_at(run_forbid_root), JsValue::UNDEFINED, &[])
-            .is_err()
-    );
+    assert!(vm
+        .call_value(vm.root_at(run_forbid_root), JsValue::UNDEFINED, &[])
+        .is_err());
 
     // Coordinated revocation advances LiveSessionState + Vm::revoke_all_caps + transport teardown!
     let torn_down = Arc::new(AtomicBool::new(false));
@@ -377,10 +376,9 @@ fn three_gate_lifecycle_live_env_narrowing_and_coordinated_revocation() {
     assert!(torn_down.load(Ordering::SeqCst));
     assert!(report.session_epoch >= 2);
     // Previously minted HostCap closures now fail at the VM CapTable epoch check!
-    assert!(
-        vm.call_value(vm.root_at(read_app_root), JsValue::UNDEFINED, &[])
-            .is_err()
-    );
+    assert!(vm
+        .call_value(vm.root_at(read_app_root), JsValue::UNDEFINED, &[])
+        .is_err());
     // Direct carrier authorization also refuses with Revoked!
     let rev_err = session
         .authorize_op(
@@ -939,4 +937,237 @@ fn expired_lease_refuses_native_read_and_eof_without_charging_replacement() {
             "x"
         );
     }
+}
+
+#[test]
+fn seeded_http_carrier_blocks_non_global_ips_handles_protocol_relative_redirects_and_at_paths() {
+    let policy = build_resolved_policy();
+
+    // 1. Non-global resolved IPs (unspecified, CGNAT, cloud CGNAT metadata, IPv4-compatible IPv6,
+    // multicast, broadcast, documentation/reserved) are denied under a normal domain grant.
+    let non_global_ips = [
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)),
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+        IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+        IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0x7f00, 0x0001)),
+        IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x6464, 0x64c8)),
+        IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+        IpAddr::V4(Ipv4Addr::BROADCAST),
+        IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),
+        IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+        IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1)),
+        IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
+    ];
+    for bad_ip in non_global_ips {
+        let session = CapSecSession::new(policy.clone());
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::from([("api.example.com".into(), vec![bad_ip])]),
+            seen_requests: Mutex::new(Vec::new()),
+            hops_sent: AtomicUsize::new(0),
+            responder: Box::new(|_| panic!("send_hop must not run on non-global resolved IP")),
+        });
+        let carrier = ExactHttpCarrier::new(session, transport.clone());
+        let err = carrier
+            .fetch(
+                "app",
+                "https://api.example.com/data",
+                "GET",
+                Vec::new(),
+                Vec::new(),
+                4096,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, CarrierError::Denied(ref d) if d.reason == DenialReason::OutsideGrant),
+            "expected OutsideGrant denial for {bad_ip}, got {err:?}"
+        );
+        assert_eq!(transport.hops_sent.load(Ordering::SeqCst), 0);
+    }
+
+    // 2. Protocol-relative redirect `Location: //cdn.example.com/asset` resolves cross-origin
+    // and strips `Authorization`, while `//evil.example/steal` is refused by Gate 3.
+    {
+        let session = CapSecSession::new(policy.clone());
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::from([
+                (
+                    "api.example.com".into(),
+                    vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+                ),
+                (
+                    "cdn.example.com".into(),
+                    vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 35))],
+                ),
+            ]),
+            seen_requests: Mutex::new(Vec::new()),
+            hops_sent: AtomicUsize::new(0),
+            responder: Box::new(|req| {
+                if req.origin.host == "api.example.com" {
+                    HttpResponse {
+                        status: 302,
+                        headers: vec![("Location".into(), "//cdn.example.com/asset".into())],
+                        body: Vec::new(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        headers: Vec::new(),
+                        body: b"cdn".to_vec(),
+                    }
+                }
+            }),
+        });
+        let carrier = ExactHttpCarrier::new(session, transport.clone());
+        let resp = carrier
+            .fetch(
+                "app",
+                "https://api.example.com/start",
+                "GET",
+                vec![
+                    ("Authorization".into(), "Bearer secret".into()),
+                    ("X-Trace".into(), "ok".into()),
+                ],
+                Vec::new(),
+                4096,
+            )
+            .expect("allowed protocol-relative redirect succeeds");
+        assert_eq!(resp.body, b"cdn");
+        let seen = transport.seen_requests.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].url, "https://cdn.example.com/asset");
+        assert_eq!(seen[1].origin.host, "cdn.example.com");
+        assert_eq!(seen[1].headers, vec![("X-Trace".into(), "ok".into())]);
+    }
+    {
+        let session = CapSecSession::new(policy.clone());
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::from([(
+                "api.example.com".into(),
+                vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+            )]),
+            seen_requests: Mutex::new(Vec::new()),
+            hops_sent: AtomicUsize::new(0),
+            responder: Box::new(|_| HttpResponse {
+                status: 302,
+                headers: vec![("Location".into(), "//evil.example/steal".into())],
+                body: Vec::new(),
+            }),
+        });
+        let carrier = ExactHttpCarrier::new(session, transport.clone());
+        let err = carrier
+            .fetch(
+                "app",
+                "https://api.example.com/start",
+                "GET",
+                vec![("Authorization".into(), "Bearer secret".into())],
+                Vec::new(),
+                4096,
+            )
+            .unwrap_err();
+        assert!(matches!(err, CarrierError::Denied(d) if d.reason == DenialReason::OutsideGrant));
+        assert_eq!(transport.hops_sent.load(Ordering::SeqCst), 1);
+    }
+
+    // 3. Uppercase redirect scheme `HTTPS://...` and `@` in path/query succeed; real userinfo fails.
+    {
+        let session = CapSecSession::new(policy.clone());
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::from([(
+                "api.example.com".into(),
+                vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
+            )]),
+            seen_requests: Mutex::new(Vec::new()),
+            hops_sent: AtomicUsize::new(0),
+            responder: Box::new(|req| {
+                if req.url.ends_with("/users/@alice") {
+                    HttpResponse {
+                        status: 302,
+                        headers: vec![(
+                            "Location".into(),
+                            "HTTPS://api.example.com/next?handle=@alice".into(),
+                        )],
+                        body: Vec::new(),
+                    }
+                } else {
+                    HttpResponse {
+                        status: 200,
+                        headers: Vec::new(),
+                        body: b"alice".to_vec(),
+                    }
+                }
+            }),
+        });
+        let carrier = ExactHttpCarrier::new(session, transport.clone());
+        let resp = carrier
+            .fetch(
+                "app",
+                "https://api.example.com/users/@alice",
+                "GET",
+                Vec::new(),
+                Vec::new(),
+                4096,
+            )
+            .expect("@ in path and uppercase redirect scheme must succeed");
+        assert_eq!(resp.body, b"alice");
+        let seen = transport.seen_requests.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].url, "https://api.example.com/next?handle=@alice");
+
+        let userinfo_err = carrier
+            .fetch(
+                "app",
+                "https://user:pass@api.example.com/users/@alice",
+                "GET",
+                Vec::new(),
+                Vec::new(),
+                4096,
+            )
+            .unwrap_err();
+        assert!(matches!(userinfo_err, CarrierError::InvalidInput(_)));
+    }
+}
+
+#[test]
+fn seeded_fs_carrier_emits_denial_sink_on_realize_path_error() {
+    struct CaptureSink(Arc<Mutex<Vec<DenialRecord>>>);
+    impl DenialSink for CaptureSink {
+        fn on_denial(&self, record: &DenialRecord) {
+            self.0.lock().unwrap().push(record.clone());
+        }
+    }
+    struct FailingRealizeFs;
+    impl FsBackend for FailingRealizeFs {
+        fn realize_path(&self, _spelt_path: &str) -> Result<String, String> {
+            Err("dangling symlink".into())
+        }
+        fn open_read(&self, _realized_path: &str) -> Result<Box<dyn std::io::Read>, String> {
+            panic!("open_read must not run when realize_path fails");
+        }
+        fn write_string(&self, _realized_path: &str, _text: &str) -> Result<(), String> {
+            panic!("write_string must not run when realize_path fails");
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let session = CapSecSession::new(build_resolved_policy())
+        .with_denial_sink(Arc::new(CaptureSink(captured.clone())));
+    let fs = ExactFsCarrier::new(session, Arc::new(FailingRealizeFs));
+
+    let read_err = fs
+        .read_text("app", "/sandbox/data/missing.txt", 4096)
+        .unwrap_err();
+    assert!(matches!(read_err, CarrierError::Denied(d) if d.reason == DenialReason::OutsideGrant));
+
+    let write_err = fs
+        .write_text("app", "/sandbox/data/missing.txt", "abc")
+        .unwrap_err();
+    assert!(matches!(write_err, CarrierError::Denied(d) if d.reason == DenialReason::OutsideGrant));
+
+    let events = captured.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].cap, "fs.read");
+    assert_eq!(events[1].cap, "fs.write");
 }

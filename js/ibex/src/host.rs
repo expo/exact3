@@ -468,20 +468,17 @@ fn make_subtle_digest_cb() -> CapCallback {
         let digest = crypto::digest(sha, input).into_boxed_slice();
         vm.pop_roots(saved);
 
-        let ab_ptr = alloc_array_buffer_from_box(vm, digest)
-            .map_err(|_| vm.make_range_error("out of memory"))?;
-        let r_ab = vm.push_root(JsValue::from_object(ab_ptr));
-        let p_ptr = alloc_promise(vm).map_err(|_| {
-            vm.pop_roots(r_ab);
-            vm.make_range_error("out of memory")
-        })?;
-        let ab_live = vm.root_at(r_ab);
-        vm.pop_roots(r_ab);
-        let r_p = vm.push_root(JsValue::from_object(p_ptr));
-        let _ = settle_promise(vm, p_ptr, PROMISE_FULFILLED, ab_live);
-        let p_live = vm.root_at(r_p);
-        vm.pop_roots(r_p);
-        Ok(p_live)
+        let mut scope = vm.root_scope();
+        let ab_ptr = alloc_array_buffer_from_box(scope.vm(), digest)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        let h_ab = scope.root(JsValue::from_object(ab_ptr));
+        let p_ptr =
+            alloc_promise(scope.vm()).map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        let h_p = scope.root(JsValue::from_object(p_ptr));
+        let p_live = scope.get_ptr(h_p);
+        let ab_live = scope.get(h_ab);
+        let _ = settle_promise(scope.vm(), p_live, PROMISE_FULFILLED, ab_live);
+        Ok(scope.get(h_p))
     })
 }
 
@@ -536,8 +533,9 @@ pub(crate) fn install_prelude_globals(
         "randomUUID",
         "digest",
     ];
-    let saved = vm.roots.handles.len();
+    let mut scope = vm.root_scope();
     let mut slots = Vec::with_capacity(PRELUDE_CAP_COUNT);
+    let mut fn_handles = Vec::with_capacity(PRELUDE_CAP_COUNT);
 
     match mode {
         PreludeMode::Live(st) => {
@@ -551,63 +549,69 @@ pub(crate) fn install_prelude_globals(
                 make_subtle_digest_cb(),
             ];
             for (name, cb) in names.iter().zip(cbs) {
-                let (val, slot) = vm.mint_host_cap(name, cb)?;
-                vm.push_root(val);
+                let (val, slot) = scope.vm().mint_host_cap(name, cb)?;
+                fn_handles.push(scope.root(val));
                 slots.push(slot);
             }
         }
         PreludeMode::Probe(counter) => {
             for name in names {
-                let (val, slot) = vm.mint_host_cap(name, probe_cap(counter.clone()))?;
-                vm.push_root(val);
+                let (val, slot) = scope.vm().mint_host_cap(name, probe_cap(counter.clone()))?;
+                fn_handles.push(scope.root(val));
                 slots.push(slot);
             }
         }
     }
 
-    let obj_proto = vm.roots.intrinsics.object_proto;
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
     let console_ptr =
-        alloc_object_with_proto(vm, obj_proto, 4).map_err(|_| VmError::OutOfMemory)?;
-    let r_console = vm.push_root(JsValue::from_object(console_ptr));
+        alloc_object_with_proto(scope.vm(), obj_proto, 4).map_err(|_| VmError::OutOfMemory)?;
+    let h_console = scope.root(JsValue::from_object(console_ptr));
     for (idx, method) in ["log", "info", "warn", "error"].iter().enumerate() {
-        let atom = vm.roots.atoms.intern(method);
-        let c_ptr = vm.root_at(r_console).as_ptr().unwrap();
-        let fn_val = vm.root_at(saved + idx);
-        put_own_prop_unchecked(vm, c_ptr, atom, fn_val).map_err(|_| VmError::OutOfMemory)?;
+        let atom = scope.vm().roots.atoms.intern(method);
+        let c_ptr = scope.get_ptr(h_console);
+        let fn_val = scope.get(fn_handles[idx]);
+        put_own_prop_unchecked(scope.vm(), c_ptr, atom, fn_val)
+            .map_err(|_| VmError::OutOfMemory)?;
     }
 
-    let subtle_ptr = alloc_object_with_proto(vm, vm.roots.intrinsics.object_proto, 2)
-        .map_err(|_| VmError::OutOfMemory)?;
-    let r_subtle = vm.push_root(JsValue::from_object(subtle_ptr));
-    let digest_atom = vm.roots.atoms.intern("digest");
-    let s_ptr = vm.root_at(r_subtle).as_ptr().unwrap();
-    let digest_fn = vm.root_at(saved + 6);
-    put_own_prop_unchecked(vm, s_ptr, digest_atom, digest_fn).map_err(|_| VmError::OutOfMemory)?;
-
-    let crypto_ptr = alloc_object_with_proto(vm, vm.roots.intrinsics.object_proto, 4)
-        .map_err(|_| VmError::OutOfMemory)?;
-    let r_crypto = vm.push_root(JsValue::from_object(crypto_ptr));
-    let grv_atom = vm.roots.atoms.intern("getRandomValues");
-    let cr_ptr = vm.root_at(r_crypto).as_ptr().unwrap();
-    put_own_prop_unchecked(vm, cr_ptr, grv_atom, vm.root_at(saved + 4))
-        .map_err(|_| VmError::OutOfMemory)?;
-    let uuid_atom = vm.roots.atoms.intern("randomUUID");
-    let cr_ptr = vm.root_at(r_crypto).as_ptr().unwrap();
-    put_own_prop_unchecked(vm, cr_ptr, uuid_atom, vm.root_at(saved + 5))
-        .map_err(|_| VmError::OutOfMemory)?;
-    let subtle_atom = vm.roots.atoms.intern("subtle");
-    let cr_ptr = vm.root_at(r_crypto).as_ptr().unwrap();
-    put_own_prop_unchecked(vm, cr_ptr, subtle_atom, vm.root_at(r_subtle))
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
+    let subtle_ptr =
+        alloc_object_with_proto(scope.vm(), obj_proto, 2).map_err(|_| VmError::OutOfMemory)?;
+    let h_subtle = scope.root(JsValue::from_object(subtle_ptr));
+    let digest_atom = scope.vm().roots.atoms.intern("digest");
+    let s_ptr = scope.get_ptr(h_subtle);
+    let digest_fn = scope.get(fn_handles[6]);
+    put_own_prop_unchecked(scope.vm(), s_ptr, digest_atom, digest_fn)
         .map_err(|_| VmError::OutOfMemory)?;
 
-    let console_val = vm.root_at(r_console);
-    let crypto_val = vm.root_at(r_crypto);
-    vm.set_global("console", console_val)?;
-    vm.set_global("crypto", crypto_val)?;
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
+    let crypto_ptr =
+        alloc_object_with_proto(scope.vm(), obj_proto, 4).map_err(|_| VmError::OutOfMemory)?;
+    let h_crypto = scope.root(JsValue::from_object(crypto_ptr));
+    let grv_atom = scope.vm().roots.atoms.intern("getRandomValues");
+    let cr_ptr = scope.get_ptr(h_crypto);
+    let grv_fn = scope.get(fn_handles[4]);
+    put_own_prop_unchecked(scope.vm(), cr_ptr, grv_atom, grv_fn)
+        .map_err(|_| VmError::OutOfMemory)?;
+    let uuid_atom = scope.vm().roots.atoms.intern("randomUUID");
+    let cr_ptr = scope.get_ptr(h_crypto);
+    let uuid_fn = scope.get(fn_handles[5]);
+    put_own_prop_unchecked(scope.vm(), cr_ptr, uuid_atom, uuid_fn)
+        .map_err(|_| VmError::OutOfMemory)?;
+    let subtle_atom = scope.vm().roots.atoms.intern("subtle");
+    let cr_ptr = scope.get_ptr(h_crypto);
+    let subtle_val = scope.get(h_subtle);
+    put_own_prop_unchecked(scope.vm(), cr_ptr, subtle_atom, subtle_val)
+        .map_err(|_| VmError::OutOfMemory)?;
+
+    let console_val = scope.get(h_console);
+    scope.vm().set_global("console", console_val)?;
+    let crypto_val = scope.get(h_crypto);
+    scope.vm().set_global("crypto", crypto_val)?;
     // Remove ibex-vm's diagnostic `print` global and mute `print_sink` so guest JS
     // cannot bypass the 64 KiB capped `console` sink or write directly to host stdout.
-    vm.delete_global("print");
-    vm.print_sink = Some(Box::new(|_| {}));
-    vm.pop_roots(saved);
+    scope.vm().delete_global("print");
+    scope.vm().print_sink = Some(Box::new(|_| {}));
     Ok(slots)
 }

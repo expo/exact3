@@ -18,8 +18,9 @@ use ibex_value::Value as JsValue;
 use ibex_vm::Vm;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
+use url::Url;
 
 const MAX_REDIRECT_HOPS: usize = 10;
 
@@ -198,7 +199,7 @@ impl ExactHttpCarrier {
                 let Some(location) = find_header(&resp.headers, "location") else {
                     return Ok(resp);
                 };
-                let next_url = resolve_redirect_url(&current_url, &current_origin, location)?;
+                let next_url = resolve_redirect_url(&current_url, location)?;
                 if resp.status == 303
                     || ((resp.status == 301 || resp.status == 302)
                         && current_method == HttpMethod::Post)
@@ -234,21 +235,21 @@ impl ExactHttpCarrier {
         method: HttpMethod,
         ip: IpAddr,
     ) -> bool {
+        // Cloud instance metadata endpoints (including CGNAT metadata 100.100.100.200)
+        // are NEVER permitted under any grant.
+        if is_disallowed_metadata_ip(ip) {
+            return false;
+        }
+        if is_globally_routable_ip(ip) {
+            return true;
+        }
         let ip_host = match ip {
             IpAddr::V4(v4) => v4.to_string(),
             IpAddr::V6(v6) => format!("[{v6}]"),
         };
-        // Cloud instance metadata endpoints are NEVER permitted under any grant.
-        if is_cloud_metadata(&ip_host) {
-            return false;
-        }
-        let is_private_non_loopback = is_local_network(&ip_host, false);
-        let is_loopback_only = !is_private_non_loopback && is_local_network(&ip_host, true);
-        if !is_private_non_loopback && !is_loopback_only {
-            return true;
-        }
-        // If the requested host itself wasn't that literal IP, prevent DNS rebinding into
-        // private/loopback networks unless app, package, and session grants all admit it.
+        // Non-global resolved IP (unspecified, loopback, private, link-local, CGNAT,
+        // multicast, broadcast, documentation/reserved, or IPv4-compatible IPv6): require
+        // explicit matching grant across app, package, and session grants.
         let ip_origin = Origin::new(&req_origin.scheme, &ip_host, req_origin.port);
         let session_grant = self.session.session_grant_snapshot();
         let app_grants = &self.session.policy().policy().app;
@@ -275,6 +276,141 @@ impl ExactHttpCarrier {
         };
         all_admit_ip(app_grants) && all_admit_ip(pkg_grants) && all_admit_ip(&session_grant)
     }
+}
+
+fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
+    const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
+    let ip_host = match ip {
+        IpAddr::V4(v4) => {
+            if v4 == CGNAT_METADATA {
+                return true;
+            }
+            v4.to_string()
+        }
+        IpAddr::V6(v6) => {
+            if v6.to_ipv4_mapped() == Some(CGNAT_METADATA)
+                || ipv4_compatible_v6(v6) == Some(CGNAT_METADATA)
+            {
+                return true;
+            }
+            if let Some(v4) = ipv4_compatible_v6(v6) {
+                if is_cloud_metadata(&v4.to_string()) {
+                    return true;
+                }
+            }
+            format!("[{v6}]")
+        }
+    };
+    is_cloud_metadata(&ip_host)
+}
+
+/// Deprecated RFC 4291 IPv4-compatible IPv6 (`::a.b.c.d`, excluding `::` and `::1`).
+fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let segs = v6.segments();
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
+        Some(Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        ))
+    } else {
+        None
+    }
+}
+
+/// True only for globally routable unicast IPv4/IPv6 addresses per RFC 6890.
+fn is_globally_routable_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_globally_routable_v4(v4),
+        IpAddr::V6(v6) => is_globally_routable_v6(v6),
+    }
+}
+
+fn is_globally_routable_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    // 0.0.0.0/8 ("this network", RFC 1122 / RFC 6890)
+    if a == 0 {
+        return false;
+    }
+    // RFC 1918 private, 127.0.0.0/8 loopback, 169.254.0.0/16 link-local,
+    // 224.0.0.0/4 multicast, 255.255.255.255 broadcast, documentation ranges.
+    if v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_unspecified()
+    {
+        return false;
+    }
+    // 100.64.0.0/10 Shared Address Space / CGNAT (RFC 6598)
+    if a == 100 && (64..=127).contains(&b) {
+        return false;
+    }
+    // 192.0.0.0/24 IETF protocol assignments (RFC 6890)
+    if a == 192 && b == 0 && c == 0 {
+        return false;
+    }
+    // 192.88.99.0/24 6to4 relay anycast (deprecated, RFC 7526)
+    if a == 192 && b == 88 && c == 99 {
+        return false;
+    }
+    // 198.18.0.0/15 benchmarking (RFC 2544)
+    if a == 198 && matches!(b, 18 | 19) {
+        return false;
+    }
+    // 240.0.0.0/4 reserved for future use (RFC 1112)
+    if a >= 240 {
+        return false;
+    }
+    true
+}
+
+fn is_globally_routable_v6(v6: Ipv6Addr) -> bool {
+    if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
+        return false;
+    }
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_globally_routable_v4(v4);
+    }
+    if ipv4_compatible_v6(v6).is_some() {
+        return false;
+    }
+    let s = v6.segments();
+    // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
+    if s[0] == 0x0064 && s[1] == 0xff9b {
+        if s[2..6] == [0, 0, 0, 0] {
+            let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+            return is_globally_routable_v4(v4);
+        }
+        if s[2] == 1 {
+            return false;
+        }
+    }
+    // Discard-only 100::/64 (RFC 6666)
+    if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+        return false;
+    }
+    // 2001::/23 IETF protocol assignments (except Teredo/PCP/etc. non-global),
+    // 2001:db8::/32 documentation (RFC 3849), 2001:2::/48 benchmarking (RFC 5180),
+    // 2002::/16 6to4 (deprecated), 3fff::/20 documentation (RFC 9637)
+    if s[0] == 0x2001 && (s[1] == 0x0db8 || (s[1] == 0x0002 && s[2] == 0) || s[1] < 0x0020) {
+        return false;
+    }
+    if s[0] == 0x2002 {
+        return false;
+    }
+    if s[0] == 0x3fff && s[1] < 0x1000 {
+        return false;
+    }
+    // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10
+    if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] & 0xffc0) == 0xfec0 {
+        return false;
+    }
+    // Only 2000::/3 is IANA global unicast space.
+    (s[0] & 0xe000) == 0x2000
 }
 
 /// Retain only admitted bytes. EOF is also a completion under the initiating lease.
@@ -319,7 +455,9 @@ fn read_response(
 }
 
 fn parse_http_origin(url: &str) -> Result<Origin, CarrierError> {
-    if url.contains('@') {
+    let parsed_url =
+        Url::parse(url).map_err(|e| CarrierError::InvalidInput(format!("bad URL: {e}")))?;
+    if !parsed_url.username().is_empty() || parsed_url.password().is_some() {
         return Err(CarrierError::InvalidInput(
             "URL must not contain userinfo".into(),
         ));
@@ -352,23 +490,13 @@ fn strip_cross_origin_credentials(headers: &mut Vec<(String, String)>) {
     });
 }
 
-fn resolve_redirect_url(
-    _current_url: &str,
-    current_origin: &Origin,
-    location: &str,
-) -> Result<String, CarrierError> {
-    if location.starts_with("http://") || location.starts_with("https://") {
-        return Ok(location.to_string());
-    }
-    if location.starts_with('/') {
-        return Ok(format!(
-            "{}://{}:{}{}",
-            current_origin.scheme, current_origin.host, current_origin.port, location
-        ));
-    }
-    Err(CarrierError::InvalidInput(
-        "unsupported relative redirect location".into(),
-    ))
+fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String, CarrierError> {
+    let base = Url::parse(current_url)
+        .map_err(|e| CarrierError::InvalidInput(format!("bad base URL: {e}")))?;
+    let resolved = base
+        .join(location)
+        .map_err(|e| CarrierError::InvalidInput(format!("bad redirect location: {e}")))?;
+    Ok(resolved.into())
 }
 
 /// Host filesystem backend with explicit symlink realization hook for dual commit checks.
@@ -407,10 +535,11 @@ impl ExactFsCarrier {
             .authorize_op(principal, &spelt_op, BudgetDebit::one_call())
             .map_err(CarrierError::Denied)?;
 
-        let realized = self
-            .backend
-            .realize_path(spelt_path)
-            .map_err(|_| CarrierError::Denied(self.fs_escape_denial(principal, "fs.read")))?;
+        let realized = self.backend.realize_path(spelt_path).map_err(|_| {
+            let denial = self.fs_escape_denial(principal, "fs.read");
+            self.session.emit_denial(&denial);
+            CarrierError::Denied(denial)
+        })?;
         if !self.admits_realized(
             principal,
             &Operation::FsRead {
@@ -459,10 +588,11 @@ impl ExactFsCarrier {
             .authorize_op(principal, &spelt_op, debit)
             .map_err(CarrierError::Denied)?;
 
-        let realized = self
-            .backend
-            .realize_path(spelt_path)
-            .map_err(|_| CarrierError::Denied(self.fs_escape_denial(principal, "fs.write")))?;
+        let realized = self.backend.realize_path(spelt_path).map_err(|_| {
+            let denial = self.fs_escape_denial(principal, "fs.write");
+            self.session.emit_denial(&denial);
+            CarrierError::Denied(denial)
+        })?;
         if !self.admits_realized(
             principal,
             &Operation::FsWrite {

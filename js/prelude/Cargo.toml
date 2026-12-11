@@ -6,4 +6,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-js-admit = { path = "../admit" }
 exact-js-api = { path = "../api" }

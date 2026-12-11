@@ -445,3 +445,138 @@ fn w10_formatter_cache_zero_rebuilds_at_50_and_500_calls() {
         );
     }
 }
+
+#[test]
+fn seeded_catalogue_ecma402_defaults_nonfinite_affixes_and_bounded_caches() {
+    use exact_js_intl_catalogue::MAX_FORMATTER_CACHE_ENTRIES;
+
+    let blob = pack_base(&PackFilter::default()).unwrap();
+    let coll_blob = pack_collator(None).unwrap();
+    let mut cat = IntlCatalogue::from_postcard(&blob).unwrap();
+    let mut coll = CollatorCatalogue::from_postcard(&coll_blob).unwrap();
+
+    // 1. PluralRules.select returns "other" for NaN and ±Infinity (ECMA-402 §16.5.2).
+    for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            cat.select_plural("en-US", PluralKind::Cardinal, non_finite)
+                .unwrap(),
+            "other"
+        );
+        assert_eq!(
+            cat.select_plural("en-US", PluralKind::Ordinal, non_finite)
+                .unwrap(),
+            "other"
+        );
+    }
+    assert!(cat
+        .select_plural("not a locale!!!", PluralKind::Cardinal, f64::NAN)
+        .is_err());
+
+    // 2. Default decimal maximumFractionDigits = 3 (ECMA-402 §15.1.3), and min > 3 raises max.
+    assert_eq!(
+        cat.format_number("en-US", &NumberOptions::default(), 1.23456)
+            .unwrap(),
+        "1.235"
+    );
+    let min4 = NumberOptions {
+        min_fraction_digits: Some(4),
+        ..Default::default()
+    };
+    assert_eq!(
+        cat.format_number("en-US", &min4, 1.23456).unwrap(),
+        "1.2346"
+    );
+
+    // 3. Non-finite values validate locale/options AND preserve currency/percent affixes.
+    let usd = NumberOptions {
+        style: NumberStyle::Currency {
+            code: "USD".into(),
+            display: CurrencyDisplay::Symbol,
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        cat.format_number("en-US", &usd, f64::INFINITY).unwrap(),
+        "$∞"
+    );
+    assert_eq!(
+        cat.format_number("en-US", &usd, f64::NEG_INFINITY).unwrap(),
+        "-$∞"
+    );
+    assert_eq!(cat.format_number("en-US", &usd, f64::NAN).unwrap(), "$NaN");
+    let pct = NumberOptions {
+        style: NumberStyle::Percent,
+        ..Default::default()
+    };
+    assert_eq!(
+        cat.format_number("en-US", &pct, f64::INFINITY).unwrap(),
+        "∞%"
+    );
+    assert_eq!(
+        cat.format_number("en-US", &pct, f64::NEG_INFINITY).unwrap(),
+        "-∞%"
+    );
+    assert_eq!(cat.format_number("en-US", &pct, f64::NAN).unwrap(), "NaN%");
+    assert!(cat
+        .format_number("bad locale!!!", &usd, f64::INFINITY)
+        .is_err());
+    let bad_currency = NumberOptions {
+        style: NumberStyle::Currency {
+            code: "NOPE".into(),
+            display: CurrencyDisplay::Symbol,
+        },
+        ..Default::default()
+    };
+    assert!(cat
+        .format_number("en-US", &bad_currency, f64::INFINITY)
+        .is_err());
+
+    // 4. Private-use extensions collapse to one cache entry, and distinct locales/options
+    //    never exceed MAX_FORMATTER_CACHE_ENTRIES in either IntlCatalogue or CollatorCatalogue.
+    let before_builds = cat.formatter_builds();
+    for i in 0..100 {
+        let tag = format!("en-US-x-v{i}");
+        let _ = cat
+            .format_number(&tag, &NumberOptions::default(), i as f64)
+            .unwrap();
+        let _ = coll
+            .compare(&tag, &CollatorOptions::default(), "a", "b")
+            .unwrap();
+    }
+    assert_eq!(
+        cat.formatter_builds(),
+        before_builds,
+        "en-US-x-* must reuse the already-cached canonical en-US decimal formatter"
+    );
+    assert_eq!(coll.cache_len(), 1);
+
+    // Force > MAX_FORMATTER_CACHE_ENTRIES distinct valid keys (unique 2-letter language/region pairs).
+    let regions = [
+        "US", "GB", "CA", "AU", "NZ", "IE", "ZA", "IN", "SG", "PH", "DE", "FR", "ES", "IT", "NL",
+        "BE", "AT", "CH", "SE", "NO", "DK", "FI", "PL", "CZ", "PT", "BR", "MX", "AR", "CL", "CO",
+        "JP", "KR", "TW", "HK", "CN", "TH", "VN", "ID", "MY", "TR", "SA", "AE", "EG", "IL", "GR",
+        "RO", "HU", "BG", "HR", "SK", "SI", "LT", "LV", "EE", "UA", "RS", "IS", "LU", "MT", "CY",
+        "PE", "EC", "UY", "PY", "BO", "CR", "PA", "DO", "GT", "HN",
+    ];
+    for reg in regions {
+        let tag = format!("en-{reg}");
+        let _ = cat
+            .format_number(&tag, &NumberOptions::default(), 1.5)
+            .unwrap();
+        let _ = coll
+            .compare(&tag, &CollatorOptions::default(), "a", "b")
+            .unwrap();
+    }
+    assert!(
+        cat.cache_len().0 <= MAX_FORMATTER_CACHE_ENTRIES,
+        "number formatter cache {} exceeded cap {}",
+        cat.cache_len().0,
+        MAX_FORMATTER_CACHE_ENTRIES
+    );
+    assert!(
+        coll.cache_len() <= MAX_FORMATTER_CACHE_ENTRIES,
+        "collator cache {} exceeded cap {}",
+        coll.cache_len(),
+        MAX_FORMATTER_CACHE_ENTRIES
+    );
+}

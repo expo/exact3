@@ -6,6 +6,7 @@
 //! orderly shutdown (`begin_shutdown` refuses new work and drops all VM state).
 
 use crate::IbexEngine;
+use exact_grants::{origin_of, Origin};
 use exact_js_api::{
     CallOutcome, CallSignature, CompiledModule, EngineConfig, ExecutionMode, JsEngine, RuntimeFault,
 };
@@ -34,7 +35,7 @@ pub struct IbexActorRuntime {
     account_partition_epoch: u64,
     state: ActorState,
     engine: Option<IbexEngine>,
-    allowed_origins: BTreeSet<String>,
+    allowed_origins: BTreeSet<Origin>,
     now_ms: i64,
     next_timer_id: u64,
     timers: BTreeMap<u64, ScheduledTimer>,
@@ -51,12 +52,19 @@ impl IbexActorRuntime {
         if matches!(mode, ExecutionMode::DrivenVerify | ExecutionMode::BuildBake) {
             engine.set_fixed_now_ms(Some(0));
         }
+        let mut normalized_origins = BTreeSet::new();
+        for raw in allowed_origins {
+            let origin = parse_actor_origin(&raw).ok_or_else(|| RuntimeFault::BadArguments {
+                detail: format!("invalid allowed origin: {raw}"),
+            })?;
+            normalized_origins.insert(origin);
+        }
         Ok(Self {
             mode,
             account_partition_epoch,
             state: ActorState::Running,
             engine: Some(engine),
-            allowed_origins: allowed_origins.into_iter().collect(),
+            allowed_origins: normalized_origins,
             now_ms: 0,
             next_timer_id: 1,
             timers: BTreeMap::new(),
@@ -89,12 +97,12 @@ impl IbexActorRuntime {
                 name: "fetch".into(),
             });
         }
-        let origin = extract_origin(url).ok_or_else(|| RuntimeFault::BadArguments {
+        let origin = parse_actor_origin(url).ok_or_else(|| RuntimeFault::BadArguments {
             detail: format!("invalid URL origin: {url}"),
         })?;
-        if !self.allowed_origins.contains(origin) {
+        if !self.allowed_origins.contains(&origin) {
             return Err(RuntimeFault::ForbiddenGlobal {
-                name: format!("fetch({origin})"),
+                name: format!("fetch({}://{}:{})", origin.scheme, origin.host, origin.port),
             });
         }
         Ok(())
@@ -213,19 +221,7 @@ impl IbexActorRuntime {
     }
 }
 
-fn extract_origin(url: &str) -> Option<&str> {
-    let scheme_end = url.find("://")?;
-    let scheme = &url[..scheme_end];
-    if !matches!(scheme, "https" | "http" | "wss" | "ws") {
-        return None;
-    }
-    let rest = &url[scheme_end + 3..];
-    if rest.is_empty() {
-        return None;
-    }
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    if host_end == 0 {
-        return None;
-    }
-    Some(&url[..scheme_end + 3 + host_end])
+fn parse_actor_origin(url: &str) -> Option<Origin> {
+    let origin = origin_of(url).ok()?;
+    matches!(origin.scheme.as_str(), "https" | "http" | "wss" | "ws").then_some(origin)
 }

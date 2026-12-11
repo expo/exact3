@@ -120,12 +120,14 @@ fn def_method(
     mod_id: u16,
     op_id: u16,
 ) -> Result<(), OutOfMemory> {
-    let saved = vm.push_root(Value::from_object(target));
-    let fn_ptr = alloc_external_native_fn(vm, name, mod_id, op_id)?;
-    let atom = vm.roots.atoms.intern(name);
-    let t_live = vm.root_at(saved).as_ptr().unwrap();
-    vm.pop_roots(saved);
-    put_own_prop_unchecked(vm, t_live, atom, Value::from_object(fn_ptr))
+    let mut scope = vm.root_scope();
+    let h_target = scope.root(Value::from_object(target));
+    let fn_ptr = alloc_external_native_fn(scope.vm(), name, mod_id, op_id)?;
+    let h_fn = scope.root(Value::from_object(fn_ptr));
+    let atom = scope.vm().roots.atoms.intern(name);
+    let t_live = scope.get_ptr(h_target);
+    let fn_live = scope.get(h_fn);
+    put_own_prop_unchecked(scope.vm(), t_live, atom, fn_live)
 }
 
 fn install_class_with_proto(
@@ -138,55 +140,61 @@ fn install_class_with_proto(
     getters: &[(&str, u16)],
     static_methods: &[(&str, u16)],
 ) -> Result<HeapPtr32, OutOfMemory> {
+    let mut scope = vm.root_scope();
     let slots = methods.len() + getters.len() + 4;
-    let proto = alloc_object_with_proto(vm, parent_proto, slots as u16)?;
-    let r_proto = vm.push_root(Value::from_object(proto));
+    let proto = alloc_object_with_proto(scope.vm(), parent_proto, slots as u16)?;
+    let h_proto = scope.root(Value::from_object(proto));
 
     for &(m_name, op_id) in methods {
-        let p = vm.root_at(r_proto).as_ptr().unwrap();
-        def_method(vm, p, m_name, mod_id, op_id)?;
+        let p = scope.get_ptr(h_proto);
+        def_method(scope.vm(), p, m_name, mod_id, op_id)?;
     }
     for &(g_name, op_id) in getters {
-        let getter = alloc_external_native_fn(vm, &format!("get {g_name}"), mod_id, op_id)?;
-        let pair = alloc_accessor_pair(vm, Value::from_object(getter), Value::UNDEFINED)?;
-        let atom = vm.roots.atoms.intern(g_name);
-        let p = vm.root_at(r_proto).as_ptr().unwrap();
+        let mut g_scope = scope.sub_scope();
+        let getter =
+            alloc_external_native_fn(g_scope.vm(), &format!("get {g_name}"), mod_id, op_id)?;
+        let h_getter = g_scope.root(Value::from_object(getter));
+        let getter_val = g_scope.get(h_getter);
+        let pair = alloc_accessor_pair(g_scope.vm(), getter_val, Value::UNDEFINED)?;
+        let h_pair = g_scope.root(pair);
+        let atom = g_scope.vm().roots.atoms.intern(g_name);
+        let p = g_scope.get_ptr(h_proto);
+        let pair_live = g_scope.get(h_pair);
         let attrs = PROP_ACCESSOR | PROP_ENUMERABLE | PROP_CONFIGURABLE;
-        put_own_prop_with_attrs(vm, p, atom, pair, attrs)?;
+        put_own_prop_with_attrs(g_scope.vm(), p, atom, pair_live, attrs)?;
     }
 
-    let tag_s = vm.alloc_ascii(name.as_bytes())?;
-    let a_tag = vm
+    let tag_s = scope.vm().alloc_ascii(name.as_bytes())?;
+    let h_tag = scope.root(Value::from_string(tag_s));
+    let a_tag = scope
+        .vm()
         .roots
         .atoms
         .intern(&symbol_to_prop_key(SYM_TO_STRING_TAG));
-    put_own_prop_unchecked(
-        vm,
-        vm.root_at(r_proto).as_ptr().unwrap(),
-        a_tag,
-        Value::from_string(tag_s),
-    )?;
+    let p = scope.get_ptr(h_proto);
+    let tag_val = scope.get(h_tag);
+    put_own_prop_unchecked(scope.vm(), p, a_tag, tag_val)?;
 
-    let ctor = alloc_external_native_fn(vm, name, mod_id, ctor_op)?;
-    let r_ctor = vm.push_root(Value::from_object(ctor));
+    let ctor = alloc_external_native_fn(scope.vm(), name, mod_id, ctor_op)?;
+    let h_ctor = scope.root(Value::from_object(ctor));
     for &(s_name, op_id) in static_methods {
-        let c = vm.root_at(r_ctor).as_ptr().unwrap();
-        def_method(vm, c, s_name, mod_id, op_id)?;
+        let c = scope.get_ptr(h_ctor);
+        def_method(scope.vm(), c, s_name, mod_id, op_id)?;
     }
-    let a_proto = vm.wk.prototype;
-    let a_ctor = vm.roots.atoms.intern("constructor");
-    let p_val = vm.root_at(r_proto);
-    put_own_prop_unchecked(vm, vm.root_at(r_ctor).as_ptr().unwrap(), a_proto, p_val)?;
-    let c_val = vm.root_at(r_ctor);
-    put_own_prop_unchecked(vm, vm.root_at(r_proto).as_ptr().unwrap(), a_ctor, c_val)?;
+    let a_proto = scope.vm_ref().wk.prototype;
+    let a_ctor = scope.vm().roots.atoms.intern("constructor");
+    let c_ptr = scope.get_ptr(h_ctor);
+    let p_val = scope.get(h_proto);
+    put_own_prop_unchecked(scope.vm(), c_ptr, a_proto, p_val)?;
+    let p_ptr = scope.get_ptr(h_proto);
+    let c_val = scope.get(h_ctor);
+    put_own_prop_unchecked(scope.vm(), p_ptr, a_ctor, c_val)?;
 
-    let a_name = vm.roots.atoms.intern(name);
-    let g = vm.roots.intrinsics.global_obj;
-    let c_val = vm.root_at(r_ctor);
-    put_own_prop_unchecked(vm, g, a_name, c_val)?;
-    let out_proto = vm.root_at(r_proto).as_ptr().unwrap();
-    vm.pop_roots(r_proto);
-    Ok(out_proto)
+    let a_name = scope.vm().roots.atoms.intern(name);
+    let g = scope.vm_ref().roots.intrinsics.global_obj;
+    let c_val = scope.get(h_ctor);
+    put_own_prop_unchecked(scope.vm(), g, a_name, c_val)?;
+    Ok(scope.get_ptr(h_proto))
 }
 
 /// Install `DOMException`, `Event`, `EventTarget`, `AbortSignal`, and `AbortController`
@@ -194,19 +202,23 @@ fn install_class_with_proto(
 /// parent prototype is read from `vm.roots` or the record just before its class is installed.
 pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
     let mod_id = register_dispatcher(vm);
+    let mut scope = vm.root_scope();
     let protos =
-        alloc_array(vm, 6, ElementsKind::PackedValues).map_err(|_| VmError::OutOfMemory)?;
-    let r_protos = vm.push_root(Value::from_object(protos));
-    let keep = |vm: &mut Vm, proto: Value| {
-        let protos = vm.root_at(r_protos).as_ptr().unwrap();
-        array_push(vm, protos, proto)
+        alloc_array(scope.vm(), 6, ElementsKind::PackedValues).map_err(|_| VmError::OutOfMemory)?;
+    let h_protos = scope.root(Value::from_object(protos));
+    let keep = |scope: &mut ibex_vm::root::RootScope<'_>, proto: Value| {
+        let mut s = scope.sub_scope();
+        let h_val = s.root(proto);
+        let protos = s.get_ptr(h_protos);
+        let val = s.get(h_val);
+        array_push(s.vm(), protos, val)
             .map(drop)
             .map_err(|_| VmError::OutOfMemory)
     };
-    keep(vm, Value::from_i32(KIND_PROTOS))?;
-    let err_proto = vm.roots.intrinsics.error_proto;
+    keep(&mut scope, Value::from_i32(KIND_PROTOS))?;
+    let err_proto = scope.vm_ref().roots.intrinsics.error_proto;
     let proto = install_class_with_proto(
-        vm,
+        scope.vm(),
         mod_id,
         "DOMException",
         err_proto,
@@ -216,15 +228,23 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         &[],
     )
     .map_err(|_| VmError::OutOfMemory)?;
-    keep(vm, Value::from_object(proto))?;
-    let obj_proto = vm.roots.intrinsics.object_proto;
-    let proto =
-        install_class_with_proto(vm, mod_id, "Event", obj_proto, OP_EVENT_CTOR, &[], &[], &[])
-            .map_err(|_| VmError::OutOfMemory)?;
-    keep(vm, Value::from_object(proto))?;
-    let obj_proto = vm.roots.intrinsics.object_proto;
+    keep(&mut scope, Value::from_object(proto))?;
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
+    let proto = install_class_with_proto(
+        scope.vm(),
+        mod_id,
+        "Event",
+        obj_proto,
+        OP_EVENT_CTOR,
+        &[],
+        &[],
+        &[],
+    )
+    .map_err(|_| VmError::OutOfMemory)?;
+    keep(&mut scope, Value::from_object(proto))?;
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
     let et_proto = install_class_with_proto(
-        vm,
+        scope.vm(),
         mod_id,
         "EventTarget",
         obj_proto,
@@ -238,14 +258,18 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         &[],
     )
     .map_err(|_| VmError::OutOfMemory)?;
-    keep(vm, Value::from_object(et_proto))?;
+    keep(&mut scope, Value::from_object(et_proto))?;
     // `keep` may collect: the record holds the moved prototype.
-    let protos = vm.root_at(r_protos).as_ptr().unwrap();
-    let et_proto = array_get(vm, protos, PROTO_KIND_BASE + KIND_TARGET as usize)
-        .as_ptr()
-        .unwrap();
+    let protos = scope.get_ptr(h_protos);
+    let et_proto = array_get(
+        scope.vm_ref(),
+        protos,
+        PROTO_KIND_BASE + KIND_TARGET as usize,
+    )
+    .as_ptr()
+    .unwrap();
     let proto = install_class_with_proto(
-        vm,
+        scope.vm(),
         mod_id,
         "AbortSignal",
         et_proto,
@@ -258,10 +282,10 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         &[("abort", OP_ABORT_SIGNAL_ABORT_STATIC)],
     )
     .map_err(|_| VmError::OutOfMemory)?;
-    keep(vm, Value::from_object(proto))?;
-    let obj_proto = vm.roots.intrinsics.object_proto;
+    keep(&mut scope, Value::from_object(proto))?;
+    let obj_proto = scope.vm_ref().roots.intrinsics.object_proto;
     let proto = install_class_with_proto(
-        vm,
+        scope.vm(),
         mod_id,
         "AbortController",
         obj_proto,
@@ -271,11 +295,10 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
         &[],
     )
     .map_err(|_| VmError::OutOfMemory)?;
-    keep(vm, Value::from_object(proto))?;
-    let record = vm.root_at(r_protos);
-    vm.pop_roots(r_protos);
-    let key = Value::from_object(vm.roots.intrinsics.object_proto);
-    set_host_slot(vm, key, record).map_err(|_| VmError::OutOfMemory)
+    keep(&mut scope, Value::from_object(proto))?;
+    let record = scope.get(h_protos);
+    let key = Value::from_object(scope.vm_ref().roots.intrinsics.object_proto);
+    set_host_slot(scope.vm(), key, record).map_err(|_| VmError::OutOfMemory)
 }
 
 /// Store `record` under `key` in `VmRoots::host_slots`, creating the map on first use.

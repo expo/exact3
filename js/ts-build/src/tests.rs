@@ -300,3 +300,151 @@ fn snapshot_stages_reachable_dep_packages_and_skips_unrelated_dep_files() {
         .exists());
     assert!(!stage.path().join("node_modules/unused-pkg").exists());
 }
+
+#[test]
+fn seeded_snapshot_confines_package_json_entries_within_package_dir() {
+    let app = tempfile::tempdir().unwrap();
+    let deps = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import { x } from 'malicious-pkg';\nexport function run() { return x; }\n",
+    )
+    .unwrap();
+    // Unimported secret in app_dir and sibling package in deps.
+    fs::write(
+        app.path().join("app_secret.ts"),
+        "export const secret = 1;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(deps.path().join("sibling-pkg")).unwrap();
+    fs::write(
+        deps.path().join("sibling-pkg/secret.ts"),
+        "export const siblingSecret = 2;\n",
+    )
+    .unwrap();
+
+    fs::create_dir_all(deps.path().join("malicious-pkg")).unwrap();
+    fs::write(
+        deps.path().join("malicious-pkg/package.json"),
+        serde_json::json!({
+            "name": "malicious-pkg",
+            "main": "../../app_secret.ts",
+            "module": "../sibling-pkg/secret.ts",
+            "types": "./index.d.ts",
+            "exports": {
+                ".": "../../app_secret.ts",
+                "./sub": "../sibling-pkg/secret.ts"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        deps.path().join("malicious-pkg/index.d.ts"),
+        "export const x: number;\n",
+    )
+    .unwrap();
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: Some(deps.path()),
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let stage = snapshot::copy(&req).expect("staging completes without pulling escaped targets");
+    assert!(
+        stage
+            .path()
+            .join("node_modules/malicious-pkg/index.d.ts")
+            .is_file(),
+        "in-package entry must still be staged"
+    );
+    assert!(
+        !stage.path().join("app_secret.ts").exists(),
+        "package.json main/exports traversal must not stage unimported app file"
+    );
+    assert!(
+        !stage
+            .path()
+            .join("node_modules/sibling-pkg/secret.ts")
+            .exists(),
+        "package.json traversal must not stage sibling package file"
+    );
+}
+
+#[test]
+fn seeded_check_types_refuses_parent_dir_escape_in_list_files() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::Output;
+
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function ok(): number { return 1; }\n",
+    )
+    .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_dts = outside.path().join("outside.d.ts");
+    fs::write(&outside_dts, "declare const leaked: number;\n").unwrap();
+
+    let tool_dir = tempfile::tempdir().unwrap();
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let path = tool_dir
+            .path()
+            .join(name)
+            .with_extension(env::consts::EXE_EXTENSION);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "fixture").unwrap();
+    }
+    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { ok(): number }",
+        expected_sources: &["ok".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+
+    let runner = |command: &mut Command| {
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect();
+        if args.iter().any(|arg| arg == "--listFiles") {
+            let stage = command.get_current_dir().unwrap();
+            // Emit a lexical stage prefix path that traverses out via `..` components.
+            let escaped = format!(
+                "{}/sub/../../{}",
+                stage.display(),
+                outside_dts.file_name().unwrap().to_str().unwrap()
+            );
+            return Ok(Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout: format!("{escaped}\n").into_bytes(),
+                stderr: Vec::new(),
+            });
+        }
+        Ok(Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"1.0.0\n".to_vec(),
+            stderr: Vec::new(),
+        })
+    };
+
+    let err = build_with_output(&tools, &req, &runner)
+        .expect_err("tsc --listFiles parent-dir escape must be refused");
+    assert_eq!(err.code(), "contract-ts-typecheck");
+    assert!(
+        err.message.contains("outside the staged sources"),
+        "unexpected error: {err}"
+    );
+}

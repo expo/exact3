@@ -1,9 +1,10 @@
 # `ExactHttpCarrier::fetch` SSRF fail-open on `0.0.0.0`/`[::]`/CGNAT, broken `//host` redirect, and `@` path rejection
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Ibex HTTP capability carrier (`js/ibex/src/capsec_carriers.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Restricted `is_resolved_ip_permitted` to globally routable RFC 6890 unicast addresses unless explicitly granted (blocking unspecified, loopback, private, link-local, CGNAT including cloud CGNAT metadata, multicast, broadcast, documentation/reserved, and IPv4-compatible IPv6); resolved redirects with `url::Url::parse(current_url)?.join(location)`; and rejected URL userinfo via parsed `Url::username()` / `Url::password()` instead of substring `@` matching.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundary, Fail-open default), Ibex design record `0013.000` §3.5, RFC 6890, RFC 9110 §10.2.2
 

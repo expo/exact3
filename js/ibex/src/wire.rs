@@ -21,6 +21,7 @@ use ibex_vm::string::heap_string_to_rust;
 use ibex_vm::Vm;
 
 const MAX_DEPTH: usize = 64;
+const RESERVE: usize = 1024;
 const DEADLINE_POLL_MASK: usize = 1023;
 const MAX_PROTO_CHAIN_HOPS: usize = 1024;
 
@@ -53,7 +54,7 @@ pub(crate) fn encode_plan_args_to_vm(
     let saved = vm.roots.handles.len();
     for (i, arg) in args.iter().enumerate() {
         let shape = shapes.and_then(|s| s.get(i));
-        match plan_value_to_js(vm, arg, shape, 0) {
+        match plan_value_to_js(vm, arg, shape, 1) {
             Ok(v) => {
                 vm.push_root(v);
             }
@@ -106,11 +107,9 @@ fn plan_value_to_js(
                 Some(Shape::List(inner)) => Some(inner.as_ref()),
                 _ => None,
             };
-            let arr_ptr =
-                alloc_array(vm, items.len(), ElementsKind::PackedValues).map_err(|_| {
-                    RuntimeFault::MemoryLimitExceeded {
-                        limit_bytes: vm.heap.max_heap_bytes,
-                    }
+            let arr_ptr = alloc_array(vm, items.len().min(RESERVE), ElementsKind::PackedValues)
+                .map_err(|_| RuntimeFault::MemoryLimitExceeded {
+                    limit_bytes: vm.heap.max_heap_bytes,
                 })?;
             let r_arr = vm.push_root(JsValue::from_object(arr_ptr));
             for item in items.iter() {
@@ -177,11 +176,9 @@ fn plan_value_to_js(
             Ok(out)
         }
         (PlanValue::Record(fields), None) => {
-            let arr_ptr =
-                alloc_array(vm, fields.len(), ElementsKind::PackedValues).map_err(|_| {
-                    RuntimeFault::MemoryLimitExceeded {
-                        limit_bytes: vm.heap.max_heap_bytes,
-                    }
+            let arr_ptr = alloc_array(vm, fields.len().min(RESERVE), ElementsKind::PackedValues)
+                .map_err(|_| RuntimeFault::MemoryLimitExceeded {
+                    limit_bytes: vm.heap.max_heap_bytes,
                 })?;
             let r_arr = vm.push_root(JsValue::from_object(arr_ptr));
             for field in fields.iter() {
@@ -215,7 +212,7 @@ pub(crate) fn validate_plan_list_bytes(bytes: &[u8]) -> Result<(), RuntimeFault>
     let mut reader = PlanBytesReader(bytes);
     let count = reader.read_list_len()?;
     for _ in 0..count {
-        reader.skip_value(0)?;
+        reader.skip_value(1)?;
     }
     reader.finish()
 }
@@ -275,7 +272,7 @@ pub(crate) fn decode_plan_bytes_args_to_vm(
     let saved = vm.roots.handles.len();
     for i in 0..count {
         let shape = shapes.and_then(|s| s.get(i));
-        match r.decode_to_js(vm, shape, 0) {
+        match r.decode_to_js(vm, shape, 1) {
             Ok(v) => {
                 vm.push_root(v);
             }
@@ -478,7 +475,6 @@ impl<'a> PlanBytesReader<'a> {
                     _ => None,
                 };
                 let count = self.read_count()?;
-                const RESERVE: usize = 1024;
                 let arr_ptr = alloc_array(vm, count.min(RESERVE), ElementsKind::PackedValues)
                     .map_err(|_| RuntimeFault::MemoryLimitExceeded {
                         limit_bytes: vm.heap.max_heap_bytes,
@@ -546,7 +542,6 @@ impl<'a> PlanBytesReader<'a> {
             }
             (7, None) => {
                 let count = self.read_count()?;
-                const RESERVE: usize = 1024;
                 let arr_ptr = alloc_array(vm, count.min(RESERVE), ElementsKind::PackedValues)
                     .map_err(|_| RuntimeFault::MemoryLimitExceeded {
                         limit_bytes: vm.heap.max_heap_bytes,
@@ -1227,6 +1222,76 @@ mod tests {
             !vm.heap.is_poisoned(),
             "reserve cap must prevent OOM poisoning on malformed huge list"
         );
+    }
+
+    #[test]
+    fn wire_depth_64_matches_plan_value_from_bytes_across_all_codecs() {
+        // Build outer list (depth 0) -> `n` Option::Some wrappers -> Number (depth n + 1).
+        let make_nested_bytes = |n: usize| {
+            let mut raw = Vec::new();
+            raw.push(6);
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            for _ in 0..n {
+                raw.push(5);
+            }
+            raw.push(0);
+            raw.extend_from_slice(&1.0f64.to_le_bytes());
+            raw
+        };
+        let make_nested_value = |n: usize| {
+            let mut v = PlanValue::Number(1.0);
+            for _ in 0..n {
+                v = PlanValue::Option(Some(std::rc::Rc::new(v)));
+            }
+            v
+        };
+
+        let mut vm = Vm::new(VmConfig::default()).unwrap();
+        // 63 Option wrappers: Number sits at depth 64 (valid everywhere).
+        let ok_bytes = make_nested_bytes(63);
+        assert!(PlanValue::from_bytes(&ok_bytes).is_ok());
+        assert!(validate_plan_list_bytes(&ok_bytes).is_ok());
+        assert!(decode_plan_bytes_args_to_vm(&mut vm, &ok_bytes, None).is_ok());
+        assert!(encode_plan_args_to_vm(&mut vm, &[make_nested_value(63)], None).is_ok());
+
+        // 64 Option wrappers: Number sits at depth 65 (> 64, rejected everywhere).
+        let deep_bytes = make_nested_bytes(64);
+        assert!(PlanValue::from_bytes(&deep_bytes).is_err());
+        assert!(matches!(
+            validate_plan_list_bytes(&deep_bytes),
+            Err(RuntimeFault::BadArguments { .. })
+        ));
+        assert!(matches!(
+            decode_plan_bytes_args_to_vm(&mut vm, &deep_bytes, None),
+            Err(RuntimeFault::BadArguments { .. })
+        ));
+        assert!(matches!(
+            encode_plan_args_to_vm(&mut vm, &[make_nested_value(64)], None),
+            Err(RuntimeFault::BadArguments { .. })
+        ));
+    }
+
+    #[test]
+    fn plan_value_to_js_caps_initial_array_reserve_before_element_validation() {
+        let mut vm = Vm::new(VmConfig {
+            max_heap_bytes: 8 * 1024 * 1024,
+            ..VmConfig::default()
+        })
+        .expect("8 MiB vm");
+        // First element is invalid (NaN), followed by 4_000_000 valid elements: with the
+        // RESERVE = 1024 cap, `plan_value_to_js` rejects with BadArguments without trying
+        // to pre-allocate a 32 MiB array on an 8 MiB VM.
+        let mut items = Vec::with_capacity(4_000_000);
+        items.push(PlanValue::Number(f64::NAN));
+        items.resize(4_000_000, PlanValue::Unit);
+        let list = PlanValue::list(items);
+        let err = encode_plan_args_to_vm(&mut vm, &[list], None)
+            .expect_err("NaN element must be rejected as BadArguments");
+        assert!(
+            matches!(err, RuntimeFault::BadArguments { .. }),
+            "expected BadArguments (not MemoryLimitExceeded), got {err:?}"
+        );
+        assert!(!vm.heap.is_poisoned());
     }
 }
 

@@ -1,9 +1,10 @@
 # `js/ibex/src/intl.rs`: GC root leak aborts host (`SIGABRT`), sparse-array host OOM DoS, and unrooted `HeapPtr32` across GC calls
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Ibex `Intl` host bindings (`js/ibex/src/intl.rs`, `js/ibex/src/web_events.rs`, `js/ibex/src/host.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Migrated temporary GC roots in `intl.rs`, `web_events.rs`, and `host.rs` to RAII `RootScope` and rooted every `HeapPtr32`/`Value` across allocating VM calls; replaced `ListFormat.format` with fuel- and `charge_aux`-bounded ECMA-402 `StringListFromIterable` (enforcing `[Symbol.iterator]`, string-element checks, and `IteratorClose`); added eager `DateTimeFormat` IANA `timeZone` validation; and used ECMA-262 `to_number` / `to_string_val` coercions across `Intl` formatters.
 **Severity:** P1
 **Related:** LLP 1184 (Memory safety, GC rooting, Unbounded allocation, Containment), LLP 1208 D5 Bar 3
 

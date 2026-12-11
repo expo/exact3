@@ -2033,6 +2033,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -2075,6 +2076,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "icu_provider",
+ "writeable",
 ]
 
 [[package]]
@@ -2119,6 +2121,7 @@ dependencies = [
 name = "exact-js-prelude"
 version = "0.1.0"
 dependencies = [
+ "exact-js-admit",
  "exact-js-api",
 ]
 

@@ -10,3 +10,4 @@ exact-js-intl-catalogue = { path = "../intl" }
 icu_collator = { version = "2.3", default-features = false, features = ["serde"] }
 icu_locale_core = { version = "2.3", default-features = false, features = ["alloc", "serde"] }
 icu_provider = { version = "2.3", default-features = false, features = ["alloc", "serde", "deserialize_postcard_1"] }
+writeable = "0.6"

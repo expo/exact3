@@ -13,8 +13,12 @@ use exact_js_intl_catalogue::{
 use ibex_value::Value as JsValue;
 use ibex_vm::array::{array_get, array_len};
 use ibex_vm::cap_table::{CapCallback, CapSlot};
+use ibex_vm::coerce::{to_number, to_string_val};
+use ibex_vm::collections::SYM_ITERATOR;
+use ibex_vm::compact_slow::iter_close;
 use ibex_vm::object::{alloc_object_with_proto, get_prop_result, put_own_prop_unchecked};
-use ibex_vm::string::heap_string_to_rust;
+use ibex_vm::proxy::is_callable;
+use ibex_vm::string::{heap_string_to_rust, value_to_bool};
 use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,6 +55,41 @@ impl IntlProvider {
         self.catalogue
             .borrow_mut()
             .validate_number_options(locale, options)
+    }
+
+    pub fn validate_datetime_options(
+        &self,
+        locale: &str,
+        options: &DateTimeOptions,
+    ) -> Result<(), String> {
+        self.catalogue
+            .borrow_mut()
+            .validate_datetime_options(locale, options)
+    }
+
+    pub fn validate_plural_options(&self, locale: &str, kind: PluralKind) -> Result<(), String> {
+        self.catalogue
+            .borrow_mut()
+            .validate_plural_options(locale, kind)
+    }
+
+    pub fn validate_list_options(
+        &self,
+        locale: &str,
+        kind: ListKind,
+        width: ListWidth,
+    ) -> Result<(), String> {
+        self.catalogue
+            .borrow_mut()
+            .validate_list_options(locale, kind, width)
+    }
+
+    pub fn validate_locale(&self, locale: &str) -> Result<(), String> {
+        self.catalogue.borrow().validate_locale(locale)
+    }
+
+    pub fn cache_len(&self) -> (usize, usize, usize, usize, usize) {
+        self.catalogue.borrow().cache_len()
     }
 
     pub fn format_number(
@@ -151,9 +190,10 @@ fn read_opt_str(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<String>,
     if val.is_undefined() || val.is_null() {
         return Ok(None);
     }
-    Ok(Some(
-        read_str(vm, val).unwrap_or_else(|| vm.format_value(val)),
-    ))
+    Ok(Some(match read_str(vm, val) {
+        Some(s) => s,
+        None => to_string_val(vm, val)?,
+    }))
 }
 
 fn read_opt_bool(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<bool>, JsValue> {
@@ -208,20 +248,22 @@ fn parse_style_length(vm: &mut Vm, s: &str) -> Result<StyleLength, JsValue> {
 }
 
 fn make_formatter_obj(vm: &mut Vm, method_name: &str, cb: CapCallback) -> Result<JsValue, JsValue> {
-    let op = vm.roots.intrinsics.object_proto;
-    let obj_ptr =
-        alloc_object_with_proto(vm, op, 2).map_err(|_| vm.make_range_error("out of memory"))?;
-    let r_obj = vm.push_root(JsValue::from_object(obj_ptr));
-    let (fn_val, _) = vm
+    let mut scope = vm.root_scope();
+    let op = scope.vm_ref().roots.intrinsics.object_proto;
+    let obj_ptr = alloc_object_with_proto(scope.vm(), op, 2)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let h_obj = scope.root(JsValue::from_object(obj_ptr));
+    let (fn_val, _) = scope
+        .vm()
         .mint_host_cap(method_name, cb)
-        .map_err(|_| vm.make_range_error("out of memory"))?;
-    let atom = vm.roots.atoms.intern(method_name);
-    let obj_live = vm.root_at(r_obj).as_ptr().unwrap();
-    put_own_prop_unchecked(vm, obj_live, atom, fn_val)
-        .map_err(|_| vm.make_range_error("out of memory"))?;
-    let out = vm.root_at(r_obj);
-    vm.pop_roots(r_obj);
-    Ok(out)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let h_fn = scope.root(fn_val);
+    let atom = scope.vm().roots.atoms.intern(method_name);
+    let obj_live = scope.get_ptr(h_obj);
+    let fn_live = scope.get(h_fn);
+    put_own_prop_unchecked(scope.vm(), obj_live, atom, fn_live)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    Ok(scope.get(h_obj))
 }
 
 fn parse_number_options(vm: &mut Vm, r_opts: usize) -> Result<NumberOptions, JsValue> {
@@ -291,10 +333,11 @@ fn make_number_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let r_opts = vm.push_root(opts_val);
-        let parsed = parse_number_options(vm, r_opts);
-        vm.pop_roots(r_opts);
-        let opts = parsed?;
+        let opts = {
+            let mut scope = vm.root_scope();
+            let h_opts = scope.root(opts_val);
+            parse_number_options(scope.vm(), h_opts.index())?
+        };
         provider
             .validate_number_options(&locale, &opts)
             .map_err(|e| vm.make_range_error(&e))?;
@@ -303,8 +346,8 @@ fn make_number_format_ctor(provider: IntlProvider) -> CapCallback {
             vm,
             "format",
             Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
-                let raw = args.first().copied().unwrap_or(JsValue::NAN);
-                let num = raw.as_f64().unwrap_or(f64::NAN);
+                let raw = args.first().copied().unwrap_or(JsValue::UNDEFINED);
+                let num = to_number(vm, raw)?;
                 let formatted = prov
                     .format_number(&locale, &opts, num)
                     .map_err(|e| vm.make_range_error(&e))?;
@@ -319,26 +362,34 @@ fn make_datetime_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let r_opts = vm.push_root(opts_val);
-        let date_style = match read_opt_str(vm, vm.root_at(r_opts), "dateStyle")? {
-            Some(s) => Some(parse_style_length(vm, &s)?),
-            None => None,
+        let opts = {
+            let mut scope = vm.root_scope();
+            let h_opts = scope.root(opts_val);
+            let o = scope.get(h_opts);
+            let date_style = match read_opt_str(scope.vm(), o, "dateStyle")? {
+                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
+                None => None,
+            };
+            let o = scope.get(h_opts);
+            let time_style = match read_opt_str(scope.vm(), o, "timeStyle")? {
+                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
+                None => None,
+            };
+            let o = scope.get(h_opts);
+            let time_zone = read_opt_str(scope.vm(), o, "timeZone")?;
+            DateTimeOptions {
+                date_style: if date_style.is_none() && time_style.is_none() {
+                    Some(StyleLength::Medium)
+                } else {
+                    date_style
+                },
+                time_style,
+                time_zone,
+            }
         };
-        let time_style = match read_opt_str(vm, vm.root_at(r_opts), "timeStyle")? {
-            Some(s) => Some(parse_style_length(vm, &s)?),
-            None => None,
-        };
-        let time_zone = read_opt_str(vm, vm.root_at(r_opts), "timeZone")?;
-        vm.pop_roots(r_opts);
-        let opts = DateTimeOptions {
-            date_style: if date_style.is_none() && time_style.is_none() {
-                Some(StyleLength::Medium)
-            } else {
-                date_style
-            },
-            time_style,
-            time_zone,
-        };
+        provider
+            .validate_datetime_options(&locale, &opts)
+            .map_err(|e| vm.make_range_error(&e))?;
         let prov = provider.clone();
         make_formatter_obj(
             vm,
@@ -347,22 +398,30 @@ fn make_datetime_format_ctor(provider: IntlProvider) -> CapCallback {
                 let val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
                 let epoch_ms = if val.is_undefined() {
                     vm.host_env.now_epoch_ms()
-                } else if let Some(n) = val.as_f64() {
-                    if !n.is_finite() {
-                        return Err(vm.make_range_error("Invalid time value"));
-                    }
-                    n.trunc() as i64
-                } else if val.is_object() {
-                    let atom = vm.roots.atoms.intern("getTime");
-                    let get_time = get_prop_result(vm, val, atom, None)?;
-                    let ms = vm.call_value(get_time, val, &[])?;
-                    let n = ms.as_f64().unwrap_or(f64::NAN);
-                    if !n.is_finite() {
-                        return Err(vm.make_range_error("Invalid time value"));
-                    }
-                    n.trunc() as i64
                 } else {
-                    return Err(vm.make_range_error("Invalid time value"));
+                    let n = if val.is_object() {
+                        let mut scope = vm.root_scope();
+                        let h_val = scope.root(val);
+                        let atom = scope.vm().roots.atoms.intern("getTime");
+                        let v_live = scope.get(h_val);
+                        let get_time = get_prop_result(scope.vm(), v_live, atom, None)?;
+                        if is_callable(scope.vm_ref(), get_time) {
+                            let h_fn = scope.root(get_time);
+                            let recv = scope.get(h_val);
+                            let callee = scope.get(h_fn);
+                            let ms = scope.vm().call_value(callee, recv, &[])?;
+                            to_number(scope.vm(), ms)?
+                        } else {
+                            let v = scope.get(h_val);
+                            to_number(scope.vm(), v)?
+                        }
+                    } else {
+                        to_number(vm, val)?
+                    };
+                    if !n.is_finite() {
+                        return Err(vm.make_range_error("Invalid time value"));
+                    }
+                    n.trunc() as i64
                 };
                 let formatted = prov
                     .format_datetime(&locale, &opts, epoch_ms)
@@ -378,22 +437,30 @@ fn make_plural_rules_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let r_opts = vm.push_root(opts_val);
-        let kind = match read_opt_str(vm, vm.root_at(r_opts), "type")?.as_deref() {
-            Some("ordinal") => PluralKind::Ordinal,
-            None | Some("cardinal") => PluralKind::Cardinal,
-            Some(other) => {
-                vm.pop_roots(r_opts);
-                return Err(vm.make_range_error(&format!("unsupported PluralRules type: {other}")));
+        let kind = {
+            let mut scope = vm.root_scope();
+            let h_opts = scope.root(opts_val);
+            let o = scope.get(h_opts);
+            match read_opt_str(scope.vm(), o, "type")?.as_deref() {
+                Some("ordinal") => PluralKind::Ordinal,
+                None | Some("cardinal") => PluralKind::Cardinal,
+                Some(other) => {
+                    return Err(scope
+                        .vm()
+                        .make_range_error(&format!("unsupported PluralRules type: {other}")));
+                }
             }
         };
-        vm.pop_roots(r_opts);
+        provider
+            .validate_plural_options(&locale, kind)
+            .map_err(|e| vm.make_range_error(&e))?;
         let prov = provider.clone();
         make_formatter_obj(
             vm,
             "select",
             Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
-                let num = args.first().and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                let raw = args.first().copied().unwrap_or(JsValue::UNDEFINED);
+                let num = to_number(vm, raw)?;
                 let cat = prov
                     .select_plural(&locale, kind, num)
                     .map_err(|e| vm.make_range_error(&e))?;
@@ -404,47 +471,150 @@ fn make_plural_rules_ctor(provider: IntlProvider) -> CapCallback {
     })
 }
 
+/// ECMA-402 §13.1.5 `StringListFromIterable(iterable)` bounded by VM fuel, deadline, and
+/// `max_heap_bytes` (`charge_aux` / `release_aux`) so sparse arrays or hostile iterables
+/// cannot cause host OOM outside VM containment.
+fn collect_string_list_from_iterable(
+    vm: &mut Vm,
+    list_val: JsValue,
+) -> Result<Vec<String>, JsValue> {
+    if list_val.is_undefined() {
+        return Ok(Vec::new());
+    }
+    if list_val.is_null() {
+        return Err(vm.make_type_error("ListFormat.format requires an iterable of strings"));
+    }
+    let mut scope = vm.root_scope();
+    let h_list = scope.root(list_val);
+    let a_iter = scope.vm().roots.atoms.intern_symbol(SYM_ITERATOR);
+    let list_live = scope.get(h_list);
+    let iter_method = get_prop_result(scope.vm(), list_live, a_iter, None)?;
+    if !is_callable(scope.vm_ref(), iter_method) {
+        return Err(scope
+            .vm()
+            .make_type_error("ListFormat.format requires an iterable of strings"));
+    }
+    let h_iter_fn = scope.root(iter_method);
+    let target = scope.get(h_list);
+    let callee = scope.get(h_iter_fn);
+    let iter_obj = scope.vm().call_value(callee, target, &[])?;
+    if !iter_obj.is_object() {
+        return Err(scope
+            .vm()
+            .make_type_error("Iterator result is not an object"));
+    }
+    let h_iter = scope.root(iter_obj);
+    let a_next = scope.vm().roots.atoms.intern("next");
+    let iter_live = scope.get(h_iter);
+    let next_fn = get_prop_result(scope.vm(), iter_live, a_next, None)?;
+    if !is_callable(scope.vm_ref(), next_fn) {
+        return Err(scope.vm().make_type_error("Iterator next is not callable"));
+    }
+    let h_next = scope.root(next_fn);
+    let a_done = scope.vm().roots.atoms.intern("done");
+    let a_val = scope.vm().roots.atoms.intern("value");
+
+    let mut owned: Vec<String> = Vec::new();
+    let mut aux_charged: usize = 0;
+    let mut steps: usize = 0;
+
+    let res: Result<(), JsValue> = (|| loop {
+        if (steps & 63) == 0 {
+            scope
+                .vm()
+                .charge_runtime_fuel(64)
+                .map_err(|_| JsValue::UNDEFINED)?;
+        }
+        steps += 1;
+
+        let mut iter_scope = scope.sub_scope();
+        let next_live = iter_scope.get(h_next);
+        let iter_live = iter_scope.get(h_iter);
+        let step = iter_scope.vm().call_value(next_live, iter_live, &[])?;
+        if !step.is_object() {
+            return Err(iter_scope
+                .vm()
+                .make_type_error("Iterator result is not an object"));
+        }
+        let h_step = iter_scope.root(step);
+        let step_live = iter_scope.get(h_step);
+        let done_v = get_prop_result(iter_scope.vm(), step_live, a_done, None)?;
+        if unsafe { value_to_bool(iter_scope.vm_ref().heap.cage_base(), done_v) } {
+            return Ok(());
+        }
+        let step_live = iter_scope.get(h_step);
+        let item = get_prop_result(iter_scope.vm(), step_live, a_val, None)?;
+        if !item.is_string() {
+            let err = iter_scope
+                .vm()
+                .make_type_error("ListFormat.format iterable yielded non-string element");
+            let iter_live = iter_scope.get(h_iter);
+            let _ = iter_close(iter_scope.vm(), iter_live, true);
+            return Err(err);
+        }
+        let s = unsafe { heap_string_to_rust(&iter_scope.vm_ref().heap, item.as_ptr().unwrap()) };
+        let delta = s.capacity().saturating_add(std::mem::size_of::<String>());
+        if iter_scope.vm().heap.charge_aux(delta).is_err() {
+            iter_scope.vm().heap.latch_oom();
+            let err = iter_scope.vm().make_range_error("out of memory");
+            let iter_live = iter_scope.get(h_iter);
+            let _ = iter_close(iter_scope.vm(), iter_live, true);
+            return Err(err);
+        }
+        aux_charged = aux_charged.saturating_add(delta);
+        if owned.try_reserve(1).is_err() {
+            iter_scope.vm().heap.latch_oom();
+            return Err(iter_scope.vm().make_range_error("out of memory"));
+        }
+        owned.push(s);
+    })();
+
+    scope.vm().heap.release_aux(aux_charged);
+    res?;
+    Ok(owned)
+}
+
 fn make_list_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let r_opts = vm.push_root(opts_val);
-        let kind = match read_opt_str(vm, vm.root_at(r_opts), "type")?.as_deref() {
-            None | Some("conjunction") => ListKind::Conjunction,
-            Some("disjunction") => ListKind::Disjunction,
-            Some("unit") => ListKind::Unit,
-            Some(other) => {
-                vm.pop_roots(r_opts);
-                return Err(vm.make_range_error(&format!("unsupported ListFormat type: {other}")));
-            }
+        let (kind, width) = {
+            let mut scope = vm.root_scope();
+            let h_opts = scope.root(opts_val);
+            let o = scope.get(h_opts);
+            let kind = match read_opt_str(scope.vm(), o, "type")?.as_deref() {
+                None | Some("conjunction") => ListKind::Conjunction,
+                Some("disjunction") => ListKind::Disjunction,
+                Some("unit") => ListKind::Unit,
+                Some(other) => {
+                    return Err(scope
+                        .vm()
+                        .make_range_error(&format!("unsupported ListFormat type: {other}")));
+                }
+            };
+            let o = scope.get(h_opts);
+            let width = match read_opt_str(scope.vm(), o, "style")?.as_deref() {
+                None | Some("long") => ListWidth::Long,
+                Some("short") => ListWidth::Short,
+                Some("narrow") => ListWidth::Narrow,
+                Some(other) => {
+                    return Err(scope
+                        .vm()
+                        .make_range_error(&format!("unsupported ListFormat style: {other}")));
+                }
+            };
+            (kind, width)
         };
-        let width = match read_opt_str(vm, vm.root_at(r_opts), "style")?.as_deref() {
-            None | Some("long") => ListWidth::Long,
-            Some("short") => ListWidth::Short,
-            Some("narrow") => ListWidth::Narrow,
-            Some(other) => {
-                vm.pop_roots(r_opts);
-                return Err(vm.make_range_error(&format!("unsupported ListFormat style: {other}")));
-            }
-        };
-        vm.pop_roots(r_opts);
+        provider
+            .validate_list_options(&locale, kind, width)
+            .map_err(|e| vm.make_range_error(&e))?;
         let prov = provider.clone();
         make_formatter_obj(
             vm,
             "format",
             Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
                 let list_val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
-                let Some(ptr) = list_val.as_ptr().filter(|_| list_val.is_object()) else {
-                    return Err(
-                        vm.make_type_error("ListFormat.format requires an array of strings")
-                    );
-                };
-                let len = array_len(vm, ptr);
-                let mut owned = Vec::with_capacity(len);
-                for i in 0..len {
-                    let item = array_get(vm, ptr, i);
-                    owned.push(read_str(vm, item).unwrap_or_else(|| vm.format_value(item)));
-                }
+                let owned = collect_string_list_from_iterable(vm, list_val)?;
                 let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
                 let formatted = prov
                     .format_list(&locale, kind, width, &refs)
@@ -460,39 +630,50 @@ fn make_relative_time_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let r_opts = vm.push_root(opts_val);
-        let width = match read_opt_str(vm, vm.root_at(r_opts), "style")?.as_deref() {
-            None | Some("long") => RelativeWidth::Long,
-            Some("short") => RelativeWidth::Short,
-            Some("narrow") => RelativeWidth::Narrow,
-            Some(other) => {
-                vm.pop_roots(r_opts);
-                return Err(
-                    vm.make_range_error(&format!("unsupported RelativeTimeFormat style: {other}"))
-                );
-            }
+        let (width, numeric) = {
+            let mut scope = vm.root_scope();
+            let h_opts = scope.root(opts_val);
+            let o = scope.get(h_opts);
+            let width = match read_opt_str(scope.vm(), o, "style")?.as_deref() {
+                None | Some("long") => RelativeWidth::Long,
+                Some("short") => RelativeWidth::Short,
+                Some("narrow") => RelativeWidth::Narrow,
+                Some(other) => {
+                    return Err(scope.vm().make_range_error(&format!(
+                        "unsupported RelativeTimeFormat style: {other}"
+                    )));
+                }
+            };
+            let o = scope.get(h_opts);
+            let numeric = match read_opt_str(scope.vm(), o, "numeric")?.as_deref() {
+                None | Some("always") => RelativeNumeric::Always,
+                Some("auto") => RelativeNumeric::Auto,
+                Some(other) => {
+                    return Err(scope.vm().make_range_error(&format!(
+                        "unsupported RelativeTimeFormat numeric: {other}"
+                    )));
+                }
+            };
+            (width, numeric)
         };
-        let numeric = match read_opt_str(vm, vm.root_at(r_opts), "numeric")?.as_deref() {
-            None | Some("always") => RelativeNumeric::Always,
-            Some("auto") => RelativeNumeric::Auto,
-            Some(other) => {
-                vm.pop_roots(r_opts);
-                return Err(vm.make_range_error(&format!(
-                    "unsupported RelativeTimeFormat numeric: {other}"
-                )));
-            }
-        };
-        vm.pop_roots(r_opts);
+        provider
+            .validate_locale(&locale)
+            .map_err(|e| vm.make_range_error(&e))?;
         let prov = provider.clone();
         make_formatter_obj(
             vm,
             "format",
             Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
-                let value = args.first().and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
-                let unit_str = args
-                    .get(1)
-                    .and_then(|&v| read_str(vm, v))
-                    .unwrap_or_default();
+                let raw_val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
+                let raw_unit = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
+                let (value, unit_str) = {
+                    let mut scope = vm.root_scope();
+                    let h_unit = scope.root(raw_unit);
+                    let value = to_number(scope.vm(), raw_val)?;
+                    let unit_live = scope.get(h_unit);
+                    let unit_str = to_string_val(scope.vm(), unit_live)?;
+                    (value, unit_str)
+                };
                 let unit = match unit_str.as_str() {
                     "second" | "seconds" => RelativeUnit::Second,
                     "minute" | "minutes" => RelativeUnit::Minute,
@@ -553,8 +734,9 @@ pub(crate) fn install_intl_globals(
         "ListFormat",
         "RelativeTimeFormat",
     ];
-    let saved = vm.roots.handles.len();
+    let mut scope = vm.root_scope();
     let mut slots = Vec::with_capacity(INTL_CAP_COUNT);
+    let mut fn_handles = Vec::with_capacity(INTL_CAP_COUNT);
     let cbs: [CapCallback; INTL_CAP_COUNT] = match mode {
         IntlMode::Live(p) => [
             make_number_format_ctor(p.clone()),
@@ -566,21 +748,21 @@ pub(crate) fn install_intl_globals(
         IntlMode::Probe(calls) => std::array::from_fn(|_| crate::host::probe_cap(calls.clone())),
     };
     for (name, cb) in names.iter().zip(cbs) {
-        let (val, slot) = vm.mint_host_cap(name, cb)?;
-        vm.push_root(val);
+        let (val, slot) = scope.vm().mint_host_cap(name, cb)?;
+        fn_handles.push(scope.root(val));
         slots.push(slot);
     }
-    let op = vm.roots.intrinsics.object_proto;
-    let intl_ptr = alloc_object_with_proto(vm, op, 6).map_err(|_| VmError::OutOfMemory)?;
-    let r_intl = vm.push_root(JsValue::from_object(intl_ptr));
+    let op = scope.vm_ref().roots.intrinsics.object_proto;
+    let intl_ptr = alloc_object_with_proto(scope.vm(), op, 6).map_err(|_| VmError::OutOfMemory)?;
+    let h_intl = scope.root(JsValue::from_object(intl_ptr));
     for (idx, name) in names.iter().enumerate() {
-        let atom = vm.roots.atoms.intern(name);
-        let i_ptr = vm.root_at(r_intl).as_ptr().unwrap();
-        let fn_val = vm.root_at(saved + idx);
-        put_own_prop_unchecked(vm, i_ptr, atom, fn_val).map_err(|_| VmError::OutOfMemory)?;
+        let atom = scope.vm().roots.atoms.intern(name);
+        let i_ptr = scope.get_ptr(h_intl);
+        let fn_val = scope.get(fn_handles[idx]);
+        put_own_prop_unchecked(scope.vm(), i_ptr, atom, fn_val)
+            .map_err(|_| VmError::OutOfMemory)?;
     }
-    let intl_val = vm.root_at(r_intl);
-    vm.set_global("Intl", intl_val)?;
-    vm.pop_roots(saved);
+    let intl_val = scope.get(h_intl);
+    scope.vm().set_global("Intl", intl_val)?;
     Ok(slots)
 }

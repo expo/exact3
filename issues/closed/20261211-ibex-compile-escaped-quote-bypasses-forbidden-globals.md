@@ -1,9 +1,10 @@
 # Escaped quote bypasses `check_forbidden_globals` in `exact_js_ibex_compile::compile_module`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** JS prelude and Ibex compiler (`js/prelude/src/lib.rs`, `js/ibex-compile/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced the ad-hoc quote-counting scanner in `exact_js_prelude::check_forbidden_globals` with `exact_js_admit::admit_source`, tracking full ECMAScript string/template/comment/escape lexing and failing closed on syntax anomalies so backslash-escaped quotes and Unicode escapes cannot bypass forbidden-global checks.
 **Severity:** P1
 **Related:** LLP 1184 (Escaping, Trust boundary), LLP 1198 D3, LLP 1172.005 E17
 

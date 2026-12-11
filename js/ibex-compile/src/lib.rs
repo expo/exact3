@@ -150,3 +150,18 @@ fn invalid_export_range() -> RuntimeFault {
 fn missing_export_range() -> RuntimeFault {
     invalid_bytecode("missing export range; compile the verified TypeScript bundle")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_compile_module_refuses_escaped_quote_forbidden_global_bypass() {
+        let src = r#"const s = "\""; export function run() { return window; }"#;
+        let err = compile_module("bypass.ts", src).expect_err("escaped-quote bypass must fail");
+        assert!(
+            matches!(err, RuntimeFault::ForbiddenGlobal { ref name } if name == "window"),
+            "expected ForbiddenGlobal(window), got {err:?}"
+        );
+    }
+}

@@ -5,13 +5,14 @@
 //! `localeCompare` pay 0 B for UCA collation code and weights.
 #![forbid(unsafe_code)]
 
-use exact_js_intl_catalogue::PostcardBlobProvider;
+use exact_js_intl_catalogue::{PostcardBlobProvider, MAX_FORMATTER_CACHE_ENTRIES};
 use icu_collator::options::{CollatorOptions as IcuOptions, Strength};
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorPreferences};
 use icu_locale_core::Locale;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use writeable::Writeable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CollatorSensitivity {
@@ -40,6 +41,7 @@ impl Default for CollatorOptions {
 pub struct CollatorCatalogue {
     provider: PostcardBlobProvider,
     cache: HashMap<(String, CollatorOptions), Collator>,
+    order: VecDeque<(String, CollatorOptions)>,
     formatter_builds: u64,
 }
 
@@ -49,6 +51,7 @@ impl CollatorCatalogue {
         Ok(Self {
             provider,
             cache: HashMap::new(),
+            order: VecDeque::new(),
             formatter_builds: 0,
         })
     }
@@ -58,6 +61,11 @@ impl CollatorCatalogue {
         self.formatter_builds
     }
 
+    /// Current number of cached collators (strictly bounded by [`MAX_FORMATTER_CACHE_ENTRIES`]).
+    pub fn cache_len(&self) -> usize {
+        self.cache.len()
+    }
+
     pub fn compare(
         &mut self,
         locale_tag: &str,
@@ -65,11 +73,17 @@ impl CollatorCatalogue {
         a: &str,
         b: &str,
     ) -> Result<Ordering, String> {
-        let key = (locale_tag.to_string(), options.clone());
+        let mut locale: Locale = locale_tag
+            .parse()
+            .map_err(|e| format!("invalid BCP 47 locale `{locale_tag}`: {e}"))?;
+        // Canonicalize cache key: drop private-use (`-x-...`), transformed, and other
+        // non-collation extensions so distinct `-x-*` tags collapse to one entry.
+        locale.extensions.private.clear();
+        locale.extensions.transform.clear();
+        locale.extensions.other.clear();
+        let canonical = locale.write_to_string().into_owned();
+        let key = (canonical, options.clone());
         if !self.cache.contains_key(&key) {
-            let locale: Locale = locale_tag
-                .parse()
-                .map_err(|e| format!("invalid BCP 47 locale `{locale_tag}`: {e}"))?;
             let mut prefs = CollatorPreferences::from(&locale);
             if options.numeric {
                 prefs.numeric_ordering = Some(CollationNumericOrdering::True);
@@ -83,6 +97,14 @@ impl CollatorCatalogue {
             });
             let coll = Collator::try_new_with_buffer_provider(&self.provider, prefs, opts)
                 .map_err(|e| format!("Collator({locale_tag}): {e}"))?;
+            while self.cache.len() >= MAX_FORMATTER_CACHE_ENTRIES {
+                if let Some(evicted) = self.order.pop_front() {
+                    self.cache.remove(&evicted);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(key.clone());
             self.cache.insert(key.clone(), coll);
             self.formatter_builds += 1;
         }
