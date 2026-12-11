@@ -238,6 +238,37 @@ fn a_split_crease_keeps_the_entry_through_its_vertex() {
     }
 }
 
+/// The projected path passes through the open end of the crease at 3/5
+/// of a tick. Changing only the normal velocity leaves that entry unchanged.
+#[test]
+fn a_path_through_the_rim_keeps_its_edge_witness() {
+    let mesh = surface(
+        vec![
+            V::new(1., -1., 0.),
+            V::ZERO,
+            V::new(-2.1, -0.5, 2.6),
+            V::new(0.125, 0.125, -0.125),
+        ],
+        vec![[0, 1, 2], [1, 0, 3]],
+    );
+    for normal in [0., 3.] {
+        let step = 1. / 33554432.;
+        let travel = V::new(-0.2080078125, -0.1982421875, 0.265625) - V::splat(normal * step);
+        for offset in [-step, 0., step] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0.4404296875, -0.0029296875, -0.09375),
+                V::new(0.8, -0.6, 0.),
+                (0.11328125, 0.3125),
+                travel + V::new(offset, -offset, 0.),
+                false,
+            );
+            let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+            assert_eq!(face, offset > 0., "travel {travel:?}, offset {offset}");
+        }
+    }
+}
+
 /// The leading end reaches the band on the diagonal of two coplanar
 /// triangles. Clipping either winding has to give the same crossing time.
 #[test]
@@ -403,6 +434,36 @@ fn cancelling_projections_keep_the_same_crossing_at_every_origin() {
         assert!(
             p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
             "{face:?}"
+        );
+    }
+}
+
+/// The radius magnifies the rounding of the stored normal. Moving the
+/// opposite vertex farther away cannot change entry at the crease.
+#[test]
+fn a_large_capsule_reaches_the_crease_on_a_small_face() {
+    let n = V::new(0.31622776, 0., 0.9486833);
+    for size in [1., 32.] {
+        let mesh = surface(
+            vec![
+                V::new(0., -2., 0.),
+                V::new(0., 2., 0.),
+                V::new(-3. * size, 0., size),
+                V::X,
+            ],
+            vec![[0, 1, 2], [1, 0, 3]],
+        );
+        let (p, _) = approach(
+            &mesh,
+            n * 512. + V::new(0.5, 0., 0.0625),
+            V::X,
+            (512., 0.25),
+            V::new(-0.25001, 0., -0.0625),
+            false,
+        );
+        assert!(
+            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
+            "size {size}"
         );
     }
 }

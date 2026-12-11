@@ -642,8 +642,11 @@ impl Crossing {
             ((gap - slop) / closing).max(0.),
             ((gap + slop) / closing).min(1.),
         ];
-        let start = p - n * height;
-        let tangent = delta + n * closing;
+        // Rounding the normal to binary32 changes its length. The resulting
+        // projection error grows with the distance of the core from the plane.
+        let norm2 = n.length_squared();
+        let start = p - n * (height / norm2);
+        let tangent = delta + n * (closing / norm2);
         Some(Self {
             start: p,
             travel: delta,
@@ -697,7 +700,6 @@ impl Crossing {
         // edge negates both areas, so both triangles agree on the crossing time.
         let vertices = tri.map(Point::from);
         let n = Point::from(normal);
-        let mut times = [Some(0.); 3];
         let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
         for j in 0..3 {
             let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
@@ -707,26 +709,23 @@ impl Crossing {
             }
             if from < 0. {
                 let t = from / (from - to);
-                times[j] = Some(t);
                 if t > enter {
                     enter = t;
                     edge = j;
                 }
             } else if to < 0. {
                 leave = leave.min(from / (from - to));
-            } else if from == 0. && to == 0. {
-                times[j] = None;
             }
             if enter >= leave {
                 return;
             }
         }
         let [near, far] = self.band;
-        // At a vertex two edge constraints tie, or the path lies on one.
-        let vertex = [edge, (edge + 1) % 3].into_iter().find(|&v| {
-            let other = if v == edge { (edge + 2) % 3 } else { v };
-            times[other].is_none_or(|t| t == enter)
-        });
+        // The two edge times at a vertex can round apart. Test whether
+        // start, the vertex and start + travel are collinear in projection.
+        let vertex = [edge, (edge + 1) % 3]
+            .into_iter()
+            .find(|&v| edge_area(self.start, vertices[v], n, self.start, self.travel) == 0.);
         let internal = m.interior[i] & (1 << vertex.unwrap_or(3 + edge)) != 0;
         self.covered |= (enter < near || (internal && enter == near)) && near < leave;
         if enter <= 0. || enter >= far || internal {
