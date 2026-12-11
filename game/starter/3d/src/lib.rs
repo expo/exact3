@@ -184,15 +184,24 @@ fn yaw(radians: f32) -> Quat {
     }
 }
 
-fn look_at(eye: Vec3, target: Vec3) -> Pose {
+fn courtyard_camera(read: &Read) -> Camera {
+    let focus = read
+        .query::<&Rover>()
+        .iter()
+        .next()
+        .map(|(_, r)| Vec3::new(r.x as f32 / 64.0, 0.0, r.z as f32 / 64.0))
+        .unwrap_or(Vec3::ZERO);
+    let eye = Vec3::new(focus.x * 0.25 + 9.4, 4.45, focus.z * 0.25 + 10.6);
+    let target = Vec3::new(focus.x * 0.35 - 0.35, 1.95, focus.z * 0.35 - 1.25);
     let back = (eye - target).normalize_or_zero();
     let right = Vec3::Y.cross(back).normalize_or_zero();
     let up = back.cross(right);
-    Pose {
+    let pose = Pose {
         translation: eye,
         rotation: Quat::from_columns(right, up, back),
         scale: Vec3::splat(1.0),
-    }
+    };
+    Camera::new(pose, Lens::perspective(0.64, 0.1))
 }
 
 // A build selects one set of producers and shaders for both the window and the page.
@@ -464,20 +473,9 @@ impl<const LOW_POWER: bool> Game for Courtyard<LOW_POWER> {
     }
 
     fn view(read: &Read, view: &mut ViewTick) {
+        view.camera(courtyard_camera(read));
         let mood = read.resource::<SkyMood>().mood;
         let lighting = mood.lighting();
-        let focus = read
-            .query::<&Rover>()
-            .iter()
-            .next()
-            .map(|(_, r)| Vec3::new(r.x as f32 / 64.0, 0.0, r.z as f32 / 64.0))
-            .unwrap_or(Vec3::ZERO);
-        let eye = Vec3::new(focus.x * 0.25 + 9.4, 4.45, focus.z * 0.25 + 10.6);
-        let target = Vec3::new(focus.x * 0.35 - 0.35, 1.95, focus.z * 0.35 - 1.25);
-        view.camera(Camera::new(
-            look_at(eye, target),
-            Lens::perspective(0.64, 0.1),
-        ));
         let look = mood.look(lighting.exposure);
         if LOW_POWER {
             look.apply_builtins(view);
