@@ -17,7 +17,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     app.delegate = delegate
     let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
     app.setActivationPolicy(headless ? .accessory : .regular)
-    app.run()
+    withExtendedLifetime(delegate) {
+      app.run()
+    }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
