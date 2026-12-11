@@ -164,3 +164,349 @@ fn local_asset_urls_reach_the_published_file_from_nested_routes() {
         "a relative-asset seed must fail the same URL check"
     );
 }
+
+fn write_file(root: &Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, body).unwrap();
+}
+
+#[test]
+fn dynamic_asset_flow_preserves_local_fallbacks_suffixes_fields_and_components() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // 1. Unrelated UI text starting with `assets/` and a remote template URL containing
+    //    `/assets/product/` must NOT be treated as missing local asset files.
+    let app = tmp.path().join("remote-template");
+    let out = tmp.path().join("dist");
+    write_file(
+        &app,
+        "app.json",
+        r#"{"name":"Remote","lang":"en","app":{"id":"dev.exact.remote","name":"Remote"}}"#,
+    );
+    write_file(
+        &app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+
+component App:
+  state base = "http://127.0.0.1:4747"
+  state itemId = "prod_0001"
+  view:
+    column:
+      text "assets/example.png"
+      text "/assets/product/"
+      image `${base}/assets/product/${itemId}/main.bmp?size=256` alt="Product" width=160 height=160
+"#,
+    );
+    let env = build(&app, &out);
+    assert_eq!(
+        env.exit_code, 0,
+        "remote image template and unrelated assets/ text must build cleanly: {:?}",
+        env.findings
+    );
+    assert!(out.join("index.html").is_file());
+
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#;
+
+    // 2. W1 negative control: build succeeds with the local asset present, then removing it is
+    //    refused specifically with `Cannot open local asset assets/loop-photo.svg`.
+    let bad = tmp.path().join("missing-dynamic");
+    let bad_ok_out = tmp.path().join("bad-ok-dist");
+    let bad_out = tmp.path().join("bad-dist");
+    write_file(
+        &bad,
+        "app.json",
+        r#"{"name":"Missing","lang":"en","app":{"id":"dev.exact.missing","name":"Missing"}}"#,
+    );
+    write_file(&bad, "assets/loop-photo.svg", svg);
+    write_file(
+        &bad,
+        "app.contract",
+        r#"type Photo = { id: string, file: string }
+routes nav:
+  home "/" render=build
+component App:
+  state photos: Photo[] = [Photo(id="assets/not-a-file.svg", file="assets/loop-photo.svg")]
+  action noop:
+    photos = photos
+  view:
+    column:
+      button press=noop:
+        text "Refresh"
+      for p in photos key=p.id:
+        image p.file alt=p.id width=40 height=40
+"#,
+    );
+    let bad_ok = build(&bad, &bad_ok_out);
+    assert_eq!(
+        bad_ok.exit_code, 0,
+        "loop fixture must build cleanly when its referenced file exists: {:?}",
+        bad_ok.findings
+    );
+    let _ = published_asset(&bad_ok_out, "loop-photo", "svg");
+    std::fs::remove_file(bad.join("assets/loop-photo.svg")).unwrap();
+    let refused = build(&bad, &bad_out);
+    assert_ne!(
+        refused.exit_code, 0,
+        "missing local asset referenced by dynamic image must still be refused"
+    );
+    assert!(
+        refused.findings.iter().any(|f| f
+            .message
+            .contains("Cannot open local asset assets/loop-photo.svg")),
+        "expected missing-file refusal for assets/loop-photo.svg, got: {:?}",
+        refused.findings
+    );
+    assert!(!bad_out.exists(), "refused build must not publish output");
+
+    // 3. Preserves local fallback assets alongside Concat templates, `?v=1` query suffixes,
+    //    `toString()`, `map` callback jumps (`f ? a : b`), distinct `for` loops with interned
+    //    bytecode, nested `enclosing_arm`, compiled-once component props, `slot_arm` fills,
+    //    record-field precision (`Photo(id="assets/note", file="assets/first.svg")`), HTTP
+    //    resource request arguments, and ignores unrelated `StoreSlot` writes in actions.
+    let rich = tmp.path().join("rich-dynamic-assets");
+    let rich_out = tmp.path().join("rich-dist");
+    write_file(
+        &rich,
+        "app.json",
+        r#"{"name":"Rich","lang":"en","app":{"id":"dev.exact.rich","name":"Rich"}}"#,
+    );
+    for asset in [
+        "assets/fallback.svg",
+        "assets/first.svg",
+        "assets/second.svg",
+        "assets/card.svg",
+        "assets/card2.svg",
+        "assets/picked.svg",
+        "assets/slot_item.svg",
+        "assets/curried.svg",
+        "assets/suffixed.svg",
+        "assets/dyn_suffix.svg",
+        "assets/lit_query.svg",
+        "assets/stricon.svg",
+        "assets/lowered.svg",
+        "assets/forwarded.svg",
+        "assets/map_a.svg",
+        "assets/map_b.svg",
+    ] {
+        write_file(&rich, asset, svg);
+    }
+    write_file(
+        &rich,
+        "app.contract",
+        r#"type Photo = { id: string, file: string, note: string }
+type RemotePhoto = { file: string }
+source fetchPhoto(key: string) -> RemotePhoto[]:
+  url "https://sources.example/photos/{key}"
+routes nav:
+  home "/" render=build
+
+component App:
+  state useRemote = false
+  state base = "http://127.0.0.1:4747"
+  state ver = 2
+  state selected = "assets/fallback.svg"
+  state caption = "assets/not-a-real-file.svg"
+  state suffixed = "assets/suffixed.svg"
+  state dynSuffix = "assets/dyn_suffix.svg"
+  state strIcon = "assets/stricon.svg"
+  state mixedCase = "assets/LOWERED.SVG"
+  state flags = [true, false]
+  state firstPhotos: Photo[] = [Photo(id="assets/unused-id.svg", file="assets/first.svg", note=`Item ${base}`)]
+  state secondPhotos: Photo[] = [Photo(id="b", file="assets/second.svg", note="assets/unused-note.svg")]
+  state slotPhotos: Photo[] = [Photo(id="s", file="assets/slot_item.svg", note="ok")]
+  derive mappedPics = flags.map(f => f ? "assets/map_a.svg" : "assets/map_b.svg")
+  resource remotePhotos = fetchPhoto("assets/not-a-local-category.svg") as shape RemotePhoto[] else empty()
+  action choose(nextImg: string, nextCaption: string):
+    selected = nextImg
+    caption = nextCaption
+  action setImage(nextImg: string):
+    selected = nextImg
+  action setCaption(nextCaption: string):
+    caption = nextCaption
+  view:
+    column:
+      text caption
+      button press=choose("assets/picked.svg", "assets/unrelated-caption.svg"):
+        text "Pick"
+      image (useRemote ? `${base}/assets/remote/pic.png` : "assets/fallback.svg") alt="Hero" width=32 height=32
+      image selected alt="Selected" width=32 height=32
+      image `${suffixed}?v=1` alt="Suffixed" width=32 height=32
+      image `${dynSuffix}?v=${ver}` alt="DynSuffixed" width=32 height=32
+      image `assets/lit_query.svg?v=${ver}` alt="LitQuery" width=32 height=32
+      image strIcon.toString() alt="ToString" width=32 height=32
+      image mixedCase.toLowerCase() alt="LowerCase" width=32 height=32
+      AvatarCard(src="assets/card.svg", onPick=choose("assets/curried.svg", "assets/unrelated-curried.svg"))
+      AvatarCard(src="assets/card2.svg", onPick=choose("assets/curried.svg", "assets/unrelated-curried.svg"))
+      ForwardCard(val="assets/forwarded.svg", onSend=setImage)
+      ForwardCard(val="assets/not-an-image-prop.svg", onSend=setCaption)
+      for p in firstPhotos key=p.id:
+        row:
+          image p.file alt=p.id width=24 height=24
+      for p in secondPhotos key=p.id:
+        row:
+          image p.file alt=p.id width=24 height=24
+      for p in slotPhotos key=p.id:
+        FrameBox():
+          row:
+            image p.file alt=p.id width=24 height=24
+      for pic, i in mappedPics key=i:
+        image pic alt="Mapped" width=24 height=24
+      for rp, i in remotePhotos key=i:
+        image rp.file alt="Remote" width=24 height=24
+
+component AvatarCard(src: string, onPick: action):
+  view:
+    row:
+      image src alt="Avatar" width=24 height=24
+      button press=onPick:
+        text "Use"
+
+component ForwardCard(val: string, onSend: action(string)):
+  view:
+    button press=onSend(val):
+      text val
+
+component FrameBox:
+  slot
+  view:
+    column:
+      children
+"#,
+    );
+    let rich_env = build(&rich, &rich_out);
+    assert_eq!(
+        rich_env.exit_code, 0,
+        "rich dynamic asset build must succeed without failing on unrelated literals or HTTP args: {:?}",
+        rich_env.findings
+    );
+    for stem in [
+        "fallback",
+        "first",
+        "second",
+        "card",
+        "card2",
+        "picked",
+        "slot_item",
+        "curried",
+        "suffixed",
+        "dyn_suffix",
+        "lit_query",
+        "stricon",
+        "lowered",
+        "forwarded",
+        "map_a",
+        "map_b",
+    ] {
+        let _ = published_asset(&rich_out, stem, "svg");
+    }
+
+    // 4. Negative controls: each fixture first builds cleanly when its files exist, then removing
+    //    the target asset produces the exact `Cannot open local asset ...` diagnostic.
+    let bad_second = tmp.path().join("missing-second-loop");
+    let bad_second_ok_out = tmp.path().join("bad-second-ok-dist");
+    let bad_second_out = tmp.path().join("bad-second-dist");
+    write_file(
+        &bad_second,
+        "app.json",
+        r#"{"name":"Second","lang":"en","app":{"id":"dev.exact.second","name":"Second"}}"#,
+    );
+    write_file(&bad_second, "assets/first.svg", svg);
+    write_file(&bad_second, "assets/second-loop.svg", svg);
+    write_file(
+        &bad_second,
+        "app.contract",
+        r#"type Photo = { id: string, file: string }
+routes nav:
+  home "/" render=build
+component App:
+  state a: Photo[] = [Photo(id="a", file="assets/first.svg")]
+  state b: Photo[] = [Photo(id="b", file="assets/second-loop.svg")]
+  action noop:
+    a = a
+  view:
+    column:
+      button press=noop:
+        text "Refresh"
+      for p in a key=p.id:
+        row:
+          image p.file alt=p.id width=24 height=24
+      for p in b key=p.id:
+        row:
+          image p.file alt=p.id width=24 height=24
+"#,
+    );
+    let second_ok = build(&bad_second, &bad_second_ok_out);
+    assert_eq!(
+        second_ok.exit_code, 0,
+        "second-loop fixture must build cleanly when both files exist: {:?}",
+        second_ok.findings
+    );
+    std::fs::remove_file(bad_second.join("assets/second-loop.svg")).unwrap();
+    let refused_second = build(&bad_second, &bad_second_out);
+    assert_ne!(
+        refused_second.exit_code, 0,
+        "missing asset in second loop with interned bytecode must be refused"
+    );
+    assert!(
+        refused_second.findings.iter().any(|f| f
+            .message
+            .contains("Cannot open local asset assets/second-loop.svg")),
+        "expected missing-file refusal for assets/second-loop.svg, got: {:?}",
+        refused_second.findings
+    );
+    assert!(!bad_second_out.exists());
+
+    let bad_fallback = tmp.path().join("missing-ternary-fallback");
+    let bad_fallback_ok_out = tmp.path().join("bad-fallback-ok-dist");
+    let bad_fallback_out = tmp.path().join("bad-fallback-dist");
+    write_file(
+        &bad_fallback,
+        "app.json",
+        r#"{"name":"Fallback","lang":"en","app":{"id":"dev.exact.fallback","name":"Fallback"}}"#,
+    );
+    write_file(&bad_fallback, "assets/ternary-fallback.svg", svg);
+    write_file(
+        &bad_fallback,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+component App:
+  state useRemote = true
+  state base = "http://127.0.0.1:4747"
+  state fallback = "assets/ternary-fallback.svg"
+  action toggle:
+    useRemote = !useRemote
+  view:
+    column:
+      button press=toggle:
+        text "Toggle"
+      image (useRemote ? `${base}/assets/remote/pic.png` : fallback) alt="Hero" width=32 height=32
+"#,
+    );
+    let fallback_ok = build(&bad_fallback, &bad_fallback_ok_out);
+    assert_eq!(
+        fallback_ok.exit_code, 0,
+        "ternary-fallback fixture must build cleanly when file exists: {:?}",
+        fallback_ok.findings
+    );
+    let _ = published_asset(&bad_fallback_ok_out, "ternary-fallback", "svg");
+    std::fs::remove_file(bad_fallback.join("assets/ternary-fallback.svg")).unwrap();
+    let refused_fallback = build(&bad_fallback, &bad_fallback_out);
+    assert_ne!(
+        refused_fallback.exit_code, 0,
+        "missing local fallback alongside Concat template must be refused"
+    );
+    assert!(
+        refused_fallback.findings.iter().any(|f| f
+            .message
+            .contains("Cannot open local asset assets/ternary-fallback.svg")),
+        "expected missing-file refusal for assets/ternary-fallback.svg, got: {:?}",
+        refused_fallback.findings
+    );
+    assert!(!bad_fallback_out.exists());
+}

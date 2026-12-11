@@ -384,6 +384,18 @@ export function formatCount(count: number): { label: string } {
         &mut carrier
     ));
     let rev1 = session.take().expect("initial revision");
+    let mut snapshot = exact_scene::Snapshot::default();
+    snapshot.apply(&rev1).unwrap();
+    assert!(
+        snapshot
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, t)| t == "items=0"),
+        "expected initial ibex output 'items=0', got {:?}",
+        snapshot.tables().sides.texts
+    );
     let ack1 = exact_engine_api::Acknowledgement {
         session: rev1.header.session,
         revision: rev1.header.revision,
@@ -413,9 +425,22 @@ export function formatCount(count: number): { label: string } {
         .take()
         .expect("revision after HTTP + chained ibex pump");
     assert!(rev2.header.revision > rev1.header.revision);
+    snapshot.apply(&rev2).unwrap();
+    assert!(
+        snapshot
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, t)| t == "items=7"),
+        "expected chained ibex output 'items=7' after HTTP delivery, got {:?}",
+        snapshot.tables().sides.texts
+    );
 
-    // Source contract: ApplierTake.swift must call pumpIbexCarrier(self) inside take() before
-    // exact_session_take / exact_canvas_take so async HTTP/timer deliveries trigger chained calls.
+    // Source contract: ApplierTake.swift must call pumpIbexCarrier(self) inside take() after the
+    // acknowledgement/session guard, rearm the host wake unconditionally afterward (so newly
+    // enabled tasks are armed even without a visual revision), and run before both
+    // exact_canvas_take and exact_session_take.
     let applier_take = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/swift/ApplierTake.swift"
@@ -425,15 +450,27 @@ export function formatCount(count: number): { label: string } {
         .split("func take() {")
         .nth(1)
         .expect("func take()");
+    let guard_pos = take_body
+        .find("guard acknowledgement == nil, let session = session else")
+        .expect("take() must guard acknowledgement and session");
     let pump_pos = take_body
         .find("pumpIbexCarrier(self)")
         .expect("take() must pump ibex carrier");
+    let canvas_take_pos = take_body
+        .find("exact_canvas_take(session)")
+        .expect("exact_canvas_take(session)");
     let session_take_pos = take_body
         .find("exact_session_take(session)")
         .expect("exact_session_take(session)");
+    let between_pump_and_take = &take_body[pump_pos..canvas_take_pos];
+    let post_pump_rearm = between_pump_and_take.contains("rearmWakeIfClock()")
+        || between_pump_and_take.contains("wake.rearm(self)");
     assert!(
-        pump_pos < session_take_pos,
-        "pumpIbexCarrier(self) must run before exact_session_take(session)"
+        guard_pos < pump_pos
+            && pump_pos < canvas_take_pos
+            && pump_pos < session_take_pos
+            && post_pump_rearm,
+        "pumpIbexCarrier(self) must run after acknowledgement/session guard, rearm wake after pump, and run before exact_canvas_take / exact_session_take"
     );
 
     unsafe {

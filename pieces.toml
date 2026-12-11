@@ -139,6 +139,7 @@ grow = [
   [236, "Fix Web P2 SDUI cancellation/cold-log/IME/BigInt/frame parity, route guard rollback cloning, lazy-click disabled/radio replay, embed AbortSignal/byId escaping, bytecode-scoped dynamic asset reachability, auth tab-fence TTL and refusal retry cap, and BroadcastChannel/template hardening."],
   [7, "Skip Opcode::Concat template fragments and trailing-slash prefixes in web/src/assets.rs::dynamic_asset_sources so remote URL templates like ${base}/assets/product/${id}/main.bmp are not misclassified as local files."],
   [2, "Skip click event metadata for routed range inputs in web/src/resource.rs so keyboard slider events attach oninput cleanly."],
+  [791, "Replace body-wide has_concat heuristic in web/src/assets.rs::dynamic_asset_sources with field-, case-, use-, and stack-aware bytecode flow (preserving ternary local fallbacks, dynamic query/fragment suffixes, toString/toLowerCase/toUpperCase, Map/Filter end-of-callback jumps, compiled component props and scoped action-prop chains, slot_arm frames, lazy action analysis, and record-field precision without collecting unrelated fields or HTTP request args)."],
 ]
 
 [[piece]]
@@ -375,6 +376,7 @@ grow = [
   [183, "Classify UIKit/core-plan admission refusals as apple.check-failed (exit 1) and add opt-in Apple BoxShadowHost (apple/shadow/BoxShadowHost.swift) with Links.swift hooks and P9 zero-symbol isolation."],
   [445, "Fix Apple P0 FFI empty-text read, WorkerSession shown/carrier/timer/kept support and feature guards, gesture C header ABI, image-reports features, CoreText WhiteSpace enum, and account-origin record hardening."],
   [1, "Pump opt-in ibex-carrier inside SessionView.take() before exact_session_take so chained app.ts resources resolve immediately after async HTTP/timer deliveries (LLP 1208)."],
+  [7, "Rearm wake via rearmWakeIfClock() after pumpIbexCarrier(self) inside SessionView.take() (avoiding a second #if CLOCK branch and rearming on guarded exits) so newly enabled timed tasks are armed even when no visible revision is produced (LLP 1208)."],
 ]
 
 [[piece]]

@@ -2,6 +2,12 @@ import UIKit
 
 extension SessionView {
   @inline(__always)
+  func rearmWakeIfClock() {
+    #if CLOCK
+      wake.rearm(self)
+    #endif
+  }
+  @inline(__always)
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   @inline(__always)
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
@@ -35,10 +41,10 @@ extension SessionView {
         nextOpenFrame = nil
       }
     #endif
-    #if CLOCK
-      wake.rearm(self)
-    #endif
-    guard acknowledgement == nil, let session = session else { return }
+    guard acknowledgement == nil, let session = session else {
+      rearmWakeIfClock()
+      return
+    }
     #if RESIDENT
       let opening = nextOpenFrame
       nextOpenFrame = nil
@@ -46,6 +52,7 @@ extension SessionView {
     #endif
     fieldCompletionDidRun(session)
     _ = pumpIbexCarrier(self)
+    rearmWakeIfClock()
     #if CANVAS
       let taken = exact_canvas_take(session)
     #else
