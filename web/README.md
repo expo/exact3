@@ -438,11 +438,10 @@ so inserting an unused declaration preserves the output bytes. Source headers,
 request bodies and JSON pointers,
 routes, mutations and other operators are refused before publication.
 
-`src/resource.js` is the temporary hand-written machine: 12 lines / 3,846 raw
-bytes, separately from the 2,708 printed bytes in the feed's script.
-Those printed bytes include 173 fixed bytes of scalar/array validation primitives,
-authored on one Rust source line. The build tool's production ceiling counts Rust and hand-written JavaScript.
-The mutation slice uses 2,677 counted lines under a 2,704-line ceiling.
+`src/resource.js` keeps at most the last 64 entries of each diagnostic list.
+Use a capability's ticket for its identity, as positions in the list change.
+The request table holds capability keys weakly. A caller that retained a
+capability can still check a duplicate or late reply after it leaves the list.
 
 Each issued capability is a frozen, session-local object carrying session,
 generation, owner, ticket and one-shot kind. Metadata alone is not authority.
