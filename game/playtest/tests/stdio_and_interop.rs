@@ -205,6 +205,26 @@ fn run_stdio_jsonl_streams_capsule_replay_verify_held_save_and_pick_pixel() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn seeded_export_refuses_to_drop_an_unrecordable_input() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session
+        .message(exact_game_core::Player(0), "exact.dev/test", vec![])
+        .unwrap();
+    session.step(1).unwrap();
+    let before = session.save_bytes();
+    let reply = handle_json_line(&mut session, r#"{"op":"export_capsule"}"#);
+    assert!(
+        reply.contains("E0761"),
+        "export silently omitted a development command"
+    );
+    assert!(reply.contains(r#""may_have_applied":false"#));
+    assert_eq!(session.save_bytes(), before);
+}
+
+#[test]
 fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
     let args = CounterArgs::default();
     let mut sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();

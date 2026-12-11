@@ -202,11 +202,10 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         for step in 0..target_tick {
             while next_input < self.input_log.len() && self.input_log[next_input].enqueue.0 <= step
             {
-                let mut ev = self.input_log[next_input].event.clone();
-                if ev.at.0 < sim.tick().0 {
-                    ev.at = sim.tick();
-                }
-                let _ = sim.input(ev);
+                sim.input(self.input_log[next_input].event.clone())
+                    .map_err(|e| {
+                        PlaytestError::InputRefused(format!("recording tick {step}: {e}"))
+                    })?;
                 next_input += 1;
             }
             sim.step(1);

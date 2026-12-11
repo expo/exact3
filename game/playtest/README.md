@@ -25,6 +25,9 @@ The first replay checks that the wrong turn reproduces. The second compares it
 with the reference. Read `data.matched` for the verdict. A successful comparison
 returns `ok: true` even when the recordings differ.
 
+Export covers completed ticks. Step after queuing the last input to include it.
+If the recorder refuses an input, export fails and leaves the session unchanged.
+
 At `first_divergence_tick: "4"`, entity `0v0` moved in opposite directions.
 `detail` names its `Transform` field `0.translation.x` and gives the baseline
 value first. For a difference confined to inputs it shows the first changed
