@@ -982,6 +982,8 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(!applier.contains("snapshot.all.filter { set.contains($0) }"));
     assert!(applier.contains("for id in placementIds {"));
     assert!(applier.contains("reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)"));
+    assert!(applier.contains("dirtyScrollIds.insert(aid)"));
+    assert!(applier.contains("placementSet.formUnion(dirtyScrollIds)"));
     assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
 

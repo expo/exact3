@@ -98,14 +98,22 @@ extension SessionView {
       addGlyphTextTouched(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       // Also touch enclosing button views when a descendant text node updates (e.g. unstyled
-      // button title faces whose child text changed).
+      // button title faces whose child text changed), and mark any enclosing scroll container
+      // so `updateAppScrollExtent` refreshes `flippedDoc.frame.size` when descendants grow/shrink.
+      var dirtyScrollIds = Set<UInt32>()
       for id in Array(set) {
         var at = snapshot.parent(id)
+        var foundButton = false
         while at >= 0 {
           let aid = UInt32(at)
-          if let pn = snapshot.node(aid), pn.kind == SceneKind.button.rawValue {
-            set.insert(aid)
-            break
+          if let pn = snapshot.node(aid) {
+            if !foundButton && pn.kind == SceneKind.button.rawValue {
+              set.insert(aid)
+              foundButton = true
+            }
+            if pn.kind == SceneKind.scroll.rawValue || (pn.flags & SceneFlag.scrolls) != 0 {
+              dirtyScrollIds.insert(aid)
+            }
           }
           at = snapshot.parent(aid)
         }
@@ -113,8 +121,9 @@ extension SessionView {
       // `O(changed)` incremental touched list — never scan `snapshot.all` (`LLP 1253.000` D1).
       touched = Array(set)
       // Include direct children of any touched node whose parent container may have moved or
-      // had its child list altered, plus recycled nodes whose frames need updating.
+      // had its child list altered, plus enclosing scroll containers whose content extent changed.
       var placementSet = set
+      placementSet.formUnion(dirtyScrollIds)
       for id in set {
         for cid in snapshot.children(id) {
           placementSet.insert(cid)

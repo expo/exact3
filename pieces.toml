@@ -1677,6 +1677,7 @@ grow = [
   [151, "Eliminate O(N) incremental apply/reorder and key-listener scans in host/macos/swift/{Applier,Input,SessionView}.swift, track ExactWindow becomeKey/resignKey, and apply FieldHints correction_off/spelling_off on AppKit fields (LLP 1253.000)."],
   [131, "Add session-owned MacProjectedMenuItem and MacMainMenuController switching NSApp.mainMenu on ExactWindow activation and closure (LLP 1253.001 D2)."],
   [138, "Select Table::MenuCommand plans in host/macos/src/build.rs and project MenuCommand rows into MacMenuHost shortcutIndex and NSApp.mainMenu in links_optional.rs and Applier.swift (LLP 1253.001 D1)."],
+  [9, "Include enclosing scroll containers in incremental placementSet in Applier.swift so dynamic child growth updates SceneScrollView document extent (LLP 1253.000)."],
 ]
 
 [[piece]]
