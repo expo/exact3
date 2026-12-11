@@ -103,7 +103,11 @@ fn matchesFolder(e: Entry, f: string) -> bool:
   f == "all" ? !e.done : f == "pinned" ? (e.pinned && !e.done) : f == "done" ? e.done : (!e.done && e.folder == f)
 
 fn matchesQuery(e: Entry, q: string) -> bool:
-  q.trim() == "" || e.title.toLowerCase().includes(q.trim().toLowerCase()) || e.body.toLowerCase().includes(q.trim().toLowerCase()) || e.tags.toLowerCase().includes(q.trim().toLowerCase())
+  let needle = q.trim().toLowerCase()
+  needle == "" ||
+    e.title.toLowerCase().includes(needle) ||
+    e.body.toLowerCase().includes(needle) ||
+    e.tags.toLowerCase().includes(needle)
 
 fn folderCount(xs: Entry[], f: string) -> number:
   xs.filter(e => matchesFolder(e, f)).length
@@ -133,7 +137,28 @@ type PreviewLine = {
 
 fn parsePreviewLine(raw: string, i: number) -> PreviewLine:
   let s = raw.trim()
-  s == "" ? PreviewLine(idx=i, kind="blank", marker="", text="") : s.startsWith("### ") ? PreviewLine(idx=i, kind="h3", marker="", text=s.slice(4)) : s.startsWith("## ") ? PreviewLine(idx=i, kind="h2", marker="", text=s.slice(3)) : s.startsWith("# ") ? PreviewLine(idx=i, kind="h1", marker="", text=s.slice(2)) : (s.startsWith("- ") || s.startsWith("* ")) ? PreviewLine(idx=i, kind="bullet", marker="•", text=s.slice(2)) : (s.startsWith("1. ") || s.startsWith("2. ") || s.startsWith("3. ") || s.startsWith("4. ") || s.startsWith("5. ") || s.startsWith("6. ") || s.startsWith("7. ") || s.startsWith("8. ") || s.startsWith("9. ")) ? PreviewLine(idx=i, kind="numbered", marker=s.slice(0, 2), text=s.slice(3)) : PreviewLine(idx=i, kind="p", marker="", text=s)
+  if s == "":
+    PreviewLine(idx=i, kind="blank", marker="", text="")
+  elif s.startsWith("### "):
+    PreviewLine(idx=i, kind="h3", marker="", text=s.slice(4))
+  elif s.startsWith("## "):
+    PreviewLine(idx=i, kind="h2", marker="", text=s.slice(3))
+  elif s.startsWith("# "):
+    PreviewLine(idx=i, kind="h1", marker="", text=s.slice(2))
+  elif s.startsWith("- ") || s.startsWith("* "):
+    PreviewLine(idx=i, kind="bullet", marker="•", text=s.slice(2))
+  elif s.startsWith("1. ") ||
+    s.startsWith("2. ") ||
+    s.startsWith("3. ") ||
+    s.startsWith("4. ") ||
+    s.startsWith("5. ") ||
+    s.startsWith("6. ") ||
+    s.startsWith("7. ") ||
+    s.startsWith("8. ") ||
+    s.startsWith("9. "):
+    PreviewLine(idx=i, kind="numbered", marker=s.slice(0, 2), text=s.slice(3))
+  else:
+    PreviewLine(idx=i, kind="p", marker="", text=s)
 
 fn previewLines(body: string) -> PreviewLine[]:
   body.trim() == "" ? [] : body.slice(0, 8192).split("\n").slice(0, 256).map((line, i) => parsePreviewLine(line, i))
@@ -154,7 +179,7 @@ fn sortEntries(xs: Entry[]) -> Entry[]:
   xs.filter(e => e.pinned).concat(xs.filter(e => !e.pinned))
 
 component Fieldbook:
-  state entries = initialEntries()
+  state entries: Entry[256] = initialEntries().slice(0, 256)
   state nextId = 8
   state activeFolder = "all"
   state query = ""
@@ -300,7 +325,7 @@ component Fieldbook:
       pinned=false,
       done=false
     )
-    entries = [item].concat(entries)
+    entries = [item].concat(entries).slice(0, 256)
     nextId = id + 1
     selectedId = id
     activeFolder = activeFolder == "done" ? "all" : activeFolder
@@ -320,7 +345,7 @@ component Fieldbook:
         pinned=false,
         done=currentDone
       )
-      entries = [copy].concat(entries)
+      entries = [copy].concat(entries).slice(0, 256)
       nextId = id + 1
       selectedId = id
       statusNote = "Duplicated note"

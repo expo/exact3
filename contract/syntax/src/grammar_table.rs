@@ -116,6 +116,11 @@ pub const OPERATORS: &[&str] = &[
     "!", "&", "|", "@",
 ];
 
+/// Infix operators that continue an expression across a newline at the end of a line (`LLP 1254.000` D2).
+/// Explicitly excludes `:`, `?`, `<`, `>`, and `%` so block headers, option types, generics, and units stay unambiguous.
+pub const CONTINUATION_OPERATORS: &[&str] =
+    &["||", "&&", "??", "+", "-", "*", "/", "==", "!=", "<=", ">="];
+
 /// Interactive pseudo-state names admitted in `style` and element blocks.
 pub const STATE_PSEUDOS: &[&str] = &[
     "hover",

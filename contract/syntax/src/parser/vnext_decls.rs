@@ -242,7 +242,8 @@ impl Parser<'_> {
         Ok(names)
     }
 
-    /// Parse multi-line `fn` body supporting sequential `let x = expr` bindings before final expr.
+    /// Parse multi-line `fn` body supporting sequential `let x = expr` bindings before a final
+    /// expression or indented `if`/`elif`/`else` expression (`LLP 1254.000` D1).
     pub(super) fn parse_indented_fn_body(&mut self) -> R<Expr> {
         let mut lets: Vec<(String, Expr, Span)> = Vec::new();
         while self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
@@ -253,10 +254,15 @@ impl Parser<'_> {
             self.newline()?;
             lets.push((lname, val, lspan));
         }
-        let mut body = self.expr()?;
-        if !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
-            self.newline()?;
-        }
+        let mut body = if self.at_ident("if") {
+            self.parse_fn_if_expr("if")?
+        } else {
+            let e = self.expr()?;
+            if !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+                self.newline()?;
+            }
+            e
+        };
         if !matches!(self.peek_kind(), TokenKind::Dedent) {
             return self.err(
                 "syntax-expected-expression",
@@ -273,6 +279,57 @@ impl Parser<'_> {
             };
         }
         Ok(body)
+    }
+
+    /// Parse an indented `if` / `elif` / `else` expression inside a `fn` body, desugaring
+    /// directly to `Expr::Ternary` (`LLP 1254.000` D1).
+    fn parse_fn_if_expr(&mut self, kw: &'static str) -> R<Expr> {
+        let span = self.expect_word(kw)?;
+        let cond = self.expr()?;
+        self.eat_block_colon_newline()?;
+        if !matches!(self.peek_kind(), TokenKind::Indent) {
+            return Err(SyntaxError {
+                id: "syntax-empty-block",
+                message: format!("`{kw}` expression needs an indented body"),
+                span,
+            });
+        }
+        self.next(); // Indent
+        let then_expr = self.parse_indented_fn_body()?;
+        self.skip_newlines();
+        let else_expr = if self.at_ident("elif") {
+            self.parse_fn_if_expr("elif")?
+        } else if self.at_ident("else") {
+            let else_span = self.next().span;
+            if self.at_ident("if") {
+                return self.err(
+                    "syntax-legacy-else-if",
+                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                );
+            }
+            self.eat_block_colon_newline()?;
+            if !matches!(self.peek_kind(), TokenKind::Indent) {
+                return Err(SyntaxError {
+                    id: "syntax-empty-block",
+                    message: "`else` expression needs an indented body".into(),
+                    span: else_span,
+                });
+            }
+            self.next(); // Indent
+            self.parse_indented_fn_body()?
+        } else {
+            return Err(SyntaxError {
+                id: "syntax-expected",
+                message: "an `if` expression inside `fn` requires a final `else:` arm".into(),
+                span,
+            });
+        };
+        Ok(Expr::Ternary(
+            Box::new(cond),
+            Box::new(then_expr),
+            Box::new(else_expr),
+            span,
+        ))
     }
 
     /// Parse vNext `style` forms:

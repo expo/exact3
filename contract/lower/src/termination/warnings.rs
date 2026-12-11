@@ -121,6 +121,13 @@ pub(super) fn format_for(
                 message.push_str(", then rebuild: what the limit hid is reported next.");
             } else if analysis.is_none() {
                 remedies(&mut message, estimate.remedies);
+                if estimate.remedies.contains(Remedy::List)
+                    && bound_has_state_input(&estimate.steps)
+                {
+                    message.push_str(
+                        " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.",
+                    );
+                }
             }
             if incomplete {
                 message.push_str(INCOMPLETE_REMEDY);
@@ -202,6 +209,26 @@ fn remedies(message: &mut String, remedies: super::Remedies) {
     }
     for (_, suggestion) in caps {
         message.push_str(suggestion);
+    }
+}
+
+fn bound_has_state_input(bound: &Bound) -> bool {
+    let is_state = |input: &Input| {
+        matches!(
+            input,
+            Input::Slot(_)
+                | Input::CarriedState(_)
+                | Input::PersistedState(_)
+                | Input::LateState(_)
+        )
+    };
+    match bound {
+        Bound::FromInput(input) => is_state(input),
+        Bound::FromInputs(inputs) => {
+            let mut v = Visits::default();
+            inputs.values_counted(&mut v).iter().any(is_state)
+        }
+        Bound::AtMost(_) => false,
     }
 }
 

@@ -7,7 +7,7 @@
 //! are suppressed while `Newline` is preserved so braced blocks are
 //! indent-insensitive and terminate statements cleanly on line breaks.
 
-use crate::grammar_table::{is_top_level_keyword, OPERATORS};
+use crate::grammar_table::{is_top_level_keyword, CONTINUATION_OPERATORS, OPERATORS};
 use crate::lex_raw::{scan_raw, split_unit_number, RawKind, RawToken};
 use crate::Span;
 
@@ -130,6 +130,7 @@ impl Lexer {
         let mut out = Vec::with_capacity(raw.len() / 2 + 8);
         let mut indents: Vec<usize> = vec![0];
         let mut delims: Vec<Delim> = Vec::new();
+        let mut continued = false;
         let mut errors = Vec::new();
 
         // Partition raw tokens into physical lines.
@@ -154,9 +155,11 @@ impl Lexer {
                 &mut out,
                 &mut indents,
                 &mut delims,
+                &mut continued,
             ) {
                 if out.len() > before {
                     delims.clear();
+                    continued = false;
                     out.push(Token {
                         kind: TokenKind::Newline,
                         span: e.span,
@@ -206,6 +209,7 @@ impl Lexer {
         out: &mut Vec<Token>,
         indents: &mut Vec<usize>,
         delims: &mut Vec<Delim>,
+        continued: &mut bool,
     ) -> Result<(), LexError> {
         let line_no = origin.line + line_i;
         let col_offset = if line_i == 0 {
@@ -278,7 +282,9 @@ impl Lexer {
             }
         }
 
-        if delims.is_empty() {
+        let was_continued = *continued;
+        *continued = false;
+        if delims.is_empty() && !was_continued {
             let indent_span = Span {
                 source_id: origin.source_id,
                 ..Span::point(line_no, first_col)
@@ -513,11 +519,19 @@ impl Lexer {
         }
 
         // Preserve Newline at top level AND directly inside `{ ... }`,
-        // suppressing only inside `(...)` and `[...]`.
+        // suppressing inside `(...)` / `[...]` or after a trailing binary continuation operator (`LLP 1254.000` D2).
         let in_paren_or_bracket = delims
             .iter()
             .any(|d| matches!(d, Delim::Paren | Delim::Bracket));
-        if !in_paren_or_bracket {
+        let trailing_op = !in_paren_or_bracket
+            && delims.is_empty()
+            && matches!(
+                out.last().map(|t| &t.kind),
+                Some(TokenKind::Punct(op)) if CONTINUATION_OPERATORS.contains(op)
+            );
+        if trailing_op {
+            *continued = true;
+        } else if !in_paren_or_bracket {
             let eol_col = line_raw[code_end - 1].col
                 + col_offset
                 + (line_raw[code_end - 1].end - line_raw[code_end - 1].start);
