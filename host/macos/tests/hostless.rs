@@ -1369,6 +1369,8 @@ fn llp_1258_000_macos_world_lifecycle_and_snapshot_links_hold() {
 
     assert!(session_swift.contains("\"world_snapshot_captured\""));
     assert!(session_swift.contains("cleanupMacWorldSnapshot"));
+    // A snapshot must yield the main queue for pending image completions.
+    assert!(!session_swift.contains("RunLoop.main.run("));
 }
 
 #[test]
