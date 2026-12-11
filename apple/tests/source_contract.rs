@@ -171,6 +171,7 @@ fn swift_files_are_formatted() {
         "image-pipeline",
         "video",
         "glass",
+        "shadow",
         "tabs",
         "fonts",
         "worker",

@@ -37,6 +37,7 @@ extension SessionView {
     resetRecycledLabel(self, view)
     resetRecycledVideo(self, view)
     resetRecycledMaterial(self, id, view)
+    resetRecycledBoxShadow(self, id)
   }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
@@ -183,3 +184,5 @@ private func resetRecycledLabel<T: UIView>(_: T, _: UIView) {}
 private func resetRecycledVideo<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func resetRecycledMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always)
+private func resetRecycledBoxShadow<T: UIView>(_: T, _: UInt32) {}

@@ -2787,6 +2787,51 @@
       }
     },
     {
+      "name": "BoxShadow",
+      "rows": "shadows",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "offset_x",
+          "f32"
+        ],
+        [
+          "offset_y",
+          "f32"
+        ],
+        [
+          "blur",
+          "f32"
+        ],
+        [
+          "spread",
+          "f32"
+        ],
+        [
+          "light",
+          "u32"
+        ],
+        [
+          "dark",
+          "u32"
+        ]
+      ],
+      "raises": {
+        "uikit": "Layer",
+        "appkit": "Layer",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
@@ -2969,6 +3014,11 @@
       "font_family",
       "font_variant_numeric",
       "text_decoration_line",
+      "text_transform",
+      "box_shadow",
+      "cursor",
+      "content_visibility",
+      "contain_intrinsic_height",
       "direction"
     ],
     "heading": [
@@ -2989,6 +3039,7 @@
       "font_family",
       "font_variant_numeric",
       "text_decoration_line",
+      "text_transform",
       "direction"
     ],
     "images": [
@@ -3005,6 +3056,7 @@
       "font_family",
       "font_variant_numeric",
       "text_decoration_line",
+      "text_transform",
       "direction"
     ]
   },
@@ -3401,8 +3453,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 33,
-  "admission_version": 34,
+  "native_version": 35,
+  "admission_version": 36,
   "field_traits": {
     "content": [
       [
@@ -3732,7 +3784,8 @@
     "pointer_events": "effects",
     "scroll_snap_type": "snap",
     "scroll_snap_align": "snap",
-    "glass_tint": "material"
+    "glass_tint": "material",
+    "box_shadow": "shadows"
   },
   "appearance_sources": {
     "hit-testing": "https://developer.apple.com/documentation/uikit/uiview/hittest(_:with:)",
@@ -3779,8 +3832,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 109,
-  "native_vector_version": 119,
-  "admission_vector_version": 120,
+  "native_vector_version": 121,
+  "admission_vector_version": 122,
   "vector_kinds": [
     {
       "name": "Svg",

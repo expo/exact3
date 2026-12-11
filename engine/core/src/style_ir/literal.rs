@@ -390,6 +390,10 @@ pub fn value_in(
             .iter()
             .position(|&word| word == s)
             .map(|i| V::Keyword(i as u16)),
+        (P::TEXT_TRANSFORM, Literal::Str(s)) => ["none", "uppercase", "lowercase", "capitalize"]
+            .iter()
+            .position(|&word| word == s)
+            .map(|i| V::Keyword(i as u16)),
         (P::FONT_FAMILY, Literal::Str(s)) => match s.trim() {
             "system-ui" => Some(V::Keyword(0)),
             "ui-sans-serif" => Some(V::Keyword(1)),

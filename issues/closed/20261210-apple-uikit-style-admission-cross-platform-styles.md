@@ -1,6 +1,7 @@
 # UIKit style admission refuses common cross-platform CSS styles (`cursor`, `text-transform`, `box-shadow`, `content-visibility`, `contain-intrinsic-height`) on iOS
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Admitted `cursor`, `content-visibility`, and `contain-intrinsic-height` as UIKit no-ops, added `text-transform` (`uppercase`, `lowercase`, `capitalize`, `none`) through `engine/core`, `engine/core-plan`, `engine/core-layout`, and `engine/core-engine`, and added opt-in `Table::BoxShadow` projection with `apple/shadow/BoxShadowHost.swift` (`CALayer` shadow carrier linked only when `plan_uses_box_shadow` is true, 0 B on non-shadow apps).
 **Systems:** apple/tool (`selection.rs`), apple/stamp (`classify.rs`), scene (`tables/scene.json`), apple/swift
 **Author:** audit
 **Date:** 2026-12-10

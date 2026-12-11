@@ -1,6 +1,7 @@
 # `exact-apple-tool build` classifies user-authored plan/style admission refusals as internal error (exit 4) instead of `apple.check-failed` (exit 1)
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** UIKit style/kind admission refusals and iOS core-engine admission refusals in `apple/tool/src/build.rs` now return `Failure::finding(..., &fix)` (`apple.check-failed`, exit code 1) instead of `Failure::Internal` (exit code 4), verified by `apple/tool/src/lib_tests.rs::build_request_checks_the_plan_before_prebuilding`.
 **Systems:** apple/tool (`build.rs`, `failure.rs`, `build/resident.rs`)
 **Author:** audit
 **Date:** 2026-12-10

@@ -1,6 +1,7 @@
 # Static-web resource JSON decode failures silently leave views on `else empty()` with no diagnostic console message
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** In static-web development builds (`web/src/sources.rs::wire_unhandled_failure_log`), resource decode, shape, HTTP, and network failures whose resource never observes `failed(res)` or `failure(res)` now log `exact: unhandled resource failure [...] ...` via `console.error`, while preserving fail-closed behavior and 0 B overhead in release builds (`P9`), verified by `web/tests/sources.rs::dev_logs_unhandled_resource_decode_failure_and_release_omits_logger`.
 **Systems:** web (`sources.rs`, `resource.rs`)
 **Author:** audit
 **Date:** 2026-12-10

@@ -36,6 +36,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub images: bool,
     pub video: bool,
     pub material: bool,
+    pub box_shadow: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub app_fonts: &'a [String],
@@ -561,6 +562,13 @@ fn link_and_finalize(
         .collect();
     if !ctx.material && !material_roots.is_empty() {
         return Err(format!("an app without glass/materials reaches {material_roots:?}; select GlassHost.swift only by use").into());
+    }
+    let shadow_roots: Vec<&str> = ["BoxShadowHost"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.box_shadow && !shadow_roots.is_empty() {
+        return Err(format!("an app without box-shadow reaches {shadow_roots:?}; select BoxShadowHost.swift only by use").into());
     }
     let tab_bar_roots: Vec<&str> = ["TabBarHost", "UITabAccessory"]
         .into_iter()

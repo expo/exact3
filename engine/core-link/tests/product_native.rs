@@ -342,3 +342,44 @@ fn ios_literal_admission_admits_hr_form_controls_textarea_rows_and_fixed_forma_t
         .height;
     assert!(h6 > h2 * 2, "rows=6 ({h6}) must exceed 2x rows=2 ({h2})");
 }
+
+#[test]
+fn cross_platform_styles_admit_on_ios_and_transform_text() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column cursor="pointer" box-shadow="0 2px 6px rgba(0, 0, 0, 0.12)" content-visibility="auto" contain-intrinsic-height="auto 320px":
+      text "hello world" text-transform="uppercase"
+      text "HELLO WORLD" text-transform="lowercase"
+      text "hello world" text-transform="capitalize"
+"#,
+    )
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false)
+        .expect("cursor, box-shadow, text-transform, content-visibility, and contain-intrinsic-height must admit on iOS");
+    assert!(exact_core_link::plan_uses_box_shadow(&plan));
+
+    let none_shadow = contract::compile(
+        "component App:\n  view:\n    box box-shadow=\"none\":\n      text \"plain\"\n",
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_box_shadow(&none_shadow));
+
+    // Verify CoreSession computes text-transform styles and apply_text_transform transforms text.
+    let session = exact_core_link::boot(
+        plan,
+        3,
+        exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64),
+        exact_core_plan::StyleColumn::Ios,
+    )
+    .unwrap();
+    let texts: Vec<_> = [(1, "hello world"), (2, "HELLO WORLD"), (3, "hello world")]
+        .into_iter()
+        .map(|(i, raw)| {
+            let row = session.reader().node_at(i).unwrap();
+            let style = session.core().computed_style(row.id).unwrap();
+            exact_core::style_ir::apply_text_transform(raw, style.text_transform()).into_owned()
+        })
+        .collect();
+    assert_eq!(texts, vec!["HELLO WORLD", "hello world", "Hello World"]);
+}

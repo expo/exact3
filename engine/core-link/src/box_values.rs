@@ -34,6 +34,7 @@ pub(super) fn supports(p: P) -> bool {
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW
                 | P::TEXT_DECORATION_LINE
+                | P::TEXT_TRANSFORM
                 | P::OPACITY
         )
 }

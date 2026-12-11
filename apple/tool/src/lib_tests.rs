@@ -155,10 +155,27 @@ fn build_request_checks_the_plan_before_prebuilding() {
     )
     .unwrap();
     let invalid = build_request_from(&request, &unsupported, prebuild_probe);
-    fs::remove_dir_all(staging).unwrap();
+    assert_eq!(invalid.findings[0].class, exact_diag::Class::Finding);
+    assert_eq!(invalid.findings[0].id, "apple.check-failed");
     assert_eq!(
         invalid.findings[0].message,
         "UIKit cannot present overflow_wrap on plan node 0; remove those styles or add their scene and applier translation"
+    );
+
+    // Cross-platform styles (cursor, text-transform, box-shadow, content-visibility,
+    // contain-intrinsic-height) must pass both UIKit and core-plan admission on iOS.
+    let cross_platform = staging.join("app.contract");
+    fs::write(
+        &cross_platform,
+        "component Hello:\n  view:\n    column cursor=\"pointer\" box-shadow=\"0 1px 3px rgba(0,0,0,0.08)\" content-visibility=\"auto\" contain-intrinsic-height=\"auto 320px\":\n      text \"Hello\" text-transform=\"uppercase\"\n",
+    )
+    .unwrap();
+    let admitted = build_request_from(&request, &cross_platform, prebuild_probe);
+    fs::remove_dir_all(staging).unwrap();
+    assert_eq!(
+        admitted.findings[0].message, PREBUILD,
+        "cross-platform styles should reach prebuild: {:?}",
+        admitted.findings
     );
 
     let prepared = build_request_from(&request, &accepted, prebuild_probe);

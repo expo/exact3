@@ -676,6 +676,7 @@ extension SessionView {
       detachGestureBridge(id)
       retireVideo(self, view)
       retireMaterial(self, id, view)
+      retireBoxShadowHook(self, id)
       retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
@@ -689,6 +690,7 @@ extension SessionView {
           paintCache.removeValue(forKey: ObjectIdentifier(layer))
           if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
         }
+        retireBoxShadowHook(self, id)
       #endif
     #else
       if let view = views.removeValue(forKey: id), !poolRemovedView(id, view) {
@@ -699,6 +701,7 @@ extension SessionView {
           paintCache.removeValue(forKey: ObjectIdentifier(layer))
           poolRemovedLayer(layer)
         }
+        retireBoxShadowHook(self, id)
       #endif
     #endif
   }
@@ -1073,6 +1076,7 @@ extension SessionView {
         }
         frameLayer(layer, frame)
       }
+      mountBoxShadowHook(self, id)
     #endif
     return target
   }
@@ -1116,3 +1120,5 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
   _: T, _: UInt32, _: UIView, _: CGRect, _: Bool
 ) -> Bool { false }
 @inline(__always) private func retireTabBarAccessoryHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}

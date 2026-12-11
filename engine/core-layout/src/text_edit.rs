@@ -32,6 +32,18 @@ impl fmt::Debug for DriverText {
 }
 
 impl DriverText {
+    pub(super) fn from_owned(value: String) -> Self {
+        if value.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Rc::new(TextData {
+                value,
+                lengths: Box::new([]),
+                collapsed: 0,
+            })))
+        }
+    }
+
     async fn summarize(&self, slices: &LayoutCheckpoints) -> Result<Option<Self>, CoreFault> {
         let Some(data) = self.0.as_ref().filter(|data| data.lengths.is_empty()) else {
             return Ok(None);

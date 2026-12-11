@@ -1,6 +1,37 @@
 use super::{ComputedStyle, StylePropId as P, StyleValue as V};
 use crate::CoreFault;
 
+/// Apply CSS `text-transform` (`0=none, 1=uppercase, 2=lowercase, 3=capitalize`) to `text`
+/// (LLP 1064 D5). Zero allocation when `transform == 0`.
+pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_, str> {
+    use alloc::{borrow::Cow, string::String};
+    match transform {
+        1 => Cow::Owned(text.to_uppercase()),
+        2 => Cow::Owned(text.to_lowercase()),
+        3 => {
+            let mut out = String::with_capacity(text.len());
+            let mut at_word = true;
+            for ch in text.chars() {
+                if ch.is_alphanumeric() {
+                    if at_word {
+                        for up in ch.to_uppercase() {
+                            out.push(up);
+                        }
+                        at_word = false;
+                    } else {
+                        out.push(ch);
+                    }
+                } else {
+                    out.push(ch);
+                    at_word = true;
+                }
+            }
+            Cow::Owned(out)
+        }
+        _ => Cow::Borrowed(text),
+    }
+}
+
 #[cfg(exact_typography)]
 const ANCESTOR_DECORATION: P = P(0x7ffc);
 
@@ -17,6 +48,8 @@ pub struct TypographyRows {
     pub hyphens: u8,
     /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
+    /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
+    pub text_transform: u8,
 }
 
 impl ComputedStyle {
@@ -45,6 +78,13 @@ impl ComputedStyle {
         self.typography().decoration
     }
 
+    pub fn text_transform(&self) -> u8 {
+        match self.extension(P::TEXT_TRANSFORM) {
+            Some(V::Keyword(k)) => k as u8,
+            _ => 0,
+        }
+    }
+
     pub fn opacity(&self) -> f32 {
         f32::from(self.opacity_u8) / 255.0
     }
@@ -63,6 +103,7 @@ impl ComputedStyle {
                 (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
                 (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
                 (P::TEXT_WRAP_STYLE, Some(V::Keyword(n))) => rows.text_wrap_style = n as u8,
+                (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
                 _ => continue,
             }
         }
@@ -96,6 +137,7 @@ impl ComputedStyle {
             P::OVERFLOW_WRAP,
             P::HYPHENS,
             P::TEXT_WRAP_STYLE,
+            P::TEXT_TRANSFORM,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -112,6 +154,7 @@ impl ComputedStyle {
             P::OVERFLOW_WRAP,
             P::HYPHENS,
             P::TEXT_WRAP_STYLE,
+            P::TEXT_TRANSFORM,
         ] {
             if let Some(value) = parent.extension(p).filter(|_| self.extension(p).is_none()) {
                 self.set_extension(p, value)?;

@@ -192,6 +192,7 @@ pub fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::TEXT_TRANSFORM
                 | P::OPACITY
         )
 }

@@ -302,6 +302,56 @@ pub(super) fn project_vector_paint(
     Ok(())
 }
 
+#[cfg(exact_canvas_images)]
+pub(super) fn raster_tint(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    row: &exact_core::scene_delta::TextNode,
+    tint: exact_core_plan::paint::Tint,
+) -> Result<[u32; 2], String> {
+    use exact_core_plan::paint::Tint;
+    let role = match tint {
+        Tint::Pair(pair) => return Ok(pair),
+        Tint::Role(id) => id,
+        Tint::Current => match row.layout {
+            Some(layout) if layout.text.role_ink() => layout.color as u8,
+            Some(layout) if layout.text.colour() => {
+                return Ok(layout.text.ink(layout.color, layout.dark));
+            }
+            _ => {
+                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+                {
+                    exact_scene::ColourRole::CanvasText as u8
+                }
+                #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+                {
+                    return Err("raster tint needs a scene colour role".into());
+                }
+            }
+        },
+    };
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+    {
+        use exact_scene::{ColourRole, ColourRoles, Side};
+        let (row, _) = ColourRoles::of_mut(sides)
+            .entry(node.into())
+            .or_insert_with(|| {
+                (
+                    ColourRoles {
+                        node,
+                        ..Default::default()
+                    },
+                    String::new(),
+                )
+            });
+        row.tint = ColourRole::of(role.into()).ok_or("unknown raster tint role")?;
+    }
+    #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+    return Err(format!("raster tint requires colour role {role}"));
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+    Ok([0; 2])
+}
+
 #[cfg(feature = "development")]
 pub(super) fn unsupported_colours(plan: &exact_plan::Plan) -> Vec<(u32, &'static str, String)> {
     use exact_core_plan::vocab::StyleId;

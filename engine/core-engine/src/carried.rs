@@ -268,6 +268,37 @@ pub(super) fn material_row(
     ))
 }
 
+/// First visible outer `box-shadow` layer projected onto `Table::BoxShadow` for UIKit `CALayer`.
+#[cfg(exact_native)]
+pub(super) fn box_shadow_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) -> Option<exact_scene::BoxShadow> {
+    let paint = paint?;
+    let layers = paint
+        .owned_shadows
+        .as_ref()
+        .map_or(paint.shadows, |list| list.layers());
+    let layer = layers.iter().find(|s| !s.inset)?;
+    let [light, dark] = match layer.colour {
+        exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
+        exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
+    };
+    if (light | dark) & 0xff == 0 {
+        return None;
+    }
+    let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
+    Some(exact_scene::BoxShadow::new(
+        node,
+        if x.is_finite() { x } else { 0.0 },
+        if y.is_finite() { y } else { 0.0 },
+        if blur.is_finite() { blur.max(0.0) } else { 0.0 },
+        if spread.is_finite() { spread } else { 0.0 },
+        light,
+        dark,
+    ))
+}
+
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
 pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
     use exact_core::scene_delta::columns::Value;

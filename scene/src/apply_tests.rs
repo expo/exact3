@@ -276,6 +276,7 @@ pub(super) fn populate_all_sides_for_node(
             key,
             (TabBarItem { node, bar: outlet, ..TabBarItem::default() }, String::new()),
         );
+        sides.shadows.insert(key, (BoxShadow { node, ..BoxShadow::default() }, String::new()));
         sides.viewports.insert(key, (ViewportFit { node, cover: 0 }, String::new()));
         sides.covered.insert(key, (Covered { node, whole: 0 }, String::new()));
     }

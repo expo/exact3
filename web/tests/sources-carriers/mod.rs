@@ -97,7 +97,7 @@ fn seeded_source_hooks_refuse_duplicate_and_missing_anchors() {
     .unwrap();
     let plan = crate::plan::Plan::new(&plan);
     let runtime = crate::mutation::full_transaction();
-    let emit = |runtime| wire(&plan, runtime, &Default::default(), false);
+    let emit = |runtime| wire(&plan, runtime, &Default::default(), false, false);
     for hook in [
         "release();scan(true);verdict='Accepted';",
         "forced.clear();scan(false);verdict=",
@@ -131,7 +131,7 @@ fn seeded_graphql_reply_hook_requires_exactly_one_anchor() {
         let plan = crate::plan::Plan::new(&plan);
         // A GraphQL read alone selects the turn whose failures carry the service's message.
         assert_eq!(crate::resource::transactional(&plan), graphql);
-        let emit = |runtime| wire(&plan, runtime, &Default::default(), false);
+        let emit = |runtime| wire(&plan, runtime, &Default::default(), false, false);
         let wired = emit(runtime.clone()).unwrap();
         assert_eq!(wired.matches(envelope).count(), graphql as usize);
         if graphql {
@@ -443,7 +443,7 @@ fn seeded_requests_clock_release_hook_is_required_once() {
         contract::compile(include_str!("../../../apps/web-fixture/clock/app.contract")).unwrap();
     let plan = crate::plan::Plan::new(&plan);
     let runtime = crate::mutation::full_transaction();
-    let emit = |runtime| wire(&plan, runtime, &Default::default(), false);
+    let emit = |runtime| wire(&plan, runtime, &Default::default(), false, false);
     assert!(emit(runtime.clone()).is_ok());
     let hook = "/*clock.release*/release();scan(true);verdict='Accepted';";
     assert_eq!(runtime.matches(hook).count(), 1);

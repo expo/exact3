@@ -8,7 +8,7 @@ mod typography;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, vec::Vec};
-pub use typography::TypographyRows;
+pub use typography::{apply_text_transform, TypographyRows};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StylePropId(pub u16);
@@ -84,7 +84,8 @@ impl StylePropId {
     pub const OVERFLOW_WRAP: Self = Self(68);
     pub const HYPHENS: Self = Self(69);
     pub const TEXT_WRAP_STYLE: Self = Self(70);
-    const LAST: Self = Self::TEXT_WRAP_STYLE;
+    pub const TEXT_TRANSFORM: Self = Self(71);
+    const LAST: Self = Self::TEXT_TRANSFORM;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -200,6 +201,7 @@ impl StylePropId {
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
             Self::OVERFLOW_WRAP | Self::HYPHENS => matches!(v, Keyword(0..=2)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=1)),
+            Self::TEXT_TRANSFORM => matches!(v, Keyword(0..=3)),
             Self::ASPECT_RATIO => match v {
                 Auto => true,
                 Ratio([w, h]) | AutoRatio([w, h]) => {
@@ -1370,7 +1372,8 @@ impl ComputedStyle {
                 | P::ASPECT_RATIO
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
-                | P::TEXT_WRAP_STYLE,
+                | P::TEXT_WRAP_STYLE
+                | P::TEXT_TRANSFORM,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

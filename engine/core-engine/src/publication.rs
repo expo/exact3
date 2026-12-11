@@ -872,6 +872,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(not(exact_canvas_images))]
         let tinted = false;
         #[cfg(exact_native)]
+        if let Some(shadow) = crate::carried::box_shadow_row(node, paint.as_ref()) {
+            side(sides, shadow);
+        }
+        #[cfg(exact_native)]
         let has_material = SELECT & exact_core_plan::CARRIED != 0
             && if let Some(mat) = crate::carried::material_row(
                 node,
@@ -1045,7 +1049,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     paint
                         .as_ref()
                         .and_then(|p| p.tint)
-                        .map(|t| raster_tint(sides, node, row, t))
+                        .map(|t| crate::border::raster_tint(sides, node, row, t))
                         .transpose()?
                 };
                 if fit != 0 || tint.is_some() {
@@ -1108,6 +1112,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             side(sides, exact_scene::Heading::new(node, level, size, weight));
         }
         if let Some(text) = fields.text {
+            let transform = (kind == Kind::Text)
+                .then(|| computed_style.as_deref().map_or(0, |s| s.text_transform()))
+                .unwrap_or(0);
+            let text = if transform != 0 {
+                exact_core::style_ir::apply_text_transform(&text, transform).into_owned()
+            } else {
+                text
+            };
             insert(sides, Text::new(node), text);
         }
         #[cfg(exact_tier2_text)]
@@ -1436,54 +1448,4 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
         }
     }
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
-}
-
-#[cfg(exact_canvas_images)]
-fn raster_tint(
-    sides: &mut exact_scene::Sides,
-    node: u32,
-    row: &TextNode,
-    tint: exact_core_plan::paint::Tint,
-) -> Result<[u32; 2], String> {
-    use exact_core_plan::paint::Tint;
-    let role = match tint {
-        Tint::Pair(pair) => return Ok(pair),
-        Tint::Role(id) => id,
-        Tint::Current => match row.layout {
-            Some(layout) if layout.text.role_ink() => layout.color as u8,
-            Some(layout) if layout.text.colour() => {
-                return Ok(layout.text.ink(layout.color, layout.dark));
-            }
-            _ => {
-                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-                {
-                    exact_scene::ColourRole::CanvasText as u8
-                }
-                #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-                {
-                    return Err("raster tint needs a scene colour role".into());
-                }
-            }
-        },
-    };
-    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-    {
-        use exact_scene::{ColourRole, ColourRoles, Side};
-        let (row, _) = ColourRoles::of_mut(sides)
-            .entry(node.into())
-            .or_insert_with(|| {
-                (
-                    ColourRoles {
-                        node,
-                        ..Default::default()
-                    },
-                    String::new(),
-                )
-            });
-        row.tint = ColourRole::of(role.into()).ok_or("unknown raster tint role")?;
-    }
-    #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-    return Err(format!("raster tint requires colour role {role}"));
-    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-    Ok([0; 2])
 }

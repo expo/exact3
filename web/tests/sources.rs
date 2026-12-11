@@ -490,3 +490,114 @@ fn sources_without_a_session_origin_keep_the_absolute_address_rule() {
     let errors = contract::compile(&s).unwrap_err();
     assert!(errors.message.contains("the URL is absolute"), "{errors:?}");
 }
+
+#[test]
+fn dev_logs_unhandled_resource_decode_failure_and_release_omits_logger() {
+    let silent = r#"type Item = {
+  id: string,
+  badge: string,
+}
+source fetchItems() -> Item[]:
+  url "https://sources.example/items"
+component App:
+  resource items = fetchItems() as shape Item[] else empty()
+  view:
+    column:
+      for item in items key=item.id:
+        text item.badge
+"#;
+    let observed = r#"type Item = {
+  id: string,
+  badge: string,
+}
+source fetchItems() -> Item[]:
+  url "https://sources.example/items"
+component App:
+  resource items = fetchItems() as shape Item[] else empty()
+  view:
+    column:
+      if failed(items):
+        text "failed"
+      for item in items key=item.id:
+        text item.badge
+"#;
+
+    // Release omits the unhandled failure logger (P9: 0 B release cost).
+    let rel_html = build_mode(silent, false);
+    assert!(
+        !rel_html.contains("exact: unhandled resource failure"),
+        "release build must not emit dev resource failure logger"
+    );
+
+    // Development emits console.error for resources that do not read failed()/failure().
+    let dev_html = build_mode(silent, true);
+    assert!(
+        dev_html.contains("exact: unhandled resource failure"),
+        "development build must log unhandled resource failures"
+    );
+
+    // Development omits the logger when the plan already observes failed(res)/failure(res).
+    let dev_observed = build_mode(observed, true);
+    assert!(
+        !dev_observed.contains("exact: unhandled resource failure"),
+        "development build must not double-log resources whose failure is already observed"
+    );
+
+    // Execute the development page's script against a schema-mismatched reply (badge: null)
+    // and confirm console.error receives the fail-closed shape message.
+    let (_, after_script) = dev_html.split_once("<script>").unwrap();
+    let (page_script, _) = after_script.split_once("</script>").unwrap();
+    let harness = format!(
+        r#"
+const errors = [];
+console.error = (...args) => errors.push(args.join(' '));
+const root = {{
+  children: [],
+  firstElementChild: null,
+  isConnected: true,
+  dataset: {{}},
+  contains: () => true,
+  insertBefore(n) {{ this.children.push(n); }},
+  append(n) {{ this.children.push(n); }},
+}};
+globalThis.document = {{
+  currentScript: {{ parentElement: root }},
+  createElement(tag) {{
+    return {{
+      localName: tag,
+      tagName: tag.toUpperCase(),
+      children: [],
+      firstElementChild: null,
+      dataset: {{}},
+      style: {{}},
+      attrs: {{}},
+      getAttribute(k) {{ return this.attrs[k] ?? null; }},
+      setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+      removeAttribute(k) {{ delete this.attrs[k]; }},
+      insertBefore(n) {{ this.children.push(n); }},
+      remove() {{}},
+    }};
+  }},
+}};
+globalThis.addEventListener = () => {{}};
+globalThis.fetch = async () => ({{
+  status: 200,
+  text: async () => JSON.stringify([{{ id: "1", badge: null }}]),
+}});
+{page_script}
+await new Promise(r => setTimeout(r, 25));
+if (!errors.some(e => e.includes('exact: unhandled resource failure [shape]') && e.includes('badge'))) {{
+  throw Error('expected unhandled resource failure console.error, got: ' + JSON.stringify(errors));
+}}
+"#
+    );
+    let output = std::process::Command::new("bun")
+        .args(["-e", &harness])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "bun check failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

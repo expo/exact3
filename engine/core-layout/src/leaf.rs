@@ -443,9 +443,20 @@ impl super::CoreLayoutDriver {
     ) -> (Rc<dyn MeasureLeaf>, Rc<Cell<i32>>) {
         let natural = self.intrinsic.get(&id).copied();
         let reservation = self.reservations.get(&id).cloned();
+        let text = if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            let transform = style.text_transform();
+            if transform != 0 {
+                let transformed = exact_core::style_ir::apply_text_transform(text, transform);
+                DriverText::from_owned(transformed.into_owned())
+            } else {
+                text.clone()
+            }
+        } else {
+            text.clone()
+        };
         let leaf = CoreLeaf::with_natural(
             kind,
-            text.clone(),
+            text,
             reservation,
             font_size(kind, style),
             natural,

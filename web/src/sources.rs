@@ -337,6 +337,7 @@ pub(crate) fn wire(
     mut runtime: String,
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
+    development: bool,
 ) -> Checked<String> {
     if keyed(plan) {
         let head = "function gates(){";
@@ -371,6 +372,9 @@ pub(crate) fn wire(
             operations.join(",")
         );
         runtime = runtime.replace(decode, &format!("{envelope}{decode}"));
+    }
+    if development {
+        runtime = wire_unhandled_failure_log(plan, runtime)?;
     }
     if !extended(plan) {
         return spent(plan, runtime, true, instances, late);
@@ -413,6 +417,59 @@ pub(crate) fn wire(
     Ok(runtime)
 }
 
+/// Resource indices whose `failed(res)` or `failure(res)` is never read by any bytecode body in `plan`.
+fn unobserved_failure_resources(plan: &Plan) -> Vec<usize> {
+    use exact_plan::{Opcode, Operand};
+    let mut observed = std::collections::BTreeSet::new();
+    plan.each_code(&mut |body| {
+        let slice = &plan.code[body.offset as usize..(body.offset + body.len) as usize];
+        for ins in exact_plan::bytecode::instructions(slice).flatten() {
+            if matches!(ins.op, Opcode::FailedResource | Opcode::FailureResource) {
+                for (operand, arg) in ins.op.operands().iter().zip(ins.args) {
+                    if *operand == Operand::Idx("resources") {
+                        observed.insert(arg as usize);
+                    }
+                }
+            }
+        }
+    });
+    (0..plan.resources.len())
+        .filter(|&i| {
+            !observed.contains(&i)
+                && !platform(plan, &plan.resources[i])
+                && !crate::world::resource(plan, &plan.resources[i])
+                && !crate::app_data::esm::resource(plan, &plan.resources[i])
+        })
+        .collect()
+}
+
+/// In development builds, log unhandled resource failures (decode/shape/HTTP/network) to
+/// `console.error` so `else empty()` never hides schema mismatches silently (`P9`: 0 B in release).
+fn wire_unhandled_failure_log(plan: &Plan, runtime: String) -> Checked<String> {
+    let silent = unobserved_failure_resources(plan);
+    if silent.is_empty() {
+        return Ok(runtime);
+    }
+    let anchor = "row.failed=!success;row.failure=answer.failure||null;";
+    if runtime.matches(anchor).count() != 1 {
+        return Ok(runtime);
+    }
+    let indices = silent
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let id_expr = if keyed(plan) {
+        "row.family??entry.resource"
+    } else {
+        "entry.resource"
+    };
+    let log = format!(
+        "{anchor}if(!success&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
+    );
+    Ok(runtime.replacen(anchor, &log, 1))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -423,7 +480,7 @@ mod tests {
         .unwrap();
         let plan = crate::plan::Plan::new(&plan);
         let runtime = crate::mutation::full_transaction();
-        let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false);
+        let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false, false);
         assert!(wire(runtime.clone()).is_ok());
         for anchor in ["function gates(){", super::GATES_END] {
             for replacement in [String::new(), anchor.repeat(2)] {
@@ -437,7 +494,7 @@ mod tests {
             contract::compile(include_str!("../../apps/web-fixture/sources/app.contract")).unwrap();
         let plan = crate::plan::Plan::new(&plan);
         let runtime = crate::mutation::full_transaction();
-        let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false);
+        let wire = |runtime| super::wire(&plan, runtime, &Default::default(), false, false);
         assert!(wire(runtime.clone()).is_ok());
         for hook in [
             "release();scan(true);verdict='Accepted';",

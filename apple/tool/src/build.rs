@@ -366,13 +366,17 @@ fn build_at(
             ));
         }
         if !refusals.is_empty() {
-            return Err(format!("UIKit cannot present {}", refusals.join(". ")).into());
+            return Err(Failure::finding(
+                format!("UIKit cannot present {}", refusals.join(". ")),
+                &fix,
+            ));
         }
         if resident.is_none() && !reference {
             let with_images = exact_core_link::plan_uses_images(&compiled.0)
                 || crate::selection::native(&compiled.0, "Image");
-            exact_core_link::admit_ios(&compiled.0, with_images)
-                .map_err(|e| format!("iOS core engine cannot admit plan: {e}"))?;
+            exact_core_link::admit_ios(&compiled.0, with_images).map_err(|e| {
+                Failure::finding(format!("iOS core engine cannot admit plan: {e}"), &fix)
+            })?;
         }
         let vector_data = (!has_canvas
             && (resident.is_some() || crate::selection::native(&compiled.0, "Svg")))
@@ -474,6 +478,7 @@ fn build_at(
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
     let mut material = false;
+    let mut box_shadow = false;
     let mut native_tab_bar = false;
     let mut custom_fonts = false;
     let mut app_fonts: Vec<String> = Vec::new();
@@ -582,6 +587,11 @@ fn build_at(
         material = !canvas && (resident.is_some() || uses_material);
         if material {
             sources.push(root().join("apple/glass/GlassHost.swift"));
+        }
+        let uses_box_shadow = exact_core_link::plan_uses_box_shadow(&plan);
+        box_shadow = !canvas && (resident.is_some() || uses_box_shadow);
+        if box_shadow {
+            sources.push(root().join("apple/shadow/BoxShadowHost.swift"));
         }
         let uses_native_tab_bar = exact_core_link::plan_uses_native_tab_bar(&plan);
         if canvas && uses_native_tab_bar {
@@ -715,6 +725,7 @@ fn build_at(
             || gestures
             || video
             || material
+            || box_shadow
             || native_tab_bar;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
@@ -747,6 +758,7 @@ fn build_at(
             || colour_scopes
             || hover
             || material
+            || box_shadow
             || native_tab_bar
             || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
@@ -1064,6 +1076,7 @@ fn build_at(
             images,
             video,
             material,
+            box_shadow,
             native_tab_bar,
             custom_fonts,
             hover,
@@ -1287,6 +1300,7 @@ fn build_at(
             images,
             video,
             material,
+            box_shadow,
             native_tab_bar,
             custom_fonts,
             app_fonts: &app_fonts,

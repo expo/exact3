@@ -4,7 +4,8 @@ private let disabledLayerActions: [String: CAAction] = Dictionary(
   uniqueKeysWithValues: [
     "position", "bounds", "frame", "contents", "contentsScale", "backgroundColor", "borderColor",
     "borderWidth", "cornerRadius", "cornerCurve", "maskedCorners", "opacity", "hidden", "zPosition",
-    "sublayers", "mask", "transform", "path", "fillColor", "strokeColor", "lineWidth", "onOrderIn",
+    "sublayers", "mask", "transform", "path", "fillColor", "strokeColor", "lineWidth",
+    "shadowPath", "shadowColor", "shadowOpacity", "shadowRadius", "shadowOffset", "onOrderIn",
     "onOrderOut",
   ].map { ($0, NSNull()) })
 
@@ -315,6 +316,7 @@ extension SessionView {
       clipVideoCornersHook(self, id, nil)
       clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
+      boxShadowFaceHook(self, id)
       return
     }
     let solidDirect: Bool
@@ -347,6 +349,7 @@ extension SessionView {
       }
       clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
+      boxShadowFaceHook(self, id)
       return
     }
     clearDirectBackground()
@@ -376,6 +379,7 @@ extension SessionView {
     clipVideoCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
+    boxShadowFaceHook(self, id)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
@@ -410,6 +414,7 @@ extension SessionView {
     paintCache.removeAll(keepingCapacity: true)
     for id in Set(views.keys).union(layers.keys) { style(id) }
     refreshMaterialAppearanceHook(self)
+    refreshBoxShadowAppearanceHook(self)
   }
   func paint(_ p: ExactScenePaint, _ size: CGSize, on layer: CALayer) {
     #if COLOUR_SCOPES
@@ -615,3 +620,7 @@ private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 private func clipMaterialCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always)
 private func refreshMaterialAppearanceHook<T: UIView>(_: T) {}
+@inline(__always)
+private func boxShadowFaceHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func refreshBoxShadowAppearanceHook<T: UIView>(_: T) {}

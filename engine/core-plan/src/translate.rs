@@ -301,6 +301,7 @@ fn measures_text(b: &exact_plan::BindingsRow) -> bool {
                     | P::OVERFLOW_WRAP
                     | P::HYPHENS
                     | P::TEXT_WRAP_STYLE
+                    | P::TEXT_TRANSFORM
             )
         )
 }
