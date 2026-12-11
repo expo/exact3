@@ -131,7 +131,7 @@ fn low_power_keeps_the_courtyard_and_grade_with_fewer_passes() {
     use exact_game_web::{Capabilities, WebGame};
     use exact_gpu_device::{Command, Format, Handle, PresentTarget};
 
-    fn frame<G: WebGame<Args = Args>>() -> (LookReport, RenderCounters, Vec<u32>) {
+    fn frame<G: WebGame<Args = Args>>() -> (LookReport, RenderCounters, Vec<u32>, usize) {
         let mut sim = Sim::new::<G>(Args::default(), SEED, IDENTITY).unwrap();
         let mut renderer = G::renderer(Capabilities(0), 1, 1);
         G::producers(&mut renderer);
@@ -143,32 +143,30 @@ fn low_power_keeps_the_courtyard_and_grade_with_fewer_passes() {
         renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
         let target = PresentTarget::SharedTexture(Handle::new(1, 1));
         let frame = renderer.frame(&sim, &view, 1.0, target);
-        // Only the sun maps are square depth targets in this landscape view.
-        let shadows = frame
-            .commands
-            .iter()
-            .filter_map(|cmd| match cmd {
-                Command::CreateTexture(_, d)
-                    if d.format == Format::Depth32Float && d.size.width == d.size.height =>
-                {
-                    Some(d.size.width)
+        let mut textures = 0;
+        let mut shadows = Vec::new();
+        for command in &frame.commands {
+            if let Command::CreateTexture(_, d) = command {
+                textures += 1;
+                // Only the sun maps are square depth targets in this landscape view.
+                if d.format == Format::Depth32Float && d.size.width == d.size.height {
+                    shadows.push(d.size.width);
                 }
-                _ => None,
-            })
-            .collect();
+            }
+        }
         let work = renderer.counters();
         eprintln!(
-            "{shadows:?} shadows, {} passes, {} draws, {} named targets",
-            work.passes, work.draws, work.named_targets_made
+            "{shadows:?} shadows, {} passes, {} draws, {textures} textures",
+            work.passes, work.draws
         );
-        (renderer.report(&sim, &view, 1.0), work, shadows)
+        (renderer.report(&sim, &view, 1.0), work, shadows, textures)
     }
 
-    let ((high, full, high_maps), (low, reduced, low_maps)) = match option_env!("EXACT_3D_QUALITY")
-    {
-        Some("low") => (frame::<Courtyard<false>>(), frame::<TheGame>()),
-        _ => (frame::<TheGame>(), frame::<Courtyard<true>>()),
-    };
+    let ((high, full, high_maps, high_textures), (low, reduced, low_maps, low_textures)) =
+        match option_env!("EXACT_3D_QUALITY") {
+            Some("low") => (frame::<Courtyard<false>>(), frame::<TheGame>()),
+            _ => (frame::<TheGame>(), frame::<Courtyard<true>>()),
+        };
     assert_eq!(high_maps, [1024; 3]);
     assert_eq!(low_maps, [512; 2]);
     let names = |report: &LookReport| report.effects.iter().map(|e| e.name).collect::<Vec<_>>();
@@ -186,17 +184,18 @@ fn low_power_keeps_the_courtyard_and_grade_with_fewer_passes() {
     assert_eq!(names(&low), ["grade", "tone-map", "vignette"]);
     assert!(!high.seen.is_empty());
     assert_eq!(low.seen.len(), high.seen.len());
+    // Internal pose slots can change with the registered looks.
     for (a, b) in low.seen.iter().zip(&high.seen) {
         assert_eq!((&a.owner, &a.placed), (&b.owner, &b.placed));
     }
     assert_eq!(low.effects[0], high.effects[2]);
     assert_eq!(low.effects[1..], high.effects[4..]);
     // Seed the original full stack into the same budget the low-power frame must meet.
-    let fits = |work: RenderCounters| work.passes <= 7 && work.named_targets_made <= 5;
-    assert!(!fits(full));
-    assert!(fits(reduced));
+    let fits = |work: RenderCounters, textures| work.passes <= 7 && textures <= 9;
+    assert!(!fits(full, high_textures));
+    assert!(fits(reduced, low_textures));
     assert!(reduced.draws < full.draws);
-    assert!(reduced.named_targets_made < full.named_targets_made);
+    assert!(low_textures < high_textures);
 }
 
 #[test]
