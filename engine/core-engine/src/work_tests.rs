@@ -193,40 +193,33 @@ fn changed_label(position: &str) {
 
 #[test]
 fn scroll_reports_do_not_read_the_retained_children() {
-    for count in [8, 64] {
+    // An absolutely positioned box entirely before the left edge cannot extend
+    // vertical overflow. A horizontal port and a box without bounds still need
+    // their children's frames.
+    for (style, children, maximum) in [
+        ("", "        view height=10\n".repeat(8), 40.),
+        (
+            "position=\"relative\"",
+            "        view height=10\n".repeat(64)
+                + "        view position=\"absolute\" left=-50 top=900 width=20 height=10\n",
+            600.,
+        ),
+        (
+            "display=\"flex\" flex-direction=\"row\"",
+            "        view width=400 height=20 flex-shrink=0\n".into(),
+            200.,
+        ),
+        (
+            "overflow-y=\"visible\"",
+            "        view height=100\n".into(),
+            60.,
+        ),
+    ] {
         let source = format!(
-            "component App\n  view\n    view\n      scroll testId=\"port\" height=40\n{}",
-            "        view height=10\n".repeat(count)
+            "component App\n  view\n    view\n      scroll testId=\"port\" width=200 height=40 {style}\n{children}"
         );
-        let mut plan = contract::compile(&source).unwrap();
-        let mut bindings = Vec::new();
-        for node in plan.nodes.to_mut() {
-            let start = bindings.len() as u32;
-            bindings.extend(
-                node.bindings
-                    .iter()
-                    .map(|id| plan.bindings.get(id.0 as usize).unwrap())
-                    .filter(|b| {
-                        b.kind == exact_plan::BindingKind::Prop
-                            || b.id == exact_schema::StyleId::Height as u16
-                    }),
-            );
-            node.bindings = exact_plan::BindingsRange {
-                start,
-                len: bindings.len() as u32 - start,
-            };
-        }
-        *plan.bindings.to_mut() = bindings;
-        let mut host = CoreEngine::new(
-            &plan,
-            7,
-            test_host(Viewport {
-                width: 320.,
-                height: 640.,
-                font: 16.,
-            }),
-        )
-        .unwrap();
+        let plan = contract::compile(&source).unwrap();
+        let mut host = crate::failure_tests::Host::new(&plan).engine;
         host.open("/").unwrap();
         let rev = host.take_revision().unwrap().unwrap();
         assert_eq!(
@@ -265,10 +258,10 @@ fn scroll_reports_do_not_read_the_retained_children() {
             else {
                 panic!("missing position")
             };
-            assert_eq!(pos.maximum, (count * 10 - 40) as f64);
+            assert_eq!(pos.maximum, maximum, "{style}");
             assert_eq!(pos.offset, pos.maximum);
             println!(
-                "{count} children, scroll seed {seed}: {reads} reader rows in {:?}",
+                "{style}, scroll seed {seed}: {reads} reader rows in {:?}",
                 start.elapsed()
             );
             assert_eq!(reads <= 1, !seed, "at most the target row");
