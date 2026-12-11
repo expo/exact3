@@ -2,8 +2,8 @@
 //! + same-identity `replay_capsule`, `LLP 1183.009`/`1183.008.000` `verify_held_save`,
 //!   and geometry-backed `exact-game-id-pass` `pick_pixel`.
 use exact_game_core::{
-    Data, Game, Identity, Input as SimInput, Owner, Present, Read, Registration, Settings, ViewId,
-    World,
+    Data, Game, Identity, Input as SimInput, Owner, Present, Read, Registration, Settings, Sim,
+    ViewId, World,
 };
 use exact_game_data::OrderedMap;
 use exact_game_id_pass::{IdDrawItem, IdScene, IdVertex, ProducerIdTable};
@@ -11,6 +11,7 @@ use exact_game_playtest::{
     base64_encode, handle_json_line, run_stdio_jsonl, FactValue, PlaytestAdapter, PlaytestSession,
     ReloadOutcome,
 };
+use exact_game_replay::Recorder;
 use std::io::Cursor;
 
 #[derive(Clone, Copy, Default, Data)]
@@ -200,6 +201,32 @@ fn run_stdio_jsonl_streams_capsule_replay_verify_held_save_and_pick_pixel() {
         mismatch_reply.contains("\"ok\":false") && mismatch_reply.contains("verify_held_save"),
         "{mismatch_reply}"
     );
+}
+
+#[test]
+fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
+    let args = CounterArgs::default();
+    let mut sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    let mut recorder = Recorder::start(&sim, 1).unwrap();
+    for tick in 0..6 {
+        sim.step(1);
+        if tick == 3 {
+            // The recorded run writes a value that its input cannot reproduce.
+            sim.edit(|w| w.resource_mut::<Counter>().value = 99);
+        }
+        recorder.observe(&sim).unwrap();
+    }
+    let capsule = recorder.finish().unwrap();
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(args, 7, id_v1(), CounterAdapter).unwrap();
+    let report = session.replay_capsule_bytes(&capsule.encode()).unwrap();
+    assert!(!report.matched);
+    assert_eq!(report.first_divergence_tick, Some(3));
+    assert_eq!(report.end_tick, 4);
+    assert_eq!(report.final_hash, session.step(4).unwrap().world_hash);
+    let detail = report.detail.unwrap();
+    assert!(detail.contains("tick 3"), "{detail}");
+    assert!(detail.contains(&format!("{:#018x}", capsule.records()[3].hash.unwrap())));
 }
 
 #[test]

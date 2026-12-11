@@ -6,7 +6,7 @@ use crate::json::handle_json_line;
 use crate::session::PlaytestSession;
 use crate::types::{PlaytestAdapter, PlaytestError, MAX_JSON_LINE_BYTES};
 use exact_game_core::{
-    first_difference, AdoptOutcome, Game, InputEvent, InputKind, Owner, Player, Section, Sim,
+    first_difference, AdoptOutcome, Game, InputEvent, InputKind, Owner, Player, Section, Sim, Tick,
     ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
@@ -38,8 +38,10 @@ impl ReloadOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapsuleReplayReport {
     pub matched: bool,
+    /// Boundary of the replay state whose hash follows.
     pub end_tick: u64,
     pub final_hash: u64,
+    /// Zero-based tick that failed, which can precede the state boundary.
     pub first_divergence_tick: Option<u64>,
     pub detail: Option<String>,
 }
@@ -192,7 +194,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     /// Refuses mismatched identities cleanly (`LLP 1183.009`, `LLP 1226.003 D1`).
     pub fn replay_capsule_bytes(&self, bytes: &[u8]) -> Result<CapsuleReplayReport, PlaytestError> {
         let capsule = Capsule::decode(bytes).map_err(|e| {
-            PlaytestError::InputRefused(format!("invalid capsule: {:?}", e.refusal()))
+            PlaytestError::InputRefused(format!("invalid capsule: {} {e}", e.code()))
         })?;
         if capsule.header().identity != self.identity {
             return Err(PlaytestError::InputRefused(format!(
@@ -201,32 +203,33 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 self.identity
             )));
         }
-        let end_tick = capsule.end_tick();
-        let mut replay = Replay::open::<G>(&capsule, self.identity).map_err(|e| {
-            PlaytestError::InputRefused(format!("replay open refused: {:?}", e.refusal()))
-        })?;
-        match replay.step_to(end_tick) {
-            Ok(()) => {
-                let final_hash = replay.sim().hash();
-                Ok(CapsuleReplayReport {
-                    matched: true,
-                    end_tick: end_tick.0,
-                    final_hash,
-                    first_divergence_tick: None,
-                    detail: None,
-                })
-            }
-            Err(err) => {
-                let at = replay.sim().tick().0;
-                Ok(CapsuleReplayReport {
-                    matched: false,
-                    end_tick: at,
-                    final_hash: replay.sim().hash(),
-                    first_divergence_tick: Some(at),
-                    detail: Some(format!("{:?}", err.refusal())),
-                })
+        let mut replay = Replay::open::<G>(&capsule, self.identity)
+            .map_err(|e| PlaytestError::InputRefused(format!("{} {e}", e.code())))?;
+        // A hash refusal leaves the next boundary installed. A panic restores an
+        // earlier checkpoint. In both cases the attempted tick identifies the fault.
+        let mut failure = None;
+        for tick in capsule.header().start_tick.0..capsule.end_tick().0 {
+            if let Err(err) = replay.step_to(Tick(tick + 1)) {
+                let mut detail = format!("{} {err}", err.code());
+                let record = capsule.records().iter().find(|r| r.tick.0 == tick);
+                if let Some((hash, emitted)) = record.and_then(|r| r.hash.zip(r.emitted)) {
+                    detail.push_str(&format!(
+                        ". Recorded hash {hash:#018x}, emitted {emitted:#018x}. Replay emitted {:#018x}",
+                        replay.sim().emitted_digest()
+                    ));
+                }
+                failure = Some((tick, detail));
+                break;
             }
         }
+        let (first_divergence_tick, detail) = failure.unzip();
+        Ok(CapsuleReplayReport {
+            matched: first_divergence_tick.is_none(),
+            end_tick: replay.sim().tick().0,
+            final_hash: replay.sim().hash(),
+            first_divergence_tick,
+            detail,
+        })
     }
 
     /// Loads a held save into an isolated fork of this candidate build, classifies it per
