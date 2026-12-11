@@ -170,9 +170,13 @@ impl StyleSite {
         {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
-        style
-            .text
-            .author(implied, style.written, kind, style.appearance);
+        style.text.author(
+            implied,
+            style.written,
+            kind,
+            style.appearance,
+            &mut style.inherits,
+        );
         Ok(style)
     }
 }

@@ -778,14 +778,15 @@ impl TextPresentation {
     /// A text row is authored by the nearest box that declares it, and only when its
     /// author wrote the declaration: a declaration the compiler implied decides the row
     /// and authors nothing. A native control keeps the platform's rows, so a colour,
-    /// size, weight or alignment it does not write is authored by nothing above it. The
-    /// values a box computes are not changed here.
+    /// size, weight, alignment, leading or face it does not write is stopped at the
+    /// control boundary rather than inherited from above.
     fn author(
         &mut self,
         implied: u64,
         written: u64,
         kind: crate::layout_seam::LayoutKind,
         appearance: u8,
+        inherits: &mut u16,
     ) {
         use crate::layout_seam::LayoutKind as K;
         use StylePropId as P;
@@ -797,17 +798,25 @@ impl TextPresentation {
             _ => false,
         };
         let bit = |p: StylePropId| 1u64 << (p.0 - 1);
-        let unauthored = |p: StylePropId, bounded: bool| {
-            implied & bit(p) != 0 || (control && bounded && written & bit(p) == 0)
-        };
+        let stopped = |p: StylePropId| control && written & bit(p) == 0;
+        let unauthored =
+            |p: StylePropId, bounded: bool| implied & bit(p) != 0 || (bounded && stopped(p));
         if unauthored(P::COLOR, true) {
             self.presence &= !2;
+        }
+        if stopped(P::COLOR) {
+            *inherits &= !1;
         }
         if unauthored(P::FONT_SIZE, true) {
             self.presence &= !1;
         }
         if unauthored(P::WEIGHT, true) {
             self.weight = 0;
+        }
+        if stopped(P::WEIGHT) {
+            self.start.weight = 0;
+            self.start.weight_said = false;
+            *inherits &= !32;
         }
         if written & bit(P::WEIGHT) == 0 {
             self.presence &= !8;
@@ -816,6 +825,27 @@ impl TextPresentation {
             self.presence |= 64;
         } else if unauthored(P::TEXT_ALIGN, true) {
             self.presence &= !64;
+        }
+        if stopped(P::TEXT_ALIGN) {
+            self.alignment = 0;
+            *inherits &= !16;
+        }
+        if stopped(P::LINE_HEIGHT) {
+            self.start.leading = 0;
+            self.start.leading_kind = named::LeadingKind::Fallback;
+            *inherits &= !64;
+        }
+        if stopped(P::FONT_STYLE) {
+            self.face.slant = 0;
+            *inherits &= !(1 << 7);
+        }
+        if stopped(P::FONT_VARIANT_NUMERIC) {
+            self.face.numeric = 0;
+            *inherits &= !(1 << 8);
+        }
+        if stopped(P::FONT_FAMILY) {
+            self.face.family = 0;
+            *inherits &= !(1 << 9);
         }
         if unauthored(P::DIRECTION, false) {
             self.presence &= !4;

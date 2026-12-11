@@ -559,3 +559,120 @@ fn styled_head_does_not_count_as_a_grid_child() {
     let missing = admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "{missing:?}");
 }
+
+#[test]
+fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_controls() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core::style_ir::StylePropId;
+    let source = r##"component App:
+  state dark = false
+  action flip:
+    dark = !dark
+  view:
+    column color=(dark ? "#f8fafc" : "#0f172a") font-weight=(dark ? 700 : 400):
+      text "Heading"
+      button press=flip:
+        text "Native"
+      button press=flip appearance="none":
+        text "Plain"
+      input aria-label="Search"
+"##;
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(
+        missing.is_empty(),
+        "expected admission without control-inheritance refusal: {missing:?}"
+    );
+    let mut session = boot(
+        &p,
+        1,
+        Constraints::new(320 * 64, 640 * 64),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    let find_by_text = |r: exact_core::scene_delta::ReaderProjection, label: &str| {
+        (0..r.len())
+            .filter_map(|i| r.node_at(i))
+            .find(|n| n.text == label)
+            .unwrap()
+            .layout
+            .unwrap()
+    };
+    let last_layout = |r: exact_core::scene_delta::ReaderProjection| {
+        r.node_at(r.len() - 1).unwrap().layout.unwrap()
+    };
+    // Initial light state: heading inherits #0f172a and weight 400; native button does NOT inherit authored color/weight; plain button does.
+    let heading0 = find_by_text(session.reader(), "Heading");
+    assert!(heading0.text.colour());
+    assert_eq!(heading0.color, 0x0f17_2aff);
+    assert_eq!(heading0.text.weight, 400);
+
+    let native_btn_text0 = find_by_text(session.reader(), "Native");
+    assert!(
+        !native_btn_text0.text.colour(),
+        "native button caption must not inherit ancestor color"
+    );
+    assert_eq!(
+        native_btn_text0.text.weight, 0,
+        "native button caption must not inherit ancestor weight"
+    );
+
+    let plain_btn_text0 = find_by_text(session.reader(), "Plain");
+    assert!(
+        plain_btn_text0.text.colour(),
+        "appearance=none button inherits ancestor color"
+    );
+    assert_eq!(plain_btn_text0.color, 0x0f17_2aff);
+
+    // Flip to dark mode at runtime: heading and plain button update to #f8fafc / 700, native button and native field stay unauthored.
+    session.action(exact_plan::ActionsId(0), &[]).unwrap();
+    let heading1 = find_by_text(session.reader(), "Heading");
+    assert_eq!(heading1.color, 0xf8fa_fcff);
+    assert_eq!(heading1.text.weight, 700);
+
+    let native_btn_text1 = find_by_text(session.reader(), "Native");
+    assert!(
+        !native_btn_text1.text.colour(),
+        "dynamic ancestor color must stop at native button"
+    );
+    assert_eq!(
+        native_btn_text1.text.weight, 0,
+        "dynamic ancestor weight must stop at native button"
+    );
+
+    let plain_btn_text1 = find_by_text(session.reader(), "Plain");
+    assert_eq!(plain_btn_text1.color, 0xf8fa_fcff);
+
+    // Native input is last mounted node; verify it neither inherits authored color nor weight.
+    let field1 = last_layout(session.reader());
+    assert!(
+        !field1.text.colour(),
+        "dynamic ancestor color must stop at native field"
+    );
+    assert_eq!(
+        field1.text.weight, 0,
+        "dynamic ancestor weight must stop at native field"
+    );
+    let _ = StylePropId::COLOR;
+}
+
+#[test]
+fn computed_direction_above_control_still_refuses_control_inheritance() {
+    let source = r##"component App:
+  state rtl = false
+  action flip:
+    rtl = !rtl
+  view:
+    column direction=(rtl ? "rtl" : "ltr"):
+      button press=flip:
+        text "Go"
+"##;
+    let p = compile(source);
+    assert_eq!(
+        admit(&p)
+            .unwrap()
+            .missing
+            .get("style-binding.control-inheritance"),
+        Some(&1)
+    );
+}

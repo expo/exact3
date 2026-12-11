@@ -111,23 +111,6 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
             ))
 }
 
-pub(super) fn plain_button_colour(p: &Plan, _id: u32, node: &exact_plan::NodesRow) -> bool {
-    use crate::vocab::StyleId;
-    use exact_plan::{Opcode, StrId};
-    crate::sites::button_box(p, node)
-        && node
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .filter(|b| b.kind == BindingKind::Style && b.id == StyleId::Appearance as u16)
-            .last()
-            .is_some_and(|b| {
-                b.written
-                    && crate::direct(p.code(b.expr), Opcode::Str)
-                        .is_some_and(|s| p.str(StrId(s)) == "none")
-            })
-}
-
 pub(super) fn percent_block_offset<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
