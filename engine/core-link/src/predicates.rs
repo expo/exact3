@@ -160,3 +160,9 @@ pub fn plan_uses_video(p: &Plan) -> bool {
         !is_audio
     })
 }
+
+/// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).
+pub fn plan_uses_native_views(p: &Plan) -> bool {
+    let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
+    p.nodes.iter().any(|n| n.node_type == native_view)
+}

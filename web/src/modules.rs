@@ -33,6 +33,8 @@ pub(crate) struct Modules {
     pub(crate) grants: String,
     /// Plan-declared module operations by source name (`source -> (extension, declared)`).
     pub(crate) ops: BTreeMap<String, (String, String)>,
+    /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
+    pub(crate) views: BTreeMap<String, (String, String)>,
     /// Emitted module host runtime path (`"exact-modules.mjs"` when enabled).
     pub(crate) host_path: String,
 }
@@ -40,6 +42,10 @@ pub(crate) struct Modules {
 impl Modules {
     pub(crate) fn enabled(&self) -> bool {
         !self.loaders.is_empty()
+    }
+
+    pub(crate) fn has_views(&self) -> bool {
+        !self.views.is_empty()
     }
 
     pub(crate) fn init(
@@ -50,14 +56,24 @@ impl Modules {
         census: &mut crate::census::Census,
         assets: &mut BTreeMap<String, Vec<u8>>,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        if plan.modules.is_empty() && plan.views.is_empty() && plan.module_events.is_empty() {
+        let has_native_views = plan
+            .nodes
+            .iter()
+            .any(|n| n.node_type == exact_kernel_style::NodeType::NativeView as u8);
+        let has_app_web_module = app_web_entry(app).is_some();
+        if plan.modules.is_empty()
+            && plan.views.is_empty()
+            && plan.module_events.is_empty()
+            && !has_native_views
+            && !has_app_web_module
+        {
             return Ok(());
         }
         let modules = Self::read(manifest, plan, map, app, assets).map_err(|why| {
             crate::diagnostic::refusal(
                 crate::diagnostic::INPUT,
                 why,
-                "Declare the package in app.json \"packages\" and ensure its web adapter exists under modules/packages/",
+                "Declare the package in app.json \"packages\" (or custom tag in \"modules\") and provide its web module under modules/web/index.js or modules/packages/",
             )
         })?;
         plan.facts.modules = modules.clone();
@@ -86,6 +102,7 @@ impl Modules {
         let mut loaders = BTreeMap::new();
         let mut configs = BTreeMap::new();
         let mut ops = BTreeMap::new();
+        let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut needs_auth_callback = false;
 
         for row in &plan.modules {
@@ -93,6 +110,11 @@ impl Modules {
             let ext = plan.str(row.extension);
             let declared = plan.str(row.declared);
             ops.insert(source.into(), (ext.into(), declared.into()));
+        }
+        for row in &plan.views {
+            let tag = plan.str(row.tag);
+            let ext = plan.str(row.extension);
+            views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
         for (ext, pkg) in plan.package_extensions() {
@@ -154,6 +176,17 @@ impl Modules {
             }
         }
 
+        let app_tags = collect_app_native_view_tags(plan, &views);
+        if let Some(entry_rel) = app_web_entry(app) {
+            if !app_tags.is_empty() || manifest.get("modules").is_some() {
+                bundle_app_web_dir(app, assets)?;
+                loaders.insert("app".to_owned(), format!("./exact-app-modules/{entry_rel}"));
+                for tag in &app_tags {
+                    views.insert(tag.clone(), ("app".to_owned(), tag.clone()));
+                }
+            }
+        }
+
         if loaders.is_empty() {
             return Ok(Self::default());
         }
@@ -191,6 +224,7 @@ impl Modules {
             configs,
             grants,
             ops,
+            views,
             host_path: "./exact-modules.mjs".into(),
         })
     }
@@ -198,7 +232,13 @@ impl Modules {
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
         self.enabled()
             && node.node_type == exact_kernel_style::NodeType::NativeView as u8
-            && !plan.views.is_empty()
+            && native_view_tag(plan, node).is_some_and(|tag| self.views.contains_key(tag))
+    }
+
+    pub(crate) fn view_tag<'a>(&self, plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
+        self.admits_view(plan, node)
+            .then(|| native_view_tag(plan, node))
+            .flatten()
     }
 
     pub(crate) fn has_operation(&self, source: &str) -> bool {
@@ -267,14 +307,141 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let configs = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&m.configs).unwrap_or_else(|_| "{}".into()),
     );
+    let views = crate::sanitize::escape_inline_script(
+        &serde_json::to_string(&m.views).unwrap_or_else(|_| "{}".into()),
+    );
     let grants = quote(&m.grants);
     let host_url = quote(&m.host_path);
+    let view_helpers = if m.has_views() {
+        "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){h({target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
+        function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
+        function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}"
+    } else {
+        ""
+    };
     format!(
-        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{$modHost=m.modules({{}},{{{bound}}},{{}},{{}},{{configs:{configs},grants:{grants}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}}});$modHost(r);return $modHost;}});\
         function moduleCommand(ext,op,args){{$modReady.then(h=>h?.command(ext,op,args),()=>{{}});}}\
         function moduleSend(idx,ext,op,args){{const m=mutations[idx];m.pending=true;m.failure=null;$modReady.then(h=>h.call(ext,op,args)).then(v=>{{if(hidden)return;turn(()=>{{m.pending=false;if(v&&typeof v==='object'&&typeof v.error==='string'){{m.failure=['error',v.error,''];}}else{{m.value=v;m.failure=null;}}}});}},e=>{{if(hidden)return;turn(()=>{{m.pending=false;m.failure=['error',String(e?.message??e),''];}});}});}}\
+        {view_helpers}\
         addEventListener('pagehide',e=>{{if(!e.persisted)$modHost?.destroy();}});"
     )
+}
+
+pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -> Option<&'a str> {
+    use exact_kernel_style::PropId;
+    use exact_plan::{BindingKind, Opcode, StrId};
+    if node.node_type != exact_kernel_style::NodeType::NativeView as u8 {
+        return None;
+    }
+    node.bindings.iter().find_map(|id| {
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Prop || b.id != PropId::NativeViewModuleName as u16 {
+            return None;
+        }
+        let mut ops = exact_plan::bytecode::instructions(plan.code(b.expr));
+        let first = ops.next()?.ok()?;
+        let second = ops.next()?.ok()?;
+        (first.op == Opcode::Str && second.op == Opcode::Return && ops.next().is_none())
+            .then(|| plan.str(StrId(first.args[0] as u32)))
+    })
+}
+
+fn collect_app_native_view_tags(
+    plan: &exact_plan::Plan,
+    package_views: &BTreeMap<String, (String, String)>,
+) -> BTreeSet<String> {
+    let mut tags = BTreeSet::new();
+    for node in plan.nodes.iter() {
+        if let Some(tag) = native_view_tag(plan, &node) {
+            if !package_views.contains_key(tag) {
+                tags.insert(tag.to_owned());
+            }
+        }
+    }
+    tags
+}
+
+fn app_web_entry(app: &Path) -> Option<&'static str> {
+    let dir = app.join("modules/web");
+    for name in ["index.mjs", "index.js"] {
+        if dir.join(name).is_file() {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    let root = app
+        .join("modules/web")
+        .canonicalize()
+        .map_err(|e| format!("Cannot open modules/web: {e}"))?;
+    let app_canon = app
+        .canonicalize()
+        .map_err(|e| format!("Cannot canonicalize app directory: {e}"))?;
+    if !root.starts_with(&app_canon) {
+        return Err("modules/web escapes the app directory".into());
+    }
+    fn walk(base: &Path, dir: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+        let mut entries = std::fs::read_dir(dir)
+            .map_err(|e| format!("Cannot read {}: {e}", dir.display()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Cannot read directory entry: {e}"))?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let canon = path
+                .canonicalize()
+                .map_err(|e| format!("Cannot resolve {}: {e}", path.display()))?;
+            if !canon.starts_with(base) {
+                return Err(format!(
+                    "modules/web asset {} escapes modules/web",
+                    path.display()
+                ));
+            }
+            if canon.is_dir() {
+                walk(base, &canon, assets)?;
+            } else if canon.is_file() {
+                let rel = canon
+                    .strip_prefix(base)
+                    .map_err(|_| "modules/web relative path error".to_owned())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let bytes = std::fs::read(&canon)
+                    .map_err(|e| format!("Cannot read modules/web/{rel}: {e}"))?;
+                assets.insert(format!("exact-app-modules/{rel}"), bytes);
+            }
+        }
+        Ok(())
+    }
+    walk(&root, &root, assets)
+}
+
+/// Emit the `,nativeView:[tag,propsObj]` live row field for an admitted `NodeType::NativeView`.
+pub(crate) fn view_row_field(
+    plan: &Plan,
+    node: &NodesRow,
+    scope: &crate::expr::Scope,
+) -> Result<String, String> {
+    let Some(tag) = plan.facts.modules.view_tag(plan, node) else {
+        return Ok(String::new());
+    };
+    let props_binding = node.bindings.iter().find_map(|id| {
+        let b = plan.binding(id);
+        (b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel_style::PropId::NativeViewProps as u16)
+            .then_some(b)
+    });
+    let props_js = match props_binding {
+        Some(b) => crate::expr::dataset::collect_native_props(plan, b.expr, scope)?,
+        None => "{}".into(),
+    };
+    Ok(format!(",nativeView:[{},{}]", quote(tag), props_js))
 }
 
 #[cfg(test)]
@@ -366,6 +533,75 @@ component App
         assert!(
             html.contains("./exact-pkg/clipboard/clipboard.mjs"),
             "{html}"
+        );
+    }
+
+    #[test]
+    fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        std::fs::create_dir_all(app.join("modules/web")).unwrap();
+        std::fs::write(
+            app.join("app.json"),
+            r#"{"name":"MapApp","app":{"id":"dev.exact.mapapp","name":"MapApp"},"modules":["map-view"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("modules/web/index.js"),
+            "export const abi = 1;\nexport const roster = { 'map-view': {} };\nexport function create(tag, el, props, emit) { el.textContent = props; return { el }; }\nexport function setProps(h, props) { h.el.textContent = props; }\nexport function destroy(h) { h.el.textContent = ''; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("modules/web/helper.js"),
+            "export const version = 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            r#"component App
+  state zoom = 12
+  state last = ""
+  action onMsg(msg: string)
+    last = msg
+  action zoomIn
+    zoom = zoom + 1
+  view
+    column
+      map-view city="sf" level=zoom message=onMsg width=300 height=200 testId="map"
+      button press=zoomIn testId="zoom"
+        text "Zoom"
+      text last testId="last"
+"#,
+        )
+        .unwrap();
+        let out = temp.path().join("site");
+        let result = crate::build(&crate::Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(out.join("exact-modules.mjs").is_file());
+        assert!(out.join("exact-app-modules/index.js").is_file());
+        assert!(out.join("exact-app-modules/helper.js").is_file());
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains("<map-view"), "{html}");
+        assert!(html.contains("$modMountView("), "{html}");
+        assert!(html.contains("$modUnmountView("), "{html}");
+        assert!(html.contains("./exact-app-modules/index.js"), "{html}");
+
+        // W1 negative control: removing modules/web/index.js causes build refusal for NativeView.
+        std::fs::remove_file(app.join("modules/web/index.js")).unwrap();
+        let missing = crate::build(&crate::Build {
+            app,
+            out: temp.path().join("site-missing"),
+            development: false,
+            fragment: None,
+        });
+        assert_ne!(
+            missing.exit_code, 0,
+            "NativeView without modules/web/index.js must refuse"
         );
     }
 }

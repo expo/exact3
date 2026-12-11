@@ -445,6 +445,10 @@ fn nested(
                                     .any(|h| h.event == exact_plan::EventKind::Navigate))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag
+                            || matches!(
+                                prop,
+                                PropId::NativeViewModuleName | PropId::NativeViewProps
+                            ) && plan.facts.modules.admits_view(plan, &node)
                             || prop == PropId::ListRows && node.node_type == NodeType::List as u8
                             || prop == PropId::Type && matches!(tag, "progress" | "select")
                             || heading.is_some()
@@ -940,8 +944,9 @@ fn nested(
             .filter(|kind| {
                 crate::active::events::extended(*kind)
                     || (*kind == exact_plan::EventKind::Press
-                        && node.node_type == NodeType::Control as u8
-                        && matches!(tag, "input" | "select"))
+                        && ((node.node_type == NodeType::Control as u8
+                            && matches!(tag, "input" | "select"))
+                            || plan.facts.modules.admits_view(plan, &node)))
                     || (*kind == exact_plan::EventKind::Input
                         && !(census.development || transactional(plan)))
             })
@@ -961,8 +966,10 @@ fn nested(
             .unwrap_or_default();
         let draft = "";
         let focus = crate::focus::row(plan, id);
+        let media = crate::media::row_field(plan, &node, inner_scope)?;
+        let native_view = crate::modules::view_row_field(plan, &node, inner_scope)?;
         let row = format!(
-            "{{tag:'{tag}'{}{},key:{key},attrs:{{{}}},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{draft}{focus}}}",
+            "{{tag:'{tag}'{}{},key:{key},attrs:{{{}}},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{draft}{focus}{media}{native_view}}}",
             if namespace == crate::projection::nodes::SVG {
                 format!(",ns:{}", quote(namespace))
             } else {

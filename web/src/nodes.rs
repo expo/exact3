@@ -67,7 +67,7 @@ pub(crate) const fn disposition(kind: NodeType) -> Disposition {
         NativeView => Behaviour("a native module needs its own web implementation"),
         Canvas => Behaviour("a drawing surface needs its renderer and lifecycle"),
         WebView => NotYet("an embedded document needs its navigation and message policy"),
-        Video => NotYet("media needs its playback and completion policy"),
+        Video => Element("video", HTML),
     }
 }
 
@@ -143,6 +143,9 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
         return Ok(("a", HTML));
     }
     if let Some(semantic) = props.str(PropId::SemanticTag) {
+        if kind == NodeType::Video && semantic == "audio" {
+            return Ok(("audio", HTML));
+        }
         if kind == NodeType::TextInput && semantic == "textarea" {
             return Ok(("textarea", HTML));
         }
@@ -364,7 +367,13 @@ pub(crate) fn runtime(
     let mut prefix = 0;
     let image_values = plan.view_bindings().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == PropId::ImageSource as u16
+            && matches!(b.id, id if id == PropId::ImageSource as u16 || id == PropId::Poster as u16)
+            && !crate::expr::lower(plan, b.expr, &Default::default())
+                .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
+    });
+    let media_values = plan.view_bindings().any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == PropId::Src as u16
             && !crate::expr::lower(plan, b.expr, &Default::default())
                 .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
     });
@@ -400,6 +409,9 @@ pub(crate) fn runtime(
     let mut helpers = String::new();
     if image_values && html.contains("$image(") {
         helpers.push_str(&super::props::image_runtime(plan));
+    }
+    if media_values && html.contains("$media(") {
+        helpers.push_str(&super::props::media_runtime(plan));
     }
     if href_values && html.contains("$href(") {
         helpers.push_str(&super::props::href_runtime());
@@ -466,6 +478,29 @@ pub(crate) fn runtime(
             )
         };
         hook(html, from, to, "boolean projection")?;
+    }
+    if plan
+        .view_nodes()
+        .any(|(_, n)| n.node_type == NodeType::Video as u8)
+    {
+        let anchor = "node.setAttribute(name,value);";
+        if html.contains(anchor) {
+            hook(
+                html,
+                anchor,
+                "{node.setAttribute(name,value);if(name==='muted')node.muted=true;}",
+                "media muted projection",
+            )?;
+        }
+        let rem_anchor = "node.removeAttribute(name);";
+        if html.contains(rem_anchor) {
+            hook(
+                html,
+                rem_anchor,
+                "{node.removeAttribute(name);if(name==='muted')node.muted=false;}",
+                "media unmuted projection",
+            )?;
+        }
     }
     Ok(prefix)
 }
@@ -537,10 +572,10 @@ pub(crate) fn plan_element(
     {
         return Err(super::props::RASTER_TINT.into());
     }
-    let kind = if plan.facts.drawings.admits(plan, node)
-        || plan.facts.worlds.admits(plan, node)
-        || plan.facts.modules.admits_view(plan, node)
-    {
+    if let Some(custom_tag) = plan.facts.modules.view_tag(plan, node) {
+        return Ok((custom_tag.into(), HTML));
+    }
+    let kind = if plan.facts.drawings.admits(plan, node) || plan.facts.worlds.admits(plan, node) {
         NodeType::View
     } else {
         kind

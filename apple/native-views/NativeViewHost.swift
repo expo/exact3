@@ -1,0 +1,505 @@
+import Foundation
+import ObjectiveC
+import QuartzCore
+import UIKit
+
+/// Platform view type exposed to app-owned Swift native views (`contract/reference/docs/recipes/native-views.md`).
+public typealias ExactNativeView = UIView
+
+/// Cancellation handle for frame and timer subscriptions owned by a native module session.
+public final class ExactTicket {
+  private var onStop: (() -> Void)?
+
+  init(_ onStop: @escaping () -> Void) {
+    self.onStop = onStop
+  }
+
+  public func stop() {
+    let cancel = onStop
+    onStop = nil
+    cancel?()
+  }
+
+  deinit {
+    stop()
+  }
+}
+
+/// Frame tick delivered to `ExactModuleContext.frames(_:)`.
+public struct ExactFrameTick {
+  public let now: Double
+  public let dt: Double
+}
+
+/// Session-scoped timing and scheduling surface passed to `ExactModule` (`P12`: zero process globals).
+@MainActor
+public final class ExactModuleContext {
+  private final class DisplayTarget: NSObject {
+    weak var owner: ExactModuleContext?
+    @MainActor @objc func step(_ link: CADisplayLink) {
+      owner?.fireFrames(timestamp: link.timestamp)
+    }
+  }
+
+  private var nextId: UInt64 = 1
+  private var frameCallbacks: [UInt64: (ExactFrameTick) -> Void] = [:]
+  private var timers: [UInt64: Timer] = [:]
+  private var displayLink: CADisplayLink?
+  private var displayTarget: DisplayTarget?
+  private var lastTimestamp: Double = 0
+  private var closed = false
+
+  public init() {}
+
+  public func frames(_ body: @escaping (ExactFrameTick) -> Void) -> ExactTicket {
+    guard !closed else { return ExactTicket {} }
+    let id = nextId
+    nextId &+= 1
+    frameCallbacks[id] = body
+    ensureDisplayLink()
+    return ExactTicket { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.removeFrame(id)
+      }
+    }
+  }
+
+  public func after(_ ms: Double, _ body: @escaping () -> Void) -> ExactTicket {
+    guard !closed else { return ExactTicket {} }
+    let id = nextId
+    nextId &+= 1
+    let delay = max(0, ms) / 1000.0
+    let timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self, !self.closed else { return }
+        self.timers.removeValue(forKey: id)
+        body()
+      }
+    }
+    timers[id] = timer
+    return ExactTicket { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.timers.removeValue(forKey: id)?.invalidate()
+      }
+    }
+  }
+
+  func close() {
+    closed = true
+    frameCallbacks.removeAll()
+    displayLink?.invalidate()
+    displayLink = nil
+    displayTarget = nil
+    for timer in timers.values { timer.invalidate() }
+    timers.removeAll()
+  }
+
+  private func ensureDisplayLink() {
+    guard displayLink == nil, !frameCallbacks.isEmpty else { return }
+    let target = DisplayTarget()
+    target.owner = self
+    let link = CADisplayLink(target: target, selector: #selector(DisplayTarget.step(_:)))
+    link.add(to: .main, forMode: .common)
+    displayTarget = target
+    displayLink = link
+    lastTimestamp = 0
+  }
+
+  private func removeFrame(_ id: UInt64) {
+    frameCallbacks.removeValue(forKey: id)
+    if frameCallbacks.isEmpty {
+      displayLink?.invalidate()
+      displayLink = nil
+      displayTarget = nil
+      lastTimestamp = 0
+    }
+  }
+
+  private func fireFrames(timestamp: Double) {
+    guard !closed else { return }
+    let nowMs = timestamp * 1000.0
+    let dtMs = lastTimestamp == 0 ? 0.0 : max(0.0, (timestamp - lastTimestamp) * 1000.0)
+    lastTimestamp = timestamp
+    let tick = ExactFrameTick(now: nowMs, dt: dtMs)
+    for callback in frameCallbacks.values { callback(tick) }
+  }
+}
+
+/// Asynchronous reply channel for `ExactModule.later(_:reply:)`.
+public final class ExactReply {
+  private let lock = NSLock()
+  private var completion: ((Result<[String: Any], Error>) -> Void)?
+
+  public init(_ completion: @escaping (Result<[String: Any], Error>) -> Void) {
+    self.completion = completion
+  }
+
+  public func send(_ value: [String: Any]) {
+    let finish: ((Result<[String: Any], Error>) -> Void)?
+    lock.lock()
+    finish = completion
+    completion = nil
+    lock.unlock()
+    finish?(.success(value))
+  }
+
+  public func fail(_ message: String) {
+    let finish: ((Result<[String: Any], Error>) -> Void)?
+    lock.lock()
+    finish = completion
+    completion = nil
+    lock.unlock()
+    finish?(
+      .failure(
+        NSError(
+          domain: "ExactModule", code: 1,
+          userInfo: [NSLocalizedDescriptionKey: message]
+        )))
+  }
+}
+
+/// Event emitter passed to each `ExactNativeInstance` (`contract/reference/docs/recipes/native-views.md`).
+@MainActor
+public final class ExactNativeEvents {
+  private let emit: (SceneNativeEvent, String) -> Void
+  private let onIntrinsicSize: (CGSize) -> Void
+
+  init(
+    emit: @escaping (SceneNativeEvent, String) -> Void,
+    onIntrinsicSize: @escaping (CGSize) -> Void
+  ) {
+    self.emit = emit
+    self.onIntrinsicSize = onIntrinsicSize
+  }
+
+  public func press() { emit(.activate, "") }
+  public func change(_ value: String) { emit(.controlChange, value) }
+  public func hover(_ over: Bool) { emit(over ? .hoverEnter : .hoverLeave, "") }
+  public func focus() { emit(.focus, "") }
+  public func blur() { emit(.blur, "") }
+  public func key(_ chord: String) { emit(.key, chord) }
+  public func submit() { emit(.submit, "") }
+  public func load() { emit(.load, "") }
+  public func message(_ text: String) { emit(.message, text) }
+  public func intrinsicSize(_ size: CGSize) { onIntrinsicSize(size) }
+}
+
+/// Base class for an app-owned native view instance.
+@MainActor
+open class ExactNativeInstance {
+  public let events: ExactNativeEvents
+
+  public init(events: ExactNativeEvents) {
+    self.events = events
+  }
+
+  open var view: ExactNativeView {
+    fatalError("ExactNativeInstance subclasses must override var view")
+  }
+
+  open func setProps(_ props: [String: String]) throws {}
+  open func destroy() {}
+}
+
+/// Factory registering one custom hyphenated tag on an `ExactModule`.
+@MainActor
+public final class ExactNativeFactory {
+  public let firstFrame: Bool
+  private let builder: (ExactModule, [String: String], ExactNativeEvents) -> ExactNativeInstance
+
+  public init<M: ExactModule>(
+    for _: M.Type,
+    firstFrame: Bool = false,
+    _ make: @escaping (M, [String: String], ExactNativeEvents) -> ExactNativeInstance
+  ) {
+    self.firstFrame = firstFrame
+    self.builder = { module, props, events in
+      guard let typed = module as? M else {
+        fatalError("ExactNativeFactory registered for \(M.self) received \(type(of: module))")
+      }
+      return make(typed, props, events)
+    }
+  }
+
+  func create(
+    module: ExactModule,
+    props: [String: String],
+    events: ExactNativeEvents
+  ) -> ExactNativeInstance {
+    builder(module, props, events)
+  }
+}
+
+/// Base class for an app's Swift module in `modules/apple/*.swift` (`let exactModule: ExactModule.Type = ...`).
+@MainActor
+open class ExactModule {
+  public let context: ExactModuleContext
+
+  public required init(context: ExactModuleContext) {
+    self.context = context
+  }
+
+  open class var views: [String: ExactNativeFactory] { [:] }
+
+  open func call(_ request: [String: Any]) throws -> [String: Any] {
+    [:]
+  }
+
+  open func later(_ request: [String: Any], reply: ExactReply) {
+    do {
+      reply.send(try call(request))
+    } catch {
+      reply.fail(error.localizedDescription)
+    }
+  }
+
+  open func destroy() {}
+}
+
+/// Container UIView mounting one `ExactNativeInstance` child view inside the UIKit scene tree.
+@MainActor
+final class SceneNativeViewContainer: UIView {
+  private(set) var tagName: String = ""
+  private(set) var lastPropsJson: String = ""
+  private(set) var instance: ExactNativeInstance?
+  private(set) var lastIntrinsicSize: CGSize = .zero
+  private var nonce: UInt64 = 0
+  private var hasCornerClip = false
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    clipsToBounds = true
+    isOpaque = false
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if let child = instance?.view, child.frame != bounds {
+      child.frame = bounds
+    }
+  }
+
+  func configure(
+    nodeId: UInt32,
+    tagName: String,
+    propsJson: String,
+    host: NativeViewHost,
+    sessionView: SessionView
+  ) {
+    let props = Self.decodeProps(propsJson)
+    if let existing = instance, self.tagName == tagName {
+      if lastPropsJson != propsJson {
+        lastPropsJson = propsJson
+        try? existing.setProps(props)
+      }
+      return
+    }
+    teardown()
+    guard let factory = host.factory(for: tagName), let module = host.ensureModule() else { return }
+    nonce &+= 1
+    let mine = nonce
+    let events = ExactNativeEvents(
+      emit: { [weak self, weak sessionView] kind, value in
+        guard let self, let sessionView, self.nonce == mine else { return }
+        sessionView.deliverNativeViewEvent(nodeId: nodeId, kind: kind, value: value)
+      },
+      onIntrinsicSize: { [weak self] size in
+        guard let self, self.nonce == mine else { return }
+        self.lastIntrinsicSize = size
+      }
+    )
+    let created = factory.create(module: module, props: props, events: events)
+    let child = created.view
+    child.frame = bounds
+    child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(child)
+    self.tagName = tagName
+    self.lastPropsJson = propsJson
+    self.instance = created
+  }
+
+  func clipCorners(from paintLayer: CALayer?, hasClipRect: Bool = false) {
+    if hasClipRect {
+      if hasCornerClip {
+        hasCornerClip = false
+        if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
+      }
+      return
+    }
+    if let mask = paintLayer?.mask as? CAShapeLayer, let path = mask.path {
+      let copy = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+      (copy.frame, copy.contentsScale, copy.path) = (mask.frame, mask.contentsScale, path)
+      if layer.mask !== copy { layer.mask = copy }
+      if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
+      hasCornerClip = true
+    } else if let l = paintLayer, l.cornerRadius > 0 {
+      if layer.mask != nil { layer.mask = nil }
+      if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
+      if layer.cornerCurve != l.cornerCurve { layer.cornerCurve = l.cornerCurve }
+      if layer.maskedCorners != l.maskedCorners { layer.maskedCorners = l.maskedCorners }
+      hasCornerClip = true
+    } else if hasCornerClip {
+      (hasCornerClip, layer.cornerRadius, layer.mask) = (false, 0, nil)
+    }
+  }
+
+  func teardown() {
+    nonce &+= 1
+    if let existing = instance {
+      instance = nil
+      existing.destroy()
+      existing.view.removeFromSuperview()
+    }
+    tagName = ""
+    lastPropsJson = ""
+    lastIntrinsicSize = .zero
+  }
+
+  func resetRecycledNativeView() {
+    frame = .zero
+    teardown()
+    accessibilityLabel = nil
+    isAccessibilityElement = false
+    clipCorners(from: nil)
+  }
+
+  private static func decodeProps(_ json: String) -> [String: String] {
+    guard !json.isEmpty,
+      let data = json.data(using: .utf8),
+      let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return [:] }
+    var out: [String: String] = [:]
+    out.reserveCapacity(raw.count)
+    for (k, v) in raw {
+      if let s = v as? String {
+        out[k] = s
+      } else if let b = v as? Bool {
+        out[k] = b ? "true" : "false"
+      } else if let n = v as? NSNumber {
+        out[k] = n.stringValue
+      }
+    }
+    return out
+  }
+}
+
+private final class NativeViewHostAssocKey {
+  static let token = NativeViewHostAssocKey()
+}
+
+/// Session-owned manager for an app's `ExactModule` and its mounted `SceneNativeViewContainer` views (`P12`).
+@MainActor
+final class NativeViewHost {
+  private let moduleType: ExactModule.Type
+  private let context = ExactModuleContext()
+  private var module: ExactModule?
+  private lazy var factories: [String: ExactNativeFactory] = moduleType.views
+
+  init(moduleType: ExactModule.Type) {
+    self.moduleType = moduleType
+  }
+
+  private static func assocKey() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(NativeViewHostAssocKey.token).toOpaque())
+  }
+
+  static func attached(to owner: AnyObject) -> NativeViewHost? {
+    objc_getAssociatedObject(owner, assocKey()) as? NativeViewHost
+  }
+
+  static func attach(_ host: NativeViewHost, to owner: AnyObject) {
+    if let existing = attached(to: owner), existing !== host { existing.close() }
+    objc_setAssociatedObject(owner, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  static func detach(from owner: AnyObject) {
+    guard let host = attached(to: owner) else { return }
+    host.close()
+    objc_setAssociatedObject(owner, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  func factory(for tag: String) -> ExactNativeFactory? {
+    factories[tag]
+  }
+
+  func ensureModule() -> ExactModule? {
+    if let existing = module { return existing }
+    let created = moduleType.init(context: context)
+    module = created
+    return created
+  }
+
+  func close() {
+    module?.destroy()
+    module = nil
+    context.close()
+  }
+}
+
+extension SessionView {
+  func syncNativeViewFace(_ id: UInt32, moduleType: ExactModule.Type) {
+    guard let snapshot = snapshot,
+      let container = views[id] as? SceneNativeViewContainer
+    else { return }
+    let host: NativeViewHost
+    if let existing = NativeViewHost.attached(to: self) {
+      host = existing
+    } else {
+      let created = NativeViewHost(moduleType: moduleType)
+      NativeViewHost.attach(created, to: self)
+      host = created
+    }
+    let payload = stringBytes {
+      exact_snapshot_side_text(snapshot.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
+    }
+    guard !payload.isEmpty else { return }
+    let (tagName, propsJson): (String, String)
+    if let sep = payload.firstIndex(of: "\0") {
+      tagName = String(payload[..<sep])
+      propsJson = String(payload[payload.index(after: sep)...])
+    } else {
+      tagName = payload
+      propsJson = "{}"
+    }
+    let label = snapshot.name(id)
+    let axLabel = label.isEmpty ? nil : label
+    if container.accessibilityLabel != axLabel {
+      container.accessibilityLabel = axLabel
+      container.isAccessibilityElement = axLabel != nil
+    }
+    container.configure(
+      nodeId: id,
+      tagName: tagName,
+      propsJson: propsJson,
+      host: host,
+      sessionView: self)
+  }
+
+  func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {
+    guard let snapshot, let target = snapshot.nativeTarget(nodeId) else { return }
+    nativeInput(target, kind, value: value)
+  }
+
+  func clipNativeViewCorners(_ id: UInt32, _ layer: CALayer?) {
+    let hasClipRect: Bool = (snapshot?.row(id, .cliprect) as ExactSceneClipRect?) != nil
+    (views[id] as? SceneNativeViewContainer)?.clipCorners(from: layer, hasClipRect: hasClipRect)
+  }
+
+  func retireNativeView(_ view: UIView) {
+    (view as? SceneNativeViewContainer)?.teardown()
+  }
+
+  func resetRecycledNativeView(_ view: UIView) {
+    (view as? SceneNativeViewContainer)?.resetRecycledNativeView()
+  }
+
+  func disposeAllNativeViews() {
+    for view in views.values { (view as? SceneNativeViewContainer)?.teardown() }
+    NativeViewHost.detach(from: self)
+  }
+}

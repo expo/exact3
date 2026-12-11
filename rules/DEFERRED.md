@@ -203,6 +203,12 @@ Without one of the two, a reviewer refuses the change.
   native `aarch64-apple-darwin` AppKit `.app` bundles over `exact-apple-session` and `exact-scene`
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`).
+- **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
+  (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
+  `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
+  (`ExactModule` / `ExactNativeInstance` / `NativeViewHost`), plus pay-for-use Web `<video>` /
+  `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
+  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`).
 
 ## Named debt carried past M2
 

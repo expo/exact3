@@ -121,6 +121,8 @@ fn eligible(plan: &Plan, defer_nav: bool, doc: &TxDoc, patched: &str) -> bool {
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
         && !plan.facts.drawings.enabled()
+        && !plan.facts.media.enabled()
+        && !plan.facts.modules.enabled()
         && !crate::window_mode::enabled(plan)
         && patched.contains("coldPatch=true")
         && !patched.contains("data-exact-height-target")

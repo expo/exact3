@@ -14,7 +14,7 @@ pub struct IosAdmissionRefusal {
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
-    _app_dir: &Path,
+    app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
     if is_origin {
@@ -39,7 +39,21 @@ pub fn admit_ios_plan(
         || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_box_shadow(plan)
         || exact_core_link::plan_uses_video(plan)
+        || exact_core_link::plan_uses_native_views(plan)
         || crate::selection::viewport(plan);
+
+    if exact_core_link::plan_uses_native_views(plan) {
+        if let Err(err) = crate::build::native_views::select(plan, app_dir, false, false) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some("host.ios.native-views.missing-module".into()),
+                message: err,
+                guidance: Some(
+                    "add `modules/apple/*.swift` defining an `ExactModule` subclass and `let exactModule: ExactModule.Type = ...`"
+                        .into(),
+                ),
+            });
+        }
+    }
 
     // UIKit (`Host::Uikit`) does not yet present native `Checkbox`/`Switch`/`Range` controls
     // (`LLP 1258.001` D1, `scene/tables/scene.json`).

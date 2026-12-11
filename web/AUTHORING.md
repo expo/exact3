@@ -142,7 +142,7 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `tr`, `ul` | HTML element of the same name |
 | `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
-| `audio`, `video` | Refused. Video projection: media needs its playback and completion policy. |
+| `audio`, `video` | HTML `<audio>` / `<video>` with controlled playback (`paused`, `volume`, `playbackRate`, `currentTime`, `playbackVisibilityThreshold`), media events, hashed local `assets/*` sources/posters, and automatic pause on unmount or inert/inactive route transitions. |
 | `iframe` | Refused. WebView projection: an embedded document needs its navigation and message policy. |
 | `input type="date"` | Refused. control Date projection: calendar inputs need their value and accessibility projection; use a text input. |
 | `input type="datetime-local"` | Refused. control DateTimeLocal projection: calendar inputs need their value and accessibility projection; use a text input. |

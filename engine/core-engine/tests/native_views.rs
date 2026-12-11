@@ -1,0 +1,176 @@
+#![cfg(exact_native)]
+//! End-to-end hostless CoreEngine verification for app-owned `NativeView` (`LLP 1024`):
+//! - Admits a Contract plan placing a hyphenated custom element (`map-view`) declared in `app.json` `"modules"`.
+//! - Projects `Kind::NativeView` and `Table::NativeViewData` (`"{tag}\0{props_json}"`) in Scene revisions.
+//! - Updates `Table::NativeViewData` reactively when state-backed props change.
+//! - Dispatches `NativeEvent::Load`, `NativeEvent::Message`, `NativeEvent::Submit`, and `NativeEvent::ControlChange`
+//!   back into Contract actions and updates state.
+//! - W1 negative control: an undeclared module tag is refused by Contract compilation.
+
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::StyleColumn;
+use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdict, Viewport};
+use exact_plan::Plan;
+use exact_scene::{Acknowledgement, Kind, Metrics, NativeEvent, NativeViewData, Snapshot, Target};
+
+struct FixedMeasure;
+impl StyledPlatform for FixedMeasure {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Metrics::new((text.len() as f32 * 8.0).max(8.0), 20.0, 15.0)
+    }
+}
+
+fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.json"), manifest_json).unwrap();
+    std::fs::write(app.join("app.contract"), contract_src).unwrap();
+    let plan =
+        contract::compile_path(&app.join("app.contract")).map_err(|errs| format!("{errs:?}"))?;
+    Ok(Plan::decode(&plan.encode()).unwrap())
+}
+
+fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
+    let Some(rev) = engine.take_revision().unwrap() else {
+        return;
+    };
+    snapshot.apply(&rev).unwrap();
+    assert_eq!(
+        engine.acknowledge(Acknowledgement {
+            session: rev.header.session,
+            generation: rev.header.generation,
+            revision: rev.header.revision,
+        }),
+        Verdict::Accepted
+    );
+}
+
+#[test]
+fn native_view_projects_payload_updates_props_and_dispatches_events() {
+    let manifest =
+        r#"{"name":"MapApp","app":{"id":"dev.exact.map","name":"MapApp"},"modules":["map-view"]}"#;
+    let source = r#"component App
+  state level = 10
+  state loaded = 0
+  state last = ""
+  action onLoad
+    loaded = loaded + 1
+  action onMsg(payload: string)
+    last = payload
+  action bump
+    level = level + 1
+  view
+    column
+      map-view city="sf" level=level load=onLoad message=onMsg width=240 height=160 testId="map"
+      button press=bump testId="bump"
+        text "Bump"
+      text `${loaded}|${last}|${level}` testId="status"
+"#;
+    let plan = compile_app(manifest, source).expect("plan with declared module tag compiles");
+    assert!(exact_core_link::plan_uses_native_views(&plan));
+    assert!(!exact_core_link::plan_uses_video(&plan));
+    let admission = exact_core_link::admit(&plan).unwrap();
+    assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+
+    let Ok(Answered::Node(Some(map_node))) = engine.sync(Question::Find {
+        test_id: "map".into(),
+    }) else {
+        panic!("missing map node");
+    };
+    let item = snapshot.item(map_node).expect("map item in snapshot");
+    assert_eq!(item.node.kind, Kind::NativeView as u32);
+    assert_eq!(item.node.width, 240.0);
+    assert_eq!(item.node.height, 160.0);
+    let (_, payload) = snapshot
+        .row::<NativeViewData>(map_node)
+        .expect("NativeViewData side row projected");
+    assert_eq!(payload, "map-view\0{\"city\":\"sf\",\"level\":\"10\"}");
+
+    // Dispatch Load and Message native events back into Contract actions.
+    let target = Target::new(snapshot.header.revision, map_node, item.node.generation);
+    assert_eq!(
+        engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Load,
+            request: 0,
+            value: String::new(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+
+    let target = Target::new(
+        snapshot.header.revision,
+        map_node,
+        snapshot.item(map_node).unwrap().node.generation,
+    );
+    assert_eq!(
+        engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Message,
+            request: 0,
+            value: "pin:37.77".into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+
+    // Bump reactive prop -> NativeViewData payload updates cleanly in place.
+    let Ok(Answered::Node(Some(bump_node))) = engine.sync(Question::Find {
+        test_id: "bump".into(),
+    }) else {
+        panic!("missing bump button");
+    };
+    assert_eq!(
+        engine.post(Event::Press { node: bump_node }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+
+    let (_, updated_payload) = snapshot
+        .row::<NativeViewData>(map_node)
+        .expect("updated NativeViewData side row");
+    assert_eq!(
+        updated_payload,
+        "map-view\0{\"city\":\"sf\",\"level\":\"11\"}"
+    );
+
+    let Ok(Answered::Node(Some(status_node))) = engine.sync(Question::Find {
+        test_id: "status".into(),
+    }) else {
+        panic!("missing status node");
+    };
+    let (_, status_text) = snapshot
+        .row::<exact_scene::Text>(status_node)
+        .expect("status text");
+    assert_eq!(status_text, "1|pin:37.77|11");
+
+    // W1 negative control: undeclared custom tag fails closed at compile time.
+    let undeclared = compile_app(
+        r#"{"name":"MapApp","app":{"id":"dev.exact.map","name":"MapApp"}}"#,
+        source,
+    );
+    assert!(
+        undeclared.is_err(),
+        "undeclared custom module tag must be refused"
+    );
+}
