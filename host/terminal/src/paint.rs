@@ -7,7 +7,7 @@
 use crate::color::ColorDepth;
 use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::image::Images;
-use crate::measure::{cluster_cols, columns, wrap_text};
+use crate::measure::{cluster_cols, columns, glyphs, rows};
 use crate::raster::blit_surface_with_override;
 #[cfg(feature = "kernel-override")]
 use crate::raster::PixelRasterOverride;
@@ -593,24 +593,24 @@ fn paint_text(
     } else {
         Some(columns(rect.w as f32 * COLUMN).max(1))
     };
-    let lines = wrap_text(text, limit, preserve_ws);
-    for (row_idx, line) in lines.iter().enumerate() {
-        let cy = rect.y + row_idx as i32;
-        if cy < clip.y || cy >= clip.y + clip.h {
+    let lines = rows(text, limit, preserve_ws);
+    for (cy, (start, row, cols)) in (rect.y..clip.y + clip.h).zip(lines) {
+        if cy < clip.y {
             continue;
         }
-        let line_cols = line.cols() as i32;
+        let line_cols = cols as i32;
         let x_off = match align {
             1 => ((rect.w - line_cols) / 2).max(0),
             2 => (rect.w - line_cols).max(0),
             _ => 0,
         };
         let mut cx = rect.x + x_off;
-        for (gi, glyph) in line.glyphs.iter().enumerate() {
+        let mut glyphs = glyphs(start, row).peekable();
+        while let Some(glyph) = glyphs.next() {
             if ellipsis
                 && no_wrap
                 && cx + glyph.cols as i32 >= rect.x + rect.w
-                && gi + 1 < line.glyphs.len()
+                && glyphs.peek().is_some()
             {
                 out.grid.put(cx, cy, "…", 1, base_style, clip);
                 break;
@@ -696,16 +696,15 @@ fn paint_markdown_text(
     } else {
         Some(rect.w.max(1) as usize)
     };
-    let lines = wrap_text(&flat, limit, false);
+    let lines = rows(&flat, limit, false);
     let mut style_idx = 0usize;
-    for (row_idx, line) in lines.iter().enumerate() {
-        let cy = rect.y + row_idx as i32;
-        if cy < clip.y || cy >= clip.y + clip.h {
+    for (cy, (start, row, _)) in (rect.y..clip.y + clip.h).zip(lines) {
+        if cy < clip.y {
             continue;
         }
         let mut cx = rect.x;
         let mut active_link: Option<(i32, i32, String)> = None;
-        for glyph in &line.glyphs {
+        for glyph in glyphs(start, row) {
             if cx >= rect.x + rect.w {
                 break;
             }
