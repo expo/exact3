@@ -308,24 +308,76 @@ fn a_slightly_warped_cluster_keeps_the_incident_fold_direction() {
     }
 }
 
+/// The band ends less than one binary32 step after the crease. A slightly
+/// faster descent is already below the band on entry.
+#[test]
+fn a_short_contact_band_still_overlaps_the_face() {
+    let mesh = flat_fold(Some(0.02), Split::None);
+    for (descent, reaches) in [(0.04, true), (0.04000001, false)] {
+        let (p, _) = approach(
+            &mesh,
+            V::new(0.5, 0.14, 0.),
+            V::X,
+            (0.125, 0.25),
+            V::new(-0.5, -descent, 0.),
+            false,
+        );
+        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+        assert_eq!(face, reaches, "descent {descent}");
+    }
+}
+
+/// The neighbour's opposite vertex is close to the near end of a long
+/// edge. Subtracting the far end in binary32 can reverse the fold.
+#[test]
+fn a_long_edge_keeps_the_sign_of_a_shallow_fold() {
+    let n = V::new(0., 4000., -2062.).normalize_or_zero();
+    for (y, concave) in [(-0.129025, false), (-0.128725, true)] {
+        let mesh = surface(
+            vec![
+                V::ZERO,
+                V::X,
+                V::new(0., -2062., -4000.),
+                V::new(-0.05, y, -0.25),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        let (p, _) = approach(
+            &mesh,
+            V::new(-0.5, -0.5155, -1.) + n * 0.1875,
+            V::X,
+            (0.125, 0.25),
+            V::X * 0.5 - n * 0.09375,
+            false,
+        );
+        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+        assert_eq!(face, concave, "opposite vertex y {y}");
+    }
+}
+
 #[test]
 fn coincident_mesh_projections_keep_both_capsule_arms() {
     let mesh = flat_fold(Some(0.4), Split::None);
-    for axis in [V::X, -V::X] {
-        for flip in [false, true] {
-            let (p, _) = approach(
-                &mesh,
-                V::new(0., 0.1875, 0.),
-                axis,
-                (0.125, 0.25),
-                V::new(-1., -0.115, 0.),
-                flip,
-            );
-            assert_eq!(p.count, 2);
-            assert_eq!(p.n, V::Y);
-            let [a, b, ..] = p.points;
-            assert_eq!(a.a, b.a);
-            assert_eq!(b.b - a.b, axis * 0.5);
+    // Choose one gap for exact coincidence and one for a one-ulp offset.
+    for (gap, incoming) in [(0.0078125, -0.25), (0.0625, (-0.25f32).next_up())] {
+        for axis in [V::X, -V::X] {
+            for flip in [false, true] {
+                let (p, _) = approach(
+                    &mesh,
+                    V::new(0., 0.125 + gap, 0.),
+                    axis,
+                    (0.125, 0.25),
+                    V::new(-1., -2. * (gap - 0.005), 0.),
+                    flip,
+                );
+                assert_eq!(p.count, 2);
+                assert_eq!(p.n, V::Y);
+                let [a, b, ..] = p.points;
+                let (left, right) = if axis == V::X { (a, b) } else { (b, a) };
+                assert_eq!(left.a, V::X * -0.25);
+                assert_eq!(right.a, V::X * incoming);
+                assert_eq!(b.b - a.b, axis * 0.5);
+            }
         }
     }
 }

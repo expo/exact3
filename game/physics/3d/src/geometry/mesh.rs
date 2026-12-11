@@ -213,10 +213,11 @@ impl TriMesh3D {
     fn concave(&self, i: usize, edge: usize) -> bool {
         let j = self.neighbors[i][edge];
         let ids = self.triangles[i];
-        let a = self.vertices[ids[edge] as usize];
+        let [a, b, c] = ids.map(|v| Point::from(self.vertices[v as usize]));
+        let n = (b - a).cross(c - a).unit();
         j != END
             && self.triangles[j as usize].iter().any(|&v| {
-                !ids.contains(&v) && self.normals[i].dot(self.vertices[v as usize] - a) > 1e-5
+                !ids.contains(&v) && n.dot(Point::from(self.vertices[v as usize]) - a) > 1e-5
             })
     }
     /// The sealed ordinal of triangle `i`'s local feature in `cluster`: its
@@ -582,7 +583,7 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
 /// the plane. The mesh walk can visit the landing before the crease.
 struct Crossing {
     path: [V; 2],
-    band: [f32; 2],
+    band: [f64; 2],
     bounds: Aabb,
     entry: f64,
     concave: bool,
@@ -592,9 +593,10 @@ struct Crossing {
 
 impl Crossing {
     fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32, eps: f32) -> Option<Self> {
-        let height = (p - origin).dot(n);
-        let gap = height - r;
-        let closing = -delta.dot(n);
+        let height = (Point::from(p) - Point::from(origin)).dot(Point::from(n));
+        let gap = height - f64::from(r);
+        let closing = -Point::from(delta).dot(Point::from(n));
+        let slop = f64::from(slop);
         if gap < -slop || closing <= 0. || gap - closing > slop {
             return None;
         }
@@ -602,12 +604,12 @@ impl Crossing {
             ((gap - slop) / closing).max(0.),
             ((gap + slop) / closing).min(1.),
         ];
-        let start = p - n * height;
-        let tangent = delta + n * closing;
+        let start = p - n * height as f32;
+        let tangent = delta + n * closing as f32;
         Some(Self {
             path: [start, start + tangent],
             band,
-            bounds: bounds(&[start, start + tangent * band[1]], eps),
+            bounds: bounds(&[start, start + tangent * (band[1] as f32).next_up()], eps),
             entry: 0.,
             concave: false,
             covered: false,
@@ -623,7 +625,7 @@ impl Crossing {
         }
         let [a, b] = self.path.map(array);
         let (lo, hi) = (array(area.min), array(area.max));
-        let mut interval = [0., self.band[1]];
+        let mut interval = [0., (self.band[1] as f32).next_up()];
         for j in 0..3 {
             rounded::clip_interval(&mut interval, [a[j] - lo[j] + pad, b[j] - lo[j] + pad]);
             rounded::clip_interval(&mut interval, [hi[j] - a[j] + pad, hi[j] - b[j] + pad]);
@@ -684,7 +686,7 @@ impl Crossing {
                 return;
             }
         }
-        let [near, far] = self.band.map(f64::from);
+        let [near, far] = self.band;
         // At a vertex two edge constraints tie, or the path lies on one.
         let vertex = [edge, (edge + 1) % 3].into_iter().find(|&v| {
             let other = if v == edge { (edge + 2) % 3 } else { v };
@@ -713,7 +715,7 @@ impl Crossing {
 
     fn point(&self) -> Option<V> {
         let t = if self.covered && self.concave {
-            f64::from(self.band[0])
+            self.band[0]
         } else {
             self.arrival?
         };
