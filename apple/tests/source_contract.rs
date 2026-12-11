@@ -638,6 +638,10 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
     assert!(loader.contains("config.timeoutIntervalForResource = 60"));
     assert!(loader.contains("config.httpMaximumConnectionsPerHost = 12"));
 
+    assert!(sched.contains("func parseImageRetryAfterDelay("));
+    assert!(sched.contains("func scheduleTransientRetryIfEligible("));
+    assert!(loader.contains("scheduleTransientRetryIfEligible("));
+
     // EXLS cleartext URL admission parses URLComponents authority rather than textual prefixes,
     // and never expands NSAllowsLocalNetworking into arbitrary off-device HTTP permission.
     assert!(carrier.contains("static func isAllowedExlsURL("));
@@ -853,6 +857,75 @@ print("OK_1240_005")
             String::from_utf8_lossy(&run.stderr)
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_retry_after_parser_honors_delta_http_date_and_budget_cap() {
+    use std::process::Command;
+    let out_dir = std::env::temp_dir().join(format!("exact-retry-after-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(&out_dir).unwrap();
+    let sched_src = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("image-pipeline/ImageDecodeScheduler.swift"),
+    )
+    .unwrap();
+    let sched_core = sched_src
+        .split("extension ImageLoader.Flight {")
+        .next()
+        .unwrap();
+    let main_src = r#"
+import Foundation
+
+let refNow = Date(timeIntervalSince1970: 1_700_000_000)
+precondition(parseImageRetryAfterDelay(header: nil, now: refNow) == 0.25)
+precondition(parseImageRetryAfterDelay(header: "", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "   ", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "0", now: refNow) == 0.15)
+precondition(parseImageRetryAfterDelay(header: " 1 ", now: refNow) == 1.0)
+precondition(parseImageRetryAfterDelay(header: "0.5", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "-5", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "60", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "NaN", now: refNow) == nil)
+precondition(parseImageRetryAfterDelay(header: "not-a-date", now: refNow) == nil)
+let fmt = DateFormatter()
+fmt.locale = Locale(identifier: "en_US_POSIX")
+fmt.timeZone = TimeZone(secondsFromGMT: 0)
+fmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+let soonHdr = fmt.string(from: refNow.addingTimeInterval(1.0))
+let lateHdr = fmt.string(from: refNow.addingTimeInterval(60.0))
+precondition(parseImageRetryAfterDelay(header: soonHdr, now: refNow) == 1.0)
+precondition(parseImageRetryAfterDelay(header: lateHdr, now: refNow) == nil)
+print("OK_RETRY_AFTER")
+"#;
+    let sched_file = out_dir.join("Sched.swift");
+    let main_file = out_dir.join("main.swift");
+    let bin = out_dir.join("check");
+    fs::write(&sched_file, sched_core).unwrap();
+    fs::write(&main_file, main_src).unwrap();
+    let compile = Command::new("xcrun")
+        .args([
+            "swiftc",
+            sched_file.to_str().unwrap(),
+            main_file.to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ])
+        .output()
+        .expect("invoke xcrun swiftc");
+    assert!(
+        compile.status.success(),
+        "swiftc failed:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = Command::new(&bin).output().expect("run retry-after check");
+    let _ = fs::remove_dir_all(&out_dir);
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("OK_RETRY_AFTER"),
+        "retry-after check failed:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]

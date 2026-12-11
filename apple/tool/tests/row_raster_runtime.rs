@@ -250,6 +250,127 @@ struct RowRasterRuntimeTests {
       "monospace styled text must render cleanly"
     )
 
+    // 5. WhiteSpace modes 0 (normal), 1 (pre-wrap), 3 (pre-line), and 4 (pre) pixel parity:
+    //    - `normal` collapses spaces & newlines into a single line;
+    //    - `pre-line` preserves explicit `\n` breaks while collapsing multiple spaces to one;
+    //    - `pre-wrap` preserves spaces and `\n` and soft-wraps long lines;
+    //    - `pre` preserves spaces and `\n` without soft-wrapping long lines.
+    func countLitRows(_ img: CGImage, yRange: Range<Int>) -> Int {
+      guard let data = img.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return 0 }
+      let bpr = img.bytesPerRow
+      var lit = 0
+      for y in yRange where y < img.height {
+        var rowHasInk = false
+        for x in 0..<img.width {
+          if ptr[y * bpr + x * 4 + 3] > 20 {
+            rowHasInk = true
+            break
+          }
+        }
+        if rowHasInk { lit += 1 }
+      }
+      return lit
+    }
+    func maxInkX(_ img: CGImage) -> Int {
+      guard let data = img.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return 0 }
+      let bpr = img.bytesPerRow
+      var hi = 0
+      for y in 0..<img.height {
+        for x in 0..<img.width where ptr[y * bpr + x * 4 + 3] > 20 {
+          if x > hi { hi = x }
+        }
+      }
+      return hi
+    }
+    func renderText(_ text: String, whiteSpace: UInt8, widthPt: CGFloat, heightPt: CGFloat) -> CGImage {
+      let s = RowRasterSnapshot(
+        key: RowRasterKey(
+          contentDigest: UInt64(whiteSpace) + 200, envEpoch: 1,
+          widthPx: Int32(widthPt), heightPx: Int32(heightPt)),
+        sizePt: CGSize(width: widthPt, height: heightPt),
+        scale: 1.0,
+        isOpaque: false,
+        items: [
+          .styledText(
+            rect: CGRect(x: 0, y: 0, width: widthPt, height: heightPt),
+            text: text,
+            fontSize: 16,
+            style: RowRasterTextStyle(weight: 400, whiteSpace: whiteSpace),
+            color: RowRasterRGBA(r: 1, g: 1, b: 1, a: 1)
+          )
+        ]
+      )
+      guard let img = RowRasterPainter.render(s, cache: fontCache) else {
+        fatalError("failed to render whiteSpace=\(whiteSpace)")
+      }
+      return img
+    }
+    // `normal` collapses CRLF + spaces onto 1 line; `pre-line` splits onto 2 lines AND collapses spaces.
+    let normalImg = renderText("A      B\r\nC", whiteSpace: 0, widthPt: 260, heightPt: 60)
+    let preLineImg = renderText("A      B\r\nC", whiteSpace: 3, widthPt: 260, heightPt: 60)
+    let preWrapSpaces = renderText("A      B", whiteSpace: 1, widthPt: 260, heightPt: 40)
+    let preLineSpaces = renderText("A      B", whiteSpace: 3, widthPt: 260, heightPt: 40)
+    precondition(
+      countLitRows(normalImg, yRange: 24..<58) == 0,
+      "normal whitespace must collapse CRLF onto the first line"
+    )
+    precondition(
+      countLitRows(preLineImg, yRange: 20..<58) > 0,
+      "pre-line must preserve explicit CRLF line break onto second line"
+    )
+    precondition(
+      maxInkX(preWrapSpaces) > maxInkX(preLineSpaces) + 12,
+      "pre-wrap must preserve repeated spaces while pre-line collapses them (preWrap=\(maxInkX(preWrapSpaces)) preLine=\(maxInkX(preLineSpaces)))"
+    )
+    // Long unwrapped line in a narrow 60pt box: `pre-wrap` wraps onto line 2; `pre` clips on line 1.
+    let preWrapLong = renderText("alpha beta gamma delta", whiteSpace: 1, widthPt: 60, heightPt: 80)
+    let preLong = renderText("alpha beta gamma delta", whiteSpace: 4, widthPt: 60, heightPt: 80)
+    precondition(
+      countLitRows(preWrapLong, yRange: 22..<78) > 0,
+      "pre-wrap must wrap long lines in narrow box"
+    )
+    precondition(
+      countLitRows(preLong, yRange: 22..<78) == 0,
+      "pre must not soft-wrap long lines"
+    )
+    // CRLF in `pre` and `pre-wrap` must split onto 2 lines (Swift treats `\r\n` as one Character).
+    let preCrlf = renderText("A\r\nB", whiteSpace: 4, widthPt: 200, heightPt: 60)
+    let preWrapCrlf = renderText("A\r\nB", whiteSpace: 1, widthPt: 200, heightPt: 60)
+    precondition(
+      countLitRows(preCrlf, yRange: 20..<58) > 0,
+      "pre must normalize CRLF and draw the second line"
+    )
+    precondition(
+      countLitRows(preWrapCrlf, yRange: 20..<58) > 0,
+      "pre-wrap must normalize CRLF and draw the second line"
+    )
+    // Clamped `pre` hiding a second line must draw an ellipsis even when line 1 fits inside width.
+    func renderPreClamped(_ text: String, ellipsis: Bool) -> CGImage {
+      let s = RowRasterSnapshot(
+        key: RowRasterKey(
+          contentDigest: ellipsis ? 301 : 302, envEpoch: 1, widthPx: 200, heightPx: 40),
+        sizePt: CGSize(width: 200, height: 40),
+        scale: 1.0,
+        isOpaque: false,
+        items: [
+          .styledText(
+            rect: CGRect(x: 0, y: 0, width: 200, height: 40),
+            text: text,
+            fontSize: 16,
+            style: RowRasterTextStyle(weight: 400, clamp: 1, ellipsis: ellipsis, whiteSpace: 4),
+            color: RowRasterRGBA(r: 1, g: 1, b: 1, a: 1)
+          )
+        ]
+      )
+      return RowRasterPainter.render(s, cache: fontCache)!
+    }
+    let prePlain = renderPreClamped("short\nmore", ellipsis: false)
+    let preEllip = renderPreClamped("short\nmore", ellipsis: true)
+    precondition(
+      maxInkX(preEllip) > maxInkX(prePlain) + 4,
+      "clamped pre hiding later lines must append an ellipsis even when line 1 fits (ellip=\(maxInkX(preEllip)) plain=\(maxInkX(prePlain)))"
+    )
+
     print("ROW_RASTER_RUNTIME_TESTS_PASSED")
   }
 }

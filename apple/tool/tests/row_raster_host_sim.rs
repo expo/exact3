@@ -650,6 +650,7 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         root().join("apple/swift/RowRecycle.swift"),
         root().join("apple/row-raster/RowRasterShelf.swift"),
         root().join("apple/row-raster/RowRasterPainter.swift"),
+        root().join("apple/row-raster/RasterRowHostView.swift"),
         root().join("apple/row-raster/RowRasterHost.swift"),
         harness_swift,
     ];

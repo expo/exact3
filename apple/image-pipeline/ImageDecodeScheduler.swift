@@ -264,6 +264,38 @@ struct ImageFailureBackoff {
   }
 }
 
+/// Parses RFC 9110 `Retry-After` (delta-seconds `1*DIGIT` or HTTP-date) for one-shot transient
+/// 503/429 retry. Absent header uses a 0.25 s default; a present empty, malformed, negative, or
+/// over-budget header returns `nil` so automatic retries never shorten a server-requested cooldown.
+func parseImageRetryAfterDelay(
+  header: String?, now: Date = Date(), maxBudgetSeconds: Double = 1.0
+) -> Double? {
+  guard let header else { return 0.25 }
+  let raw = header.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !raw.isEmpty else { return nil }
+  if raw.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) {
+    guard let secs = UInt64(raw), Double(secs) <= maxBudgetSeconds else { return nil }
+    return max(0.15, Double(secs))
+  }
+  let formats = [
+    "EEE, dd MMM yyyy HH:mm:ss zzz",
+    "EEEE, dd-MMM-yy HH:mm:ss zzz",
+    "EEE MMM d HH:mm:ss yyyy",
+  ]
+  let formatter = DateFormatter()
+  formatter.locale = Locale(identifier: "en_US_POSIX")
+  formatter.timeZone = TimeZone(secondsFromGMT: 0)
+  for fmt in formats {
+    formatter.dateFormat = fmt
+    if let date = formatter.date(from: raw) {
+      let secs = date.timeIntervalSince(now)
+      if secs > maxBudgetSeconds { return nil }
+      return max(0.15, secs)
+    }
+  }
+  return nil
+}
+
 extension ImageLoader.Flight {
   func isCancelled() -> Bool {
     lock.lock()
@@ -299,6 +331,12 @@ extension ImageLoader.Flight {
     self.revalidating = revalidating
     lock.unlock()
     return t
+  }
+
+  func clearTask() {
+    lock.lock()
+    task = nil
+    lock.unlock()
   }
 
   func cancelAndTakeTask() -> URLSessionDataTask? {
@@ -368,6 +406,80 @@ extension ImageLoader {
     }
   }
 
+  func cachedRemoteLoaded(url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat) -> LoadedImage? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    return lookupDecoded(remoteCacheKey(url, pixels, fit, scale))
+  }
+
+  func cachedAssetLoaded(named name: String, pixels: CGSize) -> LoadedImage? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let (cacheKey, _) = assetKey(name, pixels)
+    return lookupDecoded(cacheKey)
+  }
+
+  func loadRemoteForRaster(
+    _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat, priority: ImagePriority = .visible,
+    done: @escaping (Result<LoadedImage, Error>) -> Void
+  ) -> (NSString, UUID)? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    if let cached = lookupDecoded(remoteCacheKey(url, pixels, fit, scale)) {
+      DispatchQueue.main.async { done(.success(cached)) }
+      return nil
+    }
+    let ticket = load(url, pixels: pixels, fit: fit, scale: scale, priority: priority, done: done)
+    return ("url:\(url.absoluteString)" as NSString, ticket)
+  }
+
+  func cancelRemoteForRaster(_ key: NSString, _ ticket: UUID) -> Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let raw = key as String
+    guard raw.hasPrefix("url:"), let url = URL(string: String(raw.dropFirst(4))) else {
+      return false
+    }
+    cancel(url, ticket)
+    return true
+  }
+
+  func updateRemotePriorityForRaster(_ key: NSString, _ ticket: UUID, to priority: ImagePriority) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let raw = key as String
+    guard raw.hasPrefix("url:"), let url = URL(string: String(raw.dropFirst(4))) else {
+      return
+    }
+    updatePriority(url, ticket, to: priority)
+  }
+
+  /// Schedules a single bounded retry for transient HTTP 503/429 failures after establishing that
+  /// no decodable image body was returned (preserving `/status-image` non-2xx image bodies) and
+  /// honoring `Retry-After` (returning `false` if the server asks to wait longer than our 1 s cap).
+  func scheduleTransientRetryIfEligible(
+    _ url: URL, _ flight: Flight, statusCode: Int, response: HTTPURLResponse?
+  ) -> Bool {
+    guard statusCode == 503 || statusCode == 429,
+      flight.retryCount == 0,
+      self.flights[url] === flight,
+      !flight.demands.isEmpty,
+      !flight.isCancelled()
+    else { return false }
+    guard
+      let delay = parseImageRetryAfterDelay(
+        header: response?.value(forHTTPHeaderField: "Retry-After"))
+    else { return false }
+    flight.retryCount += 1
+    flight.clearTask()
+    flight.data = nil
+    flight.response = nil
+    flight.statusError = nil
+    flight.fromDisk = false
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak flight] in
+      guard let self, let flight, self.flights[url] === flight, !flight.demands.isEmpty,
+        !flight.isCancelled()
+      else { return }
+      self.startLookupAndFetch(url, flight, inSession: flight.inSession)
+    }
+    return true
+  }
+
   func finishFetch(
     _ url: URL, _ flight: Flight, data: Data?, response: HTTPURLResponse?, error: Error?
   ) {
@@ -384,6 +496,11 @@ extension ImageLoader {
     flight.response = response
     flight.statusError =
       (200..<300).contains(status) ? nil : NSError(domain: "image HTTP \(status)", code: status)
+    if error == nil, data?.isEmpty ?? true,
+      scheduleTransientRetryIfEligible(url, flight, statusCode: status, response: response)
+    {
+      return
+    }
     guard error == nil, let data = data else {
       let isCancelled =
         (error as? URLError)?.code == .cancelled
@@ -421,7 +538,8 @@ extension ImageLoader {
         var revalidating: ImageDiskCache.CachedEntry?
         if let existing {
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-          switch self.diskCache.freshness(existing.meta, nowWallMs: nowMs, inSessionDelivered: false)
+          switch self.diskCache.freshness(
+            existing.meta, nowWallMs: nowMs, inSessionDelivered: false)
           {
           case .fresh:
             DispatchQueue.main.async { self.prefetching.remove(url) }

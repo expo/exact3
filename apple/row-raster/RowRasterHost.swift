@@ -3,91 +3,6 @@ import ObjectiveC
 import QuartzCore
 import UIKit
 
-/// Row-local hit target for a pressable node inside a rasterized row (`LLP 1238.000` Slice 2).
-struct RowRasterHitRect {
-  let rect: CGRect
-  let node: UInt32
-  let generation: UInt32
-}
-
-private let rasterDisabledActions: [String: CAAction] = [
-  "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
-  "contentsScale": NSNull(), "opaque": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(),
-]
-
-/// Host view mounting a pre-rasterized list row `CGImage` (`LLP 1238.000` D3, `LLP 1250.002`).
-final class RasterRowHostView: UIView {
-  private var hitRects: [RowRasterHitRect] = []
-  private var onTap: ((RowRasterHitRect) -> Void)?
-  private var tapRecognizer: UITapGestureRecognizer?
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    isUserInteractionEnabled = false
-    isOpaque = false
-    isAccessibilityElement = false
-    accessibilityElementsHidden = true
-    insetsLayoutMarginsFromSafeArea = false
-    layer.contentsGravity = .resize
-    layer.actions = rasterDisabledActions
-  }
-
-  override var canBecomeFocused: Bool { false }
-  override var preferredFocusEnvironments: [any UIFocusEnvironment] { [] }
-
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-  func install(
-    image: CGImage,
-    scale: CGFloat,
-    frame: CGRect,
-    isOpaque: Bool = false,
-    hitRects: [RowRasterHitRect] = [],
-    onTap: ((RowRasterHitRect) -> Void)? = nil
-  ) {
-    if self.frame != frame { self.frame = frame }
-    self.hitRects = hitRects
-    self.onTap = onTap
-    if self.isOpaque != isOpaque {
-      self.isOpaque = isOpaque
-      layer.isOpaque = isOpaque
-    }
-    if layer.contentsScale != scale { layer.contentsScale = scale }
-    layer.contents = image
-    let interactive = !hitRects.isEmpty
-    if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
-    if interactive && tapRecognizer == nil {
-      let tap = UITapGestureRecognizer(target: self, action: #selector(handleConfirmedTap(_:)))
-      tap.cancelsTouchesInView = false
-      tap.delaysTouchesBegan = false
-      addGestureRecognizer(tap)
-      tapRecognizer = tap
-    }
-    tapRecognizer?.isEnabled = interactive
-  }
-
-  func clearForReuse() {
-    layer.contents = nil
-    hitRects.removeAll(keepingCapacity: true)
-    onTap = nil
-    isUserInteractionEnabled = false
-    tapRecognizer?.isEnabled = false
-  }
-
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    guard !hitRects.isEmpty else { return false }
-    return hitRects.contains { $0.rect.contains(point) }
-  }
-
-  @objc private func handleConfirmedTap(_ recognizer: UITapGestureRecognizer) {
-    guard recognizer.state == .ended, let onTap else { return }
-    let loc = recognizer.location(in: self)
-    if let hit = hitRects.last(where: { $0.rect.contains(loc) }) {
-      onTap(hit)
-    }
-  }
-}
-
 private final class RowRasterAssocKey {
   static let token = RowRasterAssocKey()
 }
@@ -95,7 +10,7 @@ private final class RowRasterAssocKey {
 /// Session-owned off-main list-row raster coordinator (`P12`, `LLP 1238.000`, `LLP 1250.002`).
 /// Attached to `SessionView` via associated object so non-list apps carry 0 stored properties (`P9`).
 final class RowRasterHost {
-  private struct ActiveTile {
+  struct ActiveTile {
     let key: RowRasterKey
     let nodeGeneration: UInt32
     let isOpaque: Bool
@@ -115,13 +30,19 @@ final class RowRasterHost {
   }
 
   private weak var owner: SessionView?
-  private let shelf: RowRasterShelf
+  let shelf: RowRasterShelf
   private let renderCache = RowRasterRenderCache()
   private let queue: DispatchQueue
-  private var activeTiles: [UInt32: ActiveTile] = [:]
+  var activeTiles: [UInt32: ActiveTile] = [:]
   private var pendingOffscreenRows: [UInt32: PendingRow] = [:]
+  var deferredAssetRepaints: [UInt32: (scrollId: UInt32, nodeGeneration: UInt32)] = [:]
   private var inFlightTokens: [UInt32: RasterCancelToken] = [:]
-  private var warmingAssets: [UInt32: [(NSString, UUID)]] = [:]
+  var warmingAssets: [UInt32: [(NSString, UUID)]] = [:]
+  var warmDecodedImages:
+    [UInt32: [UInt32: (
+      generation: UInt32, cgImage: CGImage, mode: RowRasterImageContentMode, radius: CGFloat
+    )]] = [:]
+  var reportedNaturalSizes: [UInt32: UInt32] = [:]
   private var activeScrollers: Set<UInt32> = []
   private var lastScrollSample: [UInt32: (y: CGFloat, t: CFTimeInterval, vel: CGFloat)] = [:]
   private var viewPool: [RasterRowHostView] = []
@@ -136,7 +57,7 @@ final class RowRasterHost {
     | (1 << SceneTable.label.rawValue) | (1 << SceneTable.authored.rawValue)
     | (1 << SceneTable.font.rawValue) | (1 << SceneTable.site.rawValue)
     | (1 << SceneTable.paint.rawValue) | (1 << SceneTable.textcolour.rawValue)
-    | (1 << SceneTable.textstyle.rawValue)
+    | (1 << SceneTable.textstyle.rawValue) | rowRasterHeadingTableMask(Snapshot.self)
   private static let imageTableMask: UInt64 = rowRasterImageTableMask()
   private static let slopBit: UInt64 = 1 << SceneTable.slop.rawValue
   private static let clipRectBit: UInt64 = 1 << SceneTable.cliprect.rawValue
@@ -260,6 +181,12 @@ final class RowRasterHost {
     if moving && !host.shelf.isScrolling {
       host.shelf.isScrolling = true
     }
+    if !host.deferredAssetRepaints.isEmpty {
+      host.flushDeferredAssetRepaints(view: view, scroll: scroll)
+    }
+    if !host.warmingAssets.isEmpty {
+      host.rebalanceWarmAssetPriorities(view: view, scroll: scroll)
+    }
     guard !host.pendingOffscreenRows.isEmpty else { return }
     host.materializeApproaching(view: view, scroll: scroll)
   }
@@ -350,6 +277,7 @@ final class RowRasterHost {
     guard let host = attached(to: view), host.syncTraitEnvironment(view) else { return }
     host.renderCache.clear()
     host.pendingOffscreenRows.removeAll()
+    host.deferredAssetRepaints.removeAll()
     for token in host.inFlightTokens.values { token.cancel() }
     host.inFlightTokens.removeAll()
     guard let scene = view.snapshot else { return }
@@ -414,12 +342,13 @@ final class RowRasterHost {
     }
     activeTiles.removeAll()
     pendingOffscreenRows.removeAll()
+    deferredAssetRepaints.removeAll()
+    warmDecodedImages.removeAll()
+    reportedNaturalSizes.removeAll()
     for token in inFlightTokens.values { token.cancel() }
     inFlightTokens.removeAll()
     if let owner {
-      for tickets in warmingAssets.values {
-        for (key, ticket) in tickets { rowRasterCancelAsset(owner, key, ticket) }
-      }
+      for rowId in Array(warmingAssets.keys) { cancelWarmAssets(rowId, view: owner) }
     }
     warmingAssets.removeAll()
     activeScrollers.removeAll()
@@ -458,7 +387,7 @@ final class RowRasterHost {
     return changed
   }
 
-  private func currentScale(_ view: SessionView) -> CGFloat {
+  func currentScale(_ view: SessionView) -> CGFloat {
     max(1, view.window?.windowScene?.screen.scale ?? UIScreen.main.scale)
   }
 
@@ -559,7 +488,7 @@ final class RowRasterHost {
     }
   }
 
-  private func isFarOffscreen(rowFrame: CGRect, scroll: UIScrollView?) -> Bool {
+  func isFarOffscreen(rowFrame: CGRect, scroll: UIScrollView?) -> Bool {
     guard let scroll, scroll.bounds.height > 0 else { return false }
     let port = scroll.bounds.height
     let safeMargin: CGFloat = 16
@@ -611,6 +540,8 @@ final class RowRasterHost {
     for rowId in removed {
       inFlightTokens.removeValue(forKey: rowId)?.cancel()
       cancelWarmAssets(rowId, view: view)
+      warmDecodedImages.removeValue(forKey: rowId)
+      reportedNaturalSizes.removeValue(forKey: rowId)
     }
 
     // Prune stale offscreen jobs well outside the active directional window.
@@ -825,7 +756,7 @@ final class RowRasterHost {
     return nil
   }
 
-  private struct CapturedRow {
+  struct CapturedRow {
     let snapshot: RowRasterSnapshot
     let subtree: [UInt32]
     let hitRects: [RowRasterHitRect]
@@ -833,10 +764,10 @@ final class RowRasterHost {
       [UInt32: (
         generation: UInt32, cgImage: CGImage, mode: RowRasterImageContentMode, radius: CGFloat
       )]
-    let pendingAssets: [(name: String, pixels: CGSize)]
+    let pendingAssets: [RowRasterPendingAsset]
   }
 
-  private func captureRowIfEligible(
+  func captureRowIfEligible(
     rowId: UInt32,
     rowNode: ExactSceneNode,
     view: SessionView,
@@ -854,6 +785,7 @@ final class RowRasterHost {
 
     let dark = view.traitCollection.userInterfaceStyle == .dark
     let priorImages = activeTiles[rowId]?.decodedImages
+    let warmedImages = warmDecodedImages[rowId]
     var subtree: [UInt32] = []
     var items: [RowRasterDrawItem] = []
     var hitRects: [RowRasterHitRect] = []
@@ -861,7 +793,7 @@ final class RowRasterHost {
       [UInt32: (
         generation: UInt32, cgImage: CGImage, mode: RowRasterImageContentMode, radius: CGFloat
       )] = [:]
-    var pendingAssets: [(name: String, pixels: CGSize)] = []
+    var pendingAssets: [RowRasterPendingAsset] = []
     var rootOpaque = false
     var digest: UInt64 = 14_695_981_039_346_656_037
     func mix(_ value: UInt64) {
@@ -891,10 +823,17 @@ final class RowRasterHost {
         height: CGFloat(n.height)
       )
       let resolvedImage: (cgImage: CGImage, mode: RowRasterImageContentMode, radius: CGFloat)?
-      let pendingAsset: (String, CGSize)?
+      let pendingAsset: RowRasterPendingAsset?
       if !isBox && !isText && !isButton {
-        if let cached = rowRasterCachedAsset(view, snapshot, id, rect, scale) {
-          resolvedImage = cached
+        if let cached = rowRasterCachedAsset(view, snapshot, id, n.generation, rect, scale) {
+          resolvedImage = (cached.0, cached.1, cached.2)
+          pendingAsset = nil
+          if let natural = cached.3, reportedNaturalSizes[id] != n.generation {
+            reportedNaturalSizes[id] = n.generation
+            rowRasterReportNaturalSize(view, snapshot, id, n.generation, natural)
+          }
+        } else if let warmed = warmedImages?[id], warmed.generation == n.generation {
+          resolvedImage = (warmed.cgImage, warmed.mode, warmed.radius)
           pendingAsset = nil
         } else if let iv = view.views[id] as? UIImageView,
           let uiImg = iv.image,
@@ -911,9 +850,10 @@ final class RowRasterHost {
         } else if let held = priorImages?[id], held.generation == n.generation {
           resolvedImage = (held.cgImage, held.mode, held.radius)
           pendingAsset = nil
-        } else if let pending = rowRasterPendingAsset(view, snapshot, id, rect, scale) {
-          // Cold bundled asset: render placeholder background now inside RowRaster and trigger
-          // async ImageIO decode -> hot-swap tile on completion (zero UILabel/UIImageView jump stall!).
+        } else if let pending = rowRasterPendingAsset(view, snapshot, id, n.generation, rect, scale)
+        {
+          // Cold bundled/remote asset: render placeholder background now inside RowRaster and
+          // trigger async decode/fetch -> hot-swap tile on completion.
           resolvedImage = nil
           pendingAsset = pending
         } else {
@@ -1037,12 +977,14 @@ final class RowRasterHost {
       } else if let pending = pendingAsset {
         pendingAssets.append(pending)
         mix(0x5045_4E44_494E_4721)
-        for b in pending.0.utf8 { mix(UInt64(b)) }
+        mix(UInt64(pending.kind) | (UInt64(pending.fit) << 8))
+        for b in pending.name.utf8 { mix(UInt64(b)) }
       }
 
       if isText {
         let text = snapshot.text(id)
-        let fontSize = CGFloat(snapshot.font(id) ?? view.font)
+        let headingSpec = rowRasterHeadingSpec(snapshot, id)
+        let fontSize = CGFloat(headingSpec?.size ?? snapshot.font(id) ?? view.font)
         let inkRow: ExactSceneTextColour? =
           (mask & Self.textColourBit) != 0 ? snapshot.row(id, .textcolour) : nil
         let inkRaw = inkRow.map { dark ? $0.dark : $0.light } ?? (dark ? 0xFFFF_FFFF : 0x0000_00FF)
@@ -1050,9 +992,31 @@ final class RowRasterHost {
         let textStyle: RowRasterTextStyle
         if (mask & Self.textStyleBit) != 0 {
           guard let parsed = rowRasterTextStyle(snapshot, id) else { return nil }
-          textStyle = parsed
+          if parsed.weight == 0, let h = headingSpec {
+            textStyle = RowRasterTextStyle(
+              weight: h.weight,
+              italic: parsed.italic,
+              alignment: parsed.alignment,
+              clamp: parsed.clamp,
+              ellipsis: parsed.ellipsis,
+              tabularNums: parsed.tabularNums,
+              lineHeight: parsed.lineHeight,
+              rtl: parsed.rtl,
+              monospace: parsed.monospace,
+              whiteSpace: parsed.whiteSpace
+            )
+          } else {
+            textStyle = parsed
+          }
+        } else if let h = headingSpec {
+          textStyle = RowRasterTextStyle(weight: h.weight)
         } else {
           textStyle = RowRasterTextStyle()
+        }
+        // Fail closed to native UIKit when preserved-whitespace text contains tabs (`\t`),
+        // since `Typography.swift` configures 8-space tab stops while CoreText defaults to 28 pt.
+        if (textStyle.whiteSpace == 1 || textStyle.whiteSpace == 4) && text.contains("\t") {
+          return nil
         }
         mix(UInt64(inkRaw))
         mix(UInt64(fontSize.bitPattern))
@@ -1060,7 +1024,8 @@ final class RowRasterHost {
           UInt64(textStyle.weight) | (UInt64(textStyle.alignment) << 12)
             | (UInt64(textStyle.clamp) << 16) | (textStyle.italic ? 1 << 32 : 0)
             | (textStyle.ellipsis ? 1 << 33 : 0) | (textStyle.tabularNums ? 1 << 34 : 0)
-            | (textStyle.rtl ? 1 << 35 : 0) | (textStyle.monospace ? 1 << 36 : 0))
+            | (textStyle.rtl ? 1 << 35 : 0) | (textStyle.monospace ? 1 << 36 : 0)
+            | (UInt64(textStyle.whiteSpace) << 37))
         if let lh = textStyle.lineHeight { mix(UInt64(lh.bitPattern)) }
         for b in text.utf8 { mix(UInt64(b)) }
         items.append(
@@ -1120,7 +1085,7 @@ final class RowRasterHost {
     )
   }
 
-  private func installTile(
+  func installTile(
     rowId: UInt32,
     nodeGeneration: UInt32,
     snapshotKey: RowRasterKey,
@@ -1196,6 +1161,8 @@ final class RowRasterHost {
   /// addSubview/removeFromSuperview hierarchy rebuilds on every retiring row at 96k pt/s.
   @discardableResult
   private func retireTile(_ rowId: UInt32) -> [UInt32] {
+    deferredAssetRepaints.removeValue(forKey: rowId)
+    warmDecodedImages.removeValue(forKey: rowId)
     if let owner { cancelWarmAssets(rowId, view: owner) }
     guard let tile = activeTiles.removeValue(forKey: rowId) else { return [] }
     shelf.unpin(tile.key)
@@ -1215,62 +1182,6 @@ final class RowRasterHost {
     return tile.subtree
   }
 
-  private func cancelWarmAssets(_ rowId: UInt32, view: SessionView) {
-    guard let tickets = warmingAssets.removeValue(forKey: rowId) else { return }
-    for (key, ticket) in tickets {
-      rowRasterCancelAsset(view, key, ticket)
-    }
-  }
-
-  private func scheduleAssetWarm(
-    rowId: UInt32,
-    nodeGeneration: UInt32,
-    pendingAssets: [(name: String, pixels: CGSize)],
-    view: SessionView
-  ) {
-    guard !pendingAssets.isEmpty else { return }
-    cancelWarmAssets(rowId, view: view)
-    var tickets: [(NSString, UUID)] = []
-    for asset in pendingAssets {
-      let handle = rowRasterWarmAsset(view, asset.name, asset.pixels) { [weak self, weak view] in
-        guard let self, let view, let scene = view.snapshot,
-          let rowNode = scene.node(rowId), rowNode.generation == nodeGeneration,
-          self.activeTiles[rowId]?.nodeGeneration == nodeGeneration
-        else { return }
-        // Only hot-swap if the row is still near the visible viewport; at 96k pt/s rows pass
-        // before JPEG decode finishes, so re-rendering them off-screen would double-rasterize.
-        let scrollId = scene.parent(rowId)
-        if scrollId >= 0, let scroll = view.views[UInt32(scrollId)] as? UIScrollView,
-          scroll.bounds.height > 0
-        {
-          let port = scroll.bounds.height
-          let visMin = scroll.contentOffset.y - port * 0.5
-          let visMax = scroll.contentOffset.y + port * 1.5
-          if rowNode.frame.maxY < visMin || rowNode.frame.minY > visMax {
-            return
-          }
-        }
-        let scale = self.currentScale(view)
-        guard
-          let fresh = self.captureRowIfEligible(
-            rowId: rowId, rowNode: rowNode, view: view, snapshot: scene, scale: scale),
-          fresh.snapshot.key != self.activeTiles[rowId]?.key
-        else { return }
-        if let cached = self.shelf.cachedImage(for: fresh.snapshot.key) {
-          self.installTile(
-            rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: fresh.snapshot.key,
-            isOpaque: fresh.snapshot.isOpaque, image: cached, scale: scale,
-            subtree: fresh.subtree, hitRects: fresh.hitRects, decodedImages: fresh.decodedImages,
-            view: view, scene: scene)
-        } else {
-          _ = self.enqueueRaster(rowId: rowId, nodeGeneration: nodeGeneration, captured: fresh)
-        }
-      }
-      if let handle { tickets.append(handle) }
-    }
-    if !tickets.isEmpty { warmingAssets[rowId] = tickets }
-  }
-
   private func repositionActiveTiles(view: SessionView, snapshot: Snapshot) {
     for (rowId, tile) in activeTiles {
       guard let (parent, frame) = view.placement(rowId) else {
@@ -1287,7 +1198,7 @@ final class RowRasterHost {
   }
 
   @discardableResult
-  private func enqueueRaster(rowId: UInt32, nodeGeneration: UInt32, captured: CapturedRow) -> Bool {
+  func enqueueRaster(rowId: UInt32, nodeGeneration: UInt32, captured: CapturedRow) -> Bool {
     let scrollParent = owner?.snapshot?.parent(rowId) ?? -1
     let (renderScale, fastOffscreen) = rasterScaleForRow(
       scrollId: scrollParent, baseScale: captured.snapshot.scale)
@@ -1394,6 +1305,7 @@ final class RowRasterHost {
             rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: stamp.key, image: image,
             scale: captured.snapshot.scale, captured: captured, view: owner, scene: scene,
             warmAssets: true)
+          self.retryDeferredMatchingKey(stamp.key, view: owner, scene: scene)
           return
         }
         // Re-verify row still matches digest before host-local presentation swap (no nested CATransaction.commit).
@@ -1407,6 +1319,7 @@ final class RowRasterHost {
           rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: stamp.key, image: image,
           scale: captured.snapshot.scale, captured: fresh, view: owner, scene: scene,
           warmAssets: true)
+        self.retryDeferredMatchingKey(stamp.key, view: owner, scene: scene)
       }
     }
     return true
@@ -1425,22 +1338,25 @@ private func trimImageDecodedCache<T: UIView>(_: T, to targetBytes: Int) {}
 private func rowRasterTextStyle<T>(_: T, _: UInt32) -> RowRasterTextStyle? { RowRasterTextStyle() }
 
 @inline(__always)
+private func rowRasterHeadingTableMask<T>(_: T.Type) -> UInt64 { 0 }
+
+@inline(__always)
+private func rowRasterHeadingSpec<T>(_: T, _: UInt32) -> (size: Float, weight: UInt32)? { nil }
+
+@inline(__always)
 private func rowRasterCachedAsset<T: UIView>(
-  _: T, _: Snapshot, _: UInt32, _: CGRect, _: CGFloat
-) -> (CGImage, RowRasterImageContentMode, CGFloat)? { nil }
+  _: T, _: Snapshot, _: UInt32, _: UInt32, _: CGRect, _: CGFloat
+) -> (CGImage, RowRasterImageContentMode, CGFloat, CGSize?)? { nil }
+
+@inline(__always)
+private func rowRasterReportNaturalSize<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _: UInt32, _: CGSize
+) {}
 
 @inline(__always)
 private func rowRasterPendingAsset<T: UIView>(
-  _: T, _: Snapshot, _: UInt32, _: CGRect, _: CGFloat
-) -> (String, CGSize)? { nil }
-
-@inline(__always)
-private func rowRasterWarmAsset<T: UIView>(
-  _: T, _: String, _: CGSize, _: @escaping () -> Void
-) -> (NSString, UUID)? { nil }
-
-@inline(__always)
-private func rowRasterCancelAsset<T: UIView>(_: T, _: NSString, _: UUID) {}
+  _: T, _: Snapshot, _: UInt32, _: UInt32, _: CGRect, _: CGFloat
+) -> RowRasterPendingAsset? { nil }
 
 @inline(__always)
 private func rowRasterImageTableMask() -> UInt64 {

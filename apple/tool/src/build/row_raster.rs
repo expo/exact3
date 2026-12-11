@@ -102,6 +102,132 @@ pub(super) fn row_raster_enabled(
     !development && !simulator
 }
 
+pub(super) fn emit_row_raster_hooks(
+    out: &mut String,
+    heading: bool,
+    typography: bool,
+    text_styles: bool,
+    images: bool,
+) {
+    out.push_str(ROW_RASTER_HOOKS);
+    if heading {
+        let weight_expr = if text_styles {
+            "h.weight"
+        } else {
+            "h.weight >= 600 ? 700 : 400"
+        };
+        out.push_str(&format!(
+            "func rowRasterHeadingTableMask(_: Snapshot.Type) -> UInt64 {{ 1 << SceneTable.heading.rawValue }}\n\
+             func rowRasterHeadingSpec(_ snapshot: Snapshot, _ id: UInt32) -> (size: Float, weight: UInt32)? {{\n\
+             \x20 guard let h: ExactSceneHeading = snapshot.row(id, .heading) else {{ return nil }}\n\
+             \x20 return (h.size, {weight_expr})\n\
+             }}\n",
+        ));
+    }
+    if typography {
+        out.push_str(
+            "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
+             \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
+             \x20 guard (row.family <= 2 || row.family == 5 || row.family == 6) && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && row.whitespace <= 4 else { return nil }\n\
+             \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\
+             \x20 let lines = row.whitespace == 2 ? 1 : row.clamp\n\
+             \x20 let ellipsis = lines > 0 && row.overflow == 1\n\
+             \x20 let lh = row.line_height_set != 0 ? CGFloat(row.line_height) : nil\n\
+             \x20 let rtl = row.direction == 2 || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0)\n\
+             \x20 let mono = row.family == 5 || row.family == 6\n\
+             \x20 return RowRasterTextStyle(weight: row.weight, italic: row.slant == 1, alignment: align, clamp: lines, ellipsis: ellipsis, tabularNums: row.numeric == 1, lineHeight: lh, rtl: rtl, monospace: mono, whiteSpace: UInt8(row.whitespace))\n\
+             }\n",
+        );
+    } else if text_styles {
+        out.push_str(
+            "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
+             \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
+             \x20 guard row.alignment <= 5 else { return nil }\n\
+             \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\
+             \x20 let rtl = ((snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl) != 0\n\
+             \x20 return RowRasterTextStyle(weight: row.weight, alignment: align, rtl: rtl)\n\
+             }\n",
+        );
+    }
+    if images {
+        out.push_str(
+            "func coordinateImageDecodedBudget(_ view: SessionView, limitBytes: Int) { view.imageLoader.setDecodedLimit(limitBytes) }\n\
+             func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n\
+             func rowRasterCachedAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> (CGImage, RowRasterImageContentMode, CGFloat, CGSize?)? {\n\
+             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
+             \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
+             \x20 guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return nil }\n\
+             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
+             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+             \x20 let fit = style?.fit ?? 0\n\
+             \x20 guard fit <= 3 else { return nil }\n\
+             \x20 let pixels = CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale)))\n\
+             \x20 let loaded: LoadedImage?\n\
+             \x20 if src.kind == 1 {\n\
+             \x20   loaded = view.imageLoader.cachedAssetLoaded(named: name, pixels: pixels)\n\
+             \x20 } else if let url = URL(string: name), let scheme = url.scheme?.lowercased(), scheme == \"http\" || scheme == \"https\" {\n\
+             \x20   loaded = view.imageLoader.cachedRemoteLoaded(url: url, pixels: pixels, fit: fit, scale: scale)\n\
+             \x20 } else {\n\
+             \x20   loaded = nil\n\
+             \x20 }\n\
+             \x20 guard let loaded, let cg = loaded.image.cgImage else { return nil }\n\
+             \x20 let mode: RowRasterImageContentMode = fit == 2 ? .aspectFit : (fit == 3 ? .aspectFill : .fill)\n\
+             \x20 let paint: ExactScenePaint? = snapshot.row(id, .paint)\n\
+             \x20 let r = paint.map { CGFloat(max(0, $0.top_left_x)) } ?? 0\n\
+             \x20 return (cg, mode, r, loaded.natural)\n\
+             }\n\
+             func rowRasterReportNaturalSize(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ natural: CGSize) {\n\
+             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource) else { return }\n\
+             \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
+             \x20 guard !name.isEmpty else { return }\n\
+             \x20 view.reportNaturalImageSize(id: id, generation: generation, kind: src.kind, source: name, size: natural)\n\
+             }\n\
+             func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> RowRasterPendingAsset? {\n\
+             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
+             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
+             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+             \x20 let fit = style?.fit ?? 0\n\
+             \x20 guard fit <= 3 else { return nil }\n\
+             \x20 guard rect.width > 0, rect.height > 0 else { return nil }\n\
+             \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
+             \x20 guard !name.isEmpty else { return nil }\n\
+             \x20 if src.kind == 0 {\n\
+             \x20   guard let url = URL(string: name), let scheme = url.scheme?.lowercased(), scheme == \"http\" || scheme == \"https\" else { return nil }\n\
+             \x20 }\n\
+             \x20 let pixels = CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale)))\n\
+             \x20 let mode: RowRasterImageContentMode = fit == 2 ? .aspectFit : (fit == 3 ? .aspectFill : .fill)\n\
+             \x20 let paint: ExactScenePaint? = snapshot.row(id, .paint)\n\
+             \x20 let r = paint.map { CGFloat(max(0, $0.top_left_x)) } ?? 0\n\
+             \x20 return RowRasterPendingAsset(nodeId: id, nodeGeneration: generation, kind: src.kind, name: name, pixels: pixels, fit: fit, scale: scale, mode: mode, cornerRadius: r)\n\
+             }\n\
+             func rowRasterWarmAsset(_ view: SessionView, _ asset: RowRasterPendingAsset, onScreen: Bool, _ done: @escaping (CGImage?) -> Void) -> (NSString, UUID)? {\n\
+             \x20 let priority: ImagePriority = onScreen ? .visible : .lookahead\n\
+             \x20 let finish: (Result<LoadedImage, Error>) -> Void = { [weak view] result in\n\
+             \x20   switch result {\n\
+             \x20   case .success(let loaded):\n\
+             \x20     view?.reportNaturalImageSize(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name, size: loaded.natural)\n\
+             \x20     done(loaded.image.cgImage)\n\
+             \x20   case .failure(let error):\n\
+             \x20     let cancelled = (error as? URLError)?.code == .cancelled || (error as NSError).code == NSURLErrorCancelled\n\
+             \x20     if !cancelled { NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription) }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 if asset.kind == 0, let url = URL(string: asset.name) {\n\
+             \x20   return view.imageLoader.loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\
+             \x20 }\n\
+             \x20 return view.imageLoader.loadAsset(asset.name, pixels: asset.pixels, priority: priority, done: finish)\n\
+             }\n\
+             func rowRasterUpdateAssetPriority(_ view: SessionView, _ key: NSString, _ ticket: UUID, onScreen: Bool) {\n\
+             \x20 view.imageLoader.updateRemotePriorityForRaster(key, ticket, to: onScreen ? .visible : .lookahead)\n\
+             }\n\
+             func rowRasterCancelAsset(_ view: SessionView, _ key: NSString, _ ticket: UUID) {\n\
+             \x20 if view.imageLoader.cancelRemoteForRaster(key, ticket) { return }\n\
+             \x20 view.imageLoader.cancelAsset(key, ticket)\n\
+             }\n",
+        );
+    }
+}
+
 /// Appends the opt-in `apple/row-raster/*.swift` sources when enabled (`P9`).
 pub(super) fn attach_row_raster_sources(
     reports: bool,
@@ -116,6 +242,7 @@ pub(super) fn attach_row_raster_sources(
         sources.extend([
             root.join("apple/row-raster/RowRasterShelf.swift"),
             root.join("apple/row-raster/RowRasterPainter.swift"),
+            root.join("apple/row-raster/RasterRowHostView.swift"),
             root.join("apple/row-raster/RowRasterHost.swift"),
         ]);
     }
@@ -201,8 +328,46 @@ mod tests {
         .emit(&mut typo);
         assert!(typo.contains("row.family <= 2 || row.family == 5 || row.family == 6"));
         assert!(typo.contains("let mono = row.family == 5 || row.family == 6"));
+        assert!(typo.contains("row.whitespace <= 4"));
+        assert!(typo.contains("whiteSpace: UInt8(row.whitespace)"));
         assert!(!typo.contains("row.family <= 4"));
         assert!(!typo.contains("monospace: row.family == 4"));
+        assert!(!typo.contains("rowRasterHeadingSpec"));
+
+        let mut full = String::new();
+        SwiftHooks {
+            row_recycle: true,
+            row_raster: true,
+            heading: true,
+            text_styles: true,
+            typography: true,
+            images: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut full);
+        assert!(full.contains("func rowRasterHeadingTableMask(_: Snapshot.Type) -> UInt64"));
+        assert!(full.contains("return (h.size, h.weight)"));
+        assert!(full.contains("guard fit <= 3 else { return nil }"));
+        assert!(
+            full.contains("cachedRemoteLoaded(url: url, pixels: pixels, fit: fit, scale: scale)")
+        );
+        assert!(full.contains(
+            "loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority"
+        ));
+        assert!(full.contains("rowRasterReportNaturalSize("));
+        assert!(full.contains("rowRasterUpdateAssetPriority("));
+        assert!(full.contains("Exact refused image:"));
+
+        let mut heading_no_styles = String::new();
+        SwiftHooks {
+            row_recycle: true,
+            row_raster: true,
+            heading: true,
+            text_styles: false,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut heading_no_styles);
+        assert!(heading_no_styles.contains("return (h.size, h.weight >= 600 ? 700 : 400)"));
     }
 
     #[test]

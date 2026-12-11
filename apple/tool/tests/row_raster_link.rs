@@ -29,6 +29,7 @@ fn compile_list_swift_object(dir: &Path, row_raster: bool) -> Result<String> {
         sources.extend([
             root().join("apple/row-raster/RowRasterShelf.swift"),
             root().join("apple/row-raster/RowRasterPainter.swift"),
+            root().join("apple/row-raster/RasterRowHostView.swift"),
             root().join("apple/row-raster/RowRasterHost.swift"),
         ]);
     }

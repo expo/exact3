@@ -17,6 +17,30 @@ extension SessionView {
     for id in views.keys { imageFace(id) }
   }
 
+  func reportNaturalImageSize(
+    id: UInt32, generation: UInt32, kind: UInt32, source: String, size: CGSize?
+  ) {
+    guard let applied = self.snapshot, let mounted = applied.node(id),
+      mounted.generation == generation
+    else { return }
+    #if CANVAS
+      guard self.imageSource(applied, id) == source else { return }
+    #else
+      let currentSource = stringBytes { exact_images_snapshot_source(applied.raw, id, $0) }
+      guard currentSource == source else { return }
+    #endif
+    let current: ExactSceneImageSource? = applied.row(id, .imagesource)
+    guard current?.kind == kind else { return }
+    let r = ExactSceneNaturalImageSize(
+      session: applied.header.session, revision: applied.header.revision, node: id,
+      generation: mounted.generation, width: Float(size?.width ?? 0),
+      height: Float(size?.height ?? 0), source_offset: 0, source_count: 0)
+    self.pendingImageSizes[id] = (r, source)
+    if self.imageSizePosted { return }
+    self.imageSizePosted = true
+    DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+  }
+
   func scheduleImagePriorityRebalance() {
     guard !imageLoader.flights.isEmpty, !imageLoader.priorityRebalancePending else { return }
     imageLoader.priorityRebalancePending = true

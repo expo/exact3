@@ -377,6 +377,7 @@ grow = [
   [445, "Fix Apple P0 FFI empty-text read, WorkerSession shown/carrier/timer/kept support and feature guards, gesture C header ABI, image-reports features, CoreText WhiteSpace enum, and account-origin record hardening."],
   [1, "Pump opt-in ibex-carrier inside SessionView.take() before exact_session_take so chained app.ts resources resolve immediately after async HTTP/timer deliveries (LLP 1208)."],
   [7, "Rearm wake via rearmWakeIfClock() after pumpIbexCarrier(self) inside SessionView.take() (avoiding a second #if CLOCK branch and rearming on guarded exits) so newly enabled timed tasks are armed even when no visible revision is produced (LLP 1208)."],
+  [571, "Admit Heading nodes (preserving Heading weight when TextStyle.weight == 0 and matching non-TEXT_STYLES binary weight via Links.swift hooks), exact WhiteSpace modes 0..=4 in RowRasterPainter (pre-line collapsing, pre non-wrapping, Unicode-scalar CRLF normalization, clamped pre ellipsis), and remote HTTP images (kind == 0) in RowRasterHost with authored fit/scale keys, cache-hit + warm natural-size reporting, retained warm CGImages, deferred offscreen repaint flush + shared-key retry, viewport priority rebalancing, failure logging, RasterRowHostView extraction, row_raster hook split out of swift_hooks.rs, and post-decode bounded 503/429 retry honoring RFC 9110 Retry-After (LLP 1250.002, LLP 1240.005)."],
 ]
 
 [[piece]]

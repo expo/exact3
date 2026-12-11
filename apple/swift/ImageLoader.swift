@@ -30,6 +30,8 @@ final class ImageLoader {
     var data: Data?, statusError: Error?, response: HTTPURLResponse?, decoding = false
     var fromDisk = false, cancellationPosted = false
     var revalidating: ImageDiskCache.CachedEntry?
+    var retryCount = 0
+    var inSession = false
 
     var effectivePriority: ImagePriority {
       demands.values.map(\.priority).max() ?? .visible
@@ -88,6 +90,14 @@ final class ImageLoader {
       }
     }
   }
+  func lookupDecoded(_ key: NSString) -> LoadedImage? {
+    guard let cached = decoded[key] else { return nil }
+    touch(key)
+    return cached
+  }
+  func remoteCacheKey(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {
+    key(url, pixels, fit, scale)
+  }
   // The cache and a flight's coalesced decode share this key; a backing at one display scale is not another's.
   private func key(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {
     return "\(url.absoluteString):\(pixels.width)x\(pixels.height):\(fit):\(scale)" as NSString
@@ -114,11 +124,9 @@ final class ImageLoader {
   func cachedAssetImage(named name: String, pixels: CGSize) -> CGImage? {
     dispatchPrecondition(condition: .onQueue(.main))
     let (cacheKey, _) = assetKey(name, pixels)
-    guard let cached = decoded[cacheKey] else { return nil }
-    touch(cacheKey)
-    return cached.image.cgImage
+    return lookupDecoded(cacheKey)?.image.cgImage
   }
-  private func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
+  func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
     let styleRaw = UITraitCollection.current.userInterfaceStyle.rawValue
     let rawMax = max(1, Int(ceil(max(pixels.width, pixels.height))))
     let bucket = rawMax <= 128 ? 128 : (rawMax <= 384 ? 384 : 768)
@@ -197,10 +205,11 @@ final class ImageLoader {
     }
     let flight = Flight()
     flight.trackedPriority = priority
+    flight.inSession = delivered?.contains(url as NSURL) == true
     flight.demands[ticket] = demand
     flights[url] = flight
     beforeLookup(url)
-    startLookupAndFetch(url, flight, inSession: delivered?.contains(url as NSURL) == true)
+    startLookupAndFetch(url, flight, inSession: flight.inSession)
     return ticket
   }
   private func beforeLookup(_ url: URL) {
@@ -254,10 +263,17 @@ final class ImageLoader {
             if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
               self.rememberDelivery(url)
             }
-          } else if self.backoffEnabled, let err = statusError {
-            self.failureBackoff.recordFailure(
-              for: url, statusCode: (err as NSError).code, now: ProcessInfo.processInfo.systemUptime
-            )
+          } else if let err = statusError {
+            if self.scheduleTransientRetryIfEligible(
+              url, flight, statusCode: (err as NSError).code, response: response)
+            {
+              return
+            }
+            if self.backoffEnabled {
+              self.failureBackoff.recordFailure(
+                for: url, statusCode: (err as NSError).code,
+                now: ProcessInfo.processInfo.systemUptime)
+            }
           }
           for ticket in tickets { flight.demands.removeValue(forKey: ticket)?.done(accepted) }
         }
