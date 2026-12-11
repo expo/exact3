@@ -58,16 +58,91 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
 }
 
 /// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
-/// on macOS) and return its path (`LLP 1252` Slice 2).
+/// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
+/// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
+#[allow(clippy::too_many_arguments)]
 pub fn build_target_origin_archive(
     out: &Path,
     target: &str,
     deployment_target: Option<&str>,
     envelope: &[u8],
     timer: bool,
+    catalogue: &str,
+    images: bool,
+    literal_colours: bool,
 ) -> Result<(PathBuf, String, String)> {
     let collection = OriginCollection::for_envelope(envelope)?;
-    let (mut cargo, args) = command(out, target, ("rust", "inputs"), (false, collection, timer))?;
+    let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
+    let is_vectors = base_catalogue.starts_with("rust-vectors");
+    let mut flags: Vec<&str> = Vec::new();
+    if is_vectors {
+        flags.extend(["--cfg", "exact_vectors"]);
+    }
+    match base_catalogue {
+        "rust-admission" | "rust-vectors-admission" => flags.extend([
+            "--cfg",
+            "exact_typography",
+            "--cfg",
+            "exact_native",
+            "--cfg",
+            "exact_scene_admission",
+        ]),
+        "rust-native" | "rust-vectors-native" => {
+            flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"])
+        }
+        "rust-typography" | "rust-vectors-typography" => {
+            flags.extend(["--cfg", "exact_typography"])
+        }
+        _ if images => flags.extend(["--cfg", "exact_typography"]),
+        _ => {}
+    }
+    if images {
+        flags.extend(["--cfg", "exact_canvas_images"]);
+        if is_vectors {
+            flags.extend(["--cfg", "exact_vector_images"]);
+        }
+    }
+    if literal_colours {
+        flags.extend(["--cfg", "exact_no_scene_colours"]);
+    }
+    let dir_suffix = if flags.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "-{}{}{}",
+            catalogue,
+            if images { "-img" } else { "" },
+            if literal_colours { "-lit" } else { "" }
+        )
+    };
+    let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
+    let mut directory = archive_directory(out, private.as_deref(), false, (collection, timer));
+    if !dir_suffix.is_empty() {
+        let name = directory
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("rust-origin");
+        directory.set_file_name(format!("{name}{dir_suffix}"));
+    }
+    let dir_str = directory
+        .to_str()
+        .ok_or("the origin output path is not UTF-8")?;
+    let mut args = rust_archive_in(target, dir_str, "exact-apple-origin");
+    args.extend(strings(collection.features()));
+    if timer {
+        args.extend(strings(&["--features", "timer"]));
+    }
+    if !flags.is_empty() {
+        let joined = flags
+            .iter()
+            .map(|flag| format!("'{flag}'"))
+            .collect::<Vec<_>>()
+            .join(",");
+        args.push("--config".into());
+        args.push(format!("build.rustflags=[{joined}]"));
+    }
+    args.push("--message-format=json-render-diagnostics".into());
+    let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     if let Some(deploy) = deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }

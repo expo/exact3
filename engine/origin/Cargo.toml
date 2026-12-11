@@ -13,6 +13,7 @@ state-schema = ["development", "exact-core-engine/state-schema"]
 
 [dependencies]
 exact-engine-api = { path = "../api" }
+exact-image-api = { path = "../api/images" }
 exact-collection-door = { path = "../api/collections" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-core-engine = { path = "../core-engine" }
@@ -91,4 +92,4 @@ name = "paged-served-host"
 path = "tests/fixtures/paged_served_host.rs"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_canvas_draw)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }

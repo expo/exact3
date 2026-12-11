@@ -556,6 +556,136 @@ entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> boo
     s.started.engine.0.engine().field_edit_queued(Target::new(0, node, generation))
 });
 
+#[cfg(exact_native)]
+entry!(exact_origin_view_native(
+    s,
+    target: *const Target,
+    kind: u32,
+    request: u64,
+    bytes: *const u8,
+    len: usize
+) -> bool {
+    let target = *target;
+    let Some(kind) = exact_scene::NativeEvent::of(kind) else {
+        s.error = format!("unknown native event kind {kind}");
+        return false;
+    };
+    let value = match read(bytes, len) {
+        Ok(text) => text.to_owned(),
+        Err(error) => {
+            s.error = error;
+            return false;
+        }
+    };
+    s.input(
+        target,
+        Event::Native {
+            target,
+            kind,
+            request,
+            value,
+        },
+    )
+});
+
+#[cfg(exact_native)]
+entry!(exact_origin_view_native_decision(s, out: *mut exact_scene::NativeDecision) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    *out = s.started.engine.0.native_decision();
+    true
+});
+
+#[cfg(exact_native)]
+entry!(exact_origin_view_acknowledge_dialogs(
+    s,
+    ack: *const Acknowledgement,
+    context: *mut c_void,
+    receive: extern "C" fn(*mut c_void, u32, bool)
+) -> bool {
+    match s.started.engine.0.acknowledge_dialogs(*ack) {
+        Ok(commands) => {
+            for cmd in commands {
+                if matches!(
+                    cmd.action,
+                    exact_engine_api::DialogAction::ShowModal
+                        | exact_engine_api::DialogAction::Close
+                ) {
+                    receive(
+                        context,
+                        cmd.target,
+                        cmd.action == exact_engine_api::DialogAction::ShowModal,
+                    );
+                }
+            }
+            true
+        }
+        Err(verdict) => {
+            s.error = format!("dialog acknowledgement {verdict:?}; acknowledge the applied revision");
+            false
+        }
+    }
+});
+
+#[cfg(exact_native)]
+entry!(exact_origin_view_set_presented_dialogs(s, nodes: *const u32, count: usize) -> () {
+    let open = if count == 0 || nodes.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(nodes, count)
+    };
+    s.started.engine.0.set_presented_dialogs(open);
+});
+
+#[cfg(exact_canvas_images)]
+entry!(exact_origin_view_image_sizes(
+    s,
+    records: *const exact_scene::NaturalImageSize,
+    n: usize,
+    arena: *const u8,
+    len: usize
+) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if records.is_null() || (arena.is_null() && len != 0) {
+        s.error = "image size records and source arena must be present; report the shown source".into();
+        return false;
+    }
+    let recs = slice::from_raw_parts(records, n);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(arena, len)
+    };
+    let mut decoded = Vec::with_capacity(n);
+    for r in recs {
+        let Some(source) = bytes
+            .get(r.source_offset as usize..)
+            .and_then(|b| b.get(..r.source_count as usize))
+            .and_then(|b| std::str::from_utf8(b).ok())
+        else {
+            s.error = "image size source is outside its UTF-8 arena; report the shown source".into();
+            return false;
+        };
+        decoded.push(exact_image_api::ImageSize {
+            session: r.session,
+            revision: r.revision,
+            node: r.node,
+            generation: r.generation,
+            width: r.width,
+            height: r.height,
+            source: source.into(),
+        });
+    }
+    s.verdict(
+        "report natural image sizes against an open origin session",
+        |engine| engine.image_sizes(&decoded),
+        &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped],
+    )
+});
+
 /// # Safety
 /// The applier owns the session, transfers it once and performs no further calls.
 #[no_mangle]

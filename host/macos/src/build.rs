@@ -373,39 +373,20 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
     let mut selected = select_for_plan(&plan, &config, options.release);
     if origin_envelope.is_some() {
-        // `exact-apple-origin` links the base `exact-scene` catalogue (`scene_headers(false, ...)`)
-        // without extended typography, native-hints, image/vector, or Tier-2 scene tables. Keep
-        // `SelectedPlan` aligned with that ABI so `Bridge.h` / `Links.swift` never emit undefined
-        // C structs or missing Swift symbols on Origin apps (`Wave 5b Bugs #1-#4`).
         selected.origin = true;
         selected.no_std = false;
         selected.styled_measure = true;
         selected.captured = None;
-        selected.typography = false;
-        selected.custom_fonts = false;
-        selected.native_hints = false;
-        selected.scene_admission = false;
-        selected.visual_effects = false;
-        selected.snap = false;
-        selected.vectors = false;
-        selected.dialogs = false;
-        selected.dialog_commands = false;
-        selected.nav_chrome = false;
-        selected.hrefs = false;
-        selected.material = false;
-        selected.box_shadow = false;
-        selected.hover = false;
-        selected.field_keys = false;
-        selected.video = false;
-        selected.tier2 = false;
-        selected.archive_plan.catalogue = "rust".to_owned();
         selected.archive_plan.piece = "origin".to_owned();
-        selected.archive_plan.images = false;
+        // `exact-apple-origin` supports the full capability-selected scene catalogue
+        // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
+        // while keeping `tier2` and `custom_fonts` off until wired into Origin.
         selected.archive_plan.tier2 = false;
-        selected.archive_plan.literal_colours = false;
+        selected.tier2 = false;
+        selected.custom_fonts = false;
     }
 
-    let baked_vectors = if selected.vectors && !selected.origin {
+    let baked_vectors = if selected.vectors {
         Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {
         None
@@ -446,6 +427,9 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             Some(&config.minimum_os),
             envelope,
             selected.clock,
+            &selected.archive_plan.catalogue,
+            selected.archive_plan.images,
+            selected.archive_plan.literal_colours,
         )
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
         (arc, Some(rh), Some(rs))
@@ -465,18 +449,14 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     };
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
-    let (scene_h, scene_swift) = if selected.origin {
-        scene_headers(false, false, false, false, false, false)
-    } else {
-        scene_headers(
-            selected.scene_admission,
-            selected.archive_plan.catalogue.starts_with("rust-vectors"),
-            selected.native_hints,
-            selected.typography || selected.archive_plan.images,
-            selected.archive_plan.images,
-            selected.archive_plan.tier2,
-        )
-    };
+    let (scene_h, scene_swift) = scene_headers(
+        selected.scene_admission,
+        selected.archive_plan.catalogue.starts_with("rust-vectors"),
+        selected.native_hints,
+        selected.typography || selected.archive_plan.images,
+        selected.archive_plan.images,
+        selected.archive_plan.tier2,
+    );
     fs::write(work_dir.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
     fs::write(work_dir.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
     if selected.tier2 {

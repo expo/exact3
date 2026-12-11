@@ -19,6 +19,7 @@ exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-api = { path = "../../engine/api" }
+exact-image-api = { path = "../../engine/api/images" }
 exact-engine-origin = { path = "../../engine/origin" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
@@ -34,3 +35,6 @@ libc = "0.2"
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 tempfile = "3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_images)', 'cfg(exact_vectors)', 'cfg(exact_typography)', 'cfg(exact_scene_admission)'] }

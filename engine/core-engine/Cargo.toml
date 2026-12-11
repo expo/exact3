@@ -37,6 +37,7 @@ exact-canvas = { path = "../../canvas", optional = true }
 exact-engine-api = { path = "../api" }
 exact-scene = { path = "../../scene" }
 exact-image-api = { path = "../api/images" }
+exact-markdown = { path = "../../markdown" }
 exact-text = { path = "../../text/engine" }
 
 [target.'cfg(all(not(exact_core_no_std), not(exact_core_product)))'.dependencies]

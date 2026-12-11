@@ -1117,12 +1117,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some((level, size, weight)) = fields.heading {
             side(sides, exact_scene::Heading::new(node, level, size, weight));
         }
+        let is_markdown = kind == Kind::Text
+            && row
+                .properties
+                .carried()
+                .and_then(|set| match set.get(exact_schema::PropId::Markup as u16)? {
+                    exact_core::scene_delta::columns::Value::Str(s) => s.try_string().ok(),
+                    _ => None,
+                })
+                .is_some_and(|m| m.eq_ignore_ascii_case("markdown"));
         if let Some(text) = fields.text {
             let transform = (kind == Kind::Text)
                 .then(|| computed_style.as_deref().map_or(0, |s| s.text_transform()))
                 .unwrap_or(0);
             let text = if transform != 0 {
                 exact_core::style_ir::apply_text_transform(&text, transform).into_owned()
+            } else {
+                text
+            };
+            #[cfg(not(exact_core_no_std))]
+            let text = if is_markdown {
+                exact_markdown::pieces(&text)
+                    .into_iter()
+                    .map(|p| p.text)
+                    .collect::<String>()
             } else {
                 text
             };
@@ -1141,7 +1159,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some(color) = text.color {
                 side(sides, TextColour::new(node, color[0], color[1]));
             }
-            if text.weight != 0 || text.alignment != 0 || cfg!(exact_typography) {
+            if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {
                     node,
                     alignment: text.alignment,
@@ -1154,6 +1172,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     let typography = extended.map_or_else(Default::default, |row| row.typography);
                     let whitespace = exact_schema::WhiteSpace::from_wire(typography.whitespace)
                         .ok_or("publish a valid white-space operand")?;
+                    let whitespace =
+                        if is_markdown && whitespace == exact_schema::WhiteSpace::Normal {
+                            exact_schema::WhiteSpace::PreWrap
+                        } else {
+                            whitespace
+                        };
                     TextStyle {
                         direction: text.direction,
                         clamp: typography.clamp,

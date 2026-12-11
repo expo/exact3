@@ -14,6 +14,41 @@ impl Collecting {
         &self.engine
     }
 
+    /// Acknowledge a presented revision and return any pending imperative dialog commands
+    /// (`showModal` / `close`), publishing any owed origin work afterwards.
+    #[cfg(exact_native)]
+    pub fn acknowledge_dialogs(
+        &mut self,
+        shown: exact_scene::Acknowledgement,
+    ) -> Result<Vec<DialogCommand>, Verdict> {
+        let out = self.engine.acknowledge_dialogs(shown);
+        self.publish_owed();
+        out
+    }
+
+    /// Record the host's currently presented modal dialog stack on the inner engine.
+    #[cfg(exact_native)]
+    pub fn set_presented_dialogs(&mut self, open: &[Node]) {
+        self.engine.set_presented_dialogs(open);
+    }
+
+    /// Read the most recent native event decision (e.g. `request-close` / `preventDefault()`).
+    #[cfg(exact_native)]
+    pub fn native_decision(&self) -> exact_scene::NativeDecision {
+        self.engine.native_decision()
+    }
+
+    /// Report host-decoded natural image sizes to the inner engine (`exact_origin_view_image_sizes`).
+    #[cfg(exact_canvas_images)]
+    pub fn image_sizes(&mut self, sizes: &[exact_image_api::ImageSize]) -> Verdict {
+        let verdict = self.engine.image_sizes(sizes);
+        if verdict == Verdict::Accepted {
+            let _ = self.run();
+        }
+        self.publish_owed();
+        verdict
+    }
+
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then
     /// publish what its turns left owed.
     pub fn type_from_host(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {

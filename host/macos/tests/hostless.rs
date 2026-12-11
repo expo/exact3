@@ -924,6 +924,42 @@ fn macos_wave4_dogfood_regressions_hold() {
         exact_core_link::emit_native_with_colours(&mod_hr_plan, false, false, false, false, true)
             .expect("mod style guard and bare hr must admit cleanly");
     assert!(emitted.contains("-exact-separator"));
+
+    // 10. Live modal sheet appearance inheritance, flipped container hosting, and clean quit.
+    assert!(dialogs.contains("sheetWin.appearance = parentWin.appearance"));
+    assert!(dialogs.contains("final class MacSheetContainerView: NSView"));
+    assert!(dialogs.contains("refreshSheetSubtreeDisplay(content)"));
+    assert!(app.contains("func applicationShouldTerminate("));
+
+    // 11. Origin builds with vectors + dialogs emit matching Origin native/dialog/image links.
+    let origin_rich_src = r#"component App:
+  action ask:
+    showModal("dlg")
+  view:
+    column width="100%" height="100%":
+      button press=ask aria-label="Open":
+        svg width=16 height=16 viewBox="0 0 24 24":
+          path d="M12 5v14"
+      dialog id="dlg" width="24rem" height="16rem" aria-label="Sheet":
+        text "Hello"
+"#;
+    let origin_rich_plan = contract::compile(origin_rich_src).expect("compile rich origin");
+    let mut sel_origin_rich = select_for_plan(
+        &origin_rich_plan,
+        &MacosAppConfig::defaults_for("rich"),
+        true,
+    );
+    sel_origin_rich.origin = true;
+    sel_origin_rich.captured = None;
+    sel_origin_rich.archive_plan.piece = "origin".to_owned();
+    let (oh, os) = emit_links(&sel_origin_rich);
+    assert!(oh.contains("exact_origin_view_native("));
+    assert!(oh.contains("exact_origin_view_acknowledge_dialogs("));
+    assert!(oh.contains("exact_origin_view_set_presented_dialogs("));
+    assert!(oh.contains("exact_origin_view_image_sizes("));
+    assert!(os.contains("exact_origin_view_native(session"));
+    assert!(os.contains("exact_origin_view_acknowledge_dialogs(session"));
+    assert!(os.contains("exact_origin_view_image_sizes("));
 }
 
 #[test]

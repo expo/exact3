@@ -254,6 +254,9 @@ final class MacDialogHost {
       defer: false)
     sheetWin.isReleasedWhenClosed = false
     sheetWin.title = spec.title
+    sheetWin.appearance = parentWin.appearance ?? host.appearance ?? parentWin.effectiveAppearance
+    sheetWin.isOpaque = true
+    sheetWin.backgroundColor = NSColor.windowBackgroundColor
     openSheets[dialogId] = sheetWin
     presentedCount += 1
     reportPresentedStack()
@@ -290,12 +293,19 @@ final class MacDialogHost {
       openBackgroundOverlays[dialogId] = scrim
       return
     }
+    // Host `content` inside a flipped container view rather than assigning the `SceneBoxView`
+    // directly as `sheetWin.contentView` so AppKit's sheet chrome never overrides its layer
+    // backing, `isFlipped`, or appearance, and force a display refresh once attached (`LLP 1252`).
+    let container = MacSheetContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+    container.autoresizingMask = [.width, .height]
     content.removeFromSuperview()
     content.isHidden = false
     content.frame = NSRect(x: 0, y: 0, width: w, height: h)
     content.autoresizingMask = [.width, .height]
-    sheetWin.contentView = content
-    transitions.enqueue { [weak self, weak parentWin, weak sheetWin] done in
+    container.addSubview(content)
+    sheetWin.contentView = container
+    refreshSheetSubtreeDisplay(content)
+    transitions.enqueue { [weak self, weak parentWin, weak sheetWin, weak content] done in
       guard let self, let parentWin, let sheetWin else {
         done()
         return
@@ -307,6 +317,9 @@ final class MacDialogHost {
       parentWin.beginSheet(sheetWin) { _ in
         self.openSheets.removeValue(forKey: dialogId)
         done()
+      }
+      if let content {
+        refreshSheetSubtreeDisplay(content)
       }
     }
   }
@@ -376,7 +389,9 @@ final class MacDialogHost {
           }
         }
         if let content = host?.views[dialogId] {
+          content.removeFromSuperview()
           content.isHidden = true
+          host?.addSubview(content)
         }
       }
     }
@@ -406,6 +421,34 @@ final class MacDialogHost {
     if postAppNativeEvent(session, target, 1, "", snapshot) {
       host.take()
     }
+  }
+}
+
+/// Flipped root container for modal sheet `NSWindow`s so hosted `SceneBoxView` subtrees keep
+/// flipped geometry and never collide with AppKit's sheet content-view layer management.
+private final class MacSheetContainerView: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create MacSheetContainerView programmatically")
+  }
+
+  override var isFlipped: Bool { true }
+}
+
+private func refreshSheetSubtreeDisplay(_ view: NSView) {
+  view.needsLayout = true
+  view.needsDisplay = true
+  if let box = view as? SceneBoxView {
+    box.updateLayer()
+  } else if let text = view as? SceneTextView {
+    text.updateLayer()
+  }
+  for child in view.subviews {
+    refreshSheetSubtreeDisplay(child)
   }
 }
 

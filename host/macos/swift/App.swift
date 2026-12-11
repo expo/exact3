@@ -94,6 +94,15 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     true
   }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if let win = window {
+      for sheet in win.sheets {
+        win.endSheet(sheet)
+      }
+    }
+    return .terminateNow
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
     // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).

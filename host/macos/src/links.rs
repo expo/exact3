@@ -76,6 +76,17 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 ));
             }
         }
+        if selected.native_hints {
+            header.push_str(
+                "bool exact_origin_view_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\n\
+                 bool exact_origin_view_native_decision(void *, ExactSceneNativeDecision *);\n\
+                 bool exact_origin_view_acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, bool));\n\
+                 void exact_origin_view_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+            );
+            swift.push_str(
+                "let exact_session_native_decision = exact_origin_view_native_decision\n",
+            );
+        }
         swift.push_str(
             r#"
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
@@ -89,9 +100,50 @@ func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
     exact_session_text(session, &t, $0.baseAddress, $0.count)
   } && exact_session_run(session)
 }
-@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+"#,
+        );
+        if selected.native_hints {
+            swift.push_str(
+                r#"func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool {
+  postAppNativeEventWithRequest(session, target, kind, 0, value, snapshot)
+}
+func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool {
+  var t = target
+  let bytes = Array(value.utf8)
+  return bytes.withUnsafeBufferPointer {
+    exact_origin_view_native(session, &t, kind, request, $0.baseAddress, $0.count)
+  } && exact_session_run(session)
+}
+func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
+  var commands: [(UInt32, Bool)] = []
+  let ok = withUnsafeMutablePointer(to: &commands) { buf in
+    exact_origin_view_acknowledge_dialogs(session, &ack, buf) { ctx, node, show in
+      ctx!.assumingMemoryBound(to: [(UInt32, Bool)].self).pointee.append((node, show))
+    }
+  }
+  if ok && !commands.isEmpty {
+    applyAppDialogCommands(host, commands)
+  }
+  return ok
+}
+func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {
+  open.withUnsafeBufferPointer { exact_origin_view_set_presented_dialogs(session, $0.baseAddress, $0.count) }
+}
+"#,
+            );
+        } else {
+            swift.push_str(
+                r#"@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
-@inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
+func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
+  exact_session_acknowledge(session, &ack)
+}
+@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {}
+"#,
+            );
+        }
+        swift.push_str(
+            r#"@inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 @inline(__always) func queryAppScrollQuiet(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ lo: UnsafeMutablePointer<Double>, _ hi: UnsafeMutablePointer<Double>) -> Bool { false }
 func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafeMutablePointer<ExactSceneTarget>, _ offset: Double) -> Bool {
   exact_session_scrolled(session, sessId, pubGen, target, offset)
@@ -100,10 +152,6 @@ func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pub
 @inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
 @inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }
-func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
-  exact_session_acknowledge(session, &ack)
-}
-@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {}
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#,
         );
@@ -1004,7 +1052,12 @@ func resetRecycledMacGlyphText(_ view: NSView) {
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     if selected.archive_plan.images {
-        let size_fn = if let Some(captured) = selected.captured {
+        let size_fn = if selected.origin {
+            header.push_str(
+                "bool exact_origin_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n",
+            );
+            "exact_origin_view_image_sizes".to_owned()
+        } else if let Some(captured) = selected.captured {
             let prefix = captured.prefix();
             header.push_str(&format!(
                 "bool {prefix}image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n"
