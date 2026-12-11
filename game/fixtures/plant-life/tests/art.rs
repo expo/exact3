@@ -135,10 +135,11 @@ fn native_startup_uses_one_store_of_selected_records() {
     let dir = std::env::temp_dir().join(format!("plant-life-startup-{}", std::process::id()));
     let bake = support::art::generate(None, dir);
     let wire = build_dual_family_bundle(&bake).unwrap().encode().unwrap();
-    let (bundle, (_, decode)) = counter::measure_with_bytes(|| AssetBundle::decode(&wire).unwrap());
-    for caps in [
-        Capabilities::TEXTURE_COMPRESSION_ASTC,
-        Capabilities::default(),
+    let bundle = AssetBundle::decode(&wire).unwrap();
+    // Leave about 2 MiB above the measured cost of each family (LLP 1226.001 D3).
+    for (caps, limit) in [
+        (Capabilities::TEXTURE_COMPRESSION_ASTC, 21 << 20),
+        (Capabilities::default(), 26 << 20),
     ] {
         let family = bundle.select(caps).unwrap();
         let (records, (_, extra_copy)) =
@@ -150,26 +151,24 @@ fn native_startup_uses_one_store_of_selected_records() {
         let mut expected = Renderer::for_post(caps, 1, 1);
         let mut actual = Renderer::for_post(caps, 1, 1);
         // The session path receives owned records. Give it the same first-frame budget.
-        let (_, (_, arrival)) = counter::measure_with_bytes(|| {
-            host::producers(&mut expected);
-            expected.layer_bound(u32::MAX);
-            let mut models = art::add(&mut expected, &Shelf::default(), &family.catalogue).unwrap();
-            for (digest, bytes) in records {
-                models.record(digest, bytes).unwrap();
-            }
-            assert!(models.step(&mut expected, u32::MAX).unwrap());
-        });
+        host::producers(&mut expected);
+        expected.layer_bound(u32::MAX);
+        let mut models = art::add(&mut expected, &Shelf::default(), &family.catalogue).unwrap();
+        for (digest, bytes) in records {
+            models.record(digest, bytes).unwrap();
+        }
+        assert!(models.step(&mut expected, u32::MAX).unwrap());
         let (_, (calls, bytes)) = counter::measure_with_bytes(|| {
             contract_producers_with_assets(Some(&wire), caps, &mut actual).unwrap();
         });
         println!(
             "{encoding:?} requested {bytes} B in {calls} allocations for {payload} B of records"
         );
-        // Allow catalogue projection and index storage. The old family copy alone
-        // would exceed the remaining allowance.
-        let limit = decode + arrival + payload / 2;
         assert!(bytes < limit, "{bytes} B allocated, limit {limit} B");
-        assert!(bytes + extra_copy >= limit);
+        assert!(
+            bytes + extra_copy >= limit,
+            "a full family copy must exceed the limit"
+        );
         let compare = |actual: &mut Renderer, expected: &mut Renderer| {
             let upload = actual.upload();
             assert!(!upload.bytes.is_empty());
