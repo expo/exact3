@@ -2,6 +2,7 @@
 
 use crate::{compress, png, Fault, Seeds};
 use exact_game_asset::model_picture::{self, Encoding, CLASSES};
+use exact_game_asset::AssetBundle;
 use exact_game_core::math;
 
 /// Decodes a PNG once, refusing its dimensions before allocating its pixels,
@@ -204,11 +205,14 @@ pub fn transcode_record_to_astc4x4(rgba_record: &[u8]) -> Result<Vec<u8>, Fault>
 /// fallback plus pure-integer `Astc4x4` LDR) from a [`crate::Baked`] output
 /// (LLP 1226.001 D2/D3). Shared non-picture records (such as `Kind::Model`) are
 /// stored once in the bundle's record store.
-pub fn build_dual_family_bundle(
-    baked: &crate::Baked,
-) -> Result<exact_game_asset::AssetBundle, Fault> {
+pub fn build_dual_family_bundle(baked: &crate::Baked) -> Result<AssetBundle, Fault> {
+    bake_dual_family(baked).map(|(bundle, _)| bundle)
+}
+
+/// Returns the verified bundle and the exact bytes to deliver.
+pub fn bake_dual_family(baked: &crate::Baked) -> Result<(AssetBundle, Vec<u8>), Fault> {
     use exact_game_asset::catalogue::{self, Catalogue, Cells};
-    use exact_game_asset::{AssetBundle, AssetFamily, Kind};
+    use exact_game_asset::{AssetFamily, Kind};
     use exact_game_core::data::Hasher;
     use std::collections::BTreeMap;
 
@@ -273,23 +277,20 @@ pub fn build_dual_family_bundle(
     }
 
     let astc_catalogue = catalogue::write(cat.layer, cat.pools, &astc_entries, &astc_rects);
-    let bundle = AssetBundle {
+    let family = |encoding, catalogue| AssetFamily {
+        encoding,
+        catalogue,
+    };
+    let wire = AssetBundle {
         families: vec![
-            AssetFamily {
-                encoding: model_picture::Encoding::Rgba8,
-                catalogue: baked.catalogue.clone(),
-            },
-            AssetFamily {
-                encoding: model_picture::Encoding::Astc4x4,
-                catalogue: astc_catalogue,
-            },
+            family(Encoding::Rgba8, baked.catalogue.clone()),
+            family(Encoding::Astc4x4, astc_catalogue),
         ],
         records: by_digest.into_iter().collect(),
-    };
-    let wire = bundle
-        .encode()
-        .map_err(|e| fault(format!("asset bundle encode refused: {}", e.code())))?;
-    AssetBundle::decode(&wire)
+    }
+    .encode()
+    .map_err(|e| fault(format!("asset bundle encode refused: {}", e.code())))?;
+    let decoded = AssetBundle::decode(&wire)
         .map_err(|e| fault(format!("asset bundle decode refused: {}", e.code())))?;
-    Ok(bundle)
+    Ok((decoded, wire))
 }
