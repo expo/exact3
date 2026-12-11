@@ -21,12 +21,45 @@ use std::sync::{Arc, Mutex};
 /// Maximum frames rendered per inner [`Player::render`] call so pre-reserved
 /// `Player::output` buffers never reallocate on a real-time audio thread.
 pub const MAX_REALTIME_CHUNK: usize = 512;
+/// Maximum queued commands held by [`Player`] before a real-time callback defers
+/// draining further batches to subsequent callbacks (`Player::reserve` room).
+pub const MAX_REALTIME_COMMANDS: usize = 1024;
 /// Pre-allocated byte capacity per ring slot (covers typical tick batches without realloc).
 const PREALLOCATED_SLOT_BYTES: usize = 4096;
+
+/// Reads the command count from an encoded `exact_game_audio::Batch` header
+/// without allocating; returns `0` if truncated so `Player::push` handles refusal.
+fn batch_command_count(bytes: &[u8]) -> usize {
+    let mut r = exact_game_core::data::Reader::new(bytes);
+    let head = r.u32().and(r.u64()).and(r.u32()).and(r.u32()).and(r.u64());
+    head.and(r.count()).unwrap_or(0)
+}
+
+/// Active output stream configuration published atomically from `configure` to
+/// frame-thread [`AudioBatchSender`]: monotonic generation (0 before open) + rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AudioStreamState {
+    pub generation: u32,
+    pub sample_rate_hz: u32,
+}
+
+#[inline]
+fn pack_stream_state(generation: u32, sample_rate_hz: u32) -> u64 {
+    (u64::from(generation) << 32) | u64::from(sample_rate_hz)
+}
+
+#[inline]
+fn unpack_stream_state(bits: u64) -> AudioStreamState {
+    AudioStreamState {
+        generation: (bits >> 32) as u32,
+        sample_rate_hz: bits as u32,
+    }
+}
 
 struct RingSlot {
     arrived: u64,
     len: usize,
+    commands: usize,
     buf: Vec<u8>,
 }
 
@@ -45,6 +78,7 @@ impl PreallocatedRing {
             slots.push(RingSlot {
                 arrived: 0,
                 len: 0,
+                commands: 0,
                 buf: Vec::with_capacity(PREALLOCATED_SLOT_BYTES),
             });
         }
@@ -60,6 +94,7 @@ impl PreallocatedRing {
         for slot in &mut self.slots {
             slot.len = 0;
             slot.arrived = 0;
+            slot.commands = 0;
         }
         self.head = 0;
         self.len = 0;
@@ -75,6 +110,11 @@ impl PreallocatedRing {
                 max: MAX_BATCH_BYTES,
             });
         }
+        let commands = batch_command_count(bytes);
+        if commands > MAX_REALTIME_COMMANDS {
+            self.dropped = self.dropped.saturating_add(1);
+            return Err(HandoffError::Full);
+        }
         let cap = self.slots.len();
         if self.len >= cap {
             self.dropped = self.dropped.saturating_add(1);
@@ -83,6 +123,7 @@ impl PreallocatedRing {
         let tail = (self.head + self.len) % cap;
         let slot = &mut self.slots[tail];
         slot.arrived = arrived;
+        slot.commands = commands;
         slot.buf.clear();
         slot.buf.extend_from_slice(bytes);
         slot.len = bytes.len();
@@ -90,13 +131,26 @@ impl PreallocatedRing {
         Ok(())
     }
 
-    /// Pops all queued slots directly into `player` without allocating or freeing
-    /// any slot buffer (`slot.buf` keeps its capacity).
+    /// Pops queued slots into `player` without allocating or freeing any buffer:
+    /// stops before `player`'s unapplied command count would exceed
+    /// `MAX_REALTIME_COMMANDS`, leaving remaining batches for later callbacks.
     fn drain_into_no_alloc(&mut self, player: &mut Player) -> usize {
         let cap = self.slots.len();
         let mut applied = 0usize;
         while self.len > 0 {
             let slot = &mut self.slots[self.head];
+            let commands = slot.commands;
+            if commands > MAX_REALTIME_COMMANDS {
+                slot.len = 0;
+                slot.commands = 0;
+                self.head = (self.head + 1) % cap;
+                self.len -= 1;
+                self.dropped = self.dropped.saturating_add(1);
+                continue;
+            }
+            if player.queued().saturating_add(commands) > MAX_REALTIME_COMMANDS {
+                break;
+            }
             let arrived = slot.arrived;
             let len = slot.len;
             if len <= player.input.capacity() {
@@ -107,6 +161,7 @@ impl PreallocatedRing {
                 }
             }
             slot.len = 0;
+            slot.commands = 0;
             self.head = (self.head + 1) % cap;
             self.len -= 1;
         }
@@ -115,11 +170,11 @@ impl PreallocatedRing {
 }
 
 /// Frame-thread handle for pushing encoded `exact_game_audio::Batch` packets
-/// into an [`AudioRenderNode`] and observing the hardware sample rate.
+/// into an [`AudioRenderNode`] and observing the hardware sample rate + stream epoch.
 #[derive(Clone)]
 pub struct AudioBatchSender {
     ring: Arc<Mutex<PreallocatedRing>>,
-    active_rate: Arc<AtomicU32>,
+    stream_state: Arc<AtomicU64>,
 }
 
 impl AudioBatchSender {
@@ -129,10 +184,39 @@ impl AudioBatchSender {
         ring.push(arrived, bytes)
     }
 
+    /// Non-blocking enqueue bound to the caller's observed stream generation.
+    /// Rejects stale-generation batches (if `configure` raced on another thread)
+    /// without inserting them into the newly cleared ring, returning `Err(HandoffError::Full)`
+    /// so the caller reopens `Sound` on the next turn.
+    pub fn try_push_for_generation(
+        &self,
+        expected_generation: u32,
+        arrived: u64,
+        bytes: &[u8],
+    ) -> Result<(), HandoffError> {
+        let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+        if self.generation() != expected_generation {
+            return Err(HandoffError::Full);
+        }
+        ring.push(arrived, bytes)
+    }
+
+    /// Currently active stream generation and hardware sample rate (`0` until opened).
+    /// Frame-thread `Sound` syncs `sound.open(rate)` whenever `generation` changes,
+    /// including same-rate OS route reconnects.
+    pub fn stream_state(&self) -> AudioStreamState {
+        unpack_stream_state(self.stream_state.load(Ordering::Acquire))
+    }
+
     /// Currently active OS hardware sample rate in Hz (`0` until audio opens).
-    /// Frame-thread `Sound` syncs `sound.open(rate)` whenever this changes.
     pub fn active_sample_rate(&self) -> u32 {
-        self.active_rate.load(Ordering::Acquire)
+        self.stream_state().sample_rate_hz
+    }
+
+    /// Monotonic configuration generation (`0` until audio opens; increments on every
+    /// `configure` call, including same-rate reconnects).
+    pub fn generation(&self) -> u32 {
+        self.stream_state().generation
     }
 
     /// Number of waiting batches currently queued.
@@ -160,6 +244,7 @@ enum RenderOutcome {
 struct MixerSlot {
     player: Option<Player>,
     rate: u32,
+    generation: u32,
 }
 
 /// Session-owned, real-time-safe audio render node (`LLP 1227 D1`, `P12`).
@@ -170,7 +255,7 @@ pub struct AudioRenderNode {
     held: bool,
     ring: Arc<Mutex<PreallocatedRing>>,
     mixer: Mutex<MixerSlot>,
-    active_rate: Arc<AtomicU32>,
+    stream_state: Arc<AtomicU64>,
     pause_bits: AtomicU32,
     realtime_skips: AtomicU64,
     rendered_frames: AtomicU64,
@@ -201,8 +286,9 @@ impl AudioRenderNode {
             mixer: Mutex::new(MixerSlot {
                 player: None,
                 rate: 0,
+                generation: 0,
             }),
-            active_rate: Arc::new(AtomicU32::new(0)),
+            stream_state: Arc::new(AtomicU64::new(0)),
             pause_bits: AtomicU32::new(0),
             realtime_skips: AtomicU64::new(0),
             rendered_frames: AtomicU64::new(0),
@@ -213,8 +299,13 @@ impl AudioRenderNode {
     pub fn sender(&self) -> AudioBatchSender {
         AudioBatchSender {
             ring: Arc::clone(&self.ring),
-            active_rate: Arc::clone(&self.active_rate),
+            stream_state: Arc::clone(&self.stream_state),
         }
+    }
+
+    /// Monotonic configuration generation (`0` until first `configure`).
+    pub fn generation(&self) -> u32 {
+        unpack_stream_state(self.stream_state.load(Ordering::Acquire)).generation
     }
 
     /// Number of real-time audio callbacks that wrote silence because control
@@ -246,7 +337,7 @@ impl AudioRenderNode {
         if total_frames == 0 {
             return RenderOutcome::Rendered;
         }
-        let active = self.active_rate.load(Ordering::Acquire);
+        let active = unpack_stream_state(self.stream_state.load(Ordering::Acquire)).sample_rate_hz;
         if active == 0 || sample_rate_hz != active {
             return RenderOutcome::RateMismatch(sample_rate_hz);
         }
@@ -301,7 +392,7 @@ impl AudioPull for AudioRenderNode {
                 player.sentence()
             )));
         }
-        player.reserve(64, MAX_REALTIME_CHUNK);
+        player.reserve(MAX_REALTIME_COMMANDS, MAX_REALTIME_CHUNK);
         player.input.clear();
         if player.input.capacity() < MAX_BATCH_BYTES {
             player
@@ -310,21 +401,26 @@ impl AudioPull for AudioRenderNode {
         }
         player.paused = self.pause_bits.load(Ordering::Acquire);
 
-        // Swap under locks; clear stale-rate queued batches so the mixer never sees
-        // sample instants stamped for an older hardware rate.
+        // Swap under locks; clear stale queued batches and advance generation
+        // atomically so same-rate reconnects reopen `Sound` with fresh history.
         {
             let mut slot = self.mixer.lock().unwrap_or_else(|e| e.into_inner());
             let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
             ring.clear();
+            let next_gen = slot.generation.wrapping_add(1).max(1);
             slot.player = Some(player);
             slot.rate = sample_rate_hz;
+            slot.generation = next_gen;
+            self.stream_state.store(
+                pack_stream_state(next_gen, sample_rate_hz),
+                Ordering::Release,
+            );
         }
-        self.active_rate.store(sample_rate_hz, Ordering::Release);
         Ok(())
     }
 
     fn active_sample_rate(&self) -> u32 {
-        self.active_rate.load(Ordering::Acquire)
+        unpack_stream_state(self.stream_state.load(Ordering::Acquire)).sample_rate_hz
     }
 
     fn set_pause_bit(&self, bit: u32, paused: bool) {

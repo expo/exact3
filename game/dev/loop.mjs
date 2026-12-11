@@ -2,14 +2,16 @@
 // superseding, immutable generation directories, live O8/O14 whole-instance transactions,
 // post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
-import { existsSync, mkdirSync, readFileSync, watch as fsWatch } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import {
   buildCacheKey,
   compileNativeCandidate,
   compileWasmCandidate,
   devCacheRoot,
+  generateSchemaSource,
 } from './build-cache.mjs';
 import { Refusal } from './line.mjs';
 import { captureSnapshot, copyGenerationArtifacts } from './snapshot.mjs';
@@ -168,13 +170,21 @@ export function createLoopController({
   let nextGen = 0;
   let active = null; // { gen, genDir, artifact, instance }
   let kept = null; // { gen, genDir, artifact, carried } for `back` (O11) and O9 witness
-  let inFlight = false;
+  let reloadQueued = false;
   let superseded = false;
+  let closed = false;
+  let serial = Promise.resolve();
   let txNumber = 0;
   let watcher = null;
   let buildsStarted = 0;
   let snapshotsTaken = 0;
   const records = [];
+
+  const enqueueOp = fn => {
+    const next = serial.then(fn, fn);
+    serial = next.catch(() => {});
+    return next;
+  };
 
   const emit = rec => {
     records.push(rec);
@@ -239,49 +249,71 @@ export function createLoopController({
   }
 
   async function start() {
-    const t0 = performance.now();
-    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
-    snapshotsTaken += 1;
-    const gen = ++nextGen;
-    const genDir = join(gensRoot, String(gen));
-    mkdirSync(genDir, { recursive: true });
-    buildsStarted += 1;
-    const built = await build({ snapshotDir, gen, genDir, snap });
-    if (!built?.ok) {
-      return emit({
-        type: 'transaction',
-        tx: ++txNumber,
-        gen,
-        ok: false,
-        outcome: 'build-failed',
-        message: built?.message ?? built?.stderr ?? 'initial build failed',
-        snapshotMs: snap.snapshotMs,
-        compileMs: built?.compileMs ?? 0,
-      });
-    }
-    const inst = await spawnInstance({ gen, genDir, artifact: built.artifact });
-    const tWarm = performance.now();
-    await inst.call('warm', { surface }, { timeoutMs: warmBudgetMs });
-    const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
-    const started = await inst.call('start', {}, { timeoutMs: holdBudgetMs });
-    active = { gen, genDir, artifact: built.artifact, instance: inst };
-    return emit({
-      type: 'transaction',
-      tx: ++txNumber,
-      gen,
-      ok: true,
-      outcome: 'started',
-      tick: started.tick,
-      hash: started.hash,
-      snapshotMs: snap.snapshotMs,
-      compileMs: built.compileMs ?? 0,
-      warmMs,
-      holdMs: 0,
-      totalMs: Math.round((performance.now() - t0) * 100) / 100,
+    return enqueueOp(async () => {
+      if (closed) return null;
+      const t0 = performance.now();
+      const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+      snapshotsTaken += 1;
+      const gen = ++nextGen;
+      const genDir = join(gensRoot, String(gen));
+      mkdirSync(genDir, { recursive: true });
+      buildsStarted += 1;
+      const built = await build({ snapshotDir, gen, genDir, snap });
+      if (closed) return null;
+      if (!built?.ok) {
+        return emit({
+          type: 'transaction',
+          tx: ++txNumber,
+          gen,
+          ok: false,
+          outcome: 'build-failed',
+          message: built?.message ?? built?.stderr ?? 'initial build failed',
+          snapshotMs: snap.snapshotMs,
+          compileMs: built?.compileMs ?? 0,
+        });
+      }
+      const inst = await spawnInstance({ gen, genDir, artifact: built.artifact });
+      if (closed) {
+        inst.kill();
+        return null;
+      }
+      const tWarm = performance.now();
+      try {
+        await inst.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+        const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
+        if (closed) {
+          inst.kill();
+          return null;
+        }
+        const started = await inst.call('start', {}, { timeoutMs: holdBudgetMs });
+        if (closed) {
+          inst.kill();
+          return null;
+        }
+        active = { gen, genDir, artifact: built.artifact, instance: inst };
+        return emit({
+          type: 'transaction',
+          tx: ++txNumber,
+          gen,
+          ok: true,
+          outcome: 'started',
+          tick: started.tick,
+          hash: started.hash,
+          snapshotMs: snap.snapshotMs,
+          compileMs: built.compileMs ?? 0,
+          warmMs,
+          holdMs: 0,
+          totalMs: Math.round((performance.now() - t0) * 100) / 100,
+        });
+      } catch (err) {
+        inst.kill();
+        throw err;
+      }
     });
   }
 
   async function runOneReload() {
+    if (closed || !active) return null;
     const t0 = performance.now();
     const tx = ++txNumber;
     const snap = captureSnapshot(game, snapshotDir, { engineCommit });
@@ -291,6 +323,7 @@ export function createLoopController({
       const srcDir = join(snapshotDir, 'src');
       if (existsSync(srcDir)) {
         const det = await scanPaths([srcDir]);
+        if (closed || !active) return null;
         if (!det.ok) {
           return emit({
             type: 'transaction',
@@ -311,6 +344,10 @@ export function createLoopController({
     mkdirSync(genDir, { recursive: true });
     buildsStarted += 1;
     const built = await build({ snapshotDir, gen, genDir, snap });
+
+    if (closed || !active) {
+      return null;
+    }
 
     // Law 7: an edit arriving during a build supersedes this candidate before staging.
     if (superseded) {
@@ -344,9 +381,14 @@ export function createLoopController({
     const tWarm = performance.now();
     try {
       cand = await spawnInstance({ gen, genDir, artifact: built.artifact });
+      if (closed || !active) {
+        cand.kill();
+        return null;
+      }
       await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
     } catch (err) {
       cand?.kill?.();
+      if (closed || !active) return null;
       return emit({
         type: 'transaction',
         tx,
@@ -361,6 +403,11 @@ export function createLoopController({
       });
     }
     const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
+
+    if (closed || !active) {
+      cand.kill();
+      return null;
+    }
 
     if (superseded) {
       cand.kill();
@@ -388,6 +435,10 @@ export function createLoopController({
       if (holdMs > holdBudgetMs) {
         throw new Error(`hold exceeded ${holdBudgetMs} ms budget (${holdMs} ms)`);
       }
+      if (closed || active !== old) {
+        cand.kill();
+        return null;
+      }
       await cand.call('show', {}, { timeoutMs: holdBudgetMs });
       await old.instance.end();
 
@@ -414,7 +465,7 @@ export function createLoopController({
       });
 
       // O9: post-commit out-of-band witness only for `continued` and unpaused worlds.
-      if (adopted.outcome === 'continued' && !adopted.paused && adopted.ticks_run > 0) {
+      if (!closed && adopted.outcome === 'continued' && !adopted.paused && adopted.ticks_run > 0) {
         await runWitness({
           prevGen,
           carried,
@@ -426,7 +477,10 @@ export function createLoopController({
       return rec;
     } catch (err) {
       cand.kill();
-      await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
+      if (!closed && active === old) {
+        await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
+      }
+      if (closed) return null;
       return emit({
         type: 'transaction',
         tx,
@@ -444,136 +498,172 @@ export function createLoopController({
   }
 
   async function notifyChange() {
-    if (!active) return null;
-    if (inFlight) {
+    if (closed || !active) return null;
+    if (reloadQueued) {
       superseded = true;
       return null;
     }
-    inFlight = true;
-    let last = null;
-    try {
-      do {
-        superseded = false;
-        last = await runOneReload();
-      } while (superseded);
-    } finally {
-      inFlight = false;
-    }
-    return last;
+    reloadQueued = true;
+    return enqueueOp(async () => {
+      let last = null;
+      try {
+        do {
+          superseded = false;
+          if (closed || !active) break;
+          last = await runOneReload();
+        } while (superseded && !closed && active);
+      } finally {
+        reloadQueued = false;
+      }
+      return last;
+    });
   }
 
   /** `restart` (O15): starts a fresh staged world at tick 0 under the current generation. */
   async function restart() {
-    if (!active) throw new Error('no active generation to restart');
-    const tx = ++txNumber;
-    const old = active;
-    const t0 = performance.now();
-    let cand = null;
-    try {
-      cand = await spawnInstance({ gen: old.gen, genDir: old.genDir, artifact: old.artifact });
-      await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
-      await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
-      const carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
-      const started = await cand.call('start', {}, { timeoutMs: holdBudgetMs });
-      await old.instance.end();
-      kept = { gen: old.gen, genDir: old.genDir, artifact: old.artifact, carried };
-      active = { ...old, instance: cand };
-      return emit({
-        type: 'transaction',
-        tx,
-        gen: old.gen,
-        ok: true,
-        outcome: 'restarted',
-        reason: 'author requested restart',
-        tick: started.tick,
-        hash: started.hash,
-        totalMs: Math.round((performance.now() - t0) * 100) / 100,
-      });
-    } catch (err) {
-      cand?.kill?.();
-      await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
-      return emit({
-        type: 'transaction',
-        tx,
-        gen: old.gen,
-        ok: false,
-        outcome: 'abandoned',
-        stage: 'restart',
-        message: err?.message ?? String(err),
-      });
-    }
+    return enqueueOp(async () => {
+      if (closed || !active) throw new Error('no active generation to restart');
+      const tx = ++txNumber;
+      const old = active;
+      const t0 = performance.now();
+      let cand = null;
+      try {
+        cand = await spawnInstance({ gen: old.gen, genDir: old.genDir, artifact: old.artifact });
+        if (closed) {
+          cand.kill();
+          return null;
+        }
+        await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+        if (closed) {
+          cand.kill();
+          return null;
+        }
+        await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
+        const carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
+        const started = await cand.call('start', {}, { timeoutMs: holdBudgetMs });
+        if (closed) {
+          cand.kill();
+          return null;
+        }
+        await old.instance.end();
+        kept = { gen: old.gen, genDir: old.genDir, artifact: old.artifact, carried };
+        active = { ...old, instance: cand };
+        return emit({
+          type: 'transaction',
+          tx,
+          gen: old.gen,
+          ok: true,
+          outcome: 'restarted',
+          reason: 'author requested restart',
+          tick: started.tick,
+          hash: started.hash,
+          totalMs: Math.round((performance.now() - t0) * 100) / 100,
+        });
+      } catch (err) {
+        cand?.kill?.();
+        if (!closed && active === old) {
+          await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
+        }
+        if (closed) return null;
+        return emit({
+          type: 'transaction',
+          tx,
+          gen: old.gen,
+          ok: false,
+          outcome: 'abandoned',
+          stage: 'restart',
+          message: err?.message ?? String(err),
+        });
+      }
+    });
   }
 
   /** `back` (O11/O15): returns immediately to the kept previous generation + carried record. */
   async function back() {
-    if (!kept) {
-      return emit({
-        type: 'transaction',
-        tx: ++txNumber,
-        ok: false,
-        outcome: 'refused',
-        message: 'no kept previous generation to roll back to',
-      });
-    }
-    const tx = ++txNumber;
-    const target = kept;
-    const old = active;
-    const t0 = performance.now();
-    let restored = null;
-    try {
-      restored = await spawnInstance({
-        gen: target.gen,
-        genDir: target.genDir,
-        artifact: target.artifact,
-      });
-      await restored.call('warm', { surface }, { timeoutMs: warmBudgetMs });
-      const adopted = await restored.call(
-        'adopt',
-        {
-          save_hex: target.carried.save_hex,
-          allow_restart: false,
-          held: target.carried.held ?? '',
-        },
-        { timeoutMs: holdBudgetMs },
-      );
-      await restored.call('draw', {}, { timeoutMs: holdBudgetMs });
-      await restored.call('show', {}, { timeoutMs: holdBudgetMs });
-      await old?.instance?.end?.().catch(() => {});
-      active = {
-        gen: target.gen,
-        genDir: target.genDir,
-        artifact: target.artifact,
-        instance: restored,
-      };
-      return emit({
-        type: 'transaction',
-        tx,
-        gen: target.gen,
-        ok: true,
-        outcome: 'rolled-back',
-        tick: adopted.tick,
-        hash: adopted.hash,
-        totalMs: Math.round((performance.now() - t0) * 100) / 100,
-      });
-    } catch (err) {
-      restored?.kill?.();
-      return emit({
-        type: 'transaction',
-        tx,
-        gen: target.gen,
-        ok: false,
-        outcome: 'abandoned',
-        stage: 'back',
-        message: err?.message ?? String(err),
-      });
-    }
+    return enqueueOp(async () => {
+      if (closed) return null;
+      if (!kept) {
+        return emit({
+          type: 'transaction',
+          tx: ++txNumber,
+          ok: false,
+          outcome: 'refused',
+          message: 'no kept previous generation to roll back to',
+        });
+      }
+      const tx = ++txNumber;
+      const target = kept;
+      const old = active;
+      const t0 = performance.now();
+      let restored = null;
+      try {
+        restored = await spawnInstance({
+          gen: target.gen,
+          genDir: target.genDir,
+          artifact: target.artifact,
+        });
+        if (closed) {
+          restored.kill();
+          return null;
+        }
+        await restored.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+        if (closed) {
+          restored.kill();
+          return null;
+        }
+        const adopted = await restored.call(
+          'adopt',
+          {
+            save_hex: target.carried.save_hex,
+            allow_restart: false,
+            held: target.carried.held ?? '',
+          },
+          { timeoutMs: holdBudgetMs },
+        );
+        await restored.call('draw', {}, { timeoutMs: holdBudgetMs });
+        if (closed) {
+          restored.kill();
+          return null;
+        }
+        await restored.call('show', {}, { timeoutMs: holdBudgetMs });
+        await old?.instance?.end?.().catch(() => {});
+        active = {
+          gen: target.gen,
+          genDir: target.genDir,
+          artifact: target.artifact,
+          instance: restored,
+        };
+        return emit({
+          type: 'transaction',
+          tx,
+          gen: target.gen,
+          ok: true,
+          outcome: 'rolled-back',
+          tick: adopted.tick,
+          hash: adopted.hash,
+          totalMs: Math.round((performance.now() - t0) * 100) / 100,
+        });
+      } catch (err) {
+        restored?.kill?.();
+        if (closed) return null;
+        return emit({
+          type: 'transaction',
+          tx,
+          gen: target.gen,
+          ok: false,
+          outcome: 'abandoned',
+          stage: 'back',
+          message: err?.message ?? String(err),
+        });
+      }
+    });
   }
 
   /** Event-driven filesystem watch (zero polling, Law 10). */
   function startWatching() {
-    if (watcher) return watcher;
+    if (watcher || closed) return watcher;
     watcher = fsWatch(game.dir, { recursive: true }, (_event, filename) => {
-      if (!filename) return;
+      if (!filename || closed) return;
       const rel = String(filename).replace(/\\/g, '/');
       if (IGNORE_WATCH.test(rel)) return;
       notifyChange().catch(() => {});
@@ -582,14 +672,20 @@ export function createLoopController({
   }
 
   async function close() {
+    closed = true;
+    superseded = false;
     try {
       watcher?.close?.();
     } catch {}
     watcher = null;
-    if (active) {
-      await active.instance.end().catch(() => {});
-      active = null;
-    }
+    // Wait for any in-flight lifecycle operation to observe `closed` and finish
+    // cleaning up candidates before terminating the active instance.
+    await enqueueOp(async () => {
+      if (active) {
+        await active.instance.end().catch(() => {});
+        active = null;
+      }
+    });
   }
 
   return {
@@ -737,6 +833,101 @@ export function startWebReloadServer({
   };
 }
 
+/**
+ * Reads optional `keyMap` (`keys`) and `defaultArgs` (`start({})`) from `<game.dir>/page.mjs`
+ * so the web dev shell binds keyboard controls and initial arguments automatically.
+ */
+export async function loadPageShellOptions(gameDir) {
+  const pageFile = join(gameDir, 'page.mjs');
+  if (!existsSync(pageFile)) return { keyMap: {}, defaultArgs: undefined };
+  const mod = await import(`${pathToFileURL(resolve(pageFile)).href}?t=${Date.now()}`);
+  const desc = mod?.default ?? {};
+  const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
+  const defaultArgs =
+    typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
+  return { keyMap, defaultArgs };
+}
+
+/**
+ * Serialized, coalescing web build + generation broadcaster used by default `game dev`.
+ * Ensures only one build touches `snapshotDir` at a time, writes both `fixture.wasm` and
+ * `schema.mjs` into each immutable `/gen/<id>/`, and broadcasts generations strictly in order.
+ */
+export function createWebBuildLoop({
+  game,
+  cacheRoot,
+  engineCommit,
+  webServer,
+  compileWasm,
+  generateSchema,
+  env = process.env,
+}) {
+  const snapshotDir = join(cacheRoot, 'snapshot');
+  let gen = 0;
+  let running = false;
+  let pending = false;
+  let currentRun = null;
+
+  const runOnce = async () => {
+    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+    const built = await compileWasm({ game, snapshotDir, env });
+    if (!built?.ok) {
+      const msg = built?.stderr || built?.message || 'wasm build failed';
+      console.error(`game dev: build failed (${built?.compileMs ?? 0} ms)`);
+      webServer.broadcast('diagnostic', { message: msg });
+      return { ok: false, stage: 'build', message: msg };
+    }
+    const schema = await generateSchema({ game, snapshotDir, env });
+    if (!schema?.ok) {
+      const msg = schema?.stderr || schema?.message || 'schema generation failed';
+      console.error(`game dev: schema failed (${schema?.schemaMs ?? 0} ms)`);
+      webServer.broadcast('diagnostic', { message: msg });
+      return { ok: false, stage: 'schema', message: msg };
+    }
+    const id = ++gen;
+    const genDir = join(cacheRoot, 'gen', String(id));
+    copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
+    writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
+    const info = {
+      gen: id,
+      wasmUrl: `/gen/${id}/fixture.wasm`,
+      schemaUrl: `/gen/${id}/schema.mjs`,
+      snapshotMs: snap.snapshotMs,
+      compileMs: built.compileMs ?? 0,
+      schemaMs: schema.schemaMs ?? 0,
+    };
+    webServer.broadcast('generation', info);
+    console.log(
+      `game dev: gen ${id} ready (snapshot ${snap.snapshotMs} ms, compile ${info.compileMs} ms, schema ${info.schemaMs} ms)`,
+    );
+    return { ok: true, ...info };
+  };
+
+  const trigger = () => {
+    if (running) {
+      pending = true;
+      return currentRun;
+    }
+    running = true;
+    currentRun = (async () => {
+      let last = null;
+      try {
+        do {
+          pending = false;
+          last = await runOnce();
+        } while (pending);
+      } finally {
+        running = false;
+        currentRun = null;
+      }
+      return last;
+    })();
+    return currentRun;
+  };
+
+  return { trigger };
+}
+
 /** CLI entry for `game dev [--window] [--port N] [--once]`. */
 export async function dev(game, args = [], seams = {}) {
   const opts = parseDevArgs(args);
@@ -790,38 +981,37 @@ export async function dev(game, args = [], seams = {}) {
   }
 
   // Default: web dev loop over loopback HTTP + SSE.
-  const key = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'wasm32' });
-  const targetDir = join(cacheRoot, 'target', key);
-  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port });
+  const wasmKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'wasm32' });
+  const wasmTargetDir = join(cacheRoot, 'target', wasmKey);
+  const hostKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'host' });
+  const hostTargetDir = join(cacheRoot, 'target', hostKey);
+  const { keyMap, defaultArgs } = await loadPageShellOptions(game.dir);
+  const webServer = startWebReloadServer({
+    game,
+    cacheRoot,
+    port: opts.port,
+    keyMap,
+    defaultArgs,
+  });
   console.log(`game dev: serving ${webServer.url}`);
 
-  let gen = 0;
-  const snapshotDir = join(cacheRoot, 'snapshot');
-  const buildAndBroadcast = async () => {
-    const snap = captureSnapshot(game, snapshotDir, { engineCommit: commit });
-    const built = await compileWasmCandidate({ game, snapshotDir, targetDir, env });
-    if (!built.ok) {
-      const msg = built.stderr || 'wasm build failed';
-      console.error(`game dev: build failed (${built.compileMs} ms)`);
-      webServer.broadcast('diagnostic', { message: msg });
-      return { ok: false, message: msg };
-    }
-    const id = ++gen;
-    const genDir = join(cacheRoot, 'gen', String(id));
-    copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
-    const info = {
-      gen: id,
-      wasmUrl: `/gen/${id}/fixture.wasm`,
-      schemaUrl: `/gen/${id}/schema.mjs`,
-      snapshotMs: snap.snapshotMs,
-      compileMs: built.compileMs,
-    };
-    webServer.broadcast('generation', info);
-    console.log(`game dev: gen ${id} ready (snapshot ${snap.snapshotMs} ms, compile ${built.compileMs} ms)`);
-    return { ok: true, ...info };
-  };
+  const buildLoop = createWebBuildLoop({
+    game,
+    cacheRoot,
+    engineCommit: commit,
+    webServer,
+    env,
+    compileWasm:
+      seams.compileWasm ??
+      (({ game: g, snapshotDir, env: e }) =>
+        compileWasmCandidate({ game: g, snapshotDir, targetDir: wasmTargetDir, env: e })),
+    generateSchema:
+      seams.generateSchema ??
+      (({ game: g, snapshotDir, env: e }) =>
+        generateSchemaSource({ game: g, snapshotDir, targetDir: hostTargetDir, env: e })),
+  });
 
-  const first = await buildAndBroadcast();
+  const first = await buildLoop.trigger();
   if (!first.ok) {
     webServer.stop();
     throw new Refusal(first.message, 'fix the compile error above');
@@ -832,7 +1022,7 @@ export async function dev(game, args = [], seams = {}) {
   }
   const watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
     if (!filename || IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) return;
-    buildAndBroadcast().catch(() => {});
+    buildLoop.trigger().catch(() => {});
   });
   await new Promise(resolveQuit => {
     process.on('SIGINT', () => {

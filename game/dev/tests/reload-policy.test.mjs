@@ -21,6 +21,20 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     expect(violations[0].kind).toBe('forbidden-dep');
   });
 
+  test('EOF [dev-dependencies] and target dev-dependencies are stripped cleanly without false positives', () => {
+    const eofDev = '[package]\nname = "fake-host"\n\n[dev-dependencies]\nlibloading = "0.8"\n';
+    expect(scanCargoManifestText('host/fake/Cargo.toml', eofDev)).toEqual([]);
+    const eofTargetDev =
+      '[package]\nname = "fake-host"\n\n[target.\'cfg(unix)\'.dev-dependencies]\ndlopen2 = "0.7"\n';
+    expect(scanCargoManifestText('host/fake/Cargo.toml', eofTargetDev)).toEqual([]);
+    // Non-dev section after [dev-dependencies] is still scanned.
+    const followedByDeps =
+      '[package]\nname = "fake-host"\n\n[dev-dependencies]\nlibloading = "0.8"\n\n[dependencies]\ndlopen = "0.1"\n';
+    const violations = scanCargoManifestText('host/fake/Cargo.toml', followedByDeps);
+    expect(violations.length).toBe(1);
+    expect(violations[0].kind).toBe('forbidden-dep');
+  });
+
   test('W1 seeded crate-type = ["dylib"] is refused', () => {
     const seeded = '[package]\nname = "fake-data"\n\n[lib]\ncrate-type = ["dylib"]\n';
     const violations = scanCargoManifestText('data/fake/Cargo.toml', seeded);

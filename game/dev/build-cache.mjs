@@ -125,3 +125,43 @@ export async function compileWasmCandidate({
   }
   return { ok: true, code: 0, compileMs, stdout, stderr, artifactPath };
 }
+
+/**
+ * Generates the ES module `schema.mjs` text for a frozen snapshot by running its
+ * `--example schema` binary against the keyed native target directory.
+ */
+export async function generateSchemaSource({
+  game,
+  snapshotDir,
+  targetDir,
+  env = process.env,
+}) {
+  mkdirSync(targetDir, { recursive: true });
+  const t0 = performance.now();
+  const args = [
+    'cargo',
+    'run',
+    '--manifest-path',
+    join(snapshotDir, 'Cargo.toml'),
+    '--example',
+    'schema',
+    '--quiet',
+    ...(existsSync(join(snapshotDir, 'Cargo.lock')) ? ['--locked'] : []),
+  ];
+  const child = Bun.spawn(args, {
+    cwd: snapshotDir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: snapshotCargoEnv(game, { targetDir, env }),
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  const schemaMs = Math.round((performance.now() - t0) * 100) / 100;
+  if (code !== 0 || !stdout.trim()) {
+    return { ok: false, code, schemaMs, stdout, stderr, schemaSource: null };
+  }
+  return { ok: true, code: 0, schemaMs, stdout, stderr, schemaSource: stdout };
+}

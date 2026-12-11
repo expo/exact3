@@ -1168,7 +1168,7 @@ pub fn hosted_with_assets_for(
     let audio_sender = audio_node.sender();
     let sound_reader = session.reader();
     let mut sound = exact_game_sound::Sound::new(&audio_bank, sound_reader);
-    let mut open_rate = 0u32;
+    let mut open_gen = 0u32;
 
     let cue_reader = session.reader();
     let shared = std::rc::Rc::new(std::cell::RefCell::new((HudProjector::default(), 0u64)));
@@ -1184,23 +1184,29 @@ pub fn hosted_with_assets_for(
             ))
             .with_audio_output(audio_node)
             .with_sound_sink(move |session| {
-                let hw_rate = audio_sender.active_sample_rate();
-                if hw_rate == 0 {
-                    if open_rate != 0 {
+                let state = audio_sender.stream_state();
+                if state.sample_rate_hz == 0 || state.generation == 0 {
+                    if open_gen != 0 {
                         sound.close();
-                        open_rate = 0;
+                        open_gen = 0;
                     }
                     return;
                 }
-                if open_rate != hw_rate {
-                    sound.open(hw_rate);
-                    open_rate = hw_rate;
+                if open_gen != state.generation {
+                    sound.open(state.sample_rate_hz);
+                    open_gen = state.generation;
                 }
                 let reader = sound.reader().clone();
                 let _ = session.take(&reader, &mut |sim, unread| {
                     crate::host::with_heard(unread, |heard| sound.take(sim, heard));
-                    if !sound.output.is_empty() {
-                        let _ = audio_sender.try_push(sim.tick().0, &sound.output);
+                    if !sound.output.is_empty()
+                        && audio_sender
+                            .try_push_for_generation(open_gen, sim.tick().0, &sound.output)
+                            .is_err()
+                    {
+                        // Reopen with a fresh AudioKind::History on drop or generation race
+                        // so Mixer::admit never sees a batch sequence gap (E0453/E0456).
+                        sound.open(state.sample_rate_hz);
                     }
                 });
             })

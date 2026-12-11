@@ -143,30 +143,34 @@ fn build_hosted_with_node(held: bool) -> (HostedWorld, std::sync::Arc<AudioRende
         .expect("session makes");
     let reader = session.reader();
     let mut sound = Sound::new(&audio, reader);
-    let mut open_rate = 0u32;
+    let mut open_gen = 0u32;
 
     let mut world = HostedWorld::new(session, None)
         .expect("hosted constructs")
         .with_posts(parse_post)
         .with_audio_output(node.clone())
         .with_sound_sink(move |session| {
-            let hw_rate = sender.active_sample_rate();
-            if hw_rate == 0 {
-                if open_rate != 0 {
+            let state = sender.stream_state();
+            if state.sample_rate_hz == 0 || state.generation == 0 {
+                if open_gen != 0 {
                     sound.close();
-                    open_rate = 0;
+                    open_gen = 0;
                 }
                 return;
             }
-            if open_rate != hw_rate {
-                sound.open(hw_rate);
-                open_rate = hw_rate;
+            if open_gen != state.generation {
+                sound.open(state.sample_rate_hz);
+                open_gen = state.generation;
             }
             let reader = sound.reader().clone();
             let _ = session.take(&reader, &mut |sim, unread| {
                 sound.take(sim, unread);
-                if !sound.output.is_empty() {
-                    let _ = sender.try_push(sim.tick().0, &sound.output);
+                if !sound.output.is_empty()
+                    && sender
+                        .try_push_for_generation(open_gen, sim.tick().0, &sound.output)
+                        .is_err()
+                {
+                    sound.open(state.sample_rate_hz);
                 }
             });
         });
@@ -349,4 +353,229 @@ fn seeded_invalid_audio_bank_rates_and_mismatch_are_refused() {
     out.fill(1.0);
     assert_eq!(node.render_interleaved_realtime(&mut out, 44_100), 44_100);
     assert!(out.iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn same_rate_reconnect_ring_full_recovery_and_burst_drain_stay_zero_alloc_and_refusal_free() {
+    use exact_game_audio::{encode, AudioCommand, AudioKind, Batch, BusId, Pitch, Play, PLAY};
+    use exact_game_audio_player::{HandoffError, MAX_HANDOFF_BATCHES, MAX_REALTIME_COMMANDS};
+    use exact_game_core::{CueKey, Tick};
+
+    // 1. Same-rate reconnect (48_000 -> 48_000) advances generation so Sound reopens with History.
+    let (mut world, node) = build_hosted_with_node(true);
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    node.configure(48_000).expect("initial 48kHz");
+    let gen1 = node.generation();
+    assert_eq!(gen1, 1);
+    world
+        .admit(Input::Post {
+            at: HostTime(PERIOD_NS),
+            text: "chime",
+        })
+        .unwrap();
+    for step in 1..=3u64 {
+        let t = step * PERIOD_NS;
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(t),
+                    target: HostTime(t),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    let mut buf = vec![0.0f32; 512 * 2];
+    assert_eq!(node.render_interleaved_realtime(&mut buf, 48_000), 0);
+    assert_eq!(node.player_counter(Count::Refusals), 0);
+
+    // Reconnect at the exact same sample rate (48_000 Hz -> 48_000 Hz).
+    node.configure(48_000).expect("same-rate reconnect 48kHz");
+    assert_eq!(node.generation(), gen1 + 1);
+    world
+        .admit(Input::Post {
+            at: HostTime(4 * PERIOD_NS),
+            text: "chime",
+        })
+        .unwrap();
+    for step in 4..=7u64 {
+        let t = step * PERIOD_NS;
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(t),
+                    target: HostTime(t),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    let mut buf = vec![0.0f32; 1024 * 2];
+    assert_eq!(node.render_interleaved_realtime(&mut buf, 48_000), 0);
+    assert_eq!(
+        node.player_counter(Count::Refusals),
+        0,
+        "same-rate reconnect must reopen Sound with AudioKind::History without E0453 refusal"
+    );
+    assert!(
+        buf.iter().any(|&s| s.abs() > 1e-4),
+        "audio must remain audible after same-rate reconnect"
+    );
+
+    // 2. Full-ring drop recovery: overflow the 32-slot ring without draining, then drain and
+    //    push a new chime; Sound reopens with fresh History so E0456 never silences audio.
+    let mut tick_step = 8u64;
+    for _ in 0..(MAX_HANDOFF_BATCHES + 6) {
+        let t = tick_step * PERIOD_NS;
+        tick_step += 1;
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(t),
+                    target: HostTime(t),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    assert!(node.sender().dropped() > 0, "expected ring overflow drops");
+    for _ in 0..8 {
+        assert_eq!(node.render_interleaved_realtime(&mut buf, 48_000), 0);
+    }
+    world
+        .admit(Input::Post {
+            at: HostTime(tick_step * PERIOD_NS),
+            text: "chime",
+        })
+        .unwrap();
+    for _ in 0..5 {
+        let t = tick_step * PERIOD_NS;
+        tick_step += 1;
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(t),
+                    target: HostTime(t),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    let mut post_drop_audible = false;
+    for _ in 0..6 {
+        buf.fill(0.0);
+        assert_eq!(node.render_interleaved_realtime(&mut buf, 48_000), 0);
+        if buf.iter().any(|&s| s.abs() > 1e-4) {
+            post_drop_audible = true;
+        }
+    }
+    assert_eq!(
+        node.player_counter(Count::Refusals),
+        0,
+        "ring-full drop must reopen Sound cleanly instead of latching E0456"
+    );
+    assert!(
+        post_drop_audible,
+        "audio must recover audibly after HandoffError::Full"
+    );
+
+    // 3. Burst drain > 64 commands (up to > MAX_REALTIME_COMMANDS queued across ring slots)
+    //    must allocate 0 times in the real-time callback and defer excess slots cleanly.
+    let burst_node = AudioRenderNode::new(bank().encode(), HZ, 0, true).unwrap();
+    burst_node.configure(48_000).unwrap();
+    let sender = burst_node.sender();
+    // Push 12 batches x 100 commands = 1,200 commands (> 64 old cap and > MAX_REALTIME_COMMANDS=1024).
+    let mut seq = 0u64;
+    for b in 0..12u64 {
+        let mut cmds = Vec::with_capacity(100);
+        if b == 0 {
+            cmds.push(AudioCommand::at(Tick(0), AudioKind::History));
+        }
+        let target = if b == 0 { 99 } else { 100 };
+        for i in 0..target {
+            cmds.push(AudioCommand::at(
+                Tick(b + 1),
+                AudioKind::Play {
+                    key: CueKey {
+                        tick: Tick(b + 1),
+                        kind: PLAY.id,
+                        source: None,
+                        n: i as u32,
+                    },
+                    play: Play {
+                        sound: CHIME,
+                        bus: BusId::MASTER,
+                        gain: Gain::new(0.1),
+                        pitch: Pitch::UNITY,
+                        place: None,
+                    },
+                },
+            ));
+        }
+        let batch = Batch {
+            history: 1,
+            first: seq,
+            hz: HZ,
+            rate: 48_000,
+            commands: cmds,
+        };
+        seq += batch.commands.len() as u64;
+        assert_eq!(sender.try_push(b + 2, &encode(&batch)), Ok(()));
+    }
+    // Single batch exceeding MAX_REALTIME_COMMANDS is rejected off-RT with Full.
+    let oversized_cmds = Batch {
+        history: 2,
+        first: 0,
+        hz: HZ,
+        rate: 48_000,
+        commands: (0..=MAX_REALTIME_COMMANDS)
+            .map(|_| AudioCommand::at(Tick(0), AudioKind::Silence))
+            .collect(),
+    };
+    assert_eq!(
+        sender.try_push(99, &encode(&oversized_cmds)),
+        Err(HandoffError::Full)
+    );
+
+    let mut left = vec![0.0f32; MAX_REALTIME_CHUNK];
+    let mut right = vec![0.0f32; MAX_REALTIME_CHUNK];
+    ALLOC_EVENTS.store(0, Ordering::SeqCst);
+    DEALLOC_EVENTS.store(0, Ordering::SeqCst);
+    COUNT_THIS_THREAD.with(|c| c.set(true));
+
+    // First callback drains <= MAX_REALTIME_COMMANDS (10 batches = 1000 cmds), deferring remaining 2.
+    assert_eq!(
+        burst_node.render_planar_realtime(&mut left, &mut right, 48_000),
+        0
+    );
+    let remaining_after_first = sender.len();
+    for _ in 0..32 {
+        assert_eq!(
+            burst_node.render_planar_realtime(&mut left, &mut right, 48_000),
+            0
+        );
+    }
+
+    COUNT_THIS_THREAD.with(|c| c.set(false));
+    let allocs = ALLOC_EVENTS.load(Ordering::SeqCst);
+    let deallocs = DEALLOC_EVENTS.load(Ordering::SeqCst);
+    assert_eq!(allocs, 0, "burst RT callback allocated {allocs} times");
+    assert_eq!(deallocs, 0, "burst RT callback freed {deallocs} times");
+    assert!(
+        remaining_after_first > 0,
+        "callback must defer slots once queued commands would exceed MAX_REALTIME_COMMANDS"
+    );
+    assert_eq!(
+        sender.len(),
+        0,
+        "deferred slots must drain on later callbacks"
+    );
+    assert_eq!(burst_node.player_counter(Count::Refusals), 0);
 }

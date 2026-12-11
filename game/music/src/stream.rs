@@ -154,19 +154,37 @@ impl StreamQueue {
     /// handling non-block-aligned `loop_start_frame` / `loop_end_frame` seamlessly
     /// and emitting silence on underrun without losing clock alignment.
     pub fn render_add(&mut self, frames: usize, gain: f32, out_stereo: &mut [f32]) {
+        let loop_start_block = (self.header.loop_start_frame / BLOCK_FRAMES as u64) as u32;
+        let loop_end_block =
+            ((self.header.loop_end_frame.saturating_sub(1)) / BLOCK_FRAMES as u64) as u32;
         for f in 0..frames {
             let cur = self.cursor_frame;
             let wanted_block = (cur / BLOCK_FRAMES as u64) as u32;
             let offset = (cur % BLOCK_FRAMES as u64) as usize;
 
             // Advance head past already-consumed blocks that don't match `wanted_block`.
+            // Drop `head` only when it is strictly stale relative to `wanted_block`:
+            // - normal forward progress: `head_idx < wanted_block`, EXCEPT when we are at
+            //   `loop_end_block` and `head` is the already-prefetched next-loop block
+            //   (`head_idx >= loop_start_block && !later_has_wanted`),
+            // - post-wrap stale pre-loop tail: `head_idx > wanted_block` only when
+            //   `wanted_block` itself is buffered later in the queue (so future blocks
+            //   `[1, 2]` at `loop_start_block = 0` are preserved).
             while self.len > 0 && self.slots[self.head].block_index != wanted_block {
-                // Only drop if we've passed it; if the queue starts at a future block, stop.
                 let head_idx = self.slots[self.head].block_index;
-                let loop_start_block = (self.header.loop_start_frame / BLOCK_FRAMES as u64) as u32;
-                if head_idx < wanted_block
-                    || (wanted_block == loop_start_block && head_idx > wanted_block)
-                {
+                let has_wanted_later = (1..self.len).any(|step| {
+                    let idx = (self.head + step) % self.slots.len();
+                    self.slots[idx].block_index == wanted_block
+                });
+                let wrapped_future_at_loop_end = wanted_block == loop_end_block
+                    && loop_start_block < loop_end_block
+                    && head_idx == loop_start_block
+                    && !has_wanted_later;
+                let stale_pre_wrap = wanted_block >= loop_start_block
+                    && head_idx > wanted_block
+                    && head_idx <= loop_end_block
+                    && has_wanted_later;
+                if (head_idx < wanted_block && !wrapped_future_at_loop_end) || stale_pre_wrap {
                     self.slots[self.head].occupied = false;
                     self.head = (self.head + 1) % self.slots.len();
                     self.len -= 1;
@@ -190,10 +208,9 @@ impl StreamQueue {
             let next_frame = cur + 1;
             if next_frame >= self.header.loop_end_frame {
                 self.cursor_frame = self.header.loop_start_frame;
-                if self.len > 0 {
+                if self.len > 0 && self.slots[self.head].block_index == wanted_block {
                     // Release finished loop-end block if the loop jumps to another block.
-                    let loop_block = (self.header.loop_start_frame / BLOCK_FRAMES as u64) as u32;
-                    if loop_block != wanted_block {
+                    if loop_start_block != wanted_block {
                         self.slots[self.head].occupied = false;
                         self.head = (self.head + 1) % self.slots.len();
                         self.len -= 1;
@@ -201,7 +218,10 @@ impl StreamQueue {
                 }
             } else {
                 self.cursor_frame = next_frame;
-                if offset + 1 >= BLOCK_FRAMES && self.len > 0 {
+                if offset + 1 >= BLOCK_FRAMES
+                    && self.len > 0
+                    && self.slots[self.head].block_index == wanted_block
+                {
                     self.slots[self.head].occupied = false;
                     self.head = (self.head + 1) % self.slots.len();
                     self.len -= 1;

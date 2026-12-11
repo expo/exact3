@@ -487,10 +487,17 @@ fn run(
                 .units
                 .iter()
                 .filter(|u| u.gate())
-                .flat_map(|u| units.receipt_paths(u))
-                .cloned()
+                .flat_map(|u| {
+                    units.receipt_paths(u).map(String::as_str).chain(
+                        units
+                            .selection_packages(u)
+                            .filter_map(|p| units.packages.get(p))
+                            .map(|p| p.directory.as_str()),
+                    )
+                })
+                .filter(|p| !p.is_empty() && *p != ".")
+                .map(str::to_string)
                 .collect();
-            snapshot.extra.remove(".");
         }
         snapshot.read(&root, Some(deadline)).map(|trees| (snapshot, trees))
     })?;
@@ -1414,12 +1421,18 @@ impl Snapshot {
             self.index_git(root, &staged, &args, deadline)?;
             self.index_git(root, &staged, &["write-tree"], deadline)?.trim().to_string()
         };
-        let ignored_links = ignored
-            .iter()
-            .filter(|name| fs::symlink_metadata(root.join(name)).is_ok_and(|m| m.is_symlink()))
-            .map(|name| (name.clone(), crate::tree::resolve_link(root, name)))
+        // Use the receipt tree listing (shared via Work::listing cache) so every tracked,
+        // unignored, and declared ignored symlink (120000) resolves its target without
+        // adding extra git subprocesses on verification reads.
+        let links: crate::tree::LinkTargets = self
+            .work
+            .listing(root, &receipt, deadline)?
+            .split('\0')
+            .filter(|e| e.starts_with("120000 "))
+            .filter_map(|e| e.split_once('\t').map(|(_, name)| name))
+            .map(|name| (name.to_string(), crate::tree::resolve_link(root, name)))
             .collect();
-        Ok(SnapshotTrees { working, indexed, receipt, ignored, ignored_links })
+        Ok(SnapshotTrees { working, indexed, receipt, ignored, ignored_links: links })
     }
     fn hash_counts<'a>(&self, root: &Path, paths: impl IntoIterator<Item = &'a str>) {
         self.work.add(|c| {

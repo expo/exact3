@@ -131,7 +131,7 @@ pub(super) fn refusals_with(
 ) -> Result<Vec<(String, usize, &'static str, String)>, String> {
     let diff =
         ["git", "diff-tree", "-r", "-p", "-U0", "--no-renames", "--no-color", base, tree, "--"];
-    let diff = work.capture(root, &diff, &[], deadline)?;
+    let diff = work.capture_lossy(root, &diff, &[], deadline)?;
     let added = additions(&diff)?;
     let mut refusals = Vec::new();
     for (&file, lines) in &added {

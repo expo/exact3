@@ -363,7 +363,7 @@ workspace control file and undeclared non-prose input, together with `prepare`,
 `check`, the unit budget, `rustc -V`, `bun --version`, OS name and version, architecture and, on
 macOS, both lines of `xcodebuild -version` or `absent`, and the digest of the
 caller's Cargo configuration files; `"."` includes the whole tree.
-The gate's key component is the compatibility version `unit-inputs-v19`.
+The gate's key component is the compatibility version `unit-inputs-v21`.
 The blocking compatibility check fingerprints the named key, projection,
 command execution, admission, limit, completion evidence and blocking
 environment source items. Bump the version and

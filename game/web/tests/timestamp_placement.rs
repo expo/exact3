@@ -229,3 +229,89 @@ fn device_events_place_across_multi_tick_frame_and_clamp_late_inputs() {
     assert_eq!(after[3], (2, "post".to_string()));
     assert_eq!(s.clamped(), 2);
 }
+
+#[test]
+fn recoverable_refusal_requeues_remaining_queued_device_events_in_live_and_flush() {
+    let mut s = make_session();
+    let mut bindings = Bindings::new();
+    bindings.bind_action(Player(0), "late", "KeyL").unwrap();
+    bindings.bind_action(Player(0), "second", "KeyS").unwrap();
+    bindings
+        .bind_axis(
+            Player(0),
+            "look",
+            exact_game_session::POINTER_MOTION,
+            exact_game_session::AxisConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(devices::install(&mut s, bindings), 0, "{}", s.message);
+
+    // 1. live_placed path: enqueue KeyL down, then non-finite pointer motion (refused),
+    //    then KeyL up + KeyS down. Refusal must NOT drop KeyL up or KeyS down.
+    assert_eq!(live_turn(&mut s, 0.0).1, 0);
+    s.stamp(5.0);
+    s.bytes = b"KeyL".to_vec();
+    assert_eq!(devices::key(&mut s, true), 0);
+    assert_eq!(live_turn(&mut s, 17.0).1, 1);
+
+    // Lock pointer so motion is evaluated and non-finite delta triggers recoverable refusal.
+    assert_eq!(devices::lock(&mut s, true), 0);
+    s.stamp(20.0);
+    assert_eq!(devices::motion(&mut s, [f64::NAN, 0.0]), 0);
+    s.stamp(21.0);
+    s.bytes = b"KeyL".to_vec();
+    assert_eq!(devices::key(&mut s, false), 0);
+    s.stamp(22.0);
+    s.bytes = b"KeyS".to_vec();
+    assert_eq!(devices::key(&mut s, true), 0);
+
+    // First live call after rest wakes the clock (k = 0); second runs ticks and hits the refusal.
+    let (rest_wake, ran_wake) = live_turn(&mut s, 34.0);
+    assert_eq!((rest_wake, ran_wake), (false, 0));
+    assert_eq!(s.live(51.0), 1, "non-finite motion must be refused");
+    assert!(!s.panicked(), "recoverable refusal must not poison session");
+
+    // Next live call drains the preserved KeyL release + KeyS press cleanly!
+    let (_, ran) = live_turn(&mut s, 68.0);
+    assert!(ran >= 1);
+    let log = log_of(&s);
+    assert!(
+        log.iter().any(|(_, name)| name == "second"),
+        "queued KeyS press after refusal was dropped: {log:?}"
+    );
+    // Verify KeyL release was delivered (not stuck held): pressing KeyL again emits another "late".
+    let before_late = log.iter().filter(|(_, n)| n == "late").count();
+    s.stamp(72.0);
+    s.bytes = b"KeyL".to_vec();
+    assert_eq!(devices::key(&mut s, true), 0);
+    let _ = live_turn(&mut s, 85.0);
+    let _ = live_turn(&mut s, 102.0);
+    let after_late = log_of(&s).iter().filter(|(_, n)| n == "late").count();
+    assert_eq!(
+        after_late,
+        before_late + 1,
+        "KeyL release after refusal was dropped, leaving key stuck held"
+    );
+
+    // 2. flush_queued path (via advance): non-finite motion followed by Focus(false) must preserve Focus(false).
+    s.stamp(105.0);
+    assert_eq!(devices::motion(&mut s, [f64::INFINITY, 0.0]), 0);
+    s.stamp(106.0);
+    assert_eq!(devices::focus(&mut s, false), 0);
+    assert_eq!(
+        s.advance(1),
+        1,
+        "flush_queued must refuse non-finite motion"
+    );
+    assert_eq!(s.advance(1), 0, "remaining Focus(false) must flush cleanly");
+    // Because Focus(false) released held KeyL, pressing KeyL again emits a new "late" edge.
+    s.bytes = b"KeyL".to_vec();
+    assert_eq!(devices::key(&mut s, true), 0);
+    assert_eq!(s.advance(1), 0);
+    let final_late = log_of(&s).iter().filter(|(_, n)| n == "late").count();
+    assert_eq!(
+        final_late,
+        after_late + 1,
+        "Focus(false) after flush_queued refusal was dropped, leaving KeyL stuck held"
+    );
+}

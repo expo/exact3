@@ -332,7 +332,7 @@ test('marked:', () => {
     writeFileSync('target/unit-ran', '.');
 });
 test('generated:', () => {
-    expect(readFileSync('app/generated.txt', 'utf8').split('\n')).toContain('fixture');
+    expect(readFileSync('node_modules/pkg/installed.txt', 'utf8').split('\n')).toContain('fixture');
 });
 test('permitted:', () => {
     if (existsSync('app/forbidden')) {
@@ -1035,7 +1035,7 @@ fn a_history_timeout_does_not_bounce() {
 #[test]
 fn blocking_queue_verified_tree_excludes_an_ignored_input() {
     let fixture = LandingFixture::with_path_inputs();
-    fixture.write(".gitignore", "target/\napp/generated.txt\n");
+    fixture.write(".gitignore", "target/\nnode_modules/\napp/generated.txt\n");
     fixture.commit(fixture.root());
     fixture.submit();
     let integration = fs::read_dir(fixture.cache().join("queue"))
@@ -1045,15 +1045,21 @@ fn blocking_queue_verified_tree_excludes_an_ignored_input() {
         .unwrap()
         .path()
         .join("integration");
-    fs::write(integration.join("app/generated.txt"), "fixture\n").unwrap();
+    // A preserved ignored build/install cache under `/node_modules` survives integration reset
+    // while staying excluded from the candidate's verified Git tree; an ignored leak outside
+    // preserved caches (`app/generated.txt`) is purged on reset.
+    fs::create_dir_all(integration.join("node_modules/pkg")).unwrap();
+    fs::write(integration.join("node_modules/pkg/installed.txt"), "fixture\n").unwrap();
+    fs::write(integration.join("app/generated.txt"), "leaked\n").unwrap();
     fixture.write(
         "loop/tables/units/generated.toml",
-        "check = 'bun test ./app/queue.test.mjs --test-name-pattern ^generated:'\ngate = true\nbudget_ms = 1000\nmeasured_ms = 500\npaths = ['app/generated.txt', 'app/queue.test.mjs']\n",
+        "check = 'bun test ./app/queue.test.mjs --test-name-pattern ^generated:'\ngate = true\nbudget_ms = 1000\nmeasured_ms = 500\npaths = ['app/queue.test.mjs', 'node_modules/pkg/installed.txt']\n",
     );
     fixture.write("app/src/lib.rs", "pub fn value() -> u8 { 2 }\n");
     fixture.commit(fixture.root());
     let verdict = fixture.submit();
     assert_eq!(verdict["gate"]["passed"], true, "{verdict}");
+    assert!(!integration.join("app/generated.txt").exists(), "leaked ignored file must be purged");
     assert_eq!(verdict["landed"], git(fixture.root(), &["rev-parse", "main"]));
     assert_eq!(verdict["gate"]["tree"], git(fixture.root(), &["rev-parse", "main^{tree}"]));
     assert_eq!(

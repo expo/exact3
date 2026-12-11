@@ -1,9 +1,10 @@
 # `loop/src`: Hourly `paths` silence `undeclared-input` for blocking units, and queue integration worktree leaks ignored files across submissions
 
-**Status:** Open
+**Status:** Closed
 **Systems:** loop (`loop/src/units.rs`, `loop/src/checks/declared.rs`, `loop/src/receipt.rs`, `loop/src/queue.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `loop/src/checks/declared.rs` to validate out-of-package includes and build scripts against each blocking unit's own declared `paths` instead of pooled hourly `units.inputs`, updated blocking unit tables (including `apple-tool-account-simulator.toml`) to declare their compiled outside inputs, and updated `queue.rs:integration` to run `git clean -ffdxq -e /target -e /game/target -e /gpu/target`.
 **Severity:** P1
 **Related:** LLP 1184 (two sources of truth, fail-open, incomplete reset and recycled reuse)
 

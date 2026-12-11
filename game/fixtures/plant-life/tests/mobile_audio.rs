@@ -142,6 +142,70 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         peak_44k > 1e-3,
         "expected audible Plant Life audio after 44.1 kHz route switch, peak={peak_44k}"
     );
+
+    // Same-rate reconnect (44_100 -> 44_100) must reopen Sound with fresh History and stay audible.
+    audio
+        .configure(44_100)
+        .expect("same-rate reconnect 44.1 kHz");
+    world
+        .admit(Input::Post {
+            at: HostTime(15 * PERIOD_NS),
+            text: "refill",
+        })
+        .expect("post refill after reconnect");
+    for i in 14..20u64 {
+        step(&mut world, &mut frame, i);
+    }
+    let mut peak_reconnect = 0.0f32;
+    for _ in 0..6 {
+        assert_eq!(
+            audio.render_planar_realtime(&mut left, &mut right, 44_100),
+            0
+        );
+        for (&l, &r) in left.iter().zip(right.iter()) {
+            assert!(l.is_finite() && r.is_finite());
+            peak_reconnect = peak_reconnect.max(l.abs()).max(r.abs());
+        }
+    }
+    assert!(
+        peak_reconnect > 1e-3,
+        "expected audible Plant Life audio after same-rate reconnect, peak={peak_reconnect}"
+    );
+
+    // Ring-full drop recovery: step > 32 frames without draining, then drain and post a cue.
+    for i in 20..60u64 {
+        step(&mut world, &mut frame, i);
+    }
+    for _ in 0..16 {
+        assert_eq!(
+            audio.render_planar_realtime(&mut left, &mut right, 44_100),
+            0
+        );
+    }
+    world
+        .admit(Input::Post {
+            at: HostTime(61 * PERIOD_NS),
+            text: "refill",
+        })
+        .expect("post refill after ring overflow");
+    for i in 60..66u64 {
+        step(&mut world, &mut frame, i);
+    }
+    let mut peak_after_drop = 0.0f32;
+    for _ in 0..8 {
+        assert_eq!(
+            audio.render_planar_realtime(&mut left, &mut right, 44_100),
+            0
+        );
+        for (&l, &r) in left.iter().zip(right.iter()) {
+            assert!(l.is_finite() && r.is_finite());
+            peak_after_drop = peak_after_drop.max(l.abs()).max(r.abs());
+        }
+    }
+    assert!(
+        peak_after_drop > 1e-3,
+        "expected audible Plant Life audio after full-ring drop, peak={peak_after_drop}"
+    );
 }
 
 #[cfg(not(target_os = "android"))]

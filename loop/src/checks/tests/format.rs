@@ -94,6 +94,27 @@ fn added_formatted_lines_pass_beside_old_drift() {
 }
 
 #[test]
+fn non_utf8_diff_does_not_abort_revision_checks_or_format_findings() {
+    let repo = pinned(&channel());
+    let failures = revision_refusals(&repo, |repo| {
+        // Non-UTF-8 Latin-1 fixture beside a misformatted Rust addition.
+        fs::write(repo.directory.path().join("leaf/latin1.txt"), b"caf\xe9\n").unwrap();
+        let lib = fs::read_to_string(repo.directory.path().join("leaf/src/lib.rs")).unwrap();
+        repo.write("leaf/src/lib.rs", &format!("{lib}\nfn added( ) {{}}\n"));
+    });
+    assert!(
+        !failures.iter().any(|f| f.unit == "revision:discovery"),
+        "non-UTF-8 diff must not abort CheckReport with revision:discovery: {failures:?}"
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.unit == "revision:rustfmt" && f.reason.contains("leaf/src/lib.rs")),
+        "format finding must still be reported alongside non-UTF-8 diff: {failures:?}"
+    );
+}
+
+#[test]
 fn seeded_overlap_is_read_in_the_new_files_line_numbers() {
     // Seed: the old file's numbers put this hunk at line 3, which is unchanged.
     let repo = pinned(&channel());

@@ -168,29 +168,33 @@ fn make_sounding(
     let sender = node.sender();
     let reader = session.reader();
     let mut sound = Sound::new(&audio, reader);
-    let mut open_rate = 0u32;
+    let mut open_gen = 0u32;
 
     let hosted = HostedWorld::new(session, None)?
         .with_posts(parse_post)
         .with_audio_output(node)
         .with_sound_sink(move |session| {
-            let hw_rate = sender.active_sample_rate();
-            if hw_rate == 0 {
-                if open_rate != 0 {
+            let state = sender.stream_state();
+            if state.sample_rate_hz == 0 || state.generation == 0 {
+                if open_gen != 0 {
                     sound.close();
-                    open_rate = 0;
+                    open_gen = 0;
                 }
                 return;
             }
-            if open_rate != hw_rate {
-                sound.open(hw_rate);
-                open_rate = hw_rate;
+            if open_gen != state.generation {
+                sound.open(state.sample_rate_hz);
+                open_gen = state.generation;
             }
             let reader = sound.reader().clone();
             let _ = session.take(&reader, &mut |sim, unread| {
                 sound.take(sim, unread);
-                if !sound.output.is_empty() {
-                    let _ = sender.try_push(sim.tick().0, &sound.output);
+                if !sound.output.is_empty()
+                    && sender
+                        .try_push_for_generation(open_gen, sim.tick().0, &sound.output)
+                        .is_err()
+                {
+                    sound.open(state.sample_rate_hz);
                 }
             });
         });

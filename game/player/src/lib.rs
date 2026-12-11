@@ -33,7 +33,9 @@ pub use handoff::MusicBridge;
 #[cfg(not(target_arch = "wasm32"))]
 pub use handoff::{BatchPacket, BatchQueue, HandoffError, MAX_BATCH_BYTES, MAX_HANDOFF_BATCHES};
 #[cfg(not(target_arch = "wasm32"))]
-pub use output::{AudioBatchSender, AudioRenderNode, MAX_REALTIME_CHUNK};
+pub use output::{
+    AudioBatchSender, AudioRenderNode, AudioStreamState, MAX_REALTIME_CHUNK, MAX_REALTIME_COMMANDS,
+};
 
 use exact_game_audio::SoundKey;
 use exact_game_audio::{batch_refused, decode_into, Audio, AudioKind, Batch, Fault, Ledger};

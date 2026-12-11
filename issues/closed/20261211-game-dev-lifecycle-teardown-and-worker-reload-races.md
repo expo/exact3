@@ -1,9 +1,10 @@
 # `game/dev`: Unserialized teardown and reload races in `createLoopController` and `web-worker.mjs` cause `TypeError`, leaked child processes, and null WASM session pointers
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/dev/loop.mjs`, `game/dev/web-worker.mjs`, `game/dev/web-shell.mjs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Serialized `start`, `notifyChange`, `restart`, `back`, and `close` in `createLoopController` (`game/dev/loop.mjs`) with a `closed` fence and candidate cleanup; serialized `self.onmessage` and RAF ticks in `game/dev/web-worker.mjs` with liveness guards before WASM FFI calls; and added a `closed` guard and event-listener cleanup in `game/dev/web-shell.mjs:close()`.
 **Severity:** P1
 **Related:** LLP 1184 (mid-flight cancellation and teardown, cross-boundary lifetime and FFI handles)
 

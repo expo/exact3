@@ -275,3 +275,41 @@ fn reap_child_groups_verifies_identity_and_propagates_timeout() {
     assert!(!record.exists(), "reaped group record should be removed");
     assert_ne!(unsafe { libc::kill(-pid, 0) }, 0, "verified group should be dead");
 }
+
+#[cfg(unix)]
+#[test]
+fn leader_matches_reads_wide_ps_output_under_80_columns() {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    // Spawn a process group leader with an exact-watch token well past column 80, matching Watch::start.
+    let token = "exact-watch-wide-9876543210";
+    let mut watcher = Command::new("sh");
+    watcher
+        .args([
+            "-c",
+            "sleep 300",
+            "sh",
+            "01234567890123456789012345678901234567890123456789",
+            token,
+        ])
+        .process_group(0);
+    let mut watcher = watcher.spawn().unwrap();
+    let pid = watcher.id() as i32;
+    let started = process_lstart(pid).unwrap();
+
+    // Even when COLUMNS=80 is inherited, `ps -ww` must not truncate the token.
+    let prev = std::env::var_os("COLUMNS");
+    std::env::set_var("COLUMNS", "80");
+    let matched = leader_matches(pid, token, &started);
+    match prev {
+        Some(v) => std::env::set_var("COLUMNS", v),
+        None => std::env::remove_var("COLUMNS"),
+    }
+
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+    let _ = watcher.wait();
+    assert_eq!(matched, Some(true), "leader_matches truncated args at 80 columns");
+}

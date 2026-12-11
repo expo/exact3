@@ -569,6 +569,58 @@ fn undeclared_rust_and_build_inputs_are_revision_findings() {
 }
 
 #[test]
+fn hourly_paths_cannot_silence_undeclared_input_for_blocking_units() {
+    let repo = Repo::new();
+    repo.write("spare/shared.txt", "data\n");
+    repo.write(
+        "leaf/src/lib.rs",
+        &format!("{PASSING}pub const DATA: &str = include_str!(\"../../spare/shared.txt\");\n"),
+    );
+    // Hourly unit declares `spare/shared.txt`, blocking unit for `leaf` does not!
+    repo.write_units(
+        r#"---
+check = "cargo test -p leaf --lib"
+gate = true
+budget_ms = 1000
+package = "leaf"
+---
+check = "cargo test -p leaf"
+gate = false
+package = "leaf"
+paths = ["spare/shared.txt"]
+"#,
+    );
+    let options =
+        checks::CheckOptions { root: repo.directory.path().into(), range: None, deny: None };
+    let report = checks::check_fixture(&options).unwrap();
+    assert!(
+        report.findings.iter().any(|f| {
+            f.category == "undeclared-input"
+                && f.file == "leaf/src/lib.rs"
+                && f.fix.as_deref().is_some_and(|s| s.contains("row-000"))
+        }),
+        "hourly paths silenced undeclared-input for blocking unit: {report:?}"
+    );
+    // Declaring the path on the blocking unit resolves the finding.
+    repo.write_units(
+        r#"---
+check = "cargo test -p leaf --lib"
+gate = true
+budget_ms = 1000
+package = "leaf"
+paths = ["spare/shared.txt"]
+---
+check = "cargo test -p leaf"
+gate = false
+package = "leaf"
+paths = ["spare/shared.txt"]
+"#,
+    );
+    let resolved = checks::check_fixture(&options).unwrap();
+    assert!(!resolved.findings.iter().any(|f| f.category == "undeclared-input"), "{resolved:?}");
+}
+
+#[test]
 fn the_cheapest_measured_unit_runs_first() {
     let repo = Repo::new();
     repo.write_units("---\ncheck = \"true # slower\"\ngate = true\nbudget_ms = 1000\nmeasured_ms = 1000\npaths = [\"leaf\"]\n---\ncheck = \"true\"\ngate = true\nbudget_ms = 1000\nmeasured_ms = 100\npaths = [\"leaf\"]\n",

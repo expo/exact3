@@ -114,6 +114,7 @@ export async function mountReloadShell(
   let active = null; // { gen, genInfo, client, canvas }
   let kept = null; // { genInfo, carried }
   let holding = false;
+  let closed = false;
   let holdQueue = [];
   const heldCodes = new Set();
   const events = [];
@@ -163,8 +164,8 @@ export async function mountReloadShell(
   };
 
   authorCanvas.tabIndex = authorCanvas.tabIndex < 0 ? 0 : authorCanvas.tabIndex;
-  authorCanvas.addEventListener('keydown', ev => {
-    if (!keyMap[ev.code]) return;
+  const onKeyDown = ev => {
+    if (closed || !keyMap[ev.code]) return;
     ev.preventDefault();
     if (heldCodes.has(ev.code)) return;
     const already = [...heldCodes].some(c => keyMap[c] === keyMap[ev.code]);
@@ -172,14 +173,16 @@ export async function mountReloadShell(
     if (already) return;
     if (holding) holdQueue.push({ type: 'keydown', code: ev.code, timeStamp: ev.timeStamp });
     else if (active) forwardInput(active.client, ev).catch(() => {});
-  });
-  authorCanvas.addEventListener('keyup', ev => {
-    if (!keyMap[ev.code] || !heldCodes.delete(ev.code)) return;
+  };
+  const onKeyUp = ev => {
+    if (closed || !keyMap[ev.code] || !heldCodes.delete(ev.code)) return;
     ev.preventDefault();
     if ([...heldCodes].some(c => keyMap[c] === keyMap[ev.code])) return;
     if (holding) holdQueue.push({ type: 'keyup', code: ev.code, timeStamp: ev.timeStamp });
     else if (active) forwardInput(active.client, ev).catch(() => {});
-  });
+  };
+  authorCanvas.addEventListener('keydown', onKeyDown);
+  authorCanvas.addEventListener('keyup', onKeyUp);
 
   async function warmCandidate(genInfo) {
     const canvas = makePresentationCanvas(genInfo.gen);
@@ -216,8 +219,16 @@ export async function mountReloadShell(
   }
 
   async function applyGenerationNow(genInfo) {
+    if (closed) return record({ ok: false, gen: genInfo.gen, stage: 'closed', error: 'shell closed' });
     const t0 = performance.now();
     const cand = await warmCandidate(genInfo);
+    if (closed) {
+      if (cand.ok) {
+        cand.client.terminate();
+        cand.canvas.remove();
+      }
+      return record({ ok: false, gen: genInfo.gen, stage: 'closed', error: 'shell closed' });
+    }
     if (!cand.ok) {
       setStatus(`gen ${genInfo.gen} abandoned (warm): ${cand.error}`);
       return record({ ok: false, gen: genInfo.gen, stage: 'warm', error: cand.error });
@@ -324,6 +335,7 @@ export async function mountReloadShell(
   /** `back` (O11/O15): returns to the kept previous generation and carried save without rebuild. */
   const back = () =>
     enqueue(async () => {
+      if (closed) return record({ ok: false, outcome: 'refused', error: 'shell closed' });
       if (!kept) return record({ ok: false, outcome: 'refused', error: 'no kept generation' });
       const target = kept;
       const old = active;
@@ -370,6 +382,7 @@ export async function mountReloadShell(
   /** `restart` (O15): starts a fresh tick-0 world under the active generation. */
   const restart = () =>
     enqueue(async () => {
+      if (closed) return record({ ok: false, outcome: 'refused', error: 'shell closed' });
       if (!active) return record({ ok: false, outcome: 'refused', error: 'no active generation' });
       const old = active;
       const cand = await warmCandidate(old.genInfo);
@@ -404,25 +417,40 @@ export async function mountReloadShell(
     });
 
   const sse = new EventSource('/dev/reload/stream');
-  sse.addEventListener('generation', ev => {
+  const onGeneration = ev => {
+    if (closed) return;
     const info = JSON.parse(ev.data);
     applyGeneration(info);
-  });
-  sse.addEventListener('diagnostic', ev => {
+  };
+  const onDiagnostic = ev => {
+    if (closed) return;
     const info = JSON.parse(ev.data);
     setStatus(`build failed: ${info.message}`);
-  });
+  };
+  sse.addEventListener('generation', onGeneration);
+  sse.addEventListener('diagnostic', onDiagnostic);
 
   return {
     applyGeneration,
     back,
     restart,
     events,
-    status: () => (active ? active.client.call('status') : Promise.resolve(null)),
-    activeGen: () => active?.gen ?? null,
+    status: () => (!closed && active ? active.client.call('status') : Promise.resolve(null)),
+    activeGen: () => (closed ? null : (active?.gen ?? null)),
     close() {
+      if (closed) return;
+      closed = true;
+      holding = false;
+      holdQueue = [];
+      heldCodes.clear();
+      authorCanvas.removeEventListener('keydown', onKeyDown);
+      authorCanvas.removeEventListener('keyup', onKeyUp);
+      sse.removeEventListener('generation', onGeneration);
+      sse.removeEventListener('diagnostic', onDiagnostic);
       sse.close();
       active?.client?.terminate();
+      active?.canvas?.remove();
+      active = null;
     },
   };
 }

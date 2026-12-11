@@ -626,7 +626,21 @@ fn integration(root: &Path, common: &Path, cache: &Path, main: &str) -> Result<P
         .join("integration");
     if path.join(".git").exists() {
         git(&path, &["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "-f", main])?;
-        git(&path, &["clean", "-ffdq"])?;
+        git(
+            &path,
+            &[
+                "clean",
+                "-ffdxq",
+                "-e",
+                "/target",
+                "-e",
+                "/game/target",
+                "-e",
+                "/gpu/target",
+                "-e",
+                "/node_modules",
+            ],
+        )?;
     } else {
         if path.exists() {
             fs::remove_dir_all(&path).map_err(|e| e.to_string())?;

@@ -267,3 +267,117 @@ fn seeded_post_clamp_corrupt_step_unbounded_and_stale_generation_refused() {
         Err(BlockError::BufferTooSmall)
     );
 }
+
+#[test]
+fn underrun_preserves_future_blocks_loop_start_keeps_queue_and_header_rejects_u32_overflow() {
+    // 4 blocks (4096 frames), constant non-zero audio so we can tell decoded frames from silence.
+    let raw = vec![0.5_f32; 4096 * 2];
+    let meta = TrackMeta {
+        channels: 2,
+        sample_rate: 48_000,
+        loop_start_frame: 0,
+        loop_end_frame: 4096,
+        frames_per_bar: 1024,
+    };
+    let blob = encode_exm1(&raw, meta).unwrap();
+    let hdr = parse_exm1_header(&blob).unwrap();
+    assert_eq!(hdr.block_count, 4);
+
+    // 1. Future block eviction on underrun at block boundary: cursor at frame 2047 (block 1 missing),
+    //    queue holds [block 2, block 3]. Frame 0 underruns, frame 1 (frame 2048) MUST play block 2!
+    let mut q = StreamQueue::new(hdr, 8);
+    q.seek(2047);
+    let gen = q.generation();
+    q.push_block(gen, 2, hdr.block_slice(&blob, 2).unwrap())
+        .unwrap();
+    q.push_block(gen, 3, hdr.block_slice(&blob, 3).unwrap())
+        .unwrap();
+    let mut out = vec![0.0_f32; 4];
+    q.render_add(2, 1.0, &mut out);
+    assert_eq!(
+        q.underrun_frames(),
+        1,
+        "only missing frame 2047 should underrun"
+    );
+    assert_eq!(
+        q.buffered_blocks(),
+        2,
+        "block 2 must remain buffered at head"
+    );
+    assert_eq!(out[0], 0.0);
+    assert_eq!(out[1], 0.0);
+    assert!(
+        out[2].abs() > 0.25 && out[3].abs() > 0.25,
+        "frame 2048 must play decoded block 2, got {:?}",
+        &out[2..4]
+    );
+
+    // Also verify loop-end wrap with missing final block does not pop buffered loop_start_block.
+    let mut q_wrap = StreamQueue::new(hdr, 8);
+    q_wrap.seek(4095);
+    let g_wrap = q_wrap.generation();
+    q_wrap
+        .push_block(g_wrap, 0, hdr.block_slice(&blob, 0).unwrap())
+        .unwrap();
+    let mut out_wrap = vec![0.0_f32; 4];
+    q_wrap.render_add(2, 1.0, &mut out_wrap);
+    assert_eq!(q_wrap.underrun_frames(), 1);
+    assert_eq!(q_wrap.buffered_blocks(), 1);
+    assert!(out_wrap[2].abs() > 0.25 && out_wrap[3].abs() > 0.25);
+
+    // 2. At cursor_frame = 0 (wanted_block == loop_start_block == 0) with [block 1, block 2] queued,
+    //    future blocks must NOT be wiped.
+    let mut q2 = StreamQueue::new(hdr, 8);
+    let g2 = q2.generation();
+    q2.push_block(g2, 1, hdr.block_slice(&blob, 1).unwrap())
+        .unwrap();
+    q2.push_block(g2, 2, hdr.block_slice(&blob, 2).unwrap())
+        .unwrap();
+    let mut out2 = vec![0.0_f32; 4];
+    q2.render_add(2, 1.0, &mut out2);
+    assert_eq!(
+        q2.buffered_blocks(),
+        2,
+        "future blocks [1, 2] must not be wiped at loop_start_block"
+    );
+    assert_eq!(q2.underrun_frames(), 2);
+
+    // Whereas stale pre-wrap block [block 3, block 0] at cursor 0 DOES advance past block 3 to play block 0.
+    let mut q3 = StreamQueue::new(hdr, 8);
+    let g3 = q3.generation();
+    q3.push_block(g3, 3, hdr.block_slice(&blob, 3).unwrap())
+        .unwrap();
+    q3.push_block(g3, 0, hdr.block_slice(&blob, 0).unwrap())
+        .unwrap();
+    let mut out3 = vec![0.0_f32; 4];
+    q3.render_add(2, 1.0, &mut out3);
+    assert_eq!(q3.underrun_frames(), 0);
+    assert_eq!(q3.buffered_blocks(), 1);
+    assert!(out3[0].abs() > 0.25 && out3[2].abs() > 0.25);
+
+    // 3. EXM1 header rejects total_frames whose block_count overflows u32 (1u64 << 42 -> 2^32 blocks -> 0 as u32).
+    let huge_frames = 1u64 << 42;
+    let mut bad_hdr = blob[..40].to_vec();
+    bad_hdr[12..20].copy_from_slice(&huge_frames.to_le_bytes());
+    bad_hdr[20..28].copy_from_slice(&0u64.to_le_bytes());
+    bad_hdr[28..36].copy_from_slice(&huge_frames.to_le_bytes());
+    assert!(matches!(
+        parse_exm1_header(&bad_hdr),
+        Err(BlockError::InvalidLoop { .. })
+    ));
+
+    // Checked arithmetic in block_slice refuses extreme index without arithmetic panic.
+    let huge_index_hdr = exact_game_music::Exm1Header {
+        channels: 2,
+        sample_rate: 48_000,
+        total_frames: u64::from(u32::MAX) * (BLOCK_FRAMES as u64),
+        loop_start_frame: 0,
+        loop_end_frame: u64::from(u32::MAX) * (BLOCK_FRAMES as u64),
+        frames_per_bar: 1024,
+        block_count: u32::MAX,
+    };
+    assert_eq!(
+        huge_index_hdr.block_slice(&blob, u32::MAX - 1),
+        Err(BlockError::Truncated)
+    );
+}

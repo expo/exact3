@@ -113,30 +113,34 @@ fn build_hosted_with_audio() -> (HostedWorld, Arc<AudioRenderNode>) {
         .unwrap();
     let reader = session.reader();
     let mut sound = Sound::new(&audio, reader);
-    let mut open_rate = 0u32;
+    let mut open_gen = 0u32;
 
     let mut world = HostedWorld::new(session, None)
         .unwrap()
         .with_posts(parse_post)
         .with_audio_output(node.clone())
         .with_sound_sink(move |session| {
-            let hw_rate = sender.active_sample_rate();
-            if hw_rate == 0 {
-                if open_rate != 0 {
+            let state = sender.stream_state();
+            if state.sample_rate_hz == 0 || state.generation == 0 {
+                if open_gen != 0 {
                     sound.close();
-                    open_rate = 0;
+                    open_gen = 0;
                 }
                 return;
             }
-            if open_rate != hw_rate {
-                sound.open(hw_rate);
-                open_rate = hw_rate;
+            if open_gen != state.generation {
+                sound.open(state.sample_rate_hz);
+                open_gen = state.generation;
             }
             let reader = sound.reader().clone();
             let _ = session.take(&reader, &mut |sim, unread| {
                 sound.take(sim, unread);
-                if !sound.output.is_empty() {
-                    let _ = sender.try_push(sim.tick().0, &sound.output);
+                if !sound.output.is_empty()
+                    && sender
+                        .try_push_for_generation(open_gen, sim.tick().0, &sound.output)
+                        .is_err()
+                {
+                    sound.open(state.sample_rate_hz);
                 }
             });
         });
@@ -436,4 +440,91 @@ fn silent_host_returning_none_disables_without_spinning() {
     assert_eq!(opens.load(Ordering::SeqCst), 1);
     assert!(!ctrl.is_open());
     assert_eq!(ctrl.next_retry_delay_at(t0), None);
+}
+
+#[test]
+fn same_rate_disconnect_reconnect_reopens_sound_without_refusal() {
+    use exact_game_audio_player::Count;
+
+    let (mut world, node) = build_hosted_with_audio();
+    let telemetry = Arc::new(FakeTelemetry::default());
+    let disconnects = Arc::new(Mutex::new(Vec::<Arc<AtomicBool>>::new()));
+    let t_clone = Arc::clone(&telemetry);
+    let d_clone = Arc::clone(&disconnects);
+    let mut ctrl = MobileAudioController::new(node.clone(), move |_pull| {
+        t_clone.opens.fetch_add(1, Ordering::SeqCst);
+        let flag = Arc::new(AtomicBool::new(false));
+        d_clone.lock().unwrap().push(Arc::clone(&flag));
+        Ok(Some(Box::new(FakeStream {
+            rate: 48_000,
+            disconnected: flag,
+            telemetry: Arc::clone(&t_clone),
+            fail_start: false,
+        }) as Box<dyn MobileAudioStream>))
+    });
+
+    let now = Instant::now();
+    ctrl.set_foreground(true);
+    ctrl.poll_at(now);
+    assert_eq!(node.active_sample_rate(), 48_000);
+    let gen1 = node.generation();
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    world
+        .admit(Input::Post {
+            at: HostTime(PERIOD_NS),
+            text: "beep",
+        })
+        .unwrap();
+    for i in 0..4u64 {
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(i * PERIOD_NS),
+                    target: HostTime((i + 1) * PERIOD_NS),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    let mut pcm = vec![0.0f32; 1024 * 2];
+    assert_eq!(node.render_interleaved_realtime(&mut pcm, 48_000), 0);
+    assert_eq!(node.player_counter(Count::Refusals), 0);
+
+    // Trigger same-rate disconnect + reconnect (48_000 -> 48_000).
+    disconnects.lock().unwrap()[0].store(true, Ordering::Release);
+    ctrl.poll_at(now + Duration::from_millis(20));
+    assert_eq!(ctrl.reconnects(), 1);
+    assert_eq!(node.active_sample_rate(), 48_000);
+    assert!(node.generation() > gen1);
+
+    world
+        .admit(Input::Post {
+            at: HostTime(5 * PERIOD_NS),
+            text: "beep",
+        })
+        .unwrap();
+    for i in 4..8u64 {
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(i * PERIOD_NS),
+                    target: HostTime((i + 1) * PERIOD_NS),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .unwrap();
+    }
+    pcm.fill(0.0);
+    assert_eq!(node.render_interleaved_realtime(&mut pcm, 48_000), 0);
+    assert_eq!(node.player_counter(Count::Refusals), 0);
+    assert!(
+        pcm.iter().any(|&s| s.abs() > 1e-3),
+        "expected audible PCM after same-rate reconnect"
+    );
 }

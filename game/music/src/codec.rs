@@ -74,8 +74,12 @@ impl Exm1Header {
             });
         }
         let stride = self.block_bytes();
-        let start = EXM1_HEADER_BYTES + (index as usize) * stride;
-        let end = start + stride;
+        let idx = usize::try_from(index).map_err(|_| BlockError::Truncated)?;
+        let start = idx
+            .checked_mul(stride)
+            .and_then(|offset| EXM1_HEADER_BYTES.checked_add(offset))
+            .ok_or(BlockError::Truncated)?;
+        let end = start.checked_add(stride).ok_or(BlockError::Truncated)?;
         blob.get(start..end).ok_or(BlockError::Truncated)
     }
 
@@ -189,7 +193,13 @@ pub fn encode_exm1(samples: &[f32], meta: TrackMeta) -> Result<Vec<u8>, BlockErr
     let total_frames = (samples.len() / ch) as u64;
     validate_meta(meta, total_frames)?;
 
-    let block_count = total_frames.div_ceil(BLOCK_FRAMES as u64) as u32;
+    let block_count = u32::try_from(total_frames.div_ceil(BLOCK_FRAMES as u64)).map_err(|_| {
+        BlockError::InvalidLoop {
+            start: meta.loop_start_frame,
+            end: meta.loop_end_frame,
+            total: total_frames,
+        }
+    })?;
     let header = Exm1Header {
         channels: meta.channels,
         sample_rate: meta.sample_rate,
@@ -290,7 +300,13 @@ pub fn parse_exm1_header(bytes: &[u8]) -> Result<Exm1Header, BlockError> {
         },
         total_frames,
     )?;
-    let block_count = total_frames.div_ceil(BLOCK_FRAMES as u64) as u32;
+    let block_count = u32::try_from(total_frames.div_ceil(BLOCK_FRAMES as u64)).map_err(|_| {
+        BlockError::InvalidLoop {
+            start: loop_start_frame,
+            end: loop_end_frame,
+            total: total_frames,
+        }
+    })?;
     Ok(Exm1Header {
         channels,
         sample_rate,

@@ -16,7 +16,12 @@ paths = [
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
   "web/tests/static_data_pages.rs",
-  "apps/web-fixture/static-blog",
+  "web/tests/routes",
+  "apps",
+  "contract/reference/docs/recipes/corner-overlay.md",
+  "contract/tests/fixtures/account/app.json",
+  "kernel/tables/schema.json",
+  "plan/tables/format.json",
 ]
 
 reason = "Verifies LLP 1234/1235 static-web prerendering, exact-path 0-JS Markdown output, mixed static/interactive sites, closed-domain JS route codec parity, and --previous URL continuity."

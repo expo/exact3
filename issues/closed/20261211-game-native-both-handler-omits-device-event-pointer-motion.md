@@ -1,9 +1,10 @@
 # `game/native`: `Both<G>` `ApplicationHandler` omits `device_event`, breaking pointer-locked `PointerMotion` in default `exact_game_native::run`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/native/src/window/both.rs`, `game/native/src/window.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Forwarded `ApplicationHandler::device_event` in `Both<G>` (`game/native/src/window/both.rs`) to the chosen native/wgpu `App` handler, with a parity test ensuring every `ApplicationHandler` method implemented by `App` is forwarded by `Both`.
 **Severity:** P1
 **Related:** LLP 1184 (dropped plumbing, copy-paste drift)
 

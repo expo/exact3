@@ -271,10 +271,12 @@ fn home_paths_start_tokens_and_preserve_case() {
     let patterns = Patterns::load(None).unwrap();
     let prefix = ["/", "Users", "/fixture/"].concat();
     let lower = ["/", "home", "/fixture/"].concat();
-    let text = format!("{prefix}src\n\"{lower}src\"\nhttps://api.test{prefix}src\nhttps://api.test/?path={prefix}src\n//api.test/?path={prefix}src\n/api/users/login\n~/.cache/unit\n~fixture/src\n/users/fixture/src\n/HOME/fixture/src");
+    let file_mac = ["file://", "/", "Users", "/fixture/src"].concat();
+    let file_linux = ["file://", "/", "home", "/fixture/src"].concat();
+    let text = format!("{prefix}src\n\"{lower}src\"\n{file_mac}\n{file_linux}\nhttps://api.test{prefix}src\nhttps://api.test/?path={prefix}src\n//api.test/?path={prefix}src\n/api/users/login\n~/.cache/unit\n~fixture/src\n/users/fixture/src\n/HOME/fixture/src");
     let mut report = CheckReport::default();
     patterns.scan("fixture", &text, false, false, &mut report);
-    assert_eq!(report.by_category["home-path"], 4, "{report:?}");
+    assert_eq!(report.by_category["home-path"], 6, "{report:?}");
 }
 
 #[test]
@@ -282,8 +284,12 @@ fn email_excludes_url_authorities_and_reserved_domains() {
     let patterns = Patterns::load(None).unwrap();
     let mut report = CheckReport::default();
     let address = ["sample", "fixture.org"].join("@");
+    let comment_email = format!("//{address}");
+    let doc_comment_email = format!("///{address}");
     let mut lines = vec![
         address,
+        comment_email,
+        doc_comment_email,
         "https://user:pw@api.example.com".into(),
         "https://api.example.com@evil.com".into(),
         "//user:pw@api.fixture.org/path".into(),
@@ -301,7 +307,7 @@ fn email_excludes_url_authorities_and_reserved_domains() {
         lines.push(["sample", domain].join("@"));
     }
     patterns.scan("fixture", &lines.join("\n"), false, false, &mut report);
-    assert_eq!(report.by_category["email"], 1, "{report:?}");
+    assert_eq!(report.by_category["email"], 3, "{report:?}");
 }
 
 #[test]

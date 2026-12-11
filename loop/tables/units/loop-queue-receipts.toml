@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-loop"
 
-paths = ["loop"]
+paths = ["loop", "owners.toml"]
 
 reason = "An unmoved main reuses the worktree pass, and the queue refuses to land a different tree from the one verified."

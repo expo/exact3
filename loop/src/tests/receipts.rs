@@ -651,3 +651,69 @@ fn ignored_tables_key_whole_table_readers() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn tracked_and_unignored_symlink_targets_and_package_ignored_files_key_receipts() {
+    use std::os::unix::fs::symlink;
+
+    // 1. Tracked and unignored symlinks must validate and fingerprint their target's bytes.
+    let repo = Repo::new();
+    let root = repo.directory.path();
+    repo.write("data/target.txt", "settled\n");
+    symlink("../data/target.txt", root.join("leaf/tracked-link.txt")).unwrap();
+    repo.write_units(
+        "---\ncheck = 'grep -qx settled leaf/tracked-link.txt'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\npaths = ['data/target.txt']\n---\ncheck = 'true'\ngate = false\npackage = 'app'\n---\ncheck = 'true'\ngate = false\npackage = 'spare'\n",
+    );
+    repo.commit();
+    assert_eq!(all(&repo).cost.units_run, 1);
+    assert_eq!(all(&repo).cost.units_reused, 1);
+
+    // Editing the symlink target must invalidate the tracked symlink reader's receipt.
+    repo.write("data/target.txt", "broken\n");
+    let mut options = repo.options();
+    options.all = true;
+    let edited = gate(&options);
+    assert!(!edited.passed, "{edited:?}");
+    assert_eq!(edited.cost.units_reused, 0, "stale receipt after symlink target edit");
+    assert_eq!(edited.cost.units_run, 1);
+    repo.write("data/target.txt", "settled\n");
+    assert_eq!(all(&repo).cost.units_reused, 1);
+
+    // A tracked symlink pointing to an undeclared target must be refused rather than silently
+    // fingerprinting only the literal link text.
+    repo.write("app/secret.txt", "settled\n");
+    symlink("../app/secret.txt", root.join("leaf/unlisted-link.txt")).unwrap();
+    repo.commit();
+    let refused = gate(&options);
+    assert!(!refused.passed, "{refused:?}");
+    assert!(
+        refused.failures.iter().any(|f| f.reason.contains("leaf/unlisted-link.txt")),
+        "{refused:?}"
+    );
+    fs::remove_file(root.join("leaf/unlisted-link.txt")).unwrap();
+    repo.command(&["git", "rm", "-q", "leaf/unlisted-link.txt"]);
+    repo.commit();
+
+    // 2. Ignored files inside a blocking unit's package directory (with no explicit `paths`)
+    //    must enter Snapshot::extra, key receipts, and trip tree-changed on mutation.
+    let pkg_repo = Repo::new();
+    pkg_repo.write(".gitignore", "target/\nleaf/ignored.txt\n");
+    pkg_repo.write("leaf/ignored.txt", "settled\n");
+    pkg_repo.write_units(
+        "---\ncheck = 'grep -qx settled leaf/ignored.txt'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n---\ncheck = 'true'\ngate = false\npackage = 'app'\n---\ncheck = 'true'\ngate = false\npackage = 'spare'\n",
+    );
+    pkg_repo.commit();
+    assert_eq!(all(&pkg_repo).cost.units_run, 1);
+    assert_eq!(all(&pkg_repo).cost.units_reused, 1);
+
+    pkg_repo.write("leaf/ignored.txt", "broken\n");
+    let mut pkg_opts = pkg_repo.options();
+    pkg_opts.all = true;
+    let broken = gate(&pkg_opts);
+    assert!(!broken.passed, "{broken:?}");
+    assert_eq!(
+        broken.cost.units_reused, 0,
+        "stale receipt after editing ignored file in blocking package directory"
+    );
+    assert_eq!(broken.cost.units_run, 1);
+}

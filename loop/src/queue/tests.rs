@@ -620,3 +620,48 @@ fn a_gate_pass_without_revision_checks_cannot_land() {
     assert!(result.failures[0].reason.contains("no revision checks"), "{result:?}");
     assert_eq!(git(repo.directory.path(), &["rev-parse", "main"]).unwrap(), main);
 }
+
+#[test]
+fn integration_worktree_reset_purges_leaked_ignored_files_while_keeping_target() {
+    let (repo, options, _) = setup();
+    repo.command(&["git", "checkout", "-q", "main"]);
+    repo.write(".gitignore", "target/\nleaf/leaked.tmp\n");
+    repo.write_units(
+        "---\ncheck = 'test ! -e leaf/leaked.tmp'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n---\ncheck = 'true'\ngate = false\npackage = 'app'\n---\ncheck = 'true'\ngate = false\npackage = 'spare'\n",
+    );
+    repo.commit();
+
+    // Branch 1's unit writes an ignored file inside `leaf/` (caught by tree-changed and rejected).
+    repo.command(&["git", "checkout", "-qb", "lane/poison"]);
+    repo.write_units(
+        "---\ncheck = 'printf poison > leaf/leaked.tmp'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n---\ncheck = 'true'\ngate = false\npackage = 'app'\n---\ncheck = 'true'\ngate = false\npackage = 'spare'\n",
+    );
+    repo.commit();
+    let mut opts = options;
+    opts.branch = "lane/poison".into();
+    let rejected = submit(&opts);
+    assert!(!rejected.passed, "{rejected:?}");
+
+    // Seed a build cache marker under /target in the integration worktree to ensure it survives reset.
+    let common = git(repo.directory.path(), &["rev-parse", "--git-common-dir"]).unwrap();
+    let common = repo.directory.path().join(common.trim()).canonicalize().unwrap();
+    let worktree = opts
+        .cache
+        .join("queue")
+        .join(&digest([common.to_string_lossy().as_bytes()])[..16])
+        .join("integration");
+    assert!(worktree.join("leaf/leaked.tmp").exists(), "rejected submission created leaked file");
+    fs::create_dir_all(worktree.join("target")).unwrap();
+    fs::write(worktree.join("target/cache-marker"), "warm\n").unwrap();
+
+    // Branch 2 is clean and expects `leaf/leaked.tmp` to be absent; reset must purge it.
+    repo.command(&["git", "checkout", "-q", "main"]);
+    repo.command(&["git", "checkout", "-qb", "lane/clean"]);
+    repo.write("leaf/src/lib.rs", "pub fn value() -> u8 { 3 }\n");
+    repo.commit();
+    opts.branch = "lane/clean".into();
+    let landed = submit(&opts);
+    assert!(landed.passed, "leaked ignored file poisoned clean submission: {landed:?}");
+    assert!(!worktree.join("leaf/leaked.tmp").exists());
+    assert!(worktree.join("target/cache-marker").exists(), "target build cache must stay warm");
+}

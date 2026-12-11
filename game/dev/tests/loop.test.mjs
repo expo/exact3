@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
 import {
   createLoopController,
+  createWebBuildLoop,
+  loadPageShellOptions,
   parseDevArgs,
   spawnNativeInstance,
   startWebReloadServer,
@@ -518,4 +520,315 @@ for await (const chunk of Bun.stdin.stream()) {
 
     await loop.close();
   }, 60_000);
+
+  test('web dev build loop writes /gen/<id>/schema.mjs, serializes builds, and loads page.mjs keyMap/defaultArgs', async () => {
+    const game = makeFakeGame();
+    writeFileSync(
+      join(game.dir, 'page.mjs'),
+      `export default {
+  name: 'fake-game',
+  keys: { ArrowLeft: 'left', ArrowRight: 'right' },
+  start: opts => ({ stride: opts.stride ?? 7 }),
+};\n`,
+    );
+    const cacheRoot = makeTemp('exact-web-dev-loop-');
+    const shellOpts = await loadPageShellOptions(game.dir);
+    expect(shellOpts).toEqual({
+      keyMap: { ArrowLeft: 'left', ArrowRight: 'right' },
+      defaultArgs: { stride: 7 },
+    });
+
+    const server = startWebReloadServer({
+      game,
+      cacheRoot,
+      port: 0,
+      ...shellOpts,
+    });
+    const broadcasts = [];
+    const origBroadcast = server.broadcast;
+    server.broadcast = (name, payload) => {
+      broadcasts.push({ name, payload });
+      origBroadcast(name, payload);
+    };
+
+    let activeBuilds = 0;
+    let maxConcurrentBuilds = 0;
+    let buildCount = 0;
+    let releaseFirst;
+    const buildLoop = createWebBuildLoop({
+      game,
+      cacheRoot,
+      engineCommit: '0'.repeat(40),
+      webServer: server,
+      compileWasm: async ({ snapshotDir }) => {
+        activeBuilds += 1;
+        maxConcurrentBuilds = Math.max(maxConcurrentBuilds, activeBuilds);
+        buildCount += 1;
+        const n = buildCount;
+        if (n === 1) {
+          await new Promise(r => {
+            releaseFirst = r;
+          });
+        }
+        const out = join(snapshotDir, `built-${n}.wasm`);
+        writeFileSync(out, Buffer.from([0x00, 0x61, 0x73, 0x6d, n]));
+        activeBuilds -= 1;
+        return { ok: true, compileMs: 2, artifactPath: out };
+      },
+      generateSchema: async () => ({
+        ok: true,
+        schemaMs: 1,
+        schemaSource: 'export const input = {}; export const argumentsShape = {}; export const seed = 1n;\n',
+      }),
+    });
+
+    try {
+      const p1 = buildLoop.trigger();
+      await Bun.sleep(10);
+      // Two concurrent edits coalesce into one follow-up build instead of racing on snapshotDir.
+      const p2 = buildLoop.trigger();
+      const p3 = buildLoop.trigger();
+      expect(p2).toBe(p1);
+      expect(p3).toBe(p1);
+      releaseFirst();
+      await p1;
+
+      expect(maxConcurrentBuilds).toBe(1);
+      expect(buildCount).toBe(2);
+      expect(broadcasts.map(b => b.payload.gen)).toEqual([1, 2]);
+
+      const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
+      expect(wasmRes.status).toBe(200);
+      const schemaRes = await fetch(`${server.url}/gen/1/schema.mjs`);
+      expect(schemaRes.status).toBe(200);
+      expect(await schemaRes.text()).toContain('export const argumentsShape');
+
+      const html = await (await fetch(`${server.url}/`)).text();
+      expect(html).toContain('"ArrowLeft":"left"');
+      expect(html).toContain('"stride":7');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-loop-race-');
+    let releaseBuild;
+    const liveIds = new Set();
+    let seq = 0;
+
+    const makeTrackedFactory = () => async genInfo => {
+      const id = ++seq;
+      liveIds.add(id);
+      let ended = false;
+      return {
+        async call(op) {
+          if (ended) throw new Error('ended');
+          if (op === 'warm') return { ok: true, op, surface: false };
+          if (op === 'start') return { ok: true, op, tick: 0, hash: `h-${id}` };
+          if (op === 'hold') return { ok: true, op, tick: 1, hash: `h-${id}` };
+          if (op === 'carry') {
+            return { ok: true, op, tick: 1, hash: `h-${id}`, save_hex: '53415645', held: '' };
+          }
+          if (op === 'adopt') {
+            return {
+              ok: true,
+              op,
+              outcome: 'continued',
+              refusal: null,
+              tick: 1,
+              hash: `h-${id}`,
+              paused: false,
+              ticks_run: 0,
+              fork_hash: `f-${id}`,
+            };
+          }
+          if (op === 'draw') return { ok: true, op, drawn: true, frame_bytes: 16 };
+          if (op === 'show' || op === 'resume') return { ok: true, op, tick: 1, hash: `h-${id}` };
+          if (op === 'end') {
+            ended = true;
+            liveIds.delete(id);
+            return { ok: true, op };
+          }
+          throw new Error(`unexpected op ${op}`);
+        },
+        async end() {
+          ended = true;
+          liveIds.delete(id);
+        },
+        kill() {
+          ended = true;
+          liveIds.delete(id);
+        },
+      };
+    };
+
+    // Case 1: close() called while notifyChange() is awaiting build -> no TypeError, zero live instances.
+    let buildNum = 0;
+    const loop1 = createLoopController({
+      game,
+      cacheRoot,
+      build: async ({ genDir }) => {
+        buildNum += 1;
+        if (buildNum === 2) {
+          await new Promise(r => {
+            releaseBuild = r;
+          });
+        }
+        const artifact = join(genDir, 'game.bin');
+        writeFileSync(artifact, 'bin');
+        return { ok: true, compileMs: 1, artifact };
+      },
+      spawnInstance: makeTrackedFactory(),
+    });
+    await loop1.start();
+    const pendingReload = loop1.notifyChange();
+    await Bun.sleep(10);
+    const closing = loop1.close();
+    releaseBuild();
+    await expect(Promise.all([pendingReload, closing])).resolves.toBeDefined();
+    expect(loop1.active).toBeNull();
+    expect(liveIds.size).toBe(0);
+
+    // Case 2: restart() called while notifyChange() is awaiting build -> serialized, exactly 1 live instance.
+    let buildNum2 = 0;
+    let releaseBuild2;
+    const loop2 = createLoopController({
+      game,
+      cacheRoot: makeTemp('exact-loop-race-restart-'),
+      build: async ({ genDir }) => {
+        buildNum2 += 1;
+        if (buildNum2 === 2) {
+          await new Promise(r => {
+            releaseBuild2 = r;
+          });
+        }
+        const artifact = join(genDir, 'game.bin');
+        writeFileSync(artifact, 'bin');
+        return { ok: true, compileMs: 1, artifact };
+      },
+      spawnInstance: makeTrackedFactory(),
+    });
+    await loop2.start();
+    const reload2 = loop2.notifyChange();
+    await Bun.sleep(10);
+    const restart2 = loop2.restart();
+    releaseBuild2();
+    const [rReload, rRestart] = await Promise.all([reload2, restart2]);
+    expect(rReload.ok).toBe(true);
+    expect(rRestart.ok).toBe(true);
+    expect(rRestart.outcome).toBe('restarted');
+    expect(liveIds.size).toBe(1);
+    await loop2.close();
+    expect(liveIds.size).toBe(0);
+  });
+
+  test('web-worker.mjs serializes onmessage and RAF ticks and guards FFI calls against null ptr after end', async () => {
+    const workerSrc = readFileSync(join(ENGINE, 'game/dev/web-worker.mjs'), 'utf8');
+    // Execute web-worker.mjs in an isolated fake Worker global to exercise real concurrent
+    // adopt + end + resize + RAF ordering deterministically without browser overhead.
+    const tmp = makeTemp('exact-web-worker-test-');
+    const schemaPath = join(tmp, 'schema.mjs');
+    const wirePath = join(tmp, 'wire.mjs');
+    const ringPath = join(tmp, 'ring.mjs');
+    const repliesPath = join(tmp, 'replies.mjs');
+    writeFileSync(schemaPath, 'export const seed = 1n; export const argumentsShape = {}; export const input = {};\n');
+    writeFileSync(wirePath, 'export const encode = () => new Uint8Array(0);\n');
+    writeFileSync(
+      ringPath,
+      'export const bindEncoder = () => ({ device: globalThis.__fakeDevice, wasm: globalThis.__fakeWasm, pointer: 42, draw() {} });\n',
+    );
+    writeFileSync(repliesPath, 'export const decodeReplies = () => [];\n');
+
+    const envScript = `
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      const u8 = new Uint8Array(mem.buffer);
+      let outPtr = 128;
+      let outLen = 0;
+      const writeJson = obj => {
+        const bytes = new TextEncoder().encode(JSON.stringify(obj));
+        u8.set(bytes, outPtr);
+        outLen = bytes.length;
+      };
+      const allocPtrs = [];
+      let freedCount = 0;
+      const fakeWasm = {
+        memory: mem,
+        session_new: () => 42,
+        session_free: p => { if (p === 42) freedCount += 1; },
+        panicked: () => 0,
+        panic_len: () => 0,
+        message: () => 0,
+        message_len: () => 0,
+        output: () => outPtr,
+        output_len: () => outLen,
+        next_tick: () => 5n,
+        allocate: (p, len) => { allocPtrs.push(p); return 64; },
+        adopt_staged: () => { writeJson({ outcome: 'continued', refusal: null, tick: 5, hash: 'aa' }); return 0; },
+        probe_fork: () => { writeJson({ paused: false, ticks_run: 1, hash: 'bb' }); return 0; },
+        attach: () => { new DataView(mem.buffer, outPtr, 8).setUint32(0, 64, true); new DataView(mem.buffer, outPtr, 8).setUint32(4, 64, true); outLen = 8; return 0; },
+        reconcile_actions: () => 0,
+        hash: () => { writeJson('aa'); return 0; },
+      };
+      let releaseAttach;
+      let releaseDraw;
+      let pendingDraw = false;
+      const fakeDevice = {
+        hold() {},
+        async attach() { await new Promise(r => { releaseAttach = r; }); },
+        pending() { return pendingDraw; },
+        poll() { return new Uint8Array(0); },
+        async settled() { await new Promise(r => { releaseDraw = r; }); pendingDraw = false; },
+        async resize() {},
+        free() {},
+      };
+      const replies = [];
+      let rafCb = null;
+      globalThis.self = globalThis;
+      globalThis.postMessage = msg => replies.push(msg);
+      globalThis.requestAnimationFrame = cb => { rafCb = cb; return 1; };
+      globalThis.cancelAnimationFrame = () => { rafCb = null; };
+      globalThis.navigator = {
+        gpu: {
+          async requestAdapter() { return { async requestDevice() { return { destroy() {} }; } }; },
+        },
+      };
+      globalThis.fetch = async () => ({ ok: true, async arrayBuffer() { return new ArrayBuffer(8); } });
+      WebAssembly.compileStreaming = async () => ({});
+      globalThis.__fakeDevice = fakeDevice;
+      globalThis.__fakeWasm = fakeWasm;
+
+      await import(${JSON.stringify(join(ENGINE, 'game/dev/web-worker.mjs'))});
+
+      self.onmessage({ data: { id: 1, op: 'warm', payload: { gen: 1, wasmUrl: 'http://fake/x.wasm', schemaUrl: ${JSON.stringify(schemaPath)}, wireUrl: ${JSON.stringify(wirePath)}, ringUrl: ${JSON.stringify(ringPath)}, repliesUrl: ${JSON.stringify(repliesPath)}, canvas: { width: 64, height: 64 } } } });
+      while (!replies.some(r => r.id === 1)) await Bun.sleep(1);
+      if (!replies.find(r => r.id === 1)?.ok) throw new Error('warm failed: ' + JSON.stringify(replies));
+
+      // Post adopt (which suspends in device.attach) AND immediately post end concurrently!
+      self.onmessage({ data: { id: 2, op: 'adopt', payload: { save: new Uint8Array([1, 2]), stillHeld: [{ player: 0, action: 'right' }] } } });
+      while (!releaseAttach) await Bun.sleep(1);
+      self.onmessage({ data: { id: 3, op: 'end', payload: {} } });
+      await Bun.sleep(5);
+      // end must NOT have freed ptr while adopt is still suspended inside attachSurface.
+      const freedMidAdopt = freedCount;
+      releaseAttach();
+      while (!replies.some(r => r.id === 3)) await Bun.sleep(1);
+
+      console.log(JSON.stringify({ allocPtrs, freedMidAdopt, freedCount, replies }));
+      process.exit(0);
+    `;
+    const run = Bun.spawnSync([process.execPath, '-e', envScript], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(run.exitCode).toBe(0);
+    const out = JSON.parse(run.stdout.toString().trim());
+    expect(out.freedMidAdopt).toBe(0);
+    expect(out.freedCount).toBe(1);
+    expect(out.allocPtrs.every(p => p === 42)).toBe(true);
+    expect(out.replies.find(r => r.id === 2)?.ok).toBe(true);
+    expect(out.replies.find(r => r.id === 3)?.ok).toBe(true);
+    expect(workerSrc).toContain('enqueueWork');
+  });
 });

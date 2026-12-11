@@ -215,7 +215,7 @@ fn process_lstart(pid: i32) -> Option<String> {
 
 #[cfg(unix)]
 fn leader_matches(pgid: i32, token: &str, lstart: &str) -> Option<bool> {
-    let out = run_ps(&["-o", "lstart=,args=", "-p", &pgid.to_string()])?;
+    let out = run_ps(&["-ww", "-o", "lstart=,args=", "-p", &pgid.to_string()])?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.trim();
     if line.is_empty() {
@@ -374,10 +374,22 @@ fn run_observed(
 }
 
 fn run_observed_with(
+    command: Command,
+    expired: impl FnMut() -> bool,
+    stop: impl Fn() -> Option<String>,
+    merged: bool,
+    observe: impl FnOnce(&[u8]),
+    start_watch: impl FnOnce() -> Result<Option<Watch>, String>,
+) -> Result<Output, String> {
+    run_observed_with_utf8(command, expired, stop, merged, merged, observe, start_watch)
+}
+
+fn run_observed_with_utf8(
     mut command: Command,
     mut expired: impl FnMut() -> bool,
     stop: impl Fn() -> Option<String>,
     merged: bool,
+    lossy_utf8: bool,
     observe: impl FnOnce(&[u8]),
     start_watch: impl FnOnce() -> Result<Option<Watch>, String>,
 ) -> Result<Output, String> {
@@ -511,7 +523,7 @@ fn run_observed_with(
     }
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
-        Err(error) if merged => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        Err(error) if lossy_utf8 => String::from_utf8_lossy(error.as_bytes()).into_owned(),
         Err(_) => return Err("helper output is not UTF-8".into()),
     };
     Ok(Output {
@@ -752,6 +764,16 @@ fn exited(child: &mut std::process::Child) -> Result<bool, String> {
     Ok(child.try_wait().map_err(|e| e.to_string())?.is_some())
 }
 
+/// Captures a helper's stdout lossily as UTF-8 within the run's deadline; failures include both streams.
+pub(crate) fn capture_lossy(
+    root: &Path,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    deadline: Option<Instant>,
+) -> Result<String, String> {
+    capture_unless_utf8(root, args, envs, deadline, || None, None, true)
+}
+
 /// Captures a helper's stdout within the run's deadline; failures include both streams.
 pub(crate) fn capture(
     root: &Path,
@@ -780,13 +802,26 @@ pub(crate) fn capture_unless(
     stop: impl Fn() -> Option<String>,
     environment: Option<&BlockingEnvironment>,
 ) -> Result<String, String> {
+    capture_unless_utf8(root, args, envs, deadline, stop, environment, false)
+}
+
+fn capture_unless_utf8(
+    root: &Path,
+    args: &[&str],
+    envs: &[(&str, &Path)],
+    deadline: Option<Instant>,
+    stop: impl Fn() -> Option<String>,
+    environment: Option<&BlockingEnvironment>,
+    lossy: bool,
+) -> Result<String, String> {
     let mut command = Command::new(args[0]);
     command.args(&args[1..]).current_dir(root).envs(envs.iter().map(|(k, v)| (k, v)));
     if let Some(environment) = environment {
         environment.apply(&mut command);
     }
     let expired = || deadline.is_some_and(|d| Instant::now() >= d);
-    let output = run_unless(command, expired, stop, false)?;
+    let output =
+        run_observed_with_utf8(command, expired, stop, false, lossy, |_| {}, Watch::start)?;
     if output.timed_out {
         return Err(format!(
             "budget-exceeded: {} was stopped with its process group",

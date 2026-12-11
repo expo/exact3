@@ -1,9 +1,10 @@
 # `game/android` and `game/player`: Same-rate audio reconnect and full-ring drops permanently silence audio (`E0453`/`E0456`), and RT callback allocates on heap
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/android/src/audio.rs`, `game/player/src/output.rs`, `game/fixtures/plant-life/src/contract_hud.rs`), apple (`apple/world/swift/WorldAudio.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Packed a monotonic stream generation alongside sample rate in `AudioRenderNode`/`AudioBatchSender::stream_state()` (`try_push_for_generation`), updated sound sinks (including `game/fixtures/plant-life/src/contract_hud.rs`) to reopen `Sound` on generation changes and `HandoffError::Full` drops, and reserved `MAX_REALTIME_COMMANDS` (1024) in `Player::reserve` while bounding `PreallocatedRing::drain_into_no_alloc` and `push` to that capacity so RT callbacks never allocate.
 **Severity:** P1
 **Related:** LLP 1184 (two sources of truth, swallowed errors, thread affinity and RT-safety)
 

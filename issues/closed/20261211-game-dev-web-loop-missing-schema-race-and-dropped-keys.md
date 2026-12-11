@@ -1,9 +1,10 @@
 # `game/dev`: Default web `game dev` never writes `/gen/<id>/schema.mjs` (404), runs unserialized builds on `snapshotDir`, and omits `keyMap`/`defaultArgs`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/dev/loop.mjs`, `game/dev/tool.mjs`, `game/dev/web-worker.mjs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added `generateSchemaSource` in `game/dev/build-cache.mjs` and serialized, coalescing `createWebBuildLoop` plus `loadPageShellOptions` in `game/dev/loop.mjs` so default web `game dev` writes `/gen/<id>/schema.mjs` alongside `fixture.wasm`, runs one snapshot/build at a time, and wires `page.mjs` `keyMap`/`defaultArgs` into `startWebReloadServer`.
 **Severity:** P1
 **Related:** LLP 1184 (dropped plumbing, check-then-act and out of order)
 

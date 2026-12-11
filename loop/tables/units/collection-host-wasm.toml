@@ -7,5 +7,5 @@ exclusive = ["build-directory"]
 gate = true
 package = "exact-collection-host"
 block_on_dependency_change = true
-paths = ["store/collection-host", "store/web-host/build.rs", "store/web-host/src"]
+paths = ["store/collection-host", "store/collection/tests/model", "store/web-host/build.rs", "store/web-host/src"]
 reason = "The combined module compiles the shared store sources for the worker target."

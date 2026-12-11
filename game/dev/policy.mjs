@@ -37,7 +37,10 @@ function walk(root, dir, out = []) {
 export function scanCargoManifestText(relPath, text) {
   const violations = [];
   // Strip [dev-dependencies] sections since test harnesses are excluded.
-  const withoutDev = text.replace(/^\[(?:dev-dependencies|target\.[^\]]+\.dev-dependencies)\][\s\S]*?(?=^\[|\Z)/gm, '');
+  const withoutDev = text.replace(
+    /^\[(?:dev-dependencies|target\.[^\]]+\.dev-dependencies)\][\s\S]*?(?=^\[|$(?![\s\S]))/gm,
+    '',
+  );
   const depMatch = withoutDev.match(FORBIDDEN_CARGO_DEPS);
   if (depMatch) {
     violations.push({

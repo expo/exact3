@@ -5,4 +5,5 @@ readings_ms = [297, 320, 323, 331, 324]
 gate = true
 package = "exact-collection"
 block_on_dependency_change = true
+paths = ["store/file-host/tests/comparison/vfs.rs"]
 reason = "The generated point edits compare the engine with the logical reference on the map and on exclusive SQLite, through reopen."

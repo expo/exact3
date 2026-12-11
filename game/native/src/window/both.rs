@@ -10,7 +10,7 @@ use crate::{Command, Options, Wgpu};
 use exact_game_core::Game;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{StartCause, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::WindowId;
 
@@ -80,6 +80,10 @@ impl<G: Game<Args: Send>> ApplicationHandler<Note> for Both<G> {
         chosen!(self, app => app.new_events(el, cause))
     }
 
+    fn device_event(&mut self, el: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        chosen!(self, app => app.device_event(el, id, event))
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         chosen!(self, app => app.window_event(el, id, event))
     }
@@ -114,4 +118,52 @@ pub(crate) fn main<G: Game<Args: Send>>(
     let wgpu = both.wgpu.as_mut().map(App::finish);
     let ended = both.refused.map(Err).or(native.or(wgpu).flatten());
     finished(run, ended, started)
+}
+
+#[cfg(test)]
+mod tests {
+    /// `Both<G>` wraps `App<E, G>` on macOS/Linux and must forward every `ApplicationHandler`
+    /// hook that `App` overrides, including `device_event` for pointer-locked `PointerMotion`.
+    #[test]
+    fn both_forwards_every_application_handler_method_implemented_by_app() {
+        let app = include_str!("../window.rs");
+        let both = include_str!("both.rs");
+        let app_impl = app
+            .split_once(
+                "impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {",
+            )
+            .expect("App ApplicationHandler impl")
+            .1
+            .split_once("\n}\n")
+            .expect("end of App impl")
+            .0;
+        let both_impl = both
+            .split_once("impl<G: Game<Args: Send>> ApplicationHandler<Note> for Both<G> {")
+            .expect("Both ApplicationHandler impl")
+            .1
+            .split_once("\n}\n")
+            .expect("end of Both impl")
+            .0;
+        let app_methods: Vec<&str> = app_impl
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("fn "))
+            .filter_map(|rest| rest.split('(').next())
+            .collect();
+        assert!(
+            app_methods.contains(&"device_event"),
+            "expected App to implement device_event"
+        );
+        for method in app_methods {
+            assert!(
+                both_impl.contains(&format!("fn {method}(")),
+                "Both<G> ApplicationHandler omits `{method}` implemented by App<E, G>"
+            );
+            if method != "resumed" {
+                assert!(
+                    both_impl.contains(&format!("app.{method}(")),
+                    "Both<G>::{method} must forward to chosen app"
+                );
+            }
+        }
+    }
 }

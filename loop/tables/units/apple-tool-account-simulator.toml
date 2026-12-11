@@ -7,6 +7,25 @@ gate = true
 
 package = "exact-apple-tool"
 
-paths = ["apps/notebook-auth", "apps/hello", "apps/notes", "apps/notebook", "apple/tool/src/build/account_origin.rs", "apple/tool/tests/account_simulator.rs", "apple/tool/tests/account_origin"]
+paths = [
+  "apple",
+  "apps/notebook-auth",
+  "apps/hello",
+  "apps/notes",
+  "apps/notebook",
+  "contract/cli/tests/fixtures/preflight/recorder.contract",
+  "contract/cli/tests/fixtures/standard_modules",
+  "contract/corpus/segments.contract",
+  "contract/tests/fixtures/account",
+  "kernel/tables/schema.json",
+  "loader/tests/refused_history.rs",
+  "scene/tables/scene.json",
+  "session/ios/src",
+  "session/ios/tests/nested_paging/placements.contract",
+  "session/ios/tests/support/shard_list.rs",
+  "toolchain/device/release.toml",
+  "tools/browser/cargo.rs",
+  "vector/tests/arguments",
+]
 
 reason = "The acceptance laws of Notebook signed in on the Simulator refuse a seed of each: an offline relaunch whose first frame drops the kept note, acct-b seeing acct-a's note or acct-a's return seeing acct-b's, an expired token not refreshed once or its request not sent again, an account directory made while signed out, and a sign-in that keeps nothing in the Keychain; the XCTest driver's checkpoints are read from its output and a stopped step is refused; and the build selects Notebook signed in as an account product with its sign-in record, Hello, Notes and Notebook as none, and refuses the app without its sign-in or with a field's submit handler. The Simulator run is hourly."

@@ -23,9 +23,20 @@ let raf = null;
 let canvasSize = [640, 360, 1];
 let currentArgs = new Uint8Array(0);
 let currentSeed = 1n;
+let serial = Promise.resolve();
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
+
+const ensureLive = () => {
+  if (stopped || !wasm || !ptr) throw new Error('worker stopped');
+};
+
+const enqueueWork = fn => {
+  const next = serial.then(fn, fn);
+  serial = next.catch(() => {});
+  return next;
+};
 
 const outBytes = () => new Uint8Array(wasm.memory.buffer, wasm.output(ptr), wasm.output_len(ptr));
 const msgText = () => {
@@ -42,13 +53,14 @@ const refused = (prefix = '') => {
 };
 
 function putBytes(bytes) {
+  ensureLive();
   const addr = wasm.allocate(ptr, bytes.length);
   if (!addr && bytes.length > 0) throw new Error(msgText() || 'wasm allocate failed');
   if (bytes.length > 0) new Uint8Array(wasm.memory.buffer, addr, bytes.length).set(bytes);
 }
 
 function callWasm(name, ...args) {
-  if (stopped) throw new Error('worker stopped');
+  ensureLive();
   if (wasm.panicked(ptr)) throw new Error(`poisoned session: ${msgText()}`);
   const rc = wasm[name](ptr, ...args);
   if (rc !== 0) throw new Error(msgText() || `${name} refused (${rc})`);
@@ -80,16 +92,18 @@ function stopLoop() {
 
 async function attachSurface() {
   if (!device || !canvasRef) return;
+  ensureLive();
   callWasm('attach', 0, canvasSize[0], canvasSize[1], canvasSize[2]);
   const [w, h] = pixels();
   canvasRef.width = w;
   canvasRef.height = h;
   await device.attach(0, canvasRef);
+  ensureLive();
 }
 
 async function drain() {
   if (!device) return;
-  while (device.pending()) {
+  while (!stopped && device && device.pending()) {
     const replies = repliesMod.decodeReplies(device.poll());
     for (const r of replies) {
       if (r.body.name === 'DeviceLost') throw new Error('WebGPU device lost');
@@ -97,11 +111,13 @@ async function drain() {
         throw new Error(r.body.reason ?? r.body.refusal?.reason ?? 'GPU frame refused');
       }
     }
-    if (device.pending()) await device.settled();
+    if (!stopped && device && device.pending()) await device.settled();
   }
+  ensureLive();
 }
 
 async function drawOnce(phase = 1.0) {
+  ensureLive();
   if (!device || !submitFrame) return { drawn: false, frameBytes: 0 };
   submitFrame(++submission, 0, phase);
   const frameBytes = outBytes().length;
@@ -111,18 +127,22 @@ async function drawOnce(phase = 1.0) {
 
 function scheduleTick() {
   if (held || staged || stopped || raf !== null) return;
-  raf = requestAnimationFrame(async now => {
+  raf = requestAnimationFrame(now => {
     raf = null;
     if (held || staged || stopped) return;
-    try {
-      callWasm('live', now);
-      const turn = readTurn();
-      if (turn.draw) await drawOnce(turn.phase);
-      if (!turn.rest) scheduleTick();
-    } catch (err) {
-      stopLoop();
-      postMessage({ type: 'failure', generation, error: String(err?.message ?? err) });
-    }
+    enqueueWork(async () => {
+      if (held || staged || stopped || !wasm || !ptr) return;
+      try {
+        callWasm('live', now);
+        const turn = readTurn();
+        if (turn.draw) await drawOnce(turn.phase);
+        if (!turn.rest && !held && !staged && !stopped) scheduleTick();
+      } catch (err) {
+        if (stopped) return;
+        stopLoop();
+        postMessage({ type: 'failure', generation, error: String(err?.message ?? err) });
+      }
+    });
   });
 }
 
@@ -172,11 +192,19 @@ const handlers = {
       ? await WebAssembly.compileStreaming(response)
       : await WebAssembly.compile(await response.arrayBuffer());
 
+    if (stopped) throw new Error('worker stopped');
     if (canvasRef && navigator.gpu) {
       let adapter = await navigator.gpu.requestAdapter();
+      if (stopped) throw new Error('worker stopped');
       if (!adapter) adapter = await navigator.gpu.requestAdapter({ forceFallbackAdapter: true });
+      if (stopped) throw new Error('worker stopped');
       if (!adapter) throw new Error('WebGPU adapter unavailable');
       rawDevice = await adapter.requestDevice();
+      if (stopped) {
+        rawDevice.destroy?.();
+        rawDevice = null;
+        throw new Error('worker stopped');
+      }
       const binding = ring.bindEncoder(rawDevice, module, {
         identity: BigInt(generation),
         refused,
@@ -188,6 +216,7 @@ const handlers = {
       device.hold(true);
     } else {
       const instance = await WebAssembly.instantiate(module, {});
+      if (stopped) throw new Error('worker stopped');
       wasm = instance.exports;
       ptr = wasm.session_new(generation, BigInt(generation));
     }
@@ -270,6 +299,7 @@ const handlers = {
     const probe = JSON.parse(dec.decode(outBytes()));
 
     await attachSurface();
+    ensureLive();
 
     if (wasm.reconcile_actions) {
       const lines = stillHeld.map(item => `${item.player ?? 0}\t${item.action}`).join('\n');
@@ -338,7 +368,7 @@ const handlers = {
   },
 
   async input({ kind, at }) {
-    if (held || staged || stopped) return { queued: false };
+    if (held || staged || stopped || !wasm || !ptr) return { queued: false };
     wasm.stamp(ptr, Number.isFinite(at) ? at : performance.now());
     putBytes(wire.encode({ at: wasm.next_tick(ptr), player: 0, kind }, schema.input));
     callWasm('input');
@@ -348,9 +378,10 @@ const handlers = {
 
   async resize({ width, height, scale }) {
     canvasSize = [width, height, scale];
-    if (device && ptr) {
+    if (!stopped && device && ptr) {
       callWasm('resize', 0, width, height, scale);
       await device.resize(0, ...pixels());
+      ensureLive();
     }
     return { ok: true };
   },
@@ -375,15 +406,17 @@ const handlers = {
   },
 };
 
-self.onmessage = async ({ data }) => {
+self.onmessage = ({ data }) => {
   const { id, op, payload = {} } = data;
-  try {
-    const fn = handlers[op];
-    if (!fn) throw new Error(`unknown O14 op: ${op}`);
-    const result = await fn(payload);
-    const transfer = result?.save instanceof Uint8Array ? [result.save.buffer] : [];
-    postMessage({ id, ok: true, result }, transfer);
-  } catch (err) {
-    postMessage({ id, ok: false, error: String(err?.message ?? err) });
-  }
+  enqueueWork(async () => {
+    try {
+      const fn = handlers[op];
+      if (!fn) throw new Error(`unknown O14 op: ${op}`);
+      const result = await fn(payload);
+      const transfer = result?.save instanceof Uint8Array ? [result.save.buffer] : [];
+      postMessage({ id, ok: true, result }, transfer);
+    } catch (err) {
+      postMessage({ id, ok: false, error: String(err?.message ?? err) });
+    }
+  });
 };

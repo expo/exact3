@@ -163,8 +163,12 @@ impl Session {
             return Ok(());
         }
         self.sort_queued();
-        for item in std::mem::take(&mut self.queued) {
-            self.deliver_item(item.kind)?;
+        let mut items = std::mem::take(&mut self.queued).into_iter();
+        while let Some(item) = items.next() {
+            if let Err(why) = self.deliver_item(item.kind) {
+                self.queued.extend(items);
+                return Err(why);
+            }
         }
         Ok(())
     }
@@ -443,9 +447,15 @@ impl Session {
                 }
                 self.clamped += u64::from(placed.clamped);
                 let item = items.next().expect("peeked");
-                self.deliver_item(item.kind)?;
+                if let Err(why) = self.deliver_item(item.kind) {
+                    self.queued.extend(items);
+                    return Err(why);
+                }
             }
-            self.session.advance(1)?;
+            if let Err(why) = self.session.advance(1) {
+                self.queued.extend(items);
+                return Err(why);
+            }
             ran += 1;
             if self.session.sim().is_some_and(Sim::is_paused) {
                 break;

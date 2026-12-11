@@ -8,10 +8,17 @@ gate = true
 package = "contract"
 
 paths = [
+  "apps/caltrain/watch.contract",
+  "apps/web-fixture/data/app.contract",
+  "canvas/types.d.ts",
+  "contract/corpus",
+  "contract/lib",
+  "contract/reference",
   "contract/syntax/src/ast/vnext.rs",
   "contract/syntax/src/parser/vnext_decls.rs",
   "contract/syntax/src/routes.rs",
   "contract/syntax/src/scope.rs",
+  "contract/tests",
   "contract/types/src/static_data.rs",
   "contract/types/src/routes_pages.rs",
   "contract/lower/src/static_data.rs",
@@ -23,8 +30,16 @@ paths = [
   "contract/cli/src/workspace_policy.rs",
   "contract/cli/src/vnext.rs",
   "contract/cli/tests/it/static_data_pages.rs",
+  "data/storage.d.ts",
+  "forma/tests/fmt/bluesky-clone.forma",
+  "forma/tests/import/shadcn-neutral.css",
+  "kernel/tables/schema.json",
+  "modules/registry/declarations",
   "plan/tables/format.json",
   "route/src/table.rs",
+  "semantics/corpus",
+  "session/tests/fixtures/served-products",
+  "tools/browser/app.schema.json",
 ]
 
 reason = "Verifies LLP 1234 build-time typed static data parsing, validation, WorkspacePolicy containment, contract why provenance, zero-opcode lowering, and LLP 1235 pure pages= evaluation and closed-domain route parity."

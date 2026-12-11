@@ -583,7 +583,7 @@ impl Patterns {
             ),
             (
                 "home-path",
-                r#"(?:^|[\s"'`(<=>])(?:(?:/Users/|/home/)[^/\s"'`]+(?:/|\b)|~[^/\s"'`]*/)[^\s"'`]*"#,
+                r#"(?:^|[\s"'`(<=>]|file://)(?:(?:/Users/|/home/)[^/\s"'`]+(?:/|\b)|~[^/\s"'`]*/)[^\s"'`]*"#,
             ),
             ("email", r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),
             (
@@ -632,8 +632,14 @@ impl Patterns {
                 .map_err(|_| "cannot compile privacy category patterns")?,
             categories,
             unchecked,
-            urls: Regex::new(r#"(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^/\s"'`<>]+"#).unwrap(),
-            url_tokens: Regex::new(r#"(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s"'`<>]+"#).unwrap(),
+            urls: Regex::new(
+                r#"(?:[A-Za-z][A-Za-z0-9+.-]*://[^/\s"'`<>]+|//(?:[^/\s"'`<>:@]+:[^/\s"'`<>@]*@[^/\s"'`<>]+|[^/\s"'`<>@]+@[^/\s"'`<>]+/))"#,
+            )
+            .unwrap(),
+            url_tokens: Regex::new(
+                r#"(?:(?i:file://)[^\s"'`<>]+|(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s"'`<>]+)"#,
+            )
+            .unwrap(),
             email: Regex::new(r"(?i)\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b").unwrap(),
             legal: Regex::new(r"(?i)^\s*(?:(?://|/\*+|\*|#|--|<!--)\s*)?(?:Copyright\b|\(c\)|SPDX-License-Identifier:|Licensed under\b)").unwrap(),
             colors: Regex::new(r##"(?i)(?:#[0-9a-f]{3,8}\s*;|color\s*:\s*#[0-9a-f]{3,8}\b|["']#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})["'])"##).unwrap(),
@@ -679,7 +685,14 @@ impl Patterns {
                     }
                 }
                 if category == "home-path" {
-                    let outside = self.url_tokens.replace_all(line, "URL");
+                    let outside = self.url_tokens.replace_all(line, |caps: &regex::Captures| {
+                        let m = &caps[0];
+                        if m.len() >= 7 && m[..7].eq_ignore_ascii_case("file://") {
+                            m.to_string()
+                        } else {
+                            "URL".to_string()
+                        }
+                    });
                     if !self.set.matches(&outside).matched(matched) {
                         continue;
                     }

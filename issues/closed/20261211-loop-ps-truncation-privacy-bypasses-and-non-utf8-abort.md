@@ -1,9 +1,10 @@
 # `loop/src`: `ps` 80-column truncation skips killing leaked process groups, privacy check misses `file://` home paths and `//` email comments, and non-UTF-8 diffs abort all checks
 
-**Status:** Open
+**Status:** Closed
 **Systems:** loop (`loop/src/process.rs`, `loop/src/checks.rs`, `loop/src/checks/format.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Passed `-ww` to `ps` in `leader_matches` (`loop/src/process.rs`), preserved `file://` home-path scanning and restricted schemeless URL authority stripping so `//` comments cannot mask email addresses (`loop/src/checks.rs`), and added lossy UTF-8 capture (`work.capture_lossy`) for `git diff-tree -p` in `loop/src/checks/format.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (OS and environment cliffs, regex escaping and match order, error propagation)
 

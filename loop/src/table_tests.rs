@@ -1034,6 +1034,11 @@ fn real_table_policy_uses_one_discovery() {
         assert!(units.inputs["exact-loop"].contains("owners.toml"));
         assert!(budget_errors.is_empty(), "control tables are priced by their selected rows");
         units.inputs.get_mut("exact-loop").unwrap().remove("owners.toml");
+        for unit in &mut units.units {
+            if unit.package.as_deref() == Some("exact-loop") {
+                unit.paths.retain(|p| p != "owners.toml");
+            }
+        }
         let mut inputs = crate::tree::inventory(root, None).unwrap();
         inputs.retain(|file, _| file == "loop/src/queue/owner_coverage_tests.rs");
         let mut report = crate::checks::CheckReport::default();

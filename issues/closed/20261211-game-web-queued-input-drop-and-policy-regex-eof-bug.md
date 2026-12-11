@@ -1,9 +1,10 @@
 # `game/web` drops remaining queued inputs on recoverable refusal; `game/dev/policy.mjs` `\Z` regex fails to strip EOF `[dev-dependencies]`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/web/src/lib.rs`, `game/dev/policy.mjs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Re-queued unprocessed remaining items in `Session::flush_queued` and `Session::live_placed` (`game/web/src/lib.rs`) before returning a recoverable `Refusal`, and replaced invalid JS `\Z` with `$(?![\s\S])` in `game/dev/policy.mjs`.
 **Severity:** P2
 **Related:** LLP 1184 (halfway failure and unwinding, platform/language cliff)
 

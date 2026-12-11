@@ -1,9 +1,10 @@
 # `loop/src`: Receipts omit tracked/unignored symlink targets and blocking units' package-directory ignored files, letting stale passes skip `gate`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** loop (`loop/src/receipt.rs`, `loop/src/gate.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Resolved targets of all `120000` symlinks (tracked, unignored, and declared ignored) in `Snapshot::read`, included blocking units' package directories in `Snapshot::extra`, and bumped receipt compatibility to `unit-inputs-v21` with the updated fingerprint.
 **Severity:** P1
 **Related:** LLP 1184 (under-keyed caches and unstable identity, two sources of truth)
 

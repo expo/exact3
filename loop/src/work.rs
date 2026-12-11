@@ -88,6 +88,18 @@ impl Work {
         }
         crate::process::capture(root, args, env, deadline)
     }
+    pub(crate) fn capture_lossy(
+        &self,
+        root: &std::path::Path,
+        args: &[&str],
+        env: &[(&str, &std::path::Path)],
+        deadline: Option<std::time::Instant>,
+    ) -> Result<String, String> {
+        if args.first() == Some(&"git") {
+            self.add(|c| c.git_subprocesses += 1);
+        }
+        crate::process::capture_lossy(root, args, env, deadline)
+    }
     #[cfg(debug_assertions)]
     pub(crate) fn counts(&self) -> Counts {
         self.counts.borrow().clone()

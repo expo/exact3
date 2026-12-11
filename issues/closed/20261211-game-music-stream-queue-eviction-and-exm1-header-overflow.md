@@ -1,9 +1,10 @@
 # `game/music`: `StreamQueue::render_add` evicts future buffered blocks on underrun and wipes queue at `loop_start_block`; `EXM1` truncates `block_count` and overflows on `wasm32`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/music/src/stream.rs`, `game/music/src/codec.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Guarded `StreamQueue::render_add` slot pops so future blocks are never evicted on underrun or loop wrap and distinguished pre-wrap stale blocks from future blocks at `loop_start_block`; switched `EXM1` `block_count` conversion to `u32::try_from` and `Exm1Header::block_slice` to checked arithmetic.
 **Severity:** P1
 **Related:** LLP 1184 (boundaries, ring wrap and eviction, numeric narrowing)
 
