@@ -305,6 +305,33 @@ if [ "$use_core" = "1" ]; then
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     export EXACT_CORE_LINKS="$stage/core-links.rs"
     rustflags="--cfg exact_core_product $rustflags"
+else
+    # Fail closed at build time (P13) if the plan uses constructs unadmitted by engine/core.
+    link_extra_flags=""
+    if [ "$has_images" = "1" ]; then
+        link_extra_flags="$link_extra_flags --images"
+    fi
+    if [ "$has_tier2" = "1" ]; then
+        link_extra_flags="$link_extra_flags --tier2"
+    fi
+    link_cfg="--cfg exact_native"
+    if [ "$has_images" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
+    fi
+    if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_typography"
+    fi
+    if [ "$has_color_scheme" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_scene_admission"
+    fi
+    if [ "$has_tier2" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
+    fi
+    # shellcheck disable=SC2086
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
+    cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p exact-core-link --bin exact-core-link -- \
+        "$stage/assets/app.plan" "$stage/core-links-check.rs" $link_extra_flags
 fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
 android_lock="$root/target/android/android-target-$pkg.lock"

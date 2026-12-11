@@ -62,12 +62,21 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
 
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
-    let file = request.target.as_deref().unwrap_or("app.test.contract");
+    let raw_target = request.target.as_deref().unwrap_or("app.test.contract");
+    let raw_path = request.cwd.join(raw_target);
+    let (file, path) = if raw_path.is_dir() {
+        let joined = raw_path.join("app.test.contract");
+        (
+            format!("{}/app.test.contract", raw_target.trim_end_matches('/')),
+            joined,
+        )
+    } else {
+        (raw_target.to_string(), raw_path)
+    };
     let refused = |why: String| {
         let refusal = explained(ids::SESSION_REFUSED, format!("{file}: {why}"));
         Outcome::refused(vec![refusal])
     };
-    let path = request.cwd.join(file);
     let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
     // The file is read and classified before any app is looked for, so a
     // named file that is missing, does not parse or has a root that takes
@@ -85,10 +94,16 @@ pub fn authored_test(request: &Request) -> Outcome {
     };
     let app = match &root {
         Some(_) => path,
-        None => match app(request) {
-            Ok(app) => app,
-            Err(refusal) => return Outcome::refused(vec![refusal]),
-        },
+        None => {
+            let parent_app = path
+                .parent()
+                .filter(|dir| dir.join("app.contract").is_file())
+                .map(Path::to_path_buf);
+            match parent_app.ok_or(()).or_else(|_| app(request)) {
+                Ok(app) => app,
+                Err(refusal) => return Outcome::refused(vec![refusal]),
+            }
+        }
     };
     let mode = crate::test_driver::CompileMode::Development;
     let tests = text
