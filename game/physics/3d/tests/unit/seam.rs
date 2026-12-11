@@ -312,19 +312,41 @@ fn a_slightly_warped_cluster_keeps_the_incident_fold_direction() {
 /// faster descent is already below the band on entry.
 #[test]
 fn a_short_contact_band_still_overlaps_the_face() {
-    let mesh = flat_fold(Some(0.02), Split::None);
-    for (descent, reaches) in [(0.04, true), (0.04000001, false)] {
-        let (p, _) = approach(
-            &mesh,
-            V::new(0.5, 0.14, 0.),
-            V::X,
-            (0.125, 0.25),
-            V::new(-0.5, -descent, 0.),
-            false,
+    let Kind::Mesh(fold) = flat_fold(Some(0.02), Split::None).kind else {
+        unreachable!()
+    };
+    let (vertices, faces) = fold.topology();
+    let mut errors = Vec::new();
+    for x in [0., 3., -3.] {
+        let shift = V::X * x;
+        let mesh = surface(
+            vertices.iter().map(|&p| p + shift).collect(),
+            faces.to_vec(),
         );
-        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
-        assert_eq!(face, reaches, "descent {descent}");
+        for (dx, descent, reaches) in [
+            (-0.5, 0.04, true),
+            (-0.5, 0.04000001, false),
+            (-0.49999997, 0.04, false),
+            (-0.50000012, 0.04000001, true),
+        ] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0.5, 0.14, 0.) + shift,
+                V::X,
+                (0.125, 0.25),
+                V::new(dx, -descent, 0.),
+                false,
+            );
+            let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+            if face != reaches {
+                errors.push((x, dx, descent, face));
+            }
+        }
     }
+    assert!(
+        errors.is_empty(),
+        "shift, travel, descent, admitted {errors:?}"
+    );
 }
 
 /// The neighbour's opposite vertex is close to the near end of a long

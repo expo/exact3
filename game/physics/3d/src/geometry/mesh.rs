@@ -582,7 +582,7 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
 /// The core end's projection and the part of its tick within one slop of
 /// the plane. The mesh walk can visit the landing before the crease.
 struct Crossing {
-    path: [V; 2],
+    path: [Point; 2],
     band: [f64; 2],
     bounds: Aabb,
     entry: f64,
@@ -593,9 +593,10 @@ struct Crossing {
 
 impl Crossing {
     fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32, eps: f32) -> Option<Self> {
-        let height = (Point::from(p) - Point::from(origin)).dot(Point::from(n));
+        let [p, delta, origin, n] = [p, delta, origin, n].map(Point::from);
+        let height = (p - origin).dot(n);
         let gap = height - f64::from(r);
-        let closing = -Point::from(delta).dot(Point::from(n));
+        let closing = -delta.dot(n);
         let slop = f64::from(slop);
         if gap < -slop || closing <= 0. || gap - closing > slop {
             return None;
@@ -604,12 +605,12 @@ impl Crossing {
             ((gap - slop) / closing).max(0.),
             ((gap + slop) / closing).min(1.),
         ];
-        let start = p - n * height as f32;
-        let tangent = delta + n * closing as f32;
+        let start = p - n * height;
+        let tangent = delta + n * closing;
         Some(Self {
             path: [start, start + tangent],
             band,
-            bounds: bounds(&[start, start + tangent * (band[1] as f32).next_up()], eps),
+            bounds: bounds(&[start, start + tangent * band[1]].map(Point::to_vec), eps),
             entry: 0.,
             concave: false,
             covered: false,
@@ -623,7 +624,7 @@ impl Crossing {
         if !self.bounds.intersects(area) {
             return false;
         }
-        let [a, b] = self.path.map(array);
+        let [a, b] = self.path.map(|p| array(p.to_vec()));
         let (lo, hi) = (array(area.min), array(area.max));
         let mut interval = [0., (self.band[1] as f32).next_up()];
         for j in 0..3 {
@@ -636,15 +637,15 @@ impl Crossing {
     // On a split crease the triangle entered through the vertex can be
     // entirely internal. Follow its fan in each direction to the two
     // boundary edges. A rim or motion along the boundary is not an entry.
-    fn through_vertex(&self, m: &TriMesh3D, i: usize, vertex: u32, n: V) -> bool {
+    fn through_vertex(&self, m: &TriMesh3D, i: usize, vertex: u32, n: Point) -> bool {
         [0, 2].into_iter().all(|offset| {
             let mut face = i;
             for _ in &m.incident[vertex as usize] {
                 let ids = m.triangles[face];
                 let j = (ids.iter().position(|&v| v == vertex).unwrap() + offset) % 3;
                 if m.interior[face] & (8 << j) == 0 {
-                    let a = m.vertices[ids[j] as usize];
-                    let b = m.vertices[ids[(j + 1) % 3] as usize];
+                    let a = Point::from(m.vertices[ids[j] as usize]);
+                    let b = Point::from(m.vertices[ids[(j + 1) % 3] as usize]);
                     return n.cross(b - a).dot(self.path[1] - self.path[0]) > 0.
                         && m.concave(face, j);
                 }
@@ -660,13 +661,12 @@ impl Crossing {
         // agree on the crossing time. Keep even intervals shorter than one
         // binary32 step until the footprint and contact band intersect.
         let vertices = tri.map(Point::from);
-        let path = self.path.map(Point::from);
         let n = Point::from(normal);
         let mut times = [Some(0.); 3];
         let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
         for j in 0..3 {
             let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
-            let [from, to] = path.map(|p| n.dot((a - p).cross(b - p)));
+            let [from, to] = self.path.map(|p| n.dot((a - p).cross(b - p)));
             if from < 0. && to < 0. {
                 return;
             }
@@ -699,7 +699,7 @@ impl Crossing {
         }
         // The last entry before the band matters across a hole.
         let concave = match vertex {
-            Some(v) => self.through_vertex(m, i, m.triangles[i][v], normal),
+            Some(v) => self.through_vertex(m, i, m.triangles[i][v], n),
             None => m.concave(i, edge),
         };
         if enter < near {
@@ -719,7 +719,7 @@ impl Crossing {
         } else {
             self.arrival?
         };
-        let [a, b] = self.path.map(Point::from);
+        let [a, b] = self.path;
         Some((a + (b - a) * t).to_vec())
     }
 }
