@@ -1128,6 +1128,13 @@ impl SwiftHooks {
                  @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
             );
         }
+        if self.field || self.fold_env || self.native_views {
+            out.push_str(
+                "@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) { KeyboardHost.ensure(on: screen) }\n\
+                 @MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) { KeyboardHost.recordLayout(on: screen, base: base, minY: minY) }\n\
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
+            );
+        }
         if self.images && self.row_recycle {
             out.push_str(
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",

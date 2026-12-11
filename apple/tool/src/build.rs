@@ -540,6 +540,7 @@ fn build_at(
     let mut nav_chrome = resident.is_some();
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
+    let mut keyboard_host = false;
     let mut gestures = false;
     let mut ibex_carrier = false;
     let mut companion = false;
@@ -720,6 +721,10 @@ fn build_at(
         alerts |= dialog_commands || crate::selection::alerts(&plan);
         accessibility |= alerts;
         field = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Field");
+        keyboard_host = field || fold_env || native_views;
+        if keyboard_host {
+            sources.push(root().join("apple/swift/KeyboardHost.swift"));
+        }
         let textarea =
             field && (resident.is_some() || dynamic_core || crate::selection::textarea(&plan));
         field_policy = resident.is_some() || crate::selection::field_policy(&plan);
@@ -1440,6 +1445,7 @@ fn build_at(
             nav_chrome,
             hrefs,
             viewport,
+            keyboard_host,
             document_head,
             landmarks,
             status_announcements,

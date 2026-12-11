@@ -543,3 +543,39 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
     ));
 }
+
+#[test]
+fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        !plain.contains("KeyboardHost"),
+        "P9: default Links.swift must not mention KeyboardHost"
+    );
+    assert!(!plain.contains("func prepareKeyboardHost("));
+    assert!(!plain.contains("func recordKeyboardLayout("));
+    assert!(!plain.contains("func observedKeyboardOverlap("));
+
+    for hooks in [
+        SwiftHooks {
+            field: true,
+            ..SwiftHooks::default()
+        },
+        SwiftHooks {
+            fold_env: true,
+            ..SwiftHooks::default()
+        },
+        SwiftHooks {
+            native_views: true,
+            ..SwiftHooks::default()
+        },
+    ] {
+        let mut wired = String::new();
+        hooks.emit(&mut wired);
+        assert!(wired.contains("func prepareKeyboardHost(_ screen: ScreenController)"));
+        assert!(wired.contains(
+            "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"
+        ));
+        assert!(wired.contains("func observedKeyboardOverlap(_ host: UIView) -> CGRect?"));
+    }
+}
