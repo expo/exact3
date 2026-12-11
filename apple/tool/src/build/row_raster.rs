@@ -174,6 +174,19 @@ mod tests {
         assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
         assert!(opted_in.contains("coordinateImageDecodedBudget"));
         assert!(opted_in.contains("trimImageDecodedCache"));
+
+        let mut typo = String::new();
+        SwiftHooks {
+            row_recycle: true,
+            row_raster: true,
+            typography: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut typo);
+        assert!(typo.contains("row.family <= 2 || row.family == 5 || row.family == 6"));
+        assert!(typo.contains("let mono = row.family == 5 || row.family == 6"));
+        assert!(!typo.contains("row.family <= 4"));
+        assert!(!typo.contains("monospace: row.family == 4"));
     }
 
     #[test]

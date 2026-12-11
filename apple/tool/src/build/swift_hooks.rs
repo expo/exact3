@@ -1091,13 +1091,14 @@ impl SwiftHooks {
                 out.push_str(
                     "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
                      \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
-                     \x20 guard row.family <= 2 && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && (row.whitespace == 0 || row.whitespace == 2) else { return nil }\n\
+                     \x20 guard (row.family <= 2 || row.family == 5 || row.family == 6) && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && (row.whitespace == 0 || row.whitespace == 2) else { return nil }\n\
                      \x20 let align: UInt8 = row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0))\n\
                      \x20 let lines = row.whitespace == 2 ? 1 : row.clamp\n\
                      \x20 let ellipsis = lines > 0 && row.overflow == 1\n\
                      \x20 let lh = row.line_height_set != 0 ? CGFloat(row.line_height) : nil\n\
                      \x20 let rtl = row.direction == 2 || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0)\n\
-                     \x20 return RowRasterTextStyle(weight: row.weight, italic: row.slant == 1, alignment: align, clamp: lines, ellipsis: ellipsis, tabularNums: row.numeric == 1, lineHeight: lh, rtl: rtl)\n\
+                     \x20 let mono = row.family == 5 || row.family == 6\n\
+                     \x20 return RowRasterTextStyle(weight: row.weight, italic: row.slant == 1, alignment: align, clamp: lines, ellipsis: ellipsis, tabularNums: row.numeric == 1, lineHeight: lh, rtl: rtl, monospace: mono)\n\
                      }\n",
                 );
             } else if self.text_styles {

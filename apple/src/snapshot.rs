@@ -404,11 +404,16 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
     struct Mask<'a> {
         scene: &'a Snapshot,
         node: u32,
+        row_template: Option<exact_scene::Table>,
         mask: u64,
     }
     impl exact_scene::Visit for Mask<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
             let bit = R::TABLE as u32;
+            // `RowTemplate` is an SDUI/catalogue metadata row with no visual effect on rasterization.
+            if self.row_template == Some(R::TABLE) {
+                return;
+            }
             if R::BY_NODE && bit < 64 && self.scene.row::<R>(self.node).is_some() {
                 self.mask |= 1u64 << bit;
             }
@@ -417,6 +422,7 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
     let mut m = Mask {
         scene: &(*raw.cast::<Held>()).scene,
         node,
+        row_template: exact_scene::Table::named("RowTemplate"),
         mask: 0,
     };
     exact_scene::each_side(&mut m);

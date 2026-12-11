@@ -1,6 +1,23 @@
 import CoreGraphics
 import Foundation
 
+/// Atomic cancellation token shared between main and one queued off-main raster job (`P12`).
+final class RasterCancelToken: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _cancelled = false
+  func cancel() {
+    lock.lock()
+    _cancelled = true
+    lock.unlock()
+  }
+  var isCancelled: Bool {
+    lock.lock()
+    let v = _cancelled
+    lock.unlock()
+    return v
+  }
+}
+
 /// Admitted static node kinds for off-main list-row rasterization (LLP 1238.000 D1).
 public enum RowRasterNodeKind: UInt8, Sendable {
   case box = 0

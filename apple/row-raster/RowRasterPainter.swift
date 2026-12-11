@@ -45,6 +45,7 @@ public struct RowRasterTextStyle: Equatable, Sendable {
   public let tabularNums: Bool
   public let lineHeight: CGFloat?
   public let rtl: Bool
+  public let monospace: Bool
 
   public init(
     weight: UInt32 = 0,
@@ -54,7 +55,8 @@ public struct RowRasterTextStyle: Equatable, Sendable {
     ellipsis: Bool = false,
     tabularNums: Bool = false,
     lineHeight: CGFloat? = nil,
-    rtl: Bool = false
+    rtl: Bool = false,
+    monospace: Bool = false
   ) {
     self.weight = weight
     self.italic = italic
@@ -64,6 +66,7 @@ public struct RowRasterTextStyle: Equatable, Sendable {
     self.tabularNums = tabularNums
     self.lineHeight = lineHeight
     self.rtl = rtl
+    self.monospace = monospace
   }
 }
 
@@ -146,7 +149,8 @@ public final class RowRasterRenderCache: @unchecked Sendable {
   public init() {}
 
   public func font(size: CGFloat, style: RowRasterTextStyle) -> CTFont? {
-    let flags: UInt8 = (style.italic ? 1 : 0) | (style.tabularNums ? 2 : 0)
+    let flags: UInt8 =
+      (style.italic ? 1 : 0) | (style.tabularNums ? 2 : 0) | (style.monospace ? 4 : 0)
     let key = FontKey(sizeBits: size.bitPattern, weight: style.weight, flags: flags)
     lock.lock()
     if let hit = fonts[key] {
@@ -324,7 +328,15 @@ public enum RowRasterPainter {
       let hi = min(8, lo + 1)
       weightTrait = stops[lo] + (stops[hi] - stops[lo]) * (p - CGFloat(lo))
     }
-    guard let base = CTFontCreateUIFontForLanguage(.system, size, nil) else { return nil }
+    let base: CTFont?
+    if style.monospace {
+      base =
+        CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil)
+        ?? CTFontCreateUIFontForLanguage(.system, size, nil)
+    } else {
+      base = CTFontCreateUIFontForLanguage(.system, size, nil)
+    }
+    guard let base else { return nil }
     if weightTrait == 0 && !style.italic && !style.tabularNums {
       return base
     }

@@ -92,23 +92,6 @@ private final class RowRasterAssocKey {
   static let token = RowRasterAssocKey()
 }
 
-/// Atomic cancellation token shared between main and one queued off-main raster job (`P12`).
-private final class RasterCancelToken: @unchecked Sendable {
-  private let lock = NSLock()
-  private var _cancelled = false
-  func cancel() {
-    lock.lock()
-    _cancelled = true
-    lock.unlock()
-  }
-  var isCancelled: Bool {
-    lock.lock()
-    let v = _cancelled
-    lock.unlock()
-    return v
-  }
-}
-
 /// Session-owned off-main list-row raster coordinator (`P12`, `LLP 1238.000`, `LLP 1250.002`).
 /// Attached to `SessionView` via associated object so non-list apps carry 0 stored properties (`P9`).
 final class RowRasterHost {
@@ -146,15 +129,21 @@ final class RowRasterHost {
   private var lastTraitSignature: Int = 0
   private var memoryObserver: NSObjectProtocol?
 
-  /// Bitmask of scene side tables admitted by `RowRasterPainter` (`LLP 1250.002` D1/D3).
-  /// Indices from `scene/tables/scene.json`:
-  /// 0=Node, 1=Text, 2=Label, 3=Authored, 4=Font, 7=Site, 8=Paint, 10=TextColour, 13=TextStyle, 38=RowTemplate.
+  /// Bitmask of scene side tables admitted by `RowRasterPainter` (`LLP 1250.002` D1/D3),
+  /// derived from the active generated `SceneTable` enum (`P15`).
   private static let allowedTableMask: UInt64 =
-    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7)
-    | (1 << 8) | (1 << 10) | (1 << 13) | (1 << 38)
-  private static let imageTableMask: UInt64 = (1 << 14) | (1 << 15)
-  private static let clipRectBit: UInt64 = 1 << 11
-  private static let paintOrderBit: UInt64 = 1 << 9
+    (1 << SceneTable.node.rawValue) | (1 << SceneTable.text.rawValue)
+    | (1 << SceneTable.label.rawValue) | (1 << SceneTable.authored.rawValue)
+    | (1 << SceneTable.font.rawValue) | (1 << SceneTable.site.rawValue)
+    | (1 << SceneTable.paint.rawValue) | (1 << SceneTable.textcolour.rawValue)
+    | (1 << SceneTable.textstyle.rawValue)
+  private static let imageTableMask: UInt64 = rowRasterImageTableMask()
+  private static let slopBit: UInt64 = 1 << SceneTable.slop.rawValue
+  private static let clipRectBit: UInt64 = 1 << SceneTable.cliprect.rawValue
+  private static let paintOrderBit: UInt64 = 1 << SceneTable.paintorder.rawValue
+  private static let paintBit: UInt64 = 1 << SceneTable.paint.rawValue
+  private static let textColourBit: UInt64 = 1 << SceneTable.textcolour.rawValue
+  private static let textStyleBit: UInt64 = 1 << SceneTable.textstyle.rawValue
 
   private static let disqualifiedFlags: UInt32 =
     SceneFlag.editable | SceneFlag.focusable | SceneFlag.scrolls
@@ -950,12 +939,12 @@ final class RowRasterHost {
       let mask = exact_snapshot_node_table_mask(snapshot.raw, id)
       let permitted =
         Self.allowedTableMask | (isImageNode ? Self.imageTableMask : 0)
-        | ((isBox || isText || isImageNode) ? Self.clipRectBit : 0)
-        | (isButton ? ((1 << 5) | Self.paintOrderBit) : 0)
+        | ((isBox || isText || isImageNode) ? (Self.clipRectBit | Self.paintOrderBit) : 0)
+        | (isButton ? (Self.slopBit | Self.paintOrderBit) : 0)
       guard (mask & ~permitted) == 0 else { return nil }
       if (mask & Self.paintOrderBit) != 0 {
         guard let po: ExactScenePaintOrder = snapshot.row(id, .paintorder),
-          po.rank <= 1, po.isolated == 0
+          po.rank >= 0, po.rank <= 1, po.isolated == 0
         else { return nil }
       }
 
@@ -972,7 +961,7 @@ final class RowRasterHost {
       }
 
       var ownClipRadius: CGFloat = 0
-      if (mask & (1 << 8)) != 0, let p: ExactScenePaint = snapshot.row(id, .paint) {
+      if (mask & Self.paintBit) != 0, let p: ExactScenePaint = snapshot.row(id, .paint) {
         let uniformRadii =
           p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
           && p.top_left_x == p.bottom_right_x && p.top_left_x == p.bottom_left_x
@@ -1048,11 +1037,11 @@ final class RowRasterHost {
         let text = snapshot.text(id)
         let fontSize = CGFloat(snapshot.font(id) ?? view.font)
         let inkRow: ExactSceneTextColour? =
-          (mask & (1 << 10)) != 0 ? snapshot.row(id, .textcolour) : nil
+          (mask & Self.textColourBit) != 0 ? snapshot.row(id, .textcolour) : nil
         let inkRaw = inkRow.map { dark ? $0.dark : $0.light } ?? (dark ? 0xFFFF_FFFF : 0x0000_00FF)
         let color = unpackRGBA(inkRaw)
         let textStyle: RowRasterTextStyle
-        if (mask & (1 << 13)) != 0 {
+        if (mask & Self.textStyleBit) != 0 {
           guard let parsed = rowRasterTextStyle(snapshot, id) else { return nil }
           textStyle = parsed
         } else {
@@ -1064,7 +1053,7 @@ final class RowRasterHost {
           UInt64(textStyle.weight) | (UInt64(textStyle.alignment) << 12)
             | (UInt64(textStyle.clamp) << 16) | (textStyle.italic ? 1 << 32 : 0)
             | (textStyle.ellipsis ? 1 << 33 : 0) | (textStyle.tabularNums ? 1 << 34 : 0)
-            | (textStyle.rtl ? 1 << 35 : 0))
+            | (textStyle.rtl ? 1 << 35 : 0) | (textStyle.monospace ? 1 << 36 : 0))
         if let lh = textStyle.lineHeight { mix(UInt64(lh.bitPattern)) }
         for b in text.utf8 { mix(UInt64(b)) }
         items.append(
@@ -1072,7 +1061,21 @@ final class RowRasterHost {
       }
 
       let kids = snapshot.children(id)
-      for child in kids.reversed() {
+      let orderedKids: [UInt32]
+      if kids.count > 1,
+        kids.contains(where: {
+          (exact_snapshot_node_table_mask(snapshot.raw, $0) & Self.paintOrderBit) != 0
+        })
+      {
+        orderedKids = kids.enumerated().sorted { a, b in
+          let ra = (snapshot.row(a.element, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0
+          let rb = (snapshot.row(b.element, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0
+          return ra == rb ? a.offset < b.offset : ra < rb
+        }.map(\.element)
+      } else {
+        orderedKids = kids
+      }
+      for child in orderedKids.reversed() {
         stack.append((child, rect.origin, ownClipRadius))
       }
     }
@@ -1476,3 +1479,12 @@ private func rowRasterWarmAsset<T: UIView>(
 
 @inline(__always)
 private func rowRasterCancelAsset<T: UIView>(_: T, _: NSString, _: UUID) {}
+
+@inline(__always)
+private func rowRasterImageTableMask() -> UInt64 {
+  #if IMAGES
+    (1 << SceneTable.imagesource.rawValue) | (1 << SceneTable.imagestyle.rawValue)
+  #else
+    0
+  #endif
+}

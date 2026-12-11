@@ -12,6 +12,7 @@ use std::{fs, process::Command};
 
 const RUNTIME_HARNESS_SWIFT: &str = r#"
 import CoreGraphics
+import CoreText
 import Foundation
 
 @main
@@ -213,6 +214,40 @@ struct RowRasterRuntimeTests {
     precondition(
       shelf.cachedCount == 0 && shelf.residentBytes == 0,
       "resting trim must reclaim unpinned tiles"
+    )
+
+    // 4. Monospace font rendering and RowRasterRenderCache key separation between sans and monospace.
+    let fontCache = RowRasterRenderCache()
+    let sansStyle = RowRasterTextStyle(weight: 400, monospace: false)
+    let monoStyle = RowRasterTextStyle(weight: 400, monospace: true)
+    guard let sansFont = fontCache.font(size: 16, style: sansStyle),
+      let monoFont = fontCache.font(size: 16, style: monoStyle)
+    else {
+      fatalError("expected both sans and monospace CTFonts")
+    }
+    precondition(
+      (CTFontCopyPostScriptName(sansFont) as String)
+        != (CTFontCopyPostScriptName(monoFont) as String),
+      "sans and monospace styles must resolve distinct cached fonts"
+    )
+    let monoSnap = RowRasterSnapshot(
+      key: RowRasterKey(contentDigest: 105, envEpoch: 1, widthPx: 200, heightPx: 60),
+      sizePt: CGSize(width: 100, height: 30),
+      scale: 2.0,
+      isOpaque: false,
+      items: [
+        .styledText(
+          rect: CGRect(x: 0, y: 0, width: 100, height: 30),
+          text: "012345",
+          fontSize: 16,
+          style: monoStyle,
+          color: RowRasterRGBA(r: 1, g: 1, b: 1, a: 1)
+        )
+      ]
+    )
+    precondition(
+      RowRasterPainter.render(monoSnap, cache: fontCache) != nil,
+      "monospace styled text must render cleanly"
     )
 
     print("ROW_RASTER_RUNTIME_TESTS_PASSED")

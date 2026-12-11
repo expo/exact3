@@ -362,6 +362,7 @@ grow = [
   [74, "Clear UILabel attributedText, TypographyApplied cache, and rounded layer clipping on recycle and before textAlignment/lineBreakMode/plain-text updates across apple/swift/{RowRecycle,Typography,TextStyle,Button,Href,Style}.swift with generated Links.swift hooks."],
   [153, "Propagate live UIKit .pageSheet container bounds via exact_session_set_modal_bounds from SceneContent layout, modal chrome, and detent changes through sheet-selected Links.swift hooks across apple/{include,src,swift,tool}."],
   [151, "Link opt-in --features ibex-carrier archives when app.ibc is bundled, export exact_ibex_carrier_pump_session, wire Links.swift IbexCarrierHost lifecycle hooks into ScreenController/SessionView, and re-fit non-routed SessionViews in ScreenController.viewSafeAreaInsetsDidChange (LLP 1208, P9)."],
+  [59, "Derive RowRasterHost table bitmasks from SceneTable, ignore RowTemplate metadata in exact_snapshot_node_table_mask, admit bounded PaintOrder (0..=1) with sibling rank sorting, support monospace font families (5/6) with digest hashing and .system fallback, and add row-raster tests (LLP 1250.002)."],
 ]
 
 [[piece]]
