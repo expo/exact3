@@ -58,8 +58,8 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
   }
 });
 
-// Give the twelve authored rows of Look Rows a real sprite sheet from Easel. The package
-// name exists only in this game, so a description built in the engine cannot pass.
+// Only the authored rows name the sprite sheet. The game also declares a separate
+// picture in Rust. Both must reach the catalogue through the same check.
 function paintedGame(dir) {
   const fixture = join(ENGINE, 'game/fixtures/look-rows');
   mkdirSync(join(dir, 'examples'), { recursive: true });
@@ -86,15 +86,19 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] 
 `;
   writeFileSync(join(dir, 'Cargo.toml'), ownManifest(manifest, Bun.TOML.parse(read(ENGINE, 'game/Cargo.toml')), commit));
   cpSync(join(fixture, 'content'), join(dir, 'styles'), { recursive: true });
+  const scene = join(dir, 'styles/picture.scene');
+  writeFileSync(scene, read(scene).replaceAll('width: 1.0', 'width: 1.0, picture: "art/keeper.png"'));
   cpSync(join(fixture, 'web/index.html'), join(dir, 'web/index.html'));
-  for (const file of ['manifest', 'art/keeper.png', 'art/keeper.png.import']) {
+  for (const file of ['manifest', 'art/keeper.png', 'art/keeper.png.import', 'art/sign.png']) {
     cpSync(join(ENGINE, 'game/fixtures/easel/assets', file), join(dir, 'artwork', file));
   }
   const source = read(fixture, 'src/lib.rs').split('impl WebGame for Picture')[0]
+    .replace('Default, Data)]\npub struct Size', 'Data)]\npub struct Size')
+    .replace('pub width: f32,', 'pub width: f32, pub picture: exact_game_asset::Picture,')
     .replace('let _ = description;', 'description.declare(ASSETS);')
     .replace('Registration::new().list(list()).list(exact_game_2d::list())', 'exact_game_asset::register($&)')
-    .replace('Sprite::cell(0, ', 'Sprite::of(KEEPER).frame(_body.0 % 4).size(')
-    + `exact_game_asset::assets! { KEEPER: exact_game_asset::Picture = "art/keeper.png", facts(frames); }
+    .replace('Sprite::cell(0, ', 'Sprite::of(size.picture).frame(_body.0 % 4).size(')
+    + `exact_game_asset::assets! { SIGN: exact_game_asset::Picture = "art/sign.png", facts(frames); }
 exact_game_web::export!(Picture, supplied);
 exact_game_web::export_looks!(Listed);
 exact_game_web_pictures::export!(Picture);
@@ -140,10 +144,12 @@ async function frame(dist, development) {
     put(bytes('assets/catalogue'));
     call('shelve');
     const wanted = output();
-    assert.equal(wanted.length, 8);
-    const digest = wanted.readBigUInt64LE();
-    put(bytes('assets/records/' + digest.toString(16).padStart(16, '0')));
-    call('record', digest);
+    assert.equal(wanted.length, 16);
+    for (let offset = 0; offset < wanted.length; offset += 8) {
+      const digest = wanted.readBigUInt64LE(offset);
+      put(bytes('assets/records/' + digest.toString(16).padStart(16, '0')));
+      call('record', digest);
+    }
     assert.equal(!!w.looks, development);
     if (development) {
       put(bytes('looks'));
@@ -166,14 +172,20 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   const build = (...flags) => {
     const result = Bun.spawnSync([process.execPath, 'game/web/build.mjs', '--game', dir, ...flags], {
       cwd: ENGINE, stdout: 'pipe', stderr: 'pipe',
-      env: { ...process.env, GAME_WEB_DIST: dist, CARGO_TARGET_DIR: join(dir, 'outside') },
+      env: { ...process.env, GAME_WEB_DIST: dist, RUSTUP_TOOLCHAIN: 'nightly', CARGO_TARGET_DIR: join(dir, 'outside') },
     });
     assert.equal(result.exitCode, 0, result.stderr.toString());
     return JSON.parse(read(dist, 'bytes.json'));
   };
+  const manifest = join(dir, 'Cargo.toml'), pinned = read(manifest);
+  writeFileSync(manifest, pinned.replace(commit, '0'.repeat(40)));
+  assert.throws(() => build('--development'), /engine checkout is at .*Cargo.toml names 0{40}/);
+  writeFileSync(manifest, pinned);
   const scene = join(dir, 'styles/picture.scene'), text = read(scene);
   writeFileSync(scene, text.replace('width: 1.0', 'width: broken'));
   assert.throws(() => build('--development'), /picture\.scene:9:/);
+  writeFileSync(scene, text.replace('art/keeper.png', 'art/absent.png'));
+  assert.throws(() => build('--development'), /picture\.scene:9:.*A-missing.*absent\.png/);
   writeFileSync(scene, text);
   const picture = join(dir, 'artwork/art/keeper.png'), png = readFileSync(picture);
   rmSync(picture);
@@ -192,8 +204,8 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   assert.deepEqual(release.assets, dev.assets);
   assert.deepEqual(readdirSync(join(dist, 'assets')).sort(), ['catalogue', 'catalogue.paths', 'facts', 'records']);
   const records = readdirSync(join(dist, 'assets/records'));
-  assert.equal(records.length, 1);
-  const files = ['catalogue', 'catalogue.paths', 'facts', `records/${records[0]}`];
+  assert.equal(records.length, 2);
+  const files = ['catalogue', 'catalogue.paths', 'facts', ...records.map(name => `records/${name}`)];
   assert.equal(release.assets.raw, files.reduce((sum, file) => sum + readFileSync(join(dist, 'assets', file)).length, 0));
   assert(!release.files.some(row => row.file.startsWith('assets/')));
   assert.equal(JSON.parse(read(dir, 'page-records.json'))['painted-game-stable'].total, release.total.brotli);
