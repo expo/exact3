@@ -1250,3 +1250,81 @@ component App:
         "unbaked virtualized list must not defer initial mount behind tx_lazy wake-up door"
     );
 }
+
+#[test]
+fn dynamic_asset_collection_ignores_unrelated_text_and_remote_url_templates() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // 1. Unrelated UI text starting with `assets/` and a remote template URL containing
+    //    `/assets/product/` must NOT be treated as missing local asset files.
+    let app = tmp.path().join("remote-template");
+    let out = tmp.path().join("dist");
+    write(
+        &app,
+        "app.json",
+        r#"{"name":"Remote","lang":"en","app":{"id":"dev.exact.remote","name":"Remote"}}"#,
+    );
+    write(
+        &app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+
+component App:
+  state base = "http://127.0.0.1:4747"
+  state itemId = "prod_0001"
+  view:
+    column:
+      text "assets/example.png"
+      text "/assets/product/"
+      image `${base}/assets/product/${itemId}/main.bmp?size=256` alt="Product" width=160 height=160
+"#,
+    );
+    let env = build(&Build {
+        app,
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(
+        env.exit_code, 0,
+        "remote image template and unrelated assets/ text must build cleanly: {:?}",
+        env.findings
+    );
+    assert!(out.join("index.html").is_file());
+
+    // 2. W1 negative control: a missing local asset actually reachable from a dynamic image
+    //    binding is still refused fail-closed.
+    let bad = tmp.path().join("missing-dynamic");
+    let bad_out = tmp.path().join("bad-dist");
+    write(
+        &bad,
+        "app.json",
+        r#"{"name":"Missing","lang":"en","app":{"id":"dev.exact.missing","name":"Missing"}}"#,
+    );
+    write(
+        &bad,
+        "app.contract",
+        r#"type Photo = { id: string, file: string }
+routes nav:
+  home "/" render=build
+component App:
+  state photos: Photo[] = [Photo(id="m", file="assets/does-not-exist.png")]
+  view:
+    column:
+      for p in photos key=p.id:
+        image p.file alt=p.id width=40 height=40
+"#,
+    );
+    let refused = build(&Build {
+        app: bad,
+        out: bad_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_ne!(
+        refused.exit_code, 0,
+        "missing local asset referenced by dynamic image must still be refused"
+    );
+    assert!(!bad_out.exists(), "refused build must not publish output");
+}

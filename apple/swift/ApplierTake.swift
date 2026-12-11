@@ -45,6 +45,7 @@ extension SessionView {
       opening?.attempts += 1
     #endif
     fieldCompletionDidRun(session)
+    _ = pumpIbexCarrier(self)
     #if CANVAS
       let taken = exact_canvas_take(session)
     #else

@@ -137,6 +137,7 @@ grow = [
   [17, "Admit bare TypeKind::List resources with mutations on static-web routes and disable coldPatch/tx_lazy deferral when a plan contains a virtualized list."],
   [478, "Harden static-web inline script/style escaping, app_data_esm AST purity and post-commit dispatch, null-attribute removal on modal/recycled rows, SDUI CSP/CSSOM publishing, markdown URL admission, delivery Object.hasOwn, and motion CSS sanitization."],
   [236, "Fix Web P2 SDUI cancellation/cold-log/IME/BigInt/frame parity, route guard rollback cloning, lazy-click disabled/radio replay, embed AbortSignal/byId escaping, bytecode-scoped dynamic asset reachability, auth tab-fence TTL and refusal retry cap, and BroadcastChannel/template hardening."],
+  [7, "Skip Opcode::Concat template fragments and trailing-slash prefixes in web/src/assets.rs::dynamic_asset_sources so remote URL templates like ${base}/assets/product/${id}/main.bmp are not misclassified as local files."],
 ]
 
 [[piece]]
@@ -371,6 +372,7 @@ grow = [
   [59, "Derive RowRasterHost table bitmasks from SceneTable, ignore RowTemplate metadata in exact_snapshot_node_table_mask, admit bounded PaintOrder (0..=1) with sibling rank sorting, support monospace font families (5/6) with digest hashing and .system fallback, and add row-raster tests (LLP 1250.002)."],
   [183, "Classify UIKit/core-plan admission refusals as apple.check-failed (exit 1) and add opt-in Apple BoxShadowHost (apple/shadow/BoxShadowHost.swift) with Links.swift hooks and P9 zero-symbol isolation."],
   [445, "Fix Apple P0 FFI empty-text read, WorkerSession shown/carrier/timer/kept support and feature guards, gesture C header ABI, image-reports features, CoreText WhiteSpace enum, and account-origin record hardening."],
+  [1, "Pump opt-in ibex-carrier inside SessionView.take() before exact_session_take so chained app.ts resources resolve immediately after async HTTP/timer deliveries (LLP 1208)."],
 ]
 
 [[piece]]

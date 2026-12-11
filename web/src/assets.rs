@@ -154,7 +154,10 @@ fn dynamic_asset_sources(
             return;
         }
         let trimmed = s.trim_start_matches('/').split(['?', '#']).next().unwrap();
-        if trimmed.starts_with("assets/") && trimmed.len() > "assets/".len() {
+        if trimmed.starts_with("assets/")
+            && trimmed.len() > "assets/".len()
+            && !trimmed.ends_with('/')
+        {
             out.push(s.to_owned());
         }
     }
@@ -274,9 +277,13 @@ fn dynamic_asset_sources(
     }
 
     while let Some((code, arm)) = w.pending.pop() {
-        for ins in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
+        let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(code))
+            .flatten()
+            .collect();
+        let has_concat = ops.iter().any(|ins| ins.op == Opcode::Concat);
+        for ins in ops {
             match ins.op {
-                Opcode::Str => {
+                Opcode::Str if !has_concat => {
                     push_candidate(&mut out, plan.str(StrId(ins.args[0] as u32)));
                 }
                 Opcode::LoadDerive => {

@@ -318,3 +318,125 @@ public func exactSwiftVerifyIbexCarrier(\n\
         Value::str("1:HELLO")
     );
 }
+
+#[test]
+fn chained_http_reply_triggers_dependent_ibex_carrier_resource_and_applier_pumps_in_take() {
+    use exact_engine_api::{Engine, Reply};
+
+    unsafe extern "C" fn measure_stub(
+        _: *const u8,
+        len: usize,
+        _: f32,
+        _: f32,
+        out: *mut exact_scene::Metrics,
+    ) {
+        *out = exact_scene::Metrics {
+            width: (len as f32) * 8.0,
+            height: 20.0,
+            baseline: 16.0,
+        };
+    }
+
+    let contract_src = r#"
+type Payload = {
+  count: number,
+}
+type Summary = {
+  label: string,
+}
+source fetchCount() -> Payload:
+  url "http://127.0.0.1:4747/count"
+
+component App:
+  resource payload = fetchCount() as shape Payload else empty()
+  resource summary = formatCount(payload.count) as shape Summary else empty()
+  view:
+    text summary.label
+"#;
+    let ts_src = r#"
+export function formatCount(count: number): { label: string } {
+  return { label: `items=${count}` };
+}
+"#;
+    let plan_bytes = contract::compile(contract_src).expect("compile").encode();
+    let ibc = compile_module("app.ts", ts_src).expect("compile ibc");
+    let raw = unsafe {
+        exact_apple_session::exact_session_create(
+            plan_bytes.as_ptr(),
+            plan_bytes.len(),
+            1,
+            390.0,
+            844.0,
+            16.0,
+            Some(measure_stub),
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(!raw.is_null());
+    let session = unsafe { &mut *raw.cast::<exact_apple_session::Session>() };
+    assert!(session.open("/"));
+    let mut carrier =
+        AppleIbexCarrier::open(&plan_bytes, ibc.bytes, EngineConfig::default()).unwrap();
+
+    // Initial pump answers formatCount(0) before HTTP arrives.
+    assert!(exact_apple_session::ibex_carrier::pump_session_calls(
+        session,
+        &mut carrier
+    ));
+    let rev1 = session.take().expect("initial revision");
+    let ack1 = exact_engine_api::Acknowledgement {
+        session: rev1.header.session,
+        revision: rev1.header.revision,
+        generation: rev1.header.generation,
+    };
+    assert!(session.acknowledge_revision(ack1));
+
+    // Deliver the async HTTP reply; this schedules a chained app-source call to formatCount(7).
+    let work = session.engine().unwrap().take_work();
+    assert_eq!(work.len(), 1);
+    let verdict = session.engine().unwrap().deliver(
+        &work[0].capability,
+        Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#"{"count":7}"#.to_vec(),
+        },
+    );
+    assert_eq!(verdict, exact_engine_api::Verdict::Accepted);
+
+    // Pumping ibex-carrier before taking the next revision answers the chained call.
+    assert!(
+        exact_apple_session::ibex_carrier::pump_session_calls(session, &mut carrier),
+        "dependent app.ts resource must be pumped after HTTP delivery"
+    );
+    let rev2 = session
+        .take()
+        .expect("revision after HTTP + chained ibex pump");
+    assert!(rev2.header.revision > rev1.header.revision);
+
+    // Source contract: ApplierTake.swift must call pumpIbexCarrier(self) inside take() before
+    // exact_session_take / exact_canvas_take so async HTTP/timer deliveries trigger chained calls.
+    let applier_take = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/swift/ApplierTake.swift"
+    ))
+    .unwrap();
+    let take_body = applier_take
+        .split("func take() {")
+        .nth(1)
+        .expect("func take()");
+    let pump_pos = take_body
+        .find("pumpIbexCarrier(self)")
+        .expect("take() must pump ibex carrier");
+    let session_take_pos = take_body
+        .find("exact_session_take(session)")
+        .expect("exact_session_take(session)");
+    assert!(
+        pump_pos < session_take_pos,
+        "pumpIbexCarrier(self) must run before exact_session_take(session)"
+    );
+
+    unsafe {
+        exact_apple_session::exact_session_free(raw);
+    }
+}
