@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
 
+export async function checkSavedKeys(page, open, previous) {
+  const keys = () => page.evaluate(() => window.game.then(g => g.settings().keys));
+  assert.deepEqual(await keys(), { ...previous, KeyV: 'look', KeyC: 'closeup' });
+  const custom = { ...previous, KeyQ: 'jump' };
+  await page.evaluate(bindings => window.game.then(g => g.rebind(bindings)), custom);
+  await open();
+  assert.deepEqual(await keys(), custom);
+}
+
 /** Read both the world's publication and the controls it updates on the held page. */
 export async function checkStyle(page, settle, advance) {
   const expectStyle = async (look, closeup) => {
