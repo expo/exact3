@@ -10,7 +10,8 @@ import { deliveries, prove, run, test } from './tool.mjs';
 export async function stableAllowance(engine, tier) {
   const records = JSON.parse(readFileSync(join(engine, 'game/web/bytes-recorded.json'), 'utf8'));
   for (const kind of readdirSync(join(engine, 'game/starter')).filter(kind => existsSync(join(engine, 'game/starter', kind, 'page.mjs'))).sort()) {
-    const starter = (await import(join(engine, 'game/starter', kind, 'page.mjs'))).default, allowed = records[`${starter.name}-stable`]?.tierAllowance;
+    const starter = (await import(join(engine, 'game/starter', kind, 'page.mjs'))).default;
+    const allowed = records[starter.record?.stable || `${starter.name}-stable`]?.tierAllowance;
     if (starter.tier === tier && allowed) return ['--record-allowance', String(allowed.bytes), allowed.for];
   }
   return [];
