@@ -11,7 +11,7 @@ pub fn plan_uses_custom_fonts(p: &Plan) -> bool {
 }
 
 /// Whether `p` binds `font-family` (including built-in generic families like `monospace`/`serif`)
-/// or `font-style` (`italic`), used by mobile builds to enable `exact_typography` projection.
+/// or `font-style` (`italic`), used by Apple builds to enable `exact_typography` projection.
 pub fn plan_uses_font_typography(p: &Plan) -> bool {
     if plan_uses_custom_fonts(p) {
         return true;
@@ -22,6 +22,17 @@ pub fn plan_uses_font_typography(p: &Plan) -> bool {
         b.kind == exact_plan::BindingKind::Style
             && (b.id == font_family_id || b.id == font_style_id)
     })
+}
+
+/// Whether an Android build of `p` needs `exact_typography`: without it the host is never sent
+/// `font-family`, `font-style`, `font-variant-numeric` or `line-height`.
+pub fn plan_uses_android_typography(p: &Plan) -> bool {
+    use exact_kernel_style::StyleId::{FontVariantNumeric, LineHeight};
+    plan_uses_font_typography(p)
+        || p.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && [FontVariantNumeric as u16, LineHeight as u16].contains(&b.id)
+        })
 }
 
 /// Serialize custom font stacks (`index >= 8`) and declared family face records from `plan`

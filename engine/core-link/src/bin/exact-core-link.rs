@@ -28,7 +28,7 @@ fn main() {
             "--has-clock" => !exact_core_plan::never_wakes(&plan),
             "--has-video" => exact_core_link::plan_uses_video(&plan),
             "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
-            "--has-font-typography" => exact_core_link::plan_uses_font_typography(&plan),
+            "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
             "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
             "--has-dialogs" => exact_core_link::plan_uses_dialogs(&plan),
             _ => exact_core_link::plan_needs_tier2_text(&plan),

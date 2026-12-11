@@ -1460,3 +1460,21 @@ fn hostless_nowrap_intrinsic_width_collapses_white_space() {
         assert_eq!(layout.rect.width, width * 64, "{text:?}");
     }
 }
+
+/// Android builds without `exact_typography` unless the plan binds a style that needs it.
+#[test]
+fn a_style_only_a_typography_build_carries_selects_it_on_android() {
+    let selects = |style: &str| {
+        let source = format!("component App:\n  view:\n    text \"1\" {style}\n");
+        exact_core_link::plan_uses_android_typography(&contract::compile(&source).unwrap())
+    };
+    for style in [
+        "font-family=\"monospace\"",
+        "font-style=\"italic\"",
+        "font-variant-numeric=\"tabular-nums\"",
+        "line-height=20",
+    ] {
+        assert!(selects(style), "{style} is dropped");
+    }
+    assert!(!selects("font-size=20 font-weight=600"));
+}

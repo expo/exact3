@@ -21,8 +21,8 @@ mod style;
 pub mod tier2;
 
 pub use fonts::{
-    plan_uses_custom_fonts, plan_uses_font_typography, plan_uses_select,
-    serialize_custom_font_stacks,
+    plan_uses_android_typography, plan_uses_custom_fonts, plan_uses_font_typography,
+    plan_uses_select, serialize_custom_font_stacks,
 };
 pub use predicates::{
     plan_uses_color_scheme, plan_uses_dialogs, plan_uses_host_commands, plan_uses_material,
