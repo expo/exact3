@@ -960,6 +960,8 @@ mod dev_tests {
     about "/about" render=build
     item "/items/:id"
   notfound render=build
+  redirect "/old/:id" -> item
+  redirect "/info" -> about
 
 component Example:
   view:
@@ -1041,9 +1043,17 @@ component Example:
         assert_eq!(status, 200);
         assert!(item_html.contains("/__exact_dev/version"));
 
-        let (status, headers, _) = http_get(port, "/%61%62%6F%75%74");
-        assert_eq!(status, 308);
-        assert!(headers.contains("Location: /about"), "{headers}");
+        for (from, status, to) in [
+            ("/%61%62%6F%75%74", 308, "/about"),
+            ("/info", 302, "/about"),
+            ("/old/red%20bag?q=2", 302, "/items/red%20bag?q=2"),
+        ] {
+            let (actual, headers, _) = http_get(port, from);
+            assert_eq!(actual, status);
+            assert!(headers
+                .lines()
+                .any(|line| line == format!("Location: {to}")));
+        }
 
         let (status, _, not_found_html) = http_get(port, "/does/not/exist");
         assert_eq!(status, 404);
