@@ -1,0 +1,14 @@
+# Static web asset pipeline silently skips non-literal `image` sources (e.g. `image p.file`)
+
+**Status:** Open
+**Systems:** Static web emitter (`web/src/assets.rs`)
+**Author:** dogfood
+**Date:** 2026-12-10
+**Severity:** P2
+
+### Summary
+Discovered in Round 3 (`r3-01-asset-gallery.md`):
+`web/src/assets.rs::collect` only publishes local `assets/*` files when `ImageSource` lowers to a constant `Expr::Text` literal. A data-driven `image p.file` inside a `for` loop is silently skipped (no error, no published asset bytes, no intrinsic dimensions), leaving broken image URLs in `dist/`.
+
+### Expected behavior
+Either resolve static `data` expression image paths against `assets/` at build time or fail loudly with an actionable diagnostic instead of silently skipping them (P13).
