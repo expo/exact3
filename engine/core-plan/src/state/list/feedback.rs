@@ -331,10 +331,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             [1.0, 1.0]
         } else if step.abs() >= height * 0.45 {
             if step > 0.0 {
-                let boost = ((step / height) * 1.15).clamp(1.4, 2.6);
+                let boost = ((step / height) * 1.35).clamp(1.5, 3.2);
                 [1.0, boost]
             } else {
-                let boost = (((-step) / height) * 1.15).clamp(1.4, 2.6);
+                let boost = (((-step) / height) * 1.35).clamp(1.5, 3.2);
                 [boost, 1.0]
             }
         } else if step.abs() < 1.0 {

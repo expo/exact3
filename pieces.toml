@@ -390,6 +390,7 @@ grow = [
   [100, "Preserve bounded detached in-flight remote image downloads into decoded/disk cache on scroll-past, order hero assets ahead of thumbnails, and defer off-screen remote warming during fast scrolling."],
   [72, "Defer off-screen loading=lazy UIKit image fetches via SceneFlag.imageLazy with scroll rebalance hook, gate SafariServices launchLink to device builds, invalidate FrameObserver without --tree, and add opt-in prebuild --ibex-carrier."],
   [82, "Enable off-main CoreEngine worker for release device translate+clock apps and add pure-pixel TransformHost.applyPixelOnlyDelta fast path."],
+  [79, "Add bounded priority-split network fetch gate in ImageLoader (24 visible / 6 lookahead), velocity-gated remote warming in RasterRowHostView, and wider RowRaster guard band for 48k-96k pt/s scroll."],
 ]
 
 [[piece]]

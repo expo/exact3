@@ -131,6 +131,7 @@ extension RowRasterHost {
     let port = scroll.bounds.height
     let visMin = scroll.contentOffset.y - port * 0.5
     let visMax = scroll.contentOffset.y + port * 1.5
+    let vel = currentScrollVelocity(scrollId)
     var ready: [(rowId: UInt32, nodeGeneration: UInt32)] = []
     for (rowId, entry) in deferredAssetRepaints where entry.scrollId == scrollId {
       guard let rowNode = scene.node(rowId),
@@ -140,6 +141,7 @@ extension RowRasterHost {
         deferredAssetRepaints.removeValue(forKey: rowId)
         continue
       }
+      if vel >= 10_000 { continue }
       if rowNode.frame.maxY >= visMin && rowNode.frame.minY <= visMax {
         ready.append((rowId, entry.nodeGeneration))
       }
@@ -212,19 +214,23 @@ extension RowRasterHost {
     cancelWarmAssets(rowId, view: view)
     let onScreen: Bool
     let skipRemoteLookahead: Bool
+    let scrollVel: CGFloat
     if let scene = view.snapshot, let rowNode = scene.node(rowId) {
       let scrollId = scene.parent(rowId)
       if scrollId >= 0, let scroll = view.views[UInt32(scrollId)] as? UIScrollView,
         scroll.bounds.height > 0
       {
         onScreen = !isFarOffscreen(rowFrame: rowNode.frame, scroll: scroll)
-        skipRemoteLookahead = !onScreen && currentScrollVelocity(UInt32(scrollId)) >= 2_500
+        scrollVel = currentScrollVelocity(UInt32(scrollId))
+        skipRemoteLookahead = (!onScreen && scrollVel >= 1_500) || scrollVel >= 10_000
       } else {
         onScreen = true
+        scrollVel = 0
         skipRemoteLookahead = false
       }
     } else {
       onScreen = true
+      scrollVel = 0
       skipRemoteLookahead = false
     }
     // Sort larger images (e.g. hero photos) before small thumbnails so visible hero regions

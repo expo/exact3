@@ -148,6 +148,11 @@ final class RowRasterHost {
     if !anyActive {
       host.shelf.trimRestingTo(targetBytes: host.shelf.maxBytes / 4)
       host.upgradeDraftTilesIfNeeded(view: view)
+      if !host.deferredAssetRepaints.isEmpty,
+        let scroll = view.views[scrollId] as? UIScrollView
+      {
+        host.flushDeferredAssetRepaints(view: view, scroll: scroll)
+      }
     }
   }
 
@@ -429,7 +434,7 @@ final class RowRasterHost {
     let port = scroll.bounds.height
     guard port > 0 else { return }
     let vel = currentScrollVelocity(scrollId)
-    let guardBand: CGFloat = max(48, min(640, vel * 0.03))
+    let guardBand: CGFloat = max(48, min(1200, vel * 0.025))
     let visMin = scroll.contentOffset.y - guardBand
     let visMax = scroll.contentOffset.y + port + guardBand
     var urgent: [UInt32] = []

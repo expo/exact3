@@ -303,6 +303,12 @@ extension ImageLoader.Flight {
     return cancelled
   }
 
+  func currentTrackedPriority() -> ImagePriority {
+    lock.lock()
+    defer { lock.unlock() }
+    return trackedPriority
+  }
+
   func setEffectivePriority(_ priority: ImagePriority) {
     lock.lock()
     trackedPriority = priority
@@ -342,12 +348,12 @@ extension ImageLoader.Flight {
   /// Preserves an in-flight download when it has already been dispatched so high-latency /
   /// lossy scroll-past does not cancel and re-download the same URL from scratch.
   /// Bounded by `maxDetached` to keep socket slots free for newly visible rows.
-  func shouldPreserveInFlight(activeDetached: Int, maxDetached: Int = 16) -> Bool {
+  func shouldPreserveInFlight(activeDetached: Int, maxDetached: Int = 12) -> Bool {
     lock.lock()
     defer { lock.unlock() }
     guard !cancelled, let t = task, t.state == .running else { return false }
     guard activeDetached < maxDetached else { return false }
-    return t.countOfBytesReceived > 0 || t.response != nil || t.countOfBytesSent > 0
+    return true
   }
 
   func receivedByteCount() -> Int64 {
@@ -416,8 +422,58 @@ extension ImageLoader {
           break
         }
       }
-      // Dispatch cache-miss task directly off-main under `flight.lock` so callers that block
-      // the main thread waiting for initial HTTP arrival (`ImageReuse.sameTurn`) never deadlock.
+      // Queue cache-miss tasks behind a bounded priority gate (`maxConcurrentNetworkFetches`)
+      // so off-screen rows never flood URLSession's socket queue ahead of visible rows on
+      // high-latency / lossy networks, and cancelling a queued row never hits the server.
+      self.enqueueNetworkFetch(url, flight, revalidating: revalidating)
+    }
+  }
+
+  func enqueueNetworkFetch(
+    _ url: URL, _ flight: Flight, revalidating: ImageDiskCache.CachedEntry?
+  ) {
+    fetchLock.lock()
+    if !flight.isCancelled() {
+      flight.networkPending = true
+      pendingNetworkFetches.append((url, flight, revalidating))
+    }
+    fetchLock.unlock()
+    drainNetworkFetches()
+  }
+
+  func releaseNetworkFetchSlot() {
+    fetchLock.lock()
+    if activeNetworkFetches > 0 { activeNetworkFetches -= 1 }
+    fetchLock.unlock()
+    drainNetworkFetches()
+  }
+
+  func drainNetworkFetches() {
+    while true {
+      fetchLock.lock()
+      pendingNetworkFetches.removeAll { $0.1.isCancelled() }
+      guard activeNetworkFetches < maxConcurrentNetworkFetches, !pendingNetworkFetches.isEmpty
+      else {
+        fetchLock.unlock()
+        return
+      }
+      var bestIdx = 0
+      var bestPrio = pendingNetworkFetches[0].1.currentTrackedPriority()
+      for i in 1..<pendingNetworkFetches.count {
+        let p = pendingNetworkFetches[i].1.currentTrackedPriority()
+        if p >= bestPrio {
+          bestPrio = p
+          bestIdx = i
+        }
+      }
+      let limit =
+        bestPrio >= .visible ? maxConcurrentNetworkFetches : maxConcurrentLookaheadFetches
+      guard activeNetworkFetches < limit else {
+        fetchLock.unlock()
+        return
+      }
+      let (url, flight, revalidating) = pendingNetworkFetches.remove(at: bestIdx)
+      flight.networkPending = false
       guard
         let task = flight.attachTaskIfLive(
           revalidating: revalidating,
@@ -427,9 +483,15 @@ extension ImageLoader {
             t.priority = prio.taskPriority
             return t
           })
-      else { return }
+      else {
+        fetchLock.unlock()
+        continue
+      }
+      activeNetworkFetches += 1
+      fetchLock.unlock()
       self.recordNetworkRequest(url)
       self.delegate.register(task) { [weak self, weak flight] data, response, error in
+        self?.releaseNetworkFetchSlot()
         DispatchQueue.main.async {
           guard let self, let flight, self.flights[url] === flight else { return }
           self.finishFetch(url, flight, data: data, response: response, error: error)

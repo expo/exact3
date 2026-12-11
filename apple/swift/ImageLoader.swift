@@ -34,6 +34,7 @@ final class ImageLoader {
     var inSession = false
     var detached = false
     var lastCacheDemand: (pixels: CGSize, fit: UInt32, scale: CGFloat)?
+    var networkPending = false
 
     var effectivePriority: ImagePriority {
       demands.values.map(\.priority).max() ?? .behind
@@ -46,6 +47,11 @@ final class ImageLoader {
   let backoffEnabled: Bool
   var flights: [URL: Flight] = [:]
   var prefetching: Set<URL> = []
+  let fetchLock = NSLock()
+  var activeNetworkFetches = 0
+  var pendingNetworkFetches: [(URL, Flight, ImageDiskCache.CachedEntry?)] = []
+  let maxConcurrentNetworkFetches = 24
+  let maxConcurrentLookaheadFetches = 6
   private var assetFlights:
     [NSString: (jobId: UUID, waiters: [UUID: (Result<LoadedImage, Error>) -> Void])] = [:]
   var failureBackoff = ImageFailureBackoff()
