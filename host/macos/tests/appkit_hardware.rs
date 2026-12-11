@@ -220,6 +220,27 @@ fn zip_bytes(bundle: &Path, out_zip: &Path) -> u64 {
 }
 
 #[test]
+#[ignore = "runs the macOS text normalizer with the Swift toolchain"]
+fn windows_line_endings_collapse_to_one_space() {
+    let source = include_str!("../swift/Text.swift");
+    let start = source.find("func collapseWhitespace(").unwrap();
+    let end = source.find("private func clampBaselineMac(").unwrap();
+    let program = format!(
+        r#"import Foundation
+{}
+precondition(collapseWhitespace("  Natural\r\n  spacing  ") == "Natural spacing")
+precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")
+"#,
+        &source[start..end]
+    );
+    assert!(Command::new("swift")
+        .args(["-e", &program])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
 #[ignore = "compiles, signs, launches, and measures real macOS .app bundles on Apple hardware (P16)"]
 fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit_floor() {
     let ws = workspace_root();
