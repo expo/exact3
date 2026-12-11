@@ -11,7 +11,7 @@ use exact_game_input::Bindings;
 /// The topic of the backpack's first row a page chooses to be told (a `u32`).
 /// The overview and smooth growth are actions, pressed as their keys press them.
 pub const PAGE: &str = "plant-life.page";
-/// The topic a host sends to select a visual look (`0..4`) or camera mode (`0..3`).
+/// The topic a host sends with a [`ViewStyle`] to select a look and close-up mode.
 pub const STYLE: &str = "plant-life.style";
 
 /// Switchable visual look preset (does not affect simulation state or hash).
