@@ -268,4 +268,25 @@ fn seeded_invalid_mesh_inputs_are_refused() {
     let mut incomplete = MeshBuilder::new();
     incomplete.add_shape(&bad_tri, Vec3::ZERO, Quat::IDENTITY, [255; 4]);
     assert!(incomplete.finish().is_err());
+
+    // Overflowing segment/side/lobe counts must return Err via finish(), never panic.
+    let mut ovf_wire = MeshBuilder::new();
+    ovf_wire.add_sagging_wire(Vec3::ZERO, Vec3::X, 0.1, 0.01, 2, u32::MAX, [255; 4]);
+    assert!(ovf_wire.finish().is_err());
+
+    let mut ovf_wire_seg = MeshBuilder::new();
+    ovf_wire_seg.add_sagging_wire(Vec3::ZERO, Vec3::X, 0.1, 0.01, u32::MAX, 3, [255; 4]);
+    assert!(ovf_wire_seg.finish().is_err());
+
+    let mut ovf_cyl = MeshBuilder::new();
+    ovf_cyl.add_tapered_cylinder(Vec3::ZERO, Vec3::Y, 0.2, 0.1, u32::MAX, true, [255; 4]);
+    assert!(ovf_cyl.finish().is_err());
+
+    let mut ovf_arch = MeshBuilder::new();
+    ovf_arch.add_arched_roof(Vec3::ZERO, 4.0, 4.0, 2.0, u32::MAX, [255; 4]);
+    assert!(ovf_arch.finish().is_err());
+
+    let mut ovf_foliage = MeshBuilder::new();
+    ovf_foliage.add_foliage_cluster(Vec3::ZERO, 1.0, u32::MAX, [0.0, 0.0], 1, [255; 4], [255; 4]);
+    assert!(ovf_foliage.finish().is_err());
 }

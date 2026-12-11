@@ -21,12 +21,22 @@ fn assemble_column_spans(
         let raw = read_span_from_delta(blob, s.offset, s.len, s.span_hash)?;
         let mut r = Reader::new(&raw);
         let run_count = r.count()?;
+        if run_count > r.rest().len() / 8 {
+            return Err(AutosaveError::Corrupt("column span run count truncated"));
+        }
         for _ in 0..run_count {
             let start = r.u32()?;
             let len = r.u32()?;
+            if start.checked_add(len).is_none() {
+                return Err(AutosaveError::Corrupt("column span run overflows u32"));
+            }
             match merged_runs.last_mut() {
-                Some((prev_start, prev_len)) if *prev_start + *prev_len == start => {
-                    *prev_len += len;
+                Some((prev_start, prev_len))
+                    if prev_start.checked_add(*prev_len) == Some(start) =>
+                {
+                    *prev_len = prev_len
+                        .checked_add(len)
+                        .ok_or(AutosaveError::Corrupt("merged column span overflows u32"))?;
                 }
                 _ => merged_runs.push((start, len)),
             }
@@ -59,11 +69,23 @@ pub fn assemble_autosave<S: DurableStore>(
         }
     }
     valid.sort_by_key(|(r, _)| r.generation);
-    let (root, blobs) = valid.pop().ok_or(AutosaveError::NoCommittedRoot)?;
+    while let Some((root, blobs)) = valid.pop() {
+        match assemble_root(&root, &blobs) {
+            Ok(bytes) => return Ok(bytes),
+            Err(AutosaveError::Corrupt(_) | AutosaveError::Decode(_)) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(AutosaveError::NoCommittedRoot)
+}
 
+fn assemble_root(
+    root: &RootImage,
+    blobs: &BTreeMap<u64, Vec<u8>>,
+) -> Result<Vec<u8>, AutosaveError> {
     // 1. Allocator: ONE uncompressed section: u32 len + generations + alive (save.rs:595).
-    let gen_bytes = assemble_column_spans(&root.generations, &blobs)?;
-    let alive_bytes = assemble_column_spans(&root.alive, &blobs)?;
+    let gen_bytes = assemble_column_spans(&root.generations, blobs)?;
+    let alive_bytes = assemble_column_spans(&root.alive, blobs)?;
     let mut alloc_writer = Writer::new();
     alloc_writer.u32(root.allocator_len);
     alloc_writer.raw(&gen_bytes);
@@ -73,7 +95,7 @@ pub fn assemble_autosave<S: DurableStore>(
     // 2. Saved columns: reassemble raw runs+rows, then apply shared lz::compress.
     let mut col_sections: Vec<(u8, Vec<u8>)> = Vec::with_capacity(root.columns.len());
     for col in &root.columns {
-        let raw = assemble_column_spans(&col.spans, &blobs)?;
+        let raw = assemble_column_spans(&col.spans, blobs)?;
         if let Some(packed) = lz::compress(&raw) {
             col_sections.push((COMPACT, packed));
         } else {
@@ -162,4 +184,57 @@ pub fn assemble_autosave<S: DurableStore>(
         w.bytes(bytes);
     }
     Ok(w.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::save::autosave::format::DeltaWriter;
+
+    #[test]
+    fn assemble_column_spans_refuses_u32_overflow_instead_of_panicking() {
+        let mut raw = Writer::new();
+        raw.len(2);
+        raw.u32(u32::MAX - 4);
+        raw.u32(4);
+        raw.u32(u32::MAX);
+        raw.u32(10);
+
+        let mut writer = DeltaWriter::new(1);
+        let (offset, len, span_hash) = writer.push_span(raw.as_bytes());
+        let mut blobs = BTreeMap::new();
+        blobs.insert(1, writer.finish());
+        let spans = vec![SpanRef {
+            first_entity: 0,
+            count: 64,
+            blob_attempt: 1,
+            offset,
+            len,
+            span_hash,
+        }];
+        assert!(matches!(
+            assemble_column_spans(&spans, &blobs),
+            Err(AutosaveError::Corrupt(_))
+        ));
+
+        // Also check merging prev_start + prev_len == start where prev_len + len overflows u32.
+        let mut raw2 = Writer::new();
+        raw2.len(2);
+        raw2.u32(1);
+        raw2.u32(u32::MAX - 1);
+        raw2.u32(u32::MAX);
+        raw2.u32(0);
+        let mut writer2 = DeltaWriter::new(2);
+        let (o2, l2, h2) = writer2.push_span(raw2.as_bytes());
+        blobs.insert(2, writer2.finish());
+        let spans2 = vec![SpanRef {
+            first_entity: 0,
+            count: 64,
+            blob_attempt: 2,
+            offset: o2,
+            len: l2,
+            span_hash: h2,
+        }];
+        assert!(assemble_column_spans(&spans2, &blobs).is_ok());
+    }
 }

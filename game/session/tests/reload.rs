@@ -648,3 +648,68 @@ fn supplied_content_round_trips_through_split_and_adopt_staged() {
     assert_eq!(raw_out, raw_save.as_slice());
     assert!(raw_content.is_none());
 }
+
+#[test]
+fn load_clears_stale_resume_and_probe_fork_and_adopt_staged_forwards_capabilities() {
+    use exact_gpu_device::Capabilities;
+
+    // 1. Session::load must clear pending resume_live releases and any kept probe_fork.
+    let mut s1 = Session::new(1, 0);
+    s1.make(|| Ok(drift_origin())).unwrap();
+    s1.input(InputEvent {
+        at: Tick(0),
+        player: Player(0),
+        kind: InputKind::Pressed("left".into()),
+    })
+    .unwrap();
+    s1.advance(1).unwrap();
+    let save1 = s1.save().unwrap();
+
+    let mut s2 = Session::new(2, 1);
+    s2.make(|| Ok(drift_origin())).unwrap();
+    s2.input(InputEvent {
+        at: Tick(0),
+        player: Player(0),
+        kind: InputKind::Pressed("left".into()),
+    })
+    .unwrap();
+    s2.advance(1).unwrap();
+    let save2 = s2.save().unwrap();
+
+    let mut live = Session::new(3, 2);
+    live.make(|| Ok(drift_origin())).unwrap();
+    live.load(&save1).unwrap();
+    live.resume_live().unwrap();
+    live.probe_fork(default_budget()).unwrap();
+    // Loading save2 must clear both save1's pending resume_live and save1's probe_fork.
+    live.load(&save2).unwrap();
+    assert_eq!(live.take_fork_save().unwrap_err().code(), "E0200");
+    live.advance(1).unwrap();
+    assert_eq!(
+        live.holding_actions().unwrap(),
+        vec![(Player(0), "left".into())],
+        "save2's held control must not be released by save1's stale resume_live"
+    );
+
+    // 2. Session::adopt_staged must forward self.capabilities into Renderer::new.
+    let caps = Capabilities::BASE_INSTANCE | Capabilities::TEXTURE_COMPRESSION_ASTC;
+    fn check_caps(r: &mut exact_game_render_core::Renderer) {
+        let expected = Capabilities::BASE_INSTANCE | Capabilities::TEXTURE_COMPRESSION_ASTC;
+        assert_eq!(
+            r.capabilities(),
+            expected,
+            "adopt_staged must forward Session::capabilities into Renderer::new"
+        );
+    }
+    let origin = || {
+        Ok(Origin::of::<Drift>(
+            ID_A,
+            data::encode(&DriftArgs::default()),
+            DRIFT_SEED,
+            check_caps,
+        ))
+    };
+    let mut staged = Session::new(4, 3);
+    staged.set_capabilities(caps);
+    staged.adopt_staged(origin, &save1, None, true).unwrap();
+}

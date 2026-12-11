@@ -92,21 +92,58 @@ impl StormSky {
         }
     }
 
-    fn validate(&self) {
+    pub fn validate(&self) {
+        let vec3s = [
+            self.toward_sun,
+            self.sun_colour,
+            self.zenith,
+            self.horizon,
+            self.storm_colour,
+            self.horizon_glow_colour,
+        ];
         assert!(
-            self.cloud_base_m.is_finite()
-                && self.cloud_top_m.is_finite()
-                && self.cloud_base_m > 0.0
-                && self.cloud_top_m > self.cloud_base_m,
+            vec3s.iter().flatten().all(|v| v.is_finite()),
+            "StormSky requires finite vector and colour parameters"
+        );
+        assert!(
+            self.origin_xz.iter().all(|v| v.is_finite())
+                && self.storm_axis_xz.iter().all(|v| v.is_finite()),
+            "StormSky requires finite origin_xz and storm_axis_xz"
+        );
+        let scalars = [
+            self.sun_illuminance,
+            self.sun_disc,
+            self.horizon_glow,
+            self.cloud_coverage,
+            self.cloud_density,
+            self.cloud_base_m,
+            self.cloud_top_m,
+            self.cloud_scale,
+            self.cloud_speed,
+            self.silver_lining,
+            self.storm_split,
+            self.min_transmittance,
+            self.tick_hz,
+        ];
+        assert!(
+            scalars.iter().all(|v| v.is_finite()),
+            "StormSky requires finite scalar parameters"
+        );
+        assert!(
+            self.cloud_base_m > 0.0 && self.cloud_top_m > self.cloud_base_m,
             "StormSky requires 0 < cloud_base_m < cloud_top_m"
         );
         assert!(
-            self.cloud_density.is_finite() && self.cloud_density >= 0.0,
+            self.cloud_density >= 0.0,
             "StormSky requires non-negative finite cloud_density"
         );
         assert!(
-            self.cloud_scale.is_finite() && self.cloud_scale > 0.0,
+            self.cloud_scale > 0.0,
             "StormSky requires positive finite cloud_scale"
+        );
+        assert!(
+            self.tick_hz > 0.0,
+            "StormSky requires positive finite tick_hz"
         );
     }
 

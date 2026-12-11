@@ -962,3 +962,178 @@ fn const_fn_number_bitmaps_hold_all_14_glyphs() {
         assert!(rows.iter().any(|&r| r != 0), "glyph {ch:?} is blank");
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
+struct BadHudArgs {
+    case: u8,
+}
+
+mod bad_hud_list {
+    use super::*;
+    components! {
+        resources: [BadHudArgs],
+    }
+}
+
+struct BadHudGame;
+impl Game for BadHudGame {
+    type Args = BadHudArgs;
+    fn registration() -> Registration {
+        Registration::new()
+            .list(bad_hud_list::list())
+            .list(hud_list())
+            .list(exact_game_render_core::list())
+    }
+    fn setup(w: &mut World, args: &BadHudArgs) {
+        w.insert_resource(*args);
+    }
+    fn tick(_: &mut World, _: &Input, _: &BadHudArgs) {}
+    fn present(_: &Read, _: &mut Present, _: &Settings) {}
+    fn view(w: &Read, v: &mut ViewTick) {
+        let case = w.resource::<BadHudArgs>().case;
+        v.camera(Camera::new(Pose::IDENTITY, Lens::orthographic(2.0)));
+        match case {
+            0 => {
+                v.instance("r").look(HudRect::new(
+                    Vec2::new(f32::NAN, 0.0),
+                    Vec2::splat(10.0),
+                    RED,
+                ));
+            }
+            1 => {
+                v.instance("s").look(HudSprite::cell(
+                    0,
+                    Vec2::ZERO,
+                    Vec2::new(f32::INFINITY, 10.0),
+                ));
+            }
+            2 => {
+                v.instance("t")
+                    .look(HudText::new("HI", Vec2::ZERO, 0.0, WHITE));
+            }
+            3 => {
+                v.instance("n")
+                    .look(HudNumber::new(42, Vec2::ZERO, f32::NAN, WHITE));
+            }
+            4 => {
+                v.instance("r")
+                    .look(HudRect::new(Vec2::ZERO, Vec2::splat(10.0), RED).clip([
+                        0.0,
+                        0.0,
+                        f32::NAN,
+                        10.0,
+                    ]));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn screen_hud_forget_view_handles_clipped_views_without_panic_and_reuses_payloads() {
+    use exact_gpu_device::Command;
+
+    // 1. Clipped view forget must not panic with E0219 and must free clip slots for reuse.
+    let cfg = HudScene {
+        clip_mode: 1,
+        ..HudScene::default()
+    };
+    let mut sim = Sim::new::<LitHudGame>(cfg, 1, Identity::default()).unwrap();
+    let mut r = build_lit_renderer(
+        Capabilities::default(),
+        1,
+        200,
+        false,
+        false,
+        SampleCount::One,
+    );
+    // Attach + forget 80 clipped views (> MAX_CLIPS = 64) to prove clips are actually freed.
+    for i in 0..80u32 {
+        let mut v = View::new(
+            ViewId(i),
+            Size {
+                width: 120.0,
+                height: 100.0,
+            },
+            1.0,
+        )
+        .lit();
+        r.advance(&mut sim, &mut [&mut v], 1, &Settings::default());
+        r.forget(ViewId(i));
+    }
+
+    // 2. Unclipped view attach + forget cycles must free payloads instead of growing the GPU buffer.
+    let cfg_unclipped = HudScene {
+        clip_mode: 0,
+        ..HudScene::default()
+    };
+    let mut sim_u = Sim::new::<LitHudGame>(cfg_unclipped, 2, Identity::default()).unwrap();
+    let mut r_u = build_lit_renderer(
+        Capabilities::default(),
+        1,
+        201,
+        false,
+        false,
+        SampleCount::One,
+    );
+    for i in 0..200u32 {
+        let mut v = View::new(
+            ViewId(i),
+            Size {
+                width: 120.0,
+                height: 100.0,
+            },
+            1.0,
+        )
+        .lit();
+        r_u.advance(&mut sim_u, &mut [&mut v], 1, &Settings::default());
+        r_u.forget(ViewId(i));
+    }
+    let mut final_v = View::new(
+        ViewId(999),
+        Size {
+            width: 120.0,
+            height: 100.0,
+        },
+        1.0,
+    )
+    .lit();
+    r_u.advance(&mut sim_u, &mut [&mut final_v], 1, &Settings::default());
+    let frame = r_u.frame(&sim_u, &final_v, 1.0, target(0, 1));
+    let mut hud_payload_sizes = Vec::new();
+    for cmd in &frame.commands {
+        if let Command::CreateBuffer(_, desc) = cmd {
+            if desc.size > 0 && desc.size % 48 == 0 {
+                hud_payload_sizes.push(desc.size);
+            }
+        }
+    }
+    let max_hud_payload = hud_payload_sizes.into_iter().max().unwrap_or(0);
+    // 200 leaked cycles (6 payloads * 48 B each = 57,600 B, rounded up to 2048 * 48 = 98,304 B).
+    // Freeing on forget_view keeps the ScreenHud payload buffer at initial 64-slot capacity (3072 B).
+    assert!(
+        max_hud_payload <= 3072,
+        "ScreenHud payload buffer leaked across forget_view cycles: max 48B-aligned CreateBuffer = {max_hud_payload} B"
+    );
+}
+
+#[test]
+fn screen_hud_refuses_non_finite_or_non_positive_look_fields() {
+    for (case, needle) in [
+        (0u8, "HudRect requires finite"),
+        (1, "HudSprite requires finite"),
+        (2, "must be positive and finite"),
+        (3, "must be positive"),
+        (4, "HUD clip rectangle requires finite"),
+    ] {
+        expect_refusal(needle, || {
+            let mut sim =
+                Sim::new::<BadHudGame>(BadHudArgs { case }, 1, Identity::default()).unwrap();
+            let mut v = view(64, 64, 1.0);
+            let mut r = Renderer::for_post(Capabilities::default(), 1, 210 + case as u64);
+            r.add(Post::builtins().registered::<false, false>());
+            r.add(Sprites::screen_hud().atlas(hud_atlas()));
+            r.advance(&mut sim, &mut [&mut v], 1, &Settings::default());
+        });
+    }
+}

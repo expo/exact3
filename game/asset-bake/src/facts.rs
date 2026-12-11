@@ -9,6 +9,7 @@
 use crate::gltf::{self, BakedModel};
 use crate::wav;
 use crate::Fault;
+use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::model::{self, ModelRecord, HEADER, PART, VERTEX};
 
 /// Geometric and structural summary extracted from a baked model record.
@@ -156,14 +157,15 @@ pub fn baked_model_facts(baked: &BakedModel) -> Result<ModelFacts, Fault> {
         ));
     }
     let version = bytes[5];
-    let vertices = u32_le(bytes, 8);
-    let indices = u32_le(bytes, 12);
-    let parts = u32_le(bytes, 16);
-    let materials = u32_le(bytes, 20);
-    let nodes = u32_le(bytes, 24);
-    let pictures = u32_le(bytes, 28);
-
     if version == 2 {
+        let anim = AnimatedModel::read(bytes).map_err(|err| {
+            Fault::new(
+                "A-fit",
+                format!("animated model record invalid: {err:?}"),
+                "re-bake the glTF asset",
+            )
+        })?;
+        let [vertices, indices, parts, materials, nodes, pictures] = anim.geometry.counts();
         return Ok(ModelFacts {
             animated: true,
             bytes: bytes.len(),
@@ -173,7 +175,7 @@ pub fn baked_model_facts(baked: &BakedModel) -> Result<ModelFacts, Fault> {
             materials,
             nodes,
             pictures,
-            clips: baked.clips.len(),
+            clips: anim.clip_count() as usize,
             bounds_min: None,
             bounds_max: None,
             extents: None,
@@ -188,6 +190,7 @@ pub fn baked_model_facts(baked: &BakedModel) -> Result<ModelFacts, Fault> {
             "re-bake the glTF asset",
         )
     })?;
+    let [vertices, indices, parts, materials, nodes, pictures] = rec.counts();
 
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -491,6 +494,53 @@ mod tests {
         let bytes = include_bytes!("../../fixtures/lantern-isle/art/crate.gltf");
         let facts = assert_static_model_fit_and_normalization(bytes, "art/crate.gltf");
         assert!(facts.foot_pivot_offset.expect("original pivot")[1].abs() > 0.05);
+    }
+
+    #[test]
+    fn animated_v2_model_facts_reads_embedded_geometry_counts_and_checks_fit_contract() {
+        let hex = include_str!("../../clips/tests/fixtures/indexed.hex");
+        let bytes: Vec<u8> = hex
+            .split_whitespace()
+            .flat_map(|line| {
+                (0..line.len())
+                    .step_by(2)
+                    .map(move |i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+            })
+            .collect();
+        let anim = AnimatedModel::read(&bytes).expect("valid animated EXAR v2 fixture");
+        let expected = anim.geometry.counts();
+        let expected_clips = anim.clip_count() as usize;
+        let header_geom_bytes = u32_le(&bytes, 8);
+        assert_ne!(
+            header_geom_bytes, expected[0],
+            "fixture must distinguish EXAR v2 geometry_bytes from vertex count"
+        );
+
+        let baked = BakedModel {
+            record: bytes,
+            pictures: vec![],
+            clips: vec![],
+        };
+        let facts = baked_model_facts(&baked).expect("animated facts");
+        assert!(facts.animated);
+        assert_eq!(facts.vertices, expected[0]);
+        assert_eq!(facts.triangles, expected[1] / 3);
+        assert_eq!(facts.parts, expected[2]);
+        assert_eq!(facts.materials, expected[3]);
+        assert_eq!(facts.nodes, expected[4]);
+        assert_eq!(facts.pictures, expected[5]);
+        assert_eq!(facts.clips, expected_clips);
+        assert!(facts.bounds_min.is_none());
+
+        let too_many_tris = FitContract {
+            min_height_m: None,
+            max_height_m: None,
+            max_extent_m: None,
+            max_triangles: Some(facts.triangles.saturating_sub(1)),
+            max_foot_pivot_offset_m: None,
+        };
+        let faults = too_many_tris.check("art/animated.glb", &facts).unwrap_err();
+        assert_eq!(faults[0].id, "A-fit");
     }
 
     #[test]

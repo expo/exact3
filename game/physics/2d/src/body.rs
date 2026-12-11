@@ -58,6 +58,10 @@ impl Body {
         for v in [saved.linear, force.force, mass.local_centre] {
             check_vec2(vec2(v))?;
         }
+        valid(
+            rigid.reserved == [0; 2] && saved.flags & !FLAG_ASLEEP == 0,
+            "reserved body flags",
+        )?;
         let kind = rigid.motion_kind;
         let mobile = kind != 2 || mass.inv_mass > 0.;
         valid(

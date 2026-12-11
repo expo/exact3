@@ -219,29 +219,41 @@ impl RootImage {
         let allocator_len = br.u32()?;
         let world_hash = br.u64()?;
 
-        let gen_count = br.count()?;
+        let check_count = |r: &mut Reader, min_entry_bytes: usize| -> Result<usize, DecodeError> {
+            let at = r.position();
+            let count = r.count()?;
+            if count > r.rest().len() / min_entry_bytes {
+                return Err(DecodeError::Invalid {
+                    at,
+                    what: "count exceeds remaining input bytes",
+                });
+            }
+            Ok(count)
+        };
+
+        let gen_count = check_count(&mut br, 32)?;
         let mut generations = Vec::with_capacity(gen_count);
         for _ in 0..gen_count {
             generations.push(SpanRef::decode(&mut br)?);
         }
-        let alive_count = br.count()?;
+        let alive_count = check_count(&mut br, 32)?;
         let mut alive = Vec::with_capacity(alive_count);
         for _ in 0..alive_count {
             alive.push(SpanRef::decode(&mut br)?);
         }
-        let col_count = br.count()?;
+        let col_count = check_count(&mut br, 13)?;
         let mut columns = Vec::with_capacity(col_count);
         for _ in 0..col_count {
             let id = br.u64()?;
             let shape = Shape::decode(&mut br)?;
-            let span_count = br.count()?;
+            let span_count = check_count(&mut br, 32)?;
             let mut spans = Vec::with_capacity(span_count);
             for _ in 0..span_count {
                 spans.push(SpanRef::decode(&mut br)?);
             }
             columns.push(ColumnIndex { id, shape, spans });
         }
-        let res_count = br.count()?;
+        let res_count = check_count(&mut br, 10)?;
         let mut resources = Vec::with_capacity(res_count);
         for _ in 0..res_count {
             let id = br.u64()?;
@@ -272,7 +284,7 @@ impl RootImage {
         let messages = br.bytes()?.to_vec();
         let cues = br.bytes()?.to_vec();
         let outbox_digest = br.u64()?;
-        let cap_count = br.count()?;
+        let cap_count = check_count(&mut br, 8)?;
         let mut capabilities = Vec::with_capacity(cap_count);
         for _ in 0..cap_count {
             let name = br.str()?.to_owned();

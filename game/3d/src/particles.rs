@@ -202,6 +202,51 @@ fn keep_key(key: u64, _pose: &Pose) -> u64 {
     key
 }
 
+fn validate_emitter(emitter: &Emitter3D, origin: Vec3) -> Option<Tick> {
+    let finite_v3 = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    assert!(
+        finite_v3(origin),
+        "A-particle-emitter: emitter origin must be finite"
+    );
+    match emitter.spawn {
+        SpawnShape::Point => {}
+        SpawnShape::Box(v) => assert!(
+            finite_v3(v) && v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0,
+            "A-particle-emitter: SpawnShape::Box half-extents must be finite and non-negative"
+        ),
+        SpawnShape::Sphere(r) | SpawnShape::Cone(r) => assert!(
+            r.is_finite() && r >= 0.0,
+            "A-particle-emitter: spawn radius must be finite and non-negative"
+        ),
+    }
+    assert!(
+        finite_v3(emitter.velocity)
+            && emitter.velocity_spread.is_finite()
+            && emitter.velocity_spread >= 0.0
+            && finite_v3(emitter.accel)
+            && emitter.drag.is_finite()
+            && emitter.drag >= 0.0
+            && emitter.turbulence.is_finite()
+            && emitter.turbulence >= 0.0,
+        "A-particle-emitter: kinematics (velocity, spread, accel, drag, turbulence) must be finite"
+    );
+    assert!(
+        emitter.colour_start.iter().all(|c| c.is_finite())
+            && emitter.colour_end.iter().all(|c| c.is_finite()),
+        "A-particle-emitter: colour_start and colour_end must be finite"
+    );
+    assert!(
+        emitter.size[0].is_finite()
+            && emitter.size[0] >= 0.0
+            && emitter.size[1].is_finite()
+            && emitter.size[1] >= 0.0
+            && emitter.stretch.is_finite()
+            && emitter.stretch >= 0.0,
+        "A-particle-emitter: size and stretch must be finite and non-negative"
+    );
+    burst_end_tick(emitter)
+}
+
 fn burst_end_tick(emitter: &Emitter3D) -> Option<Tick> {
     assert!(
         emitter.life[0].is_finite()
@@ -317,9 +362,9 @@ impl Producer for Particles3D {
 
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
         // Validate every incoming emitter BEFORE mutating state (`P13`).
-        for (_, value) in changes.of::<Emitter3D>() {
+        for (owner, value) in changes.of::<Emitter3D>() {
             if let Some(emitter) = value {
-                let _ = burst_end_tick(emitter);
+                let _ = validate_emitter(emitter, changes.pose(owner).translation);
             }
         }
         let view = out.view();

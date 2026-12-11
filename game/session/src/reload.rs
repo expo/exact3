@@ -6,7 +6,7 @@
 use crate::core::{AdoptOutcome, Content, ForkBudget, InputEvent, InputKind, Player, PointerPhase};
 use crate::{held, refusal, stated, Origin, Refusal, Renderer, Seed, Session, ViewStorage};
 use exact_game_core::Identity;
-use exact_gpu_device::{Capabilities, Format};
+use exact_gpu_device::Format;
 #[cfg(not(target_arch = "wasm32"))]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -100,9 +100,10 @@ impl<V: ViewStorage> Session<V> {
         content: Option<&Content>,
         allow_restart: bool,
     ) -> Result<AdoptOutcome, Refusal> {
+        let capabilities = self.capabilities;
         self.adopt_staged_with(
             of,
-            |generation, lifetime| Renderer::new(Capabilities::default(), generation, lifetime),
+            |generation, lifetime| Renderer::new(capabilities, generation, lifetime),
             save,
             content,
             allow_restart,

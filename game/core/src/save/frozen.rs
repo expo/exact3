@@ -220,6 +220,7 @@ struct QueueState {
     shutdown: bool,
     last_committed_tick: Option<Tick>,
     last_error: Option<Refusal>,
+    latched_error: Option<Refusal>,
 }
 
 /// Dedicated off-thread durable writer owning an `exact_game_durable::Store`
@@ -288,10 +289,12 @@ impl BackgroundSaver {
                         if let Some(tick) = committed_tick {
                             state.last_committed_tick = Some(tick);
                         }
-                        state.last_error = None;
                     }
                     Err(err) => {
-                        state.last_error = Some(err);
+                        state.last_error = Some(err.clone());
+                        if state.latched_error.is_none() {
+                            state.latched_error = Some(err);
+                        }
                     }
                 }
                 cv.notify_all();
@@ -368,20 +371,24 @@ impl BackgroundSaver {
         SaverStatus {
             last_committed_tick: state.last_committed_tick,
             pending: state.ops.len() + usize::from(state.in_flight),
-            last_error: state.last_error.clone(),
+            last_error: state
+                .latched_error
+                .clone()
+                .or_else(|| state.last_error.clone()),
         }
     }
 
-    /// Blocks until every queued and in-flight operation completes, returning the
-    /// latest error if the last operation failed.
+    /// Blocks until every queued and in-flight operation completes, returning any
+    /// unacknowledged error that occurred since the previous `flush` and clearing
+    /// the latched error once reported.
     pub fn flush(&self) -> Result<(), Refusal> {
         let (lock, cv) = &*self.shared;
         let mut state = lock.lock().unwrap();
         while !state.ops.is_empty() || state.in_flight {
             state = cv.wait(state).unwrap();
         }
-        match &state.last_error {
-            Some(err) => Err(err.clone()),
+        match state.latched_error.take() {
+            Some(err) => Err(err),
             None => Ok(()),
         }
     }

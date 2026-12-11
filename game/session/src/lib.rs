@@ -741,6 +741,11 @@ impl<V: ViewStorage> Session<V> {
                 s.deliver();
             }
             s.sim = Some(sim);
+            s.resume = None;
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            {
+                s.probe_fork = None;
+            }
             if let Some(rules) = s.restored {
                 rules(s, devices::DeviceTurn::Load)?;
             }

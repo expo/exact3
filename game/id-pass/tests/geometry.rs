@@ -291,3 +291,42 @@ fn seeded_invalid_geometry_refused_and_gpu_frame_validates_cleanly() {
     assert_eq!(gpu_buf.pick(6, 16, &id_table).unwrap().unwrap().id, 3);
     assert_eq!(gpu_buf.pick(0, 0, &id_table).unwrap(), None);
 }
+
+#[test]
+fn rasterizer_skips_overflowing_tiny_w_triangles_without_full_screen_scan() {
+    // A finite triangle with tiny clip w = 1e-38 overflows inv_w = 1.0 / w to +inf,
+    // yielding NaN/Inf screen coordinates and area. Rasterizer must skip it cleanly.
+    let mut mvp = IDENTITY;
+    mvp[3][3] = 1e-38;
+    let scene = IdScene {
+        width: 512,
+        height: 512,
+        items: vec![IdDrawItem {
+            id: 1,
+            mvp,
+            vertices: vec![
+                IdVertex {
+                    position: [-0.5, -0.5, 0.5],
+                    uv: [0.0, 0.0],
+                },
+                IdVertex {
+                    position: [0.5, -0.5, 0.5],
+                    uv: [1.0, 0.0],
+                },
+                IdVertex {
+                    position: [0.0, 0.5, 0.5],
+                    uv: [0.5, 1.0],
+                },
+            ],
+            indices: vec![0, 1, 2],
+            alpha_mask: None,
+        }],
+    };
+    let buf = rasterize_geometry_id(&scene).expect("tiny-w triangle must not error or stall");
+    let mut table = ProducerIdTable::new();
+    table.reserve_producer("mesh", 1, 4).unwrap();
+    table
+        .register("mesh", Owner::Entity(entity(1)), true)
+        .unwrap();
+    assert_eq!(buf.pick(256, 256, &table).unwrap(), None);
+}

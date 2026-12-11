@@ -114,6 +114,7 @@ enum ResourceUpdate {
 pub struct AutosaveDelta {
     captured_revision: Revision,
     history_token: u64,
+    baseline_root: Option<(u64, u64)>,
     full_baseline: bool,
     identity: Identity,
     hz: u32,
@@ -485,9 +486,18 @@ impl AutosaveTracker {
             }
         }
 
+        let baseline_root = if full_baseline {
+            None
+        } else {
+            self.current_root
+                .as_ref()
+                .map(|r| (r.generation, r.attempt))
+        };
+
         AutosaveDelta {
             captured_revision,
             history_token: self.history_token,
+            baseline_root,
             full_baseline,
             identity: sim.identity,
             hz: schema.registration.hz,
@@ -530,7 +540,21 @@ impl AutosaveTracker {
             self.recover_from_store(store)?;
             // If recovery revealed a newer/different root than our local baseline,
             // only a full baseline capture can safely replace it.
-            if !delta.full_baseline && self.current_root.is_none() {
+            let current_id = self
+                .current_root
+                .as_ref()
+                .map(|r| (r.generation, r.attempt));
+            if !delta.full_baseline && current_id != delta.baseline_root {
+                self.baseline_revision = None;
+                return Err(AutosaveError::StaleHistory);
+            }
+        }
+        if !delta.full_baseline {
+            let current_id = self
+                .current_root
+                .as_ref()
+                .map(|r| (r.generation, r.attempt));
+            if current_id.is_none() || current_id != delta.baseline_root {
                 return Err(AutosaveError::StaleHistory);
             }
         }
@@ -729,7 +753,9 @@ impl AutosaveTracker {
             }
             older_blobs += 1;
             let Some(blob) = store.get(&delta_name(&self.prefix, attempt))? else {
-                continue;
+                return Err(AutosaveError::Corrupt(
+                    "referenced delta blob missing during compaction",
+                ));
             };
             let total = blob.len().saturating_sub(16).max(1) as u64;
             if live_bytes.saturating_mul(4) < total {
@@ -746,9 +772,12 @@ impl AutosaveTracker {
             extra.sort_by_key(|&(_, live)| live);
             let need = older_blobs - candidates.len() - MAX_LIVE_BLOBS + 1;
             for (attempt, live) in extra.into_iter().take(need) {
-                if let Some(blob) = store.get(&delta_name(&self.prefix, attempt))? {
-                    candidates.push((attempt, live, blob));
-                }
+                let Some(blob) = store.get(&delta_name(&self.prefix, attempt))? else {
+                    return Err(AutosaveError::Corrupt(
+                        "referenced delta blob missing during compaction",
+                    ));
+                };
+                candidates.push((attempt, live, blob));
             }
         }
         if candidates.is_empty() {

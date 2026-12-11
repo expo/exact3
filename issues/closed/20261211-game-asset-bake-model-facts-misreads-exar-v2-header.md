@@ -1,9 +1,10 @@
 # `game/asset-bake`: `baked_model_facts` and `model_facts` read `EXAR` v1 header offsets on `EXAR` v2 animated models, defeating `FitContract::max_triangles`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/asset-bake/src/facts.rs`, `game/asset/src/animation.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Branched `baked_model_facts` on `version == 2` to decode animated records via `AnimatedModel::read` and report `anim.geometry.counts()` and `anim.clip_count()`, with regression test `animated_v2_model_facts_reads_embedded_geometry_counts_and_checks_fit_contract` in `game/asset-bake/src/facts.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (asymmetric pairs, version skew)
 

@@ -50,8 +50,41 @@ impl MeshBuilder {
         }
     }
 
+    /// Hard safety ceiling on vertices/indices per builder so malformed counts refuse
+    /// cleanly via `finish() -> Err(...)` instead of overflowing `u32` or aborting OOM.
+    const MAX_MESH_VERTICES: usize = 4_000_000;
+    const MAX_MESH_INDICES: usize = 12_000_000;
+
+    fn reserve_budget(&mut self, add_verts: usize, add_indices: usize, label: &str) -> Option<u32> {
+        let base = match u32::try_from(self.vertices.len()) {
+            Ok(b) => b,
+            Err(_) => {
+                self.fail(format!("{label}: vertex count exceeds u32::MAX"));
+                return None;
+            }
+        };
+        let total_v = match self.vertices.len().checked_add(add_verts) {
+            Some(v) if v <= u32::MAX as usize && v <= Self::MAX_MESH_VERTICES => v,
+            _ => {
+                self.fail(format!("{label}: vertex count exceeds mesh limit"));
+                return None;
+            }
+        };
+        let _ = total_v;
+        match self.indices.len().checked_add(add_indices) {
+            Some(i) if i <= Self::MAX_MESH_INDICES => {}
+            _ => {
+                self.fail(format!("{label}: index count exceeds mesh limit"));
+                return None;
+            }
+        }
+        Some(base)
+    }
+
     fn push_quad(&mut self, p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, n: Vec3, colour: [u8; 4]) {
-        let base = self.vertices.len() as u32;
+        let Some(base) = self.reserve_budget(4, 6, "push_quad") else {
+            return;
+        };
         for p in [p0, p1, p2, p3] {
             self.vertices.push(Vertex::new(p, n).colour(colour));
         }
@@ -60,7 +93,9 @@ impl MeshBuilder {
     }
 
     fn push_tri(&mut self, p0: Vec3, p1: Vec3, p2: Vec3, n: Vec3, colour: [u8; 4]) {
-        let base = self.vertices.len() as u32;
+        let Some(base) = self.reserve_budget(3, 3, "push_tri") else {
+            return;
+        };
         for p in [p0, p1, p2] {
             self.vertices.push(Vertex::new(p, n).colour(colour));
         }
@@ -348,9 +383,25 @@ impl MeshBuilder {
             self.fail("arched roof requires positive dimensions and segments >= 2");
             return self;
         }
+        let Some(seg_usize) = usize::try_from(segments).ok() else {
+            self.fail("arched roof segments overflow");
+            return self;
+        };
+        let Some(profile_len) = seg_usize.checked_add(1) else {
+            self.fail("arched roof segments overflow");
+            return self;
+        };
+        let (Some(add_v), Some(add_i)) = (seg_usize.checked_mul(10), seg_usize.checked_mul(12))
+        else {
+            self.fail("arched roof vertex/index count overflow");
+            return self;
+        };
+        if self.reserve_budget(add_v, add_i, "arched roof").is_none() {
+            return self;
+        }
         let hx = width * 0.5;
         let hz = depth * 0.5;
-        let mut profile = Vec::with_capacity(segments as usize + 1);
+        let mut profile = Vec::with_capacity(profile_len);
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
             let theta = std::f32::consts::PI * (1.0 - t); // pi -> 0 (-X to +X)
@@ -429,7 +480,28 @@ impl MeshBuilder {
         let v = axis.cross(u).normalize_or_zero();
         let slope = (r_bottom - r_top) / len;
 
-        let ring_start = self.vertices.len() as u32;
+        let seg_usize = match usize::try_from(segments) {
+            Ok(s) => s,
+            Err(_) => {
+                self.fail("cylinder segments overflow");
+                return self;
+            }
+        };
+        let ring_verts = seg_usize.checked_add(1).and_then(|n| n.checked_mul(2));
+        let cap_verts = if capped {
+            seg_usize.checked_add(1).and_then(|n| n.checked_mul(2))
+        } else {
+            Some(0)
+        };
+        let add_v = ring_verts.and_then(|rv| cap_verts.and_then(|cv| rv.checked_add(cv)));
+        let add_i = seg_usize.checked_mul(if capped { 12 } else { 6 });
+        let (Some(add_v), Some(add_i)) = (add_v, add_i) else {
+            self.fail("cylinder vertex/index count overflow");
+            return self;
+        };
+        let Some(ring_start) = self.reserve_budget(add_v, add_i, "cylinder") else {
+            return self;
+        };
         for i in 0..=segments {
             let ang = TAU * (i as f32 / segments as f32);
             let (sa, ca) = sin_cos(ang);
@@ -506,7 +578,34 @@ impl MeshBuilder {
             self.fail("wire endpoints must be distinct");
             return self;
         }
-        let mut pts = Vec::with_capacity(segments as usize + 1);
+        let Some(stride) = sides.checked_add(1) else {
+            self.fail("wire sides overflow u32");
+            return self;
+        };
+        let (Some(seg_plus_1), Some(stride_usize), Some(seg_usize), Some(sides_usize)) = (
+            usize::try_from(segments)
+                .ok()
+                .and_then(|n| n.checked_add(1)),
+            usize::try_from(stride).ok(),
+            usize::try_from(segments).ok(),
+            usize::try_from(sides).ok(),
+        ) else {
+            self.fail("wire segment/side count overflow");
+            return self;
+        };
+        let (Some(add_v), Some(add_i)) = (
+            seg_plus_1.checked_mul(stride_usize),
+            seg_usize
+                .checked_mul(sides_usize)
+                .and_then(|n| n.checked_mul(6)),
+        ) else {
+            self.fail("wire vertex/index count overflow");
+            return self;
+        };
+        let Some(base) = self.reserve_budget(add_v, add_i, "wire") else {
+            return self;
+        };
+        let mut pts = Vec::with_capacity(seg_plus_1);
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
             let mut p = p0 + (p1 - p0) * t;
@@ -531,8 +630,6 @@ impl MeshBuilder {
         let mut u = helper.cross(t_prev).normalize_or_zero();
         let mut v = t_prev.cross(u).normalize_or_zero();
 
-        let stride = sides + 1;
-        let base = self.vertices.len() as u32;
         for (i, &center) in pts.iter().enumerate() {
             let t = tangent_at(i);
             if i > 0 {
@@ -605,6 +702,24 @@ impl MeshBuilder {
         // Delicate, fine-scale crossed leaf sprigs so foreground trees read as realistic
         // feathery backlit branches & leaves instead of chunky diamonds.
         let tufts_per_lobe = 28u32;
+        let add_v = usize::try_from(lobes)
+            .ok()
+            .and_then(|l| l.checked_mul(tufts_per_lobe as usize))
+            .and_then(|t| t.checked_mul(16));
+        let add_i = usize::try_from(lobes)
+            .ok()
+            .and_then(|l| l.checked_mul(tufts_per_lobe as usize))
+            .and_then(|t| t.checked_mul(24));
+        let (Some(add_v), Some(add_i)) = (add_v, add_i) else {
+            self.fail("foliage cluster vertex/index count overflow");
+            return self;
+        };
+        if self
+            .reserve_budget(add_v, add_i, "foliage cluster")
+            .is_none()
+        {
+            return self;
+        }
         for l in 0..lobes {
             let frac = l as f32 / lobes as f32;
             let phi = frac * TAU * 1.618_034 + rand01() * 0.75;
@@ -721,7 +836,9 @@ impl MeshBuilder {
         {
             return Err("mesh builder is empty or has incomplete triangles".into());
         }
-        let n_verts = self.vertices.len() as u32;
+        let Ok(n_verts) = u32::try_from(self.vertices.len()) else {
+            return Err("mesh vertex count exceeds u32::MAX".into());
+        };
         for (i, v) in self.vertices.iter().enumerate() {
             if !(v.position.x.is_finite()
                 && v.position.y.is_finite()

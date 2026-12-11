@@ -108,7 +108,10 @@ fn decode_envelope(data: &[u8]) -> Result<PlayableMoment, MomentRefusal> {
     let content = u64::from_be_bytes(data[14..22].try_into().unwrap());
     let tick = u64::from_be_bytes(data[22..30].try_into().unwrap());
     let save_len = u32::from_be_bytes(data[30..34].try_into().unwrap()) as usize;
-    if 34 + save_len != data.len() {
+    let total = 34usize
+        .checked_add(save_len)
+        .ok_or(MomentRefusal::TruncatedChunk)?;
+    if total != data.len() {
         return Err(MomentRefusal::TruncatedChunk);
     }
     Ok(PlayableMoment {
@@ -183,17 +186,24 @@ pub fn inject_moment_into_png(
     let mut at = 8;
     let mut injected = false;
     while at < png_bytes.len() {
-        if at + 12 > png_bytes.len() {
+        let data_start = at.checked_add(8).ok_or(MomentRefusal::TruncatedChunk)?;
+        let header_end = at.checked_add(12).ok_or(MomentRefusal::TruncatedChunk)?;
+        if header_end > png_bytes.len() {
             return Err(MomentRefusal::TruncatedChunk);
         }
         let len = u32::from_be_bytes(png_bytes[at..at + 4].try_into().unwrap()) as usize;
-        let kind: [u8; 4] = png_bytes[at + 4..at + 8].try_into().unwrap();
-        let end = at + 12 + len;
+        let kind: [u8; 4] = png_bytes[at + 4..data_start].try_into().unwrap();
+        let data_end = data_start
+            .checked_add(len)
+            .ok_or(MomentRefusal::TruncatedChunk)?;
+        let end = header_end
+            .checked_add(len)
+            .ok_or(MomentRefusal::TruncatedChunk)?;
         if end > png_bytes.len() {
             return Err(MomentRefusal::TruncatedChunk);
         }
-        let data = &png_bytes[at + 8..at + 8 + len];
-        let stored_crc = u32::from_be_bytes(png_bytes[at + 8 + len..end].try_into().unwrap());
+        let data = &png_bytes[data_start..data_end];
+        let stored_crc = u32::from_be_bytes(png_bytes[data_end..end].try_into().unwrap());
         if crc32(&[&kind, data]) != stored_crc {
             return Err(MomentRefusal::CorruptCrc { chunk: kind });
         }
@@ -226,17 +236,24 @@ pub fn decode_playable_png(
     }
     let mut at = 8;
     while at < png_bytes.len() {
-        if at + 12 > png_bytes.len() {
+        let data_start = at.checked_add(8).ok_or(MomentRefusal::TruncatedChunk)?;
+        let header_end = at.checked_add(12).ok_or(MomentRefusal::TruncatedChunk)?;
+        if header_end > png_bytes.len() {
             return Err(MomentRefusal::TruncatedChunk);
         }
         let len = u32::from_be_bytes(png_bytes[at..at + 4].try_into().unwrap()) as usize;
-        let kind: [u8; 4] = png_bytes[at + 4..at + 8].try_into().unwrap();
-        let end = at + 12 + len;
+        let kind: [u8; 4] = png_bytes[at + 4..data_start].try_into().unwrap();
+        let data_end = data_start
+            .checked_add(len)
+            .ok_or(MomentRefusal::TruncatedChunk)?;
+        let end = header_end
+            .checked_add(len)
+            .ok_or(MomentRefusal::TruncatedChunk)?;
         if end > png_bytes.len() {
             return Err(MomentRefusal::TruncatedChunk);
         }
-        let data = &png_bytes[at + 8..at + 8 + len];
-        let stored_crc = u32::from_be_bytes(png_bytes[at + 8 + len..end].try_into().unwrap());
+        let data = &png_bytes[data_start..data_end];
+        let stored_crc = u32::from_be_bytes(png_bytes[data_end..end].try_into().unwrap());
         if crc32(&[&kind, data]) != stored_crc {
             return Err(MomentRefusal::CorruptCrc { chunk: kind });
         }
@@ -350,6 +367,51 @@ mod tests {
         assert_eq!(
             decode_playable_png(&plain, Some(id)),
             Err(MomentRefusal::NoMomentChunk)
+        );
+    }
+
+    #[test]
+    fn refuses_overflowing_chunk_and_envelope_lengths_without_panicking() {
+        let id = Identity {
+            logic: 1,
+            content: 2,
+        };
+        let moment = PlayableMoment {
+            identity: id,
+            tick: Tick(0),
+            save_bytes: vec![1, 2, 3],
+        };
+
+        // 20-byte PNG with chunk length u32::MAX - 7 would overflow `at + 12 + len` on 32-bit usize.
+        let mut hostile_chunk = Vec::new();
+        hostile_chunk.extend_from_slice(&PNG_SIG);
+        hostile_chunk.extend_from_slice(&(u32::MAX - 7).to_be_bytes());
+        hostile_chunk.extend_from_slice(&CHUNK_TYPE);
+        hostile_chunk.extend_from_slice(&0u32.to_be_bytes());
+        assert_eq!(
+            decode_playable_png(&hostile_chunk, Some(id)),
+            Err(MomentRefusal::TruncatedChunk)
+        );
+        assert_eq!(
+            inject_moment_into_png(&hostile_chunk, &moment),
+            Err(MomentRefusal::TruncatedChunk)
+        );
+
+        // 34-byte valid-CRC exAc chunk with save_len = u32::MAX would overflow `34 + save_len` on 32-bit usize.
+        let mut bad_env = Vec::with_capacity(34);
+        bad_env.extend_from_slice(&MOMENT_MAGIC);
+        bad_env.extend_from_slice(&MOMENT_VERSION.to_be_bytes());
+        bad_env.extend_from_slice(&id.logic.to_be_bytes());
+        bad_env.extend_from_slice(&id.content.to_be_bytes());
+        bad_env.extend_from_slice(&0u64.to_be_bytes());
+        bad_env.extend_from_slice(&u32::MAX.to_be_bytes());
+        let mut png = Vec::new();
+        png.extend_from_slice(&PNG_SIG);
+        append_chunk(&mut png, CHUNK_TYPE, &bad_env);
+        append_chunk(&mut png, *b"IEND", &[]);
+        assert_eq!(
+            decode_playable_png(&png, Some(id)),
+            Err(MomentRefusal::TruncatedChunk)
         );
     }
 }

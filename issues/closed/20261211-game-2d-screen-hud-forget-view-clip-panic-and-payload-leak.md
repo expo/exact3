@@ -1,9 +1,10 @@
 # `game/2d`: `ScreenHud::forget_view` panics (`E0219`) on clipped HUD views and leaks GPU payloads on unclipped views
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/2d/src/hud.rs`, `game/render-core/src/renderer/sync.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Deferred `ScreenHud::forget_view` cleanup via `pending_views` so teardown `sync` removes all view records and frees their payloads before releasing clips, with clipped and 200-cycle unclipped regression test `screen_hud_forget_view_handles_clipped_views_without_panic_and_reuses_payloads` in `game/2d/tests/screen_hud.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (out of order, incomplete teardown, resource leak)
 

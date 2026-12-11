@@ -230,6 +230,35 @@ fn seeded_invalid_terrain_configuration_is_refused() {
         )
     })
     .is_err());
+
+    // Overflowing f32 span (`2e38 - (-2e38) = +inf`) and u32::MAX segments must be refused.
+    assert!(ProceduralTerrain::try_new(
+        0,
+        [-2e38, -2e38],
+        [2e38, 2e38],
+        16,
+        16,
+        RoadProfile::default(),
+    )
+    .is_err());
+    assert!(ProceduralTerrain::try_new(
+        0,
+        [-10.0, -10.0],
+        [10.0, 10.0],
+        u32::MAX,
+        4,
+        RoadProfile::default(),
+    )
+    .is_err());
+    assert!(ProceduralTerrain::try_new(
+        0,
+        [-10.0, -10.0],
+        [10.0, 10.0],
+        5000,
+        5000,
+        RoadProfile::default(),
+    )
+    .is_err());
 }
 
 /// LLP 1233.000 D4.1: RoadProfile uses deterministic exact_game_core::math

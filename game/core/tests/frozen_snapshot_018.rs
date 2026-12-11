@@ -229,7 +229,41 @@ fn background_saver_ordering_and_coalescing() {
     // Failure surfaces cleanly through flush() and poll_status().
     let failing = FaultStore::default().stopping(Step::FileFlush);
     let fail_saver = BackgroundSaver::spawn(failing);
-    fail_saver.submit_keep("slot-fail", snap3);
+    fail_saver.submit_keep("slot-fail", snap3.clone());
     assert_eq!(fail_saver.flush(), Err(Refusal::Fault));
     assert_eq!(fail_saver.poll_status().last_error, Some(Refusal::Fault));
+
+    // A later succeeding op must NEVER erase an earlier unacknowledged write failure.
+    struct FailSlotA(FaultStore);
+    impl Store for FailSlotA {
+        fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), Refusal> {
+            if name == "slot-a" {
+                return Err(Refusal::Fault);
+            }
+            self.0.put(name, bytes)
+        }
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Refusal> {
+            self.0.get(name)
+        }
+        fn drop(&mut self, name: &str) -> Result<(), Refusal> {
+            self.0.drop(name)
+        }
+        fn names(&self) -> Result<Vec<String>, Refusal> {
+            self.0.names()
+        }
+    }
+    let partial_store = FailSlotA(FaultStore::default());
+    let partial_saver = BackgroundSaver::spawn(partial_store);
+    partial_saver.submit_keep("slot-a", snap3);
+    partial_saver.submit_put_raw("slot-b", b"ok-bytes".to_vec());
+    partial_saver.submit_drop("tmp");
+    assert_eq!(
+        partial_saver.flush(),
+        Err(Refusal::Fault),
+        "earlier slot-a write failure must not be erased by later slot-b/tmp successes"
+    );
+    assert_eq!(partial_saver.poll_status().last_error, Some(Refusal::Fault));
+    // After flush() reported the latched error, a subsequent clean batch succeeds.
+    partial_saver.submit_put_raw("slot-c", b"clean".to_vec());
+    assert_eq!(partial_saver.flush(), Ok(()));
 }

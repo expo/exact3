@@ -1,9 +1,10 @@
 # `game/core/save/frozen`: `BackgroundSaver` erases earlier durable write failures whenever a later queued op succeeds
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/core/src/save/frozen.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Latched the first unacknowledged durable write failure in `QueueState::latched_error` so later succeeding operations never clear earlier failures, surfacing it from `poll_status()` and consuming/reporting it in `flush()`, with a partial-failure regression test in `game/core/tests/frozen_snapshot_018.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (swallowed errors, halfway failure)
 

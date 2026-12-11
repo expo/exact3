@@ -979,7 +979,12 @@ impl SolverScratch {
                 && self.ccd.fault != crate::support_tests::SupportFault::NeverQuiet
                 && !(self.ccd.clamped > 0
                     && self.ccd.fault == crate::support_tests::SupportFault::ResetOnClamp);
-            body.saved.quiet_ticks = u16::from(quiet) * body.saved.quiet_ticks.saturating_add(1);
+            body.saved.quiet_ticks = u16::from(quiet)
+                * body
+                    .saved
+                    .quiet_ticks
+                    .saturating_add(1)
+                    .min(c.quiet_ticks as u16);
             minimum[roots[i]] = minimum[roots[i]].min(body.saved.quiet_ticks);
         }
         for [a, z] in self.rows.iter().map(|r| r.ids) {

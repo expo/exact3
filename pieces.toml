@@ -1005,6 +1005,7 @@ grow = [
     [349, "Add vector-swarm-contract-web sibling WASM entry (SwarmSession compute+painter+WebCanvas2D overlay, ContractTold hud_json bridge, and schema/page/HTML)."],
     [32, "Enforce foresight page-copy budget in release builds and preserve expired JSONL waiter slots across timeouts in game/dev."],
     [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
+    [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
 ]
 
 [[piece]]
@@ -1016,6 +1017,7 @@ ceiling = 18840
 grow = [
   [83, "Resolve Cargo 1.100 fine-grained build/<pkg>/<hash>/{out,fingerprint} rlib and dependency paths in development_items_have_no_release_exports."],
   [15, "Propagate storage read refusals in autosave recovery without rolling back committed generations, and expose Sim::pages_copied in release."],
+  [115, "Harden autosave baseline verification, missing-delta compaction refusal, checked span decoding, wire-size preallocation bounds, and latched BackgroundSaver write errors."],
 ]
 
 [[piece]]
@@ -1041,6 +1043,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-2d --lib"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-2d --lib seeded_"
 interface = "game/2d/src/lib.rs"
 ceiling = 6377
+grow = [
+  [67, "Defer ScreenHud forget_view clip frees until teardown sync removes records and validate finite non-negative HUD inputs."],
+]
 
 [[piece]]
 path = "game/3d"
@@ -1048,6 +1053,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-3d --lib"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-3d --lib seeded_"
 interface = "game/3d/src/lib.rs"
 ceiling = 11736
+grow = [
+  [44, "Validate finite Emitter3D kinematics, colors, and non-negative sizes before mutating Particles3D state."],
+]
 
 [[piece]]
 path = "game/post"
@@ -1062,6 +1070,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-session --lib"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-session --lib seeded_"
 interface = "game/session/src/lib.rs"
 ceiling = 5164
+grow = [
+  [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+]
 
 [[piece]]
 path = "game/asset"
@@ -1069,6 +1080,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset seeded_"
 interface = "game/asset/src/lib.rs"
 ceiling = 3373
+grow = [
+  [19, "Bound AssetBundle::decode rec_count preallocation, fail closed in AssetBundle::select on unsupported compression, and validate family encoding consistency."],
+]
 
 [[piece]]
 path = "game/asset-bake"
@@ -1076,6 +1090,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset-bake"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset-bake seeded_"
 interface = "game/asset-bake/src/lib.rs"
 ceiling = 6663
+grow = [
+  [48, "Decode EXAR v2 animated models via AnimatedModel::read in baked_model_facts instead of reading v1 header offsets."],
+]
 
 [[piece]]
 path = "game/web"
@@ -1122,6 +1139,7 @@ ceiling = 900
 grow = [
   [371, "Add geometry-backed Rgba8Unorm + Depth32Float GPU ID-pass frame builder, reference rasterizer, and exact rasterized-coverage occlusion audit in game/id-pass/src/geometry.rs (LLP 1226.000 D2)."],
   [44, "Add baked-key build_geometry_id_frame_with_shader, geometry_id_selection, geometry_id_vertex_layouts, and IdError::BakedShaderRequired without baking deps (LLP 1233.000 D1.5)."],
+  [3, "Skip non-finite screen vertices and NaN triangle areas in id-pass rasterize_items."],
 ]
 
 [[piece]]

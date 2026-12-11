@@ -1,9 +1,10 @@
 # `game/asset`: `AssetBundle::select` fails open and returns an unsupported `Astc4x4` family; `encode`/`decode` skip encoding consistency checks
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/asset/src/bundle.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Changed `AssetBundle::select` to fail closed (returning `None` when no family is supported by `Capabilities`, selecting by `Encoding::PRIORITY`) and enforced unique family encodings matching each catalogue's `ModelPicture` `keepers` in `encode` and `decode`, with regression test `asset_bundle_select_fails_closed_and_validates_family_encoding_consistency` in `game/asset/tests/bundle.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (fail-open defaults, trust boundaries), LLP 1232.006 D2
 

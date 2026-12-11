@@ -1,9 +1,10 @@
 # `game/session`: `Session::load` leaks stale `resume`/`probe_fork` across worlds, and `Session::adopt_staged` drops `self.capabilities`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/session/src/lib.rs`, `game/session/src/reload.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Cleared `s.resume` and `s.probe_fork` in `Session::load` and forwarded `self.capabilities` into `Renderer::new` in `Session::adopt_staged`, with regression test `load_clears_stale_resume_and_probe_fork_and_adopt_staged_forwards_capabilities` in `game/session/tests/reload.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (incomplete reset, dropped plumbing)
 

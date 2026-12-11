@@ -309,7 +309,7 @@ pub struct ScreenHud {
     atlas: Atlas,
     drawn: Option<(PipelineId, GeometryId)>,
     clips: Vec<(ClipKey, ClipId, u32)>,
-    pending_free: Vec<ClipId>,
+    pending_views: Vec<ViewId>,
     held: Vec<HeldSlot>,
 }
 
@@ -327,7 +327,7 @@ impl ScreenHud {
             atlas: Atlas::flat(1, 1, &[[255; 4]]),
             drawn: None,
             clips: Vec::new(),
-            pending_free: Vec::new(),
+            pending_views: Vec::new(),
             held: Vec::new(),
         }
     }
@@ -476,6 +476,71 @@ impl ScreenHud {
         }
     }
 
+    fn validate_rect(name: &str, position: Vec2, size: Vec2) {
+        assert!(
+            position.x.is_finite()
+                && position.y.is_finite()
+                && size.x.is_finite()
+                && size.y.is_finite()
+                && size.x >= 0.0
+                && size.y >= 0.0,
+            "{name} requires finite position and finite non-negative size"
+        );
+    }
+
+    fn validate_text_look(name: &str, position: Vec2, size: f32) {
+        assert!(
+            position.x.is_finite() && position.y.is_finite(),
+            "{name} requires finite position"
+        );
+        if !(size.is_finite() && size > 0.0) {
+            if name == "HudNumber" {
+                crate::refusal::number(size);
+            } else {
+                crate::refusal::text_size(size);
+            }
+        }
+    }
+
+    fn validate_clip(clip: Option<[f32; 4]>) {
+        if let Some(r) = clip {
+            assert!(
+                r.iter().all(|v| v.is_finite()) && r[2] >= 0.0 && r[3] >= 0.0,
+                "HUD clip rectangle requires finite coordinates and non-negative extents"
+            );
+        }
+    }
+
+    fn base_part(slot: u8) -> u32 {
+        match slot {
+            SLOT_RECT => PART_RECT,
+            SLOT_SPRITE => PART_SPRITE,
+            SLOT_TEXT => PART_TEXT_BASE,
+            SLOT_NUMBER => PART_NUMBER_BASE,
+            _ => 0,
+        }
+    }
+
+    fn drain_forgotten_views(&mut self, out: &mut Records<'_>) {
+        let Some(scope) = out.view() else {
+            return;
+        };
+        if let Some(pos) = self.pending_views.iter().position(|&v| v == scope) {
+            self.pending_views.swap_remove(pos);
+            let mut i = 0;
+            while i < self.held.len() {
+                if self.held[i].scope == Some(scope) {
+                    let removed = self.held.swap_remove(i);
+                    let base = Self::base_part(removed.slot);
+                    Self::remove_parts(out, &removed.owner, base, 0, removed.parts);
+                    self.release_clip(out, removed.clip);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn sync_single(
         &mut self,
@@ -613,29 +678,36 @@ impl Producer for ScreenHud {
     }
 
     fn forget_view(&mut self, view: ViewId) {
-        let mut i = 0;
-        while i < self.held.len() {
-            if self.held[i].scope == Some(view) {
-                let removed = self.held.swap_remove(i);
-                if let Some(ok) = removed.clip {
-                    if let Some(pos) = self.clips.iter().position(|(k, _, _)| *k == ok) {
-                        if self.clips[pos].2 > 1 {
-                            self.clips[pos].2 -= 1;
-                        } else {
-                            let (_, id, _) = self.clips.remove(pos);
-                            self.pending_free.push(id);
-                        }
-                    }
-                }
-            } else {
-                i += 1;
-            }
+        if !self.pending_views.contains(&view) {
+            self.pending_views.push(view);
         }
     }
 
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
-        for id in self.pending_free.drain(..) {
-            out.free_clip(id);
+        // Validate every incoming HUD look BEFORE mutating any records, payloads, or clips (`P13`).
+        for (_, rect) in changes.of::<HudRect>() {
+            if let Some(r) = rect {
+                Self::validate_rect("HudRect", r.position, r.size);
+                Self::validate_clip(r.clip);
+            }
+        }
+        for (_, sprite) in changes.of::<HudSprite>() {
+            if let Some(s) = sprite {
+                Self::validate_rect("HudSprite", s.position, s.size);
+                Self::validate_clip(s.clip);
+            }
+        }
+        for (_, text) in changes.of::<HudText>() {
+            if let Some(t) = text {
+                Self::validate_text_look("HudText", t.position, t.size);
+                Self::validate_clip(t.clip);
+            }
+        }
+        for (_, number) in changes.of::<HudNumber>() {
+            if let Some(n) = number {
+                Self::validate_text_look("HudNumber", n.position, n.size);
+                Self::validate_clip(n.clip);
+            }
         }
         for (owner, rect) in changes.of::<HudRect>() {
             let item = rect.map(|r| {
@@ -743,6 +815,7 @@ impl Producer for ScreenHud {
                 ),
             }
         }
+        self.drain_forgotten_views(out);
     }
 
     fn draw(&self, _: Role, pass: &mut Pass<'_>) {

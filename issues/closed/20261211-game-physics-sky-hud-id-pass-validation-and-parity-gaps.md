@@ -1,9 +1,10 @@
 # `game/{physics,sky,2d,3d,id-pass}`: 2D/3D physics validation & sleep-counter drift and `NaN`/`Inf` admission into GPU payloads and rasterizer
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/physics/2d/src/body.rs`, `game/physics/2d/src/solver.rs`, `game/physics/2d/src/geometry.rs`, `game/sky/src/sky.rs`, `game/3d/src/particles.rs`, `game/2d/src/hud.rs`, `game/id-pass/src/geometry.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added 3D parity checks for `RigidBody2D::reserved` and `Velocity2D::flags`, capped 2D `quiet_ticks` at `c.quiet_ticks as u16`, enforced finiteness and overflow checks on 2D `Shape::Box` and polygons, validated finiteness across `StormSky`, `Emitter3D`, and `ScreenHud` look fields, and guarded `id-pass` rasterization against non-finite screen coordinates and `NaN` triangle area, with regression tests in each crate.
 **Severity:** P2
 **Related:** LLP 1184 (cross-crate parity, NaN/Inf boundaries, trust boundaries)
 

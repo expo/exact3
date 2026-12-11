@@ -662,3 +662,58 @@ fn alpha_particle_emitters_render_back_to_front_on_gpu() {
         "near alpha red emitter must blend OVER far green emitter (center pixel = {center:?})"
     );
 }
+
+#[test]
+fn particles_refuse_non_finite_kinematics_colours_sizes_and_spawn() {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let base = Emitter3D::burst(4, 0, 1);
+    let bad_emitters = [
+        Emitter3D {
+            velocity: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..base
+        },
+        Emitter3D {
+            accel: Vec3::new(0.0, f32::INFINITY, 0.0),
+            ..base
+        },
+        Emitter3D {
+            colour_start: [f32::NAN, 1.0, 1.0, 1.0],
+            ..base
+        },
+        Emitter3D {
+            colour_end: [1.0, f32::INFINITY, 1.0, 0.0],
+            ..base
+        },
+        Emitter3D {
+            size: [f32::NAN, 0.1],
+            ..base
+        },
+        Emitter3D { drag: -1.0, ..base },
+        Emitter3D {
+            spawn: exact_game_3d::SpawnShape::Sphere(f32::NAN),
+            ..base
+        },
+    ];
+    for bad in bad_emitters {
+        *CURRENT_CASE.lock().unwrap_or_else(|e| e.into_inner()) = ParticleCase {
+            global_a: Some(bad),
+            ..Default::default()
+        };
+        let mut sim = Sim::new::<ParticleGame>((), 1, Identity::default()).unwrap();
+        let mut v0 = View::new(
+            ViewId(0),
+            CoreSize {
+                width: 64.0,
+                height: 64.0,
+            },
+            1.0,
+        )
+        .lit();
+        let mut r = particle_renderer();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            r.advance(&mut sim, &mut [&mut v0], 1, &Settings::default());
+        }))
+        .is_err();
+        assert!(panicked, "invalid Emitter3D was admitted: {bad:?}");
+    }
+}

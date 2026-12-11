@@ -91,10 +91,18 @@ impl AssetBundle {
                 }
             }
         }
+        let mut seen_encodings = 0u8;
         for fam in &self.families {
+            if seen_encodings & fam.encoding.bit() != 0 {
+                return Err(Refused::Order);
+            }
+            seen_encodings |= fam.encoding.bit();
             let cat = Catalogue::read(&fam.catalogue)?;
             for i in 0..cat.len() {
                 let entry = cat.entry(i).ok_or(Refused::Short)?;
+                if entry.kind == Kind::ModelPicture && entry.keepers != fam.encoding as u32 {
+                    return Err(Refused::Field);
+                }
                 let Some(rec) = by_digest.get(&entry.digest) else {
                     return Err(Refused::Absent);
                 };
@@ -137,19 +145,33 @@ impl AssetBundle {
             return Err(Refused::Empty);
         }
         let mut families = Vec::with_capacity(count);
+        let mut seen_encodings = 0u8;
         for _ in 0..count {
             let enc_byte = *bytes.get(at).ok_or(Refused::Short)?;
             at += 1;
             let encoding = Encoding::from_byte(enc_byte).ok_or(Refused::Field)?;
+            if seen_encodings & encoding.bit() != 0 {
+                return Err(Refused::Order);
+            }
+            seen_encodings |= encoding.bit();
             let cat_len = read_u32(bytes, &mut at)? as usize;
             let cat_bytes = read_slice(bytes, &mut at, cat_len)?;
-            Catalogue::read(cat_bytes)?;
+            let cat = Catalogue::read(cat_bytes)?;
+            for i in 0..cat.len() {
+                let entry = cat.entry(i).ok_or(Refused::Short)?;
+                if entry.kind == Kind::ModelPicture && entry.keepers != encoding as u32 {
+                    return Err(Refused::Field);
+                }
+            }
             families.push(AssetFamily {
                 encoding,
                 catalogue: cat_bytes.to_vec(),
             });
         }
         let rec_count = read_u32(bytes, &mut at)? as usize;
+        if rec_count > (bytes.len() - at) / 12 {
+            return Err(Refused::Short);
+        }
         let mut records = Vec::with_capacity(rec_count);
         let mut prev_digest: Option<u64> = None;
         for _ in 0..rec_count {
@@ -183,22 +205,19 @@ impl AssetBundle {
         Ok(Self { families, records })
     }
 
-    /// Selects the highest-priority family supported by `caps` (preferring
-    /// `Astc4x4` when `TEXTURE_COMPRESSION_ASTC` is granted, falling back to `Rgba8`).
+    /// Selects the highest-priority family supported by `caps` (following
+    /// [`Encoding::PRIORITY`], failing closed with `None` when no family is supported).
     pub fn select(&self, caps: Capabilities) -> Option<&AssetFamily> {
-        if caps.has(Capability::TextureCompressionAstc) {
-            if let Some(astc) = self
-                .families
-                .iter()
-                .find(|f| f.encoding == Encoding::Astc4x4)
-            {
-                return Some(astc);
-            }
-        }
-        self.families
-            .iter()
-            .find(|f| f.encoding == Encoding::Rgba8)
-            .or_else(|| self.families.first())
+        let supported = |enc: Encoding| match enc {
+            Encoding::Rgba8 => true,
+            Encoding::Astc4x4 | Encoding::Astc8x8 => caps.has(Capability::TextureCompressionAstc),
+            Encoding::Bc7 => caps.has(Capability::TextureCompressionBc),
+        };
+        Encoding::PRIORITY.into_iter().find_map(|enc| {
+            supported(enc)
+                .then(|| self.families.iter().find(|f| f.encoding == enc))
+                .flatten()
+        })
     }
 
     /// Returns the deduplicated `(digest, record)` list referenced by `family`'s catalogue.

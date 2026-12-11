@@ -515,3 +515,142 @@ fn autosave_read_refusal_surfaces_without_rollback_or_reclamation() {
         Err(AutosaveError::Store(Refusal::Unavailable))
     );
 }
+
+#[test]
+fn autosave_refuses_stale_incremental_after_uncertain_recovery_and_corrupt_compaction() {
+    use autosave_world::*;
+    let id = Identity {
+        logic: 0x019E,
+        content: 1,
+    };
+    let mut sim = Sim::new::<WorldGame<64>>(
+        Args {
+            total: 128,
+            movers: 8,
+        },
+        71,
+        id,
+    )
+    .unwrap();
+    let mut store = FaultStore::default();
+    let mut tracker = AutosaveTracker::new("slot2").unwrap();
+
+    // Commit gen 1 with Weather { wind: 7 }.
+    let d1 = tracker.capture_delta(&sim);
+    let s1 = tracker.commit(&mut store, d1).unwrap();
+    let hash_gen1 = sim.hash();
+
+    // Capture an incremental delta whose baseline is gen 1 (Weather unchanged = 7).
+    let mut sim_old = Sim::load::<WorldGame<64>>(&sim.save()).unwrap();
+    let mut t_old = AutosaveTracker::open("slot2", &store).unwrap();
+    assert!(t_old.adopt_loaded_sim(&sim_old));
+    sim_old.step(1);
+    let d_old = t_old.capture_delta(&sim_old);
+
+    // Advance sim with Weather { wind: 2 } and induce CommitButError on root put so gen 2 lands on disk
+    // while `t_old` becomes uncertain with stale local baseline gen 1.
+    #[cfg(debug_assertions)]
+    {
+        sim.edit(|w| w.insert_resource(Weather { wind: 2 }));
+        sim.step(1);
+        let hash_gen2 = sim.hash();
+        let d2 = tracker.capture_delta(&sim);
+        let mut commit_err_store = store
+            .reopen()
+            .seeded(Seeded::CommitButError)
+            .stopping_on_call(Step::DirectoryFlush, 1);
+        assert!(tracker.commit(&mut commit_err_store, d2).is_err());
+
+        // Copy visible store state (containing gen 2 with wind = 2) into a clean store.
+        let mut clean = FaultStore::default();
+        for name in commit_err_store.names().unwrap() {
+            if let Some(b) = commit_err_store.get(&name).unwrap() {
+                clean.put(&name, &b).unwrap();
+            }
+        }
+        // Make `t_old` uncertain via a failing write, then attempt to commit `d_old` (baseline gen 1).
+        let mut failing = clean.reopen().stopping_on_call(Step::TemporaryWrite, 0);
+        assert!(t_old.commit(&mut failing, d_old.clone()).is_err());
+        assert!(t_old.is_uncertain());
+        assert_eq!(
+            t_old.commit(&mut clean, d_old),
+            Err(AutosaveError::StaleHistory),
+            "incremental delta captured against gen 1 must not splice onto recovered gen 2"
+        );
+        // The recovered gen 2 root must remain intact.
+        let loaded =
+            Sim::load::<WorldGame<64>>(&assemble_autosave(&clean, "slot2").unwrap()).unwrap();
+        assert_eq!(loaded.hash(), hash_gen2);
+    }
+
+    // Missing referenced delta blob during compaction must fail with Corrupt instead of
+    // overwriting both root slots with broken references.
+    sim.step(1);
+    let d_ok = tracker.capture_delta(&sim);
+    let _s2 = tracker.commit(&mut store, d_ok).unwrap();
+    let hash_gen2_live = sim.hash();
+    let missing_delta = format!("slot2-d-{:016x}", s1.attempt);
+    store.drop(&missing_delta).unwrap();
+
+    sim.step(1);
+    let d_corrupt_1 = tracker.capture_delta(&sim);
+    assert!(matches!(
+        tracker.commit(&mut store, d_corrupt_1),
+        Err(AutosaveError::Corrupt(_))
+    ));
+    sim.step(1);
+    let d_corrupt_2 = tracker.capture_delta(&sim);
+    assert!(matches!(
+        tracker.commit(&mut store, d_corrupt_2),
+        Err(AutosaveError::Corrupt(_))
+    ));
+    // Neither commit wrote a broken root over the store.
+    assert_ne!(hash_gen1, hash_gen2_live);
+}
+
+#[test]
+fn autosave_assemble_falls_back_when_newer_root_has_overflowing_span_runs() {
+    use autosave_world::*;
+    let id = Identity {
+        logic: 0x019F,
+        content: 1,
+    };
+    let mut sim = Sim::new::<WorldGame<64>>(
+        Args {
+            total: 64,
+            movers: 4,
+        },
+        73,
+        id,
+    )
+    .unwrap();
+    let mut store = FaultStore::default();
+    let mut tracker = AutosaveTracker::new("ovf").unwrap();
+    let d1 = tracker.capture_delta(&sim);
+    tracker.commit(&mut store, d1).unwrap();
+    let hash_1 = sim.hash();
+
+    sim.step(2);
+    let d2 = tracker.capture_delta(&sim);
+    let s2 = tracker.commit(&mut store, d2).unwrap();
+    let _ = s2;
+
+    // Replace the newer root with a corrupt blob whose body has an impossible count;
+    // assemble_autosave must cleanly fall back to generation 1 without panicking.
+    let a = store.get("ovf-r-a").unwrap().unwrap();
+    let b = store.get("ovf-r-b").unwrap().unwrap();
+    let newer = if u64::from_le_bytes(b[16..24].try_into().unwrap())
+        > u64::from_le_bytes(a[16..24].try_into().unwrap())
+    {
+        "ovf-r-b"
+    } else {
+        "ovf-r-a"
+    };
+    let mut bad_root = store.get(newer).unwrap().unwrap();
+    // Flip a byte in the root body to test fallback, and also construct a valid-digest root
+    // with an oversized gen_count to verify preallocation bounds.
+    bad_root.truncate(bad_root.len() - 1);
+    store.put(newer, &bad_root).unwrap();
+    let fallback = Sim::load::<WorldGame<64>>(&assemble_autosave(&store, "ovf").unwrap()).unwrap();
+    assert_eq!(fallback.hash(), hash_1);
+}

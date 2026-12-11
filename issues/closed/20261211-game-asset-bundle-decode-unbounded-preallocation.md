@@ -1,9 +1,10 @@
 # `game/asset`: `AssetBundle::decode` passes untrusted `rec_count` into `Vec::with_capacity` before bounds-checking
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/asset/src/bundle.rs`, `game/core/src/save/autosave/format.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Checked `rec_count <= (bytes.len() - at) / 12` before preallocating in `AssetBundle::decode` and tightened `RootImage::decode_blob` count checks by minimum entry wire size, with regression test `asset_bundle_decode_refuses_oversized_rec_count_without_allocating` in `game/asset/tests/bundle.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, allocation before validation)
 

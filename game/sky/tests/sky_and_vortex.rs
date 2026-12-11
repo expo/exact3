@@ -256,6 +256,55 @@ fn seeded_invalid_vortex_parameters_are_refused() {
 }
 
 #[test]
+fn seeded_invalid_storm_sky_parameters_are_refused() {
+    let lighting = SceneLighting {
+        sun: Sun::new(Vec3::new(0.82, -0.24, 0.52).normalize_or_zero(), 95_000.0).shadows(false),
+        fill: Fill::new(Vec3::new(-0.4, -0.8, -0.3), 12_000.0),
+        environment: Environment::day(),
+        atmosphere: Atmosphere::default(),
+        cloud_shadow: CloudShadow {
+            origin_xz: [0.0, -120.0],
+            storm_axis_xz: [0.92, -0.38],
+            coverage: 0.72,
+            scale: 0.0025,
+            speed: 8.0,
+            min_transmittance: 0.18,
+            storm_split: 0.9,
+            cloud_base_m: 140.0,
+            tick_hz: 60.0,
+        },
+    };
+    let base = StormSky::from_lighting(&lighting);
+    base.validate();
+
+    let bad_cases = [
+        StormSky {
+            sun_colour: [f32::NAN, 1.0, 1.0],
+            ..base
+        },
+        StormSky {
+            toward_sun: [0.0, f32::INFINITY, 0.0],
+            ..base
+        },
+        StormSky {
+            storm_axis_xz: [f32::NAN, 0.0],
+            ..base
+        },
+        StormSky {
+            cloud_speed: f32::INFINITY,
+            ..base
+        },
+        StormSky {
+            tick_hz: 0.0,
+            ..base
+        },
+    ];
+    for sky in bad_cases {
+        assert!(std::panic::catch_unwind(|| sky.validate()).is_err());
+    }
+}
+
+#[test]
 fn vortex_fragment_entries_keep_nothing_in_scratch_memory() {
     let mut renderer = Renderer::for_post(Capabilities::default(), 1, 1);
     renderer.add(post!(

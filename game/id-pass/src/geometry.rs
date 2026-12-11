@@ -643,9 +643,12 @@ fn rasterize_items(
                 let sz = c[2] * inv_w;
                 [sx, sy, sz, inv_w]
             });
+            if !screen.iter().flatten().all(|v| v.is_finite()) {
+                continue;
+            }
             let area = (screen[1][0] - screen[0][0]) * (screen[2][1] - screen[0][1])
                 - (screen[2][0] - screen[0][0]) * (screen[1][1] - screen[0][1]);
-            if area.abs() < 1e-12 {
+            if !(area.is_finite() && area.abs() >= 1e-12) {
                 continue;
             }
             let sign = if area > 0.0 { 1.0 } else { -1.0 };

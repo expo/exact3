@@ -71,9 +71,12 @@ impl Shapes2D {
                 }
                 for (i, &a) in v.iter().enumerate() {
                     let j = (i + 1) % v.len();
-                    let edge = v[j] - a;
+                    let edge = check_vec2(v[j] - a)?;
                     let mut others = v.iter().cycle().skip(j + 1).take(v.len() - 2);
-                    valid(others.all(|&p| cross(edge, p - a) > 0.), "convex winding")?;
+                    for &p in &mut others {
+                        let d = check_vec2(p - a)?;
+                        valid(check_finite(cross(edge, d))? > 0., "convex winding")?;
+                    }
                 }
             }
         }
@@ -151,6 +154,7 @@ impl Geometry {
                 .ok_or(StepError::Invalid("shape reference"))?;
             shape.sealed = Some(points.as_slice().into());
         } else if let Box { half } = c.shape {
+            let half = check_vec2(xy(half))?;
             let (x, y) = (half.x, half.y);
             valid(x > 0. && y > 0., "primitive")?;
             shape.inline = [V::new(-x, -y), V::new(x, -y), V::new(x, y), V::new(-x, y)];
@@ -177,13 +181,18 @@ impl Geometry {
         } else if v.len() <= 2 {
             shape.radius
         } else {
-            let centre = mean(v);
-            (0..v.len())
-                .map(|i| {
-                    let edge = v[(i + 1) % v.len()] - v[i];
-                    cross(edge, centre - v[i]).abs() / edge.length()
-                })
-                .fold(f32::INFINITY, f32::min)
+            let centre = check_vec2(mean(v))?;
+            let mut min_dist = f32::INFINITY;
+            for i in 0..v.len() {
+                let edge = check_vec2(v[(i + 1) % v.len()] - v[i])?;
+                let edge_len = check_finite(edge.length())?;
+                valid(edge_len > 0., "primitive")?;
+                let delta = check_vec2(centre - v[i])?;
+                let dist = check_finite(cross(edge, delta).abs() / edge_len)?;
+                min_dist = min_dist.min(dist);
+            }
+            valid(check_finite(min_dist)? > 0., "primitive")?;
+            min_dist
         };
         for p in shape.vertices_mut() {
             *p = check_vec2(*p + xy(c.offset))?;

@@ -1,9 +1,10 @@
 # `game/foresight`: Unchecked arithmetic overflows panic on `wasm32` in playable-PNG decoders for untrusted inputs
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/foresight/src/moment.rs`, `game/Cargo.toml`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced unchecked `at + 12 + len`, `at + 8 + len`, and `34 + save_len` additions in `decode_envelope`, `inject_moment_into_png`, and `decode_playable_png` with `checked_add` returning `Err(MomentRefusal::TruncatedChunk)`, with regression test `refuses_overflowing_chunk_and_envelope_lengths_without_panicking` in `game/foresight/src/moment.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, numeric narrowing)
 

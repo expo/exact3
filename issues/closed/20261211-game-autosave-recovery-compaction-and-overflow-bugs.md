@@ -1,9 +1,10 @@
 # `game/core/save/autosave`: Uncertain-commit recovery Frankensteins roots, compaction commits broken roots over both slots, and `assemble_column_spans` overflows `u32`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/core/src/save/autosave.rs`, `game/core/src/save/autosave/assemble.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Recorded `baseline_root: Option<(u64, u64)>` on `AutosaveDelta` and refused incremental commits whose baseline disagrees with the recovered root (`StaleHistory`), returned `AutosaveError::Corrupt` from `compact_sparse_blobs` on missing referenced delta blobs instead of writing broken roots, and used checked `u32` arithmetic with alternate-slot fallback in `assemble_column_spans` / `assemble_autosave`, with regression tests in `game/core/src/save/autosave/assemble.rs` and `game/core/tests/autosave_019.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (halfway failure and unwinding, two sources of truth, swallowed errors, numeric overflow)
 

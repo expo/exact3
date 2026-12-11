@@ -1,9 +1,10 @@
 # `game/mesh-gen` and `game/terrain`: Unchecked `u32` overflows panic in release and `f32` span overflow injects `Inf`/`NaN` vertices
 
-**Status:** Open
+**Status:** Closed
 **Systems:** game (`game/mesh-gen/src/lib.rs`, `game/terrain/src/lib.rs`, `game/Cargo.toml`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added checked arithmetic and vertex/index budget validation to `MeshBuilder` (`push_quad`, `push_tri`, `add_arched_roof`, `add_tapered_cylinder`, `add_sagging_wire`, `add_foliage_cluster`, `finish`) and added `ProceduralTerrain::try_new` / `try_build_mesh` with finite span/step checks and checked `u32` indexing, with regression tests in `game/mesh-gen/tests/primitives.rs` and `game/terrain/tests/terrain.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (boundaries, numeric narrowing)
 
