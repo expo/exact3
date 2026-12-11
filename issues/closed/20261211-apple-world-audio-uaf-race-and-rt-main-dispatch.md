@@ -1,6 +1,7 @@
 # Apple `WorldAudioController` has `ExactWorldAudioHandle` UAF race on teardown and calls `DispatchQueue.main.async` on CoreAudio RT thread
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Serialized `exact_world_audio_configure`, `exact_world_audio_set_interrupted`, `AVAudioEngine.start()`, and `teardownSync()`/`exact_world_audio_release` under `AudioEngineBox.lock`, and replaced `DispatchQueue.main.async` on the CoreAudio RT thread with lock-free `AudioMismatchSignal` (`OSAtomicCompareAndSwap32Barrier` + `DispatchSourceUserDataOr`).
 **Systems:** apple/world (`swift/WorldAudio.swift`) — shared by iOS `WorldView` and macOS `MacWorldView`
 **Author:** audit
 **Date:** 2026-12-11

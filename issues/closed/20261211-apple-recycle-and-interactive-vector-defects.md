@@ -1,6 +1,7 @@
 # iOS `GlyphTextView` loses VoiceOver label on recycle, `SceneVectorView` blocks chart scrubbing, and `RowRecycle` leaks view/layer state
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Cleared `wireString`/`sourceText`/`decodedLines` in `GlyphTextView.resetRecycledGlyphText`, enabled `interactiveScrub` on `SceneVectorView` with full `Data` + `RuntimeOverlayKey` comparison and single `UIPanGestureRecognizer` reuse in `VectorView`, and reset `UILabel` defaults, `maskedCorners`, `ScopedPaintLayer`, and `button.slop` on recycle.
 **Systems:** apple/swift (`GlyphTextView.swift`, `RowRecycle.swift`, `Button.swift`, `ApplierApply.swift`), apple/vectors (`Host.swift`, `swift/VectorView.swift`)
 **Author:** audit
 **Date:** 2026-12-11

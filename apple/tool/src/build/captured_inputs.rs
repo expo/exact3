@@ -314,7 +314,12 @@ impl CapturedInputs {
                 "bool",
                 "void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *",
             );
-            emit(true, "text", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool *");
+            emit(
+                true,
+                "text",
+                "bool",
+                "void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool *",
+            );
         }
         if companion {
             let prefix = self.image_prefix();
@@ -324,7 +329,9 @@ impl CapturedInputs {
                 );
                 *swift += &format!("let exact_images_scrolled = {prefix}scrolled\n");
             }
-            *header += &format!("bool {prefix}sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n");
+            *header += &format!(
+                "bool {prefix}sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n"
+            );
             *swift += &format!("let exact_images_sizes = {prefix}sizes\n");
         }
     }
@@ -734,6 +741,7 @@ extension SessionView {
     } else {
         "struct FieldCapture {
   @inline(__always) var isSecure: Bool { false }
+  @inline(__always) init(isSecure _: Bool = false) {}
   @inline(__always) static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self {
     Self()
   }
@@ -766,7 +774,9 @@ extension SessionView {
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool, bool *);\n"
         );
-        *swift += &format!("  return {symbol}(session, target, identity, bytes, count, capture.isSecure, queued)\n");
+        *swift += &format!(
+            "  return {symbol}(session, target, identity, bytes, count, capture.isSecure, queued)\n"
+        );
     } else {
         *swift += "  return exact_session_text(session, target, identity, bytes, count, queued)\n";
     }

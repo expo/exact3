@@ -26,6 +26,7 @@ import UIKit
   }
   extension SessionView {
     func locateScrollInset(_ id: UInt32, under parent: UIView) {
+      if views[id] is UITextView { return }
       var route: UInt32?
       #if NAV_CHROME
         var ancestor: UIView? = parent
@@ -56,7 +57,9 @@ import UIKit
         if let ids = scrollInsets.scrolls[route] { affected.formUnion(ids) }
       }
       for id in affected {
-        guard let scroll = views[id] as? UIScrollView, let route = scrollInsets.routes[id] else {
+        guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView),
+          let route = scrollInsets.routes[id]
+        else {
           continue
         }
         let nestedHorizontal = isNestedHorizontalScroll(scroll)

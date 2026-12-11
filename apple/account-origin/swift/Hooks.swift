@@ -44,17 +44,20 @@ func accountOriginAuthorize(
   }
   let heard = Unmanaged.passRetained(Heard(done)).toOpaque()
   var (url, callback) = (url, callback)
-  url.withUTF8 { u in
-    callback.withUTF8 { c in
-      exactAppleAuthStart(
-        Unmanaged.passUnretained(view).toOpaque(), u.baseAddress!, u.count, c.baseAddress!,
-        c.count, heard
-      ) { context, end, bytes, count in
-        let heard = Unmanaged<Heard>.fromOpaque(context!).takeRetainedValue()
-        let text = bytes.map {
-          String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
+  let emptyByte: UInt8 = 0
+  withUnsafePointer(to: emptyByte) { emptyPtr in
+    url.withUTF8 { u in
+      callback.withUTF8 { c in
+        exactAppleAuthStart(
+          Unmanaged.passUnretained(view).toOpaque(), u.baseAddress ?? emptyPtr, u.count,
+          c.baseAddress ?? emptyPtr, c.count, heard
+        ) { context, end, bytes, count in
+          let heard = Unmanaged<Heard>.fromOpaque(context!).takeRetainedValue()
+          let text = bytes.map {
+            String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
+          }
+          heard.done(end, text)
         }
-        heard.done(end, text)
       }
     }
   }

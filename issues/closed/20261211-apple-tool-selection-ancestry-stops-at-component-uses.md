@@ -1,6 +1,7 @@
 # iOS `selection.rs` ancestry walkers stop at compiled-once `component_uses`/`component_slots` boundaries
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced parent/arm-only walks in `apple/stamp/src/classify.rs` and `apple/tool/src/selection.rs` with shared `ancestor_nodes` and `vector_sites` helpers that traverse `component_defs`/`component_uses`, `component_use_frames.slot_arm`/`component_slots`, and conditional arms, and included `component_uses`/`component_slots` parents in `accessibility_hidden`.
 **Systems:** apple/tool (`src/selection.rs`), apple/stamp (`src/classify.rs`)
 **Author:** audit
 **Date:** 2026-12-11

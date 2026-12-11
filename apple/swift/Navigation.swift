@@ -484,7 +484,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         let nav = ownerNav as? GuardedNavigationController
       else { return }
       if entry.modal_group != 0 {
-        nav.isModalInPresentation = entry.backGuarded
+        let groupGuarded =
+          modalEntryGroups().first(where: { $0.group == entry.modal_group })?.entries
+          .contains(where: { $0.backGuarded }) ?? entry.backGuarded
+        nav.isModalInPresentation = groupGuarded
       }
       let item = controller.navigationItem
       let guarded = entry.backGuarded && nav.viewControllers.first !== controller

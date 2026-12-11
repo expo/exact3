@@ -1,6 +1,7 @@
 # `apple/stamp` `collect_bundled_fonts` checks symlinks only on leaf files, violating `fs_confined` directory confinement
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `collect_bundled_fonts` in `apple/stamp/src/plist.rs` to validate `plan.faces`, `assets/fonts`, and every discovered font path component-wise with `fs_confined::clean_relative` and `fs_confined::join_confined`.
 **Systems:** apple/stamp (`src/plist.rs`, `src/fs_confined.rs`)
 **Author:** audit
 **Date:** 2026-12-11

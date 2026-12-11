@@ -497,3 +497,179 @@ fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
         exact_worker_free(session);
     }
 }
+
+#[test]
+fn worker_session_drop_joins_thread_synchronizes_wake_and_avoids_busy_spin() {
+    use std::sync::atomic::AtomicBool;
+
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    box:
+      button press=inc:
+        text "Go"
+      text `${count}`
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+
+    struct DropTrack {
+        wakes: AtomicUsize,
+        dropped: AtomicBool,
+        uaf_detected: AtomicBool,
+    }
+    unsafe extern "C" fn track_wake(ctx: *mut c_void) {
+        let t = &*(ctx as *const DropTrack);
+        if t.dropped.load(Ordering::SeqCst) {
+            t.uaf_detected.store(true, Ordering::SeqCst);
+        }
+        t.wakes.fetch_add(1, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn track_drop(ctx: *mut c_void) {
+        let arc = Arc::from_raw(ctx as *const DropTrack);
+        arc.dropped.store(true, Ordering::SeqCst);
+    }
+
+    let tracker = Arc::new(DropTrack {
+        wakes: AtomicUsize::new(0),
+        dropped: AtomicBool::new(false),
+        uaf_detected: AtomicBool::new(false),
+    });
+
+    unsafe {
+        let session = exact_worker_create_inputs(
+            bytes.as_ptr(),
+            bytes.len(),
+            77,
+            390.0,
+            844.0,
+            16.0,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        assert!(!session.is_null());
+        exact_worker_set_wake(
+            session,
+            Arc::into_raw(tracker.clone()) as *mut c_void,
+            Some(track_wake),
+            Some(track_drop),
+        );
+
+        // Wait for initial revision, then acknowledge so publish_seq advances with no revision.
+        let ws = &mut *session.cast::<WorkerSession>();
+        let rev = ws
+            .take_waiting_ms(2_000)
+            .expect("initial revision published");
+        let ack = Acknowledgement {
+            session: rev.header.session,
+            revision: rev.header.revision,
+            generation: rev.header.generation,
+        };
+        assert!(exact_worker_acknowledge(session, &ack));
+
+        // Bump publish_seq while no revision is queued: `take_waiting_ms` must block on the
+        // condvar rather than busy-spinning on `publish_seq != start_seq`.
+        {
+            let mut m = ws.meta.0.lock().unwrap();
+            m.publish_seq = m.publish_seq.wrapping_add(1);
+        }
+        let start = Instant::now();
+        let none = ws.take_waiting_ms(15);
+        assert!(none.is_none());
+        assert!(start.elapsed() >= Duration::from_millis(10));
+
+        // Dropping the session joins the worker thread before releasing the wake context, so
+        // no wake callback can execute after `track_drop`.
+        exact_worker_free(session);
+    }
+    assert!(
+        tracker.dropped.load(Ordering::SeqCst),
+        "drop_fn must run when WorkerSession is freed"
+    );
+    assert!(
+        !tracker.uaf_detected.load(Ordering::SeqCst),
+        "wake callback must never observe a dropped context"
+    );
+}
+
+#[test]
+fn carrier_open_kept_strips_per_app_url_scheme() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/" Home
+  search "/search" Search
+
+component App:
+  view:
+    box:
+      outlet nav
+
+component Home:
+  view:
+    text "Home"
+
+component Search:
+  view:
+    text "Search"
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+    let kept: &[u8] = &[];
+    extern "C" {
+        fn exact_clock_shown_create(
+            bytes: *const u8,
+            len: usize,
+            id: u64,
+            w: f32,
+            h: f32,
+            font: f32,
+            measure: Option<Measure>,
+            links: *mut c_void,
+        ) -> *mut c_void;
+        fn exact_clock_shown_carrier_open_kept(
+            raw: *mut c_void,
+            url: *const u8,
+            url_len: usize,
+            kept: *const u8,
+            kept_len: usize,
+        ) -> bool;
+        fn exact_clock_shown_url(raw: *mut c_void, len: *mut usize) -> *const u8;
+        fn exact_clock_shown_free(raw: *mut c_void);
+    }
+    unsafe {
+        let links = crate::captured::exact_links_create_deferred();
+        let session = exact_clock_shown_create(
+            bytes.as_ptr(),
+            bytes.len(),
+            88,
+            390.0,
+            844.0,
+            16.0,
+            Some(measure_fixed),
+            links,
+        );
+        assert!(!session.is_null());
+        let url = b"exact3-shop:///search";
+        let opened = exact_clock_shown_carrier_open_kept(
+            session,
+            url.as_ptr(),
+            url.len(),
+            kept.as_ptr(),
+            kept.len(),
+        );
+        assert!(
+            opened,
+            "carrier_open_kept must strip exact3-<slug>:// scheme"
+        );
+        let mut len = 0usize;
+        let ptr = exact_clock_shown_url(session, &mut len);
+        let resolved = std::str::from_utf8(slice::from_raw_parts(ptr, len)).unwrap();
+        assert_eq!(resolved, "/search");
+        exact_clock_shown_free(session);
+    }
+}

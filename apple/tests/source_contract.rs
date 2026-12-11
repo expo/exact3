@@ -885,3 +885,147 @@ fn worker_coretext_measurer_whitespace_enum_matches_kernel_schema() {
     assert!(!swift.contains("whitespace == 2 || whitespace == 4"));
     assert!(!swift.contains("paragraph.whitespace == 1 ? 1"));
 }
+
+#[test]
+fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
+    // 1. RowRasterHost: idle trait refresh, full trait signature, draft key separation,
+    // pending removedSet check, clip painting, overflow guard, and explicit RTL left align.
+    let raster = include_str!("../row-raster/RowRasterHost.swift");
+    let painter = include_str!("../row-raster/RowRasterPainter.swift");
+    let applier = include_str!("../swift/Applier.swift");
+    assert!(applier.contains("refreshRowRasterTraits(self)"));
+    assert!(raster.contains("static func refreshTraits(_ view: SessionView)"));
+    assert!(raster.contains("traits.legibilityWeight.rawValue"));
+    assert!(raster.contains("traits.accessibilityContrast.rawValue"));
+    assert!(raster.contains("traits.layoutDirection.rawValue"));
+    assert!(raster.contains("traits.displayGamut.rawValue"));
+    assert!(raster.contains("private static func clampedPixelDimension("));
+    assert!(
+        raster.contains("pending.captured.subtree.contains(where: { removedSet.contains($0) })")
+    );
+    assert!(raster.contains("guard !token.isCancelled, self.inFlightTokens[rowId] === token"));
+    assert!(raster.contains("self.shelf.envEpoch == expectedEpoch"));
+    assert!(raster.contains("private func draftKey(for snap: RowRasterSnapshot) -> RowRasterKey"));
+    assert!(painter.contains("case pushClip(rect: CGRect, cornerRadius: CGFloat)"));
+    assert!(painter.contains("case 4: dx = 0"));
+    assert!(painter.contains("case 4: ctAlign = .left"));
+
+    // 2. GlassHost: solidDirect corners, recycle reparenting, button configuration clear before buttonFace.
+    let style = include_str!("../swift/Style.swift");
+    let glass = include_str!("../glass/GlassHost.swift");
+    let apply = include_str!("../swift/ApplierApply.swift");
+    assert!(style.contains("clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)"));
+    assert!(glass.contains("func resetRecycledMaterialView(_ id: UInt32, _ view: UIView)"));
+    assert!(glass.contains("retire(id, restoringTo: view, on: self, removingNode: false)"));
+    assert!(glass.contains("func prepareButtonMaterial(_ id: UInt32)"));
+    let prep_pos = apply
+        .find("prepareButtonMaterialHook(self, id)")
+        .expect("prepareButtonMaterialHook in ApplierApply");
+    let ctrl_pos = apply
+        .find("controlFace(id)")
+        .expect("controlFace in ApplierApply");
+    assert!(prep_pos < ctrl_pos);
+
+    // 3. TabBarHost: detach nav on rebuild, selectedTabIndex fallback, iOS 18.0-18.3 disabled,
+    // unique UISearchTab guard, releaseAccessory cleanup, and multi-column contentSafeRect.
+    let tabs = include_str!("../tabs/TabBarHost.swift");
+    assert!(tabs.contains("var searchAssigned = false"));
+    assert!(tabs.contains("if spec.isSearch && !searchAssigned"));
+    assert!(tabs.contains("if #unavailable(iOS 18.4), let barItems = tbc.tabBar.items"));
+    assert!(tabs.contains("view.autoresizingMask = []"));
+    assert!(tabs.contains("layer.removeFromSuperlayer()"));
+    assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));
+    assert!(tabs.contains("if selectedTabIndex >= 0 && selectedTabIndex < slotControllers.count"));
+
+    // 4. SceneTextArea: FieldCompletion + FieldKeys support, UIScrollView exclusions, recycle reset.
+    let area = include_str!("../swift/TextArea.swift");
+    let keys = include_str!("../swift/FieldKeys.swift");
+    let comp = include_str!("../swift/FieldCompletion.swift");
+    let viewport = include_str!("../swift/Viewport.swift");
+    assert!(area.contains("func textInputResetRecycled()"));
+    assert!(area.contains("contentOffset = .zero"));
+    assert!(keys.contains("any TextInputView"));
+    assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
+    assert!(apply.contains("view is UIScrollView && !(view is UITextView)"));
+    assert!(viewport.contains("if views[id] is UITextView { return }"));
+
+    // 5. WindowHost: never uses withContiguousStorageIfAvailable on bridged Strings.
+    let window = include_str!("../swift/WindowHost.swift");
+    assert!(!window.contains("withContiguousStorageIfAvailable"));
+    assert!(window.contains("origin.withUTF8"));
+    assert!(window.contains("copy.withUTF8"));
+
+    // 6. AccountOriginHost & Hooks: main queue observers and no baseAddress! force-unwrap.
+    let apple_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let acct_host =
+        fs::read_to_string(apple_dir.join("account-origin/swift/AccountOriginHost.swift")).unwrap();
+    let acct_hooks =
+        fs::read_to_string(apple_dir.join("account-origin/swift/Hooks.swift")).unwrap();
+    assert!(!acct_host.contains("queue: nil"));
+    assert!(!acct_hooks.contains("baseAddress!"));
+
+    // 7. WorldAudio: no DispatchQueue.main.async in RT callback; lock-serialized configure & release.
+    let audio = fs::read_to_string(apple_dir.join("world/swift/WorldAudio.swift")).unwrap();
+    assert!(!audio.contains("DispatchQueue.main.async"));
+    assert!(audio.contains("final class AudioMismatchSignal"));
+    assert!(audio.contains("func configureAndReplaceEngine("));
+
+    // 8. DeliveryHost: locked FileHandle close & close() cancellation propagation.
+    let delivery = fs::read_to_string(apple_dir.join("delivery/swift/DeliveryHost.swift")).unwrap();
+    assert!(delivery.contains("final class DeliveryCancelGate"));
+    assert!(delivery.contains("private func closeSinkLocked()"));
+    assert!(delivery.contains("cancelGate.cancelAll()"));
+
+    // 9. Recycle & Vectors: GlyphTextView resets wireString, SceneVectorView interactive scrubbing,
+    // no wire.hashValue cache key, RowRecycle resets UILabel/maskedCorners/ScopedPaintLayer/slop.
+    let glyph = include_str!("../swift/GlyphTextView.swift");
+    let vec_host = fs::read_to_string(apple_dir.join("vectors/Host.swift")).unwrap();
+    let vec_view = fs::read_to_string(apple_dir.join("vectors/swift/VectorView.swift")).unwrap();
+    let recycle = include_str!("../swift/RowRecycle.swift");
+    let button = include_str!("../swift/Button.swift");
+    let scopes = include_str!("../swift/ColourScopes.swift");
+    assert!(glyph.contains("wireString = \"\""));
+    assert!(!vec_host.contains("wire.hashValue"));
+    assert!(vec_host.contains("var interactiveScrub = false"));
+    assert!(vec_view.contains("private var scrubRecognizer: UIPanGestureRecognizer?"));
+    assert!(recycle.contains("label.numberOfLines, label.textColor, label.lineBreakMode"));
+    assert!(recycle.contains("layer.maskedCorners = ["));
+    assert!(recycle.contains("resetPooledLayerScope(layer)"));
+    assert!(scopes.contains("func resetPooledLayerScope(_ layer: CALayer)"));
+    assert!(button.contains("button.slop = .zero"));
+
+    // 10. ImageLoader, ImageView, ImageDecodeScheduler, ImageDiskCache, VideoView, Wake.
+    let loader = include_str!("../swift/ImageLoader.swift");
+    let img_view = include_str!("../swift/ImageView.swift");
+    let sched = include_str!("../image-pipeline/ImageDecodeScheduler.swift");
+    let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
+    let video = include_str!("../video/VideoView.swift");
+    let wake = include_str!("../swift/Wake.swift");
+    assert!(loader.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
+    assert!(loader.contains("let traits = UITraitCollection.current"));
+    assert!(loader.contains("compatibleWith: traits"));
+    assert!(img_view.contains("if Thread.isMainThread { cancel() }"));
+    assert!(sched.contains("if flights[url] != nil || prefetching.contains(url)"));
+    assert!(!disk.contains("pixels.width / scale"));
+    assert!(disk.contains("let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0"));
+    assert!(video.contains("hasClipRect: Bool = false"));
+    assert!(wake.contains("private func clampedUptimeNanoseconds("));
+    assert!(wake.contains("private func clampedLeewayMicroseconds("));
+
+    // 11. Chrome, Navigation, Carrier, Dialogs.
+    let chrome = include_str!("../swift/Chrome.swift");
+    let nav = include_str!("../swift/Navigation.swift");
+    let carrier = include_str!("../transport/Carrier.swift");
+    let dialogs = include_str!("../swift/Dialogs.swift");
+    assert!(chrome.contains("weak var controller: UIViewController?"));
+    assert!(chrome.contains("func prune(liveControllers:"));
+    assert!(chrome.contains(
+        "controller.navigationItem.leftItemsSupplementBackButton = !sig.leading.isEmpty"
+    ));
+    assert!(nav.contains("modalEntryGroups().first(where: { $0.group == entry.modal_group })"));
+    assert!(carrier.contains("guard let status = UInt16(exactly: response.statusCode) else"));
+    assert!(!carrier.contains("exact_carrier_response(UInt16(response.statusCode))"));
+    assert!(!dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
+    assert!(dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
+    assert!(dialogs.contains("coordinator.animate(alongsideTransition: nil) { _ in completed?() }"));
+}

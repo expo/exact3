@@ -66,7 +66,7 @@ struct PublishedMeta {
     url: String,
     error: Option<String>,
     closed: bool,
-    wake: Option<HostWake>,
+    wake: Option<Arc<HostWake>>,
     ready_cond: bool,
     publish_seq: u64,
 }
@@ -536,13 +536,17 @@ impl WorkerSession {
                 core
             },
             move || {
-                let mut m = meta_wake.0.lock().unwrap();
-                m.publish_seq = m.publish_seq.wrapping_add(1);
-                meta_wake.1.notify_all();
-                if m.closed {
-                    return;
-                }
-                if let Some(ref w) = m.wake {
+                let wake = {
+                    let mut m = meta_wake.0.lock().unwrap();
+                    m.publish_seq = m.publish_seq.wrapping_add(1);
+                    meta_wake.1.notify_all();
+                    if m.closed {
+                        None
+                    } else {
+                        m.wake.clone()
+                    }
+                };
+                if let Some(w) = wake {
                     w.call();
                 }
             },
@@ -575,21 +579,20 @@ impl WorkerSession {
         wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
         drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
     ) {
-        let mut m = self.meta.0.lock().unwrap();
-        m.wake = Some(HostWake {
+        let host_wake = Arc::new(HostWake {
             ctx: ctx as usize,
             wake: wake_fn,
             drop_fn,
         });
-        let trigger = m.ready_cond && !m.closed;
-        let wake_ptr = if trigger {
-            m.wake.as_ref().and_then(|w| w.wake.map(|f| (f, w.ctx)))
-        } else {
-            None
+        let (old_wake, trigger_wake) = {
+            let mut m = self.meta.0.lock().unwrap();
+            let old = m.wake.replace(host_wake.clone());
+            let trigger = (m.ready_cond && !m.closed).then_some(host_wake);
+            (old, trigger)
         };
-        drop(m);
-        if let Some((f, ctx)) = wake_ptr {
-            unsafe { f(ctx as *mut c_void) };
+        drop(old_wake);
+        if let Some(w) = trigger_wake {
+            w.call();
         }
     }
 
@@ -600,7 +603,7 @@ impl WorkerSession {
             return Some(rev);
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-        let start_seq = self.meta.0.lock().unwrap().publish_seq;
+        let mut seen_seq = self.meta.0.lock().unwrap().publish_seq;
         loop {
             if let Some(rev) = self.drain_mailbox() {
                 return Some(rev);
@@ -613,16 +616,13 @@ impl WorkerSession {
             if m.closed {
                 break;
             }
-            if m.publish_seq != start_seq {
+            if m.publish_seq != seen_seq {
+                seen_seq = m.publish_seq;
                 drop(m);
-                if let Some(rev) = self.drain_mailbox() {
-                    return Some(rev);
-                }
-                // Wait briefly for the next publish_seq increment (revision after wake).
-                std::thread::yield_now();
                 continue;
             }
             let (guard, res) = self.meta.1.wait_timeout(m, deadline - now).unwrap();
+            seen_seq = guard.publish_seq;
             drop(guard);
             if res.timed_out() {
                 break;
@@ -678,12 +678,16 @@ impl WorkerSession {
 
 impl Drop for WorkerSession {
     fn drop(&mut self) {
-        {
+        let old_wake = {
             let mut m = self.meta.0.lock().unwrap();
             m.closed = true;
-            m.wake = None;
+            self.meta.1.notify_all();
+            m.wake.take()
+        };
+        if let Some(worker) = self.worker.take() {
+            worker.stop_and_join();
         }
-        self.worker.take();
+        drop(old_wake);
     }
 }
 

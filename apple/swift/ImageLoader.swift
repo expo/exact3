@@ -41,6 +41,7 @@ final class ImageLoader {
   let scheduler: ImageDecodeScheduler
   let backoffEnabled: Bool
   var flights: [URL: Flight] = [:]
+  var prefetching: Set<URL> = []
   private var assetFlights:
     [NSString: (jobId: UUID, waiters: [UUID: (Result<LoadedImage, Error>) -> Void])] = [:]
   var failureBackoff = ImageFailureBackoff()
@@ -177,7 +178,11 @@ final class ImageLoader {
     }
     if let flight = flights[url] {
       flight.demands[ticket] = demand
-      flight.setEffectivePriority(flight.effectivePriority)
+      let nextPriority = flight.effectivePriority
+      flight.setEffectivePriority(nextPriority)
+      if let jobId = flight.decodeJobId {
+        scheduler.updatePriority(jobId, to: nextPriority)
+      }
       decodeNext(url, flight)
       return ticket
     }
@@ -307,8 +312,10 @@ final class ImageLoader {
     if var existing = assetFlights[cacheKey] {
       existing.waiters[ticket] = done
       assetFlights[cacheKey] = existing
+      scheduler.updatePriority(existing.jobId, to: priority)
       return (cacheKey, ticket)
     }
+    let traits = UITraitCollection.current
     let jobId = scheduler.enqueue(priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
         // Fast path: bundled file on disk decoded directly to thumbnail via ImageIO
@@ -334,7 +341,7 @@ final class ImageLoader {
               decodedOnMain: Thread.isMainThread)
           }
         }
-        guard let image = UIImage(named: name) else {
+        guard let image = UIImage(named: name, in: .main, compatibleWith: traits) else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
         }
         let natW = image.size.width * image.scale

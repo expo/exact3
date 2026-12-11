@@ -1,0 +1,744 @@
+use super::*;
+
+#[test]
+fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
+    for development in [false, true] {
+        for catalogue in [
+            "rust",
+            "rust-typography",
+            "rust-native",
+            "rust-admission",
+            "rust-vectors",
+            "rust-vectors-typography",
+            "rust-vectors-native",
+            "rust-vectors-admission",
+            "rust-vectors-images",
+            "rust-vectors-native-images",
+        ] {
+            for piece in ["session", "transport", "shown", "inputs"] {
+                assert!(
+                    admit(development, catalogue, piece).is_ok(),
+                    "development={development} catalogue={catalogue} piece={piece}"
+                );
+            }
+        }
+    }
+    for (development, catalogue, piece, lacks) in [
+        (false, "rust-vectors", "vectors", "vectors archive"),
+        (false, "rust", "images", "images archive"),
+        (false, "rust", "images_shown", "images_shown archive"),
+        (false, "rust-unknown", "session", "rust-unknown"),
+    ] {
+        let refusal = admit(development, catalogue, piece).unwrap_err();
+        assert!(format!("{refusal:?}").contains(lacks), "{refusal:?}");
+    }
+    let hello = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "session",
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
+    let notes = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "shown",
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(notes.iter().any(|a| a.contains(SELECTS)), "{notes:?}");
+    assert!(!notes.iter().any(|a| a.contains(NO_STD)), "{notes:?}");
+    assert!(notes.iter().any(|a| a == "exact-apple-shown"), "{notes:?}");
+    let imaged = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-native",
+        "inputs",
+        true,
+        false,
+        Some("links.rs"),
+    );
+    assert!(
+        imaged
+            .iter()
+            .any(|a| a.contains("exact_native") && a.contains("exact_canvas_images")),
+        "{imaged:?}"
+    );
+    let tier2 = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-typography",
+        "shown",
+        false,
+        true,
+        Some("links.rs"),
+    );
+    assert!(
+        tier2.iter().any(|a| a == "exact-apple-session/tier2-text"),
+        "{tier2:?}"
+    );
+    assert!(
+        !tier2.iter().any(|a| a.contains("tier2-stress-lab")),
+        "auto-promoted Tier-2 recipe must not enable tier2-stress-lab: {tier2:?}"
+    );
+    assert!(tier2.iter().any(|a| a.contains(TIER2_TEXT)), "{tier2:?}");
+    assert!(!tier2.iter().any(|a| a.contains(NO_STD)), "{tier2:?}");
+
+    let stress = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-typography",
+        "session",
+        false,
+        false,
+        true,
+        false,
+        false,
+        true,
+        Some("links.rs"),
+    );
+    assert!(
+        stress.iter().any(|a| a == "tier2-stress-lab"),
+        "explicit Tier-2 Stress Lab must enable tier2-stress-lab: {stress:?}"
+    );
+    let stress_shown = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-typography",
+        "shown",
+        false,
+        false,
+        true,
+        false,
+        false,
+        true,
+        Some("links.rs"),
+    );
+    assert!(
+        stress_shown
+            .iter()
+            .any(|a| a == "exact-apple-session/tier2-stress-lab"),
+        "{stress_shown:?}"
+    );
+
+    let vec_tier2 = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-vectors-native",
+        "session",
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(
+        vec_tier2.iter().any(|a| {
+            a.contains("exact_vectors")
+                && a.contains("exact_native")
+                && a.contains(TIER2_TEXT)
+                && !a.contains("exact_vector_images")
+        }),
+        "{vec_tier2:?}"
+    );
+
+    let vec_img_tier2 = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-vectors-admission-images",
+        "shown",
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(
+        vec_img_tier2.iter().any(|a| {
+            a.contains("exact_vectors")
+                && a.contains("exact_vector_images")
+                && a.contains("exact_canvas_images")
+                && a.contains("exact_scene_admission")
+                && a.contains(TIER2_TEXT)
+        }),
+        "{vec_img_tier2:?}"
+    );
+}
+
+#[test]
+fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
+    let mut promoted = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    assert!(promoted.promote_tier2());
+    assert!(promoted.is_tier2());
+    assert!(!promoted.has_tier2_stress_lab());
+
+    let explicit = Selected::of(&BuildAction::LinkOwn(Own::Tier2));
+    assert!(explicit.is_tier2());
+    assert!(explicit.has_tier2_stress_lab());
+
+    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    let (mut h_promoted, mut r_promoted) = (String::new(), String::new());
+    promoted
+        .register(
+            &plan,
+            false,
+            false,
+            false,
+            false,
+            &mut h_promoted,
+            &mut r_promoted,
+        )
+        .unwrap();
+    assert!(h_promoted.contains("exact_session_font_ref"));
+    assert!(!h_promoted.contains("exact_session_stress_prepare"));
+
+    let mut explicit = Selected::of(&BuildAction::LinkOwn(Own::Tier2));
+    let (mut h_explicit, mut r_explicit) = (String::new(), String::new());
+    explicit
+        .register(
+            &plan,
+            false,
+            false,
+            false,
+            false,
+            &mut h_explicit,
+            &mut r_explicit,
+        )
+        .unwrap();
+    assert!(h_explicit.contains("exact_session_font_ref"));
+    assert!(h_explicit.contains("exact_session_stress_prepare"));
+}
+
+#[test]
+fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
+    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
+        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+        let (mut header, mut registry) = (String::new(), String::new());
+        selected
+            .register(&plan, false, true, false, false, &mut header, &mut registry)
+            .unwrap();
+        assert!(registry.contains("exact_images_snapshot_source"));
+        assert!(
+            !registry.contains("func exact_images_sizes("),
+            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
+        );
+
+        let (mut plain_h, mut plain_r) = (header.clone(), registry.clone());
+        selected.emit_image_sizes(true, None, &mut plain_h, &mut plain_r);
+        assert!(plain_h.contains("bool exact_session_image_sizes("));
+        assert!(plain_r.contains("let exact_images_sizes = exact_session_image_sizes\n"));
+
+        let (mut cap_h, mut cap_r) = (header.clone(), registry.clone());
+        let captured = Some(captured_inputs::CapturedInputs {
+            clock: true,
+            shown: true,
+        });
+        selected.emit_image_sizes(true, captured, &mut cap_h, &mut cap_r);
+        assert!(cap_h.contains("bool exact_clock_shown_image_sizes("));
+        assert!(cap_r.contains("let exact_images_sizes = exact_clock_shown_image_sizes\n"));
+
+        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
+        selected.emit_image_sizes(false, captured, &mut no_img_h, &mut no_img_r);
+        assert!(no_img_h.is_empty() && no_img_r.is_empty());
+    }
+}
+
+#[test]
+fn dynamic_recipe_is_isolated_from_per_app_core_products() {
+    let hello = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "session",
+        false,
+        false,
+        Some("links.rs"),
+    );
+    let notes = recipe(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "shown",
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(!hello.iter().any(|a| a.contains(DYNAMIC)), "{hello:?}");
+    assert!(!notes.iter().any(|a| a.contains(DYNAMIC)), "{notes:?}");
+    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs");
+    assert!(dev.iter().any(|a| a.contains(SELECTS)), "{dev:?}");
+    assert!(dev.iter().any(|a| a.contains(DYNAMIC)), "{dev:?}");
+    assert!(
+        dev.iter().any(|a| a.contains("exact_typography")),
+        "{dev:?}"
+    );
+    assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
+    assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
+    let dev_img = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-typography-images",
+        "inputs",
+    );
+    assert!(
+        dev_img
+            .iter()
+            .any(|a| a.contains("exact_typography") && a.contains("exact_canvas_images")),
+        "{dev_img:?}"
+    );
+}
+
+/// The reference app links no engine, so neither build of the pair exists for it.
+#[test]
+fn the_reference_app_has_no_engine_to_choose() {
+    for (build, named) in [
+        (build_core as fn(Options) -> Result<Product>, "core"),
+        (build_core_seed, "core-seed"),
+    ] {
+        let refusal = build(Options {
+            simulator: false,
+            development: false,
+            reference: true,
+        })
+        .map(|product| product.identifier)
+        .unwrap_err();
+        let refusal = format!("{refusal:?}");
+        assert!(
+            refusal.contains("reference") && refusal.contains(named),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn the_archive_is_the_one_cargo_reports_for_the_session() {
+    let artifact = |name: &str, file: &str| {
+        serde_json::json!({"reason": "compiler-artifact", "target": {"name": name},
+            "filenames": [file]})
+        .to_string()
+    };
+    let messages = [
+        artifact("exact_kernel", "/t/libexact_kernel.rlib"),
+        "not a message".to_owned(),
+        artifact("exact_apple_session", "/t/libexact_apple_session.rlib"),
+        artifact("exact_apple_session", "/t/libexact_apple_session.a"),
+    ]
+    .join("\n");
+    let archive = artifact_archive(&messages, "exact_apple_session").unwrap();
+    assert_eq!(archive, Path::new("/t/libexact_apple_session.a"));
+    assert_eq!(
+        artifact_archive(
+            &artifact("exact_kernel", "/t/libexact_kernel.a"),
+            "exact_apple_session"
+        ),
+        None
+    );
+}
+
+#[test]
+fn only_a_core_product_trades_its_registry_for_generated_links() {
+    let source = root().join("apps/hello/app.contract");
+    let plan = contract::compile_path_mapped(&source).unwrap().0;
+    for own in [None, Some(Own::Seed), Some(Own::Core)] {
+        let (mut header, mut registry) = ("header".to_owned(), "registry".to_owned());
+        let mut selected = Selected {
+            own,
+            observed: false,
+            stress_lab: false,
+            images: false,
+            worlds: false,
+            gestures: false,
+            ibex_carrier: false,
+            links: None,
+        };
+        selected
+            .register(
+                &plan,
+                false,
+                false,
+                false,
+                false,
+                &mut header,
+                &mut registry,
+            )
+            .unwrap();
+        let core = own == Some(Own::Core);
+        assert_eq!(selected.links.is_some(), core, "{}", selected.suffix());
+        assert_eq!(selected.is_some(), own.is_some());
+        assert_eq!(header.is_empty(), core);
+        assert_eq!(registry.contains("exact_links_"), false);
+        assert_eq!(registry.contains(OPENS), core);
+    }
+}
+
+/// The core product's archive is its product's alone (LLP 1190 C8): neither publisher
+/// of prebuilt archives has a recipe with its cfg or its directory, so its flag
+/// multiplies nothing they build. The two SDK catalogues declare fifty archives each
+/// and the resident host four, as before. The seed is the product's own recipe.
+#[test]
+fn neither_publisher_of_prebuilt_archives_builds_the_core_product() {
+    let names = |recipe: &[String]| {
+        recipe
+            .iter()
+            .any(|arg| arg.contains(SELECTS) || arg.contains(NO_STD) || arg.contains(DIRECTORY))
+    };
+    let own = "target/skelios/device-hello-core-release/rust-core";
+    assert!(names(&recipe(
+        own,
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "session",
+        false,
+        false,
+        Some("links.rs")
+    )));
+    assert!(names(&recipe(
+        own,
+        "aarch64-apple-ios",
+        false,
+        "rust",
+        "session",
+        false,
+        false,
+        None
+    )));
+    for simulator in [true, false] {
+        let catalogue = archive_recipes(simulator);
+        assert_eq!(catalogue.len(), 50);
+        assert_eq!(catalogue.iter().find(|recipe| names(recipe)), None);
+    }
+    let resident = [
+        ResidentKind::Core,
+        ResidentKind::Calls,
+        ResidentKind::Canvas,
+        ResidentKind::CanvasCalls,
+    ];
+    for kind in resident {
+        let recipe = prebuilt::Recipe::new(kind);
+        for measure in [false, true] {
+            let flags = [recipe.rust_flags(measure), recipe.archive().to_owned()];
+            assert!(!names(&flags), "{flags:?}");
+        }
+    }
+}
+
+/// A product without an archive of its own links the catalogue's, where it always was.
+#[test]
+fn every_other_product_links_the_catalogue_archive() {
+    let selected = Selected::of(&BuildAction::Link);
+    assert_eq!((selected.is_some(), selected.suffix()), (false, ""));
+    let options = Options {
+        simulator: false,
+        development: true,
+        reference: false,
+    };
+    let archive = selected
+        .archive(
+            Path::new("/out"),
+            options,
+            Path::new("/catalogue"),
+            ("rust-typography", "aarch64-apple-ios", "transport"),
+        )
+        .unwrap();
+    assert_eq!(
+        archive,
+        Path::new(
+            "/catalogue/rust-typography/aarch64-apple-ios/release/libexact_apple_transport.a"
+        )
+    );
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Seed));
+    assert_eq!((own.is_some(), own.suffix()), (true, "-core-seed"));
+}
+
+/// The observed link is a product of its own beside the shipping one, and it alone is
+/// observed and named on a device.
+#[test]
+fn only_the_observed_link_reports_a_mark() {
+    let list = || plist("id", false);
+    let marks = |selected: &Selected| {
+        let mut sources = vec![];
+        selected.mark(&mut sources);
+        !sources.is_empty()
+    };
+    for (own, name) in [(Own::Core, "core"), (Own::Seed, "core-seed")] {
+        let shipping = Selected::of(&BuildAction::LinkOwn(own));
+        assert!(!shipping.observed());
+        assert_eq!(shipping.suffix(), format!("-{name}"));
+        assert_eq!(shipping.named(list()), list());
+        assert!(!marks(&shipping));
+        let observed = Selected::of(&BuildAction::LinkObserved(own));
+        assert!(observed.observed() && observed.is_some());
+        assert_eq!(observed.suffix(), format!("-{name}-observed"));
+        assert!(marks(&observed));
+        let named = observed.named(list());
+        let key = format!("<key>ExactObserved</key><string>{name}</string></dict></plist>");
+        assert!(named.contains(&key), "{named}");
+    }
+    let every_other = Selected::of(&BuildAction::Link);
+    assert_eq!(every_other.named(list()), list());
+    assert!(!marks(&every_other));
+}
+
+/// Worlds combined with gestures or Tier-2 keep `--cfg exact_apple_world` (never
+/// bypassed to a non-world archive) and require `_exact_snapshot_admits_canvas` at
+/// link time while non-canvas products emit zero canvas linker flags (`P9`).
+#[test]
+fn standalone_tier2_promotion_refuses_origin_and_canvas_instead_of_clobbering_links() {
+    let build_rs = include_str!("../build.rs");
+    assert!(
+        build_rs.contains("if origin.is_some() || has_canvas {"),
+        "standalone Tier-2 auto-promotion must gate out origin and canvas products"
+    );
+    assert!(
+        build_rs.contains("products do not link Tier-2 text archives yet"),
+        "origin and canvas Tier-2 plans must fail closed with an explicit refusal"
+    );
+}
+
+#[test]
+fn selection_ancestry_covers_compiled_once_component_uses_and_slots() {
+    let source = r##"component App:
+  state show = true
+  action tap:
+    show = !show
+  view:
+    column:
+      button appearance="none" press=tap:
+        Icon(label="a")
+      button appearance="none" press=tap:
+        Icon(label="b")
+      button appearance="none" press=tap:
+        Icon(label="c")
+      box aria-hidden="true":
+        Icon(label="d")
+      box aria-hidden="true":
+        Icon(label="e")
+      column:
+        FieldSlot():
+          input value="" aria-label="Prompt"
+      column:
+        FieldSlot():
+          input value="" aria-label="Prompt2"
+      if show:
+        svg viewBox="0 0 10 10" width="10" height="10":
+          path d="M0 0 L10 10" stroke="#000" stroke-width=2
+
+component Icon(label: string):
+  derive caption = `${label}!`
+  view:
+    row:
+      text caption
+      image "https://example.com/icon.png" alt="icon"
+
+component FieldSlot:
+  slot
+  view:
+    column:
+      box role="alertdialog":
+        children
+      box:
+        children
+"##;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert!(!plan.component_defs.is_empty() && !plan.component_uses.is_empty());
+    assert!(crate::selection::image_control_hit(&plan));
+    assert!(crate::selection::accessibility_hidden(&plan));
+    assert!(crate::selection::prompt_fields(&plan));
+    let sites = crate::selection::vector_sites(&plan);
+    assert!(plan.nodes.iter().enumerate().any(|(i, n)| {
+        n.node_type == exact_schema::NodeType::SvgPath as u8 && sites.contains(&(i as u32))
+    }));
+
+    let slot_src = r#"component App:
+  view:
+    column:
+      W0():
+        input value="" aria-label="Prompt"
+      W0():
+        text "B"
+
+component W0:
+  slot
+  view:
+    column:
+      W1():
+        children
+      W1():
+        children
+
+component W1:
+  slot
+  view:
+    row:
+      children
+      children
+"#;
+    let slot_plan = contract::compile_at_tier(slot_src, contract::ComponentTier::Frames).unwrap();
+    assert!(!slot_plan.component_slots.is_empty());
+    let slot_parents: std::collections::BTreeSet<u32> = slot_plan
+        .component_slots
+        .iter()
+        .filter_map(|sl| sl.parent.map(|p| p.0))
+        .collect();
+    assert!(slot_plan.nodes.iter().enumerate().any(|(i, n)| {
+        n.node_type == exact_schema::NodeType::TextInput as u8
+            && exact_apple_stamp::classify::ancestor_nodes(
+                &slot_plan,
+                Some(exact_plan::NodesId(i as u32)),
+                None,
+            )
+            .into_iter()
+            .any(|p| slot_parents.contains(&p.0))
+    }));
+}
+
+#[test]
+fn worlds_with_gestures_preserve_world_cfg_and_canvas_link_guard() {
+    let world_gestures = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-native",
+        "inputs",
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(
+        world_gestures
+            .iter()
+            .any(|a| a.contains("exact_apple_world")),
+        "{world_gestures:?}"
+    );
+    assert!(
+        world_gestures
+            .windows(2)
+            .any(|w| w[0] == "--features" && w[1] == "exact-apple-session/gestures"),
+        "{world_gestures:?}"
+    );
+    assert!(!world_gestures.iter().any(|a| a.contains(NO_STD)));
+
+    let world_tier2_gestures = recipe_with_options(
+        "out",
+        "aarch64-apple-ios",
+        false,
+        "rust-native",
+        "session",
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        Some("links.rs"),
+    );
+    assert!(
+        world_tier2_gestures
+            .iter()
+            .any(|a| a.contains("exact_apple_world") && a.contains(TIER2_TEXT)),
+        "{world_tier2_gestures:?}"
+    );
+    assert!(
+        world_tier2_gestures
+            .windows(2)
+            .any(|w| w[0] == "--features" && w[1] == "tier2-text,gestures"),
+        "{world_tier2_gestures:?}"
+    );
+
+    let mut hello_args = Vec::new();
+    Selected::of(&BuildAction::Link).link_frameworks(false, true, &mut hello_args);
+    assert!(
+        !hello_args.iter().any(|a| a.contains("admits_canvas")),
+        "{hello_args:?}"
+    );
+
+    let mut world_sel = Selected::of(&BuildAction::Link);
+    world_sel.set_worlds(true);
+    let mut world_args = Vec::new();
+    world_sel.link_frameworks(false, true, &mut world_args);
+    assert!(
+        world_args
+            .windows(2)
+            .any(|w| w[0] == "-u" && w[1] == "_exact_snapshot_admits_canvas")
+            || world_args
+                .windows(4)
+                .any(|w| w[1] == "-u" && w[3] == "_exact_snapshot_admits_canvas"),
+        "{world_args:?}"
+    );
+
+    // Seeded (W1): a Canvas/World executable missing `exact_snapshot_admits_canvas`
+    // must fail verification, and a non-canvas executable carrying it must fail too.
+    let seeded_missing = publication::verify_executable_markers(
+        "T _exact_snapshot_create\n",
+        b"",
+        publication::MarkerExpectations {
+            flavor: "release",
+            platform: "device",
+            development: false,
+            reference: false,
+            resident: false,
+            launch_marks: false,
+            notes_checks: false,
+            observed: false,
+            own_observed: false,
+            admits_canvas: true,
+            sites_symbol: "exact_session_development_sites",
+        },
+    );
+    assert!(
+        seeded_missing
+            .unwrap_err()
+            .to_string()
+            .contains("exact_snapshot_admits_canvas"),
+        "seeded non-canvas archive for a world build must be refused"
+    );
+    let seeded_leaked = publication::verify_executable_markers(
+        "T _exact_snapshot_admits_canvas\n",
+        b"",
+        publication::MarkerExpectations {
+            flavor: "release",
+            platform: "device",
+            development: false,
+            reference: false,
+            resident: false,
+            launch_marks: false,
+            notes_checks: false,
+            observed: false,
+            own_observed: false,
+            admits_canvas: false,
+            sites_symbol: "exact_session_development_sites",
+        },
+    );
+    assert!(
+        seeded_leaked
+            .unwrap_err()
+            .to_string()
+            .contains("exact_snapshot_admits_canvas"),
+        "non-canvas build must not carry exact_snapshot_admits_canvas"
+    );
+}

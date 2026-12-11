@@ -68,6 +68,16 @@ final class SceneTextArea: UITextView, TextInputView {
     }
   }
   var textInputIsEditing: Bool { editingActive || isFirstResponder }
+  var textInputIsEnabled: Bool { isUserInteractionEnabled && isEditable }
+  var textInputHost: SessionView? { delegate as? SessionView }
+  var textInputIsSecure: Bool { isSecureTextEntry }
+  func textInputResetRecycled() {
+    editingActive = false
+    isEditable = true
+    isUserInteractionEnabled = true
+    contentOffset = .zero
+    textInputSetPlaceholder("", colour: nil)
+  }
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {

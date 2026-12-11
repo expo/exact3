@@ -1,6 +1,7 @@
 # iOS `exact_carrier_open_kept` fails to strip `exact3-<slug>://` per-app URL schemes on launch with `exact-kept.bin`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced manual `exact3://`/`exact://` prefix stripping in `apple/transport/carrier.rs` and `apple/inputs/captured.rs` `carrier_open_kept` with `exact_apple_session::strip_app_scheme`.
 **Systems:** apple/transport (`carrier.rs`, `TransportHost.swift`), apple/inputs (`captured.rs`)
 **Author:** audit
 **Date:** 2026-12-11

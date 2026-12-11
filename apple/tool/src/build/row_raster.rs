@@ -71,6 +71,7 @@ func finishRowRasterApply(_ view: SessionView, _ snapshot: Snapshot) { RowRaster
 func setRowRasterScrolling(_ view: SessionView, _ scrolling: Bool) { RowRasterHost.setScrolling(view, scrolling: scrolling) }
 func setRowRasterScrollerActive(_ view: SessionView, _ scrollId: UInt32, _ active: Bool) { RowRasterHost.setScrollerActive(view, scrollId: scrollId, active: active) }
 func checkRowRasterPendingScroll(_ view: SessionView, _ scroll: UIScrollView) { RowRasterHost.materializeApproachingRows(view, scroll: scroll) }
+func refreshRowRasterTraits(_ view: SessionView) { RowRasterHost.refreshTraits(view) }
 func closeRowRasterHost(_ view: SessionView) { RowRasterHost.detach(from: view) }
 ";
 

@@ -1,6 +1,7 @@
 # iOS `Navigation.swift` `updateBackGuard` overwrites `isModalInPresentation` from a single child entry instead of `any` entry in the modal group
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `Navigation.swift` `updateBackGuard` to compute `nav.isModalInPresentation` across all entries in `entry.modal_group` (`contains(where: { $0.backGuarded })`) instead of overwriting from a single entry.
 **Systems:** apple/swift (`Navigation.swift`)
 **Author:** audit
 **Date:** 2026-12-11

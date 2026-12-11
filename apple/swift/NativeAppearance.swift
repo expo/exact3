@@ -62,6 +62,7 @@ extension SessionView {
             && !isNonInteractiveTextView(view)
         #endif
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
+        applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
       #if BUTTON
         if let button = view as? SceneButton {

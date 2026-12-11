@@ -19,9 +19,38 @@ private struct ChromeBarSignature: Equatable {
 
 @MainActor
 private final class ChromeBarCache {
-  var signatures: [ObjectIdentifier: ChromeBarSignature] = [:]
+  private struct Entry {
+    weak var controller: UIViewController?
+    var signature: ChromeBarSignature
+  }
+  private var entries: [ObjectIdentifier: Entry] = [:]
   var itemsByNode: [UInt32: UIBarButtonItem] = [:]
   var routeOfItem: [UInt32: UInt32] = [:]
+
+  func signature(for controller: UIViewController) -> ChromeBarSignature? {
+    guard let entry = entries[ObjectIdentifier(controller)], entry.controller === controller else {
+      return nil
+    }
+    return entry.signature
+  }
+
+  func setSignature(_ sig: ChromeBarSignature, for controller: UIViewController) {
+    entries[ObjectIdentifier(controller)] = Entry(controller: controller, signature: sig)
+  }
+
+  func removeSignature(for controller: UIViewController) -> ChromeBarSignature? {
+    entries.removeValue(forKey: ObjectIdentifier(controller))?.signature
+  }
+
+  func prune(liveControllers: Set<ObjectIdentifier>, liveNodes: Set<UInt32>) {
+    entries = entries.filter { key, entry in
+      entry.controller != nil && liveControllers.contains(key)
+    }
+    for id in Array(itemsByNode.keys) where !liveNodes.contains(id) {
+      itemsByNode.removeValue(forKey: id)
+      routeOfItem.removeValue(forKey: id)
+    }
+  }
 
   private static func assocKey() -> UnsafeRawPointer {
     UnsafeRawPointer(Unmanaged.passUnretained(ChromeBarCacheAssocKey.token).toOpaque())
@@ -107,15 +136,17 @@ extension SessionView {
     _ controller: UIViewController, routeNode: UInt32, chrome: ExactSceneChrome?, in s: Snapshot
   ) {
     let cache = ChromeBarCache.ensure(on: self)
-    let key = ObjectIdentifier(controller)
     guard let chrome, chrome.bar != 2, chrome.header != 0 else {
-      if let old = cache.signatures.removeValue(forKey: key) {
+      if let old = cache.removeSignature(for: controller) {
         for item in old.leading + old.trailing {
           if cache.routeOfItem[item.id] == routeNode {
             cache.itemsByNode.removeValue(forKey: item.id)
             cache.routeOfItem.removeValue(forKey: item.id)
           }
         }
+      }
+      if controller.navigationItem.leftItemsSupplementBackButton {
+        controller.navigationItem.leftItemsSupplementBackButton = false
       }
       if controller.navigationItem.leftBarButtonItems != nil {
         controller.navigationItem.leftBarButtonItems = nil
@@ -158,8 +189,8 @@ extension SessionView {
     let sig = ChromeBarSignature(
       leading: leadingRows.map { itemKey($0.0, $0.1) },
       trailing: trailingRows.map { itemKey($0.0, $0.1) })
-    guard cache.signatures[key] != sig else { return }
-    if let old = cache.signatures[key] {
+    guard cache.signature(for: controller) != sig else { return }
+    if let old = cache.signature(for: controller) {
       for item in old.leading + old.trailing {
         if cache.routeOfItem[item.id] == routeNode {
           cache.itemsByNode.removeValue(forKey: item.id)
@@ -167,7 +198,7 @@ extension SessionView {
         }
       }
     }
-    cache.signatures[key] = sig
+    cache.setSignature(sig, for: controller)
     func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem {
       let id = item.id
       let (title, symbol, label) = decodeChromeItemSpec(item.spec)
@@ -194,9 +225,7 @@ extension SessionView {
       cache.routeOfItem[id] = routeNode
       return barButton
     }
-    if !sig.leading.isEmpty {
-      controller.navigationItem.leftItemsSupplementBackButton = true
-    }
+    controller.navigationItem.leftItemsSupplementBackButton = !sig.leading.isEmpty
     controller.navigationItem.leftBarButtonItems =
       sig.leading.isEmpty ? nil : sig.leading.map { makeBarItem($0) }
     // UIKit places rightBarButtonItems right-to-left (index 0 at the trailing edge),
@@ -297,6 +326,11 @@ extension SessionView {
       worked("visibility", id)
       let hidden = row?.whole == 1
       if view.isHidden != hidden { view.isHidden = hidden }
+    }
+    if let cache = ChromeBarCache.attached(to: self) {
+      cache.prune(
+        liveControllers: Set(controllers.values.map(ObjectIdentifier.init)),
+        liveNodes: Set(s.all))
     }
   }
 }

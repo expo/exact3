@@ -1,6 +1,7 @@
 # iOS `WorkerSession` has `set_wake` UAF window, non-joining `Worker::drop`, and 24 ms main-thread `take_waiting_ms` busy-spin
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Wrapped `HostWake` in `Arc<HostWake>` so `set_wake` and wake callbacks hold a strong reference across invocation without racing `drop_fn`, added `Worker::stop_and_join` in `engine/worker/src/lib.rs` called by `WorkerSession::drop` before releasing `HostWake`, and updated `seen_seq` in `take_waiting_ms` so it waits on the condvar instead of busy-spinning.
 **Systems:** apple (`inputs/worker.rs`), engine/worker (`src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -413,16 +413,37 @@ extension ImageLoader {
     dispatchPrecondition(condition: .onQueue(.main))
     let now = ProcessInfo.processInfo.systemUptime
     for url in urls {
-      if flights[url] != nil { continue }
+      if flights[url] != nil || prefetching.contains(url) { continue }
       if backoffEnabled, failureBackoff.remainingSeconds(for: url, now: now) != nil { continue }
+      prefetching.insert(url)
       diskCache.lookupAsync(url) { [weak self] existing in
-        guard let self, existing == nil else { return }
-        let task = self.session.dataTask(with: ImageDiskCache.makeRequest(url))
+        guard let self else { return }
+        var revalidating: ImageDiskCache.CachedEntry?
+        if let existing {
+          let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+          switch self.diskCache.freshness(existing.meta, nowWallMs: nowMs, inSessionDelivered: false)
+          {
+          case .fresh:
+            DispatchQueue.main.async { self.prefetching.remove(url) }
+            return
+          case .staleWhileRevalidate, .revalidate:
+            revalidating = existing
+          case .expired:
+            break
+          }
+        }
+        let task = self.session.dataTask(
+          with: ImageDiskCache.makeRequest(url, revalidating: revalidating))
         task.priority = priority.taskPriority
         self.delegate.register(task) { [weak self] data, response, error in
-          guard let self, error == nil, let data, !data.isEmpty,
-            let http = response, (200..<300).contains(http.statusCode)
-          else { return }
+          guard let self else { return }
+          defer { DispatchQueue.main.async { self.prefetching.remove(url) } }
+          guard error == nil, let http = response else { return }
+          if http.statusCode == 304, let rev = revalidating {
+            self.diskCache.refreshMetadata(url, existing: rev, response: http)
+            return
+          }
+          guard let data, !data.isEmpty, (200..<300).contains(http.statusCode) else { return }
           self.scheduler.enqueue(priority: priority) {
             if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
               != nil

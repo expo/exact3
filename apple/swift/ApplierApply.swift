@@ -206,7 +206,9 @@ extension SessionView {
       func scrollAncestor(_ id: UInt32) -> UInt32? {
         var at = snapshot.parent(id)
         while at >= 0 {
-          if views[UInt32(at)] is UIScrollView { return UInt32(at) }
+          if let view = views[UInt32(at)], view is UIScrollView && !(view is UITextView) {
+            return UInt32(at)
+          }
           at = snapshot.parent(at)
         }
         return nil
@@ -459,7 +461,7 @@ extension SessionView {
     orderKeeps.removeAll(keepingCapacity: true)
     #if SCROLL || NOTES
       for id in scrolls {
-        if let scroll = views[id] as? UIScrollView {
+        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
           refresh(scroll)
           #if APPEARANCE
             if let sceneScroll = scroll as? SceneScroll {
@@ -858,6 +860,7 @@ extension SessionView {
     }
     style(id)
     if let label = views[id] as? UILabel { applyLabel(label, id) }
+    prepareButtonMaterialHook(self, id)
     controlFace(id)
     vectorFace(id)
     hrefFace(id)
@@ -1097,7 +1100,7 @@ private func installTextAreaView<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
-private func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always)
 private func videoViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always)
@@ -1108,6 +1111,8 @@ private func retireVideo<T: UIView>(_: T, _: UIView) {}
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
 @inline(__always)

@@ -1,6 +1,7 @@
 # iOS `TabBarHost` orphans `adoptedNav` on rebuild, crashes on duplicate `rel="search"`, leaks accessory state, and miscomputes foldable safe rect
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Detached adopted navigation controllers before replacing `slotControllers` on structure rebuild and tracked `selectedTabIndex` in `activeContainerController`, updated `tbc.tabBar.items` disabled state on iOS 18.0-18.3, limited `UISearchTab` creation to the first `rel="search"` item to prevent duplicate-identifier crashes, reset `autoresizingMask` and detached `layers[id]` in `releaseAccessory`, and measured `tbc.view` for multi-column splits in `contentSafeRect`.
 **Systems:** apple/tabs (`TabBarHost.swift`), engine/core-engine (`src/tab_bar.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1,6 +1,7 @@
 # `apple/tool` standalone `build_at` auto-promotes `origin` and `canvas` builds to `Own::Tier2`, clobbering origin registry and breaking links
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Gated `own.promote_tier2()` in `apple/tool/src/build.rs` so origin and Canvas products never auto-promote to `Own::Tier2` and instead emit an explicit refusal rather than clobbering origin registry generation or breaking linker symbols.
 **Systems:** apple/tool (`src/build.rs`, `src/build/core_product.rs`, `src/build/swift_link.rs`)
 **Author:** audit
 **Date:** 2026-12-11

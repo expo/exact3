@@ -1,12 +1,50 @@
 import Dispatch
 import Foundation
 
+/// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
+private final class DeliveryCancelGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var closed = false
+  private var activeSessions: [ObjectIdentifier: URLSession] = [:]
+
+  var isClosed: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return closed
+  }
+
+  func register(_ session: URLSession) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if closed { return false }
+    activeSessions[ObjectIdentifier(session)] = session
+    return true
+  }
+
+  func unregister(_ session: URLSession) {
+    lock.lock()
+    activeSessions.removeValue(forKey: ObjectIdentifier(session))
+    lock.unlock()
+  }
+
+  func cancelAll() {
+    lock.lock()
+    closed = true
+    let sessions = Array(activeSessions.values)
+    activeSessions.removeAll()
+    lock.unlock()
+    for s in sessions { s.invalidateAndCancel() }
+  }
+}
+
 /// Dedicated bounded HTTP/HTTPS fetcher enforcing HTTPS (or literal loopback HTTP for
 /// local tests), refusing all redirects, and bounding response bytes as they arrive. A body
 /// goes to memory (small metadata) or, chunk by chunk, to a file (blobs).
 private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let maxBytes: Int
-  private let sink: FileHandle?
+  private let sinkLock = NSLock()
+  private var sink: FileHandle?
+  private var sinkClosed = false
   private var buffer = Data()
   private var received = 0
   private var failure: NSError?
@@ -16,6 +54,20 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
   private init(maxBytes: Int, sink: FileHandle?) {
     self.maxBytes = maxBytes
     self.sink = sink
+  }
+
+  /// Close the underlying `FileHandle` exactly once under `sinkLock`, serialized with
+  /// delegate chunk writes so a timeout or cancellation never races `sink.write(contentsOf:)`.
+  private func closeSinkLocked() throws {
+    sinkLock.lock()
+    let handle = sink
+    let alreadyClosed = sinkClosed
+    sink = nil
+    sinkClosed = true
+    sinkLock.unlock()
+    if !alreadyClosed, let handle {
+      try handle.close()
+    }
   }
 
   static func validateOriginURL(_ url: URL) throws {
@@ -34,53 +86,78 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     throw Self.err("delivery URL must use HTTPS (or literal loopback HTTP for local testing)")
   }
 
-  static func fetch(url: URL, maxBytes: Int, timeoutSeconds: TimeInterval = 30) throws -> Data {
-    try run(url: url, maxBytes: maxBytes, sink: nil, timeoutSeconds: timeoutSeconds).buffer
+  static func fetch(
+    url: URL, maxBytes: Int, timeoutSeconds: TimeInterval = 30, cancelGate: DeliveryCancelGate? = nil
+  ) throws -> Data {
+    try run(
+      url: url, maxBytes: maxBytes, sink: nil, timeoutSeconds: timeoutSeconds,
+      cancelGate: cancelGate
+    ).buffer
   }
 
   /// Streams a bounded body into a new file at `file`, holding one received chunk at a time.
-  static func download(url: URL, maxBytes: Int, to file: URL, timeoutSeconds: TimeInterval = 30)
-    throws
-  {
+  static func download(
+    url: URL, maxBytes: Int, to file: URL, timeoutSeconds: TimeInterval = 30,
+    cancelGate: DeliveryCancelGate? = nil
+  ) throws {
     guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
       throw Self.err("cannot create delivery download at \(file.path)")
     }
     let handle = try FileHandle(forWritingTo: file)
-    do {
-      _ = try run(url: url, maxBytes: maxBytes, sink: handle, timeoutSeconds: timeoutSeconds)
-    } catch {
-      try handle.close()
-      throw error
-    }
-    try handle.close()
+    _ = try run(
+      url: url, maxBytes: maxBytes, sink: handle, timeoutSeconds: timeoutSeconds,
+      cancelGate: cancelGate)
   }
 
-  private static func run(url: URL, maxBytes: Int, sink: FileHandle?, timeoutSeconds: TimeInterval)
-    throws -> BoundedDeliveryFetcher
-  {
-    try validateOriginURL(url)
+  private static func run(
+    url: URL, maxBytes: Int, sink: FileHandle?, timeoutSeconds: TimeInterval,
+    cancelGate: DeliveryCancelGate?
+  ) throws -> BoundedDeliveryFetcher {
     let delegate = BoundedDeliveryFetcher(maxBytes: maxBytes, sink: sink)
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = timeoutSeconds
-    config.timeoutIntervalForResource = timeoutSeconds
-    config.httpShouldSetCookies = false
-    config.urlCache = nil
-    config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    let opQueue = OperationQueue()
-    opQueue.maxConcurrentOperationCount = 1
-    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: opQueue)
-    defer { session.invalidateAndCancel() }
-    var request = URLRequest(
-      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
-    request.httpMethod = "GET"
-    let task = session.dataTask(with: request)
-    task.resume()
-    if delegate.semaphore.wait(timeout: .now() + timeoutSeconds + 2) == .timedOut {
-      task.cancel()
-      throw Self.err("delivery fetch timed out for \(url.absoluteString)")
+    do {
+      if cancelGate?.isClosed == true {
+        throw Self.err("delivery host closed")
+      }
+      try validateOriginURL(url)
+      let config = URLSessionConfiguration.ephemeral
+      config.timeoutIntervalForRequest = timeoutSeconds
+      config.timeoutIntervalForResource = timeoutSeconds
+      config.httpShouldSetCookies = false
+      config.urlCache = nil
+      config.requestCachePolicy = .reloadIgnoringLocalCacheData
+      let opQueue = OperationQueue()
+      opQueue.maxConcurrentOperationCount = 1
+      let session = URLSession(configuration: config, delegate: delegate, delegateQueue: opQueue)
+      if let cancelGate, !cancelGate.register(session) {
+        session.invalidateAndCancel()
+        throw Self.err("delivery host closed")
+      }
+      defer {
+        cancelGate?.unregister(session)
+        session.invalidateAndCancel()
+      }
+      var request = URLRequest(
+        url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
+      request.httpMethod = "GET"
+      let task = session.dataTask(with: request)
+      task.resume()
+      if delegate.semaphore.wait(timeout: .now() + timeoutSeconds + 2) == .timedOut {
+        task.cancel()
+        session.invalidateAndCancel()
+        try? delegate.closeSinkLocked()
+        throw Self.err("delivery fetch timed out for \(url.absoluteString)")
+      }
+      session.invalidateAndCancel()
+      try delegate.closeSinkLocked()
+      if cancelGate?.isClosed == true {
+        throw Self.err("delivery host closed")
+      }
+      if let err = delegate.failure { throw err }
+      return delegate
+    } catch {
+      try? delegate.closeSinkLocked()
+      throw error
     }
-    if let err = delegate.failure { throw err }
-    return delegate
   }
 
   func urlSession(
@@ -122,6 +199,12 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
       return
     }
     received += data.count
+    sinkLock.lock()
+    defer { sinkLock.unlock() }
+    guard !sinkClosed else {
+      dataTask.cancel()
+      return
+    }
     guard let sink else {
       buffer.append(data)
       return
@@ -160,6 +243,7 @@ public final class DeliveryHost: @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "Exact Delivery")
   private let fetchQueue = DispatchQueue(label: "Exact Delivery Fetch", qos: .utility)
+  private let cancelGate = DeliveryCancelGate()
   private var raw: UnsafeMutableRawPointer?
   /// This host's own crash-marker handle; it never refers to `raw`, so a fault path writes it
   /// without the queue, and it is released only when the host is deinitialized.
@@ -580,6 +664,7 @@ public final class DeliveryHost: @unchecked Sendable {
   }
 
   public func close() {
+    cancelGate.cancelAll()
     queue.sync {
       healthTimer?.cancel()
       healthTimer = nil
@@ -592,6 +677,7 @@ public final class DeliveryHost: @unchecked Sendable {
   // ARC gives deinit exclusive access, and deinit runs on this host's queue when a block there
   // drops the last reference, so it never waits on the queue.
   deinit {
+    cancelGate.cancelAll()
     healthTimer?.cancel()
     if let h = raw { exact_delivery_close(h) }
     if let marker { exact_delivery_crash_marker_release(marker) }
@@ -602,9 +688,11 @@ public final class DeliveryHost: @unchecked Sendable {
     blobsBaseURL: URL?,
     nowClock: () -> UInt64
   ) throws -> UInt64 {
+    guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let metaBytes = try BoundedDeliveryFetcher.fetch(
-      url: metadataURL, maxBytes: Self.metadataLimitBytes
+      url: metadataURL, maxBytes: Self.metadataLimitBytes, cancelGate: cancelGate
     )
+    guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let replyData = try stageMetadata(metadataJSON: metaBytes, nowUnixSeconds: nowClock())
     guard
       let obj = try JSONSerialization.jsonObject(with: replyData) as? [String: Any],
@@ -625,6 +713,7 @@ public final class DeliveryHost: @unchecked Sendable {
       }
     }
     for item in missing {
+      guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
       guard
         let digest = item["sha256"] as? String,
         let declaredBytes = (item["bytes"] as? NSNumber)?.intValue,
@@ -634,11 +723,14 @@ public final class DeliveryHost: @unchecked Sendable {
       }
       let file = scratch.appendingPathComponent(digest)
       try BoundedDeliveryFetcher.download(
-        url: base.appendingPathComponent(digest), maxBytes: declaredBytes, to: file)
+        url: base.appendingPathComponent(digest), maxBytes: declaredBytes, to: file,
+        cancelGate: cancelGate)
+      guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
       try stageBlob(
         sequence: seq, manifestSha256: manifestSha, digestSha256: digest, fileURL: file)
       try FileManager.default.removeItem(at: file)
     }
+    guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     try activate(sequence: seq, manifestSha256: manifestSha)
     return seq
   }

@@ -831,7 +831,11 @@ pub unsafe extern "C" fn exact_session_image_sizes(
                     height: r.height,
                 });
             }
-            CoreEngine::image_sizes(&mut loaded.engine, &decoded)
+            let v = CoreEngine::image_sizes(&mut loaded.engine, &decoded);
+            if v == Verdict::Accepted {
+                let _ = loaded.engine.run();
+            }
+            v
         }
         Err(_) => Verdict::Ended,
     };

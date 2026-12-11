@@ -680,10 +680,7 @@ macro_rules! host_entries {
                 slice::from_raw_parts(kept, kept_len)
             };
             let settle = s.settler();
-            let stripped = original
-                .strip_prefix("exact3://")
-                .or_else(|| original.strip_prefix("exact://"))
-                .unwrap_or(original);
+            let stripped = exact_apple_session::strip_app_scheme(original);
             let result = s.engine().and_then(|e| {
                 e.open_kept(stripped, kept_slice)
                     .map_err(|err| format!("unknown location {original}: {err:?}; open exact3:///"))?;

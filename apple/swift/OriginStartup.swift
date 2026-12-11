@@ -145,8 +145,8 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         guard let start else { return }
         let work = DispatchWorkItem { [weak self] in self?.pump(token) }
         deadline = work
-        DispatchQueue.main.asyncAfter(
-          deadline: .now() + .nanoseconds(Int(exact_origin_deadline_ns(start))), execute: work)
+        let clampedNs = Int(min(exact_origin_deadline_ns(start), UInt64(Int.max)))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(clampedNs), execute: work)
       case ExactOriginReady:
         if !fromParked {
           originStartupWitness(self, "ready")

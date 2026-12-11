@@ -274,7 +274,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         message: message,
         preferredStyle: r.kind == 0 ? .alert : .actionSheet)
       for part in parts(id) where part.part == 4 {
-        let style = UIAlertAction.Style(rawValue: Int(part.style))!
+        let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
         guard let captured = s.nativeTarget(part.node) else {
           host.refuse("alert action disappeared; publish a whole revision")
           return nil
@@ -655,7 +655,14 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     let invoker = sheetInvokers.removeValue(forKey: id)
     guard !controller.isBeingDismissed,
       let dismisser = throughPresenter ? controller.presentingViewController : controller
-    else { return }
+    else {
+      if let coordinator = controller.transitionCoordinator {
+        coordinator.animate(alongsideTransition: nil) { _ in completed?() }
+      } else {
+        completed?()
+      }
+      return
+    }
     if controller.viewIfLoaded is SceneContent,
       controller.viewIfLoaded?.accessibilityViewIsModal == true,
       controller.presentingViewController != nil

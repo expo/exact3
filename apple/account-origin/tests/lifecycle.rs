@@ -1101,3 +1101,65 @@ fn seeded_pump_at_once_while_in_flight_is_refused() {
     }
     assert!(idle_law(at_once).is_err(), "the law passed a busy pump");
 }
+
+#[test]
+fn sign_out_and_drop_cancel_stalled_token_refresh_immediately() {
+    let world = World::expiring();
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    drop(host);
+    world.let_go();
+    world.until_expired();
+
+    // Hold token requests so the refresh POST stalls until explicitly cancelled.
+    let mut host = world.begin();
+    host.carrier.hold_tokens.store(true, SeqCst);
+    host.settle();
+    let refresh_ids = host.carrier.held_tokens();
+    assert!(
+        !refresh_ids.is_empty(),
+        "expected stalled refresh request on expired relaunch"
+    );
+
+    // Sign out while refresh is stalled: generation retirement must cancel the refresh request
+    // immediately instead of waiting 60 s for TOKEN_WAIT.
+    host.press("sign-out");
+    let settle_deadline = Instant::now() + Duration::from_secs(5);
+    while !host.origin.settled() {
+        assert!(
+            Instant::now() < settle_deadline,
+            "origin must settle promptly after sign-out cancels stalled refresh"
+        );
+        host.origin.pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let cancelled = host.carrier.cancels();
+    for id in &refresh_ids {
+        assert!(
+            cancelled.contains(id),
+            "refresh flight {id} must be cancelled on sign-out (cancelled={cancelled:?})"
+        );
+    }
+
+    // Also verify Drop cancels an in-flight refresh immediately.
+    host.carrier.hold_tokens.store(false, SeqCst);
+    host.sign_in("acct-a");
+    drop(host);
+    world.let_go();
+    world.until_expired();
+
+    let mut host2 = world.begin();
+    host2.carrier.hold_tokens.store(true, SeqCst);
+    host2.settle();
+    let refresh_ids2 = host2.carrier.held_tokens();
+    assert!(!refresh_ids2.is_empty(), "expected second stalled refresh");
+    let carrier2 = host2.carrier.clone();
+    drop(host2);
+    let cancelled2 = carrier2.cancels();
+    for id in &refresh_ids2 {
+        assert!(
+            cancelled2.contains(id),
+            "refresh flight {id} must be cancelled on Drop (cancelled={cancelled2:?})"
+        );
+    }
+}

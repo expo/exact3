@@ -10,6 +10,7 @@ final class SceneButton: UIButton {
 extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
+    button.slop = .zero
     if button.configuration != nil { button.configuration = nil }
     if let label = button.titleLabel {
       clearAttributedForTypography(self, label)

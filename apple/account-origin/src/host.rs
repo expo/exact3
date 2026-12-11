@@ -335,7 +335,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
                     self.in_flight.remove(&id);
                     continue;
                 }
-                Completion::Refreshed(ticket, done) => door.refreshed(&ticket, done),
+                Completion::Refreshed(id, ticket, done) => {
+                    self.in_flight.remove(&id);
+                    door.refreshed(&ticket, done)
+                }
                 Completion::Answered(id, capability, reply) => {
                     self.in_flight.remove(&id);
                     door.deliver(&capability, reply)
@@ -384,12 +387,21 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
         }
         for step in door.take_refresh() {
             self.requests += 1;
+            let id = self.requests;
+            let gate = Arc::new(ExchangeGate::default());
+            let flight = Flight {
+                generation: door.generation(),
+                ticket: None,
+                attempt: None,
+                gate: Some(gate.clone()),
+            };
+            self.in_flight.insert(id, flight);
             let inbox = self.inbox.clone();
-            let transport = HostTransport::refresh(self.carrier.clone(), self.requests);
+            let transport = HostTransport::gated(self.carrier.clone(), id, gate);
             inbox.owe();
             off_main(move || {
                 let done = step.refresh_with(&transport);
-                inbox.push(Completion::Refreshed(step.ticket().clone(), done));
+                inbox.push(Completion::Refreshed(id, step.ticket().clone(), done));
             });
         }
         for work in door.take_work() {

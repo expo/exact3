@@ -1,6 +1,7 @@
 # iOS `GlassHost` loses rounded corners under `solidDirect`, orphans recycled children, and clears `button.configuration` too late
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Forwarded `view.layer` to `clipMaterialCornersHook` on `solidDirect` rounded boxes in `Style.swift` and `GlassHost.sync`, added `resetRecycledMaterialView` (`removingNode: false`) so row recycling reparents children out of discarded `GlassEffectView`s, and added `prepareButtonMaterialHook` before `controlFace` so `button.configuration` clears before `buttonFace` runs.
 **Systems:** apple/swift (`Style.swift`, `RowRecycle.swift`, `ApplierApply.swift`), apple/glass (`GlassHost.swift`), apple/tool (`src/build/swift_hooks.rs`)
 **Author:** audit
 **Date:** 2026-12-11

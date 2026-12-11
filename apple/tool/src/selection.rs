@@ -782,6 +782,8 @@ pub(crate) fn accessibility_hidden(plan: &exact_plan::Plan) -> bool {
         .iter()
         .filter_map(|node| node.parent)
         .chain(plan.regions.iter().filter_map(|region| region.parent))
+        .chain(plan.component_uses.iter().filter_map(|u| u.parent))
+        .chain(plan.component_slots.iter().filter_map(|sl| sl.parent))
         .any(|parent| {
             plan.node(parent)
                 .bindings
@@ -1102,22 +1104,8 @@ fn ancestor_nodes(
     plan: &exact_plan::Plan,
     start: Option<exact_plan::NodesId>,
     start_arm: Option<exact_plan::ArmsId>,
-) -> impl Iterator<Item = exact_plan::NodesId> + '_ {
-    let mut next = (start, start_arm);
-    std::iter::from_fn(move || loop {
-        match next {
-            (Some(id), _) => {
-                let node = plan.node(id);
-                next = (node.parent, node.arm);
-                return Some(id);
-            }
-            (None, Some(arm)) => {
-                let region = plan.region(plan.arm(arm).region);
-                next = (region.parent, region.arm);
-            }
-            (None, None) => return None,
-        }
-    })
+) -> impl Iterator<Item = exact_plan::NodesId> {
+    exact_apple_stamp::classify::ancestor_nodes(plan, start, start_arm).into_iter()
 }
 
 /// An image below a pressable control must pass the hit to that control.
@@ -1457,20 +1445,7 @@ fn code_pushes_env_or_fold_token(plan: &exact_plan::Plan, code: exact_plan::Code
 }
 /// SVG admission belongs to the build-time lowering, including every descendant's bindings.
 pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> {
-    let (records, _) = exact_vector::lower::lower_plan(plan, None);
-    let roots: std::collections::BTreeSet<_> = records.iter().map(|r| r.site).collect();
-    (0..plan.nodes.len() as u32)
-        .filter(|id| {
-            let mut at = Some(exact_plan::NodesId(*id));
-            while let Some(id) = at {
-                if roots.contains(&id.0) {
-                    return true;
-                };
-                at = plan.node(id).parent;
-            }
-            false
-        })
-        .collect()
+    exact_apple_stamp::classify::vector_sites(plan)
 }
 
 /// UIKit selects the identifier reader from the plan's compiled property bindings.

@@ -1,6 +1,7 @@
 # iOS `SceneTextArea` drops `change` with `input`, ignores hardware `FieldKeys`, suffers `UIScrollView` corruption, and leaks recycled state
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Generalized `FieldCompletion` and `KeyWindow`/`FieldKeys` onto `any TextInputView`, wired `SceneTextArea` through `fieldCompletion` and `KeyWindow.editing`, excluded `UITextView` from `scrollAncestor`, `refresh`, `locateScrollInset`, and `applyScrollInsets`, wired `applyTextAreaGate` in `NativeAppearance`, and added `textInputResetRecycled` clearing placeholder, `editingActive`, `isEditable`, and `contentOffset`.
 **Systems:** apple/swift (`TextArea.swift`, `Field.swift`, `FieldCompletion.swift`, `FieldKeys.swift`, `ApplierApply.swift`, `NativeAppearance.swift`)
 **Author:** audit
 **Date:** 2026-12-11

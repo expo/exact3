@@ -108,6 +108,8 @@ public enum RowRasterDrawItem: Sendable {
     cornerRadius: CGFloat,
     contentMode: RowRasterImageContentMode
   )
+  case pushClip(rect: CGRect, cornerRadius: CGFloat)
+  case popClip
 }
 
 /// Immutable, `Sendable` snapshot captured on main from committed scene data (LLP 1238.000 D1).
@@ -211,6 +213,7 @@ public enum RowRasterPainter {
     context.translateBy(x: 0, y: CGFloat(heightPx))
     context.scaleBy(x: snapshot.scale, y: -snapshot.scale)
 
+    var clipDepth = 0
     for item in snapshot.items {
       switch item {
       case .box(let rect, let fill, let borderColor, let borderWidth, let cornerRadius):
@@ -240,7 +243,26 @@ public enum RowRasterPainter {
         drawImage(
           in: context, rect: rect, cgImage: cgImage, cornerRadius: cornerRadius,
           contentMode: contentMode)
+      case .pushClip(let rect, let cornerRadius):
+        context.saveGState()
+        clipDepth += 1
+        let r = min(max(0, cornerRadius), min(max(0, rect.width), max(0, rect.height)) * 0.5)
+        if r > 0 {
+          context.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+          context.clip()
+        } else {
+          context.clip(to: rect)
+        }
+      case .popClip:
+        if clipDepth > 0 {
+          context.restoreGState()
+          clipDepth -= 1
+        }
       }
+    }
+    while clipDepth > 0 {
+      context.restoreGState()
+      clipDepth -= 1
     }
     context.restoreGState()
     return context.makeImage()
@@ -448,6 +470,7 @@ public enum RowRasterPainter {
       switch style.alignment {
       case 1: dx = max(0, (rect.width - CGFloat(lineWidth)) * 0.5)
       case 2: dx = max(0, rect.width - CGFloat(lineWidth))
+      case 4: dx = 0
       default: dx = style.rtl ? max(0, rect.width - CGFloat(lineWidth)) : 0
       }
       let extraLeading = style.lineHeight.map { ($0 - ascent - descent) * 0.5 } ?? 0
@@ -470,6 +493,7 @@ public enum RowRasterPainter {
     case 1: ctAlign = .center
     case 2: ctAlign = .right
     case 3: ctAlign = .justified
+    case 4: ctAlign = .left
     default: ctAlign = .natural
     }
     var alignCopy = ctAlign

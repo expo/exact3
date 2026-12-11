@@ -8,7 +8,7 @@ private final class FieldCompletionStart {
 }
 
 private final class PendingFieldCompletion {
-  weak var field: UITextField?
+  weak var field: (any TextInputView)?
   weak var queue: FieldCompletionQueue?
   let start: FieldCompletionStart
   var draft: FieldChangeDraft?
@@ -18,7 +18,7 @@ private final class PendingFieldCompletion {
   var ended: Bool
 
   init(
-    _ field: UITextField, queue: FieldCompletionQueue, start: FieldCompletionStart,
+    _ field: any TextInputView, queue: FieldCompletionQueue, start: FieldCompletionStart,
     draft: FieldChangeDraft?, returnGeneration: UInt32?, ended: Bool
   ) {
     self.field = field
@@ -63,12 +63,12 @@ extension SessionView {
   }
 
   func cancelFieldCompletion(_ id: UInt32) -> Bool {
-    guard let field = views[id] as? UITextField else { return false }
+    guard let field = views[id] as? any TextInputView else { return false }
     return fieldCompletion(field, .cancel)
   }
 
   @discardableResult
-  func fieldCompletion(_ field: UITextField, _ boundary: FieldCompletionBoundary) -> Bool {
+  func fieldCompletion(_ field: any TextInputView, _ boundary: FieldCompletionBoundary) -> Bool {
     let id = UInt32(clamping: field.tag)
     if case .cancel = boundary {
       if views[id] === field { fieldCompletions?.pending[id] = nil }
@@ -100,8 +100,10 @@ extension SessionView {
             queue.editing = nil
             queue.start = nil
           }
-          original = field.text ?? ""
-          capture = FieldCapture().extending(field)
+          original = field.textInputText
+          capture =
+            (field as? UITextField).map { FieldCapture().extending($0) }
+            ?? FieldCapture(isSecure: field.textInputIsSecure)
         }
         changeDrafts[id] = FieldChangeDraft(original: original, owner: owner, capture: capture)
       }
@@ -143,7 +145,7 @@ extension SessionView {
   }
 
   private func requestFieldCompletion(
-    _ field: UITextField, _ id: UInt32, returnGeneration: UInt32?, ended: Bool
+    _ field: any TextInputView, _ id: UInt32, returnGeneration: UInt32?, ended: Bool
   ) {
     guard changeDrafts[id]?.owner != nil || returnGeneration != nil else { return }
     let state: FieldCompletions
@@ -159,7 +161,7 @@ extension SessionView {
     if let pending = queue.editing,
       returnGeneration == nil || pending.returnGeneration == nil
         || pending.returnGeneration == returnGeneration,
-      pending.value?.utf8.elementsEqual((field.text ?? "").utf8) != false
+      pending.value?.utf8.elementsEqual(field.textInputText.utf8) != false
     {
       if let returnGeneration {
         pending.returnGeneration = returnGeneration
@@ -180,27 +182,31 @@ extension SessionView {
   }
 
   private func readyFieldCompletions(
-    _ field: UITextField, _ id: UInt32, _ queue: FieldCompletionQueue, _ state: FieldCompletions
+    _ field: any TextInputView, _ id: UInt32, _ queue: FieldCompletionQueue,
+    _ state: FieldCompletions
   ) {
     let waiting = queue.awaitingText
     guard !waiting.isEmpty else { return }
     queue.awaitingText = []
-    let value = field.text ?? ""
+    let value = field.textInputText
     for pending in waiting {
       if queue.editing === pending { pending.draft = changeDrafts[id] }
+      let baseCapture = pending.draft?.capture ?? FieldCapture()
+      let extended =
+        (field as? UITextField).map { baseCapture.extending($0) }
+        ?? FieldCapture(isSecure: baseCapture.isSecure || field.textInputIsSecure)
       let capture =
-        unpostedFieldCapture(field, matching: value)
-        ?? compositionCapture(
-          id, extending: (pending.draft?.capture ?? FieldCapture()).extending(field))
+        (field as? UITextField).flatMap { unpostedFieldCapture($0, matching: value) }
+        ?? compositionCapture(id, extending: extended)
       pending.draft?.capture = capture
       if pending.submits != 0 {
-        guard let snapshot, let node = snapshot.node(id),
+        guard let textField = field as? UITextField, let snapshot, let node = snapshot.node(id),
           node.generation == pending.returnGeneration,
           let shown = snapshot.shown(
             ExactSceneTarget(
               revision: snapshot.header.revision, node: id, generation: node.generation)),
           settleReturnFieldInput(
-            field, value, shown, flags: node.flags, capture: capture)
+            textField, value, shown, flags: node.flags, capture: capture)
         else {
           _ = queue.remove(pending)
           if queue.outstanding == 0 { state.pending[id] = nil }

@@ -128,7 +128,16 @@ final class SceneVideoView: UIView {
     }
   }
 
-  func clipCorners(from paintLayer: CALayer?) {
+  func clipCorners(from paintLayer: CALayer?, hasClipRect: Bool = false) {
+    if hasClipRect {
+      // `Style.clip` owns `self.layer.mask` when an `ExactSceneClipRect` is active (already
+      // combining any rounded corners); never overwrite or clear that mask here.
+      if hasCornerClip {
+        hasCornerClip = false
+        if self.layer.cornerRadius != 0 { self.layer.cornerRadius = 0 }
+      }
+      return
+    }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
       let c = (self.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
@@ -374,7 +383,8 @@ extension SessionView {
   }
 
   func clipVideoCorners(_ id: UInt32, _ layer: CALayer?) {
-    (views[id] as? SceneVideoView)?.clipCorners(from: layer)
+    let hasClipRect: Bool = (snapshot?.row(id, .cliprect) as ExactSceneClipRect?) != nil
+    (views[id] as? SceneVideoView)?.clipCorners(from: layer, hasClipRect: hasClipRect)
   }
 
   func retireVideoView(_ view: UIView) {

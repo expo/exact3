@@ -25,9 +25,12 @@ extension SessionView {
     (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
       isLabel, isLabel ? .staticText : [], .unspecified
     )
-    if isLabel {
-      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-      if view.layer.masksToBounds { view.layer.masksToBounds = false }
+    if let label = view as? UILabel {
+      (label.numberOfLines, label.textColor, label.lineBreakMode, label.textAlignment) = (
+        0, .label, .byWordWrapping, .natural
+      )
+      if label.layer.cornerRadius != 0 { label.layer.cornerRadius = 0 }
+      if label.layer.masksToBounds { label.layer.masksToBounds = false }
     }
     resetRecycledAccess(id, view)
     resetRecycledHover(view)
@@ -60,7 +63,11 @@ extension SessionView {
     guard pool.layers.count < 128, canPoolLayer(layer) else { return }
     (layer.sublayers, layer.mask, layer.backgroundColor, layer.borderColor) = (nil, nil, nil, nil)
     (layer.borderWidth, layer.cornerRadius, layer.zPosition) = (0, 0, 0)
+    layer.maskedCorners = [
+      .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+    ]
     (layer.transform, layer.opacity, layer.isHidden) = (CATransform3DIdentity, 1, false)
+    resetPooledLayerScope(layer)
     pool.layers.append(layer)
   }
   func takePooledLayer() -> CALayer? { (recyclePool as? RecyclePool)?.layers.popLast() }
@@ -186,3 +193,5 @@ private func resetRecycledVideo<T: UIView>(_: T, _: UIView) {}
 private func resetRecycledMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
 private func resetRecycledBoxShadow<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func resetPooledLayerScope<T>(_ layer: T) {}

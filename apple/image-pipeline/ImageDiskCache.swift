@@ -547,17 +547,19 @@ final class ImageDiskCache: @unchecked Sendable {
       throw NSError(domain: "image pixels cannot be decoded", code: 1)
     }
     if fit == 4 {
-      let size = CGSize(
-        width: min(natural.width, pixels.width / scale),
-        height: min(natural.height, pixels.height / scale))
+      let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
+      let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)
+      let boxH = max(1, pixels.height.isFinite ? pixels.height : 1)
+      let cropW = min(natural.width, boxW)
+      let cropH = min(natural.height, boxH)
       let rect = CGRect(
-        x: (natural.width - size.width) / 2, y: (natural.height - size.height) / 2,
-        width: size.width, height: size.height
+        x: (natural.width - cropW) / 2, y: (natural.height - cropH) / 2,
+        width: cropW, height: cropH
       ).integral
-      guard let crop = cg.cropping(to: rect),
+      guard rect.width > 0, rect.height > 0, let crop = cg.cropping(to: rect),
         let context = CGContext(
-          data: nil, width: max(1, Int(ceil(size.width * scale))),
-          height: max(1, Int(ceil(size.height * scale))), bitsPerComponent: 8, bytesPerRow: 0,
+          data: nil, width: max(1, Int(ceil(rect.width))),
+          height: max(1, Int(ceil(rect.height))), bitsPerComponent: 8, bytesPerRow: 0,
           space: CGColorSpaceCreateDeviceRGB(),
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
       else { throw NSError(domain: "image crop cannot be allocated", code: 1) }
@@ -566,7 +568,7 @@ final class ImageDiskCache: @unchecked Sendable {
         throw NSError(domain: "image crop cannot be retained", code: 1)
       }
       return (
-        UIImage(cgImage: visible, scale: scale, orientation: .up).withRenderingMode(
+        UIImage(cgImage: visible, scale: safeScale, orientation: .up).withRenderingMode(
           .alwaysOriginal), natural, Thread.isMainThread
       )
     }

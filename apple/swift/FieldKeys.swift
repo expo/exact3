@@ -2,17 +2,17 @@ import UIKit
 
 // The window sees the press before UIKit edits, including presses for alert-owned fields.
 final class KeyWindow: UIWindow {
-  weak var editing: UITextField?
+  weak var editing: (any TextInputView)?
 
   override func sendEvent(_ event: UIEvent) {
     if let keys = event as? UIPressesEvent {
       for press in keys.allPresses where press.key != nil {
         var responder = press.responder
-        while let current = responder, !(current is UITextField) {
+        while let current = responder, !(current is any TextInputView) {
           responder = current.next
         }
-        let field = responder as? UITextField ?? editing
-        if let field, field.isFirstResponder, let host = field.delegate as? SessionView {
+        let field = (responder as? any TextInputView) ?? editing
+        if let field, field.isFirstResponder, let host = field.textInputHost {
           host.receiveKey(press, field)
         }
       }
@@ -22,14 +22,14 @@ final class KeyWindow: UIWindow {
 }
 
 extension SessionView {
-  func receiveKey(_ press: UIPress, _ field: UITextField) {
+  func receiveKey(_ press: UIPress, _ field: any TextInputView) {
     guard let key = press.key else { return }
     let id = UInt32(clamping: field.tag)
     switch press.phase {
     case .ended, .cancelled:
       if heldKeys[key.keyCode] == id { heldKeys[key.keyCode] = nil }
     case .began, .changed:
-      guard views[id] === field, field.isEnabled, let snapshot, !snapshot.inert(id),
+      guard views[id] === field, field.textInputIsEnabled, let snapshot, !snapshot.inert(id),
         let node = snapshot.node(id),
         node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
         let target = snapshot.nativeTarget(id)

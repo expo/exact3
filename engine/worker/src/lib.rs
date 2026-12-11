@@ -119,6 +119,7 @@ pub struct Worker<E: Engine> {
     mailbox: Mailbox<E::Capability>,
     engine: PhantomData<fn() -> E>,
     sample: Option<Box<dyn Fn() -> f64 + Send + Sync>>,
+    handle: Option<std::thread::JoinHandle<()>>,
 }
 type PostAt<E> = fn(&mut E, Event, f64) -> Verdict;
 impl<E: Engine> std::ops::Deref for Worker<E> {
@@ -190,7 +191,7 @@ where
             ready: Condvar::new(),
         });
         let thread = shared.clone();
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("exact.engine".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -296,6 +297,7 @@ where
             mailbox: Mailbox { shared },
             engine: PhantomData,
             sample,
+            handle: Some(handle),
         })
     }
     pub fn mailbox(&self) -> Mailbox<E::Capability> {
@@ -431,6 +433,18 @@ where
         let (tx, rx) = mpsc::channel();
         self.enqueue(Call::Turns(from, tx), true, false)?;
         rx.recv().map_err(|_| Verdict::Ended)
+    }
+    /// Signal the worker thread to stop and wait until it has exited.
+    pub fn stop_and_join(mut self) {
+        {
+            self.mailbox.shared.state.lock().unwrap().stopping = true;
+            self.mailbox.shared.ready.notify_all();
+        }
+        if let Some(handle) = self.handle.take() {
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
+        }
     }
 }
 impl<E: Engine> Drop for Worker<E> {

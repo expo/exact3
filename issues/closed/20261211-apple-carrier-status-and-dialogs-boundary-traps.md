@@ -1,6 +1,7 @@
 # iOS boundary traps: `URLCarrier.finish` unchecked `UInt16(statusCode)`, `Dialogs.swift` force-unwrap on `UIAlertAction.Style`, and dropped `completed` callback on concurrent dismiss
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Bounds-checked `response.statusCode` via `UInt16(exactly:)` in `apple/transport/Carrier.swift`, replaced `UIAlertAction.Style(rawValue:)!` with `?? .default` in `apple/swift/Dialogs.swift` (and updated its `seed_patches.json` anchor), and ensured `dismiss` invokes `completed` on early-return paths via `transitionCoordinator` or direct call.
 **Systems:** apple/transport (`Carrier.swift`), apple/swift (`Dialogs.swift`)
 **Author:** audit
 **Date:** 2026-12-11

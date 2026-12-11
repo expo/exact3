@@ -1,6 +1,7 @@
 # iOS `ImageLoader`/`ImageDiskCache`, `SceneVideoView.clipCorners`, and `Wake.swift` priority, clipping, and overflow defects
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Promoted joined decode job priority in `ImageLoader.load`/`loadAsset`, captured `UITraitCollection.current` on main before off-main asset fallback, dispatched `SceneImageView.deinit` cancellation safely onto main when off-main, deduplicated and freshness-checked `prefetch`, fixed `ImageDiskCache.decodeImage` `fit == 4` pixel crop math and zero-scale guard, preserved `ExactSceneClipRect` masks in `SceneVideoView.clipCorners`, and clamped/rounded-up `Wake.swift` deadline and leeway conversions.
 **Systems:** apple/swift (`ImageLoader.swift`, `ImageView.swift`, `Style.swift`, `Wake.swift`), apple/image-pipeline (`ImageDecodeScheduler.swift`, `ImageDiskCache.swift`), apple/video (`VideoView.swift`)
 **Author:** audit
 **Date:** 2026-12-11

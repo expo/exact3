@@ -51,6 +51,7 @@ public final class VectorView: UIView {
   private var laidOutSize: CGSize?
   private var gradientLayer: CAGradientLayer?
   private var scrubReticle: CAShapeLayer?
+  private var scrubRecognizer: UIPanGestureRecognizer?
   private var scrubTargets: [ChartScrubTarget] = []
   private var chartTitle: String?
   public var onScrub: ((ChartScrubTarget?) -> Void)?
@@ -306,8 +307,15 @@ public final class VectorView: UIView {
       reticle.isHidden = true
       layer.addSublayer(reticle)
       scrubReticle = reticle
-      let pan = UIPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
-      addGestureRecognizer(pan)
+      if scrubRecognizer == nil {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+        addGestureRecognizer(pan)
+        scrubRecognizer = pan
+      }
+    } else if let pan = scrubRecognizer {
+      removeGestureRecognizer(pan)
+      scrubRecognizer = nil
+      isUserInteractionEnabled = false
     }
   }
 

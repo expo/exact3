@@ -77,6 +77,11 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   }
 
   func resetRecycledGlyphText() {
+    wireString = ""
+    sourceText = ""
+    decodedLines = []
+    isRTL = false
+    inkColor = .label
     selectedRange = nil
     selectionAnchor = nil
     editMenu?.dismissMenu()

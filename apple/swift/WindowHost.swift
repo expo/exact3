@@ -30,8 +30,8 @@ final class WindowHost {
     guard let session = view.session else { return }
     if !originSynced {
       originSynced = true
-      webpageOrigin?.absoluteString.utf8.withContiguousStorageIfAvailable {
-        exact_session_set_webpage_origin(session, $0.baseAddress, $0.count)
+      if var origin = webpageOrigin?.absoluteString {
+        origin.withUTF8 { exact_session_set_webpage_origin(session, $0.baseAddress, $0.count) }
       }
     }
     let canonical = stringBytes { exact_session_url(session, $0) }
@@ -105,9 +105,8 @@ final class WindowHost {
         } else {
           DispatchQueue.main.async { [weak view] in
             guard let view, let live = view.session else { return }
-            url.utf8.withContiguousStorageIfAvailable {
-              _ = exact_session_open(live, $0.baseAddress, $0.count)
-            }
+            var copy = url
+            copy.withUTF8 { _ = exact_session_open(live, $0.baseAddress, $0.count) }
             view.take()
           }
         }

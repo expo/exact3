@@ -1096,8 +1096,8 @@
         "alert-title"
       ],
       "infrastructure": false,
-      "find": "      let alert = UIAlertController(\n        title: text(id),\n        message: message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n      for part in parts(id) where part.part == 4 {\n        let style = UIAlertAction.Style(rawValue: Int(part.style))!\n        guard let captured = s.nativeTarget(part.node) else {\n",
-      "replace": "      let alert = UIAlertController(\n        title: host.seeded(\"alert-title\") ? \"wrong\" : text(id),\n        message: host.seeded(\"alert-message\") ? \"wrong\" : message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n      for part in parts(id) where part.part == 4 {\n        let style =\n          host.seeded(\"alert-action-style\")\n          ? UIAlertAction.Style.default : UIAlertAction.Style(rawValue: Int(part.style))!\n        guard let captured = s.nativeTarget(part.node) else {\n"
+      "find": "      let alert = UIAlertController(\n        title: text(id),\n        message: message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n      for part in parts(id) where part.part == 4 {\n        let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default\n        guard let captured = s.nativeTarget(part.node) else {\n",
+      "replace": "      let alert = UIAlertController(\n        title: host.seeded(\"alert-title\") ? \"wrong\" : text(id),\n        message: host.seeded(\"alert-message\") ? \"wrong\" : message,\n        preferredStyle: r.kind == 0 ? .alert : .actionSheet)\n      for part in parts(id) where part.part == 4 {\n        let style =\n          host.seeded(\"alert-action-style\")\n          ? UIAlertAction.Style.default : (UIAlertAction.Style(rawValue: Int(part.style)) ?? .default)\n        guard let captured = s.nativeTarget(part.node) else {\n"
     },
     {
       "file": "Dialogs.swift",

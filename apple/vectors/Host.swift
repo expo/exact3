@@ -41,13 +41,23 @@ final class VectorCatalogue {
   }
 }
 final class SceneVectorView: UIView {
+  struct RuntimeOverlayKey: Equatable {
+    let gradTop: UInt32
+    let gradBottom: UInt32
+    let targets: [ChartScrubTarget]
+    let title: String?
+  }
+  var interactiveScrub = false {
+    didSet { super.isUserInteractionEnabled = interactiveScrub }
+  }
   override var isUserInteractionEnabled: Bool {
-    get { false }
-    set { super.isUserInteractionEnabled = false }
+    get { interactiveScrub }
+    set { super.isUserInteractionEnabled = interactiveScrub }
   }
   var vector: VectorView?
   var site: UInt32?
-  var runtimeHash: Int?
+  var runtimeWire: Data?
+  var runtimeOverlay: RuntimeOverlayKey?
   var current: [UInt32] = []
   var paints: [(UInt32, UInt32, UInt32)] = []
   override func layoutSubviews() {
@@ -59,7 +69,9 @@ final class SceneVectorView: UIView {
     vector?.removeFromSuperview()
     vector = nil
     site = nil
-    runtimeHash = nil
+    runtimeWire = nil
+    runtimeOverlay = nil
+    interactiveScrub = false
     current = []
     paints = []
   }
@@ -150,23 +162,33 @@ extension SessionView {
     title: String?
   ) {
     guard let view = views[id] as? SceneVectorView else { return }
-    let digest = wire.hashValue
-    if view.runtimeHash != digest {
+    let overlayKey = SceneVectorView.RuntimeOverlayKey(
+      gradTop: gradTop, gradBottom: gradBottom, targets: targets, title: title)
+    let wireChanged = view.runtimeWire != wire || view.vector == nil
+    let overlayChanged = view.runtimeOverlay != overlayKey
+    if wireChanged {
       guard let record = try? VectorRecord.decodeRuntime(wire) else {
         view.resetRecycledVector()
         return
       }
-      view.vector?.removeFromSuperview()
-      let vector = VectorView(record: record)
-      vector.frame = view.bounds
+      if let existing = view.vector {
+        existing.update(record: record)
+      } else {
+        let vector = VectorView(record: record)
+        vector.frame = view.bounds
+        view.addSubview(vector)
+        view.vector = vector
+      }
+      view.site = nil
+      view.runtimeWire = wire
+    }
+    if wireChanged || overlayChanged, let vector = view.vector {
       let top = gradTop == 0 ? nil : vectorColour(gradTop, gradTop)
       let bottom = gradBottom == 0 ? nil : vectorColour(gradBottom, gradBottom)
       vector.configureChartOverlay(
         gradientTop: top, gradientBottom: bottom, targets: targets, title: title)
-      view.addSubview(vector)
-      view.vector = vector
-      view.site = nil
-      view.runtimeHash = digest
+      view.interactiveScrub = !targets.isEmpty
+      view.runtimeOverlay = overlayKey
     }
   }
   func vectorColour(_ light: UInt32, _ dark: UInt32) -> UIColor {

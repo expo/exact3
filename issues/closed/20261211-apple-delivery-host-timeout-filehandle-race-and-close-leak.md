@@ -1,6 +1,7 @@
 # iOS `DeliveryHost` closes `FileHandle` concurrently on timeout while delegate writes, and `close()` leaves downloads running
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Serialized `FileHandle` writes and closing in `BoundedDeliveryFetcher` under `sinkLock` with `closeSinkLocked()` and added `DeliveryCancelGate` wired to `DeliveryHost.close()`/`deinit` to invalidate active `URLSession`s and halt `fetchAndApply` loops immediately.
 **Systems:** apple/delivery (`swift/DeliveryHost.swift`)
 **Author:** audit
 **Date:** 2026-12-11

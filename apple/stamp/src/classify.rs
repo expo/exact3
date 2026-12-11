@@ -293,7 +293,15 @@ fn classify_manifest(
                 "deploy" => {
                     if let Some(mode) = value.pointer("/store/ios").and_then(|v| v.as_str()) {
                         if mode != "0" {
-                            push(reasons, "ota_store_requires_native_binary", format!("deploy.store.ios = {mode:?} links the OTA store (LLP 1172.014 E1)"), Some("app.json"), Some("/deploy/store/ios".into()));
+                            push(
+                                reasons,
+                                "ota_store_requires_native_binary",
+                                format!(
+                                    "deploy.store.ios = {mode:?} links the OTA store (LLP 1172.014 E1)"
+                                ),
+                                Some("app.json"),
+                                Some("/deploy/store/ios".into()),
+                            );
                         }
                     }
                 }
@@ -387,7 +395,13 @@ fn classify_native_key(
                     return;
                 }
                 if arr.iter().any(|v| v.as_str() == Some("sqlite")) {
-                    push(reasons, "sqlite_unlinked", "`link` requests `sqlite`, excluded from prebuilt hosts (rules/DEFERRED.md)", Some("app.json"), Some("/link".into()));
+                    push(
+                        reasons,
+                        "sqlite_unlinked",
+                        "`link` requests `sqlite`, excluded from prebuilt hosts (rules/DEFERRED.md)",
+                        Some("app.json"),
+                        Some("/link".into()),
+                    );
                     return;
                 }
             }
@@ -713,6 +727,81 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
     }
 }
 
+/// Walk every ancestor `NodesId` reachable from `(start, start_arm)`, traversing regions,
+/// compiled-once `component_defs`/`component_uses`, and `component_slots` call-site boundaries
+/// (`LLP 1243.002` D1/D4).
+pub fn ancestor_nodes(
+    plan: &Plan,
+    start: Option<NodesId>,
+    start_arm: Option<exact_plan::ArmsId>,
+) -> Vec<NodesId> {
+    let mut visited_nodes = BTreeSet::new();
+    let mut visited_arms = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut stack = vec![(start, start_arm)];
+    while let Some((node, arm)) = stack.pop() {
+        if let Some(id) = node {
+            if visited_nodes.insert(id.0) {
+                out.push(id);
+                let row = plan.node(id);
+                stack.push((row.parent, row.arm));
+            }
+            continue;
+        }
+        let Some(arm_id) = arm else { continue };
+        if !visited_arms.insert(arm_id.0) {
+            continue;
+        }
+        let region_id = plan.arm(arm_id).region;
+        let region = plan.region(region_id);
+        if region.parent.is_some() || region.arm.is_some() {
+            stack.push((region.parent, region.arm));
+            continue;
+        }
+        for (def_idx, def) in plan.component_defs.iter().enumerate() {
+            if plan.arm(def.arm).region == region_id {
+                for u in &plan.component_uses {
+                    if u.def.0 == def_idx as u32 {
+                        stack.push((u.parent, u.arm));
+                    }
+                }
+            }
+        }
+        for uf in &plan.component_use_frames {
+            if uf
+                .slot_arm
+                .is_some_and(|slot_arm| plan.arm(slot_arm).region == region_id)
+            {
+                let u = plan.component_use(uf.use_id);
+                for sl in &plan.component_slots {
+                    if sl.def == u.def {
+                        stack.push((sl.parent, sl.arm));
+                    }
+                }
+                stack.push((u.parent, u.arm));
+            }
+        }
+    }
+    out
+}
+
+/// All plan node indices that are SVG roots lowered by `exact_vector` or descendants of one,
+/// crossing conditional arms, `component_uses`, and `component_slots`.
+pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
+    let (records, _) = exact_vector::lower::lower_plan(plan, None);
+    let roots: BTreeSet<_> = records.iter().map(|r| r.site).collect();
+    if roots.is_empty() {
+        return BTreeSet::new();
+    }
+    (0..plan.nodes.len() as u32)
+        .filter(|id| {
+            ancestor_nodes(plan, Some(NodesId(*id)), None)
+                .into_iter()
+                .any(|nid| roots.contains(&nid.0))
+        })
+        .collect()
+}
+
 fn has_heading(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
         b.kind == BindingKind::Prop && u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY
@@ -720,20 +809,7 @@ fn has_heading(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 }
 
 pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
-    let (records, _) = exact_vector::lower::lower_plan(plan, None);
-    let roots: BTreeSet<_> = records.iter().map(|r| r.site).collect();
-    let vectors: BTreeSet<u32> = (0..plan.nodes.len() as u32)
-        .filter(|id| {
-            let mut at = Some(NodesId(*id));
-            while let Some(nid) = at {
-                if roots.contains(&nid.0) {
-                    return true;
-                }
-                at = plan.node(nid).parent;
-            }
-            false
-        })
-        .collect();
+    let vectors = vector_sites(plan);
     plan.nodes
         .iter()
         .enumerate()

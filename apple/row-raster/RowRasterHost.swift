@@ -278,6 +278,54 @@ final class RowRasterHost {
     return (baseScale, false)
   }
 
+  private func draftKey(for snap: RowRasterSnapshot) -> RowRasterKey {
+    RowRasterKey(
+      contentDigest: snap.key.contentDigest,
+      envEpoch: snap.key.envEpoch,
+      widthPx: Self.clampedPixelDimension(snap.sizePt.width),
+      heightPx: Self.clampedPixelDimension(snap.sizePt.height)
+    )
+  }
+
+  private static func clampedPixelDimension(_ value: CGFloat) -> Int32 {
+    guard value.isFinite, value > 0 else { return 0 }
+    let rounded = ceil(value)
+    guard rounded <= CGFloat(Int32.max) else { return 0 }
+    return Int32(rounded)
+  }
+
+  private func installCapturedTile(
+    rowId: UInt32, nodeGeneration: UInt32, snapshotKey: RowRasterKey, image: CGImage,
+    scale: CGFloat, captured: CapturedRow, view: SessionView, scene: Snapshot, warmAssets: Bool
+  ) {
+    installTile(
+      rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: snapshotKey,
+      isOpaque: captured.snapshot.isOpaque, image: image, scale: scale, subtree: captured.subtree,
+      hitRects: captured.hitRects, decodedImages: captured.decodedImages, view: view, scene: scene)
+    if warmAssets {
+      scheduleAssetWarm(
+        rowId: rowId, nodeGeneration: nodeGeneration, pendingAssets: captured.pendingAssets,
+        view: view)
+    }
+  }
+
+  private func renderOrCached(
+    _ snap: RowRasterSnapshot, fast: Bool
+  ) -> (image: CGImage, scale: CGFloat, key: RowRasterKey, fromCache: Bool)? {
+    if let cached = shelf.cachedImage(for: snap.key) {
+      return (cached, snap.scale, snap.key, true)
+    }
+    if fast && snap.scale > 1.0 {
+      let lowKey = draftKey(for: snap)
+      let lowSnap = RowRasterSnapshot(
+        key: lowKey, sizePt: snap.sizePt, scale: 1.0, isOpaque: snap.isOpaque, items: snap.items)
+      guard let img = RowRasterPainter.render(lowSnap, cache: renderCache) else { return nil }
+      return (img, 1.0, lowKey, false)
+    }
+    guard let img = RowRasterPainter.render(snap, cache: renderCache) else { return nil }
+    return (img, snap.scale, snap.key, false)
+  }
+
   private func upgradeDraftTilesIfNeeded(view: SessionView) {
     guard let scene = view.snapshot else { return }
     let targetScale = currentScale(view)
@@ -287,7 +335,38 @@ final class RowRasterHost {
         let captured = captureRowIfEligible(
           rowId: rowId, rowNode: rowNode, view: view, snapshot: scene, scale: targetScale)
       else { continue }
-      _ = enqueueRaster(rowId: rowId, nodeGeneration: rowNode.generation, captured: captured)
+      if let cached = shelf.cachedImage(for: captured.snapshot.key) {
+        installCapturedTile(
+          rowId: rowId, nodeGeneration: rowNode.generation, snapshotKey: captured.snapshot.key,
+          image: cached, scale: targetScale, captured: captured, view: view, scene: scene,
+          warmAssets: true)
+      } else {
+        _ = enqueueRaster(rowId: rowId, nodeGeneration: rowNode.generation, captured: captured)
+      }
+    }
+  }
+
+  static func refreshTraits(_ view: SessionView) {
+    guard let host = attached(to: view), host.syncTraitEnvironment(view) else { return }
+    host.renderCache.clear()
+    host.pendingOffscreenRows.removeAll()
+    for token in host.inFlightTokens.values { token.cancel() }
+    host.inFlightTokens.removeAll()
+    guard let scene = view.snapshot else { return }
+    let scale = host.currentScale(view)
+    for rowId in Array(host.activeTiles.keys) {
+      guard let rowNode = scene.node(rowId),
+        let captured = host.captureRowIfEligible(
+          rowId: rowId, rowNode: rowNode, view: view, snapshot: scene, scale: scale),
+        let image = RowRasterPainter.render(captured.snapshot, cache: host.renderCache)
+      else {
+        _ = host.retireTile(rowId)
+        continue
+      }
+      host.shelf.storeRendered(key: captured.snapshot.key, image: image)
+      host.installCapturedTile(
+        rowId: rowId, nodeGeneration: rowNode.generation, snapshotKey: captured.snapshot.key,
+        image: image, scale: scale, captured: captured, view: view, scene: scene, warmAssets: false)
     }
   }
 
@@ -358,13 +437,18 @@ final class RowRasterHost {
   }
 
   private func syncTraitEnvironment(_ view: SessionView) -> Bool {
-    let style = view.traitCollection.userInterfaceStyle.rawValue
-    let content = view.traitCollection.preferredContentSizeCategory.rawValue.hashValue
+    let traits = view.traitCollection
+    let style = traits.userInterfaceStyle.rawValue
+    let content = traits.preferredContentSizeCategory.rawValue
     let scale = Int((currentScale(view) * 100).rounded())
     var h = Hasher()
     h.combine(style)
     h.combine(content)
     h.combine(scale)
+    h.combine(traits.legibilityWeight.rawValue)
+    h.combine(traits.accessibilityContrast.rawValue)
+    h.combine(traits.layoutDirection.rawValue)
+    h.combine(traits.displayGamut.rawValue)
     let sig = h.finalize()
     let changed = lastTraitSignature != 0 && lastTraitSignature != sig
     if changed {
@@ -393,19 +477,9 @@ final class RowRasterHost {
     DispatchQueue.concurrentPerform(iterations: count) { i in
       let snap = snapshots[i]
       if fastVelocity && snap.scale > 1.0 {
-        let lowKey = RowRasterKey(
-          contentDigest: snap.key.contentDigest,
-          envEpoch: snap.key.envEpoch,
-          widthPx: max(1, Int32(ceil(snap.sizePt.width))),
-          heightPx: max(1, Int32(ceil(snap.sizePt.height)))
-        )
         let lowSnap = RowRasterSnapshot(
-          key: lowKey,
-          sizePt: snap.sizePt,
-          scale: 1.0,
-          isOpaque: snap.isOpaque,
-          items: snap.items
-        )
+          key: draftKey(for: snap), sizePt: snap.sizePt, scale: 1.0,
+          isOpaque: snap.isOpaque, items: snap.items)
         imgs[i] = RowRasterPainter.render(lowSnap, cache: cache)
       } else {
         imgs[i] = RowRasterPainter.render(snap, cache: cache)
@@ -439,14 +513,11 @@ final class RowRasterHost {
           let rowNode = scene.node(rowId), rowNode.generation == pending.nodeGeneration
         else { continue }
         if let cached = shelf.cachedImage(for: pending.captured.snapshot.key) {
-          installTile(
+          installCapturedTile(
             rowId: rowId, nodeGeneration: pending.nodeGeneration,
-            snapshotKey: pending.captured.snapshot.key,
-            isOpaque: pending.captured.snapshot.isOpaque,
-            image: cached, scale: pending.captured.snapshot.scale,
-            subtree: pending.captured.subtree,
-            hitRects: pending.captured.hitRects, decodedImages: pending.captured.decodedImages,
-            view: view, scene: scene)
+            snapshotKey: pending.captured.snapshot.key, image: cached,
+            scale: pending.captured.snapshot.scale, captured: pending.captured, view: view,
+            scene: scene, warmAssets: false)
         } else {
           batch.append((rowId, pending))
         }
@@ -460,73 +531,31 @@ final class RowRasterHost {
           guard let img = imgs[i] else { continue }
           let (rowId, pending) = batch[i]
           let tileScale: CGFloat = fast ? 1.0 : pending.captured.snapshot.scale
-          if !fast {
-            shelf.storeRendered(key: pending.captured.snapshot.key, image: img)
-          }
-          installTile(
-            rowId: rowId, nodeGeneration: pending.nodeGeneration,
-            snapshotKey: pending.captured.snapshot.key,
-            isOpaque: pending.captured.snapshot.isOpaque,
-            image: img, scale: tileScale, subtree: pending.captured.subtree,
-            hitRects: pending.captured.hitRects, decodedImages: pending.captured.decodedImages,
-            view: view, scene: scene)
-          if !fast {
-            scheduleAssetWarm(
-              rowId: rowId, nodeGeneration: pending.nodeGeneration,
-              pendingAssets: pending.captured.pendingAssets, view: view)
-          }
+          let tileKey =
+            fast && pending.captured.snapshot.scale > 1.0
+            ? draftKey(for: pending.captured.snapshot) : pending.captured.snapshot.key
+          if !fast { shelf.storeRendered(key: pending.captured.snapshot.key, image: img) }
+          installCapturedTile(
+            rowId: rowId, nodeGeneration: pending.nodeGeneration, snapshotKey: tileKey,
+            image: img, scale: tileScale, captured: pending.captured, view: view, scene: scene,
+            warmAssets: !fast)
         }
       }
       return
     }
     for rowId in urgent {
-      guard let pending = pendingOffscreenRows.removeValue(forKey: rowId) else { continue }
-      guard let rowNode = scene.node(rowId), rowNode.generation == pending.nodeGeneration else {
-        continue
-      }
+      guard let pending = pendingOffscreenRows.removeValue(forKey: rowId),
+        let rowNode = scene.node(rowId), rowNode.generation == pending.nodeGeneration
+      else { continue }
       inFlightTokens.removeValue(forKey: rowId)?.cancel()
-      let cached = shelf.cachedImage(for: pending.captured.snapshot.key)
-      let tileScale: CGFloat
-      let img: CGImage?
-      if let cached {
-        img = cached
-        tileScale = pending.captured.snapshot.scale
-      } else if fast && pending.captured.snapshot.scale > 1.0 {
-        let s = pending.captured.snapshot
-        let lowSnap = RowRasterSnapshot(
-          key: RowRasterKey(
-            contentDigest: s.key.contentDigest, envEpoch: s.key.envEpoch,
-            widthPx: max(1, Int32(ceil(s.sizePt.width))),
-            heightPx: max(1, Int32(ceil(s.sizePt.height)))),
-          sizePt: s.sizePt, scale: 1.0, isOpaque: s.isOpaque, items: s.items)
-        img = RowRasterPainter.render(lowSnap, cache: renderCache)
-        tileScale = 1.0
-      } else {
-        img = RowRasterPainter.render(pending.captured.snapshot, cache: renderCache)
-        tileScale = pending.captured.snapshot.scale
+      guard let rendered = renderOrCached(pending.captured.snapshot, fast: fast) else { continue }
+      if !rendered.fromCache && rendered.scale == pending.captured.snapshot.scale {
+        shelf.storeRendered(key: pending.captured.snapshot.key, image: rendered.image)
       }
-      guard let img else { continue }
-      if cached == nil && tileScale == pending.captured.snapshot.scale {
-        shelf.storeRendered(key: pending.captured.snapshot.key, image: img)
-      }
-      installTile(
-        rowId: rowId,
-        nodeGeneration: pending.nodeGeneration,
-        snapshotKey: pending.captured.snapshot.key,
-        isOpaque: pending.captured.snapshot.isOpaque,
-        image: img,
-        scale: tileScale,
-        subtree: pending.captured.subtree,
-        hitRects: pending.captured.hitRects,
-        decodedImages: pending.captured.decodedImages,
-        view: view,
-        scene: scene
-      )
-      if !fast {
-        scheduleAssetWarm(
-          rowId: rowId, nodeGeneration: pending.nodeGeneration,
-          pendingAssets: pending.captured.pendingAssets, view: view)
-      }
+      installCapturedTile(
+        rowId: rowId, nodeGeneration: pending.nodeGeneration, snapshotKey: rendered.key,
+        image: rendered.image, scale: rendered.scale, captured: pending.captured, view: view,
+        scene: scene, warmAssets: !fast)
     }
   }
 
@@ -560,11 +589,14 @@ final class RowRasterHost {
       }
     }
     if !pendingOffscreenRows.isEmpty {
-      for rowId in Array(pendingOffscreenRows.keys) {
-        if removedSet.contains(rowId) || snapshot.node(rowId) == nil {
+      for (rowId, pending) in Array(pendingOffscreenRows) {
+        if removedSet.contains(rowId) || snapshot.node(rowId) == nil
+          || pending.captured.subtree.contains(where: { removedSet.contains($0) })
+        {
           pendingOffscreenRows.removeValue(forKey: rowId)
           inFlightTokens.removeValue(forKey: rowId)?.cancel()
           cancelWarmAssets(rowId, view: view)
+          for id in pending.captured.subtree where snapshot.node(id) != nil { restored.append(id) }
         }
       }
     }
@@ -728,77 +760,29 @@ final class RowRasterHost {
         let item = jumpVisibleBatch[i]
         pendingOffscreenRows.removeValue(forKey: item.rowId)
         let tileScale: CGFloat = fast ? 1.0 : scale
-        if !fast {
-          shelf.storeRendered(key: item.captured.snapshot.key, image: img)
-        }
-        installTile(
-          rowId: item.rowId,
-          nodeGeneration: item.nodeGen,
-          snapshotKey: item.captured.snapshot.key,
-          isOpaque: item.captured.snapshot.isOpaque,
-          image: img,
-          scale: tileScale,
-          subtree: item.captured.subtree,
-          hitRects: item.captured.hitRects,
-          decodedImages: item.captured.decodedImages,
-          view: view,
-          scene: snapshot
-        )
-        if !fast {
-          scheduleAssetWarm(
-            rowId: item.rowId, nodeGeneration: item.nodeGen,
-            pendingAssets: item.captured.pendingAssets, view: view)
-        }
+        let tileKey =
+          fast && scale > 1.0 ? draftKey(for: item.captured.snapshot) : item.captured.snapshot.key
+        if !fast { shelf.storeRendered(key: item.captured.snapshot.key, image: img) }
+        installCapturedTile(
+          rowId: item.rowId, nodeGeneration: item.nodeGen, snapshotKey: tileKey, image: img,
+          scale: tileScale, captured: item.captured, view: view, scene: snapshot, warmAssets: !fast)
         skipped.formUnion(item.captured.subtree)
       }
     } else if jumpVisibleBatch.count == 1 {
       let item = jumpVisibleBatch[0]
-      let img: CGImage?
-      let tileScale: CGFloat
-      if let cached = shelf.cachedImage(for: item.captured.snapshot.key) {
-        img = cached
-        tileScale = scale
-      } else if snapshot.parent(item.rowId) >= 0
+      let fast =
+        snapshot.parent(item.rowId) >= 0
         && isExtremeScrollVelocity(UInt32(snapshot.parent(item.rowId)))
-        && scale > 1.0
-      {
-        let s = item.captured.snapshot
-        let lowSnap = RowRasterSnapshot(
-          key: RowRasterKey(
-            contentDigest: s.key.contentDigest, envEpoch: s.key.envEpoch,
-            widthPx: max(1, Int32(ceil(s.sizePt.width))),
-            heightPx: max(1, Int32(ceil(s.sizePt.height)))),
-          sizePt: s.sizePt, scale: 1.0, isOpaque: s.isOpaque, items: s.items)
-        img = RowRasterPainter.render(lowSnap, cache: renderCache)
-        tileScale = 1.0
-      } else {
-        img = RowRasterPainter.render(item.captured.snapshot, cache: renderCache)
-        tileScale = scale
-      }
-      if let img {
+      if let rendered = renderOrCached(item.captured.snapshot, fast: fast) {
         pendingOffscreenRows.removeValue(forKey: item.rowId)
         inFlightTokens.removeValue(forKey: item.rowId)?.cancel()
-        if tileScale == scale {
-          shelf.storeRendered(key: item.captured.snapshot.key, image: img)
+        if !rendered.fromCache && rendered.scale == scale {
+          shelf.storeRendered(key: item.captured.snapshot.key, image: rendered.image)
         }
-        installTile(
-          rowId: item.rowId,
-          nodeGeneration: item.nodeGen,
-          snapshotKey: item.captured.snapshot.key,
-          isOpaque: item.captured.snapshot.isOpaque,
-          image: img,
-          scale: tileScale,
-          subtree: item.captured.subtree,
-          hitRects: item.captured.hitRects,
-          decodedImages: item.captured.decodedImages,
-          view: view,
-          scene: snapshot
-        )
-        if tileScale == scale {
-          scheduleAssetWarm(
-            rowId: item.rowId, nodeGeneration: item.nodeGen,
-            pendingAssets: item.captured.pendingAssets, view: view)
-        }
+        installCapturedTile(
+          rowId: item.rowId, nodeGeneration: item.nodeGen, snapshotKey: rendered.key,
+          image: rendered.image, scale: rendered.scale, captured: item.captured, view: view,
+          scene: snapshot, warmAssets: rendered.scale == scale)
         skipped.formUnion(item.captured.subtree)
       } else if !shelf.isScrolling {
         _ = enqueueRaster(rowId: item.rowId, nodeGeneration: item.nodeGen, captured: item.captured)
@@ -861,9 +845,11 @@ final class RowRasterHost {
   ) -> CapturedRow? {
     let rowW = CGFloat(rowNode.width)
     let rowH = CGFloat(rowNode.height)
-    guard rowW > 0, rowH > 0 else { return nil }
-    let widthPx = Int32(ceil(rowW * scale))
-    let heightPx = Int32(ceil(rowH * scale))
+    guard rowW.isFinite, rowH.isFinite, rowW > 0, rowH > 0, scale.isFinite, scale > 0 else {
+      return nil
+    }
+    let widthPx = Self.clampedPixelDimension(rowW * scale)
+    let heightPx = Self.clampedPixelDimension(rowH * scale)
     guard widthPx > 0, heightPx > 0 else { return nil }
 
     let dark = view.traitCollection.userInterfaceStyle == .dark
@@ -883,8 +869,16 @@ final class RowRasterHost {
       digest = digest &* 1_099_511_628_211
     }
 
-    var stack: [(UInt32, CGPoint, CGFloat)] = [(rowId, .zero, 0)]
-    while let (id, origin, parentRadius) = stack.popLast() {
+    enum WalkEntry {
+      case node(UInt32, CGPoint, CGFloat)
+      case popClip
+    }
+    var stack: [WalkEntry] = [.node(rowId, .zero, 0)]
+    while let entry = stack.popLast() {
+      guard case .node(let id, let origin, let parentRadius) = entry else {
+        items.append(.popClip)
+        continue
+      }
       guard let n = snapshot.node(id) else { return nil }
       let isBox = n.kind == SceneKind.box.rawValue
       let isText = n.kind == SceneKind.text.rawValue
@@ -1017,6 +1011,19 @@ final class RowRasterHost {
         }
       }
 
+      var pushedClip = false
+      if (mask & Self.clipRectBit) != 0, let c: ExactSceneClipRect = snapshot.row(id, .cliprect) {
+        let clipRect = CGRect(
+          x: rect.minX + CGFloat(c.x), y: rect.minY + CGFloat(c.y),
+          width: CGFloat(c.width), height: CGFloat(c.height))
+        items.append(.pushClip(rect: clipRect, cornerRadius: ownClipRadius))
+        mix(0x434C_4950)
+        mix(UInt64(clipRect.origin.x.bitPattern) ^ (UInt64(clipRect.origin.y.bitPattern) << 1))
+        mix(UInt64(clipRect.size.width.bitPattern) ^ (UInt64(clipRect.size.height.bitPattern) << 1))
+        mix(UInt64(ownClipRadius.bitPattern))
+        pushedClip = true
+      }
+
       if let img = resolvedImage {
         let clipRadius = max(img.radius, parentRadius)
         decodedImages[id] = (n.generation, img.cgImage, img.mode, clipRadius)
@@ -1075,8 +1082,9 @@ final class RowRasterHost {
       } else {
         orderedKids = kids
       }
+      if pushedClip { stack.append(.popClip) }
       for child in orderedKids.reversed() {
-        stack.append((child, rect.origin, ownClipRadius))
+        stack.append(.node(child, rect.origin, ownClipRadius))
       }
     }
 
@@ -1285,12 +1293,7 @@ final class RowRasterHost {
       scrollId: scrollParent, baseScale: captured.snapshot.scale)
     let renderSnap: RowRasterSnapshot
     if fastOffscreen {
-      let lowKey = RowRasterKey(
-        contentDigest: captured.snapshot.key.contentDigest,
-        envEpoch: captured.snapshot.key.envEpoch,
-        widthPx: max(1, Int32(ceil(captured.snapshot.sizePt.width))),
-        heightPx: max(1, Int32(ceil(captured.snapshot.sizePt.height)))
-      )
+      let lowKey = draftKey(for: captured.snapshot)
       renderSnap = RowRasterSnapshot(
         key: lowKey,
         sizePt: captured.snapshot.sizePt,
@@ -1314,6 +1317,8 @@ final class RowRasterHost {
         key: renderSnap.key
       )
     }
+    let expectedKey = captured.snapshot.key
+    let expectedEpoch = shelf.envEpoch
     if case .refusedPinnedBudget = admission {
       // Never strand an offscreen row in `pendingOffscreenRows` with no worker running
       // (which would otherwise force a 20 ms synchronous main-thread render on entry):
@@ -1326,31 +1331,20 @@ final class RowRasterHost {
         let image = token.isCancelled ? nil : RowRasterPainter.render(renderSnap, cache: cache)
         DispatchQueue.main.async {
           guard let self, let owner = self.owner, let scene = owner.snapshot else { return }
-          if self.inFlightTokens[rowId] === token {
-            self.inFlightTokens.removeValue(forKey: rowId)
-          }
-          let wasPending = self.pendingOffscreenRows.removeValue(forKey: rowId) != nil
-          guard wasPending, let image, scene.node(rowId)?.generation == nodeGeneration else {
-            return
-          }
-          self.installTile(
-            rowId: rowId,
-            nodeGeneration: nodeGeneration,
-            snapshotKey: renderSnap.key,
-            isOpaque: captured.snapshot.isOpaque,
-            image: image,
-            scale: renderScale,
-            subtree: captured.subtree,
-            hitRects: captured.hitRects,
-            decodedImages: captured.decodedImages,
-            view: owner,
-            scene: scene
-          )
-          if !fastOffscreen {
-            self.scheduleAssetWarm(
-              rowId: rowId, nodeGeneration: nodeGeneration,
-              pendingAssets: captured.pendingAssets, view: owner)
-          }
+          guard !token.isCancelled, self.inFlightTokens[rowId] === token,
+            self.shelf.envEpoch == expectedEpoch
+          else { return }
+          self.inFlightTokens.removeValue(forKey: rowId)
+          guard let pending = self.pendingOffscreenRows[rowId],
+            pending.nodeGeneration == nodeGeneration,
+            pending.captured.snapshot.key == expectedKey,
+            let image, scene.node(rowId)?.generation == nodeGeneration
+          else { return }
+          self.pendingOffscreenRows.removeValue(forKey: rowId)
+          self.installCapturedTile(
+            rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: renderSnap.key,
+            image: image, scale: renderScale, captured: captured, view: owner, scene: scene,
+            warmAssets: !fastOffscreen)
         }
       }
       return true
@@ -1366,30 +1360,26 @@ final class RowRasterHost {
       let image = token.isCancelled ? nil : RowRasterPainter.render(renderSnap, cache: cache)
       DispatchQueue.main.async {
         guard let self, let owner = self.owner, let scene = owner.snapshot else { return }
+        let isLatest = !token.isCancelled && self.inFlightTokens[rowId] === token
         if self.inFlightTokens[rowId] === token {
           self.inFlightTokens.removeValue(forKey: rowId)
         }
         let currentGen = scene.node(rowId)?.generation
         let admitted = self.shelf.finishWorker(
           stamp: stamp,
-          image: fastOffscreen ? nil : image,
+          image: (fastOffscreen || !isLatest) ? nil : image,
           currentNodeGeneration: currentGen
         )
-        let wasPending = self.pendingOffscreenRows.removeValue(forKey: rowId) != nil
-        if fastOffscreen, let image, currentGen == nodeGeneration, wasPending {
-          self.installTile(
-            rowId: rowId,
-            nodeGeneration: nodeGeneration,
-            snapshotKey: stamp.key,
-            isOpaque: captured.snapshot.isOpaque,
-            image: image,
-            scale: 1.0,
-            subtree: captured.subtree,
-            hitRects: captured.hitRects,
-            decodedImages: captured.decodedImages,
-            view: owner,
-            scene: scene
-          )
+        guard isLatest, self.shelf.envEpoch == expectedEpoch else { return }
+        let matchesPending =
+          self.pendingOffscreenRows[rowId].map {
+            $0.nodeGeneration == nodeGeneration && $0.captured.snapshot.key == expectedKey
+          } ?? false
+        if matchesPending { self.pendingOffscreenRows.removeValue(forKey: rowId) }
+        if fastOffscreen, let image, currentGen == nodeGeneration, matchesPending {
+          self.installCapturedTile(
+            rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: stamp.key, image: image,
+            scale: 1.0, captured: captured, view: owner, scene: scene, warmAssets: false)
           return
         }
         guard admitted, let image, currentGen == nodeGeneration else {
@@ -1398,53 +1388,25 @@ final class RowRasterHost {
           return
         }
         // Only install directly when the row was still waiting offscreen or matches its captured key;
-        // skipping redundant full-tree re-capture when `wasPending` cuts main CPU dramatically!
-        if wasPending {
-          self.installTile(
-            rowId: rowId,
-            nodeGeneration: nodeGeneration,
-            snapshotKey: stamp.key,
-            isOpaque: captured.snapshot.isOpaque,
-            image: image,
-            scale: captured.snapshot.scale,
-            subtree: captured.subtree,
-            hitRects: captured.hitRects,
-            decodedImages: captured.decodedImages,
-            view: owner,
-            scene: scene
-          )
-          self.scheduleAssetWarm(
-            rowId: rowId, nodeGeneration: nodeGeneration,
-            pendingAssets: captured.pendingAssets, view: owner)
+        // skipping redundant full-tree re-capture when `matchesPending` cuts main CPU dramatically!
+        if matchesPending {
+          self.installCapturedTile(
+            rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: stamp.key, image: image,
+            scale: captured.snapshot.scale, captured: captured, view: owner, scene: scene,
+            warmAssets: true)
           return
         }
         // Re-verify row still matches digest before host-local presentation swap (no nested CATransaction.commit).
         guard let rowNode = scene.node(rowId),
           let fresh = self.captureRowIfEligible(
-            rowId: rowId,
-            rowNode: rowNode,
-            view: owner,
-            snapshot: scene,
-            scale: captured.snapshot.scale
-          ),
+            rowId: rowId, rowNode: rowNode, view: owner, snapshot: scene,
+            scale: captured.snapshot.scale),
           fresh.snapshot.key == stamp.key
         else { return }
-        self.installTile(
-          rowId: rowId,
-          nodeGeneration: nodeGeneration,
-          snapshotKey: stamp.key,
-          isOpaque: fresh.snapshot.isOpaque,
-          image: image,
-          scale: captured.snapshot.scale,
-          subtree: fresh.subtree,
-          hitRects: fresh.hitRects,
-          decodedImages: fresh.decodedImages,
-          view: owner,
-          scene: scene
-        )
-        self.scheduleAssetWarm(
-          rowId: rowId, nodeGeneration: nodeGeneration,
-          pendingAssets: fresh.pendingAssets, view: owner)
+        self.installCapturedTile(
+          rowId: rowId, nodeGeneration: nodeGeneration, snapshotKey: stamp.key, image: image,
+          scale: captured.snapshot.scale, captured: fresh, view: owner, scene: scene,
+          warmAssets: true)
       }
     }
     return true

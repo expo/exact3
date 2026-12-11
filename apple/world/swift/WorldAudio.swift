@@ -6,6 +6,7 @@
 // `AVAudioEngine`. Session-owned (P12): zero global mutable state.
 
 import AVFoundation
+import Dispatch
 import Foundation
 
 /// Immutable sendable wrapper holding only the raw opaque pointer for the
@@ -15,14 +16,55 @@ private struct AudioHandleRef: @unchecked Sendable {
   let pointer: OpaquePointer
 }
 
+/// Lock-free atomic flag signaling a sample-rate mismatch from the CoreAudio
+/// real-time render callback without allocating or acquiring locks on the RT thread.
+/// Uses `DispatchSourceUserDataOr` to wake the main queue strictly lock-free (`dispatch_source_merge_data`).
+private final class AudioMismatchSignal: @unchecked Sendable {
+  private let source: DispatchSourceUserDataOr
+  private let flag = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
+
+  init(onMismatch: @escaping () -> Void) {
+    flag.initialize(to: 0)
+    let src = DispatchSource.makeUserDataOrSource(queue: .main)
+    let flagPtr = flag
+    src.setEventHandler {
+      if OSAtomicCompareAndSwap32Barrier(1, 0, flagPtr) {
+        onMismatch()
+      }
+    }
+    src.resume()
+    self.source = src
+  }
+
+  func signalFromRT() {
+    if OSAtomicCompareAndSwap32Barrier(0, 1, flag) {
+      source.or(data: 1)
+    }
+  }
+
+  func cancel() {
+    source.cancel()
+  }
+
+  deinit {
+    source.cancel()
+    flag.deinitialize(count: 1)
+    flag.deallocate()
+  }
+}
+
 /// Synchronously tears down `AVAudioEngine` and releases `ExactWorldAudioHandle`
-/// on both main-thread shutdown and `WorldView.deinit`.
+/// on both main-thread shutdown and `WorldView.deinit`, serializing every handle
+/// and engine access against teardown so `exact_world_audio_release` never races
+/// with `exact_world_audio_configure`, `exact_world_audio_set_interrupted`, or
+/// `AVAudioEngine.start()`.
 private final class AudioEngineBox: @unchecked Sendable {
   private let lock = NSLock()
   private var engine: AVAudioEngine?
   private var sourceNode: AVAudioSourceNode?
   private var handle: OpaquePointer?
   private var observers: [NSObjectProtocol] = []
+  private var mismatchSignal: AudioMismatchSignal?
 
   func setHandle(_ handle: OpaquePointer) {
     lock.lock()
@@ -30,10 +72,10 @@ private final class AudioEngineBox: @unchecked Sendable {
     self.handle = handle
   }
 
-  func currentHandle() -> OpaquePointer? {
+  func hasHandle() -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return handle
+    return handle != nil
   }
 
   func setObservers(_ tokens: [NSObjectProtocol]) {
@@ -46,33 +88,73 @@ private final class AudioEngineBox: @unchecked Sendable {
     }
   }
 
-  func replaceEngine(_ nextEngine: AVAudioEngine?, node: AVAudioSourceNode?) {
+  func setMismatchSignal(_ signal: AudioMismatchSignal?) {
     lock.lock()
+    let previous = mismatchSignal
+    mismatchSignal = signal
+    lock.unlock()
+    previous?.cancel()
+  }
+
+  /// Configure `ExactWorldAudioHandle` and install the new `AVAudioEngine` atomically
+  /// under `lock` so a concurrent `teardownSync()` cannot release `handle` while configuring
+  /// or installing the render callback.
+  func configureAndReplaceEngine(
+    resolveRate: (AVAudioEngine) -> UInt32,
+    makeNode: (OpaquePointer, UInt32, AVAudioFormat, AudioMismatchSignal?) -> AVAudioSourceNode
+  ) -> UInt32? {
+    lock.lock()
+    guard let liveHandle = handle else {
+      lock.unlock()
+      return nil
+    }
+    let nextEngine = AVAudioEngine()
+    let rate = resolveRate(nextEngine)
+    guard exact_world_audio_configure(liveHandle, rate) else {
+      lock.unlock()
+      NSLog("Exact refused: world audio rejected hardware sample rate %u Hz", rate)
+      return nil
+    }
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2) else {
+      lock.unlock()
+      NSLog("Exact refused: failed to build stereo AVAudioFormat at %u Hz", rate)
+      return nil
+    }
+    let node = makeNode(liveHandle, rate, format, mismatchSignal)
+    nextEngine.attach(node)
+    nextEngine.connect(node, to: nextEngine.mainMixerNode, format: format)
+    nextEngine.prepare()
     let oldEngine = engine
     let oldNode = sourceNode
     engine = nextEngine
     sourceNode = node
-    lock.unlock()
     if let oldEngine {
       oldEngine.stop()
       if let oldNode {
         oldEngine.detach(oldNode)
       }
     }
+    lock.unlock()
+    return rate
+  }
+
+  func setInterrupted(_ interrupted: Bool) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let liveHandle = handle else { return }
+    exact_world_audio_set_interrupted(liveHandle, interrupted)
   }
 
   func pauseEngine() {
     lock.lock()
-    let current = engine
-    lock.unlock()
-    current?.pause()
+    defer { lock.unlock() }
+    engine?.pause()
   }
 
   func startEngine() throws {
     lock.lock()
-    let current = engine
-    lock.unlock()
-    guard let current else { return }
+    defer { lock.unlock() }
+    guard handle != nil, let current = engine else { return }
     if !current.isRunning {
       try current.start()
     }
@@ -82,17 +164,14 @@ private final class AudioEngineBox: @unchecked Sendable {
     lock.lock()
     let tokens = observers
     observers = []
+    let oldSignal = mismatchSignal
+    mismatchSignal = nil
     let oldEngine = engine
     let oldNode = sourceNode
     let oldHandle = handle
     engine = nil
     sourceNode = nil
     handle = nil
-    lock.unlock()
-
-    for token in tokens {
-      NotificationCenter.default.removeObserver(token)
-    }
     if let oldEngine {
       oldEngine.stop()
       if let oldNode {
@@ -101,6 +180,12 @@ private final class AudioEngineBox: @unchecked Sendable {
     }
     if let oldHandle {
       exact_world_audio_release(oldHandle)
+    }
+    lock.unlock()
+
+    oldSignal?.cancel()
+    for token in tokens {
+      NotificationCenter.default.removeObserver(token)
     }
   }
 
@@ -123,7 +208,7 @@ final class WorldAudioController {
   /// Silent worlds settle without touching `AVAudioSession` or `AVAudioEngine`.
   func attachIfReady(worldHandle: OpaquePointer, active: Bool) {
     isActive = active
-    guard box.currentHandle() == nil, !resolvedSilent else { return }
+    guard !box.hasHandle(), !resolvedSilent else { return }
     guard let retained = exact_world_audio_retain(worldHandle) else {
       if exact_world_frame_count(worldHandle) > 0 || exact_world_ended(worldHandle) {
         resolvedSilent = true
@@ -131,6 +216,12 @@ final class WorldAudioController {
       return
     }
     box.setHandle(retained)
+    box.setMismatchSignal(
+      AudioMismatchSignal { [weak self] in
+        MainActor.assumeIsolated {
+          self?.reconfigureAndSync()
+        }
+      })
     installAudioSessionObservers()
     reconfigureAndSync()
   }
@@ -139,7 +230,7 @@ final class WorldAudioController {
   func setActive(_ active: Bool) {
     guard isActive != active else { return }
     isActive = active
-    guard box.currentHandle() != nil else { return }
+    guard box.hasHandle() else { return }
     if active && !isInterrupted {
       ensureRunning()
     } else {
@@ -188,61 +279,44 @@ final class WorldAudioController {
   }
 
   private func reconfigureAndSync() {
-    guard let handle = box.currentHandle() else { return }
+    guard box.hasHandle() else { return }
     configureAudioSession()
 
-    let engine = AVAudioEngine()
-    let rate = resolveHardwareSampleRate(engine: engine)
-    guard exact_world_audio_configure(handle, rate) else {
-      NSLog("Exact refused: world audio rejected hardware sample rate %u Hz", rate)
-      return
-    }
+    guard
+      let rate = box.configureAndReplaceEngine(
+        resolveRate: { self.resolveHardwareSampleRate(engine: $0) },
+        makeNode: { handle, expectedRate, format, mismatchSignal in
+          let handleRef = AudioHandleRef(pointer: handle)
+          return AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard abl.count >= 2,
+              let leftRaw = abl[0].mData,
+              let rightRaw = abl[1].mData
+            else {
+              for index in 0..<abl.count {
+                if let ptr = abl[index].mData {
+                  memset(ptr, 0, Int(abl[index].mDataByteSize))
+                }
+              }
+              return noErr
+            }
+            let left = leftRaw.assumingMemoryBound(to: Float.self)
+            let right = rightRaw.assumingMemoryBound(to: Float.self)
+            let mismatch = exact_world_audio_render_planar(
+              handleRef.pointer,
+              left,
+              right,
+              frameCount,
+              expectedRate
+            )
+            if mismatch != 0 {
+              mismatchSignal?.signalFromRT()
+            }
+            return noErr
+          }
+        })
+    else { return }
     configuredRate = rate
-
-    guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2) else {
-      NSLog("Exact refused: failed to build stereo AVAudioFormat at %u Hz", rate)
-      return
-    }
-
-    let handleRef = AudioHandleRef(pointer: handle)
-    let expectedRate = rate
-    let sourceNode = AVAudioSourceNode(format: format) {
-      [weak self] _, _, frameCount, audioBufferList -> OSStatus in
-      let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
-      guard abl.count >= 2,
-        let leftRaw = abl[0].mData,
-        let rightRaw = abl[1].mData
-      else {
-        for index in 0..<abl.count {
-          if let ptr = abl[index].mData {
-            memset(ptr, 0, Int(abl[index].mDataByteSize))
-          }
-        }
-        return noErr
-      }
-      let left = leftRaw.assumingMemoryBound(to: Float.self)
-      let right = rightRaw.assumingMemoryBound(to: Float.self)
-      let mismatch = exact_world_audio_render_planar(
-        handleRef.pointer,
-        left,
-        right,
-        frameCount,
-        expectedRate
-      )
-      if mismatch != 0 {
-        DispatchQueue.main.async { [weak self] in
-          MainActor.assumeIsolated {
-            self?.reconfigureAndSync()
-          }
-        }
-      }
-      return noErr
-    }
-
-    engine.attach(sourceNode)
-    engine.connect(sourceNode, to: engine.mainMixerNode, format: format)
-    engine.prepare()
-    box.replaceEngine(engine, node: sourceNode)
 
     if isActive && !isInterrupted {
       ensureRunning(allowRetry: false)
@@ -250,7 +324,7 @@ final class WorldAudioController {
   }
 
   private func ensureRunning(allowRetry: Bool = true) {
-    guard box.currentHandle() != nil else { return }
+    guard box.hasHandle() else { return }
     #if os(iOS) || os(tvOS)
       let liveRate = AVAudioSession.sharedInstance().sampleRate
       if liveRate >= 8_000 && liveRate <= 192_000 {
@@ -311,17 +385,17 @@ final class WorldAudioController {
 
   #if os(iOS) || os(tvOS)
     private func handleInterruption(rawType: UInt) {
-      guard let handle = box.currentHandle(),
+      guard box.hasHandle(),
         let kind = AVAudioSession.InterruptionType(rawValue: rawType)
       else { return }
       switch kind {
       case .began:
         isInterrupted = true
-        exact_world_audio_set_interrupted(handle, true)
+        box.setInterrupted(true)
         box.pauseEngine()
       case .ended:
         isInterrupted = false
-        exact_world_audio_set_interrupted(handle, false)
+        box.setInterrupted(false)
         if isActive {
           ensureRunning()
         }
@@ -331,7 +405,7 @@ final class WorldAudioController {
     }
 
     private func handleRouteChange() {
-      guard box.currentHandle() != nil else { return }
+      guard box.hasHandle() else { return }
       let liveRate = AVAudioSession.sharedInstance().sampleRate
       if liveRate >= 8_000 && liveRate <= 192_000 {
         let rounded = UInt32(liveRate.rounded())

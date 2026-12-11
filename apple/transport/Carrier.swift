@@ -609,7 +609,20 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     if let message = message {
       reply = message.withCString { exact_carrier_failure($0, kind)! }
     } else if let response = response {
-      reply = exact_carrier_response(UInt16(response.statusCode))!
+      guard let status = UInt16(exactly: response.statusCode) else {
+        reply = "invalid-status: HTTP status \(response.statusCode) out of range".withCString {
+          exact_carrier_failure($0, 0)!
+        }
+        let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
+        #if CARRIER_CHECK || DEVELOPMENT
+          if verdict == "Cancelled" { violations.append("retired request delivered") }
+          answers.append("network")
+          deliveries.append(verdict)
+          delivered += 1
+        #endif
+        return
+      }
+      reply = exact_carrier_response(status)!
       for (name, value) in response.allHeaderFields {
         String(describing: name).withCString { n in
           String(describing: value).withCString { exact_carrier_header(reply, n, $0) }

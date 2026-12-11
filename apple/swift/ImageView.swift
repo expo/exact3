@@ -43,8 +43,15 @@ final class SceneImageView: UIImageView {
     }
   #endif
   deinit {
-    if let (url, ticket) = interest { loader?.cancel(url, ticket) }
-    if let (key, ticket) = assetInterest { loader?.cancelAsset(key, ticket) }
+    let loader = self.loader
+    let interest = self.interest
+    let assetInterest = self.assetInterest
+    guard let loader, interest != nil || assetInterest != nil else { return }
+    let cancel = {
+      if let (url, ticket) = interest { loader.cancel(url, ticket) }
+      if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
+    }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
   }
   var recycledImage = false
   /// The view goes to another item: it returns to what a newly made view holds, whatever its

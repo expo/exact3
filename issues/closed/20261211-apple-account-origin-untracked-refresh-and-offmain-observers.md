@@ -1,6 +1,7 @@
 # iOS `AccountOrigin` omits token refresh flights from cancellation tracking, registers off-main `NotificationCenter` observers, and force-unwraps empty strings
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Tracked OAuth refresh requests in `AccountOrigin.in_flight` behind `ExchangeGate` so sign-out, account switch, and `Drop` cancel them immediately, registered `NotificationCenter` observers in `AccountOriginHost.swift` on `queue: .main`, and removed `baseAddress!` force-unwraps on empty strings in `apple/account-origin/swift/Hooks.swift`.
 **Systems:** apple/account-origin (`src/host.rs`, `swift/AccountOriginHost.swift`, `swift/Hooks.swift`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -5,6 +5,13 @@ final class ScopedPaintLayer: CALayer {
   var paintedScheme: UIUserInterfaceStyle?
 }
 
+func resetPooledLayerScope(_ layer: CALayer) {
+  if let scoped = layer as? ScopedPaintLayer {
+    scoped.traitOwner = nil
+    scoped.paintedScheme = nil
+  }
+}
+
 extension SessionView {
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
     guard installedColourScopes.remove(id) != nil else { return }

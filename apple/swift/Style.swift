@@ -347,7 +347,7 @@ extension SessionView {
       } else if view is UILabel && view.layer.masksToBounds {
         view.layer.masksToBounds = false
       }
-      clipMaterialCornersHook(self, id, nil)
+      clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       clipBoxCorners(id, nil)
       boxShadowFaceHook(self, id)
       return

@@ -1,6 +1,7 @@
 # iOS `WindowHost.swift` uses `withContiguousStorageIfAvailable`, silently dropping `webpage_origin` and `open` on bridged `NSString`s
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced `utf8.withContiguousStorageIfAvailable` in `apple/swift/WindowHost.swift` with mutable-copy `withUTF8` so bridged `NSString` values always pass contiguous UTF-8 bytes to `exact_session_set_webpage_origin` and `exact_session_open`.
 **Systems:** apple/swift (`WindowHost.swift`)
 **Author:** audit
 **Date:** 2026-12-11

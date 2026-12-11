@@ -3,6 +3,18 @@ import UIKit
 // One timer posts the clock reading for the engine's deadline (LLP 1172.005 E1).
 // The leeway is the declared tolerance or a tenth of the wait.
 func hostNow() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
+private func clampedUptimeNanoseconds(_ ms: Double) -> UInt64 {
+  guard ms.isFinite, ms > 0 else { return ms.isInfinite && ms > 0 ? UInt64.max : 0 }
+  let ns = (ms * 1_000_000).rounded(.up)
+  guard ns.isFinite, ns < Double(UInt64.max) else { return UInt64.max }
+  return UInt64(ns)
+}
+private func clampedLeewayMicroseconds(_ ms: Double) -> Int {
+  guard ms.isFinite, ms > 0 else { return 0 }
+  let us = (ms * 1000).rounded(.up)
+  guard us.isFinite, us < Double(Int.max) else { return Int.max }
+  return Int(us)
+}
 #if CAPTURED_CLOCK
   final class WakeArm {
     let raw: OpaquePointer
@@ -44,8 +56,8 @@ func hostNow() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_
       arm = next
       timer = source
       source.schedule(
-        deadline: DispatchTime(uptimeNanoseconds: UInt64((max(0, at) * 1_000_000).rounded(.up))),
-        repeating: .never, leeway: .microseconds(Int(leeway * 1000)))
+        deadline: DispatchTime(uptimeNanoseconds: clampedUptimeNanoseconds(at)),
+        repeating: .never, leeway: .microseconds(clampedLeewayMicroseconds(leeway)))
       source.resume()
     }
     func fire(_ host: SessionView, _ token: WakeArm, now: Double) {
@@ -109,9 +121,9 @@ func hostNow() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_
       timer = source
       armedAt = at
       source.schedule(
-        deadline: DispatchTime(uptimeNanoseconds: UInt64(max(0, at) * 1_000_000)),
+        deadline: DispatchTime(uptimeNanoseconds: clampedUptimeNanoseconds(at)),
         repeating: .never,
-        leeway: .microseconds(Int(leeway * 1000)))
+        leeway: .microseconds(clampedLeewayMicroseconds(leeway)))
       source.resume()
     }
     private func fire(_ host: SessionView) {

@@ -193,7 +193,9 @@ final class GlassHost {
     }
 
     #if APPEARANCE
-      clipCorners(id, from: session.layers[id])
+      let clipSource: CALayer? =
+        session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)
+      clipCorners(id, from: clipSource)
     #endif
   }
 
@@ -245,6 +247,10 @@ final class GlassHost {
     for id in Array(styledButtons) {
       sync(id, on: session)
     }
+  }
+
+  func clearButtonStyle(_ id: UInt32, view: UIView) {
+    clearButtonStyleIfNeeded(id, view: view)
   }
 
   private func clearButtonStyleIfNeeded(_ id: UInt32, view: UIView) {
@@ -446,6 +452,18 @@ extension SessionView {
 
   func retireMaterialView(_ id: UInt32, _ view: UIView) {
     GlassHost.attached(to: self)?.retire(id, restoringTo: view, on: self, removingNode: true)
+  }
+
+  func resetRecycledMaterialView(_ id: UInt32, _ view: UIView) {
+    GlassHost.attached(to: self)?.retire(id, restoringTo: view, on: self, removingNode: false)
+  }
+
+  func prepareButtonMaterial(_ id: UInt32) {
+    guard let button = views[id] as? UIButton else { return }
+    let row: ExactSceneMaterial? = snapshot?.row(id, .material)
+    if row == nil || row?.button_style == 0 {
+      GlassHost.attached(to: self)?.clearButtonStyle(id, view: button)
+    }
   }
 
   func refreshMaterialAppearance() {

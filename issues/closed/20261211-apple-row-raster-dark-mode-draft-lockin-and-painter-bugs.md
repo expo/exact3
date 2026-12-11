@@ -1,6 +1,7 @@
 # iOS `RowRasterHost` freezes Dark Mode while idle, locks in blurry 1x drafts, swaps stale bitmaps, and mishandles clips and RTL alignment
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Wired `SessionView.traitCollectionDidChange` to `RowRasterHost.refreshTraits` with legibility/contrast/layoutDirection/displayGamut in the trait signature, keyed 1x draft tiles with `draftKey` separately from full-scale cache keys, guarded async completions by cancellation token, `envEpoch`, and expected key, invalidated `pendingOffscreenRows` against `removedSet` subtrees, implemented `pushClip`/`popClip` painting and overflow-safe pixel bounds, preserved explicit `text-align: left` (ordinal 4) in RTL, and updated `!typography` `rowRasterTextStyle`.
 **Systems:** apple/row-raster (`RowRasterHost.swift`, `RowRasterPainter.swift`), apple/swift (`Applier.swift`), apple/tool (`src/build/swift_hooks.rs`)
 **Author:** audit
 **Date:** 2026-12-11

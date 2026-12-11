@@ -1,6 +1,7 @@
 # iOS `ChromeBarCache` grows unboundedly and `ObjectIdentifier` reuse hides navigation bar buttons on pushed routes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Stored weak `UIViewController` references alongside `ChromeBarSignature` in `ChromeBarCache`, pruned dead/unmounted controllers and bar items in `applyNavigationChrome`, and explicitly assigned `leftItemsSupplementBackButton = !sig.leading.isEmpty` (and `false` when chrome clears).
 **Systems:** apple/swift (`Chrome.swift`)
 **Author:** audit
 **Date:** 2026-12-11

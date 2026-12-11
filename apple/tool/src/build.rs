@@ -354,11 +354,19 @@ fn build_at(
         } else {
             Vec::new()
         };
-        if !tier2_promotions.is_empty() && !own.is_tier2() && own.promote_tier2() {
-            eprintln!(
-                "exact-apple-tool: {}",
-                crate::selection::format_tier2_promotion_diagnostic(&tier2_promotions)
-            );
+        if !tier2_promotions.is_empty() && !own.is_tier2() {
+            if origin.is_some() || has_canvas {
+                let kind = if origin.is_some() { "origin" } else { "Canvas" };
+                refusals.push(format!(
+                    "{} ({kind} products do not link Tier-2 text archives yet)",
+                    crate::selection::format_tier2_promotion_diagnostic(&tier2_promotions)
+                ));
+            } else if own.promote_tier2() {
+                eprintln!(
+                    "exact-apple-tool: {}",
+                    crate::selection::format_tier2_promotion_diagnostic(&tier2_promotions)
+                );
+            }
         }
         let styles = crate::selection::style_refusals_for_tier(&compiled.0, own.is_tier2());
         if !styles.is_empty() {
@@ -837,12 +845,14 @@ fn build_at(
             && origin.is_none()
             && !canvas
             && !companion
+            && !images
             && dialogs.is_none()
             && selected_inputs.is_some();
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
+        own.emit_image_sizes(images, selected_inputs, &mut header, &mut registry);
         input_catalogue = selected_inputs.is_some();
         if let Some(selected) = selected_inputs.filter(|_| origin.is_none()) {
             if !app_worlds.is_empty() {

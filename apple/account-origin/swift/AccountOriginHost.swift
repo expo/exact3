@@ -333,11 +333,11 @@ final class AccountOriginHost {
     carrier = AccountOriginCarrier(configuration: configuration, entries: entries, hop: hop)
     carrier.host = self
     observers.append(
-      notifications.addObserver(forName: protectedData, object: nil, queue: nil) {
+      notifications.addObserver(forName: protectedData, object: nil, queue: .main) {
         [weak self] _ in self?.protectedDataAvailable()
       })
     observers.append(
-      notifications.addObserver(forName: becameActive, object: nil, queue: nil) {
+      notifications.addObserver(forName: becameActive, object: nil, queue: .main) {
         [weak self] _ in self?.becameActive()
       })
   }

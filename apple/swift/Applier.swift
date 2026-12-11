@@ -412,6 +412,7 @@ final class SessionView: UIView {
       }
     #endif
     refreshImages()
+    refreshRowRasterTraits(self)
   }
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -645,6 +646,7 @@ private func closeDeliveryHost<T: UIView>(_: T) {}
 private func closeAuthHost<T: UIView>(_: T) {}
 
 @inline(__always) private func closeRowRasterHost<T: UIView>(_: T) {}
+@inline(__always) private func refreshRowRasterTraits<T: UIView>(_: T) {}
 @inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
 @inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}
 @inline(__always) private func closeFoldHost<T: UIView>(_: T) {}

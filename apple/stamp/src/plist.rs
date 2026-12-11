@@ -301,14 +301,21 @@ pub fn collect_bundled_fonts(app_dir: &std::path::Path, plan: &Plan) -> Vec<Stri
     for face in &plan.faces {
         let raw = plan.str(face.source).trim();
         let lower = raw.to_ascii_lowercase();
-        let path = app_dir.join(raw);
-        let regular_non_symlink = std::fs::symlink_metadata(&path)
+        if !(lower.ends_with(".ttf") || lower.ends_with(".otf"))
+            || !exact_plan::is_portable_asset_path(raw)
+        {
+            continue;
+        }
+        let Ok(clean) = crate::fs_confined::clean_relative(raw) else {
+            continue;
+        };
+        let Ok(confined) = crate::fs_confined::join_confined(app_dir, &clean) else {
+            continue;
+        };
+        let regular_non_symlink = std::fs::symlink_metadata(&confined)
             .map(|m| m.file_type().is_file())
             .unwrap_or(false);
-        if (lower.ends_with(".ttf") || lower.ends_with(".otf"))
-            && exact_plan::is_portable_asset_path(raw)
-            && regular_non_symlink
-        {
+        if regular_non_symlink {
             found.insert(raw.to_owned());
         }
     }
@@ -339,7 +346,9 @@ pub fn collect_bundled_fonts(app_dir: &std::path::Path, plan: &Plan) -> Vec<Stri
                     if let Ok(rel) = path.strip_prefix(root) {
                         if let Some(rel_str) = rel.to_str() {
                             let portable = rel_str.replace('\\', "/");
-                            if exact_plan::is_portable_asset_path(&portable) {
+                            if exact_plan::is_portable_asset_path(&portable)
+                                && crate::fs_confined::join_confined(root, rel).is_ok()
+                            {
                                 out.insert(portable);
                             }
                         }
@@ -348,9 +357,12 @@ pub fn collect_bundled_fonts(app_dir: &std::path::Path, plan: &Plan) -> Vec<Stri
             }
         }
     }
-    let fonts_dir = app_dir.join("assets/fonts");
-    if fonts_dir.is_dir() && !fonts_dir.is_symlink() {
-        walk_fonts(app_dir, &fonts_dir, &mut found);
+    if let Ok(fonts_dir) =
+        crate::fs_confined::join_confined(app_dir, std::path::Path::new("assets/fonts"))
+    {
+        if std::fs::symlink_metadata(&fonts_dir).is_ok_and(|m| m.file_type().is_dir()) {
+            walk_fonts(app_dir, &fonts_dir, &mut found);
+        }
     }
     found.into_iter().collect()
 }

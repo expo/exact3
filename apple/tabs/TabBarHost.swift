@@ -56,6 +56,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     private var currentScope: TabScopePair?
   #endif
   private var slotControllers: [UIViewController] = []
+  private var selectedTabIndex: Int = 0
   private weak var adoptedNav: UINavigationController?
   private var adoptedSecondaryNavs: [UINavigationController] = []
   private var accessoryNode: UInt32 = 0
@@ -216,7 +217,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     #if VIEWPORT
       if session.viewportCover { return session.bounds }
     #endif
-    let target = adoptedNav?.topViewController?.view ?? tbc.view!
+    let multiColumn: Bool
+    #if NAVIGATION
+      multiColumn = session.splitColumnCount(outletNode) > 1
+    #else
+      multiColumn = false
+    #endif
+    let target = (multiColumn ? tbc.view : adoptedNav?.topViewController?.view) ?? tbc.view!
     let safe = target.safeAreaLayoutGuide.layoutFrame
     let whole = target.bounds
     guard whole.width > 0, whole.height > 0 else { return nil }
@@ -287,6 +294,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     }
     mountParent = nil
     slotControllers.removeAll()
+    selectedTabIndex = 0
     currentItems.removeAll()
     #if COLOUR_SCOPES
       currentScope = nil
@@ -433,6 +441,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
 
   private func syncTabs(tbc: UITabBarController, items: [ItemSpec], selectedIndex: Int) {
     let clampedIndex = min(max(0, selectedIndex), items.count - 1)
+    selectedTabIndex = clampedIndex
     let structureChanged =
       items.count != currentItems.count
       || zip(items, currentItems).contains { a, b in
@@ -442,6 +451,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     updating = true
     defer { updating = false }
 
+    if structureChanged {
+      // Detach adopted navigation controllers before replacing slotControllers so UIKit
+      // never orphans them inside discarded slot view controllers.
+      let detachNav: (UINavigationController) -> Void = { nav in
+        nav.willMove(toParent: nil)
+        nav.view.removeFromSuperview()
+        nav.removeFromParent()
+      }
+      if let nav = adoptedNav { detachNav(nav) }
+      for sec in adoptedSecondaryNavs { detachNav(sec) }
+    }
+
     if #available(iOS 18.0, *) {
       if structureChanged {
         slotControllers = items.map { _ in
@@ -449,11 +470,15 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
           vc.view.backgroundColor = .clear
           return vc
         }
+        var searchAssigned = false
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           let vc = slotControllers[idx]
           let img = spec.symbol.isEmpty ? nil : UIImage(systemName: spec.symbol)
           let tab: UITab
-          if spec.isSearch {
+          // UIKit enforces a single UISearchTab system identifier per UITabBarController;
+          // fall back to a distinct UITab for any duplicate rel="search" entry.
+          if spec.isSearch && !searchAssigned {
+            searchAssigned = true
             let st = UISearchTab { _ in vc }
             st.title = spec.title
             st.image = img
@@ -492,6 +517,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       }
       if clampedIndex < tbc.tabs.count && tbc.selectedTab !== tbc.tabs[clampedIndex] {
         tbc.selectedTab = tbc.tabs[clampedIndex]
+      }
+      if #unavailable(iOS 18.4), let barItems = tbc.tabBar.items {
+        for (idx, spec) in items.enumerated() where idx < barItems.count {
+          if barItems[idx].isEnabled != !spec.disabled {
+            barItems[idx].isEnabled = !spec.disabled
+          }
+        }
       }
     } else {
       if structureChanged {
@@ -533,9 +565,23 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
 
   private func activeContainerController(in tbc: UITabBarController) -> UIViewController? {
     if #available(iOS 18.0, *) {
-      return tbc.selectedTab?.viewController ?? slotControllers.first
+      if let vc = tbc.selectedTab?.viewController { return vc }
+      if let selected = tbc.selectedTab,
+        let idx = tbc.tabs.firstIndex(where: { $0 === selected }),
+        idx < slotControllers.count
+      {
+        return slotControllers[idx]
+      }
+      if selectedTabIndex >= 0 && selectedTabIndex < slotControllers.count {
+        return slotControllers[selectedTabIndex]
+      }
+      return slotControllers.first
     }
-    return tbc.selectedViewController ?? slotControllers.first
+    if let vc = tbc.selectedViewController { return vc }
+    if selectedTabIndex >= 0 && selectedTabIndex < slotControllers.count {
+      return slotControllers[selectedTabIndex]
+    }
+    return slotControllers.first
   }
 
   private func adoptOutletNav(outlet: UInt32, tbc: UITabBarController, on session: SessionView) {
@@ -737,7 +783,19 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     if #available(iOS 26.0, *) {
       tabController?.bottomAccessory = nil
     }
-    accessoryView?.removeFromSuperview()
+    if let view = accessoryView {
+      view.autoresizingMask = []
+      view.removeFromSuperview()
+    }
+    #if APPEARANCE
+      if accessoryNode != 0, let session = sessionView,
+        let layer = session.layers[accessoryNode],
+        let wrapLayer = accessoryWrapper?.layer,
+        layer.superlayer === wrapLayer
+      {
+        layer.removeFromSuperlayer()
+      }
+    #endif
     accessoryView = nil
     accessoryWrapper = nil
     accessoryNode = 0

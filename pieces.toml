@@ -218,6 +218,7 @@ grow = [
   [15, "Fail closed on prebuilt iOS hosts that do not link native glass/material views when a plan uses backgroundMaterial, glassGroup, -exact-glass-tint, or buttonStyle (LLP 1053.000)."],
   [15, "Fail closed on prebuilt iOS hosts that do not link native UITabBarController projection when a plan uses a symbol root tablist (LLP 1059, LLP 1212)."],
   [85, "Collect bundled .ttf/.otf fonts for UIAppFonts, delegate shared font-stacks.json serialization, and gate custom-font stamping in apple/stamp (LLP 1019)."],
+  [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
 ]
 
 [[piece]]
@@ -576,6 +577,7 @@ grow = [
   [136, "Allow Select children in LayoutKind, admit prop.navigationPresentation and SVG role=img without images cfg, format numeric Value bindings, and handle select/range text input and declarative dialog command buttons in CoreEngine."],
   [5, "Record open computed border-width/border-style bindings in painted_edges in engine/core-link/src/lib.rs so conditional border bindings do not refuse at launch with style.border-binding-unlinked (Wave 3b macOS dogfood)."],
   [222, "Preserve landed list delivery current() state, settle CoreDrawing::take_cancelled, skip lists::VIEW in terminal_companion, fix polls::beat_after overflow/hang, and emit resolved fixed Forma token guards in core-link."],
+  [13, "Add Worker::stop_and_join in engine/worker so WorkerSession joins the worker thread before dropping HostWake."],
 ]
 
 [[piece]]

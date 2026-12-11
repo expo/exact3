@@ -774,3 +774,232 @@ fn empirical_q1_corpus_count_across_workspace_apps() {
         "apps/hello must be stampable on dev-sim (got {sim_stampable:?})"
     );
 }
+
+#[test]
+fn collect_bundled_fonts_enforces_component_symlink_confinement() {
+    use std::os::unix::fs::symlink;
+
+    let app_dir = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    fs::create_dir_all(external.path().join("fonts")).unwrap();
+    fs::write(external.path().join("fonts/Escaped.ttf"), b"fake-ttf").unwrap();
+    fs::write(external.path().join("EscapedFace.otf"), b"fake-otf").unwrap();
+
+    // Case 1: `assets` itself is a symlink pointing outside `app_dir`.
+    symlink(external.path(), app_dir.path().join("assets")).unwrap();
+    let plan = contract::compile(
+        r#"component App
+  view
+    text "Hello"
+"#,
+    )
+    .unwrap();
+    let found = exact_apple_stamp::plist::collect_bundled_fonts(app_dir.path(), &plan);
+    assert!(
+        found.is_empty(),
+        "symlinked assets dir must be rejected: {found:?}"
+    );
+
+    // Case 2: real `assets/fonts` with an internal regular font AND a symlinked subdir.
+    let app_dir2 = TempDir::new().unwrap();
+    fs::create_dir_all(app_dir2.path().join("assets/fonts")).unwrap();
+    fs::write(app_dir2.path().join("assets/fonts/Local.ttf"), b"ok-ttf").unwrap();
+    symlink(
+        external.path().join("fonts"),
+        app_dir2.path().join("assets/fonts/linked"),
+    )
+    .unwrap();
+    let found2 = exact_apple_stamp::plist::collect_bundled_fonts(app_dir2.path(), &plan);
+    assert_eq!(found2, vec!["assets/fonts/Local.ttf".to_owned()]);
+
+    // Case 3: `plan.faces` referencing a path traversing a symlinked directory must be rejected.
+    let app_dir3 = TempDir::new().unwrap();
+    symlink(external.path(), app_dir3.path().join("assets")).unwrap();
+    let mut plan_face = plan.clone();
+    let src_id = exact_plan::StrId(plan_face.strings.len() as u32);
+    plan_face.strings.push("assets/EscapedFace.otf");
+    plan_face.faces.push(exact_plan::FacesRow {
+        source: src_id,
+        weight: 400,
+        weight_max: 400,
+        stretch_min: 100,
+        stretch_max: 100,
+        italic: false,
+    });
+    let found3 = exact_apple_stamp::plist::collect_bundled_fonts(app_dir3.path(), &plan_face);
+    assert!(
+        found3.is_empty(),
+        "plan.faces through symlinked parent dir must be rejected: {found3:?}"
+    );
+}
+
+#[test]
+fn ancestry_and_vector_sites_cross_compiled_once_component_and_arm_boundaries() {
+    let source = r##"component App:
+  state show = true
+  action tap:
+    show = !show
+  view:
+    column:
+      button appearance="none" press=tap:
+        Icon(label="a")
+      button appearance="none" press=tap:
+        Icon(label="b")
+      button appearance="none" press=tap:
+        Icon(label="c")
+      box aria-hidden="true":
+        Icon(label="d")
+      box aria-hidden="true":
+        Icon(label="e")
+      column:
+        FieldSlot():
+          input value="" aria-label="Prompt"
+      column:
+        FieldSlot():
+          input value="" aria-label="Prompt2"
+      if show:
+        svg viewBox="0 0 10 10" width="10" height="10":
+          path d="M0 0 L10 10" stroke="#000" stroke-width=2
+
+component Icon(label: string):
+  derive caption = `${label}!`
+  view:
+    row:
+      text caption
+      image "https://example.com/icon.png" alt="icon"
+
+component FieldSlot:
+  slot
+  view:
+    column:
+      box role="alertdialog":
+        children
+      box:
+        children
+"##;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert!(
+        !plan.component_defs.is_empty() && !plan.component_uses.is_empty(),
+        "expected compiled-once component defs ({}) and uses ({})",
+        plan.component_defs.len(),
+        plan.component_uses.len()
+    );
+    // Also verify a dual-slot framed component emits `component_slots` and traverses slot fills
+    // through `component_use_frames.slot_arm -> component_slots` to enclosing component nodes.
+    let slot_src = r#"component App:
+  view:
+    column:
+      W0():
+        input value="" aria-label="Prompt"
+      W0():
+        text "B"
+
+component W0:
+  slot
+  view:
+    column:
+      W1():
+        children
+      W1():
+        children
+
+component W1:
+  slot
+  view:
+    row:
+      children
+      children
+"#;
+    let slot_plan = contract::compile_at_tier(slot_src, contract::ComponentTier::Frames).unwrap();
+    assert!(
+        !slot_plan.component_slots.is_empty(),
+        "expected compiled-once component_slots"
+    );
+    let slot_inputs: Vec<exact_plan::NodesId> = slot_plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.node_type == exact_schema::NodeType::TextInput as u8)
+        .map(|(i, _)| exact_plan::NodesId(i as u32))
+        .collect();
+    assert!(!slot_inputs.is_empty());
+    let slot_parents: BTreeSet<u32> = slot_plan
+        .component_slots
+        .iter()
+        .filter_map(|sl| sl.parent.map(|p| p.0))
+        .collect();
+    assert!(!slot_parents.is_empty());
+    assert!(
+        slot_inputs.iter().any(|&inp_id| {
+            exact_apple_stamp::classify::ancestor_nodes(&slot_plan, Some(inp_id), None)
+                .into_iter()
+                .any(|p| slot_parents.contains(&p.0))
+        }),
+        "input filled into a compiled-once slot must reach component_slots parent nodes"
+    );
+
+    // Every `<image>` inside `Icon` must reach its call-site `<button>` ancestor.
+    let image_nodes: Vec<exact_plan::NodesId> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+        .map(|(i, _)| exact_plan::NodesId(i as u32))
+        .collect();
+    assert!(!image_nodes.is_empty());
+    assert!(image_nodes.iter().any(|&img_id| {
+        let row = plan.node(img_id);
+        exact_apple_stamp::classify::ancestor_nodes(&plan, row.parent, row.arm)
+            .into_iter()
+            .any(|p| {
+                let nt = plan.node(p).node_type;
+                nt == exact_schema::NodeType::Control as u8
+                    || nt == exact_schema::NodeType::Pressable as u8
+            })
+    }));
+
+    // `<input>` placed inside a compiled-once component slot inside `role="alertdialog"` must
+    // reach the `alertdialog` ancestor.
+    let input_nodes: Vec<exact_plan::NodesId> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.node_type == exact_schema::NodeType::TextInput as u8)
+        .map(|(i, _)| exact_plan::NodesId(i as u32))
+        .collect();
+    assert!(!input_nodes.is_empty());
+    assert!(input_nodes.iter().any(|&inp_id| {
+        exact_apple_stamp::classify::ancestor_nodes(&plan, Some(inp_id), None)
+            .into_iter()
+            .any(|p| {
+                plan.node(p)
+                    .bindings
+                    .iter()
+                    .map(|b| plan.binding(b))
+                    .any(|b| {
+                        b.kind == exact_plan::BindingKind::Prop
+                            && b.id == exact_schema::PropId::AccessibilityRole as u16
+                    })
+            })
+    }));
+
+    // Conditional `<path>` inside `<svg>` must be classified in `vector_sites` so SVG-only
+    // styles are not refused as UIKit styles.
+    let sites = exact_apple_stamp::classify::vector_sites(&plan);
+    let path_count = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| {
+            n.node_type == exact_schema::NodeType::SvgPath as u8 && sites.contains(&(*i as u32))
+        })
+        .count();
+    assert!(
+        path_count > 0,
+        "conditional <path> inside <svg> must be included in vector_sites"
+    );
+    assert!(
+        exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty(),
+        "SVG stroke styles inside conditional arm must not be refused as UIKit styles"
+    );
+}

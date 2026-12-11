@@ -91,7 +91,7 @@ pub trait Carrier: Send + Sync {
 pub(crate) enum Completion {
     Authorized(SignInTicket, Result<String, AuthError>),
     Exchanged(u64, SignInTicket, Exchanged),
-    Refreshed(RefreshTicket, Refreshing),
+    Refreshed(u64, RefreshTicket, Refreshing),
     Answered(u64, DoorCapability, Reply),
     /// A token exchange that sent nothing, the store's lease being held.
     Unsent(u64),
@@ -187,14 +187,6 @@ impl HostTransport {
             carrier,
             id,
             gate: Some(gate),
-        }
-    }
-
-    pub(crate) fn refresh(carrier: Arc<dyn Carrier>, id: u64) -> Self {
-        Self {
-            carrier,
-            id,
-            gate: None,
         }
     }
 }

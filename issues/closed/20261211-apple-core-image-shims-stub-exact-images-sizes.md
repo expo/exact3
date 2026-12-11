@@ -1,6 +1,7 @@
 # iOS `CORE_IMAGE_SHIMS` stubs `exact_images_sizes` as `{ true }`, dropping intrinsic image dimensions on Core, Tier-2, and World products
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Removed the no-op `exact_images_sizes` closure from `CORE_IMAGE_SHIMS` and added `Selected::emit_image_sizes` in `apple/tool/src/build/core_product.rs` to bind `exact_images_sizes` to `exact_session_image_sizes` or `exact_clock_shown_image_sizes` (with `exact_session_image_sizes` also running the engine turn on acceptance and `dynamic_recipe` enabling `exact_canvas_images` for `-images` catalogues).
 **Systems:** apple/tool (`src/build/core_product.rs`), apple (`src/lib.rs`, `inputs/captured.rs`)
 **Author:** audit
 **Date:** 2026-12-11
