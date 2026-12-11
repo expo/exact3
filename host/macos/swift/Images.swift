@@ -384,6 +384,8 @@ final class SceneImageView: NSView {
   private var natural: CGSize = .zero
   private var currentImage: CGImage?
   private var tintColor: NSColor?
+  private var cornerRadius: CGFloat = 0
+  private var bgColor: CGColor?
   private var axLabel: String = ""
   private var imageLayer = CALayer()
   private var onNatural: ((CGSize?) -> Void)?
@@ -520,16 +522,29 @@ final class SceneImageView: NSView {
     applyImageLayer()
   }
 
+  func applyBoxChrome(cornerRadius: CGFloat, backgroundColor: CGColor?) {
+    self.cornerRadius = max(0, cornerRadius)
+    self.bgColor = backgroundColor
+    applyImageLayer()
+  }
+
   private func applyImageLayer() {
     guard let root = layer else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    root.masksToBounds = (fit == 3 || fit == 4)
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    root.backgroundColor = bgColor
+    root.cornerRadius = cornerRadius
+    root.cornerCurve = .continuous
+    root.masksToBounds = (fit == 3 || fit == 4 || cornerRadius > 0)
     imageLayer.frame = bounds
     imageLayer.contents = currentImage
-    imageLayer.contentsScale =
-      window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    imageLayer.contentsScale = scale
+    // On a flipped NSView (`layer.isGeometryFlipped == true`), `CALayer.contents` CGImages
+    // render upright when `imageLayer.isGeometryFlipped = false` (or inverted if true); explicitly
+    // keep `imageLayer.isGeometryFlipped = false` so decoded photos and symbols are right-side-up.
+    imageLayer.isGeometryFlipped = false
     switch fit {
     case 2:
       imageLayer.contentsGravity = .resizeAspect

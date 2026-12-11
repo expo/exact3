@@ -99,8 +99,8 @@ extension SessionView {
       resetRecycledMacVector(view, newId: newId)
     } else if isMacVideoView(view) {
       resetRecycledMacVideo(view, newId: newId)
-    } else if let scroll = view as? SceneScrollView {
-      scroll.resetForRecycle(newId: newId)
+    } else if isMacScrollView(view) {
+      resetRecycledMacScroll(view, newId: newId)
     }
   }
 }

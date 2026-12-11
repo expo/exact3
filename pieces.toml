@@ -129,6 +129,7 @@ grow = [
   [1, "Prevent inactive position:absolute role=tabpanel wrappers from intercepting pointer events over active tabs in web/src/output.rs."],
   [33, "Scope inactive tabpanel covering CSS to plans containing role=tabpanel (P9) across web/src/{output,lib,mutation,region_cold,region_drafts,regions,routes}.rs."],
   [45, "Add control_sources provenance (tag, test_id, file:line) to control_needs in web/src/control.rs and rewrite non-loop mutable markup=markdown refusal in web/src/markup-row.rs."],
+  [15, "Reconcile web ceiling after commit 60abeed7f exceeded ceiling by 15 lines in web/src/control/needs.rs."],
 ]
 
 [[piece]]
@@ -553,6 +554,7 @@ grow = [
   [146, "Emit Table::ChromeItem rows with length-prefixed specs, ancestor outlet navigationBack resolution, modal-stack pushed tracking, commandfor/popovertarget opens detection, and multi-text label joining in engine/core-engine."],
   [12, "Gate structural row-pair emission on self.view.row_pairs.is_some() in engine/core-engine/src/publish.rs, and support StyleValue::Rem and -exact-hairline in engine/core/src/style_ir/."],
   [196, "Support per-modal-group host container bounds (set_modal_container_bounds) with fit-content height preservation, reactive root style tracking, split-column restoration, input draining, and transactional pane-style rollback in engine/core-plan and engine/core-engine."],
+  [8, "Resolve Apple light-dark literal pairs for TextColor roles (e.g. LinkText) under literal_colours emission in engine/core-link/src/style.rs so apps/shop admits whole on macOS (LLP 1252 D2.2)."],
 ]
 
 [[piece]]
@@ -1572,6 +1574,7 @@ grow = [
   [1600, "Implement Slice 1b (Scroll.swift quiet-band/knob-drag/rounded-clip, RowRecycle.swift, Field.swift IME/TextKit 2, GlyphText.swift Tier-2 EXGL, and cached CoreText CGImage rendering; LLP 1252)."],
   [2100, "Implement Slice 1c (links.rs split, Images.swift CGImage+EXIC/SF Symbols, Vectors.swift CAShapeLayer, TransportHost.swift URLCarrier, Wake.swift, Fonts.swift, Router.swift, and stampable dynamic-core dev host; LLP 1252)."],
   [1200, "Implement Slices 2 & 3 (Menus.swift O(1) chord index + CFRunLoop popup, Dialogs.swift serialized SheetTransitions, Chrome.swift toolbar/split/material/window registry, OriginStartup.swift, ControlServer.swift AF_UNIX host, DragDrop.swift, VideoView.swift, WorldView.swift Metal, and package.rs .dmg/.dSYM; LLP 1252)."],
+  [500, "Hardening pass: CoreText tall-path framing + line-clamp ellipsis + CSS half-leading, per-side CSS borders/radii/z-index/hitSlop, true TextKit 2 NSTextLayoutManager + SceneSecureTextField + custom-painted fields, wheel latching/chaining, real hover/key/focusout/href/dialog preventDefault wiring, and P9 optional-host link stripping in links_optional.rs (LLP 1252)."],
 ]
 
 [[piece]]

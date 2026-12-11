@@ -209,3 +209,16 @@ Measured via `cargo test --locked -p exact-macos --test appkit_hardware -- --ign
 | **Slice 3** | **Release `.dmg` & `.dSYM` packaging** (`hdiutil` + `dsymutil`) | — | `Hello.dmg` `1,282,985 B` (`UDZO` with `/Applications` link) + digest-keyed `.dSYM.zip` | — | — |
 
 - All four structural AppKit work laws held across every slice: strictly `1` app-owned viewport `NSTrackingArea`, `0` eager key-view-loop rebuilds on non-Tab interactions, `0.075 ms` median / `2.577 ms` p95 1,000-row virtualized list turns with `148` recycled views and quiet-band skip hits, and `23.0 ms` hot-stamp `exact dev macos` turnaround.
+
+## 6. Hardening & Pixel-Audit Measurements (2026-12-10, `aarch64-apple-darwin`)
+
+Verified via real PNG window captures (`--exact-snapshot-png`) and live AppKit hardware runs across `apps/hello`, `apps/apple-text`, `apps/apple-alerts`, `apps/apple-navigation`, hover+keydown, and full `apps/shop`:
+
+| Target / Audit | Key Hardening Verification Metrics | `NSTrackingArea`s | Key-Loop Rebuilds |
+|---|---|---:|---:|
+| **`apps/hello` (release `no_std`)** | `1,533,952 B` exec (`836,742 B` zip), `111.6 ms` warm launch, `23.0 MB` footprint; strict `nm` + `strings` audit confirms **zero** `SceneScrollView`, `MacDialogHost`, `MacMenuHost`, `MacToolbarHost`, `MacMaterialView`, `MacDragDropHost`, `SceneTextField`, `SceneSecureTextField`, `SceneTextAreaView`, `SceneImageView`, `SceneVectorView`, `MacGlyphTextView`, `URLCarrier`, `MacOriginStartup`, or `MacControlServer` symbols; crisp upright CoreText PNG (`460` ink px at `(1,3)..(75,15)`) | **`1`** | **`0`** |
+| **`apps/apple-text`** | Visually verified CoreText tall-path framing, CSS half-leading vertical centering, full-width `line-clamp=2` + ellipsis truncation, `tabular-nums`, strikethrough, underline, italic, `pre-wrap`, opacity, and red disabled text (`10,474` ink px) | **`1`** | **`0`** |
+| **`apps/apple-alerts`** | `dialogs_presented=4`, `dialogs_open=1`; real `ExactSceneInvocation` (`show-modal`/`close`/`request-close`) + `ExactSceneDialogPart` actions reached `remove|3` and `cancels:1` with `cancel=preventDefault()` genuinely blocking dismissal via `exact_session_native_decision` | **`1`** | **`0`** |
+| **`apps/apple-navigation`** | Real internal `href="/detail"` link navigation (`SceneNativeEvent.navigate`) routed to `"Detail screen"` | **`1`** | **`0`** |
+| **Hover + W3C `keydown`** | Installed `install_hover_receiver` / `install_key_receiver` / `install_field_policy` / `install_field_submit` before `open("/")`; verified root `hitTest` superview-space conversion and W3C payload delivery (`hover:1|key:Enter`) | **`1`** | **`0`** |
+| **Full `apps/shop` (Alder & Spindle)** | Literal-colour Apple role fallback (`LinkText`) enabled full `apps/shop` Core product admission; rendered `133` views (`53` Tier-2 `MacGlyphTextView`, `23` rounded `SceneImageView`, `4` `SceneVectorView`, custom-painted pill `SceneTextField`), executed live GraphQL `Home` + debounced `Search` (`"jacket"`) returning `"Hearthline Jacket"` and `"Breakwater Jacket"` | **`1`** | **`0`** |

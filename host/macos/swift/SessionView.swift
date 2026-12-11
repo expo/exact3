@@ -15,11 +15,7 @@ final class SessionView: NSView {
   var pendingFocusOutNode: UInt32?
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
-  let scrollReports = MacScrollReports()
-  let menuHost = MacMenuHost()
-  let popoverHost = MacPopoverHost()
-  let dialogHost = MacDialogHost()
-  let dragDropHost = MacDragDropHost()
+  var scrollReportsStorage: AnyObject?
   var transportStorage: AnyObject?
   var wakeStorage: AnyObject?
   var imageLoaderStorage: AnyObject?
@@ -28,6 +24,10 @@ final class SessionView: NSView {
   var originStartupStorage: AnyObject?
   var toolbarHostStorage: AnyObject?
   var controlServerStorage: AnyObject?
+  var menuHostStorage: AnyObject?
+  var popoverHostStorage: AnyObject?
+  var dialogHostStorage: AnyObject?
+  var dragDropHostStorage: AnyObject?
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
@@ -47,10 +47,7 @@ final class SessionView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
-    menuHost.host = self
-    dialogHost.host = self
-    dragDropHost.host = self
-    dragDropHost.register(on: self)
+    initMacOptionalHosts(self)
     installRootTrackingArea()
     installInputMonitor()
   }
@@ -60,7 +57,7 @@ final class SessionView: NSView {
   }
 
   deinit {
-    scrollReports.cancel()
+    cancelAppScrollReports(self)
     cancelAppClock(self)
     closeAppTransport(self)
     stopMacControlServer(self)
@@ -89,15 +86,15 @@ final class SessionView: NSView {
   override var acceptsFirstResponder: Bool { true }
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    dragDropHost.validateDrag(sender, in: self)
+    validateAppDrag(self, sender)
   }
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    dragDropHost.performDrop(sender, in: self)
+    performAppDrop(self, sender)
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if menuHost.dispatchKeyEquivalent(event) { return true }
+    if dispatchAppMenuKeyEquivalent(self, event) { return true }
     // Standard macOS Back shortcut `⌘[` when router is active.
     if macosHasRouter,
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -134,7 +131,7 @@ final class SessionView: NSView {
     lastViewportSize = bounds.size
     let raw = planData.withUnsafeBytes { buf -> UnsafeMutableRawPointer? in
       let ptr = buf.bindMemory(to: UInt8.self).baseAddress
-      return createAppSession(ptr, buf.count, 1, w, h, font, true)
+      return createAppSession(ptr, buf.count, 1, w, h, font, false)
     }
     guard let raw else {
       presentRefusal("exact_session_create returned null")
@@ -142,6 +139,10 @@ final class SessionView: NSView {
     }
     session = raw
     applyAppFixturesIfRequested(raw)
+    if !installAppInputs(raw) {
+      presentRefusal(sessionError())
+      return
+    }
     let urlBytes = Array(startURL.utf8)
     let opened = urlBytes.withUnsafeBufferPointer {
       exact_session_open(raw, $0.baseAddress, $0.count)
@@ -270,9 +271,10 @@ final class SessionView: NSView {
       "view_count": views.count,
       "created_views": createdViewCount,
       "recycled_views": recycledViewCount,
-      "scroll_quiet_hits": scrollReports.quietHitCount,
-      "scroll_posted": scrollReports.postedCount,
-      "dialogs_presented": dialogHost.presentedCount,
+      "scroll_quiet_hits": appScrollQuietHits(self),
+      "scroll_posted": appScrollPostedCount(self),
+      "dialogs_presented": appDialogsPresentedCount(self),
+      "dialogs_open": appOpenDialogsCount(self),
       "tracking_areas": appOwnedTrackingAreas,
       "total_tracking_areas": trackingAreas,
       "key_loop_rebuilds": keyLoopRebuildCount,
@@ -289,10 +291,34 @@ final class SessionView: NSView {
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       try? data.write(to: URL(fileURLWithPath: outPath))
     }
+    if let snapIdx = args.firstIndex(of: "--exact-snapshot-png"), snapIdx + 1 < args.count {
+      captureSnapshotPNG(to: args[snapIdx + 1])
+    }
     if args.contains("--exact-exit-after-probe") {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         NSApp.terminate(nil)
       }
+    }
+  }
+
+  /// Renders the live AppKit view hierarchy (`cacheDisplay`) to a PNG file for automated
+  /// visual/pixel verification (`P16`). Flushes every `wantsUpdateLayer` descendant first so
+  /// cached CoreText `CGImage`s, `CAShapeLayer`s, and `fillLayer`s are populated before capture.
+  private func captureSnapshotPNG(to path: String) {
+    layoutSubtreeIfNeeded()
+    displayIfNeeded()
+    func flushLayers(_ v: NSView) {
+      if v.wantsUpdateLayer && v.layer != nil && (v is SceneTextView || v is SceneBoxView) {
+        v.updateLayer()
+      }
+      for c in v.subviews { flushLayers(c) }
+    }
+    flushLayers(self)
+    CATransaction.flush()
+    guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return }
+    cacheDisplay(in: bounds, to: rep)
+    if let png = rep.representation(using: .png, properties: [:]) {
+      try? png.write(to: URL(fileURLWithPath: path))
     }
   }
 
@@ -340,24 +366,49 @@ final class SessionView: NSView {
           stepsRun += 1
         }
       case "scroll":
-        if parts.count >= 3, let id = nodeByTestId(parts[1]),
-          let scroll = views[id] as? SceneScrollView, let y = Double(parts[2])
-        {
+        if parts.count >= 3, let id = nodeByTestId(parts[1]), let y = Double(parts[2]) {
           let t0 = CFAbsoluteTimeGetCurrent()
-          scroll.isLiveScrolling = true
-          scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-          scroll.reflectScrolledClipView(scroll.contentView)
-          enqueueMacScroll(scroll, allowQuiet: true, interactive: true)
-          flushMacScrollReports()
-          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
-          stepsRun += 1
+          if scriptAppScroll(self, id, y) {
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+            stepsRun += 1
+          }
         }
       case "scroll-settle":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]),
-          let scroll = views[id] as? SceneScrollView
-        {
-          scroll.isLiveScrolling = false
-          flushMacScrollSettled(scroll)
+        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+          if scriptAppScrollSettle(self, id) {
+            stepsRun += 1
+          }
+        }
+      case "hover":
+        if parts.count >= 2, let id = nodeByTestId(parts[1]), let v = views[id] {
+          let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+          updatePointerTarget(windowPoint: mid)
+          stepsRun += 1
+        }
+      case "key":
+        if parts.count >= 2 {
+          let chars = parts[1]
+          let code: UInt16 = parts.count >= 3 ? (UInt16(parts[2]) ?? 0) : 0
+          if let ev = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window?.windowNumber ?? 0, context: nil, characters: chars,
+            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+          {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            _ = dispatchMacKeyEvent(ev)
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+            stepsRun += 1
+          }
+        }
+      case "request-close":
+        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+          requestCloseAppDialog(self, id)
+          stepsRun += 1
+        }
+      case "wait":
+        if parts.count >= 2, let ms = Double(parts[1]), ms > 0 {
+          RunLoop.main.run(until: Date(timeIntervalSinceNow: ms / 1000.0))
           stepsRun += 1
         }
       case "tab":
@@ -376,8 +427,12 @@ final class SessionView: NSView {
       "p95_ms": p95,
       "max_ms": sorted.last ?? 0.0,
       "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
-      "scroll_views": views.values.filter { $0 is SceneScrollView }.count,
-      "field_views": views.values.filter { matchesMacFieldView($0, multiline: false) }.count,
+      "scroll_views": views.values.filter { isMacScrollView($0) }.count,
+      "field_views": views.values.filter {
+        matchesMacFieldView($0, multiline: false, secure: false)
+          || matchesMacFieldView($0, multiline: false, secure: true)
+          || matchesMacFieldView($0, multiline: true, secure: false)
+      }.count,
       "image_views": views.values.filter { isMacImageView($0) }.count,
       "vector_views": views.values.filter { isMacVectorView($0) }.count,
     ]

@@ -38,6 +38,7 @@ pub fn emit_links(selected: &SelectedPlan) -> (String, String) {
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
     emit_video_and_world_links(selected, &mut swift);
+    crate::links_optional::emit_optional_host_links(selected, &mut swift);
     (header, swift)
 }
 
@@ -77,6 +78,7 @@ func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
   } && exact_session_run(session)
 }
 @inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 @inline(__always) func queryAppScrollQuiet(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ lo: UnsafeMutablePointer<Double>, _ hi: UnsafeMutablePointer<Double>) -> Bool { false }
 func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafeMutablePointer<ExactSceneTarget>, _ offset: Double) -> Bool {
@@ -85,6 +87,7 @@ func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pub
 @inline(__always) func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
 @inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
+@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#,
         );
@@ -162,12 +165,15 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             if selected.native_hints {
                 swift.push_str(
                     r#"func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool {
+  postAppNativeEventWithRequest(session, target, kind, 0, value, snapshot)
+}
+func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool {
   guard let authority = snapshot.authority else { return false }
   var t = target
   var queued = false
   let bytes = Array(value.utf8)
   let ok = bytes.withUnsafeBufferPointer {
-    exact_session_native(session, &t, authority.raw, kind, 0, $0.baseAddress, $0.count, &queued)
+    exact_session_native(session, &t, authority.raw, kind, request, $0.baseAddress, $0.count, &queued)
   }
   if ok && queued {
     var ran = false
@@ -179,7 +185,8 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 );
             } else {
                 swift.push_str(
-                    "@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }\n",
+                    "@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }\n\
+                     @inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }\n",
                 );
             }
         } else {
@@ -188,6 +195,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 @inline(__always) func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#,
             );
@@ -207,6 +215,7 @@ func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
   } && exact_session_run(session)
 }
 @inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#,
         );
@@ -266,6 +275,38 @@ func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool)
     } else {
         swift.push_str(
             "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n",
+        );
+    }
+
+    if selected.captured.is_some_and(|c| c.shown)
+        && selected.native_hints
+        && (selected.field || selected.hover || selected.field_keys)
+    {
+        let mut calls = Vec::new();
+        let prefix = selected.captured.unwrap().prefix();
+        if selected.field {
+            header.push_str(&format!("bool {prefix}install_field_policy(void *);\n"));
+            calls.push(format!("{prefix}install_field_policy(session)"));
+            if selected.archive_plan.piece == "inputs" {
+                header.push_str(&format!("bool {prefix}install_field_submit(void *);\n"));
+                calls.push(format!("{prefix}install_field_submit(session)"));
+            }
+        }
+        if selected.field_keys {
+            header.push_str(&format!("bool {prefix}install_key_receiver(void *);\n"));
+            calls.push(format!("{prefix}install_key_receiver(session)"));
+        }
+        if selected.hover {
+            header.push_str(&format!("bool {prefix}install_hover_receiver(void *);\n"));
+            calls.push(format!("{prefix}install_hover_receiver(session)"));
+        }
+        swift.push_str(&format!(
+            "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool {{ {} }}\n",
+            calls.join(" && ")
+        ));
+    } else {
+        swift.push_str(
+            "@inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n",
         );
     }
 
@@ -405,6 +446,9 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
          let macosHasTestIdentifiers: Bool = {}\n\
          let macosHasRouter: Bool = {}\n\
          let macosHasDialogs: Bool = {}\n\
+         let macosHasNavChrome: Bool = {}\n\
+         let macosHasHrefs: Bool = {}\n\
+         let macosHasMaterial: Bool = {}\n\
          let macosUsesOrigin: Bool = {}\n",
         selected.typography,
         selected.native_hints,
@@ -416,6 +460,9 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
         selected.test_identifiers,
         selected.router,
         selected.dialogs,
+        selected.nav_chrome,
+        selected.hrefs,
+        selected.material,
         selected.origin,
     ));
 
@@ -548,53 +595,6 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
     } else {
         swift.push_str("@inline(__always) func startAppOriginSession(_ host: SessionView) {}\n");
     }
-
-    if selected.dialogs && selected.native_hints {
-        swift.push_str(
-            r#"func snapshotOpenDialogs(_ snapshot: Snapshot) -> [MacDialogSpec] {
-  var result: [MacDialogSpec] = []
-  for id in snapshot.all {
-    guard let row: ExactSceneDialog = snapshot.row(id, .dialog),
-      let node = snapshot.node(id), row.commanded != 0
-    else { continue }
-    let isAlert = snapshot.role(id) == .alertdialog || row.kind == 1
-    let sideTitle = stringBytes {
-      exact_snapshot_side_text(snapshot.raw, SceneTable.dialog.rawValue, UInt64(id), $0)
-    }
-    let title = sideTitle.isEmpty ? snapshot.name(id) : sideTitle
-    var msgParts: [String] = []
-    var actions: [MacDialogActionSpec] = []
-    for sub in snapshot.subtree([id]) where sub != id {
-      guard let sn = snapshot.node(sub) else { continue }
-      let kind = SceneKind(rawValue: sn.kind) ?? .box
-      let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
-      if kind == .text {
-        let t = snapshot.text(sub)
-        if !t.isEmpty && snapshot.parent(sub) == Int64(id) { msgParts.append(t) }
-      } else if kind == .button || (sn.flags & SceneFlag.pressable) != 0 {
-        let label = snapshot.name(sub).isEmpty ? snapshot.text(sub) : snapshot.name(sub)
-        let destructive = (part?.style ?? 0) == 2
-        let enabled = (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub)
-        actions.append(
-          MacDialogActionSpec(
-            node: sub, title: label.isEmpty ? "OK" : label, enabled: enabled,
-            destructive: destructive))
-      }
-    }
-    result.append(
-      MacDialogSpec(
-        node: id, isAlert: isAlert, title: title, message: msgParts.joined(separator: "\n"),
-        width: CGFloat(node.width), height: CGFloat(node.height), actions: actions))
-  }
-  return result
-}
-"#,
-        );
-    } else {
-        swift.push_str(
-            "@inline(__always) func snapshotOpenDialogs(_ snapshot: Snapshot) -> [MacDialogSpec] { [] }\n",
-        );
-    }
 }
 
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
@@ -629,18 +629,24 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
 
     if selected.field {
         swift.push_str(
-            r#"func makeMacFieldView(_ id: UInt32, multiline: Bool, host: SessionView) -> NSView {
+            r#"func makeMacFieldView(_ id: UInt32, multiline: Bool, secure: Bool, host: SessionView) -> NSView {
   if multiline {
     let area = SceneTextAreaScroll(nodeId: id, frame: .zero)
     area.textArea.host = host
     return area
   }
+  if secure {
+    let field = SceneSecureTextField(nodeId: id, frame: .zero)
+    field.host = host
+    return field
+  }
   let field = SceneTextField(nodeId: id, frame: .zero)
   field.host = host
   return field
 }
-func matchesMacFieldView(_ view: NSView, multiline: Bool) -> Bool {
-  multiline ? (view is SceneTextAreaScroll) : (view is SceneTextField)
+func matchesMacFieldView(_ view: NSView, multiline: Bool, secure: Bool) -> Bool {
+  if multiline { return view is SceneTextAreaScroll }
+  return secure ? (view is SceneSecureTextField) : (view is SceneTextField)
 }
 func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
@@ -656,6 +662,30 @@ func configureMacFieldView(
     if field.font != font { field.font = font }
     let alignRaw = ts?.alignment ?? 0
     field.applyAlignmentSafely(alignRaw == 0 ? .natural : textAlignment(alignRaw - 1))
+    if let paint: ExactScenePaint = snapshot.row(id, .paint) {
+      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let bgRgba = dark ? paint.background_dark : paint.background_light
+      let hasBg = (bgRgba & 255) != 0
+      let bw = CGFloat(max(paint.top, max(paint.right, max(paint.bottom, paint.left))))
+      let radius = CGFloat(paint.top_left_x)
+      field.isBezeled = false
+      field.isBordered = false
+      field.drawsBackground = false
+      field.wantsLayer = true
+      field.layer?.backgroundColor = hasBg ? packedNSColor(bgRgba).cgColor : nil
+      field.layer?.cornerRadius = radius
+      field.layer?.cornerCurve = .continuous
+      field.layer?.borderWidth = bw
+      let bcRgba = dark ? paint.top_dark : paint.top_light
+      field.layer?.borderColor = (bw > 0 && (bcRgba & 255) != 0) ? packedNSColor(bcRgba).cgColor : nil
+    } else {
+      field.isBezeled = true
+      field.bezelStyle = .roundedBezel
+      field.drawsBackground = true
+      field.layer?.backgroundColor = nil
+      field.layer?.cornerRadius = 0
+      field.layer?.borderWidth = 0
+    }
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
       field.textColor = packedNSColor(dark ? ink.dark : ink.light)
@@ -666,6 +696,23 @@ func configureMacFieldView(
       let phColor: NSColor? =
         hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
       field.applyPlaceholder(hints.placeholder, colour: phColor)
+    }
+    let name = snapshot.name(id)
+    field.setAccessibilityLabel(name.isEmpty ? nil : name)
+    if let testId { field.setAccessibilityIdentifier(testId) }
+    return true
+  }
+  if let field = view as? SceneSecureTextField {
+    field.host = host
+    field.isEnabled = !disabled && !inert
+    field.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
+    let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+    let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
+    if field.font != font { field.font = font }
+    field.applyControlledValue(snapshot.text(id))
+    if let hints = snapshotFieldHints(snapshot, id) {
+      field.placeholderString = hints.placeholder
     }
     let name = snapshot.name(id)
     field.setAccessibilityLabel(name.isEmpty ? nil : name)
@@ -689,8 +736,8 @@ func configureMacFieldView(
         );
     } else {
         swift.push_str(
-            r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, host: SessionView) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
-@inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool) -> Bool { false }
+            r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, secure: Bool, host: SessionView) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
+@inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool, secure: Bool) -> Bool { false }
 @inline(__always) func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?
@@ -793,6 +840,11 @@ func configureMacImageView(
   let revision = snapshot.header.revision
   let sessionId = snapshot.header.session
   let gen = node.generation
+  let paint: ExactScenePaint? = snapshot.row(id, .paint)
+  let cornerRadius = CGFloat(paint?.top_left_x ?? 0)
+  let bgRgba = paint.map {{ dark ? $0.background_dark : $0.background_light }} ?? 0
+  let bgColor: CGColor? = (bgRgba & 255) != 0 ? packedNSColor(bgRgba).cgColor : nil
+  imgView.applyBoxChrome(cornerRadius: cornerRadius, backgroundColor: bgColor)
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
     label: snapshot.name(id), loader: macImageLoader(host)

@@ -16,10 +16,11 @@ import Foundation
 final class SceneTextFieldCell: NSTextFieldCell {
   private func snappedTextRect(forBounds rect: NSRect) -> NSRect {
     let scale = controlView?.window?.backingScaleFactor ?? 2.0
-    let textH = cellSize(forBounds: NSRect(x: 0, y: 0, width: rect.width, height: 1000)).height
+    let textH = cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, rect.width), height: 1000))
+      .height
     let y = floor(((rect.height - textH) * 0.5) * scale + 0.5) / scale
     return NSRect(
-      x: rect.minX + 6, y: max(rect.minY, y), width: max(0, rect.width - 12), height: textH)
+      x: rect.minX + 12, y: max(rect.minY, y), width: max(0, rect.width - 24), height: textH)
   }
 
   override func drawingRect(forBounds rect: NSRect) -> NSRect {
@@ -131,6 +132,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
 
   func controlTextDidBeginEditing(_ obj: Notification) {
     host?.flushPendingFocusOut()
+    host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
   func controlTextDidChange(_ obj: Notification) {
@@ -188,14 +190,16 @@ final class SceneTextAreaView: NSTextView {
   var pendingValue: String?
   var lastAuthoredValue: String = ""
 
+  /// Construct on macOS 14+ TextKit 2 (`NSTextLayoutManager` + `NSTextContentStorage`, NEVER
+  /// touching `.layoutManager` or overriding `draw(_:)`; `Exact2 Trap 12`).
   init(nodeId: UInt32, frame: NSRect) {
     self.nodeId = nodeId
-    let storage = NSTextStorage()
-    let manager = NSLayoutManager()
-    storage.addLayoutManager(manager)
+    let textLayoutManager = NSTextLayoutManager()
+    let textContentStorage = NSTextContentStorage()
+    textContentStorage.addTextLayoutManager(textLayoutManager)
     let container = NSTextContainer(size: NSSize(width: max(1, frame.width), height: 10_000_000))
     container.widthTracksTextView = true
-    manager.addTextContainer(container)
+    textLayoutManager.textContainer = container
     super.init(frame: frame, textContainer: container)
     isRichText = false
     allowsUndo = true
@@ -258,6 +262,15 @@ final class SceneTextAreaView: NSTextView {
     host?.deliverFieldText(nodeId: nodeId, value: string)
   }
 
+  override func becomeFirstResponder() -> Bool {
+    let ok = super.becomeFirstResponder()
+    if ok {
+      host?.flushPendingFocusOut()
+      host?.deliverFieldFocus(nodeId: nodeId, focused: true)
+    }
+    return ok
+  }
+
   override func resignFirstResponder() -> Bool {
     if hasMarkedText() {
       writingValue = true
@@ -297,7 +310,78 @@ final class SceneTextAreaScroll: NSScrollView {
   }
 }
 
+final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate {
+  let nodeId: UInt32
+  weak var host: SessionView?
+  var writingValue = false
+  var lastAuthoredValue: String = ""
+
+  init(nodeId: UInt32, frame: NSRect = .zero) {
+    self.nodeId = nodeId
+    super.init(frame: frame)
+    isEditable = true
+    isSelectable = true
+    isBezeled = true
+    bezelStyle = .roundedBezel
+    drawsBackground = true
+    usesSingleLineMode = true
+    delegate = self
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneSecureTextField programmatically")
+  }
+
+  func applyControlledValue(_ value: String) {
+    guard value != lastAuthoredValue else { return }
+    lastAuthoredValue = value
+    if stringValue != value {
+      writingValue = true
+      stringValue = value
+      writingValue = false
+    }
+  }
+
+  func controlTextDidBeginEditing(_ obj: Notification) {
+    host?.flushPendingFocusOut()
+    host?.deliverFieldFocus(nodeId: nodeId, focused: true)
+  }
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard !writingValue else { return }
+    let current = currentEditor()?.string ?? stringValue
+    lastAuthoredValue = current
+    host?.deliverFieldText(nodeId: nodeId, value: current)
+  }
+
+  func controlTextDidEndEditing(_ obj: Notification) {
+    host?.noteFieldBlur(nodeId)
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+    if sel == #selector(NSResponder.insertNewline(_:)) {
+      host?.deliverFieldSubmit(nodeId: nodeId)
+      return true
+    }
+    return false
+  }
+}
+
 extension SessionView {
+  func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
+    guard let session, let snapshot, let node = snapshot.node(nodeId), !snapshot.inert(nodeId),
+      node.flags & SceneFlag.disabled == 0
+    else { return }
+    let flag = focused ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
+    guard (node.flags & SceneFlag.fieldPolicy) == 0 || (node.flags & flag) != 0 else { return }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    // Native event wire: focus = 4, blur = 5 (matching scene native_events).
+    if postAppNativeEvent(session, target, focused ? 4 : 5, "", snapshot) {
+      take()
+    }
+  }
+
   func deliverFieldText(nodeId: UInt32, value: String) {
     guard let session, let snapshot, let node = snapshot.node(nodeId), !snapshot.inert(nodeId),
       node.flags & SceneFlag.disabled == 0

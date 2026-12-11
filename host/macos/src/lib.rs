@@ -5,6 +5,7 @@
 
 pub mod build;
 pub mod links;
+mod links_optional;
 pub mod package;
 pub mod plist;
 

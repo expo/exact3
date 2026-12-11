@@ -90,6 +90,72 @@ final class SceneScrollView: NSScrollView {
 
   override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
+  override func scrollWheel(with event: NSEvent) {
+    // Pure wheel-gesture latching (`Exact2 Traps 2 & 3`):
+    // - On `.began`, latch ownership if this scroller can scroll in the wheel direction; otherwise
+    //   chain cleanly to an enclosing scroller without triggering stuck zero-delta rubber-bands.
+    // - During `.changed`, keep the latched owner; clear latch on `.ended`/`.cancelled`.
+    // - On phase-less wheel mice (`.phase == [] && .momentumPhase == []`), check per event.
+    let dx = event.scrollingDeltaX
+    let dy = event.scrollingDeltaY
+    let canScroll = canConsumeWheel(dx: dx, dy: dy)
+    if event.phase == .began {
+      wheelState.latchedToSelf = canScroll
+      if !canScroll {
+        forwardWheelToEnclosingScroller(event)
+        return
+      }
+    } else if event.phase == .ended || event.phase == .cancelled {
+      let owned = wheelState.latchedToSelf
+      wheelState.latchedToSelf = false
+      if !owned {
+        forwardWheelToEnclosingScroller(event)
+        return
+      }
+    } else if event.phase == [] && event.momentumPhase == [] {
+      if !canScroll {
+        forwardWheelToEnclosingScroller(event)
+        return
+      }
+    } else if !wheelState.latchedToSelf && event.momentumPhase == [] {
+      forwardWheelToEnclosingScroller(event)
+      return
+    }
+    super.scrollWheel(with: event)
+  }
+
+  private func canConsumeWheel(dx: CGFloat, dy: CGFloat) -> Bool {
+    let doc = flippedDoc.frame.size
+    let port = contentView.bounds.size
+    let origin = contentView.bounds.origin
+    let maxX = max(0, doc.width - port.width)
+    let maxY = max(0, doc.height - port.height)
+    let vertical = abs(dy) >= abs(dx)
+    if vertical {
+      guard maxY > 0.5 else { return false }
+      if dy > 0 && origin.y <= 0.5 { return false }
+      if dy < 0 && origin.y >= maxY - 0.5 { return false }
+      return true
+    } else {
+      guard maxX > 0.5 else { return false }
+      if dx > 0 && origin.x <= 0.5 { return false }
+      if dx < 0 && origin.x >= maxX - 0.5 { return false }
+      return true
+    }
+  }
+
+  private func forwardWheelToEnclosingScroller(_ event: NSEvent) {
+    var cur = superview
+    while let v = cur {
+      if let outer = v as? SceneScrollView {
+        outer.scrollWheel(with: event)
+        return
+      }
+      cur = v.superview
+    }
+    super.scrollWheel(with: event)
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     // AppKit flips `automaticallyAdjustsContentInsets` back to true when moving into a window (`Trap 7`).
@@ -254,6 +320,13 @@ final class MacScrollReports {
 }
 
 extension SessionView {
+  var scrollReports: MacScrollReports {
+    if let existing = scrollReportsStorage as? MacScrollReports { return existing }
+    let created = MacScrollReports()
+    scrollReportsStorage = created
+    return created
+  }
+
   func enqueueMacScroll(_ scroll: SceneScrollView, allowQuiet: Bool, interactive: Bool) {
     let id = scroll.nodeId
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }

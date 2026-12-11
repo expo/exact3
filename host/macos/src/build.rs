@@ -38,6 +38,11 @@ pub struct SelectedPlan {
     pub test_identifiers: bool,
     pub router: bool,
     pub dialogs: bool,
+    pub nav_chrome: bool,
+    pub hrefs: bool,
+    pub material: bool,
+    pub hover: bool,
+    pub field_keys: bool,
     pub video: bool,
     pub worlds: bool,
     pub origin: bool,
@@ -80,10 +85,21 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let visual_effects = selection::visual_effects(plan);
     let snap = selection::snap(plan);
     let dialogs = selection::alerts(plan);
-    let video = exact_core_link::plan_uses_video(plan);
     let nav_chrome = selection::navigation_chrome(plan);
     let hrefs = selection::hrefs(plan);
+    let material = exact_core_link::plan_uses_material(plan);
+    let video = exact_core_link::plan_uses_video(plan);
     let viewport = selection::viewport(plan);
+    let hover = plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Hover);
+    let field_keys = plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            exact_plan::EventKind::Key | exact_plan::EventKind::Focus | exact_plan::EventKind::Blur
+        )
+    });
     let native_hints = selection::native_hints(plan)
         || scene_admission
         || dialogs
@@ -91,7 +107,11 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         || snap
         || nav_chrome
         || hrefs
-        || viewport;
+        || material
+        || video
+        || viewport
+        || hover
+        || field_keys;
     let scroll = selection::native(plan, "Scroll");
     let field = selection::native(plan, "Field");
     let textarea = selection::textarea(plan);
@@ -100,10 +120,16 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let test_identifiers = selection::test_identifiers(plan);
     let router = plan.router.is_some();
     let clock = selection::clock(plan);
-    let captured = CapturedInputs::for_plan(plan, clock, scroll, false, dialogs);
+    let captured = CapturedInputs::for_plan(
+        plan,
+        clock,
+        scroll,
+        false,
+        dialogs || hover || field_keys || hrefs,
+    );
     let transport = !plan.fetches.is_empty();
     let piece = match captured {
-        Some(c) if c.clock || scroll => "inputs",
+        Some(c) if c.clock || scroll || hover || field_keys => "inputs",
         Some(_) => "shown",
         None if transport => "transport",
         None => "session",
@@ -150,6 +176,11 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         test_identifiers,
         router,
         dialogs,
+        nav_chrome,
+        hrefs,
+        material,
+        hover,
+        field_keys,
         video,
         worlds: false,
         origin: false,
@@ -508,18 +539,28 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         "Applier.swift",
         "Text.swift",
         "Controls.swift",
-        "Scroll.swift",
-        "RowRecycle.swift",
-        "Router.swift",
-        "Menus.swift",
-        "Dialogs.swift",
-        "Chrome.swift",
-        "DragDrop.swift",
         "Input.swift",
     ]
     .iter()
     .map(|f| swift_dir.join(f))
     .collect();
+    if selected.scroll {
+        swift_sources.push(swift_dir.join("Scroll.swift"));
+        swift_sources.push(swift_dir.join("RowRecycle.swift"));
+    }
+    if selected.router {
+        swift_sources.push(swift_dir.join("Router.swift"));
+    }
+    if selected.dialogs {
+        swift_sources.push(swift_dir.join("Dialogs.swift"));
+        swift_sources.push(swift_dir.join("Menus.swift"));
+    }
+    if selected.nav_chrome || selected.material || selected.router {
+        swift_sources.push(swift_dir.join("Chrome.swift"));
+    }
+    if selected.field {
+        swift_sources.push(swift_dir.join("DragDrop.swift"));
+    }
     if selected.origin {
         swift_sources.push(swift_dir.join("OriginStartup.swift"));
     }
@@ -767,6 +808,11 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             test_identifiers: true,
             router: true,
             dialogs: true,
+            nav_chrome: true,
+            hrefs: true,
+            material: true,
+            hover: true,
+            field_keys: true,
             video: false,
             worlds: false,
             origin: false,

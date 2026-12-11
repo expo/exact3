@@ -32,7 +32,7 @@ extension SessionView {
 
     if snapshot == nil { snapshot = Snapshot() }
     guard let snapshot else { return }
-    let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
+    let recyclePlan = prepareAppRowRecycle(self, snapshot, revision, removed)
     try snapshot.apply(revision)
     refreshShownAuthority(session!, snapshot)
 
@@ -40,7 +40,7 @@ extension SessionView {
       collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
     }
 
-    let detachedRecycled = detachMacRecycledViews(recyclePlan)
+    let detachedRecycled = detachAppRecycledViews(self, recyclePlan)
     if whole {
       for (id, view) in views where snapshot.node(id) == nil {
         view.removeFromSuperview()
@@ -53,7 +53,7 @@ extension SessionView {
         }
       }
     }
-    adoptMacRecycledViews(detachedRecycled)
+    adoptAppRecycledViews(self, detachedRecycled)
 
     let touched: [UInt32]
     if whole {
@@ -97,9 +97,7 @@ extension SessionView {
       if view.frame != snapped {
         view.frame = snapped
       }
-      if let scroll = view as? SceneScrollView {
-        scroll.updateExtent(snapshot.scrollExtent(id))
-      }
+      updateAppScrollExtent(view, snapshot.scrollExtent(id))
     }
 
     // Preserve z-order / document sibling order for containers with updated children.
@@ -108,7 +106,13 @@ extension SessionView {
       syncEntryVisibility(in: snapshot)
     }
     if macosHasDialogs {
-      dialogHost.syncDialogs(in: snapshot)
+      syncAppDialogs(self, snapshot)
+    }
+    if macosHasNavChrome {
+      syncAppToolbarChrome(self, snapshot)
+    }
+    if macosHasSceneAdmission {
+      applyAppColourScopes(self, snapshot)
     }
     drainMacWorldCommands(self)
 
@@ -200,20 +204,32 @@ extension SessionView {
       return created
     case .field:
       let multiline = (node.flags & SceneFlag.fieldMultiline) != 0
-      if let existing = views[id], matchesMacFieldView(existing, multiline: multiline) {
+      let secure = !multiline && (snapshot.flatMap { snapshotFieldHints($0, id)?.secure } ?? 0) != 0
+      if let existing = views[id],
+        matchesMacFieldView(existing, multiline: multiline, secure: secure)
+      {
         return existing
       }
       if let old = views.removeValue(forKey: id) {
         old.removeFromSuperview()
         focusChanged = true
       }
-      let created = makeMacFieldView(id, multiline: multiline, host: self)
+      let created = makeMacFieldView(id, multiline: multiline, secure: secure, host: self)
       views[id] = created
       createdViewCount += 1
       focusChanged = true
       return created
     case .scroll:
-      wantedType = SceneScrollView.self
+      if let existing = views[id], isMacScrollView(existing) { return existing }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacScrollView(id, host: self)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
     case .pressable, .button:
       wantedType = SceneControlView.self
     default:
@@ -235,9 +251,7 @@ extension SessionView {
     case .field:
       created = SceneBoxView(nodeId: id, frame: .zero)
     case .scroll:
-      let s = SceneScrollView(nodeId: id, frame: .zero)
-      s.host = self
-      created = s
+      created = makeMacScrollView(id, host: self)
     case .pressable, .button:
       created = SceneControlView(nodeId: id, frame: .zero)
     default:
@@ -267,6 +281,14 @@ extension SessionView {
       pointerNone = effect.interactive == 0
     }
     if view.alphaValue != opacity { view.alphaValue = opacity }
+
+    // Apply z-index (`PaintOrder.rank`) onto every materialized view layer (`apps/apple-appearance`).
+    if let po: ExactScenePaintOrder = snapshot.row(id, .paintorder) {
+      let z = CGFloat(po.rank)
+      if view.layer?.zPosition != z { view.layer?.zPosition = z }
+    } else if view.layer?.zPosition != 0 {
+      view.layer?.zPosition = 0
+    }
 
     if configureMacGlyphTextView(view, id, snapshot, self, testIds[id]) {
       return
@@ -323,20 +345,7 @@ extension SessionView {
       return
     }
 
-    if let scroll = view as? SceneScrollView {
-      scroll.host = self
-      if macosHasSnap, let snap = snapshotSnapPortRow(snapshot, id) {
-        scroll.snapAxis = snap.axes
-      }
-      if let paint: ExactScenePaint = snapshot.row(id, .paint) {
-        let r = CGFloat(paint.top_left_x)
-        scroll.applyRoundedClip(
-          radius: r,
-          border: NSEdgeInsets(
-            top: CGFloat(paint.top), left: CGFloat(paint.left),
-            bottom: CGFloat(paint.bottom), right: CGFloat(paint.right)))
-      }
-      if let tid = testIds[id] { scroll.setAccessibilityIdentifier(tid) }
+    if configureMacScrollView(view, id, snapshot, self, testIds[id]) {
       return
     }
 
@@ -348,8 +357,26 @@ extension SessionView {
       box.isDisabled = disabled || inert
       box.isPressable = pressable
       box.isFocusableNode = focusable || pressable
+      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
+      box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
+      if let slop: ExactSceneSlop = snapshot.row(id, .slop) {
+        box.hitSlop = NSEdgeInsets(
+          top: CGFloat(slop.top), left: CGFloat(slop.left),
+          bottom: CGFloat(slop.bottom), right: CGFloat(slop.right))
+      } else {
+        box.hitSlop = NSEdgeInsets()
+      }
       box.applyClip(snapshot.row(id, .cliprect))
       box.needsDisplay = true
+
+      // Hide closed `<dialog>` subtrees until opened by `MacDialogHost`.
+      if macosHasDialogs && isClosedAppDialog(self, id, snapshot) {
+        box.isHidden = true
+      }
+
+      if macosHasMaterial {
+        applyAppMaterialOnBox(box, id, snapshot)
+      }
 
       let role = mapAppKitRole(snapshot.role(id), pressable: pressable)
       let name = snapshot.name(id)
@@ -373,7 +400,7 @@ extension SessionView {
     while at >= 0 {
       let pid = UInt32(at)
       if parent == nil, let pv = views[pid] {
-        parent = (pv as? SceneScrollView)?.flippedDoc ?? pv
+        parent = macScrollDocumentContainer(pv) ?? pv
       } else if parent == nil, let pn = snapshot.node(pid) {
         frame.origin.x += CGFloat(pn.x)
         frame.origin.y += CGFloat(pn.y)

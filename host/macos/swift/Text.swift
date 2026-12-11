@@ -322,6 +322,8 @@ final class SceneTextView: NSView {
       hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk) : NSColor.labelColor
     let style = NSMutableParagraphStyle()
     style.alignment = alignment
+    // Apply explicit line-height on paragraph style only when multiline or needed, and position
+    // lines inside CoreText vertically centered within their half-leading (`CSS line-height`).
     if let lh = lineHeight {
       style.minimumLineHeight = lh
       style.maximumLineHeight = lh
@@ -353,6 +355,17 @@ final class SceneTextView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // Non-interactive static text passes pointer hits through to enclosing buttons/containers.
     nil
+  }
+
+  override func layout() {
+    super.layout()
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let pw = max(1, Int(ceil(bounds.width * scale)))
+    let ph = max(1, Int(ceil(bounds.height * scale)))
+    let sizeKey = "\(pw)x\(ph)"
+    if !cachedImageKey.contains("|\(sizeKey)|") {
+      needsDisplay = true
+    }
   }
 
   /// Renders CoreText once into a cached `CGImage` assigned to `layer.contents` so moving a view or
@@ -387,8 +400,24 @@ final class SceneTextView: NSView {
     ctx.scaleBy(x: scale, y: scale)
     ctx.textMatrix = .identity
 
-    let framesetter = CTFramesetterCreateWithAttributedString(attributed)
-    let rect = CGRect(x: 0, y: 0, width: max(1, bounds.width), height: max(1, bounds.height))
+    // Resolve dynamic `NSColor.labelColor` inside the view's effective appearance (`Trap 21`).
+    var resolvedAttr = attributed
+    if !hasAuthoredInk {
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        let mut = NSMutableAttributedString(attributedString: attributed)
+        mut.addAttribute(
+          .foregroundColor, value: NSColor.labelColor.cgColor,
+          range: NSRange(location: 0, length: mut.length))
+        resolvedAttr = mut
+      }
+    }
+
+    let framesetter = CTFramesetterCreateWithAttributedString(resolvedAttr)
+    // CRITICAL: CoreText omits lines whose ascent+descent+leading exceeds the path rect height by
+    // even a subpixel when `bounds.height` is exact `ceil(height)`. Use a tall path and translate
+    // line origins from the top so every measured line always paints!
+    let tallHeight: CGFloat = 100_000
+    let rect = CGRect(x: 0, y: 0, width: max(1, bounds.width), height: tallHeight)
     let path = CGPath(rect: rect, transform: nil)
     let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
     let lines = CTFrameGetLines(frame) as! [CTLine]
@@ -402,14 +431,42 @@ final class SceneTextView: NSView {
         && (limit < lines.count
           || CTLineGetTypographicBounds(line, nil, nil, nil) > Double(bounds.width))
       {
-        let truncAttrs = attributed.attributes(at: 0, effectiveRange: nil)
+        // Truncate from the remaining substring starting at this line's range so the truncated
+        // line fills the full available width before the trailing ellipsis (`CSS -webkit-line-clamp`).
+        let range = CTLineGetStringRange(line)
+        let remStart = max(0, range.location)
+        let remLen = max(0, resolvedAttr.length - remStart)
+        let sourceLine: CTLine
+        if remLen > range.length {
+          let sub = resolvedAttr.attributedSubstring(
+            from: NSRange(location: remStart, length: remLen))
+          sourceLine = CTLineCreateWithAttributedString(sub)
+        } else {
+          sourceLine = line
+        }
+        let truncAttrs = resolvedAttr.attributes(
+          at: min(remStart, max(0, resolvedAttr.length - 1)), effectiveRange: nil)
         let token = CTLineCreateWithAttributedString(
           NSAttributedString(string: "\u{2026}", attributes: truncAttrs))
-        if let truncated = CTLineCreateTruncatedLine(line, Double(bounds.width), .end, token) {
+        if let truncated = CTLineCreateTruncatedLine(sourceLine, Double(bounds.width), .end, token)
+        {
           line = truncated
         }
       }
-      ctx.textPosition = origins[i]
+      // Place each line baseline using CSS half-leading so explicit `line-height` (e.g. 1.5x)
+      // centers glyphs cleanly inside the line box instead of pinning them to the bottom edge.
+      let yFromTop: CGFloat
+      if let lh = lineHeight {
+        var asc: CGFloat = 0
+        var desc: CGFloat = 0
+        var lead: CGFloat = 0
+        _ = CTLineGetTypographicBounds(line, &asc, &desc, &lead)
+        let halfLeading = (lh - (asc + desc)) * 0.5
+        yFromTop = CGFloat(i) * lh + halfLeading + asc
+      } else {
+        yFromTop = tallHeight - origins[i].y
+      }
+      ctx.textPosition = CGPoint(x: origins[i].x, y: bounds.height - yFromTop)
       CTLineDraw(line, ctx)
     }
     if let img = ctx.makeImage() {
@@ -417,9 +474,8 @@ final class SceneTextView: NSView {
       cachedImageKey = renderKey
       cachedScale = scale
       layer.contentsScale = scale
-      // `isFlipped == true` sets `layer.isGeometryFlipped = true` on macOS, so `contentsGravity`
-      // uses flipped vertical semantics: `.bottomLeft` pins row 0 (top of the `CGImage`) to the
-      // top of the flipped view, matching CoreText's upright bitmap orientation.
+      // On flipped `NSView` (`layer.isGeometryFlipped == true`), `.bottomLeft` pins row 0 (top of
+      // the upright `CGImage`) to the top-left of the view (`y = 0`).
       layer.contentsGravity = .bottomLeft
       layer.contents = img
     }

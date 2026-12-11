@@ -6,7 +6,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
   private var sessionView: SessionView?
   private var sigtermSource: DispatchSourceSignal?
-  let windowRegistry = MacWindowRegistry()
+  var windowRegistryStorage: AnyObject?
 
   static func main() {
     let app = NSApplication.shared
@@ -66,7 +66,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.initialFirstResponder = view
     self.window = win
     self.sessionView = view
-    _ = windowRegistry.register(win)
+    registerAppWindow(self, win)
 
     view.bootIfNeeded()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {

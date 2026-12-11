@@ -249,15 +249,36 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     assert!(hello.signed, "release apps/hello must be ad-hoc signed");
     let hello_zip_bytes = zip_bytes(&hello.bundle, &out_root.join("Hello.zip"));
 
-    // Verify P9 symbol isolation on `apps/hello`.
+    // Verify P9 symbol isolation on `apps/hello` via both `nm` and `strings`.
     let nm = Command::new("/usr/bin/nm")
         .arg(&hello.executable)
         .output()
         .unwrap();
-    let syms = String::from_utf8_lossy(&nm.stdout);
+    let strs = Command::new("/usr/bin/strings")
+        .arg(&hello.executable)
+        .output()
+        .unwrap();
+    let syms = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&nm.stdout),
+        String::from_utf8_lossy(&strs.stdout)
+    );
     for forbidden in [
         "URLCarrier",
         "GlyphTextView",
+        "SceneScrollView",
+        "MacMenuHost",
+        "MacDialogHost",
+        "MacToolbarHost",
+        "MacMaterialView",
+        "MacDragDropHost",
+        "SceneTextField",
+        "SceneSecureTextField",
+        "SceneTextAreaView",
+        "SceneImageView",
+        "SceneVectorView",
+        "MacOriginStartup",
+        "MacControlServer",
         "row_pairs",
         "collect_from_revision",
     ] {
@@ -266,6 +287,27 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
             "apps/hello macOS binary unexpectedly links `{forbidden}` (P9)"
         );
     }
+
+    // Verify `apps/hello` paints real non-zero glyph pixels into its rendered window (`P16`).
+    let hello_png = out_root.join("hello.png");
+    let _ = fs::remove_file(&hello_png);
+    let st_snap = Command::new(&hello.executable)
+        .args([
+            "--exact-background",
+            "--exact-probe",
+            out_root.join("hello-snap.json").to_str().unwrap(),
+            "--exact-snapshot-png",
+            hello_png.to_str().unwrap(),
+            "--exact-exit-after-probe",
+        ])
+        .status()
+        .unwrap();
+    assert!(st_snap.success());
+    assert!(
+        hello_png.is_file() && fs::metadata(&hello_png).unwrap().len() > 2000,
+        "Hello.app PNG snapshot missing or blank: {}",
+        hello_png.display()
+    );
 
     let hello_cold = run_with_probe(&hello.executable, &out_root.join("hello-cold.json"));
     let hello_warm = run_with_probe(&hello.executable, &out_root.join("hello-warm.json"));
@@ -882,5 +924,251 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
         pkg.dmg.display(),
         pkg.dmg_bytes,
         pkg.symbols_archive.is_some(),
+    );
+}
+
+#[test]
+#[ignore = "verifies dialogs (preventDefault cancel), href navigation, hover/key events, and full apps/shop on macOS hardware (P16)"]
+fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let ws = workspace_root();
+    let out_root = ws.join("target/macos-slice4-qual");
+    fs::create_dir_all(&out_root).unwrap();
+
+    // 1. `apps/apple-alerts`: show-modal, action parts (`keep`/`remove`), `cancel=preventDefault()`,
+    //    and modal sheet dismiss.
+    let alerts = build_app(
+        &ws.join("apps/apple-alerts"),
+        &MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join("apple-alerts")),
+            ..Default::default()
+        },
+    )
+    .expect("build apps/apple-alerts");
+    let alerts_probe = run_with_probe_and_script(
+        &alerts.executable,
+        &out_root.join("alerts.json"),
+        Some("press:open;press:keep;press:open;press:remove;press:open-guarded;request-close:guarded;press:open-sheet;press:close-sheet"),
+    );
+    let alert_texts: Vec<_> = alerts_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        alert_texts.contains(&"remove|3"),
+        "expected chosen=remove and closes=3 in apps/apple-alerts: {alert_texts:?}"
+    );
+    assert!(
+        alert_texts.contains(&"cancels:1"),
+        "expected guarded dialog cancel=preventDefault() to record cancels:1: {alert_texts:?}"
+    );
+    assert_eq!(
+        alerts_probe["dialogs_open"].as_u64(),
+        Some(1),
+        "guarded dialog must remain open when cancel calls preventDefault()"
+    );
+    assert_eq!(alerts_probe["dialogs_presented"].as_u64(), Some(4));
+
+    // 2. `apps/apple-navigation`: real internal `href="/detail"` link navigation.
+    let nav = build_app(
+        &ws.join("apps/apple-navigation"),
+        &MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join("apple-navigation")),
+            ..Default::default()
+        },
+    )
+    .expect("build apps/apple-navigation");
+    let nav_probe = run_with_probe_and_script(
+        &nav.executable,
+        &out_root.join("nav.json"),
+        Some("press:detail"),
+    );
+    let nav_texts: Vec<_> = nav_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        nav_texts.contains(&"Detail screen"),
+        "href='/detail' must navigate to Detail screen: {nav_texts:?}"
+    );
+
+    // 3. Real hover + W3C keyboard event delivery app (`hover-enter`, `hover-leave`, `key`).
+    let hk_dir = out_root.join("hover-key-app");
+    fs::create_dir_all(&hk_dir).unwrap();
+    fs::write(
+        hk_dir.join("app.contract"),
+        r##"component HoverKey:
+  state hovered = 0
+  state lastKey = "none"
+  action onHover(over: bool):
+    hovered = over ? 1 : 2
+  action onKey(keyName: string):
+    lastKey = keyName
+  view:
+    column width=300 height=200 padding=12 gap=8:
+      text `hover:${hovered}|key:${lastKey}` testId="status"
+      input keydown=onKey aria-label="Key input" width=180 height=36 testId="keybox"
+      column hover=onHover width=160 height=44 background-color="#e5e5ea" border-radius=8 testId="target":
+        text "Target"
+"##,
+    )
+    .unwrap();
+    let hk = build_app(
+        &hk_dir,
+        &MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join("hover-key-out")),
+            ..Default::default()
+        },
+    )
+    .expect("build hover-key test app");
+    let hk_probe = run_with_probe_and_script(
+        &hk.executable,
+        &out_root.join("hk.json"),
+        Some("hover:target;key:Enter:36"),
+    );
+    let hk_texts: Vec<_> = hk_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        hk_texts.iter().any(|t| t.contains("hover:1|key:Enter")),
+        "hover and W3C keydown did not both deliver: {hk_texts:?}"
+    );
+    assert_eq!(hk_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(hk_probe["key_loop_rebuilds"].as_u64(), Some(0));
+
+    // 4. Full `apps/shop` (Alder & Spindle): GraphQL POST transport, Tier-2 balanced text,
+    //    rounded images, SVG icons, multi-tab router, and live debounced Search.
+    let shop = build_app(
+        &ws.join("apps/shop"),
+        &MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join("shop")),
+            ..Default::default()
+        },
+    )
+    .expect("build apps/shop on macOS");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shop_data = ws.join("apps/shop/data");
+    let srv_thread = std::thread::spawn(move || {
+        let _ = listener.set_nonblocking(false);
+        for _ in 0..40 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut req_buf = [0u8; 8192];
+            let n = stream.read(&mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            if req.starts_with("POST ") {
+                let file = if req.contains("\"Search\"") {
+                    "search-1.json"
+                } else {
+                    "home.json"
+                };
+                let body = fs::read(shop_data.join(file)).unwrap();
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&body);
+            } else {
+                // Minimal 1x1 valid PNG so image requests succeed without network access.
+                const ONE_PX_PNG: &[u8] = &[
+                    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49,
+                    0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06,
+                    0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44,
+                    0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0xE5,
+                    0x27, 0xDE, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+                    0x60, 0x82,
+                ];
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    ONE_PX_PNG.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(ONE_PX_PNG);
+            }
+        }
+    });
+    let shop_probe_path = out_root.join("shop.json");
+    let _ = fs::remove_file(&shop_probe_path);
+    let mut shop_child = Command::new(&shop.executable)
+        .args([
+            "--exact-background",
+            "--transport-origin",
+            &format!("http://127.0.0.1:{port}"),
+            "--exact-probe-wait-ms",
+            "500",
+            "--exact-script",
+            "press:tab-search;type:search-input:jacket;wait:600",
+            "--exact-probe",
+            shop_probe_path.to_str().unwrap(),
+            "--exact-exit-after-probe",
+        ])
+        .spawn()
+        .unwrap();
+    let shop_deadline = Instant::now() + Duration::from_secs(20);
+    let shop_st = loop {
+        if let Some(st) = shop_child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > shop_deadline {
+            let _ = shop_child.kill();
+            let _ = shop_child.wait();
+            panic!("timed out waiting for apps/shop");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert!(shop_st.success(), "apps/shop exited with {shop_st}");
+    drop(srv_thread);
+    let shop_probe: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&shop_probe_path).unwrap()).unwrap();
+    let shop_texts: Vec<_> = shop_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        shop_texts.contains(&"Alder & Spindle")
+            && shop_texts.contains(&"Hearthline Jacket")
+            && shop_texts.contains(&"Breakwater Jacket"),
+        "apps/shop did not render live GraphQL Home + Search results: {shop_texts:?}"
+    );
+    assert_eq!(shop_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(shop_probe["key_loop_rebuilds"].as_u64(), Some(0));
+
+    eprintln!(
+        "\n=== LLP 1252 Hardening macOS Hardware Measurements ===\n\
+         apps/apple-alerts    : exec={} B, dialogs_presented={}, dialogs_open={}, texts={alert_texts:?}\n\
+         apps/apple-navigation: exec={} B, href='/detail' navigated OK\n\
+         hover+key            : tracking_areas={}, key_loop_rebuilds={}, status={hk_texts:?}\n\
+         apps/shop            : exec={} B, views={}, glyph_views={}, image_views={}, vector_views={}, tracking_areas={}\n",
+        alerts.executable_bytes,
+        alerts_probe["dialogs_presented"],
+        alerts_probe["dialogs_open"],
+        nav.executable_bytes,
+        hk_probe["tracking_areas"],
+        hk_probe["key_loop_rebuilds"],
+        shop.executable_bytes,
+        shop_probe["view_count"],
+        shop_probe["script"]["glyph_views"],
+        shop_probe["script"]["image_views"],
+        shop_probe["script"]["vector_views"],
+        shop_probe["tracking_areas"],
     );
 }

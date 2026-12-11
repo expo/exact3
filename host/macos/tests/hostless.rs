@@ -152,12 +152,43 @@ fn seeded_macos_swift_source_contract_enforces_perf_and_ownership_laws() {
                 ));
             }
             tracking_sites += hits;
-            if code_lines.contains("func keyDown(")
-                && code_lines.contains("rebuildKeyViewLoopIfNeeded(")
-            {
-                return Err(format!(
-                    "{name} rebuilds key-view loop eagerly inside keyDown (D3.1)"
-                ));
+            // Check every `func keyDown(...)` method body in the file, not just the first one.
+            let mut search_from = 0usize;
+            while let Some(rel) = code_lines[search_from..].find("func keyDown(") {
+                let idx = search_from + rel;
+                let tail = &code_lines[idx..];
+                let mut depth = 0i32;
+                let mut saw_open = false;
+                let mut body = String::new();
+                for ch in tail.chars() {
+                    body.push(ch);
+                    if ch == '{' {
+                        depth += 1;
+                        saw_open = true;
+                    } else if ch == '}' {
+                        depth -= 1;
+                        if saw_open && depth == 0 {
+                            break;
+                        }
+                    }
+                }
+                if body.contains("rebuildKeyViewLoopIfNeeded(") {
+                    return Err(format!(
+                        "{name} rebuilds key-view loop eagerly inside keyDown (D3.1)"
+                    ));
+                }
+                search_from = idx + "func keyDown(".len();
+            }
+            if name == "Field.swift" {
+                if code_lines.contains("NSLayoutManager(") || code_lines.contains(".layoutManager")
+                {
+                    return Err("Field.swift forces TextKit 1 fallback (Exact2 Trap 12)".to_owned());
+                }
+                if !code_lines.contains("NSTextLayoutManager(") {
+                    return Err(
+                        "Field.swift must construct NSTextLayoutManager for TextKit 2".to_owned(),
+                    );
+                }
             }
         }
         if tracking_sites != 1 {
@@ -207,10 +238,19 @@ fn seeded_macos_swift_source_contract_enforces_perf_and_ownership_laws() {
         .iter_mut()
         .find(|(n, _)| n == "Controls.swift")
         .unwrap();
-    controls
-        .1
-        .push_str("\nfunc _seedKeyDown() { rebuildKeyViewLoopIfNeeded() }\n");
+    controls.1.push_str(
+        "\noverride func keyDown(with event: NSEvent) { rebuildKeyViewLoopIfNeeded() }\n",
+    );
     assert!(audit(&seeded_tab).unwrap_err().contains("keyDown"));
+
+    // W1 seed 3b: reverting Field.swift to TextKit 1 (`NSLayoutManager`) must fail (`Exact2 Trap 12`).
+    let mut seeded_tk1 = sources.clone();
+    let field = seeded_tk1
+        .iter_mut()
+        .find(|(n, _)| n == "Field.swift")
+        .unwrap();
+    field.1.push_str("\nlet _ = NSLayoutManager()\n");
+    assert!(audit(&seeded_tk1).unwrap_err().contains("TextKit 1"));
 
     // W1 seed 4: adding `static var` global state must fail (`P12`).
     let mut seeded_global = sources;
@@ -344,8 +384,28 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     assert!(hdr_t2.contains("exact_session_font_ref"));
     assert!(links_t2.contains("MacGlyphTextView(frame: .zero)"));
 
+    // P9 link omission: `apps/hello` must emit zero optional host subsystem references.
+    for forbidden in [
+        "SceneScrollView(",
+        "MacDialogHost(",
+        "MacMenuHost(",
+        "MacToolbarHost(",
+        "MacMaterialView(",
+        "MacDragDropHost(",
+        "SceneSecureTextField(",
+        "SceneTextField(",
+        "SceneTextAreaScroll(",
+        "SceneImageView(",
+        "SceneVectorView(",
+        "MacGlyphTextView(frame:",
+    ] {
+        assert!(
+            !links_hello.contains(forbidden),
+            "apps/hello Links.swift unexpectedly references `{forbidden}` (P9)"
+        );
+    }
+
     // Field plan selects `Field.swift` helpers while hello emits zero `SceneTextField` symbols.
-    assert!(!links_hello.contains("SceneTextField("));
     let field_plan = contract::compile(
         "component App:\n  state s = \"\"\n  action edit(v: string):\n    s = v\n  view:\n    input value=s input=edit placeholder=\"Search\" aria-label=\"Search\"\n",
     )
@@ -354,4 +414,28 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     assert!(sel_f.field);
     let (_, links_f) = emit_links(&sel_f);
     assert!(links_f.contains("SceneTextField(nodeId:"));
+    assert!(links_f.contains("SceneSecureTextField(nodeId:"));
+
+    // Full `apps/shop` plan must admit whole under macOS literal-colour emission (`LLP 1252` D2.2).
+    let shop_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/shop/app.contract");
+    let (shop_plan, _, _) = exact_macos::build::compile_app_or_origin(&shop_path.parent().unwrap())
+        .expect("compile apps/shop");
+    let sel_shop = select_for_plan(&shop_plan, &cfg, false);
+    assert!(sel_shop.tier2, "apps/shop must select Tier-2 text");
+    assert!(sel_shop.archive_plan.images, "apps/shop must select images");
+    assert!(sel_shop.vectors, "apps/shop must select vectors");
+    assert!(sel_shop.transport, "apps/shop must select transport");
+    let emitted_shop = exact_core_link::emit_native_with_colours(
+        &shop_plan,
+        sel_shop.archive_plan.images,
+        sel_shop.archive_plan.tier2,
+        sel_shop.native_hints,
+        sel_shop.scene_admission,
+        true,
+    );
+    assert!(
+        emitted_shop.is_ok(),
+        "apps/shop must admit whole under literal-colour macOS emission: {:?}",
+        emitted_shop.err()
+    );
 }

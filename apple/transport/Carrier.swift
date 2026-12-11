@@ -408,6 +408,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #if CARRIER_CHECK || DEVELOPMENT
       if !overrideOrigin.isEmpty {
         address = address.replacingOccurrences(of: "https://notes.example", with: overrideOrigin)
+        address = address.replacingOccurrences(of: "https://shop.example", with: overrideOrigin)
       }
     #endif
     guard let url = URL(string: address),
