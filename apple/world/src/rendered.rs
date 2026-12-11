@@ -184,10 +184,16 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                     }),
                     AppleDeviceEvent::Action { name, down } => DeviceEvent::Key(name, down),
                     AppleDeviceEvent::PadButton { pad, button, down } => {
-                        DeviceEvent::Pad(pad, Pad::Button(gamepad_button_from_index(button), down))
+                        let button = GamepadButton::ALL
+                            .get(usize::from(button))
+                            .ok_or_else(|| Refusal("supply a standard gamepad button".into()))?;
+                        DeviceEvent::Pad(pad, Pad::Button(*button, down))
                     }
                     AppleDeviceEvent::PadAxis { pad, axis, value } => {
-                        DeviceEvent::Pad(pad, Pad::Axis(gamepad_axis_from_index(axis), value))
+                        let axis = GamepadAxis::ALL
+                            .get(usize::from(axis))
+                            .ok_or_else(|| Refusal("supply a standard gamepad axis".into()))?;
+                        DeviceEvent::Pad(pad, Pad::standard_axis(*axis, value))
                     }
                     AppleDeviceEvent::Step(_) => return Ok(()),
                 };
@@ -237,38 +243,5 @@ impl World<AppleDeviceEvent> for RenderedWorld {
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
         self.inner.save(at)
-    }
-}
-
-fn gamepad_button_from_index(index: u8) -> GamepadButton {
-    match index {
-        0 => GamepadButton::South,
-        1 => GamepadButton::East,
-        2 => GamepadButton::West,
-        3 => GamepadButton::North,
-        4 => GamepadButton::L1,
-        5 => GamepadButton::R1,
-        6 => GamepadButton::L2,
-        7 => GamepadButton::R2,
-        8 => GamepadButton::Select,
-        9 => GamepadButton::Start,
-        10 => GamepadButton::L3,
-        11 => GamepadButton::R3,
-        12 => GamepadButton::Up,
-        13 => GamepadButton::Down,
-        14 => GamepadButton::Left,
-        15 => GamepadButton::Right,
-        _ => GamepadButton::Home,
-    }
-}
-
-fn gamepad_axis_from_index(index: u8) -> GamepadAxis {
-    match index {
-        0 => GamepadAxis::LeftX,
-        1 => GamepadAxis::LeftY,
-        2 => GamepadAxis::RightX,
-        3 => GamepadAxis::RightY,
-        4 => GamepadAxis::LeftTrigger,
-        _ => GamepadAxis::RightTrigger,
     }
 }

@@ -308,6 +308,31 @@ fn adapter(density: f32) -> AndroidInputAdapter {
     input
 }
 
+#[test]
+fn controller_axes_reach_the_world_with_up_positive() {
+    use exact_android_shell::PadAxisSample;
+    use exact_game_session::{DeviceEvent, GamepadAxis, Pad};
+    let mut input = adapter(1.0);
+    for (axis, value, expected) in [
+        (0, 0.75, Pad::Axis(GamepadAxis::LeftX, 0.75)),
+        (1, -1.0, Pad::Axis(GamepadAxis::LeftY, 1.0)),
+        (3, 0.25, Pad::Axis(GamepadAxis::RightY, -0.25)),
+        (4, 0.5, Pad::Axis(GamepadAxis::LeftTrigger, 0.5)),
+    ] {
+        input.on_shell_input(Input::PadAxis(PadAxisSample {
+            at_ns: 3,
+            device: 7,
+            axis,
+            value,
+        }));
+        let [sample] = input.drain().try_into().unwrap();
+        let Posted::Device { at, event } = exact_game_android::posted(sample) else {
+            panic!("expected a device sample");
+        };
+        assert_eq!((at, event), (HostTime(3), DeviceEvent::Pad(7, expected)));
+    }
+}
+
 fn fresh_down(
     post: impl Fn(&mut AndroidInputAdapter, &AndroidTouchBatch),
 ) -> Result<(), (Vec<AndroidEvent>, Option<i32>)> {

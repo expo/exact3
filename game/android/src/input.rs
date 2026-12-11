@@ -6,6 +6,7 @@ use crate::keys::android_keycode_to_physical;
 use exact_android_shell::{strays_farther, Input as ShellInput, Phase};
 use exact_game_core::PointerPhase;
 use exact_game_host::{HostTime, WallTime, MAX_INPUTS};
+use exact_game_input::{GamepadAxis, GamepadButton};
 use exact_game_mount::Posted;
 use std::collections::HashMap;
 
@@ -62,13 +63,13 @@ pub enum AndroidEvent {
     PadButton {
         at: HostTime,
         device: i32,
-        button: u8,
+        button: GamepadButton,
         down: bool,
     },
     PadAxis {
         at: HostTime,
         device: i32,
-        axis: u8,
+        axis: GamepadAxis,
         value: f32,
     },
     Focus {
@@ -312,19 +313,25 @@ impl AndroidInputAdapter {
                 );
             }
             ShellInput::PadButton(sample) => {
+                let Some(&button) = GamepadButton::ALL.get(usize::from(sample.button)) else {
+                    return;
+                };
                 if (self.resumed && self.window_focused)
                     && self.pending.len() + self.active_holds() < MAX_INPUTS
                 {
                     self.pending.push(AndroidEvent::PadButton {
                         at: HostTime(sample.at_ns),
                         device: sample.device,
-                        button: sample.button,
+                        button,
                         down: sample.down,
                     });
                 }
                 return;
             }
             ShellInput::PadAxis(sample) => {
+                let Some(&axis) = GamepadAxis::ALL.get(usize::from(sample.axis)) else {
+                    return;
+                };
                 if (self.resumed && self.window_focused)
                     && sample.value.is_finite()
                     && self.pending.len() + self.active_holds() < MAX_INPUTS
@@ -332,7 +339,7 @@ impl AndroidInputAdapter {
                     self.pending.push(AndroidEvent::PadAxis {
                         at: HostTime(sample.at_ns),
                         device: sample.device,
-                        axis: sample.axis,
+                        axis,
                         value: sample.value,
                     });
                 }

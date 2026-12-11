@@ -396,6 +396,7 @@ grow = [
   [82, "Enable off-main CoreEngine worker for release device translate+clock apps and add pure-pixel TransformHost.applyPixelOnlyDelta fast path."],
   [79, "Add bounded priority-split network fetch gate in ImageLoader (24 visible / 6 lookahead), velocity-gated remote warming in RasterRowHostView, and wider RowRaster guard band for 48k-96k pt/s scroll."],
   [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
+  [-25, "Use the standard control table for rendered world gamepads (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1130,6 +1131,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [9, "Share the conversion from standard stick directions to game axes across three hosts (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1164,6 +1166,7 @@ grow = [
     [21, "Support page-controlled backing-store render scale (maxPixelRatio, renderScale, and serialized live handle.renderScale committing only after worker ack) in game/web/host.mjs, update build.mjs ceilings and resize seed, and add W1 seeded tests."],
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
+  [-14, "Read gamepad controls from the shared table and refuse invalid samples (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1235,6 +1238,7 @@ grow = [
   [37, "LLP 1232.001 D2: replace hardcoded Vulkan capability constant with select_capabilities(supported) runtime negotiation in game/android."],
   [2, "LLP 1239 D1: admit optional Capabilities::INDIRECT_FIRST_INSTANCE in game/android/src/vulkan.rs select_capabilities."],
   [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
+  [-30, "Decode gamepad indices into typed controls at the Android input boundary (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

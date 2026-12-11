@@ -52,6 +52,18 @@ pub enum Pad {
     Axis(GamepadAxis, f32),
 }
 
+impl Pad {
+    /// The standard layout numbers axes right, down on both sticks. Bindings
+    /// take up as positive, as they do for the up key of a composite.
+    pub fn standard_axis(axis: GamepadAxis, value: f32) -> Self {
+        let value = match axis {
+            GamepadAxis::LeftY | GamepadAxis::RightY => -value,
+            _ => value,
+        };
+        Self::Axis(axis, value)
+    }
+}
+
 /// A control or connection held in this session. An explicit resume can supply the
 /// binding digest first, followed by controls with each pad joined before its inputs.
 #[derive(Clone, Debug, PartialEq)]

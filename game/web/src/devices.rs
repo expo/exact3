@@ -8,7 +8,9 @@
 use crate::Session;
 use exact_game_core::data::DecodeError;
 use exact_game_core::{Player, PointerPhase, ViewId};
-use exact_game_session::{refusal, At, Bindings, DeviceEvent, PointerButton};
+use exact_game_session::{
+    refusal, At, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Pad, PointerButton,
+};
 
 /// Installs the device rules under `bindings`, the game's statement of them.
 pub fn install(s: &mut Session, bindings: Bindings) -> u32 {
@@ -258,59 +260,44 @@ pub fn wheel_scaled(s: &mut Session, delta: [f64; 2], factors: [f64; 2]) -> u32 
 /// Opt-in gamepad WASM entry points (`LLP 1226.002 D3`, 0 B linked when unused).
 pub fn pad_join(s: &mut Session, index: u32) -> u32 {
     let done = admit(s, index, |sh, i| {
-        sh.device(DeviceEvent::Pad(
-            i,
-            exact_game_session::Pad::Joined(Player(0)),
-        ))
+        sh.device(DeviceEvent::Pad(i, Pad::Joined(Player(0))))
     });
     s.done(done)
 }
 
 pub fn pad_leave(s: &mut Session, index: u32) -> u32 {
-    let done = admit(s, index, |sh, i| {
-        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Left))
-    });
+    let done = admit(s, index, |sh, i| sh.device(DeviceEvent::Pad(i, Pad::Left)));
     s.done(done)
 }
 
 pub fn pad_button(s: &mut Session, index: u32, button: u32, down: bool) -> u32 {
-    let btn = match button {
-        0 => exact_game_session::GamepadButton::South,
-        1 => exact_game_session::GamepadButton::East,
-        2 => exact_game_session::GamepadButton::West,
-        3 => exact_game_session::GamepadButton::North,
-        4 => exact_game_session::GamepadButton::L1,
-        5 => exact_game_session::GamepadButton::R1,
-        6 => exact_game_session::GamepadButton::L2,
-        7 => exact_game_session::GamepadButton::R2,
-        8 => exact_game_session::GamepadButton::Select,
-        9 => exact_game_session::GamepadButton::Start,
-        10 => exact_game_session::GamepadButton::L3,
-        11 => exact_game_session::GamepadButton::R3,
-        12 => exact_game_session::GamepadButton::Up,
-        13 => exact_game_session::GamepadButton::Down,
-        14 => exact_game_session::GamepadButton::Left,
-        15 => exact_game_session::GamepadButton::Right,
-        _ => exact_game_session::GamepadButton::Home,
-    };
-    let done = admit(s, (index, btn, down), |sh, (i, b, d)| {
-        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Button(b, d)))
-    });
-    s.done(done)
+    let sample = GamepadButton::ALL
+        .get(button as usize)
+        .map(|&b| Pad::Button(b, down));
+    pad_sample(s, index, sample)
 }
 
 pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
-    let ax = match axis {
-        0 => exact_game_session::GamepadAxis::LeftX,
-        1 => exact_game_session::GamepadAxis::LeftY,
-        2 => exact_game_session::GamepadAxis::RightX,
-        3 => exact_game_session::GamepadAxis::RightY,
-        4 => exact_game_session::GamepadAxis::LeftTrigger,
-        _ => exact_game_session::GamepadAxis::RightTrigger,
+    let sample = GamepadAxis::ALL
+        .get(axis as usize)
+        .filter(|_| value.is_finite())
+        .map(|&a| Pad::standard_axis(a, value));
+    pad_sample(s, index, sample)
+}
+
+fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
+    let done = match sample {
+        Some(event) => admit(s, (index, event), |sh, (i, pad)| {
+            sh.device(DeviceEvent::Pad(i, pad))
+        }),
+        None => {
+            s.take_stamp();
+            Err(refusal::decode_error(invalid(
+                0,
+                "a standard gamepad sample",
+            )))
+        }
     };
-    let done = admit(s, (index, ax, value), |sh, (i, a, v)| {
-        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Axis(a, v)))
-    });
     s.done(done)
 }
 

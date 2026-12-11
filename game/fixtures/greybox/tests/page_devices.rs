@@ -69,6 +69,44 @@ fn the_pages_keys_reach_the_world_as_the_windows_do() {
     assert_eq!(page_hash, window.hash().unwrap());
 }
 
+#[test]
+fn standard_pad_up_and_east_reach_the_beacon_like_w_and_e() {
+    let mut keyboard = page();
+    assert_eq!(walk(&mut keyboard, "KeyE"), Some(90));
+    let mut pad = page();
+    assert_eq!(devices::pad_join(&mut pad, 3), 0);
+    assert_eq!(devices::pad_axis(&mut pad, 3, 1, -1.0), 0);
+    run(&mut pad, 90);
+    assert_eq!(devices::pad_axis(&mut pad, 3, 1, 0.0), 0);
+    assert_eq!(devices::pad_button(&mut pad, 3, 1, true), 0);
+    run(&mut pad, 1);
+    assert_eq!(devices::pad_leave(&mut pad, 3), 0);
+    run(&mut pad, 1);
+    assert_eq!(lit(&mut pad), Some(90));
+    assert_eq!(
+        pad.shared().hash().unwrap(),
+        keyboard.shared().hash().unwrap()
+    );
+}
+
+#[test]
+fn invalid_standard_controls_cannot_alias_a_button_or_trigger() {
+    let mut game = page();
+    assert_eq!(devices::pad_join(&mut game, 0), 0);
+    for code in [
+        devices::pad_button(&mut game, 0, 17, true),
+        devices::pad_axis(&mut game, 0, 6, 1.0),
+        devices::pad_axis(&mut game, 0, 0, f32::NAN),
+    ] {
+        assert_ne!(code, 0);
+    }
+    assert_eq!(
+        game.shared().held().len(),
+        2,
+        "only the bindings and connection"
+    );
+}
+
 /// Rows that bind act to F alone, and the walk and jump as they were.
 const REBOUND: &str =
     "act KeyF\njump Space\nmove KeyW KeyS KeyA KeyD\nmove ArrowUp ArrowDown ArrowLeft ArrowRight\nlook KeyI KeyK KeyJ KeyL\nlook PointerMotion";
