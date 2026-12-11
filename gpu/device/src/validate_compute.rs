@@ -148,7 +148,7 @@ impl<'a> Validator<'a> {
                 self.table.add(
                     Kind::TextureView,
                     handle,
-                    Live::View(*texture, *base_mip, *mip_count),
+                    Live::View(*texture, *base_mip, *mip_count, true),
                 )?;
             }
             CreateComputePipeline(h, d) => {

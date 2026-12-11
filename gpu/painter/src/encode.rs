@@ -10,8 +10,8 @@ use crate::{
         BLUR_MAX_TILES_PER_SUBMISSION, BLUR_TILE_DIM, BlurTile, HaloSource, encode_blur_uniform,
     },
     resources::{
-        BLENDS, BLUR_COL_HALO, BLUR_H_PIPELINE, BLUR_ROW_HALO, BLUR_TEX_A, BLUR_TEX_B,
-        BLUR_UNIFORM_BUFFER, BLUR_V_MASKED_PIPELINE, BLUR_V_PIPELINE, BLUR_VIEW_B,
+        BLENDS, BLUR_COL_HALO, BLUR_H_PIPELINE, BLUR_ROW_HALO, BLUR_STRIPE_HALO, BLUR_TEX_A,
+        BLUR_TEX_B, BLUR_UNIFORM_BUFFER, BLUR_V_MASKED_PIPELINE, BLUR_V_PIPELINE, BLUR_VIEW_B,
         GLYPH_ALPHA_PIPELINE, GLYPH_ALPHA_TEXTURE, GLYPH_COLOR_PIPELINE, GLYPH_COLOR_TEXTURE,
         GLYPH_GROUP_BASE, MIB, Resources, SCRATCH_GROUP, SCRATCH_TEXTURE, append,
         blur_group_offset, blur_uniform_offset,
@@ -120,7 +120,15 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
             if used > MIB / 2 {
                 break;
             }
-            let capacity = atlas_capacity(used + glyph_upload_bytes);
+            let staging_used = used.saturating_add(glyph_upload_bytes);
+            if staging_used
+                .checked_add(16)
+                .and_then(|v| v.checked_next_multiple_of(16384))
+                .is_none_or(|r| r > MIB)
+            {
+                break;
+            }
+            let capacity = atlas_capacity(staging_used);
             let free = capacity.saturating_sub(atlas.len() as u32);
             if atlas.len() as u32 > capacity || (!s.bytes.is_empty() && free == 0) {
                 break;
@@ -128,11 +136,16 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
             // A group starts where all of it fits, so its copies are made once
             // and every batch of it draws in this submission.
             if let Some((i, a)) = batch.group {
+                let group_instances = (instances.len() as u32).saturating_add(i);
+                let group_staging = group_instances.saturating_add(glyph_upload_bytes);
+                let group_atlas = (atlas.len() as u32).saturating_add(a);
                 if !steps.is_empty()
-                    && !fits(
-                        instances.len() as u32 + glyph_upload_bytes + i,
-                        atlas.len() as u32 + a,
-                    )
+                    && (group_staging
+                        .checked_add(16)
+                        .and_then(|v| v.checked_next_multiple_of(16384))
+                        .is_none_or(|r| r > MIB)
+                        || !fits(group_instances, group_atlas)
+                        || group_atlas > atlas_capacity(group_staging))
                 {
                     break;
                 }
@@ -282,9 +295,10 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                 break;
             }
             let mask_origin = if let Some(mask_bytes) = next_tile.clip_mask.as_deref() {
-                let capacity = atlas_capacity(instances.len() as u32 + glyph_upload_bytes);
+                let staging_used = (instances.len() as u32).saturating_add(glyph_upload_bytes);
+                let capacity = atlas_capacity(staging_used);
                 let needed = mask_bytes.len() as u32;
-                if atlas.len() as u32 + needed > capacity {
+                if (atlas.len() as u32).saturating_add(needed) > capacity {
                     break;
                 }
                 let origin = atlas_base + atlas.len() as u32;
@@ -508,6 +522,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                         HaloSource::Canvas => replay.canvas,
                         HaloSource::RowHalo => r.h(BLUR_ROW_HALO),
                         HaloSource::ColHalo => r.h(BLUR_COL_HALO),
+                        HaloSource::StripeHalo => r.h(BLUR_STRIPE_HALO),
                     };
                     f.commands.push(Command::CopyTexture {
                         source,
@@ -522,6 +537,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                     let target = match save.target {
                         HaloSource::RowHalo => r.h(BLUR_ROW_HALO),
                         HaloSource::ColHalo => r.h(BLUR_COL_HALO),
+                        HaloSource::StripeHalo => r.h(BLUR_STRIPE_HALO),
                         HaloSource::Canvas => unreachable!(),
                     };
                     f.commands.push(Command::CopyTexture {

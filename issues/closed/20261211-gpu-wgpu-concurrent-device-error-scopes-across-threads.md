@@ -1,6 +1,7 @@
 # `gpu/wgpu`: Parallel `CreateRenderPipeline` pushes and pops device-wide `wgpu` error scopes concurrently across worker threads
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Verified against the workspace's `wgpu-core 31.0.1` (`std` feature enabled in `gpu/wgpu/Cargo.toml`) that `ErrorSink` keys error scope stacks per `std::thread::ThreadId` (`HashMap<ThreadId, Vec<ErrorScope>>`) rather than using a single device-wide `Vec`, so each worker thread pushes and pops its own thread-local error scope stack. Documented this invariant in `gpu/wgpu/src/submit.rs` and added an 8-round multi-worker mixed valid/invalid pipeline stress check in `gpu/wgpu/tests/batching.rs::parallel_pipeline_batch_refuses_wgpu_validation_error_with_exact_index` verifying exact earliest `Refusal::command_index` attribution with zero uncaptured `Fault` replies.
 **Systems:** gpu (`gpu/wgpu/src/submit.rs`)
 **Author:** audit
 **Date:** 2026-12-11

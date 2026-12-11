@@ -1,6 +1,7 @@
 # `gpu/device`, `vulkan`, `wgpu`, `metal`: `CreateTextureViewMip` render-pass validation/barrier gaps and missing `wgpu` `D2Array` dimension
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Enforced `mip_count == 1` for explicit `CreateTextureViewMip` render-pass and resolve attachments and validated attachment sizes and `SetScissor` against mip-level extents in `gpu/device/src/validate{,/commands,/table}.rs`, `gpu/vulkan/src/preflight.rs`, and `gpu/metal/src/validate.rs`; updated Vulkan render-pass barriers, `define`, `stored`, and `render_area`/viewport/scissor in `gpu/vulkan/src/{render,hazards,resources}.rs` to use `view.base_mip` and `view.mip_size()`; and set `dimension: D2Array` for `d.layers > 0` in `gpu/wgpu/src/execute.rs` `CreateTextureViewMip`. Verified by `gpu/device/tests/compute.rs::render_pass_mip_view_requires_single_mip_and_enforces_mip_scissor_bounds`, `gpu/wgpu/tests/compute.rs::wgpu_array_mip_view_binds_as_texture_array_without_validation_error`, and `gpu/vulkan/tests/astc_zero_init.rs::vulkan_mip_render_pass_transitions_base_mip_and_uses_mip_render_area`.
 **Systems:** gpu (`gpu/device/src/validate/commands.rs`, `gpu/vulkan/src/render.rs`, `gpu/vulkan/src/resources.rs`, `gpu/wgpu/src/execute.rs`, `gpu/metal/src/validate.rs`)
 **Author:** audit
 **Date:** 2026-12-11

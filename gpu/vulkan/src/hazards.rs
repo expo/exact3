@@ -289,12 +289,12 @@ impl<'a> Accesses<'a> {
         }
     }
 
-    /// Records whether a pass's store left the attachment's contents defined.
-    pub fn stored(&mut self, id: u32, texture: &Texture, kept: bool) {
+    /// Records whether a pass's store left the attachment's mip level defined.
+    pub fn stored(&mut self, id: u32, texture: &Texture, mip: u32, kept: bool) {
         if texture.desc.usage.contains(TextureUsage::TRANSIENT) {
             return;
         }
-        for (mip, layer) in subresources(texture.range(0, 1, 0, 1)) {
+        for (mip, layer) in subresources(texture.range(mip, 1, 0, 1)) {
             self.state((id, mip, layer)).undefined = !kept;
         }
     }

@@ -521,3 +521,124 @@ fn seeded_rw_only_alias_validator_is_caught_by_alias_suite() {
         Ok(())
     });
 }
+
+#[test]
+fn render_pass_mip_view_requires_single_mip_and_enforces_mip_scissor_bounds() {
+    let table = ResourceTable::new(1, Capabilities::default());
+    let render_mip_frame = |mip_count: u32, scissor_w: u32| -> Frame {
+        Frame {
+            bytes: Vec::new(),
+            commands: vec![
+                Command::CreateMipTexture(
+                    h(10),
+                    TextureDesc {
+                        size: Size {
+                            width: 64,
+                            height: 64,
+                        },
+                        format: Format::Rgba8Unorm,
+                        usage: TextureUsage::RENDER_ATTACHMENT,
+                        samples: SampleCount::One,
+                        layers: 0,
+                    },
+                    3,
+                ),
+                Command::CreateTextureViewMip {
+                    handle: h(10),
+                    texture: h(10),
+                    base_mip: 1,
+                    mip_count,
+                },
+                Command::BeginRenderPass(PassDesc {
+                    colors: vec![ColorAttachment {
+                        view: h(10),
+                        resolve: None,
+                        load: ColorLoad::Clear([Scalar::new(0.0); 4]),
+                        store: Store::Store,
+                    }],
+                    depth: None,
+                    reads: vec![],
+                    pass: 0,
+                }),
+                Command::SetScissor(Rect {
+                    x: 0,
+                    y: 0,
+                    width: scissor_w,
+                    height: scissor_w,
+                }),
+                Command::EndRenderPass,
+            ],
+        }
+    };
+    let multi_mip_err = validate(&render_mip_frame(2, 32), &table)
+        .expect_err("multi-mip view in render pass must be refused");
+    assert_eq!(multi_mip_err.command_index, 2);
+    assert!(
+        multi_mip_err.reason.contains("single-mip"),
+        "{multi_mip_err:?}"
+    );
+    let scissor_err = validate(&render_mip_frame(1, 64), &table)
+        .expect_err("64x64 scissor on 32x32 mip-1 attachment must be refused");
+    assert_eq!(scissor_err.command_index, 3);
+    assert!(scissor_err.reason.contains("scissor"), "{scissor_err:?}");
+    validate(&render_mip_frame(1, 32), &table)
+        .expect("single-mip mip-1 attachment with 32x32 scissor validates");
+
+    // Attachment size matching must also use mip extents (32x32 mip-1 color matches 32x32 depth).
+    let matched = Frame {
+        bytes: Vec::new(),
+        commands: vec![
+            Command::CreateMipTexture(
+                h(20),
+                TextureDesc {
+                    size: Size {
+                        width: 64,
+                        height: 64,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::RENDER_ATTACHMENT,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+                3,
+            ),
+            Command::CreateTextureViewMip {
+                handle: h(20),
+                texture: h(20),
+                base_mip: 1,
+                mip_count: 1,
+            },
+            Command::CreateTexture(
+                h(21),
+                TextureDesc {
+                    size: Size {
+                        width: 32,
+                        height: 32,
+                    },
+                    format: Format::Depth32Float,
+                    usage: TextureUsage::RENDER_ATTACHMENT,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+            ),
+            Command::CreateTextureView(h(21), h(21)),
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: h(20),
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(0.0); 4]),
+                    store: Store::Store,
+                }],
+                depth: Some(DepthAttachment {
+                    view: h(21),
+                    load: DepthLoad::Clear(Scalar::new(0.0)),
+                    store: Store::Discard,
+                }),
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::EndRenderPass,
+        ],
+    };
+    validate(&matched, &table).expect("32x32 mip-1 color and 32x32 depth attachments match");
+}

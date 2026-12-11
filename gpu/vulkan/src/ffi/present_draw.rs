@@ -102,24 +102,46 @@ impl PresentRotation {
     }
 }
 
+/// RAII checkout of one `VkDescriptorSet` from [`PresentDrawer::free_sets`].
+/// Returns the set to `free_sets` on drop (either on an early error during recording,
+/// or when `Flight` drops after GPU completion).
+struct SetLease {
+    free_sets: std::rc::Rc<std::cell::RefCell<Vec<vk::DescriptorSet>>>,
+    set: vk::DescriptorSet,
+}
+
+impl Drop for SetLease {
+    fn drop(&mut self) {
+        self.free_sets.borrow_mut().push(self.set);
+    }
+}
+
 /// Per-submission transient handles kept alive in `Flight` until GPU completion.
+/// Dropping `PresentTransient` releases its descriptor set back to its owning pool
+/// only after the submission's timeline/fence has completed on the GPU.
 pub(crate) struct PresentTransient {
     _src_view: Owned<vk::ImageView>,
     _framebuffer: Option<Owned<vk::Framebuffer>>,
+    _set_lease: SetLease,
 }
 
-const PRESENT_SET_RING: usize = 16;
+const PRESENT_POOL_CHUNK: u32 = 16;
 
 /// Executor-owned fullscreen-triangle rotation & bilinear upsample drawer.
+///
+/// Descriptor sets are never mutated while bound in a recording or in-flight command buffer:
+/// each `draw` checks out a free `VkDescriptorSet` (allocating an additional pool chunk on
+/// demand if all existing sets are still in flight) and attaches it to [`PresentTransient`],
+/// which returns the set to `free_sets` only when the submission's `Flight` is dropped after
+/// GPU completion (or when recording aborts before submission).
 pub(crate) struct PresentDrawer {
     vs: Owned<vk::ShaderModule>,
     fs: Owned<vk::ShaderModule>,
     sampler: Owned<vk::Sampler>,
-    _set_layout: Owned<vk::DescriptorSetLayout>,
+    set_layout: Owned<vk::DescriptorSetLayout>,
     pipeline_layout: Owned<vk::PipelineLayout>,
-    _pool: Owned<vk::DescriptorPool>,
-    sets: Vec<vk::DescriptorSet>,
-    next_set: usize,
+    _pools: Vec<Owned<vk::DescriptorPool>>,
+    free_sets: std::rc::Rc<std::cell::RefCell<Vec<vk::DescriptorSet>>>,
     pipelines: BTreeMap<vk::Format, (Option<Owned<vk::RenderPass>>, Owned<vk::Pipeline>)>,
 }
 
@@ -196,43 +218,60 @@ impl PresentDrawer {
             cx,
         );
 
+        let mut drawer = Self {
+            vs,
+            fs,
+            sampler,
+            set_layout,
+            pipeline_layout,
+            _pools: Vec::new(),
+            free_sets: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            pipelines: BTreeMap::new(),
+        };
+        drawer.grow_pool(cx)?;
+        Ok(drawer)
+    }
+
+    fn grow_pool(&mut self, cx: &Rc<Context>) -> Result<()> {
         let pool_sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: PRESENT_SET_RING as u32,
+                descriptor_count: PRESENT_POOL_CHUNK,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLER,
-                descriptor_count: PRESENT_SET_RING as u32,
+                descriptor_count: PRESENT_POOL_CHUNK,
             },
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
-            .max_sets(PRESENT_SET_RING as u32)
+            .max_sets(PRESENT_POOL_CHUNK)
             .pool_sizes(&pool_sizes);
-        // SAFETY: Pool sizes cover PRESENT_SET_RING sets.
+        // SAFETY: Pool sizes cover PRESENT_POOL_CHUNK sets.
         let pool = Owned::new(
             unsafe { cx.raw.create_descriptor_pool(&pool_info, None) }?,
             cx,
         );
-
-        let alloc_layouts = [set_layout.raw; PRESENT_SET_RING];
+        let alloc_layouts = [self.set_layout.raw; PRESENT_POOL_CHUNK as usize];
         let alloc_info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(pool.raw)
             .set_layouts(&alloc_layouts);
-        // SAFETY: Pool has capacity for PRESENT_SET_RING sets.
+        // SAFETY: Pool has capacity for PRESENT_POOL_CHUNK sets.
         let sets = unsafe { cx.raw.allocate_descriptor_sets(&alloc_info) }?;
+        self._pools.push(pool);
+        self.free_sets.borrow_mut().extend(sets);
+        Ok(())
+    }
 
-        Ok(Self {
-            vs,
-            fs,
-            sampler,
-            _set_layout: set_layout,
-            pipeline_layout,
-            _pool: pool,
-            sets,
-            next_set: 0,
-            pipelines: BTreeMap::new(),
-        })
+    fn acquire_set(&mut self, cx: &Rc<Context>) -> Result<vk::DescriptorSet> {
+        if let Some(set) = self.free_sets.borrow_mut().pop() {
+            return Ok(set);
+        }
+        self.grow_pool(cx)?;
+        Ok(self
+            .free_sets
+            .borrow_mut()
+            .pop()
+            .expect("newly grown descriptor pool supplies sets"))
     }
 
     fn ensure_pipeline(
@@ -343,8 +382,11 @@ impl PresentDrawer {
         let (legacy_rp, pipeline) = self.ensure_pipeline(cx, dst_format)?;
         let src_view = cx.color_view(src_image, src_format)?;
 
-        let set = self.sets[self.next_set];
-        self.next_set = (self.next_set + 1) % self.sets.len();
+        let set = self.acquire_set(cx)?;
+        let set_lease = SetLease {
+            free_sets: std::rc::Rc::clone(&self.free_sets),
+            set,
+        };
         let tex_info = [vk::DescriptorImageInfo::default()
             .image_view(src_view.raw)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -361,7 +403,9 @@ impl PresentDrawer {
                 .descriptor_type(vk::DescriptorType::SAMPLER)
                 .image_info(&smp_info),
         ];
-        // SAFETY: `set` is rotated across PRESENT_SET_RING=16 slots (> max 3 frames in flight).
+        // SAFETY: `set` was popped from `free_sets` and is not bound by any recording or
+        // in-flight command buffer; `set_lease` returns it to `free_sets` only after
+        // `Flight` drops on GPU completion (VUID-vkUpdateDescriptorSets-None-03047).
         unsafe { cx.raw.update_descriptor_sets(&writes, &[]) };
 
         let extent = vk::Extent2D {
@@ -450,6 +494,7 @@ impl PresentDrawer {
         held.push(PresentTransient {
             _src_view: src_view,
             _framebuffer: framebuffer,
+            _set_lease: set_lease,
         });
         Ok(())
     }
@@ -518,5 +563,116 @@ mod tests {
         );
         assert_eq!(PRESENT_VS_SPV[0], 0x0723_0203);
         assert_eq!(PRESENT_FS_SPV[0], 0x0723_0203);
+    }
+
+    #[test]
+    fn present_drawer_descriptor_sets_are_never_reused_while_held_in_flight() {
+        let Ok(dev) = crate::VulkanDevice::new(exact_gpu_device::Capabilities::default()) else {
+            eprintln!("NOT RUN: present_drawer descriptor sync: no Vulkan device");
+            return;
+        };
+        let cx = Rc::clone(&dev.cx);
+        let mut drawer = PresentDrawer::new(&cx).expect("PresentDrawer::new");
+        let mut leases = Vec::new();
+        let mut live = std::collections::BTreeSet::new();
+        // Acquire more than one chunk (16 + 4 = 20) while holding all leases in flight.
+        for _ in 0..(PRESENT_POOL_CHUNK as usize + 4) {
+            let set = drawer.acquire_set(&cx).expect("acquire_set");
+            assert!(
+                live.insert(vk::Handle::as_raw(set)),
+                "descriptor set reused while still held in flight"
+            );
+            leases.push(SetLease {
+                free_sets: std::rc::Rc::clone(&drawer.free_sets),
+                set,
+            });
+        }
+        assert_eq!(
+            drawer._pools.len(),
+            2,
+            "exhausting initial 16-set chunk must allocate a second pool instead of wrapping"
+        );
+        // Drop the first batch (simulating GPU completion of an older Flight).
+        let released: Vec<u64> = leases
+            .drain(..4)
+            .map(|l| vk::Handle::as_raw(l.set))
+            .collect();
+        for raw in &released {
+            live.remove(raw);
+        }
+        // Subsequent acquisitions reuse only completed sets and never allocate a third pool.
+        for _ in 0..4 {
+            let set = drawer.acquire_set(&cx).expect("re-acquire completed set");
+            let raw = vk::Handle::as_raw(set);
+            assert!(
+                released.contains(&raw),
+                "re-acquired set must come from completed leases"
+            );
+            assert!(live.insert(raw));
+            leases.push(SetLease {
+                free_sets: std::rc::Rc::clone(&drawer.free_sets),
+                set,
+            });
+        }
+        assert_eq!(drawer._pools.len(), 2);
+        drop(leases);
+
+        // Also verify duplicate surface presents in a single frame are refused by preflight.
+        let mut dev = dev;
+        let surface = exact_gpu_device::SurfaceId(1);
+        dev.offscreen_target(
+            surface,
+            Size {
+                width: 4,
+                height: 4,
+            },
+        )
+        .expect("offscreen_target");
+        let tex = exact_gpu_device::Handle::new(1, 1);
+        let frame = exact_gpu_device::Frame {
+            bytes: vec![],
+            commands: vec![
+                exact_gpu_device::Command::CreateTexture(
+                    tex,
+                    exact_gpu_device::TextureDesc {
+                        size: Size {
+                            width: 4,
+                            height: 4,
+                        },
+                        format: exact_gpu_device::Format::Rgba8Unorm,
+                        usage: exact_gpu_device::TextureUsage::RENDER_ATTACHMENT
+                            | exact_gpu_device::TextureUsage::TEXTURE_BINDING,
+                        samples: exact_gpu_device::SampleCount::One,
+                        layers: 0,
+                    },
+                ),
+                exact_gpu_device::Command::Present {
+                    target: exact_gpu_device::PresentTarget::Surface {
+                        surface,
+                        texture: tex,
+                    },
+                },
+                exact_gpu_device::Command::Present {
+                    target: exact_gpu_device::PresentTarget::Surface {
+                        surface,
+                        texture: tex,
+                    },
+                },
+            ],
+        };
+        exact_gpu_device::Device::submit(&mut dev, exact_gpu_device::SubmissionId(1), &frame);
+        let replies = exact_gpu_device::Device::poll(&mut dev);
+        let refused = replies
+            .iter()
+            .find_map(|r| match &r.body {
+                exact_gpu_device::ReplyBody::Refused(e) => Some(e),
+                _ => None,
+            })
+            .expect("duplicate surface present must be refused");
+        assert_eq!(refused.command_index, 2);
+        assert!(
+            refused.reason.contains("surface presented twice"),
+            "{refused:?}"
+        );
     }
 }

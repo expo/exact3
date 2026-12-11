@@ -18,8 +18,9 @@ pub(super) fn pass(
         .map(|a| a.view)
         .or_else(|| desc.depth.as_ref().map(|a| a.view))
         .expect("preflight refused an empty pass");
-    let target = &r.view(view.index).desc;
-    let size = target.size;
+    let first_view = r.view(view.index);
+    let target = &first_view.desc;
+    let size = first_view.mip_size();
     let legacy = encoder.cx.profile.rendering == Path::Legacy;
     // Contents a discarding store left undefined read as zero, as on the reference.
     let loaded = desc
@@ -35,14 +36,26 @@ pub(super) fn pass(
         .chain(depth.map(|d| d.view))
         .map(|h| {
             let view = r.view(h.index);
-            (view.texture_index, r.texture(view.texture_index), 1, 1)
+            (
+                view.texture_index,
+                r.texture(view.texture_index),
+                view.base_mip,
+                1,
+                1,
+            )
         });
     let reads = desc.reads.iter().map(|h| {
         let image = r.texture(h.index);
-        (h.index, image, image.levels, image.desc.layers.max(1))
+        (h.index, image, 0, image.levels, image.desc.layers.max(1))
     });
-    for (id, image, levels, layers) in attachments.chain(reads) {
-        access.define(encoder, count, id, image, image.range(0, levels, 0, layers));
+    for (id, image, base_mip, levels, layers) in attachments.chain(reads) {
+        access.define(
+            encoder,
+            count,
+            id,
+            image,
+            image.range(base_mip, levels, 0, layers),
+        );
     }
     let mut declared_reads: BTreeMap<_, _> = desc
         .reads
@@ -51,7 +64,14 @@ pub(super) fn pass(
         .collect();
     let mut attachment = |view: &resources::View, texture: u32, layout, scope| {
         let image = r.texture(texture);
-        access.image(texture, image, image.range(0, 1, 0, 1), layout, scope, true);
+        access.image(
+            texture,
+            image,
+            image.range(view.base_mip, 1, 0, 1),
+            layout,
+            scope,
+            true,
+        );
         (
             vk::RenderingAttachmentInfo::default()
                 .image_view(view.attachment())
@@ -230,11 +250,17 @@ pub(super) fn pass(
         access.stored(
             view.texture_index,
             r.texture(view.texture_index),
+            view.base_mip,
             color.store == Store::Store,
         );
         if let Some(h) = color.resolve {
             let target = r.view(h.index);
-            access.stored(target.texture_index, r.texture(target.texture_index), true);
+            access.stored(
+                target.texture_index,
+                r.texture(target.texture_index),
+                target.base_mip,
+                true,
+            );
         }
     }
     if let Some(depth) = &desc.depth {
@@ -242,6 +268,7 @@ pub(super) fn pass(
         access.stored(
             view.texture_index,
             r.texture(view.texture_index),
+            view.base_mip,
             depth.store == Store::Store,
         );
     }

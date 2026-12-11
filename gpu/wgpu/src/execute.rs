@@ -213,8 +213,13 @@ impl WgpuDevice {
                 base_mip,
                 mip_count,
             } => {
-                let (tex, _) = &self.resources.textures[&texture.index];
+                let (tex, d) = &self.resources.textures[&texture.index];
+                // A view of an array is an array view, whatever its layer count.
+                let dimension = (d.layers > 0).then_some(wgpu::TextureViewDimension::D2Array);
+                #[cfg(debug_assertions)]
+                let dimension = dimension.filter(|_| self.seed_layers != 2);
                 let view = tex.create_view(&wgpu::TextureViewDescriptor {
+                    dimension,
                     base_mip_level: *base_mip,
                     mip_level_count: Some(*mip_count),
                     ..Default::default()

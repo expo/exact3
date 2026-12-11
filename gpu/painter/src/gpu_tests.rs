@@ -1244,3 +1244,251 @@ fn glyph_and_blur_consumption_is_linear_across_busy_retries_and_multi_submission
     assert_eq!(blur_subs_n, 2);
     assert_eq!(blur_subs_2n, 4);
 }
+
+#[test]
+fn solid_spans_following_cold_glyphs_flush_before_atlas_capacity_underflows() {
+    assert_eq!(atlas_capacity(MIB), 0);
+    assert_eq!(atlas_capacity(MIB - 1), 0);
+    assert_eq!(atlas_capacity(MIB - 15), 0);
+    assert_eq!(atlas_capacity(u32::MAX), 0);
+
+    // 231 distinct cold 16x16 alpha glyphs (~1_005_312 upload bytes) followed immediately by
+    // 2,000 solid 2x1 Fill rects (reproducer from the P0 audit).
+    let mut list = glyph_run_list(1..=231, 16.0);
+    for i in 0..2000u32 {
+        let x = (i % 256) as f32 * 2.0;
+        let y = (i / 256) as f32;
+        list.fill_rect(
+            x,
+            y,
+            2.0,
+            1.0,
+            Color {
+                r: 255,
+                g: 128,
+                b: 64,
+                a: 255,
+            },
+        );
+    }
+    let mut rast = FixedAlphaRasterizer {
+        width: 16,
+        height: 16,
+        calls: 0,
+    };
+    let mut replay = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &list,
+        &mut rast,
+    );
+    let r = Resources {
+        base: 16,
+        generation: 1,
+    };
+    let mut pipes = 0u64;
+    let mut gcache = GlyphAtlasCache::default();
+    let mut sub = 1u64;
+    let mut submissions = 0usize;
+    let mut total_instances = 0u32;
+    while !replay.batches.is_empty() {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: (sub % 2) as u32,
+            submission: sub,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: false,
+            glyph_ready: true,
+            glyph_cache: &mut gcache,
+        };
+        assert!(encode(&mut enc, &mut replay));
+        let mut staging = 0u64;
+        for c in &frame.commands {
+            match c {
+                Command::WriteTexture(_, rect, ..) => {
+                    staging += u64::from(rect.width.next_multiple_of(256)) * u64::from(rect.height);
+                }
+                Command::WriteBuffer { bytes, .. } => staging += u64::from(bytes.length),
+                Command::Draw(_, span) => total_instances += span.end - span.start,
+                _ => {}
+            }
+        }
+        assert!(
+            staging <= u64::from(MIB),
+            "submission {sub} exceeded 1 MiB staging budget: {staging}"
+        );
+        submissions += 1;
+        sub += 1;
+    }
+    assert!(submissions >= 2, "must flush into multiple submissions");
+    assert_eq!(total_instances, 231 + 2000);
+}
+
+#[test]
+fn embedded_rebind_preserves_in_flight_glyph_atlas_and_matches_reply_submissions() {
+    // 1. Rebinding external submission IDs must also rebind Shelf.last_submission so the next
+    //    submission sees the glyph shelf as in-flight and returns Pending instead of overwriting it.
+    let mut painter =
+        Painter::new(ShaderKey([1; 32]), 16, SubmissionId(1)).with_glyph_shader(ShaderKey([2; 32]));
+    let mut rast = FixedAlphaRasterizer {
+        width: 254,
+        height: 254,
+        calls: 0,
+    };
+    let list1 = glyph_run_list(std::iter::once(1u16), 254.0);
+    let mut replay1 = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &list1,
+        &mut rast,
+    );
+    let mut frame1 = Frame {
+        commands: vec![],
+        bytes: vec![],
+    };
+    let (p1, id1) = painter
+        .encode_step(1, &mut replay1, &mut frame1)
+        .expect("encode glyph 1");
+    assert_eq!(p1, Progress::Submitted);
+    let id1 = id1.expect("id1");
+    let ext1 = SubmissionId(99);
+    painter.rebind_external_submission(id1, ext1, &mut replay1, &mut frame1);
+
+    // 2. Unrelated host Committed reply must NOT clear `creating` (still waiting on ext1).
+    painter
+        .observe_embedded_replies(&[Reply {
+            submission: SubmissionId(500),
+            generation: 1,
+            body: ReplyBody::Committed,
+        }])
+        .expect("unrelated commit");
+    assert!(
+        !painter.can_encode(),
+        "unrelated Committed must not clear pending creation"
+    );
+
+    // Commit ext1 (without Readback yet — GPU still executing ext1 in slot 0).
+    painter
+        .observe_embedded_replies(&[Reply {
+            submission: ext1,
+            generation: 1,
+            body: ReplyBody::Committed,
+        }])
+        .expect("commit ext1");
+    assert!(painter.can_encode());
+
+    // Try encoding glyph 2 while ext1 is still in flight; atlas shelf must remain pinned (Busy -> Pending).
+    let list2 = glyph_run_list(std::iter::once(2u16), 254.0);
+    let mut replay2 = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &list2,
+        &mut rast,
+    );
+    let mut frame2 = Frame {
+        commands: vec![],
+        bytes: vec![],
+    };
+    let (p2, id2) = painter
+        .encode_step(1, &mut replay2, &mut frame2)
+        .expect("pending while shelf pinned");
+    assert_eq!(p2, Progress::Pending);
+    assert!(id2.is_none());
+    assert!(
+        frame2.commands.is_empty(),
+        "must not emit WriteTexture overwriting in-flight glyph atlas"
+    );
+
+    // 3. Refused on slot 1 must clear only slot 1 and undo only slot 1's `making`, preserving slot 0 (`ext1`).
+    let mut solid_list = PaintList::default();
+    solid_list.fill_rect(
+        0.0,
+        0.0,
+        8.0,
+        8.0,
+        Color {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    );
+    let mut solid_replay = Replay::new(Handle::new(1, 1), Handle::new(1, 1), 64, 64, &solid_list);
+    let mut frame_solid = Frame {
+        commands: vec![],
+        bytes: vec![],
+    };
+    let (ps, ids) = painter
+        .encode_step(1, &mut solid_replay, &mut frame_solid)
+        .expect("encode solid into slot 1");
+    assert_eq!(ps, Progress::Submitted);
+    let ids = ids.expect("ids");
+    let ext_solid = SubmissionId(100);
+    painter.rebind_external_submission(ids, ext_solid, &mut solid_replay, &mut frame_solid);
+    let err = painter
+        .observe_embedded_replies(&[Reply {
+            submission: ext_solid,
+            generation: 1,
+            body: ReplyBody::Refused(d::Refusal {
+                command_index: 0,
+                reason: "injected refusal".into(),
+            }),
+        }])
+        .unwrap_err();
+    assert!(err.contains("injected refusal"));
+    assert_eq!(
+        painter.slots[0],
+        Some(ext1),
+        "Refused on slot 1 must preserve live slot 0"
+    );
+    assert_eq!(painter.slots[1], None, "Refused must clear its own slot");
+    assert_eq!(
+        painter.pipelines & (1u64 << crate::resources::pipeline(CompositeOp::SourceOver as u32)),
+        0,
+        "Refused must undo only the refused submission's pipeline bit"
+    );
+    assert!(
+        painter.glyph_ready,
+        "Refused on solid slot 1 must keep committed glyph_ready"
+    );
+
+    // 4. DeviceLost must reset pipelines, scratch, glyph_ready, blur_ready, trimming;
+    //    reset_for_generation must also clear `other`.
+    painter.trimming = true;
+    painter.other.push(Reply {
+        submission: SubmissionId(777),
+        generation: 1,
+        body: ReplyBody::Committed,
+    });
+    let _ = painter.observe_embedded_replies(&[Reply {
+        submission: SubmissionId(0),
+        generation: 1,
+        body: ReplyBody::DeviceLost { generation: 1 },
+    }]);
+    assert_eq!(painter.pipelines, 0);
+    assert!(!painter.scratch);
+    assert!(!painter.glyph_ready);
+    assert!(!painter.blur_ready);
+    assert!(!painter.trimming);
+    assert!(painter.fatal);
+
+    painter.reset_for_generation();
+    assert!(painter.other.is_empty());
+    assert!(!painter.fatal);
+    assert!(painter.fault.is_none());
+    assert!(painter.can_encode());
+}

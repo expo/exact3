@@ -1,6 +1,7 @@
 # `gpu/painter`: Multi-stripe `BlurRect` (`width > 1024 px`) copies left halo from already-blurred canvas, creating a vertical seam every 1024 px
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added a `BLUR_STRIPE_HALO` (`32 x 1152`, 144 KiB) texture in `gpu/painter/src/{gpu_blur,resources,encode}.rs` so vertical stripes wider than `BLUR_ROW_HALO_W = 1024` save the unblurred right `r` columns of stripe `k - 1` (lagged by `r` rows per tile row so multi-stripe reads never alias) before overwriting the canvas and assemble stripe `k`'s left halo from `HaloSource::StripeHalo`. Verified by `gpu/painter/src/gpu_blur.rs::tests::multi_stripe_blur_halo_assembly_has_zero_seam_contamination`.
 **Systems:** gpu (`gpu/painter/src/gpu_blur.rs`)
 **Author:** audit
 **Date:** 2026-12-11

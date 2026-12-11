@@ -1,6 +1,7 @@
 # `gpu/vulkan`: `PresentDrawer` mutates fixed 16-slot `VkDescriptorSet` ring via `vkUpdateDescriptorSets` without GPU completion sync
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced the unsynchronized 16-slot modulo ring in `gpu/vulkan/src/ffi/present_draw.rs` with RAII `SetLease` checkout from `PresentDrawer::free_sets` (growing descriptor pool chunks on demand when all existing sets are held in flight) owned by `PresentTransient` in `Flight` so sets return for reuse only after GPU completion, and added duplicate per-frame surface present refusal in `gpu/vulkan/src/preflight.rs`. Verified by `gpu/vulkan/src/ffi/present_draw.rs::tests::present_drawer_descriptor_sets_are_never_reused_while_held_in_flight`.
 **Systems:** gpu (`gpu/vulkan/src/ffi/present_draw.rs`, `gpu/vulkan/src/encode.rs`, `gpu/vulkan/src/preflight.rs`, `gpu/device/src/validate/commands.rs`)
 **Author:** audit
 **Date:** 2026-12-11

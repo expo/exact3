@@ -280,6 +280,13 @@ impl View {
             .expect("attachment or shared view")
             .raw
     }
+
+    pub fn mip_size(&self) -> Size {
+        Size {
+            width: (self.desc.size.width >> self.base_mip).max(1),
+            height: (self.desc.size.height >> self.base_mip).max(1),
+        }
+    }
 }
 
 pub(super) struct Sampler {

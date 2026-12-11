@@ -89,3 +89,228 @@ fn vulkan_astc_negotiation_and_compressed_zero_init_pass_validation() {
         }
     }
 }
+
+#[test]
+fn vulkan_mip_render_pass_transitions_base_mip_and_uses_mip_render_area() {
+    let Ok(mut dev) = VulkanDevice::with_validation(Capabilities::default()) else {
+        eprintln!("NOT RUN: vulkan_mip_render_pass: no Vulkan device");
+        return;
+    };
+    let g = dev.generation();
+    let tex = Handle::new(1, g);
+    let mip1_view = Handle::new(2, g);
+    let multi_view = Handle::new(3, g);
+
+    // 1. Multi-mip view in render pass is refused before reaching Vulkan.
+    let bad_multi = Frame {
+        bytes: vec![],
+        commands: vec![
+            Command::CreateMipTexture(
+                tex,
+                TextureDesc {
+                    size: Size {
+                        width: 64,
+                        height: 64,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+                3,
+            ),
+            Command::CreateTextureViewMip {
+                handle: multi_view,
+                texture: tex,
+                base_mip: 1,
+                mip_count: 2,
+            },
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: multi_view,
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(0.0); 4]),
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::EndRenderPass,
+        ],
+    };
+    dev.submit(SubmissionId(1), &bad_multi);
+    let replies = dev.poll();
+    assert!(
+        replies
+            .iter()
+            .any(|r| matches!(&r.body, ReplyBody::Refused(e) if e.command_index == 2)),
+        "multi-mip view must be refused: {replies:?}"
+    );
+
+    // 2. Oversized 64x64 scissor on 32x32 mip-1 attachment is refused.
+    let bad_scissor = Frame {
+        bytes: vec![],
+        commands: vec![
+            Command::CreateMipTexture(
+                tex,
+                TextureDesc {
+                    size: Size {
+                        width: 64,
+                        height: 64,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+                3,
+            ),
+            Command::CreateTextureViewMip {
+                handle: mip1_view,
+                texture: tex,
+                base_mip: 1,
+                mip_count: 1,
+            },
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: mip1_view,
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(0.0); 4]),
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::SetScissor(Rect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 64,
+            }),
+            Command::EndRenderPass,
+        ],
+    };
+    dev.submit(SubmissionId(2), &bad_scissor);
+    let replies = dev.poll();
+    assert!(
+        replies
+            .iter()
+            .any(|r| matches!(&r.body, ReplyBody::Refused(e) if e.command_index == 3)),
+        "oversized scissor on mip-1 view must be refused: {replies:?}"
+    );
+
+    // 3. Valid single-mip render pass on mip 1 (clear + discard, then load mip 1 and read mip 0)
+    //    must pass Vulkan validation with zero validation errors and leave mip 0 defined.
+    let good = Frame {
+        bytes: vec![255u8; 64 * 64 * 4],
+        commands: vec![
+            Command::CreateMipTexture(
+                tex,
+                TextureDesc {
+                    size: Size {
+                        width: 64,
+                        height: 64,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::RENDER_ATTACHMENT
+                        | TextureUsage::COPY_DST
+                        | TextureUsage::COPY_SRC,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+                3,
+            ),
+            Command::WriteTexture(
+                tex,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 64,
+                    height: 64,
+                },
+                ByteRange {
+                    offset: 0,
+                    length: 64 * 64 * 4,
+                },
+                64 * 4,
+                0,
+            ),
+            Command::CreateTextureViewMip {
+                handle: mip1_view,
+                texture: tex,
+                base_mip: 1,
+                mip_count: 1,
+            },
+            // Discard mip 1: must mark mip 1 (NOT mip 0!) undefined.
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: mip1_view,
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(1.0); 4]),
+                    store: Store::Discard,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::SetScissor(Rect {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32,
+            }),
+            Command::EndRenderPass,
+            // Load mip 1 (triggers define on mip 1 only) and store.
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: mip1_view,
+                    resolve: None,
+                    load: ColorLoad::Load,
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 1,
+            }),
+            Command::EndRenderPass,
+            // Read back mip 0: must still be white (255), NOT cleared to 0 by mip-1 discard!
+            Command::ReadTexture {
+                texture: tex,
+                into: 11,
+            },
+        ],
+    };
+    dev.submit(SubmissionId(3), &good);
+    let mut readback = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while readback.is_none() {
+        for reply in dev.poll() {
+            match reply.body {
+                ReplyBody::Readback { id: 11, bytes, .. } => readback = Some(bytes),
+                ReplyBody::Refused(e) => panic!("unexpected refusal: {e:?}"),
+                ReplyBody::Fault { reason, .. } => panic!("unexpected fault: {reason}"),
+                ReplyBody::DeviceLost { .. } => panic!("unexpected device loss"),
+                _ => {}
+            }
+        }
+        if readback.is_none() {
+            assert!(Instant::now() < deadline, "timed out waiting for readback");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let bytes = readback.unwrap();
+    assert_eq!(
+        &bytes[..4],
+        &[255, 255, 255, 255],
+        "discarding mip 1 must not zero mip 0"
+    );
+    let messages = dev
+        .close_with_validation_messages()
+        .expect("clean Vulkan validation teardown");
+    assert!(
+        messages.is_empty(),
+        "unexpected Vulkan validation messages: {messages:?}"
+    );
+}

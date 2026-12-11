@@ -7,7 +7,7 @@ use std::sync::Arc;
 pub(crate) enum Live {
     Buffer(BufferDesc),
     Texture(TextureDesc, u32),
-    View(Handle<Texture>, u32, u32),
+    View(Handle<Texture>, u32, u32, bool),
     Sampler,
     Shader,
     /// The kinds by binding number, and the entries as declared.
@@ -210,10 +210,17 @@ impl TableView<'_> {
         &self,
         h: &Handle<TextureView>,
     ) -> Result<(Handle<Texture>, u32, u32), String> {
+        self.view_info(h)
+            .map(|(t, base, count, _)| (t, base, count))
+    }
+    pub(crate) fn view_info(
+        &self,
+        h: &Handle<TextureView>,
+    ) -> Result<(Handle<Texture>, u32, u32, bool), String> {
         match self.get(Kind::TextureView, h)? {
-            Live::View(t, base, count) => {
+            Live::View(t, base, count, explicit_mip) => {
                 self.texture(t)?;
-                Ok((*t, *base, *count))
+                Ok((*t, *base, *count, *explicit_mip))
             }
             _ => unreachable!(),
         }

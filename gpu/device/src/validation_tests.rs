@@ -1012,6 +1012,7 @@ fn indexed_bind_group_layout_and_pass_reads_validate_large_inputs() {
         },
         frame: &empty_frame,
         pass: Some(&pass),
+        pass_extent: None,
         pass_reads: BTreeSet::new(),
         pipeline: Some((pipeline, pipe_desc)),
         groups: BTreeMap::from([(0, tex_group)]),

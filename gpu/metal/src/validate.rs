@@ -172,7 +172,7 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 self.extent = None;
                 for a in &p.colors {
                     let d = view.attachment(&a.view)?;
-                    self.extent = Some(d.size);
+                    self.extent = Some(view.attachment_size(&a.view)?);
                     require(
                         !is_transient(d)
                             || (matches!(a.load, ColorLoad::Clear(_)) && a.store == Store::Discard),
@@ -187,7 +187,7 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 }
                 if let Some(a) = &p.depth {
                     let d = view.attachment(&a.view)?;
-                    self.extent = Some(d.size);
+                    self.extent = Some(view.attachment_size(&a.view)?);
                     require(
                         !is_transient(d)
                             || (matches!(a.load, DepthLoad::Clear(_)) && a.store == Store::Discard),

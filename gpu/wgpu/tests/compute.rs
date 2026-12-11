@@ -221,3 +221,150 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         .collect();
     assert_eq!(vals, vec![30, 61, 92, 123]);
 }
+
+#[test]
+fn wgpu_array_mip_view_binds_as_texture_array_without_validation_error() {
+    let Ok(mut dev) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
+        eprintln!("NOT RUN: wgpu_array_mip_view_binds_as_texture_array: no adapter");
+        return;
+    };
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let wgsl = push_bytes(
+        &mut frame,
+        br#"
+@group(0) @binding(0) var arr_mip: texture_2d_array<f32>;
+@group(0) @binding(1) var<storage, read_write> out_px: array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+    let c = textureLoad(arr_mip, vec2<i32>(0, 0), 0, 0);
+    out_px[0] = u32(round(c.r * 255.0));
+}
+"#,
+    );
+    let entry = push_bytes(&mut frame, b"main");
+    let mip1_red = push_bytes(&mut frame, &[200u8, 0, 0, 255]);
+
+    frame.commands.extend([
+        Command::CreateMipTexture(
+            h(0),
+            TextureDesc {
+                size: Size {
+                    width: 2,
+                    height: 2,
+                },
+                format: Format::Rgba8Unorm,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                samples: SampleCount::One,
+                layers: 1,
+            },
+            2,
+        ),
+        Command::WriteTextureMip(
+            h(0),
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            mip1_red,
+            4,
+            0,
+            1,
+        ),
+        Command::CreateTextureViewMip {
+            handle: h(0),
+            texture: h(0),
+            base_mip: 1,
+            mip_count: 1,
+        },
+        Command::CreateBuffer(
+            h(0),
+            BufferDesc {
+                size: 4,
+                usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+            },
+        ),
+        Command::CreateShaderModule(h(0), wgsl, Capabilities::default()),
+        Command::CreateBindGroupLayout(
+            h(0),
+            vec![
+                BindingLayout {
+                    binding: 0,
+                    visibility: Stages::Compute,
+                    kind: BindingKind::TextureArray,
+                },
+                BindingLayout {
+                    binding: 1,
+                    visibility: Stages::Compute,
+                    kind: BindingKind::StorageReadWrite,
+                },
+            ],
+        ),
+        Command::CreateBindGroup(
+            h(0),
+            h(0),
+            vec![
+                Binding {
+                    binding: 0,
+                    resource: BindingResource::Texture(h(0)),
+                },
+                Binding {
+                    binding: 1,
+                    resource: BindingResource::Buffer(h(0), 0, 4),
+                },
+            ],
+        ),
+        Command::CreatePipelineLayout(h(0), vec![h(0)]),
+        Command::CreateComputePipeline(
+            h(0),
+            ComputePipelineDesc {
+                layout: h(0),
+                shader: h(0),
+                entry,
+            },
+        ),
+        Command::BeginComputePass(ComputePassDesc {
+            reads: vec![h(0)],
+            writes: vec![],
+            pass: 1,
+        }),
+        Command::SetComputePipeline(h(0)),
+        Command::SetComputeBindGroup(0, h(0)),
+        Command::DispatchWorkgroups(1, 1, 1),
+        Command::EndComputePass,
+        Command::ReadBuffer {
+            buffer: h(0),
+            offset: 0,
+            size: 4,
+            into: 77,
+        },
+    ]);
+
+    dev.submit(SubmissionId(1), &frame);
+    let mut got = None;
+    for _ in 0..10_000 {
+        for reply in dev.poll() {
+            match reply.body {
+                ReplyBody::BufferReadback { id: 77, bytes } => got = Some(bytes),
+                ReplyBody::Refused(r) => panic!("refused cmd {}: {}", r.command_index, r.reason),
+                ReplyBody::Fault { reason, .. } => panic!("fault: {reason}"),
+                _ => {}
+            }
+        }
+        if got.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let bytes = got.expect("BufferReadback");
+    assert_eq!(
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        200
+    );
+}

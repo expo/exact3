@@ -15,8 +15,8 @@ export async function implementation(name = 'kept', from, to) {
   return import(file.href);
 }
 export const handle = { index: 1, generation: 1 };
-export function live(size = 320000, byte = 17, tail = [], offset = 0n) {
-  const bytes = encodeFrame({ commands: [{ name: 'WriteBuffer', buffer: handle, offset,
+export function live(size = 320000, byte = 17, tail = [], offset = 0n, target = handle) {
+  const bytes = encodeFrame({ commands: [{ name: 'WriteBuffer', buffer: target, offset,
     bytes: { offset: 0, length: size } }, ...tail], bytes: new Uint8Array(size).fill(byte) });
   const view = new DataView(bytes.buffer);
   view.setUint32(4, view.getUint32(4, true) + 0x80000000, true);
@@ -101,9 +101,9 @@ export async function fixture(api) {
   };
   const settle = async () => { await deliver(); await microtasks(); const rows = replies(); assert(!rows.some(r => ['Fault', 'Refused'].includes(r.body.name)), rows.map(r => r.body.reason ?? r.body.refusal?.reason).join('\n')); return rows; };
   const submit = (frame, id = 1n) => { const token = {}; access.encoded.set(token, frame); device.submit_encoded(id, token); };
-  const create = async (size = 320000) => {
-    device.submit_bytes(0n, encodeFrame({ commands: [{ name: 'CreateBuffer', handle, desc: { size: BigInt(size), usage: 2 } }], bytes: new Uint8Array() }));
-    await settle(); await settle(); return access.objects.get('Buffer').get(1).value;
+  const create = async (size = 320000, target = handle) => {
+    device.submit_bytes(0n, encodeFrame({ commands: [{ name: 'CreateBuffer', handle: target, desc: { size: BigInt(size), usage: 2 } }], bytes: new Uint8Array() }));
+    await settle(); await settle(); return access.objects.get('Buffer').get(target.index).value;
   };
   return { raw, device, access, buffers, maps, scopes, microtasks, replies, deliver, settle, submit, create,
     counts: () => ({ allocations, copies, writes, staleReads }) };

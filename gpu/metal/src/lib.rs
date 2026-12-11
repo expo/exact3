@@ -184,10 +184,10 @@ pub struct MetalDevice {
     /// a poll clears it, so a client that never reads it reads no clock for it.
     next_poll: std::cell::Cell<Option<u64>>,
     count: MetalCounters,
-    /// Textures, by object, whose contents a discarding store left
-    /// undefined; each is zeroed before anything reads it, as the reference
-    /// reads it.
-    discarded: std::collections::BTreeSet<usize>,
+    /// Texture subresources `(texture_handle_index, mip_level)` whose contents a
+    /// discarding store left undefined; each is zeroed before anything reads it,
+    /// matching Vulkan `hazards.rs` and the reference executor.
+    discarded: std::collections::BTreeSet<(u32, u32)>,
     max_buffer: u64,
     max_dimension: u32,
     max_threads_per_threadgroup: [u32; 3],
@@ -534,6 +534,7 @@ impl MetalDevice {
             self.table.detach(surface);
         }
         self.resources.clear();
+        self.discarded.clear();
         self.retired.clear();
         self.belt = Default::default();
         self.indirect.clear();
@@ -941,6 +942,9 @@ impl MetalDevice {
                 if let Command::Destroy(k, h) = c
                     && let Some(obj) = self.resources.remove(&(*k as u32, h.index))
                 {
+                    if *k == Kind::Texture && !self.discarded.is_empty() {
+                        self.discarded.retain(|&(tex, _)| tex != h.index);
+                    }
                     self.retired.push_back((self.serial, obj));
                 }
             }

@@ -214,6 +214,7 @@ fn validate_with<V: Validation>(
         table: view,
         frame,
         pass: None,
+        pass_extent: None,
         pass_reads: BTreeSet::new(),
         pipeline: None,
         groups: BTreeMap::new(),
@@ -272,6 +273,7 @@ pub(crate) struct Validator<'a> {
     pub(crate) table: TableView<'a>,
     pub(crate) frame: &'a Frame,
     pass: Option<&'a PassDesc>,
+    pub(crate) pass_extent: Option<Size>,
     pass_reads: BTreeSet<Handle<Texture>>,
     pipeline: Option<(Handle<RenderPipeline>, Arc<PipelineDesc>)>,
     groups: BTreeMap<u32, Handle<BindGroup>>,
@@ -306,6 +308,14 @@ impl<'a> ValidationView<'a, '_> {
     }
     pub fn attachment(&self, view: &Handle<TextureView>) -> Result<&'a TextureDesc, String> {
         self.texture(&self.0.table.view(view)?)
+    }
+    pub fn attachment_size(&self, view: &Handle<TextureView>) -> Result<Size, String> {
+        let (tex, base_mip, _) = self.0.table.view_mip(view)?;
+        let d = self.texture(&tex)?;
+        Ok(Size {
+            width: (d.size.width >> base_mip).max(1),
+            height: (d.size.height >> base_mip).max(1),
+        })
     }
     pub fn layout(
         &self,
@@ -389,7 +399,7 @@ impl<'a> Validator<'a> {
             CreateTextureView(h, t) => {
                 let (_, levels) = self.table.texture_levels(t)?;
                 self.table
-                    .add(Kind::TextureView, h, Live::View(*t, 0, levels))?;
+                    .add(Kind::TextureView, h, Live::View(*t, 0, levels, false))?;
             }
             CreateSampler(h, _) => {
                 self.table.add(Kind::Sampler, h, Live::Sampler)?;
@@ -523,6 +533,13 @@ impl<'a> Validator<'a> {
                     r.width > 0 && r.height > 0,
                     "empty scissor; fix: supply nonempty rectangle",
                 )?;
+                if let Some(size) = self.pass_extent {
+                    require(
+                        r.x.checked_add(r.width).is_some_and(|e| e <= size.width)
+                            && r.y.checked_add(r.height).is_some_and(|e| e <= size.height),
+                        "scissor exceeds attachment bounds; fix: clip scissor to attachment mip extent",
+                    )?;
+                }
             }
             SetBlendConstant(k) => {
                 require(
@@ -558,6 +575,7 @@ impl<'a> Validator<'a> {
             }
             EndRenderPass => {
                 self.pass = None;
+                self.pass_extent = None;
                 self.pass_reads.clear();
             }
             CopyTexture {

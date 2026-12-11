@@ -1,6 +1,7 @@
 # `gpu/metal`: `MetalDevice::discarded` keys by raw `MTLTexture` pointer, leaks unboundedly per frame, and fails to zero discarded mip views
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced raw `MTLTexture` pointer keys in `MetalDevice::discarded` (`gpu/metal/src/{lib,resources,transfer}.rs`) with `(texture_handle_index, mip_level)` keys (also keying `last_writes` by texture handle index), pruned entries on `Command::Destroy(Kind::Texture, _)`, cleared `discarded` in `lose_device`, and updated `define`/`clear_texture_mip` to zero discarded mip levels created via `CreateTextureViewMip`. Added regression coverage in `gpu/metal/src/tests.rs::discarded_tracking_prunes_on_destroy_clears_on_loss_and_handles_mip_views`.
 **Systems:** gpu (`gpu/metal/src/lib.rs`, `gpu/metal/src/transfer.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1,6 +1,7 @@
 # `gpu/painter`: Embedded `Painter` API races overwrite in-flight glyph atlases, clear live flight slots on `Refused`, and mishandle `Committed`/`DeviceLost`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Rebound `GlyphAtlasCache` shelf `last_submission` stamps (and `self.retiring`) inside `Painter::rebind_external_submission` (`gpu/painter/src/glyph.rs`, `gpu/painter/src/gpu.rs`), matched `reply.submission` precisely for `Committed`, `Refused`, and `making` rollback in `Painter::observe_embedded_replies` (preserving live sibling flight slots), reset `pipelines`/`scratch`/`glyph_ready`/`blur_ready`/`trimming` on `DeviceLost`, and cleared `self.other` in `reset_for_generation`. Verified by `gpu/painter/src/gpu_tests.rs::embedded_rebind_preserves_in_flight_glyph_atlas_and_matches_reply_submissions`.
 **Systems:** gpu (`gpu/painter/src/gpu.rs`)
 **Author:** audit
 **Date:** 2026-12-11

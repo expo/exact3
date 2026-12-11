@@ -30,6 +30,8 @@ pub(super) struct Resources<'a> {
 pub(super) struct ViewData {
     pub raw: Obj<dyn MTLTexture>,
     pub texture: u32,
+    pub base_mip: u32,
+    pub mip_count: u32,
     pub transient: bool,
 }
 pub(super) type GroupEntries = Box<[(u32, Bound)]>;
@@ -240,6 +242,8 @@ impl MetalDevice {
                     Object::View(ViewData {
                         raw: tex.raw.clone(),
                         texture: t.index,
+                        base_mip: 0,
+                        mip_count: tex.levels,
                         transient: tex.desc.usage.contains(TextureUsage::TRANSIENT),
                     })
                 }
@@ -258,6 +262,8 @@ impl MetalDevice {
                     Object::View(ViewData {
                         raw,
                         texture: texture.index,
+                        base_mip: *base_mip,
+                        mip_count: *mip_count,
                         transient: tex.desc.usage.contains(TextureUsage::TRANSIENT),
                     })
                 }

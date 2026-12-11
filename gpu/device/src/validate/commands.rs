@@ -241,6 +241,10 @@ impl<'a> Validator<'a> {
         &mut self,
         p: &'a PassDesc,
     ) -> Result<(), String> {
+        let mip_size = |size: Size, mip: u32| Size {
+            width: (size.width >> mip).max(1),
+            height: (size.height >> mip).max(1),
+        };
         let mut writes = BTreeSet::new();
         let mut extent = None;
         for (v, depth) in p
@@ -249,18 +253,22 @@ impl<'a> Validator<'a> {
             .map(|a| (&a.view, false))
             .chain(p.depth.iter().map(|a| (&a.view, true)))
         {
-            let h = self.table.view(v)?;
+            let (h, base_mip, mip_count, explicit_mip) = self.table.view_info(v)?;
             let d = self.table.texture(&h)?;
             require(
                 writes.insert(h.index),
                 "duplicate attachment; fix: attach a texture once",
             )?;
             require(
+                !explicit_mip || mip_count == 1,
+                "attachment mip count; fix: attach a single-mip view in a render pass",
+            )?;
+            require(
                 d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
                     && (d.format == Format::Depth32Float) == depth,
                 "attachment format or usage; fix: use the declared color/depth attachment format",
             )?;
-            let shape = (d.size, d.samples);
+            let shape = (mip_size(d.size, base_mip), d.samples);
             if let Some(e) = extent {
                 require(
                     e == shape,
@@ -271,10 +279,14 @@ impl<'a> Validator<'a> {
         }
         for a in &p.colors {
             if let Some(resolve) = a.resolve {
-                let target = self.table.view(&resolve)?;
+                let (target, to_mip, to_count, to_explicit) = self.table.view_info(&resolve)?;
                 let to = self.table.texture(&target)?;
-                let source = self.table.view(&a.view)?;
+                let (source, from_mip, _, _) = self.table.view_info(&a.view)?;
                 let from = self.table.texture(&source)?;
+                require(
+                    !to_explicit || to_count == 1,
+                    "resolve mip count; fix: resolve into a single-mip view",
+                )?;
                 #[cfg(not(target_arch = "wasm32"))]
                 let two = V::NATIVE
                     && self
@@ -289,7 +301,7 @@ impl<'a> Validator<'a> {
                 require(
                     multisampled
                         && to.samples == SampleCount::One
-                        && from.size == to.size
+                        && mip_size(from.size, from_mip) == mip_size(to.size, to_mip)
                         && from.format == to.format
                         && to.usage.contains(TextureUsage::RENDER_ATTACHMENT),
                     if two {
@@ -336,6 +348,7 @@ impl<'a> Validator<'a> {
             )?;
         }
         self.pass = Some(p);
+        self.pass_extent = extent.map(|(size, _)| size);
         self.pass_reads = reads;
         self.constant = false;
         self.pipeline = None;

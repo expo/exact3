@@ -122,3 +122,102 @@ test('ring forwards CreateAnisotropicSampler maxAnisotropy and refuses invalid a
     assert.equal(seen.length, before, 'refused frames must make zero createSampler calls');
   } finally { s.device.free(); }
 });
+
+test('release RingDevice refuses reusing a retired handle index in the same generation', async () => {
+  const s = await fixture();
+  const make = (commands) => encodeWire({ commands, bytes: new Uint8Array() }, frameSchema, frameSchema.record);
+  const createBuf = make([{
+    name: 'CreateBuffer',
+    handle: { index: 1, generation: 1 },
+    desc: { size: 16n, usage: 1 },
+  }]);
+  const destroyBuf = make([{
+    name: 'Destroy',
+    kind: { name: 'Buffer' },
+    handle: { index: 1, generation: 1 },
+  }]);
+  try {
+    s.device.submit_bytes(1n, createBuf);
+    await s.microtasks();
+    assert.equal(s.replies().find(r => r.submission === 1n)?.body.name, 'Committed');
+
+    s.device.submit_bytes(2n, destroyBuf);
+    await s.microtasks();
+    assert.equal(s.replies().find(r => r.submission === 2n)?.body.name, 'Committed');
+
+    // Frame 3 attempts to recreate retired handle index 1 in generation 1: must be refused.
+    s.device.submit_bytes(3n, createBuf);
+    await s.microtasks();
+    const reply3 = s.replies().find(r => r.submission === 3n);
+    assert.equal(reply3?.body.name, 'Refused');
+    assert(String(reply3.body.refusal.reason).includes('retired'), reply3.body.refusal.reason);
+  } finally { s.device.free(); }
+});
+
+test('ReadTexture teardown guards #readback after close or rejection without unmap throw', async () => {
+  const s = await fixture();
+  let resolveMap, rejectMap;
+  const origCreateBuffer = s.raw.createBuffer.bind(s.raw);
+  const readbackBuffers = [];
+  s.raw.createBuffer = (desc) => {
+    const buf = origCreateBuffer(desc);
+    if (desc.usage === 9) {
+      readbackBuffers.push(buf);
+      buf.mapAsync = () => new Promise((res, rej) => { resolveMap = res; rejectMap = rej; });
+      buf.getMappedRange = () => new Uint8Array(desc.size).buffer;
+      buf.unmap = () => { throw Error('already unmapped/destroyed'); };
+      buf.destroy = () => {};
+    }
+    return buf;
+  };
+  s.raw.createTexture = (desc) => ({ desc, destroy() {}, createView() { return {}; } });
+  s.raw.createCommandEncoder = () => ({
+    copyTextureToBuffer() {},
+    finish() { return []; },
+  });
+  const make = (commands) => encodeWire({ commands, bytes: new Uint8Array() }, frameSchema, frameSchema.record);
+  const setupAndRead = (texIdx, into) => make([
+    {
+      name: 'CreateTexture',
+      handle: { index: texIdx, generation: 1 },
+      desc: {
+        size: { width: 1, height: 1 },
+        format: { name: 'Rgba8Unorm' },
+        usage: 1, // COPY_SRC
+        samples: { name: 'One' },
+        layers: 0,
+      },
+    },
+    { name: 'ReadTexture', texture: { index: texIdx, generation: 1 }, into },
+  ]);
+
+  let unhandled = null;
+  const onUnhandled = (e) => { unhandled = e; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    // Case 1: mapAsync rejects while device is live -> Fault reply, no throw from unmap().
+    s.device.submit_bytes(1n, setupAndRead(10, 1n));
+    await s.microtasks();
+    assert.equal(s.replies().find(r => r.submission === 1n)?.body.name, 'Committed');
+    assert.equal(readbackBuffers.length, 1);
+    rejectMap(Error('map failed'));
+    await s.microtasks();
+    await new Promise(r => setTimeout(r, 0));
+    const replies1 = s.replies();
+    assert(replies1.some(r => r.submission === 1n && r.body.name === 'Fault'), 'live mapAsync rejection emits Fault');
+
+    // Case 2: device closed via free() before mapAsync fulfills -> no Readback reply, no unhandled rejection.
+    s.device.submit_bytes(2n, setupAndRead(11, 2n));
+    await s.microtasks();
+    assert.equal(s.replies().find(r => r.submission === 2n)?.body.name, 'Committed');
+    assert.equal(readbackBuffers.length, 2);
+    s.device.free();
+    resolveMap();
+    await s.microtasks();
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(unhandled, null, `unexpected unhandledRejection: ${unhandled}`);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    s.device.free();
+  }
+});

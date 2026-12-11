@@ -368,7 +368,7 @@ export class RingDevice {
       if(s.pass)fail('creation inside render pass');
       if(computeCommands&&s.cpass)fail('creation inside compute pass');
       if(c.handle.generation!==this.#epoch)fail('stale generation');
-      if(overlay.get(kind)?.has(c.handle.index)||(this.#objects.get(kind)?.has(c.handle.index)&&!this.#objects.get(kind).get(c.handle.index).retired))fail('occupied handle');
+      if(overlay.get(kind)?.has(c.handle.index)||this.#objects.get(kind)?.has(c.handle.index))fail('occupied or retired handle');
     }
     switch(c.name) {
       case 'CreateBindGroupLayout':
@@ -871,13 +871,14 @@ export class RingDevice {
     const bpp=d.format.name==='R8Unorm'?1:d.format.name==='Rgba16Float'?8:4,row=width*bpp,pitch=Math.ceil(row/256)*256;
     const raw=this.#raw,epoch=this.#epoch,buffer=raw.createBuffer({size:pitch*height,usage:9});
     const encoder=raw.createCommandEncoder();encoder.copyTextureToBuffer({texture:entry.value,aspect:d.format.name==='Depth32Float'?'depth-only':'all'},{buffer,bytesPerRow:pitch},{width,height});raw.queue.submit([encoder.finish()]);
+    const live=()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch;
     this.#track(buffer.mapAsync(1).then(()=>{
-      if(raw===this.#raw&&!this.#dead&&epoch===this.#epoch) {
+      if(live()) {
         const mapped=new Uint8Array(buffer.getMappedRange()),bytes=new Uint8Array(row*height);
         for(let y=0;y<height;y++)bytes.set(mapped.subarray(y*pitch,y*pitch+row),y*row);
         this.#reply(id,{name:'Readback',id:c.into,width,height,format:d.format,bytes});
       }
-    },e=>{if(raw===this.#raw&&!this.#dead)this.#reply(id,{name:'Fault',command_index:null,reason:`${e}; fix: retry readback`});}).finally(()=>{buffer.unmap();buffer.destroy();}));
+    },e=>{if(live())this.#reply(id,{name:'Fault',command_index:null,reason:`${e}; fix: retry readback`});}).finally(()=>{try{buffer.unmap();}catch{}try{buffer.destroy();}catch{}}));
   }
   #configure(raw,canvas,width=canvas.width,height=canvas.height) {
     if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||width>raw.limits.maxTextureDimension2D||height>raw.limits.maxTextureDimension2D)fail('canvas dimensions must be positive integers within device limits');

@@ -208,8 +208,10 @@ impl WgpuDevice {
                     }
                 }
             } else {
-                // Shader modules and pipeline layouts created earlier in the frame are resident;
-                // each worker pushes thread-local error scopes so refusals carry exact indices.
+                // Shader modules and pipeline layouts created earlier in the frame are resident.
+                // wgpu 31 keys error scopes per `std::thread::ThreadId` inside `wgpu_core::ErrorSink`
+                // (`std` feature required; verified in `gpu/wgpu/Cargo.toml`), so each worker pushes
+                // and pops its own thread-local error scope stack and refusals carry exact indices.
                 let workers = std::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(4)

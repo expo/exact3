@@ -93,9 +93,10 @@ async function schedule(transition, reject, api) {
     if (['loss', 'before-submit', 'release', 'retire', 'hold'].includes(transition))
       assert(s.buffers.filter(b => b.usage === 6).every(b => b.mapState !== 'mapped'), 'transition leaves no stale mapping');
     if (transition === 'retire') {
-      // A resource index may be reused only after its retirement is published.
-      const replacement = await s.create();
-      s.submit(live()); await s.settle();
+      // Retired handle indices cannot be reused in the same generation; a fresh index takes its own upload.
+      const fresh = { index: 2, generation: 1 };
+      const replacement = await s.create(320000, fresh);
+      s.submit(live(320000, 17, [], 0n, fresh)); await s.settle();
       assert.notEqual(replacement, destination);
       assert(replacement.bytes.every(byte => byte === 17), 'replacement receives its own upload');
     }

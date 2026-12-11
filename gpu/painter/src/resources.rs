@@ -2,8 +2,8 @@ use crate::{
     destination::{ENTRIES, SCRATCH},
     gpu_blur::{
         BLUR_COL_HALO_H, BLUR_COL_HALO_W, BLUR_MAX_TILES_PER_SUBMISSION, BLUR_ROW_HALO_H,
-        BLUR_ROW_HALO_W, BLUR_TILE_DIM, BLUR_UNIFORM_BUFFER_SIZE, BLUR_UNIFORM_SLOTS_PER_FLIGHT,
-        BLUR_UNIFORM_STRIDE,
+        BLUR_ROW_HALO_W, BLUR_STRIPE_HALO_H, BLUR_STRIPE_HALO_W, BLUR_TILE_DIM,
+        BLUR_UNIFORM_BUFFER_SIZE, BLUR_UNIFORM_SLOTS_PER_FLIGHT, BLUR_UNIFORM_STRIDE,
     },
     vertex_layout,
 };
@@ -93,6 +93,7 @@ pub(crate) const BLUR_TEX_A: u32 = 5;
 pub(crate) const BLUR_TEX_B: u32 = 6;
 pub(crate) const BLUR_ROW_HALO: u32 = 7;
 pub(crate) const BLUR_COL_HALO: u32 = 8;
+pub(crate) const BLUR_STRIPE_HALO: u32 = 9;
 pub(crate) const BLUR_VIEW_A: u32 = 4;
 pub(crate) const BLUR_VIEW_B: u32 = 5;
 pub(crate) const BLUR_UNIFORM_BUFFER: u32 = 2;
@@ -474,11 +475,22 @@ impl Resources {
             samples: SampleCount::One,
             layers: 0,
         };
+        let desc_stripe_halo = TextureDesc {
+            size: Size {
+                width: BLUR_STRIPE_HALO_W,
+                height: BLUR_STRIPE_HALO_H,
+            },
+            format: target_format,
+            usage: usage_halo,
+            samples: SampleCount::One,
+            layers: 0,
+        };
         frame.commands.extend([
             Command::CreateTexture(self.h(BLUR_TEX_A), desc_a),
             Command::CreateTexture(self.h(BLUR_TEX_B), desc_b),
             Command::CreateTexture(self.h(BLUR_ROW_HALO), desc_row_halo),
             Command::CreateTexture(self.h(BLUR_COL_HALO), desc_col_halo),
+            Command::CreateTexture(self.h(BLUR_STRIPE_HALO), desc_stripe_halo),
             Command::CreateTextureView(self.h(BLUR_VIEW_A), self.h(BLUR_TEX_A)),
             Command::CreateTextureView(self.h(BLUR_VIEW_B), self.h(BLUR_TEX_B)),
             Command::CreateBuffer(
@@ -730,6 +742,7 @@ impl Resources {
                 Command::Destroy(Kind::Buffer, self.h(BLUR_UNIFORM_BUFFER)),
                 Command::Destroy(Kind::TextureView, self.h(BLUR_VIEW_A)),
                 Command::Destroy(Kind::TextureView, self.h(BLUR_VIEW_B)),
+                Command::Destroy(Kind::Texture, self.h(BLUR_STRIPE_HALO)),
                 Command::Destroy(Kind::Texture, self.h(BLUR_COL_HALO)),
                 Command::Destroy(Kind::Texture, self.h(BLUR_ROW_HALO)),
                 Command::Destroy(Kind::Texture, self.h(BLUR_TEX_A)),

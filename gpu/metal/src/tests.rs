@@ -434,6 +434,134 @@ fn a_refused_frame_leaves_the_discarded_record() {
     assert!(d.discarded.is_empty(), "each read texture is defined");
 }
 
+/// Discarded texture entries are keyed by `(texture_handle_index, mip_level)`,
+/// pruned on `Command::Destroy`, cleared on `lose_device`, and zeroed when
+/// discarded through a `CreateTextureViewMip` view.
+#[test]
+fn discarded_tracking_prunes_on_destroy_clears_on_loss_and_handles_mip_views() {
+    let mut d = device();
+    let desc = TextureDesc {
+        size: Size {
+            width: 8,
+            height: 8,
+        },
+        format: Format::Rgba8Unorm,
+        usage: TextureUsage::RENDER_ATTACHMENT
+            | TextureUsage::COPY_SRC
+            | TextureUsage::COPY_DST
+            | TextureUsage::TEXTURE_BINDING,
+        samples: SampleCount::One,
+        layers: 0,
+    };
+    // 1. Repeated create -> discard -> destroy must not leak `d.discarded`.
+    for i in 1..=8u32 {
+        let tex = Handle::new(i, 1);
+        let view = Handle::new(i, 1);
+        let f = frame(vec![
+            Command::CreateTexture(tex, desc.clone()),
+            Command::CreateTextureView(view, tex),
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view,
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(1.0); 4]),
+                    store: Store::Discard,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::EndRenderPass,
+            Command::Destroy(Kind::TextureView, Handle::new(view.index, view.generation)),
+            Command::Destroy(Kind::Texture, Handle::new(tex.index, tex.generation)),
+        ]);
+        d.submit(SubmissionId(u64::from(i)), &f);
+        let replies = d.poll();
+        assert!(
+            replies.iter().any(|r| r.body == ReplyBody::Committed),
+            "iteration {i}: {replies:?}"
+        );
+        assert!(
+            d.discarded.is_empty(),
+            "Command::Destroy must prune discarded set (iteration {i})"
+        );
+    }
+
+    // 2. Discarding a `CreateTextureViewMip` view records `(tex.index, base_mip)` and
+    //    subsequent ReadTexture on mip 0 zeroes mip 0 when discarded via mip-0 view, while
+    //    discarding mip 1 tracks `(tex.index, 1)` and clears on `lose_device`.
+    let mip_tex = Handle::new(20, 1);
+    let mip0_view = Handle::new(20, 1);
+    let mip1_view = Handle::new(21, 1);
+    let f = frame(vec![
+        Command::CreateMipTexture(mip_tex, desc, 3),
+        Command::CreateTextureViewMip {
+            handle: mip0_view,
+            texture: mip_tex,
+            base_mip: 0,
+            mip_count: 1,
+        },
+        Command::CreateTextureViewMip {
+            handle: mip1_view,
+            texture: mip_tex,
+            base_mip: 1,
+            mip_count: 1,
+        },
+        Command::BeginRenderPass(PassDesc {
+            colors: vec![ColorAttachment {
+                view: mip0_view,
+                resolve: None,
+                load: ColorLoad::Clear([Scalar::new(1.0); 4]),
+                store: Store::Discard,
+            }],
+            depth: None,
+            reads: vec![],
+            pass: 0,
+        }),
+        Command::EndRenderPass,
+        Command::BeginRenderPass(PassDesc {
+            colors: vec![ColorAttachment {
+                view: mip1_view,
+                resolve: None,
+                load: ColorLoad::Clear([Scalar::new(1.0); 4]),
+                store: Store::Discard,
+            }],
+            depth: None,
+            reads: vec![],
+            pass: 1,
+        }),
+        Command::EndRenderPass,
+    ]);
+    d.submit(SubmissionId(20), &f);
+    assert!(d.poll().iter().any(|r| r.body == ReplyBody::Committed));
+    assert!(d.discarded.contains(&(20, 0)));
+    assert!(d.discarded.contains(&(20, 1)));
+
+    // Reading mip 0 via ReadTexture defines `(20, 0)` (zeroed), leaving `(20, 1)` discarded.
+    let read_f = frame(vec![Command::ReadTexture {
+        texture: mip_tex,
+        into: 9,
+    }]);
+    d.submit(SubmissionId(21), &read_f);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut got = None;
+    while got.is_none() {
+        for reply in d.poll() {
+            if let ReplyBody::Readback { id: 9, bytes, .. } = reply.body {
+                got = Some(bytes);
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert!(got.unwrap().iter().all(|&b| b == 0));
+    assert!(!d.discarded.contains(&(20, 0)));
+    assert!(d.discarded.contains(&(20, 1)));
+
+    // 3. `lose_device` clears any remaining discarded entries.
+    d.lose_device();
+    assert!(d.discarded.is_empty());
+}
+
 #[allow(dead_code)]
 #[path = "../../wgpu/tests/fixtures/render_modes.rs"]
 pub(super) mod modes;

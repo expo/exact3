@@ -66,6 +66,8 @@ pub(super) struct Preflight<'a> {
     compute_pipeline: Option<u32>,
     compute_groups: Slots<(u32, u32)>,
     compute_checked: bool,
+    /// Surfaces already presented in this frame (forbidding duplicate surface presents per frame).
+    presented_surfaces: std::collections::BTreeSet<u32>,
     pass: Pass,
 }
 
@@ -88,6 +90,7 @@ impl<'a> Preflight<'a> {
             compute_groups: Slots::default(),
             compute_checked: false,
             buffer_sizes: BTreeMap::new(),
+            presented_surfaces: std::collections::BTreeSet::new(),
             pass: Pass::default(),
         }
     }
@@ -241,6 +244,11 @@ impl<'a> Preflight<'a> {
             Present {
                 target: PresentTarget::Surface { surface, texture },
             } => {
+                if !self.presented_surfaces.insert(surface.0) {
+                    return Err(
+                        "Vulkan surface presented twice; fix: present once per frame".into(),
+                    );
+                }
                 let d = view.texture(texture)?;
                 let fits = |src: Size, dst: Size| {
                     src.width > 0
@@ -338,7 +346,7 @@ impl<'a> Preflight<'a> {
                     .or_else(|| desc.depth.as_ref().map(|a| a.view))
                     .ok_or("empty render pass; fix: attach color or depth")?;
                 let attachment = view.attachment(&first)?;
-                let size = attachment.size;
+                let size = view.attachment_size(&first)?;
                 if desc.colors.len() > limits.max_color_attachments as usize
                     || size.width > limits.max_framebuffer_width
                     || size.height > limits.max_framebuffer_height

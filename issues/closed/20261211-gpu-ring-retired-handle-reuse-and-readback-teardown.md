@@ -1,6 +1,7 @@
 # `gpu/ring`: Release `RingDevice` allows reusing retired handle indices, and `#readback` lacks teardown guards and `try/catch` around `unmap()`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Removed `&& !entry.retired` from the release handle collision check in `gpu/ring/ring.mjs` so retired handle indices cannot be recreated within the same generation, and guarded `#readback` fulfillment, rejection, and `.finally()` `unmap()`/`destroy()` with `!this.#closed && epoch === this.#epoch` and `try/catch` matching `readBuffer`. Verified by `gpu/ring/tests/refusals.test.mjs` and `gpu/ring/tests/upload-fixes.test.mjs`.
 **Systems:** gpu (`gpu/ring/ring.mjs`)
 **Author:** audit
 **Date:** 2026-12-11

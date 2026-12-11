@@ -1,6 +1,7 @@
 # `gpu/painter`: `atlas_capacity` underflows `u32` (debug panic / release 2 MiB wrap) when solid spans follow cold glyphs
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Guarded `atlas_capacity` in `gpu/painter/src/gpu.rs` with checked addition/alignment and `saturating_sub`, and added staging-budget flush checks before encoding solid spans, destination-reading groups, and masked blur tiles in `gpu/painter/src/encode.rs`. Verified by `gpu/painter/src/gpu_tests.rs::solid_spans_following_cold_glyphs_flush_before_atlas_capacity_underflows`.
 **Systems:** gpu (`gpu/painter/src/gpu.rs`, `gpu/painter/src/encode.rs`)
 **Author:** audit
 **Date:** 2026-12-11

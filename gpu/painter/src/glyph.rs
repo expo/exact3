@@ -392,6 +392,14 @@ impl ShelfAtlas {
         }
     }
 
+    fn rebind_submission(&mut self, old: u64, new: u64) {
+        for s in &mut self.shelves {
+            if s.last_submission == old {
+                s.last_submission = new;
+            }
+        }
+    }
+
     fn touch(&mut self, shelf: usize, submission: u64) {
         self.use_clock += 1;
         let s = &mut self.shelves[shelf];
@@ -587,6 +595,11 @@ impl GlyphAtlasCache {
         self.alpha.clear();
         self.color.clear();
         self.pending_uploads.clear();
+    }
+
+    pub(crate) fn rebind_submission(&mut self, old: u64, new: u64) {
+        self.alpha.rebind_submission(old, new);
+        self.color.rebind_submission(old, new);
     }
 
     pub fn cached_count(&self) -> usize {

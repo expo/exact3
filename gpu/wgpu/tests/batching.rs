@@ -637,6 +637,58 @@ fn parallel_pipeline_batch_refuses_wgpu_validation_error_with_exact_index() {
         _ => None,
     });
     assert_eq!(intact, Some([7u8; 16].as_slice()));
+
+    // Stress parallel pipeline batches with 8 pipelines (mixing valid and invalid) across
+    // repeated submissions to verify device-wide error scopes never race, leak uncaptured
+    // Faults, or misattribute the earliest failing `command_index`.
+    for round in 0..8u64 {
+        let mut stress = Frame {
+            commands: Vec::new(),
+            bytes: Vec::new(),
+        };
+        let wgsl = push_bytes(&mut stress, color_shader().as_bytes());
+        let vs = push_bytes(&mut stress, b"vs_main");
+        let fs_r = push_bytes(&mut stress, b"fs_red");
+        let fs_bad = push_bytes(&mut stress, b"fs_bad_u32");
+        let base = 200 + (round as u32) * 16;
+        stress.commands.extend([
+            Command::CreateShaderModule(h(base), wgsl, Capabilities::default()),
+            Command::CreatePipelineLayout(h(base), vec![]),
+        ]);
+        let bad_slot = (round as u32) % 6 + 1;
+        for slot in 0..8u32 {
+            let fs = if slot == bad_slot || slot == 7 {
+                fs_bad
+            } else {
+                fs_r
+            };
+            stress.commands.push(Command::CreateRenderPipeline(
+                h(base + slot),
+                pipeline_desc(h(base), h(base), vs, fs),
+            ));
+        }
+        dev.submit(SubmissionId(10 + round), &stress);
+        let replies = drain(&mut dev);
+        assert!(
+            !replies.iter().any(|r| matches!(
+                r.body,
+                ReplyBody::Fault { .. } | ReplyBody::Committed | ReplyBody::PipelineReady(_)
+            )),
+            "round {round} leaked Fault/Committed/PipelineReady: {replies:?}"
+        );
+        let refused = replies
+            .iter()
+            .find_map(|r| match &r.body {
+                ReplyBody::Refused(e) => Some(e),
+                _ => None,
+            })
+            .expect("Refused reply present");
+        assert_eq!(
+            refused.command_index,
+            2 + bad_slot,
+            "round {round} must attribute earliest failing command index"
+        );
+    }
 }
 
 #[test]
@@ -676,16 +728,18 @@ fn batched_pass_validation_fault_reports_scoped_submission_and_command_index() {
     dev.submit(SubmissionId(1), &setup);
     let _ = drain(&mut dev);
 
-    // Case A: trailing batched pass with out-of-bounds scissor (fails in CommandEncoder::finish).
+    // Case A: trailing batched pass with out-of-bounds viewport (fails in CommandEncoder::finish).
     let trailing = Frame {
         commands: vec![
             Command::BeginRenderPass(render_pass(0, h(0))),
             Command::SetPipeline(h(0)),
-            Command::SetScissor(Rect {
-                x: 0,
-                y: 0,
-                width: 16,
-                height: 16,
+            Command::SetViewport(Viewport {
+                x: Scalar::new(0.0),
+                y: Scalar::new(0.0),
+                width: Scalar::new(16384.0),
+                height: Scalar::new(16384.0),
+                min_depth: Scalar::new(0.0),
+                max_depth: Scalar::new(1.0),
             }),
             Command::Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
             Command::EndRenderPass,
@@ -712,11 +766,13 @@ fn batched_pass_validation_fault_reports_scoped_submission_and_command_index() {
         commands: vec![
             Command::BeginRenderPass(render_pass(0, h(0))),
             Command::SetPipeline(h(0)),
-            Command::SetScissor(Rect {
-                x: 0,
-                y: 0,
-                width: 16,
-                height: 16,
+            Command::SetViewport(Viewport {
+                x: Scalar::new(0.0),
+                y: Scalar::new(0.0),
+                width: Scalar::new(16384.0),
+                height: Scalar::new(16384.0),
+                min_depth: Scalar::new(0.0),
+                max_depth: Scalar::new(1.0),
             }),
             Command::Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
             Command::EndRenderPass,

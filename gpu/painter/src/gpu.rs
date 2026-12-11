@@ -104,10 +104,16 @@ pub(crate) fn fits(instances: u32, atlas: u32) -> bool {
     instances + STRIDE <= MIB / 2 && atlas <= atlas_capacity(instances + STRIDE)
 }
 
-/// The coverage bytes a submission's staging holds beside `used` instance bytes.
+/// The coverage bytes a submission's staging holds beside `used` instance and glyph upload bytes.
 pub(crate) fn atlas_capacity(used: u32) -> u32 {
     let dim = ATLAS_DIM;
-    ((MIB - (used + 16).next_multiple_of(16384)) / dim.max(256) * dim.max(256)).min(dim * dim / 2)
+    let Some(reserved) = used
+        .checked_add(16)
+        .and_then(|v| v.checked_next_multiple_of(16384))
+    else {
+        return 0;
+    };
+    (MIB.saturating_sub(reserved) / dim.max(256) * dim.max(256)).min(dim * dim / 2)
 }
 
 /// `spans` split into the runs of full coverage, which carry no bytes, and
@@ -708,6 +714,35 @@ impl Painter {
         SubmissionId(id)
     }
 
+    fn on_device_lost(&mut self) {
+        self.resources = None;
+        self.pipelines = 0;
+        self.scratch = false;
+        self.glyph_ready = false;
+        self.blur_ready = false;
+        self.slots = [None; 2];
+        self.making.clear();
+        self.glyph_cache.clear();
+        self.trimming = false;
+        self.creating = None;
+        self.retiring = None;
+        self.fatal = true;
+        self.fault = Some("device lost; rebuild the painter".into());
+    }
+
+    fn undo_making(&mut self, submission: SubmissionId) {
+        if let Some(k) = self.making.iter().position(|m| m.0 == submission) {
+            let (_, created) = self.making.remove(k);
+            self.pipelines &= !created.pipelines;
+            self.scratch &= !created.scratch;
+            if created.glyph {
+                self.glyph_ready = false;
+                self.glyph_cache.clear();
+            }
+            self.blur_ready &= !created.blur;
+        }
+    }
+
     /// Process replies from an external executor (for `Frame`-producing callers such as
     /// `game/` `World::replies` that do not pass `&mut impl Device` to `Painter`).
     pub fn observe_replies(
@@ -716,27 +751,11 @@ impl Painter {
     ) -> Result<(), String> {
         for reply in replies {
             if matches!(reply.body, ReplyBody::DeviceLost { .. }) {
-                self.resources = None;
-                self.slots = [None; 2];
-                self.making.clear();
-                self.glyph_cache.clear();
-                self.creating = None;
-                self.retiring = None;
-                self.fatal = true;
-                self.fault = Some("device lost; rebuild the painter".into());
+                self.on_device_lost();
             }
             if let Some(k) = self.making.iter().position(|m| m.0 == reply.submission) {
                 match reply.body {
-                    ReplyBody::Refused(_) => {
-                        let (_, created) = self.making.remove(k);
-                        self.pipelines &= !created.pipelines;
-                        self.scratch &= !created.scratch;
-                        if created.glyph {
-                            self.glyph_ready = false;
-                            self.glyph_cache.clear();
-                        }
-                        self.blur_ready &= !created.blur;
-                    }
+                    ReplyBody::Refused(_) => self.undo_making(reply.submission),
                     ReplyBody::Committed => {
                         self.making.remove(k);
                     }
@@ -1001,6 +1020,9 @@ impl Painter {
         if self.creating == Some(old_id) {
             self.creating = Some(new_id);
         }
+        if self.retiring == Some(old_id) {
+            self.retiring = Some(new_id);
+        }
         for (id, _) in &mut self.making {
             if *id == old_id {
                 *id = new_id;
@@ -1011,6 +1033,7 @@ impl Painter {
                 *slot = Some(new_id);
             }
         }
+        self.glyph_cache.rebind_submission(old_id.0, new_id.0);
         if replay.last == Some(old_id) {
             replay.last = Some(new_id);
         }
@@ -1027,42 +1050,39 @@ impl Painter {
     /// Observe replies when embedded in a host (`exact-game-mount`) that assigns its own
     /// monotonic `SubmissionId`s. Completes any flight slot whose `ReadTexture { into }` tag
     /// matches a `ReplyBody::Readback { id, .. }` (even when `reply.submission != id`), and
-    /// clears `creating` / `making` on any matching or newer `Committed` reply.
+    /// settles `creating` / `making` / `retiring` only for matching submission IDs.
     pub fn observe_embedded_replies(&mut self, replies: &[Reply]) -> Result<(), String> {
         for reply in replies {
             if matches!(reply.body, ReplyBody::DeviceLost { .. }) {
-                self.resources = None;
-                self.slots = [None; 2];
-                self.making.clear();
-                self.glyph_cache.clear();
-                self.creating = None;
-                self.retiring = None;
-                self.fatal = true;
-                self.fault = Some("device lost; rebuild the painter".into());
+                self.on_device_lost();
                 continue;
             }
+            let sub = reply.submission;
             match &reply.body {
                 ReplyBody::Readback { id, .. } => {
+                    let tag = SubmissionId(*id);
                     if let Some(i) = self
                         .slots
                         .iter()
-                        .position(|s| *s == Some(SubmissionId(*id)))
+                        .position(|s| *s == Some(tag) || *s == Some(sub))
                     {
                         self.slots[i] = None;
                     }
-                    if self.creating == Some(SubmissionId(*id)) {
+                    if self.creating == Some(tag) || self.creating == Some(sub) {
                         self.creating = None;
                     }
-                    if let Some(k) = self.making.iter().position(|m| m.0 == SubmissionId(*id)) {
+                    if let Some(k) = self.making.iter().position(|m| m.0 == tag || m.0 == sub) {
                         self.making.remove(k);
                     }
                 }
                 ReplyBody::Committed => {
-                    // Submissions run in FIFO order on the single queue: a committed reply means
-                    // any pending creation encoded before it has already been submitted.
-                    self.creating = None;
-                    self.making.clear();
-                    if self.retiring.is_some() {
+                    if self.creating == Some(sub) {
+                        self.creating = None;
+                    }
+                    if let Some(k) = self.making.iter().position(|m| m.0 == sub) {
+                        self.making.remove(k);
+                    }
+                    if self.retiring == Some(sub) {
                         self.retiring = None;
                         self.trimming = false;
                         self.resources = None;
@@ -1071,20 +1091,26 @@ impl Painter {
                     }
                 }
                 ReplyBody::Refused(e) => {
-                    if let Some((_, created)) = self.making.pop() {
-                        self.pipelines &= !created.pipelines;
-                        self.scratch &= !created.scratch;
-                        if created.glyph {
-                            self.glyph_ready = false;
-                            self.glyph_cache.clear();
-                        }
-                        self.blur_ready &= !created.blur;
+                    let slot = self.slots.iter().position(|s| *s == Some(sub));
+                    let retiring = self.retiring == Some(sub);
+                    let creating = self.creating == Some(sub);
+                    let making = self.making.iter().any(|m| m.0 == sub);
+                    if slot.is_none() && !retiring && !creating && !making {
+                        continue;
                     }
-                    if self.creating.take().is_some() {
+                    self.undo_making(sub);
+                    if let Some(i) = slot {
+                        self.slots[i] = None;
+                    }
+                    if creating {
                         self.resources = None;
                         self.glyph_cache.clear();
+                        self.creating = None;
                     }
-                    self.slots = [None; 2];
+                    if retiring {
+                        self.fatal = true;
+                        self.retiring = None;
+                    }
                     self.fault = Some(e.reason.clone());
                 }
                 ReplyBody::Fault { reason, .. } => {
@@ -1107,6 +1133,7 @@ impl Painter {
         self.glyph_cache.clear();
         self.making.clear();
         self.slots = [None; 2];
+        self.other.clear();
         self.trimming = false;
         self.creating = None;
         self.retiring = None;
