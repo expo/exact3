@@ -488,81 +488,48 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
             "      view height=10\n        view height=4\n        view height=6\n".repeat(following)
         );
         let plan = contract::compile(&source).unwrap();
-        for seed in [false, true] {
-            let viewport = Viewport {
-                width: 320.,
-                height: 640.,
-                font: 16.,
-            };
-            let host_inputs = HostInputs {
-                viewport,
-                platform: Box::new(Grid),
-                column: exact_kernel_style::style::metrics::Column::Web,
-            };
-            let mut host = CoreEngine::new(&plan, 1, host_inputs).unwrap();
-            host.open("/").unwrap();
-            let cold = host.take_revision().unwrap().unwrap();
-            let h = cold.header;
-            host.acknowledge(Acknowledgement::new(1, h.revision, h.generation));
-            let Answered::Node(Some(node)) = host
-                .sync(Question::Find {
-                    test_id: "edit".into(),
-                })
-                .unwrap()
-            else {
-                panic!("missing editor")
-            };
-            let text = Event::Text {
-                node,
-                text: "ab".into(),
-            };
-            assert_eq!(host.post(text), Verdict::Queued);
-            assert_eq!(host.run(), Verdict::Accepted);
-            let before = host.view.last.as_ref().unwrap().tables.items.clone();
-            let start = Instant::now();
-            if seed {
-                // The adapter's in-place update, given a frame that is new at every call, so
-                // every visited row reads as moved.
-                let core = &host.session.as_ref().unwrap().style_reader();
-                let updates = core.pending_updates().unwrap();
-                let calls = std::cell::Cell::new(0u32);
-                let frame = |_: &_| {
-                    calls.set(calls.get() + 1);
-                    [calls.get() as f32; 4]
-                };
-                let mut numbers = host.view.numbers.clone();
-                let last = host.view.last.as_ref().unwrap();
-                let next = host.view.sites.update(
-                    core,
-                    &mut numbers,
-                    last,
-                    updates,
-                    frame,
-                    &host.view.entries,
-                );
-                host.view.last = Some(next.unwrap());
-            } else {
-                host.take_revision().unwrap().unwrap();
-            }
-            let elapsed = start.elapsed();
-            let last = host.view.last.as_ref().unwrap();
-            let changed = before
-                .iter()
-                .zip(&last.tables.items)
-                .filter(|(a, b)| a != b)
-                .count();
-            let republished = last.rows.republished();
-            println!(
-                "{following} following subtrees, seed {seed}: {republished} rows republished, {changed} changed, in {} us",
-                elapsed.as_micros()
-            );
-            // The edited text, its moved siblings and the column; the root fills the viewport.
-            assert_eq!(changed, following + 2);
-            assert_eq!(republished == changed, !seed);
-            if !seed {
-                in_place_equals_rebuild(&mut host);
-            }
-        }
+        let viewport = Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        };
+        let host_inputs = HostInputs {
+            viewport,
+            platform: Box::new(Grid),
+            column: exact_kernel_style::style::metrics::Column::Web,
+        };
+        let mut host = CoreEngine::new(&plan, 1, host_inputs).unwrap();
+        host.open("/").unwrap();
+        let cold = host.take_revision().unwrap().unwrap();
+        let h = cold.header;
+        host.acknowledge(Acknowledgement::new(1, h.revision, h.generation));
+        let Answered::Node(Some(node)) = host
+            .sync(Question::Find {
+                test_id: "edit".into(),
+            })
+            .unwrap()
+        else {
+            panic!("missing editor")
+        };
+        let text = Event::Text {
+            node,
+            text: "ab".into(),
+        };
+        assert_eq!(host.post(text), Verdict::Queued);
+        assert_eq!(host.run(), Verdict::Accepted);
+        let before = host.view.last.as_ref().unwrap().tables.items.clone();
+        let republished = host.take_revision().unwrap().unwrap().nodes.len();
+        let last = host.view.last.as_ref().unwrap();
+        let changed = before
+            .iter()
+            .zip(&last.tables.items)
+            .filter(|(a, b)| a != b)
+            .count();
+        // The edited text, its moved siblings and the column; the root fills the viewport,
+        // and the rows under each sibling keep their places in it.
+        assert_eq!(changed, following + 2);
+        assert_eq!(republished, changed);
+        in_place_equals_rebuild(&mut host);
     }
 }
 

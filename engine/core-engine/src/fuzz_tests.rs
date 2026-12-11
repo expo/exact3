@@ -994,7 +994,7 @@ pub(crate) fn idle(e: &CoreEngine, held: bool) -> bool {
 }
 
 /// The publisher's kept projection against a whole projection of the same session: the
-/// whole rows index (each row's place and origins, and no other row) and the keyed and
+/// whole rows index (each row's place, and no other row) and the keyed and
 /// back-action indices.
 fn kept_projection(e: &CoreEngine) -> Option<String> {
     let (session, last) = (e.session.as_ref()?, e.view.last.as_ref()?);
@@ -1010,7 +1010,7 @@ fn kept_projection(e: &CoreEngine) -> Option<String> {
     if numbers != e.view.numbers {
         return Some("a whole projection numbers a node the kept numbers lack".into());
     }
-    // The whole index, origins and surplus rows included.
+    // The whole index, surplus rows included.
     let (kept, rebuilt) = (last.rows.image(), whole.rows.image());
     if kept != rebuilt {
         let (a, b) = (kept.iter(), rebuilt.iter());

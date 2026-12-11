@@ -9,7 +9,7 @@ use super::*;
 use crate::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::scene_delta::PendingChange;
-use exact_core::scene_names::{StagedNumbers, StagedOrigins};
+use exact_core::scene_names::StagedNumbers;
 use exact_scene::Table;
 use exact_scene::{Entry, Removal, Rows, Sides};
 
@@ -49,10 +49,9 @@ enum Slot {
     Fresh(core::ops::Range<usize>),
 }
 
-/// A created node: its row and published frame, its item and its side rows.
+/// A created node: its row, its item and its side rows.
 struct Fresh {
     row: TextNode,
-    frame: [f32; 4],
     item: Item,
     sides: Sides,
 }
@@ -60,7 +59,6 @@ struct Fresh {
 /// A structural revision's rows, held beside the last projection until it is published.
 pub(crate) struct Built {
     numbers: StagedNumbers,
-    origins: StagedOrigins,
     splices: Vec<Splice>,
     fresh: Vec<Fresh>,
     /// Each rebuilt held node: its place, number, record, new child list and side rows.
@@ -238,7 +236,7 @@ impl Built {
     }
 
     /// Install the revision's rows in the last projection once it is published: the host
-    /// numbers, the origins, the rebuilt and removed rows, each splice, and the place of
+    /// numbers, the rebuilt and removed rows, each splice, and the place of
     /// every row a splice moved.
     pub(crate) fn install(
         self,
@@ -248,7 +246,6 @@ impl Built {
         #[cfg(exact_native)] pushed: &BTreeSet<u64>,
     ) -> Result<(), String> {
         numbers.install(self.numbers).map_err(fault)?;
-        last.rows.install(self.origins);
         let tables = &mut last.tables;
         for (i, node, record, children, fresh) in self.rebuilt {
             tables.items[i].node = record;
@@ -279,7 +276,7 @@ impl Built {
             };
         }
         let mut fresh: Vec<Option<Fresh>> = self.fresh.into_iter().map(Some).collect();
-        let mut placed = alloc::collections::BTreeMap::new();
+        let mut placed = BTreeSet::new();
         // A child moved within its parent can leave one splice for another: every splice
         // takes its items before any splice moves them.
         let mut taken = Vec::with_capacity(self.splices.len());
@@ -301,7 +298,7 @@ impl Built {
                             false => f,
                         };
                         crate::carried::merge_sides(&mut tables.sides, f.sides);
-                        placed.insert(f.row.id, (f.row, f.frame));
+                        placed.insert(f.row.id);
                         run.push(f.item);
                     }
                 }
@@ -358,15 +355,14 @@ impl Built {
             visited += 1;
             let n = tables.items[i].node.node;
             let id = numbers.id(n).ok_or("a published number names no node")?;
-            if let Some((row, frame)) = placed.remove(&id) {
-                last.rows.insert(&row, i, frame);
-            } else if last.rows.index(id).is_some_and(|at| at != i) {
+            if placed.remove(&id) {
+                last.rows.insert(id, i);
+            } else {
                 #[cfg(test)]
                 if self.defects.unshifted {
                     continue;
                 }
-                last.rows.place(id, i).map_err(fault)?;
-                shifted += 1;
+                shifted += u64::from(last.rows.place(id, i));
             }
         }
         if !placed.is_empty() {
@@ -448,7 +444,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut staged = StagedNumbers::default();
         let mut built = Built {
             numbers: StagedNumbers::default(),
-            origins: StagedOrigins::default(),
             splices: Vec::new(),
             fresh: Vec::new(),
             rebuilt: Vec::new(),
@@ -696,13 +691,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Ok(None);
         }
         built.removed.sort_unstable();
-        // The rows the delta updates and the rows whose published frame they move.
-        let frame = |row: &TextNode| core.host_frame(row);
-        let fresh = |id: SlotId| created.contains(&id);
-        let (changes, origins) = (last.rows)
-            .staged(&reader, change.updated, frame, fresh)
-            .map_err(fault)?;
-        built.origins = origins;
+        let changes = last.rows.changes(change.updated).map_err(fault)?;
         let mut rows: alloc::collections::BTreeMap<SlotId, (usize, TextNode)> = (changes
             .into_iter())
         .map(|(i, row)| (row.id, (i, row)))
@@ -838,13 +827,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut sides = Sides::default();
             let item = self.row(core, host, &mut sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
-            let frame = core.host_frame(&row);
-            built.fresh.push(Fresh {
-                row,
-                frame,
-                item,
-                sides,
-            });
+            built.fresh.push(Fresh { row, item, sides });
         }
         Ok(Some(start..built.fresh.len()))
     }

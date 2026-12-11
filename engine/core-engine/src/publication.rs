@@ -287,7 +287,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if KEYED {
                 keyed.walked_with_key(&host, row_key);
             }
-            rows.insert(&host.row, tables.items.len(), core.host_frame(&host.row));
+            rows.insert(host.row.id, tables.items.len());
             if let Some((outlet, key)) = host.outlet.zip(row_key) {
                 if key == exact_route::PLACEHOLDER_VISIT_BIT {
                     for (&visit, (entry, _)) in tables.sides.entries.iter_mut() {
@@ -563,7 +563,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &mut NodeNumbers,
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
-        frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
         entries: &routing::Entries,
     ) -> Result<Projection, String> {
         let _ = entries;
@@ -597,7 +596,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             updates.extend(extras);
             updates
         };
-        let changes = next.rows.changes(&reader, updates, frame);
+        let changes = next.rows.changes(updates);
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut next.tables.items[at].children);
@@ -658,19 +657,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &mut NodeNumbers,
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
-        frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
         navigation: bool,
     ) -> Result<Option<Staged>, String> {
         if !self.keeps_stacking(core, last, &updates) {
             return Ok(None);
         }
         let reader = core.reader();
-        let (changes, origins) = last
-            .rows
-            .staged(&reader, updates, frame, |_| false)
-            .map_err(fault)?;
+        let changes = last.rows.changes(updates).map_err(fault)?;
         let mut staged = Staged {
-            origins,
             records: Vec::new(),
             items: Vec::new(),
             rows: exact_scene::Sides::default(),
@@ -1267,7 +1261,6 @@ impl<const SELECT: u32> Sites<SELECT> {
 /// The rows the pending delta rebuilds, held beside the last projection until the revision
 /// they make is published.
 pub(super) struct Staged {
-    origins: exact_core::scene_names::StagedOrigins,
     /// Changed node records (`(at, record)`).
     records: Vec<(usize, Node)>,
     /// The records that changed, in preorder, with their children.
@@ -1296,7 +1289,6 @@ impl Staged {
         rows: exact_scene::Sides,
         removals: &[exact_scene::Removal],
     ) {
-        last.rows.install(self.origins);
         for (at, record) in self.records {
             last.tables.items[at].node = record;
         }
@@ -1313,7 +1305,6 @@ impl Staged {
         rows: &exact_scene::Sides,
         removals: &[exact_scene::Removal],
     ) {
-        last.rows.install(self.origins);
         for (at, record) in self.records {
             last.tables.items[at].node = record;
             if at < producer_tables.items.len() {

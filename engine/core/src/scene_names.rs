@@ -376,46 +376,29 @@ impl NodeNumbers {
 
 pub mod navigation;
 
-/// The host frame a row was published with. A host frame sums its ancestors' origins
-/// in binary32, so a descendant's can change by one unit when only an ancestor moves:
-/// such a descendant is republished, and one whose host frame is unchanged is not.
+/// Where each published row is among the published items. A host frame is in its parent's
+/// space, so a row is published again only when its own record changes.
 #[derive(Default, Clone)]
-pub struct PublishedRows(Directory<(usize, [[u32; 2]; 2])>, usize);
+pub struct PublishedRows(Directory<usize>);
 impl PublishedRows {
-    /// How many rows the last [`Self::changes`] returned.
-    pub fn republished(&self) -> usize {
-        self.1
-    }
-    /// The row's own origin in its parent and its published host origin.
-    fn origins(row: &crate::scene_delta::TextNode, frame: [f32; 4]) -> [[u32; 2]; 2] {
-        let [x, y, ..] = row.frame();
-        [
-            [x.to_bits(), y.to_bits()],
-            [frame[0].to_bits(), frame[1].to_bits()],
-        ]
-    }
-    pub fn insert(&mut self, row: &crate::scene_delta::TextNode, index: usize, frame: [f32; 4]) {
-        self.0
-            .put(row.id.bits(), (index, Self::origins(row, frame)));
+    pub fn insert(&mut self, id: SlotId, index: usize) {
+        self.0.put(id.bits(), index);
     }
     /// Where the row is among the published items.
     pub fn index(&self, id: SlotId) -> Option<usize> {
-        self.0.get(id.bits()).map(|r| r.0)
+        self.0.get(id.bits()).copied()
     }
-    /// Move a published row to `index`, keeping its origins.
-    pub fn place(&mut self, id: SlotId, index: usize) -> Result<(), crate::CoreFault> {
-        let row = self
-            .0
+    /// Move a published row to `index`; returns whether it was elsewhere.
+    pub fn place(&mut self, id: SlotId, index: usize) -> bool {
+        self.0
             .get_mut(id.bits())
-            .ok_or(crate::CoreFault::StaleSlot)?;
-        row.0 = index;
-        Ok(())
+            .is_some_and(|at| core::mem::replace(at, index) != index)
     }
-    /// Every published row, by slot: its place and origins. For a check that compares the
-    /// whole index, surplus rows included.
+    /// Every published row, by slot, with its place. For a check that compares the whole
+    /// index, surplus rows included.
     #[doc(hidden)]
-    pub fn image(&self) -> Vec<(u64, usize, [[u32; 2]; 2])> {
-        let mut rows: Vec<_> = self.0.iter().map(|(k, &(i, o))| (k, i, o)).collect();
+    pub fn image(&self) -> Vec<(u64, usize)> {
+        let mut rows: Vec<_> = self.0.iter().map(|(k, &i)| (k, i)).collect();
         rows.sort_unstable();
         rows
     }
@@ -423,93 +406,13 @@ impl PublishedRows {
     pub fn remove(&mut self, id: SlotId) {
         self.0.remove(id.bits());
     }
-    /// `frame` is the host frame the adapter publishes for a row.
+    /// Each updated row with its place.
     pub fn changes(
-        &mut self,
-        reader: &crate::scene_delta::ReaderProjection,
-        updates: Vec<crate::scene_delta::TextNode>,
-        frame: impl Fn(&crate::scene_delta::TextNode) -> [f32; 4],
-    ) -> Result<Vec<(usize, crate::scene_delta::TextNode)>, crate::CoreFault> {
-        let (rows, staged) = self.staged(reader, updates, frame, |_| false)?;
-        self.install(staged);
-        Ok(rows)
-    }
-    /// The rows [`Self::changes`] returns, with the origins it would record held apart
-    /// until [`Self::install`]: a publication refused after this leaves the rows as they
-    /// were. A descendant `fresh` names is published whole by its caller and skipped.
-    pub fn staged(
         &self,
-        reader: &crate::scene_delta::ReaderProjection,
-        mut updates: Vec<crate::scene_delta::TextNode>,
-        frame: impl Fn(&crate::scene_delta::TextNode) -> [f32; 4],
-        fresh: impl Fn(SlotId) -> bool,
-    ) -> Result<(Vec<(usize, crate::scene_delta::TextNode)>, StagedOrigins), crate::CoreFault> {
-        let mut puts = Vec::new();
-        let mut moved = Vec::new();
-        for row in &updates {
-            let key = row.id.bits();
-            let &(index, before) = self.0.get(key).ok_or(crate::CoreFault::StaleSlot)?;
-            let after = Self::origins(row, frame(row));
-            if before != after {
-                puts.push((key, (index, after)));
-            }
-            // A row whose own origin moved changes every descendant's ancestor sum.
-            if before[0] != after[0] {
-                moved.push(row.id);
-            }
-        }
-        if !moved.is_empty() {
-            let mut seen: alloc::collections::BTreeSet<_> =
-                updates.iter().map(|row| row.id).collect();
-            let mut stack = moved;
-            let mut children = Vec::new();
-            while let Some(id) = stack.pop() {
-                let order = reader.child_order(id);
-                children.clear();
-                order.children(0, order.len(), &mut children);
-                for &child in &children {
-                    if fresh(child) {
-                        continue;
-                    }
-                    stack.push(child);
-                    if seen.contains(&child) {
-                        continue;
-                    }
-                    let row = reader.get(child).ok_or(crate::CoreFault::StaleSlot)?;
-                    let key = child.bits();
-                    let &(index, before) = self.0.get(key).ok_or(crate::CoreFault::StaleSlot)?;
-                    let after = Self::origins(&row, frame(&row));
-                    if before[1] != after[1] {
-                        puts.push((key, (index, after)));
-                        seen.insert(child);
-                        updates.push(row);
-                    }
-                }
-            }
-        }
-        let count = updates.len();
-        let rows = updates
-            .into_iter()
-            .map(|row| {
-                let index = self
-                    .0
-                    .get(row.id.bits())
-                    .ok_or(crate::CoreFault::StaleSlot)?
-                    .0;
-                Ok((index, row))
-            })
-            .collect::<Result<_, crate::CoreFault>>()?;
-        Ok((rows, StagedOrigins(puts, count)))
-    }
-    /// Record origins a [`Self::staged`] change held apart.
-    pub fn install(&mut self, staged: StagedOrigins) {
-        for (key, value) in staged.0 {
-            self.0.put(key, value);
-        }
-        self.1 = staged.1;
+        updates: Vec<crate::scene_delta::TextNode>,
+    ) -> Result<Vec<(usize, crate::scene_delta::TextNode)>, crate::CoreFault> {
+        (updates.into_iter())
+            .map(|row| Ok((self.index(row.id).ok_or(crate::CoreFault::StaleSlot)?, row)))
+            .collect()
     }
 }
-
-/// Origins a staged change records once its publication succeeds.
-#[derive(Default)]
-pub struct StagedOrigins(Vec<(u64, (usize, [[u32; 2]; 2]))>, usize);

@@ -270,14 +270,12 @@ where
             && self.view.last.as_ref().is_some_and(|l| l.nav.is_none())
         {
             if let (Some(change), Some(last)) = (change.as_ref(), &self.view.last) {
-                let frame = |row: &_| core.host_frame(row);
                 let mut staged_numbers = self.view.numbers.clone();
                 if let Some(mut staged) = self.view.sites.update_in_place(
                     core,
                     &mut staged_numbers,
                     last,
                     change.updated.clone(),
-                    frame,
                     EDITS,
                 )? {
                     let roots = last.tables.roots.clone();
@@ -354,13 +352,11 @@ where
             (Some(change), Some(last), _)
                 if !structural && self.view.sites.keeps_stacking(core, last, &change.updated) =>
             {
-                let frame = |row: &_| core.host_frame(row);
                 self.view.sites.update(
                     core,
                     &mut numbers,
                     last,
                     change.updated,
-                    frame,
                     &self.view.entries,
                 )?
             }
@@ -546,13 +542,11 @@ where
         if let (Some(updates), Some(last)) = (updates, &self.view.last) {
             #[cfg(test)]
             let before = self.view.numbers.clone();
-            let frame = |row: &_| core.host_frame(row);
             let staged = self.view.sites.update_in_place(
                 core,
                 &mut self.view.numbers,
                 last,
                 updates,
-                frame,
                 EDITS,
             )?;
             if let Some(mut staged) = staged {
