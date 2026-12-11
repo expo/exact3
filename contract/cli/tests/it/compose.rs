@@ -496,8 +496,8 @@ fn a_runner_source_called_as_a_function_says_to_declare_it() {
 fn an_unsupported_logical_box_property_names_the_available_longhands() {
     for (attr, says) in [
         (
-            "padding-block=8",
-            "`padding-block` is not admitted: write `padding-top` and `padding-bottom`",
+            "padding-block-start=8",
+            "`padding-block-start` is not admitted: write `padding-top`",
         ),
         (
             "margin-inline-start=4",

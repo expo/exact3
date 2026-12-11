@@ -9,6 +9,25 @@ use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, BindingsRow, Code, EventKind};
 
+/// Compile a positional `PropId` expression into `Code`, emitting `Stdlib::ToString` when
+/// `PropId::Text` receives a `Ty::Number` (`LLP 1259.001`).
+pub(super) fn compile_positional_prop(
+    l: &mut Lowerer<'_>,
+    tag: &str,
+    expr: &Expr,
+    prop: exact_kernel_style::PropId,
+    scope: &Scope,
+    locals: u16,
+) -> Result<exact_plan::Code, LowerError> {
+    let (mut asm, mut depth) = (Asm::new(), locals);
+    let ty = expr::compile(l, &mut asm, expr, scope, &mut depth)?;
+    values::check_prop_value(&l.cx, tag, expr, expr.span(), prop, &ty)?;
+    if prop == exact_kernel_style::PropId::Text && ty == Ty::Number {
+        asm.call(exact_plan::Stdlib::ToString);
+    }
+    Ok(l.b.code(asm))
+}
+
 impl Lowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn attr(
@@ -374,8 +393,13 @@ impl Lowerer<'_> {
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
-                if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
-                    && ty == Ty::Bool
+                if (values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
+                    && ty == Ty::Bool)
+                    || (matches!(
+                        prop,
+                        exact_kernel_style::PropId::Text
+                            | exact_kernel_style::PropId::NavigationKey
+                    ) && ty == Ty::Number)
                 {
                     asm.call(exact_plan::Stdlib::ToString);
                 }

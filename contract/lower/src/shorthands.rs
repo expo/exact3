@@ -789,11 +789,23 @@ fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
 /// value both rows': `gap` (row, column; CSS Box Alignment 3 §8.3),
 /// `overflow` (x, y; CSS Overflow 3 §3.1) and `overscroll-behavior` (x, y;
 /// CSS Overscroll Behavior 1 §2).
-pub(crate) const PAIRS: [[StyleId; 2]; 3] = [
+pub(crate) const PAIRS: [[StyleId; 2]; 7] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
+    [StyleId::PaddingLeft, StyleId::PaddingRight],
+    [StyleId::PaddingTop, StyleId::PaddingBottom],
+    [StyleId::MarginLeft, StyleId::MarginRight],
+    [StyleId::MarginTop, StyleId::MarginBottom],
 ];
+
+fn is_symmetric_logical(name: &str) -> bool {
+    matches!(
+        name,
+        "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
+    )
+}
+
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
     let sides = ["top", "right", "bottom", "left"];
@@ -804,6 +816,10 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
+        "padding-inline" => vec!["padding-left".into(), "padding-right".into()],
+        "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
+        "margin-inline" => vec!["margin-left".into(), "margin-right".into()],
+        "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
             None => sides.map(|s| format!("{n}-{s}")).to_vec(),
@@ -1003,6 +1019,16 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                     return err(
                         "lower-attr-value",
                         format!("`border-radius` takes one to four corners, each one length (top-left, top-right, bottom-right, bottom-left); \"{s}\" is an elliptical radius (`/`), which no host draws"),
+                        *span,
+                    );
+                }
+                if is_symmetric_logical(name) && n > 1 {
+                    let pair = longhands(name).join("` and `");
+                    return err(
+                        "lower-css-shorthand",
+                        format!(
+                            "`{name}` only admits a single symmetric value (asymmetric start/end values depend on text direction); write `{pair}` instead"
+                        ),
                         *span,
                     );
                 }

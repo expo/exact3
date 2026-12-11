@@ -287,11 +287,7 @@ impl Parser<'_> {
             message: "`match` needs `case some(x)`".into(),
             span,
         })?;
-        let none = none.take().ok_or(SyntaxError {
-            id: "contract-match-arms",
-            message: "`match` needs `case none`".into(),
-            span,
-        })?;
+        let none = none.take().unwrap_or_default();
         self.record_extent(span);
         out.push(Node::Match {
             tag: 0,

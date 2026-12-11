@@ -73,6 +73,7 @@ pub fn typescript_exporting(
         }
         out.push_str(";\n");
     }
+    emit_named_record_exports(plan, &mut out);
     let mutation_sources: BTreeSet<_> = plan
         .actions
         .iter()
@@ -149,8 +150,7 @@ pub fn typescript_exporting(
          export type Args<S extends Source> = SourceMap[S]['args'];\n\
          /** A generated backend operation's arguments (distinct from this app's source tuple). */\n\
          export type ArgsOf<O> = O extends { readonly __args?: infer A } ? A : never;\n\
-         /** A source's answer. A shape has no exported name: name one by its source,\n\
-          * `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`). */\n\
+         /** A source's answer (named Contract record types are also exported directly). */\n\
          export type Result<S extends Source> = SourceMap[S]['result'];\n\
          export interface Store {\n\
            /** The value kept under `name`; throws `InvalidAccessError` for a locked presence secret, read with `unlock` (LLP 1133.010). */\n\
@@ -416,11 +416,11 @@ fn summary(plan: &Plan, rust_sources: &[String], out: &mut String) {
     match example {
         Some(example) => writeln!(
             out,
-            "// The shapes. None is exported: name one by its source, {example}."
+            "// Named record shapes are exported directly below (and via {example})."
         )
         .unwrap(),
         None => out.push_str(
-            "// The shapes. None is exported: name one by its source, `Result<'source'>`.\n",
+            "// Named record shapes are exported directly below (and via `Result<'source'>`).\n",
         ),
     }
     for (_, line) in lines {
@@ -617,6 +617,122 @@ pub(crate) fn parameter(name: &str) -> Option<String> {
         "yield",
     ];
     (key(name) == name && !RESERVED.contains(&name)).then(|| name.into())
+}
+
+/// Export `export type <Name> = T<id>;` for every uniquely named `TypeKind::Record` in
+/// `plan.types` that does not collide with reserved `app.d.ts` or TypeScript identifiers
+/// (`LLP 1259.005`).
+fn emit_named_record_exports(plan: &Plan, out: &mut String) {
+    const BUILTIN_EXPORTS: &[&str] = &[
+        "Sources",
+        "Answer",
+        "MutationSource",
+        "ResourceSource",
+        "SourceMap",
+        "Source",
+        "Args",
+        "ArgsOf",
+        "Result",
+        "Store",
+        "NativeModule",
+        "StreamSocket",
+        "ListenConnection",
+        "ListenEvent",
+        "StreamEvent",
+        "Write",
+        "Overlay",
+        "TypeScriptSource",
+        "TypeScriptSources",
+        "TypeScriptAnswer",
+        "LanguageModelToolSchemas",
+        "LanguageModelToolHandlers",
+        "LanguageModelTools",
+        "ColorToken",
+        "LengthToken",
+        "NumberToken",
+        "RatioToken",
+        "TypeToken",
+        "FamilyToken",
+        "ShadowToken",
+        "TextShadowToken",
+        "Storage",
+        "Response",
+        "RequestInit",
+        "Collection",
+        "Query",
+        "Cursor",
+        "Page",
+        "Key",
+        "Record",
+        "Partial",
+        "Required",
+        "Readonly",
+        "Pick",
+        "Omit",
+        "Canvas",
+        "DrawContext",
+        "Path2D",
+        "Paint",
+        "Color",
+        "Rect",
+        "Point",
+        "Size",
+        "Matrix",
+        "Image",
+        "Font",
+        "TextMetrics",
+        "Gradient",
+        "Pattern",
+        "Shadow",
+        "Transform",
+        "BlendMode",
+        "LineCap",
+        "LineJoin",
+        "TextAlign",
+        "TextBaseline",
+        "FillRule",
+        "any",
+        "unknown",
+        "never",
+        "object",
+        "symbol",
+        "bigint",
+        "number",
+        "string",
+        "boolean",
+        "undefined",
+    ];
+    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for row in &plan.types {
+        if row.kind == TypeKind::Record {
+            let name = plan.str(row.name);
+            *counts.entry(name).or_default() += 1;
+        }
+    }
+    let mut emitted = false;
+    for (i, row) in plan.types.iter().enumerate() {
+        if row.kind != TypeKind::Record {
+            continue;
+        }
+        let name = plan.str(row.name);
+        if name.is_empty()
+            || name.starts_with('@')
+            || name.starts_with("__")
+            || counts.get(name).copied().unwrap_or(0) != 1
+            || BUILTIN_EXPORTS.contains(&name)
+            || parameter(name).is_none()
+            || (name.starts_with('T')
+                && name.len() > 1
+                && name[1..].bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        if !emitted {
+            out.push('\n');
+            emitted = true;
+        }
+        writeln!(out, "export type {name} = T{i};").unwrap();
+    }
 }
 
 /// A property name, quoted unless it is an identifier.

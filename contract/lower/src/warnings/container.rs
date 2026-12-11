@@ -34,12 +34,25 @@ const BOTH: &[&str] = &[
     "column-gap",
 ];
 
-/// A button that says `appearance="none"`: a bare box, laid out as written.
-/// Any other may be the platform's own (`buttons.rs`, LLP 1104 D1, D2),
-/// whose lowering gives it `display: flex` and reads these rows for its
-/// face, so only the bare one is certain.
+/// A button that is bare: either explicit `appearance="none"`, or styled with any CSS UI 4
+/// appearance-disabling property (`fields::disables`, matching `buttons.rs`) when not explicitly
+/// overridden with `appearance="auto"` (`LLP 1261.000`, `P11`).
 fn bare(rows: &[&Attr]) -> bool {
-    matches!(last(rows, "appearance"), Some(Attr { value: Expr::Str(v, _), .. }) if v == "none")
+    match last(rows, "appearance") {
+        Some(Attr {
+            value: Expr::Str(v, _),
+            ..
+        }) if v == "auto" => false,
+        Some(Attr {
+            value: Expr::Str(v, _),
+            ..
+        }) if v == "none" => true,
+        _ => rows.iter().any(|a| {
+            crate::tags::rows(a)
+                .into_iter()
+                .any(crate::fields::disables)
+        }),
+    }
 }
 
 fn auto_width(value: &str) -> bool {

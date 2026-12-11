@@ -105,10 +105,10 @@ pub(crate) fn classify_subject(
         })?;
     match subj_ty {
         Ty::TaggedEnum(name) => Ok(MatchSubject::TaggedEnum { name }),
-        Ty::Enum(_) => Ok(MatchSubject::StringEnum),
+        Ty::Enum(_) | Ty::String => Ok(MatchSubject::StringEnum),
         other => err(
             "lower-match-subject",
-            format!("exhaustive `match` needs a declared `enum`, string `enum<...>`, or outcome, given `{other}`"),
+            format!("exhaustive `match` needs a declared `enum`, string `enum<...>`, `string`, or outcome, given `{other}`"),
             subject.span(),
         ),
     }

@@ -21,6 +21,8 @@ pub(crate) enum MatchKind {
     TaggedEnum(String),
     /// String-vocabulary `enum<...>`.
     StringEnum(Vec<String>),
+    /// Open `string` subject requiring a wildcard `_` arm for exhaustiveness (`LLP 1259.000`).
+    String,
     /// Subject type was `?` (`Ty::Unknown`): avoid cascading errors.
     Unknown,
 }
@@ -73,10 +75,11 @@ pub(crate) fn classify(
             Ok(MatchKind::TaggedEnum(enum_name))
         }
         Ty::Enum(values) => Ok(MatchKind::StringEnum(values)),
+        Ty::String => Ok(MatchKind::String),
         other => err(
             "type-match-subject",
             format!(
-                "exhaustive `match` needs a declared `enum`, string `enum<...>`, or `resource`/`mutation` outcome, given `{other}`"
+                "exhaustive `match` needs a declared `enum`, string `enum<...>`, `string`, or `resource`/`mutation` outcome, given `{other}`"
             ),
             subject.span(),
         ),
@@ -264,6 +267,31 @@ pub(crate) fn check_arm_pattern(
                 }
             }
         }
+        MatchKind::String => match pattern {
+            MatchPattern::Wildcard => {
+                *has_wildcard = true;
+                Ok(Vec::new())
+            }
+            MatchPattern::StrLits(lits) => {
+                for lit in lits {
+                    if !covered.insert(lit.clone()) {
+                        return err(
+                            "type-match-duplicate",
+                            format!("value `\"{lit}\"` is matched twice"),
+                            span,
+                        );
+                    }
+                }
+                Ok(Vec::new())
+            }
+            MatchPattern::Variant { variant, .. } => err(
+                "type-match-variant",
+                format!(
+                    "`match` on `string` expects string literal patterns or `_`, found `{variant}`"
+                ),
+                span,
+            ),
+        },
         MatchKind::StringEnum(values) => match pattern {
             MatchPattern::Wildcard => {
                 *has_wildcard = true;
@@ -364,6 +392,11 @@ pub(crate) fn check_exhaustive(
             }
             Ok(())
         }
+        MatchKind::String => err(
+            "type-match-nonexhaustive",
+            "`match` on `string` requires a wildcard arm: `_`",
+            span,
+        ),
         MatchKind::StringEnum(values) => {
             let missing: Vec<String> = values
                 .iter()
@@ -426,7 +459,7 @@ pub(crate) fn arm_bindings_lenient(
                 .map(|(b, (_, t))| (b.clone(), t.clone()))
                 .collect()
         }
-        MatchKind::StringEnum(_) | MatchKind::Unknown => bindings
+        MatchKind::StringEnum(_) | MatchKind::String | MatchKind::Unknown => bindings
             .iter()
             .filter(|b| b.as_str() != "_")
             .map(|b| (b.clone(), Ty::Unknown))

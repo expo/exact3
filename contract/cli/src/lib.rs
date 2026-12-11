@@ -130,7 +130,9 @@ pub use map::{
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
-pub use rust::{compile_path_for_rust, rust};
+pub use rust::{
+    compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions, ValueCrate,
+};
 pub use sources::{code_beside, design_path, GraphBase, Package, Source, SourceGraph};
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};

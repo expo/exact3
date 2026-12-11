@@ -138,7 +138,9 @@ fn component_needs_normalization(c: &Component) -> bool {
         Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
             true
         }
-        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == STYLE_LIST_ATTR),
+        Node::Element { attrs, .. } => attrs
+            .iter()
+            .any(|a| a.name == STYLE_LIST_ATTR || a.name == "bind"),
         _ => false,
     });
     let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
@@ -767,11 +769,15 @@ fn normalize_component(
     styles: &BTreeMap<String, StyleDecl>,
     is_route: bool,
 ) -> Result<(), SyntaxError> {
-    // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes`.
+    // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
     for r in &mut c.resources {
-        if matches!(r.shape, TypeExpr::Infer(_)) {
+        if let TypeExpr::Infer(span) = r.shape {
             if let Some(inferred) = vnext.source_shapes.get(&r.source) {
                 r.shape = inferred.clone();
+            } else if r.source == "exactTime" {
+                r.shape = TypeExpr::Named("ExactTime".into(), span);
+            } else if r.source == "exactAccount" {
+                r.shape = TypeExpr::Named("ExactAccount".into(), span);
             } else {
                 return Err(SyntaxError {
                     id: "syntax-expected",
@@ -800,6 +806,9 @@ fn normalize_component(
 
     // 3. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
+
+    // 3a. Desugar `bind=<state_slot>` on `input`, `textarea`, and `select` (`LLP 1259.003`).
+    desugar_control_binds(c)?;
 
     // 3b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
@@ -1172,6 +1181,183 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
         }
     }
     out
+}
+
+/// Desugar `bind=<state_slot>` on `input`, `textarea`, and `select` into `value`/`checked` +
+/// `input`/`change` + a synthetic 1-line setter action (`LLP 1259.003`).
+fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
+    let state_names: BTreeSet<String> = c.states.iter().map(|s| s.name.clone()).collect();
+    let mut synthesized: BTreeMap<(String, &'static str), (String, crate::Span)> = BTreeMap::new();
+    desugar_binds_in_nodes(&mut c.view, &state_names, &mut synthesized)?;
+    for ((slot, param_ty), (action_name, span)) in synthesized {
+        if c.actions.iter().any(|a| a.name == action_name) {
+            continue;
+        }
+        c.actions.push(crate::Action {
+            name: action_name,
+            params: vec![crate::Param {
+                name: "v".into(),
+                ty: Some(TypeExpr::Named(param_ty.into(), span)),
+                span,
+            }],
+            requires: Vec::new(),
+            body: vec![Stmt::Assign {
+                target: slot,
+                expr: Expr::Ident("v".into(), span),
+                span,
+            }],
+            span,
+        });
+    }
+    Ok(())
+}
+
+fn desugar_binds_in_nodes(
+    nodes: &mut [Node],
+    state_names: &BTreeSet<String>,
+    synthesized: &mut BTreeMap<(String, &'static str), (String, crate::Span)>,
+) -> Result<(), SyntaxError> {
+    for node in nodes.iter_mut() {
+        match node {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
+                    let bind_attr = attrs.remove(pos);
+                    if !matches!(tag.as_str(), "input" | "textarea" | "select") {
+                        return Err(SyntaxError {
+                            id: "syntax-expected",
+                            message: format!(
+                                "`bind=` is only supported on `input`, `textarea`, and `select`, not `{tag}`"
+                            ),
+                            span: bind_attr.span,
+                        });
+                    }
+                    let slot = match &bind_attr.value {
+                        Expr::Ident(name, _) if state_names.contains(name) => name.clone(),
+                        Expr::Ident(name, _) => {
+                            return Err(SyntaxError {
+                                id: "syntax-expected",
+                                message: format!(
+                                    "`bind={name}` must target a `state` declaration on this component"
+                                ),
+                                span: bind_attr.span,
+                            });
+                        }
+                        _ => {
+                            return Err(SyntaxError {
+                                id: "syntax-expected",
+                                message: "`bind=` requires a component `state` identifier".into(),
+                                span: bind_attr.span,
+                            });
+                        }
+                    };
+                    if let Some(conflict) = attrs.iter().find(|a| {
+                        matches!(a.name.as_str(), "value" | "checked" | "input" | "change")
+                    }) {
+                        return Err(SyntaxError {
+                            id: "syntax-expected",
+                            message: format!(
+                                "`bind={slot}` cannot be combined with explicit `{}` on `{tag}`",
+                                conflict.name
+                            ),
+                            span: bind_attr.span,
+                        });
+                    }
+                    let (prop_name, event_name, param_ty) = match tag.as_str() {
+                        "textarea" => ("value", "input", "string"),
+                        "select" => ("value", "change", "string"),
+                        "input" => {
+                            match attrs.iter().find(|a| a.name == "type") {
+                                None => ("value", "input", "string"),
+                                Some(t) => match &t.value {
+                                    Expr::Str(s, _) => match s.as_str() {
+                                        "checkbox" => ("checked", "change", "bool"),
+                                        "range" => ("value", "input", "number"),
+                                        "date" | "time" | "datetime-local" => {
+                                            ("value", "change", "string")
+                                        }
+                                        "text" | "search" | "email" | "url" | "tel"
+                                        | "password" => ("value", "input", "string"),
+                                        other => {
+                                            return Err(SyntaxError {
+                                            id: "syntax-expected",
+                                            message: format!(
+                                                "`bind=` does not support `input type=\"{other}\"`; bind `value`/`checked` and an explicit action instead"
+                                            ),
+                                            span: bind_attr.span,
+                                        });
+                                        }
+                                    },
+                                    _ => {
+                                        return Err(SyntaxError {
+                                        id: "syntax-expected",
+                                        message: "`bind=` on `input` requires a literal `type` attribute"
+                                            .into(),
+                                        span: bind_attr.span,
+                                    });
+                                    }
+                                },
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    let action_name = format!("@__bind_{slot}_{param_ty}");
+                    synthesized
+                        .entry((slot.clone(), param_ty))
+                        .or_insert_with(|| (action_name.clone(), bind_attr.span));
+                    attrs.insert(
+                        pos,
+                        Attr {
+                            name: prop_name.into(),
+                            value: Expr::Ident(slot, bind_attr.span),
+                            span: bind_attr.span,
+                            written: true,
+                        },
+                    );
+                    attrs.insert(
+                        pos + 1,
+                        Attr {
+                            name: event_name.into(),
+                            value: Expr::Ident(action_name, bind_attr.span),
+                            span: bind_attr.span,
+                            written: true,
+                        },
+                    );
+                }
+                desugar_binds_in_nodes(children, state_names, synthesized)?;
+            }
+            Node::When {
+                then, otherwise, ..
+            } => {
+                desugar_binds_in_nodes(then, state_names, synthesized)?;
+                desugar_binds_in_nodes(otherwise, state_names, synthesized)?;
+            }
+            Node::Use { children, .. } => {
+                desugar_binds_in_nodes(children, state_names, synthesized)?;
+            }
+            Node::Each { body, .. }
+            | Node::Let { body, .. }
+            | Node::WithStyle { body, .. }
+            | Node::Section { body, .. } => {
+                desugar_binds_in_nodes(body, state_names, synthesized)?;
+            }
+            Node::Match { some, none, .. } => {
+                desugar_binds_in_nodes(&mut some.1, state_names, synthesized)?;
+                desugar_binds_in_nodes(none, state_names, synthesized)?;
+            }
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    desugar_binds_in_nodes(&mut arm.body, state_names, synthesized)?;
+                }
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+        }
+    }
+    Ok(())
 }
 
 /// Ensure `MatchPattern` is imported cleanly even if only referenced via methods.

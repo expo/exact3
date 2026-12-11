@@ -18,6 +18,7 @@ use exact_plan::Stdlib;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod container;
+mod contrast;
 mod counts;
 mod fixed_beside;
 mod geometry;
@@ -794,6 +795,9 @@ impl Paints {
 /// the roles (`-exact-label`, `CanvasText`, `AccentColor`), a
 /// `light-dark()` pair and `-exact-platform-color()` are not.
 fn literal_colour(value: &str) -> bool {
+    if contrast::same_light_dark(value) {
+        return true;
+    }
     let lower = value.to_ascii_lowercase();
     if let Some(open) = lower.find('(') {
         let colour = matches!(
@@ -962,16 +966,6 @@ fn colour_sites(attrs: &[Attr], leaves: &Leaves<'_>, locals: &[String], out: &mu
     }
 }
 
-/// Whether `e` is, or can choose, the string `word`.
-fn names(e: &Expr, word: &str) -> bool {
-    match e {
-        Expr::Str(s, _) => s == word,
-        Expr::Ternary(_, a, b, _) => names(a, word) || names(b, word),
-        Expr::Let { body, .. } => names(body, word),
-        _ => false,
-    }
-}
-
 /// The sites from `first` on stand on an accent fill: their white text is
 /// kept (@ref LLP 1116.020 D7). White on the accent is a filled button's
 /// label (Messages' bubble): the accent stays a fill in both schemes, and
@@ -984,8 +978,11 @@ fn on_accent_fill(sites: &mut Vec<Site>, first: usize) {
     sites.extend(kept);
 }
 
-/// Whether a literal colour is white.
+/// Whether a literal colour (or degenerate `light-dark(white, #fff)`) is white.
 fn white(c: &str) -> bool {
+    if let Some((l, d)) = contrast::split_light_dark(c) {
+        return white(l) && white(d);
+    }
     let c = c.trim().to_ascii_lowercase().replace(' ', "");
     matches!(
         c.as_str(),
@@ -1078,7 +1075,7 @@ fn one_scheme(
         let first = sites.len();
         colour_sites(&s.attrs, &leaves, &[], &mut sites);
         if width::last(&s.attrs.iter().collect::<Vec<_>>(), "background-color")
-            .is_some_and(|fill| names(&fill.value, "AccentColor"))
+            .is_some_and(|fill| contrast::dark_accent_fill(&fill.value))
         {
             on_accent_fill(&mut sites, first);
         }
@@ -1101,7 +1098,7 @@ fn one_scheme(
                 // The fill its class gives it counts, as its own does.
                 let rows = width::rows(attrs, styles).unwrap_or_else(|| attrs.iter().collect());
                 if let Some(fill) = width::last(&rows, "background-color") {
-                    accent = names(&fill.value, "AccentColor");
+                    accent = contrast::dark_accent_fill(&fill.value);
                 }
                 let first = sites.len();
                 colour_sites(attrs, &leaves, &locals, &mut sites);

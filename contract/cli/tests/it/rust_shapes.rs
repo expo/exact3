@@ -204,3 +204,91 @@ fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
         "{error}"
     );
 }
+
+#[test]
+fn llp1260_rust_plan_value_typed_sources_and_zero_dep_json() {
+    let src = r#"type Hud = {
+  score: number,
+  label: string,
+  note: string?,
+  tags: string[],
+}
+component App:
+  resource stats = loadStats("a", 2) as shape Hud
+  view:
+    text stats.label
+"#;
+    let plan = contract::compile(src).unwrap();
+
+    // 1. ValueCrate::Plan + emit_sources: true
+    let opts = contract::RustOptions {
+        value_crate: contract::ValueCrate::Plan,
+        emit_value: true,
+        emit_sources: true,
+        emit_json: false,
+    };
+    let generated = contract::rust_with_options(&plan, &Default::default(), &opts).unwrap();
+    assert!(generated.contains("::exact_plan::Value"), "{generated}");
+    assert!(
+        !generated.contains("::exact_data_seam::Value"),
+        "{generated}"
+    );
+    assert!(generated.contains("pub trait Sources {"), "{generated}");
+    assert!(generated.contains("fn load_stats(&mut self"), "{generated}");
+    assert!(
+        generated.contains("pub fn dispatch_source<S: Sources>"),
+        "{generated}"
+    );
+
+    // 2. rust_json compiles with ZERO external crates (--extern empty) and handles escaping, None -> null, NaN refusal.
+    let json_code = contract::rust_json(&plan, &Default::default()).unwrap();
+    assert!(!json_code.contains("exact_plan"), "{json_code}");
+    assert!(!json_code.contains("exact_data_seam"), "{json_code}");
+    assert!(!json_code.contains("serde"), "{json_code}");
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rs = dir.join("hud_json.rs");
+    let bin = dir.join("hud_json_bin");
+    std::fs::write(
+        &rs,
+        format!(
+            "{json_code}\n\
+             fn main() {{\n\
+                 let h = Hud {{ score: 42.0, label: \"a\\\"b\\\\c\\x00d\\u{{2028}}e\\u{{2029}}\".into(), note: None, tags: vec![\"x\".into()] }};\n\
+                 let mut buf = String::new();\n\
+                 h.write_json(&mut buf).unwrap();\n\
+                 assert_eq!(buf, r#\"{{\"score\":42,\"label\":\"a\\\"b\\\\c\\u0000d\\u2028e\\u2029\",\"note\":null,\"tags\":[\"x\"]}}\"#);\n\
+                 let bad = Hud {{ score: f64::NAN, ..Default::default() }};\n\
+                 let mut bad_buf = String::new();\n\
+                 assert!(bad.write_json(&mut bad_buf).is_err());\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    let compile = std::process::Command::new("rustc")
+        .arg("--edition=2021")
+        .arg(&rs)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("invoke rustc");
+    assert!(
+        compile.status.success(),
+        "rustc failed:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new(&bin)
+        .output()
+        .expect("run hud_json_bin");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "hud_json_bin failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}

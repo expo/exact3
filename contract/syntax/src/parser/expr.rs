@@ -345,7 +345,17 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
-                if matches!(field.as_str(), "find" | "some" | "every") {
+                if matches!(
+                    field.as_str(),
+                    "find"
+                        | "some"
+                        | "every"
+                        | "isSome"
+                        | "isNone"
+                        | "prepend"
+                        | "append"
+                        | "toggle"
+                ) {
                     let below = self.last;
                     if let Some(lowered) = self.try_vnext_collection_method(e, &field, span)? {
                         self.built(below.max(self.last), span)?;

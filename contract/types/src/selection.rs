@@ -482,6 +482,29 @@ pub(super) fn declare(shapes: &mut Shapes) {
     );
 }
 
+/// Built-in host resource shapes (`LLP 1259.004`), registered after authored `file.shapes` so
+/// user declarations shadow cleanly without hitting `type-duplicate-shape`.
+pub(super) fn declare_host_shapes(shapes: &mut Shapes) {
+    shapes.map.entry("ExactTime".into()).or_insert_with(|| {
+        vec![
+            ("epochAtZero".into(), Ty::Number),
+            ("utcOffset".into(), Ty::Number),
+            ("locale".into(), Ty::String),
+            ("formatLocale".into(), Ty::String),
+            ("resolvedLocale".into(), Ty::String),
+            ("timeZone".into(), Ty::String),
+            ("seed".into(), Ty::Number),
+        ]
+    });
+    shapes.map.entry("ExactAccount".into()).or_insert_with(|| {
+        vec![
+            ("state".into(), Ty::String),
+            ("subject".into(), Ty::String),
+            ("error".into(), Ty::String),
+        ]
+    });
+}
+
 /// HTML's popover methods, with an explicit source element for opening.
 pub(super) fn popover_args(
     name: &str,

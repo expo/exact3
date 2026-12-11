@@ -397,7 +397,7 @@ component A:
 == lower-attr-type
 component A:
   view:
-    text 1
+    text true
 ---
 == lower-root-region
 component A:

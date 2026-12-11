@@ -563,6 +563,9 @@ fn should_add_block_colon(code: &str, lines: &[&str], line_idx: usize, indent: u
         || code.ends_with('(')
         || code.ends_with('[')
         || code.starts_with("/-")
+        || crate::grammar_table::CONTINUATION_OPERATORS
+            .iter()
+            .any(|op| code.ends_with(op))
     {
         return false;
     }

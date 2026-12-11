@@ -102,7 +102,7 @@ pub struct Token {
     pub meta: Vec<(String, String)>,
 }
 
-/// `when dark-style=dim: light-dark(#fff, #161e27)`.
+/// `when dark-style=dim: #161e27`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct When {
     /// `axis=value` conditions, in order.

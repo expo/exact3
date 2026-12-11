@@ -119,6 +119,49 @@ pub fn compile_path_for_rust(
     Ok((plan, call_records))
 }
 
+/// Crate providing `Value` for generated `ContractValue` impls (`LLP 1260.000`).
+/// `exact_data_seam::Value` re-exports `exact_plan::Value`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueCrate {
+    /// Emit `::exact_data_seam::Value`.
+    DataSeam,
+    /// Emit `::exact_plan::Value`.
+    Plan,
+}
+
+impl ValueCrate {
+    fn path(self) -> &'static str {
+        match self {
+            Self::DataSeam => "::exact_data_seam::Value",
+            Self::Plan => "::exact_plan::Value",
+        }
+    }
+}
+
+/// Codegen options for [`rust_with_options`] (`LLP 1260.000`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RustOptions {
+    /// Crate path for `Value` in generated `ContractValue` impls.
+    pub value_crate: ValueCrate,
+    /// Emit `ContractValue` + `From`/`TryFrom` conversions.
+    pub emit_value: bool,
+    /// Emit typed `Sources` trait and `dispatch_source` adapter.
+    pub emit_sources: bool,
+    /// Emit zero-dependency `ContractJson::write_json` impls.
+    pub emit_json: bool,
+}
+
+impl Default for RustOptions {
+    fn default() -> Self {
+        Self {
+            value_crate: ValueCrate::DataSeam,
+            emit_value: true,
+            emit_sources: false,
+            emit_json: false,
+        }
+    }
+}
+
 /// Generate Rust structs for authored Contract shapes, data source signatures,
 /// and the records their fields reach. Each has `From<&T> for Value` and
 /// `TryFrom<&Value> for T` in the declared field order.
@@ -127,6 +170,33 @@ pub fn compile_path_for_rust(
 /// Pass the call-record names from [`compile_path_for_rust`], or an empty set
 /// for a plan from [`crate::compile`], which cannot import native modules.
 pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, String> {
+    rust_with_options(plan, call_records, &RustOptions::default())
+}
+
+/// Generate zero-external-dependency Rust structs + `ContractJson::write_json` for game HUDs
+/// (`LLP 1260.000`, `P9`). Requires neither `exact_plan` nor `serde`.
+pub fn rust_json(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, String> {
+    rust_with_options(
+        plan,
+        call_records,
+        &RustOptions {
+            value_crate: ValueCrate::Plan,
+            emit_value: false,
+            emit_sources: false,
+            emit_json: true,
+        },
+    )
+}
+
+/// Generate Rust bindings according to `opts` (`LLP 1260.000`).
+pub fn rust_with_options(
+    plan: &Plan,
+    call_records: &BTreeSet<String>,
+    opts: &RustOptions,
+) -> Result<String, String> {
+    if opts.emit_sources && !opts.emit_value {
+        return Err("emit_sources requires emit_value".into());
+    }
     plan.redecode()
         .map_err(|e| format!("invalid plan: {e:?}"))?;
     // One struct per shape name; the plan may hold a shape more than once.
@@ -137,6 +207,7 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
             reach(plan, TypesId(i as u32), &mut named)?;
         }
     }
+    let mut app_sources = Vec::new();
     for row in &plan.sources {
         let name = plan.str(row.name);
         if exact_plan::runner_owned_source(name)
@@ -149,66 +220,84 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         for param in row.params.iter() {
             reach(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
         }
+        app_sources.push(row);
     }
-    if let Some(ty) = named.get("ContractValue") {
-        let name = plan.str(plan.types[ty.0 as usize].name);
-        return Err(format!(
-            "shape `{name}` takes the name of the generated trait `ContractValue`; rename the shape"
-        ));
+    let mut reserved = Vec::new();
+    if opts.emit_value {
+        reserved.push("ContractValue");
+    }
+    if opts.emit_sources && !app_sources.is_empty() {
+        reserved.push("Sources");
+        reserved.push("dispatch_source");
+    }
+    if opts.emit_json {
+        reserved.push("ContractJson");
+    }
+    for &item in &reserved {
+        if let Some(ty) = named.get(item) {
+            let name = plan.str(plan.types[ty.0 as usize].name);
+            return Err(format!(
+                "shape `{name}` takes the name of the generated item `{item}`; rename the shape"
+            ));
+        }
     }
     let ty = |i: TypesId| -> Result<String, String> { rust_type(plan, i) };
-    // A shape may be named `Option`, `String`, `From` or `f64`, and its
-    // struct then shadows that type or trait name in the module it is
-    // included into, so every type and trait the generated code names from
-    // Rust is spelled by its path. Values (`Some`, `None`), macros and
-    // methods stay bare: a struct with braces names no value or macro, and
-    // a prelude trait's methods stay in scope when its name is shadowed.
+    let v = opts.value_crate.path();
     let mut out = String::from(
         "// @generated by `contract rust` from Contract shapes; do not edit.\n\
-         // Declaration order is the record's field order.\n\n\
-         /// A value the data seam carries, with its conversion both ways.\n\
-         pub trait ContractValue: ::core::marker::Sized {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value;\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self>;\n\
-         }\n\
-         impl ContractValue for ::core::primitive::f64 {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Number(*self) }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_number() }\n\
-         }\n\
-         impl ContractValue for ::core::primitive::bool {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Bool(*self) }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_bool() }\n\
-         }\n\
-         impl ContractValue for ::std::string::String {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::str(self) }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_str().map(::std::string::ToString::to_string) }\n\
-         }\n\
-         impl ContractValue for () {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Unit }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { matches!(value, ::exact_data_seam::Value::Unit).then_some(()) }\n\
-         }\n\
-         impl<T: ContractValue> ContractValue for ::core::option::Option<T> {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value {\n        \
-                 self.as_ref().map_or(::exact_data_seam::Value::Option(None), |v| ::exact_data_seam::Value::some(v.to_value()))\n    \
-             }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n        \
-                 match value {\n            \
-                     ::exact_data_seam::Value::Option(None) => Some(None),\n            \
-                     ::exact_data_seam::Value::Option(Some(v)) => T::from_value(v).map(Some),\n            \
-                     _ => None,\n        \
-                 }\n    \
-             }\n\
-         }\n\
-         impl<T: ContractValue> ContractValue for ::std::vec::Vec<T> {\n    \
-             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::list(self.iter().map(T::to_value).collect()) }\n    \
-             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n        \
-                 match value {\n            \
-                     ::exact_data_seam::Value::List(items) => items.iter().map(T::from_value).collect(),\n            \
-                     _ => None,\n        \
-                 }\n    \
-             }\n\
-         }\n",
+         // Declaration order is the record's field order.\n",
     );
+    if opts.emit_value {
+        write!(
+            out,
+            "\n/// A value the data seam carries, with its conversion both ways.\n\
+             pub trait ContractValue: ::core::marker::Sized {{\n    \
+                 fn to_value(&self) -> {v};\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self>;\n\
+             }}\n\
+             impl ContractValue for ::core::primitive::f64 {{\n    \
+                 fn to_value(&self) -> {v} {{ {v}::Number(*self) }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{ value.as_number() }}\n\
+             }}\n\
+             impl ContractValue for ::core::primitive::bool {{\n    \
+                 fn to_value(&self) -> {v} {{ {v}::Bool(*self) }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{ value.as_bool() }}\n\
+             }}\n\
+             impl ContractValue for ::std::string::String {{\n    \
+                 fn to_value(&self) -> {v} {{ {v}::str(self) }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{ value.as_str().map(::std::string::ToString::to_string) }}\n\
+             }}\n\
+             impl ContractValue for () {{\n    \
+                 fn to_value(&self) -> {v} {{ {v}::Unit }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{ matches!(value, {v}::Unit).then_some(()) }}\n\
+             }}\n\
+             impl<T: ContractValue> ContractValue for ::core::option::Option<T> {{\n    \
+                 fn to_value(&self) -> {v} {{\n        \
+                     self.as_ref().map_or({v}::Option(None), |v| {v}::some(v.to_value()))\n    \
+                 }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{\n        \
+                     match value {{\n            \
+                         {v}::Option(None) => Some(None),\n            \
+                         {v}::Option(Some(v)) => T::from_value(v).map(Some),\n            \
+                         _ => None,\n        \
+                     }}\n    \
+                 }}\n\
+             }}\n\
+             impl<T: ContractValue> ContractValue for ::std::vec::Vec<T> {{\n    \
+                 fn to_value(&self) -> {v} {{ {v}::list(self.iter().map(T::to_value).collect()) }}\n    \
+                 fn from_value(value: &{v}) -> ::core::option::Option<Self> {{\n        \
+                     match value {{\n            \
+                         {v}::List(items) => items.iter().map(T::from_value).collect(),\n            \
+                         _ => None,\n        \
+                     }}\n    \
+                 }}\n\
+             }}\n"
+        )
+        .unwrap();
+    }
+    if opts.emit_json {
+        emit_json_prelude(&mut out);
+    }
     for (name, &i) in &named {
         let row = &plan.types[i.0 as usize];
         let shape = plan.str(row.name);
@@ -231,51 +320,225 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
             .unwrap();
         }
         out.push_str("}\n");
-        writeln!(out, "impl ContractValue for {name} {{").unwrap();
-        out.push_str("    fn to_value(&self) -> ::exact_data_seam::Value {\n        ::exact_data_seam::Value::Record([\n");
-        for f in fields {
+        if opts.emit_value {
+            writeln!(out, "impl ContractValue for {name} {{").unwrap();
             writeln!(
                 out,
-                "            self.{}.to_value(),",
-                field_name(plan.str(f.name))
+                "    fn to_value(&self) -> {v} {{\n        {v}::Record(["
             )
             .unwrap();
-        }
-        out.push_str("        ].into())\n    }\n");
-        out.push_str(
-            "    fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n",
-        );
-        writeln!(
-            out,
-            "        let ::exact_data_seam::Value::Record(fields) = value else {{ return None }};\n        \
-             if fields.len() != {} {{ return None; }}\n        Some(Self {{",
-            fields.len()
-        )
-        .unwrap();
-        for (k, f) in fields.iter().enumerate() {
+            for f in fields {
+                writeln!(
+                    out,
+                    "            self.{}.to_value(),",
+                    field_name(plan.str(f.name))
+                )
+                .unwrap();
+            }
+            out.push_str("        ].into())\n    }\n");
             writeln!(
                 out,
-                "            {}: ContractValue::from_value(&fields[{k}])?,",
-                field_name(plan.str(f.name))
+                "    fn from_value(value: &{v}) -> ::core::option::Option<Self> {{"
             )
             .unwrap();
-        }
-        out.push_str("        })\n    }\n}\n");
-        writeln!(
-            out,
-            "impl ::core::convert::From<&{name}> for ::exact_data_seam::Value {{\n    \
-                 fn from(v: &{name}) -> Self {{ v.to_value() }}\n\
-             }}\n\
-             impl ::core::convert::TryFrom<&::exact_data_seam::Value> for {name} {{\n    \
-                 type Error = &'static ::core::primitive::str;\n    \
-                 fn try_from(v: &::exact_data_seam::Value) -> ::core::result::Result<Self, Self::Error> {{\n        \
-                     Self::from_value(v).ok_or(\"not a {name}\")\n    \
+            writeln!(
+                out,
+                "        let {v}::Record(fields) = value else {{ return None }};\n        \
+                 if fields.len() != {} {{ return None; }}\n        Some(Self {{",
+                fields.len()
+            )
+            .unwrap();
+            for (k, f) in fields.iter().enumerate() {
+                writeln!(
+                    out,
+                    "            {}: ContractValue::from_value(&fields[{k}])?,",
+                    field_name(plan.str(f.name))
+                )
+                .unwrap();
+            }
+            out.push_str("        })\n    }\n}\n");
+            writeln!(
+                out,
+                "impl ::core::convert::From<&{name}> for {v} {{\n    \
+                     fn from(v: &{name}) -> Self {{ v.to_value() }}\n\
                  }}\n\
-             }}"
+                 impl ::core::convert::TryFrom<&{v}> for {name} {{\n    \
+                     type Error = &'static ::core::primitive::str;\n    \
+                     fn try_from(v: &{v}) -> ::core::result::Result<Self, Self::Error> {{\n        \
+                         Self::from_value(v).ok_or(\"not a {name}\")\n    \
+                     }}\n\
+                 }}"
+            )
+            .unwrap();
+        }
+        if opts.emit_json {
+            writeln!(out, "impl ContractJson for {name} {{").unwrap();
+            out.push_str(
+                "    fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        out.write_str(\"{\")?;\n",
+            );
+            for (k, f) in fields.iter().enumerate() {
+                let raw = plan.str(f.name);
+                let escaped = serde_json::to_string(raw).unwrap();
+                let sep = if k == 0 { "" } else { "," };
+                writeln!(
+                    out,
+                    "        out.write_str({:?})?;\n        ContractJson::write_json(&self.{}, out)?;",
+                    format!("{sep}{escaped}:"),
+                    field_name(raw)
+                )
+                .unwrap();
+            }
+            out.push_str("        out.write_str(\"}\")\n    }\n}\n");
+        }
+    }
+    if opts.emit_sources && !app_sources.is_empty() {
+        emit_sources_trait(plan, &app_sources, v, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn emit_json_prelude(out: &mut String) {
+    out.push_str(
+        "\n/// Write-only zero-dependency JSON encoder for Contract HUD records (`LLP 1260.000`).\n\
+         /// On `Err` (e.g. non-finite `f64`), callers must discard the partially written buffer.\n\
+         pub trait ContractJson {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result;\n\
+         }\n\
+         fn write_json_str(s: &::core::primitive::str, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n    \
+             out.write_str(\"\\\"\")?;\n    \
+             for ch in s.chars() {\n        \
+                 match ch {\n            \
+                     '\"' => out.write_str(\"\\\\\\\"\")?,\n            \
+                     '\\\\' => out.write_str(\"\\\\\\\\\")?,\n            \
+                     '\\x08' => out.write_str(\"\\\\b\")?,\n            \
+                     '\\x0c' => out.write_str(\"\\\\f\")?,\n            \
+                     '\\n' => out.write_str(\"\\\\n\")?,\n            \
+                     '\\r' => out.write_str(\"\\\\r\")?,\n            \
+                     '\\t' => out.write_str(\"\\\\t\")?,\n            \
+                     c if (c as ::core::primitive::u32) < 0x20 => {\n                \
+                         ::core::write!(out, \"\\\\u{:04x}\", c as ::core::primitive::u32)?;\n            \
+                     }\n            \
+                     '\\u{2028}' => out.write_str(\"\\\\u2028\")?,\n            \
+                     '\\u{2029}' => out.write_str(\"\\\\u2029\")?,\n            \
+                     c => out.write_char(c)?,\n        \
+                 }\n    \
+             }\n    \
+             out.write_str(\"\\\"\")\n\
+         }\n\
+         impl ContractJson for ::core::primitive::f64 {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 if !self.is_finite() { return ::core::result::Result::Err(::core::fmt::Error); }\n        \
+                 ::core::write!(out, \"{}\", self)\n    \
+             }\n\
+         }\n\
+         impl ContractJson for ::core::primitive::bool {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 out.write_str(if *self { \"true\" } else { \"false\" })\n    \
+             }\n\
+         }\n\
+         impl ContractJson for ::core::primitive::str {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 write_json_str(self, out)\n    \
+             }\n\
+         }\n\
+         impl ContractJson for ::std::string::String {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 write_json_str(self.as_str(), out)\n    \
+             }\n\
+         }\n\
+         impl ContractJson for () {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 out.write_str(\"null\")\n    \
+             }\n\
+         }\n\
+         impl<T: ContractJson> ContractJson for ::core::option::Option<T> {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 match self {\n            \
+                     Some(v) => v.write_json(out),\n            \
+                     None => out.write_str(\"null\"),\n        \
+                 }\n    \
+             }\n\
+         }\n\
+         impl<T: ContractJson> ContractJson for ::std::vec::Vec<T> {\n    \
+             fn write_json(&self, out: &mut impl ::core::fmt::Write) -> ::core::fmt::Result {\n        \
+                 out.write_str(\"[\")?;\n        \
+                 for (i, item) in self.iter().enumerate() {\n            \
+                     if i != 0 { out.write_str(\",\")?; }\n            \
+                     item.write_json(out)?;\n        \
+                 }\n        \
+                 out.write_str(\"]\")\n    \
+             }\n\
+         }\n",
+    );
+}
+
+fn emit_sources_trait(
+    plan: &Plan,
+    sources: &[&exact_plan::SourcesRow],
+    v: &str,
+    out: &mut String,
+) -> Result<(), String> {
+    check_fields("Sources", sources.iter().map(|s| plan.str(s.name)))?;
+    out.push_str("\n/// Typed dispatch interface for app-owned Contract sources (`LLP 1260.000`).\npub trait Sources {\n");
+    for row in sources {
+        let mname = field_name(plan.str(row.name));
+        let ret = rust_type(plan, row.ty)?;
+        write!(out, "    fn {mname}(&mut self").unwrap();
+        for (idx, param) in row.params.iter().enumerate() {
+            let pty = rust_type(plan, plan.source_params[param.0 as usize].ty)?;
+            write!(out, ", arg{idx}: {pty}").unwrap();
+        }
+        writeln!(
+            out,
+            ") -> ::core::result::Result<{ret}, ::std::string::String>;"
         )
         .unwrap();
     }
-    Ok(out)
+    out.push_str("}\n");
+    writeln!(
+        out,
+        "pub fn dispatch_source<S: Sources>(\n    \
+             sources: &mut S,\n    \
+             name: &::core::primitive::str,\n    \
+             args: &[{v}],\n\
+         ) -> ::core::result::Result<{v}, ::std::string::String> {{\n    \
+             match name {{"
+    )
+    .unwrap();
+    for row in sources {
+        let raw = plan.str(row.name);
+        let mname = field_name(raw);
+        let arity = row.params.len as usize;
+        writeln!(out, "        {raw:?} => {{").unwrap();
+        writeln!(
+            out,
+            "            if args.len() != {arity} {{\n                \
+                 return ::core::result::Result::Err(::std::format!(\"source `{raw}` expects {arity} args, got {{}}\", args.len()));\n            \
+             }}"
+        )
+        .unwrap();
+        for (idx, param) in row.params.iter().enumerate() {
+            let pty = rust_type(plan, plan.source_params[param.0 as usize].ty)?;
+            writeln!(
+                out,
+                "            let arg{idx}: {pty} = ContractValue::from_value(&args[{idx}])\n                \
+                 .ok_or_else(|| ::std::string::String::from(\"source `{raw}` arg {idx} type mismatch\"))?;"
+            )
+            .unwrap();
+        }
+        write!(out, "            let answer = sources.{mname}(").unwrap();
+        for idx in 0..arity {
+            if idx != 0 {
+                out.push_str(", ");
+            }
+            write!(out, "arg{idx}").unwrap();
+        }
+        out.push_str(")?;\n            ::core::result::Result::Ok(ContractValue::to_value(&answer))\n        }\n");
+    }
+    out.push_str(
+        "        other => ::core::result::Result::Err(::std::format!(\"unknown source `{other}`\")),\n    }\n}\n",
+    );
+    Ok(())
 }
 
 /// Every record `ty` holds, by its Rust name.

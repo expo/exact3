@@ -654,8 +654,7 @@ impl Lowerer<'_> {
                 .then(|| crate::symbols::roles(&mut self.cx, first))
                 .flatten();
             let first = role.as_ref().unwrap_or(first);
-            let (code, ty) = self.typed_code(first, scope, locals)?;
-            values::check_prop_value(&self.cx, tag, first, first.span(), prop, &ty)?;
+            let code = attrs::compile_positional_prop(self, tag, first, prop, scope, locals)?;
             bindings.push(prop_row(prop, code, true));
         }
         if positional.len() > 1 {

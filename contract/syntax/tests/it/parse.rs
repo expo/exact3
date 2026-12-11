@@ -330,7 +330,7 @@ fn rejections_carry_stable_ids_and_spans() {
             3,
         ),
         (
-            "component A\n  view\n    match x\n      case some(y)\n        text \"a\"\n",
+            "component A\n  view\n    match x\n      case none\n        text \"a\"\n",
             "contract-match-arms",
             3,
         ),

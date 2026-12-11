@@ -178,7 +178,7 @@ fn the_file_opens_with_what_app_ts_writes_one_line_each() {
         "//   export find: (string) => Item | null",
         "//   export save: (string, boolean) => Item",
         "//   export search: (string) => Item[]",
-        "// The shapes. None is exported: name one by its source, `type Item = Result<'save'>`.",
+        "// Named record shapes are exported directly below (and via `type Item = Result<'save'>`).",
         "//   Item = { id: string; enabled: boolean; scores: number[]; child: string | null }",
     ] {
         assert!(
@@ -362,4 +362,52 @@ fn mutation_source_types_follow_compiled_sends_in_imported_and_inlined_actions()
     assert!(contract::typescript(&plan)
         .unwrap()
         .contains("export type MutationSource = never;"));
+}
+
+#[test]
+fn named_record_types_exported_without_builtin_or_container_collisions() {
+    let src = r#"type TextStats = {
+  words: number,
+  chars: number,
+}
+type Result = {
+  code: string,
+}
+type Store = {
+  name: string,
+}
+component App:
+  resource stats = analyze("hi") as shape TextStats else empty(words=0, chars=0)
+  resource res = check() as shape Result else empty(code="")
+  resource st = loadStore() as shape Store else empty(name="")
+  view:
+    column:
+      text stats.words
+      text st.name
+      text res.code
+"#;
+    let plan = contract::compile(src).unwrap();
+    let dts = contract::typescript(&plan).unwrap();
+    assert!(
+        dts.contains("export type TextStats = T"),
+        "authored record TextStats must be exported:\n{dts}"
+    );
+    assert!(
+        !dts.contains("export type Result = T"),
+        "built-in collision Result must NOT be re-exported"
+    );
+    assert!(
+        !dts.contains("export type Store = T"),
+        "built-in collision Store must NOT be re-exported"
+    );
+    for forbidden in [
+        "export type list =",
+        "export type option =",
+        "export type enum =",
+        "export type string =",
+        "export type number =",
+        "export type bool =",
+    ] {
+        assert!(!dts.contains(forbidden), "must not export `{forbidden}`");
+    }
 }

@@ -1210,7 +1210,8 @@ pub(crate) fn check_prop_value(
             | (tags::PropTy::Str, Ty::String | Ty::Enum(_))
             | (tags::PropTy::Bool, Ty::Bool)
             | (tags::PropTy::Int | tags::PropTy::Float, Ty::Number)
-    );
+    ) || (matches!(prop, PropId::Text | PropId::NavigationKey)
+        && matches!(ty, Ty::Number));
     if !ok && prop == PropId::Datetime {
         return err(
             "lower-time-instant",

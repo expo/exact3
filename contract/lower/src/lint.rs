@@ -101,8 +101,8 @@ fn logical(name: &str) -> Option<String> {
         .find_map(|b| name.strip_prefix(b).map(|r| (b, r)))?;
     let side = |s: &str| format!("`{base}-{s}`");
     Some(match rest {
-        "-block" | "-y" => format!("{} and {}", side("top"), side("bottom")),
-        "-inline" | "-x" => format!(
+        "-y" => format!("{} and {}", side("top"), side("bottom")),
+        "-x" => format!(
             "{} and {} in a left-to-right flow",
             side("left"),
             side("right")
@@ -115,12 +115,16 @@ fn logical(name: &str) -> Option<String> {
     })
 }
 
-/// A physical and a logical declaration can address the same used edge.
+/// A physical and a logical declaration can address the same used edge (`LLP 1261.001`).
 pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
-    for logical in attrs
-        .iter()
-        .filter(|a| a.written && a.name.starts_with("inset-"))
-    {
+    for logical in attrs.iter().filter(|a| {
+        a.written
+            && (a.name.starts_with("inset-")
+                || matches!(
+                    a.name.as_str(),
+                    "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
+                ))
+    }) {
         let physical = attrs.iter().find(|a| {
             a.written
                 && matches!(
@@ -131,12 +135,25 @@ pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
                             "inset-inline-start" | "inset-inline-end",
                             "left" | "right" | "inset"
                         )
+                        | (
+                            "padding-inline",
+                            "padding" | "padding-left" | "padding-right"
+                        )
+                        | (
+                            "padding-block",
+                            "padding" | "padding-top" | "padding-bottom"
+                        )
+                        | ("margin-inline", "margin" | "margin-left" | "margin-right")
+                        | ("margin-block", "margin" | "margin-top" | "margin-bottom")
                 )
         });
         if let Some(physical) = physical {
             return Some(LowerError {
                 id: "lower-attr-value",
-                message: format!("`{}` and `{}` can set the same edge. Contract cannot order these declarations. Use logical insets on that axis for direction-dependent placement, or physical edges for fixed placement.", logical.name, physical.name),
+                message: format!(
+                    "`{}` and `{}` can set the same edge. Contract cannot order these declarations. Use logical properties on that axis, or physical edges.",
+                    logical.name, physical.name
+                ),
                 span: logical.span,
             });
         }

@@ -327,18 +327,129 @@ impl Parser<'_> {
         chain_into(self, lhs, field, span)
     }
 
-    /// Lower `.find(pred)`, `.some(pred)`, `.every(pred)` directly onto bounded Plan stdlib calls.
+    /// Lower `.find(pred)`, `.some(pred)`, `.every(pred)`, `.isSome()`, `.isNone()`,
+    /// `.prepend(x[, cap])`, `.append(x)`, and `.toggle(x[, cap])` directly onto bounded Plan stdlib calls.
     pub(super) fn try_vnext_collection_method(
         &mut self,
         recv: Expr,
         field: &str,
         span: Span,
     ) -> R<Option<Expr>> {
-        if !matches!(field, "find" | "some" | "every") {
+        if !matches!(
+            field,
+            "find" | "some" | "every" | "isSome" | "isNone" | "prepend" | "append" | "toggle"
+        ) {
             return Ok(None);
         }
         self.next(); // `(`
         let args = self.call_args()?;
+        if matches!(field, "isSome" | "isNone") {
+            if !args.is_empty() {
+                return Err(SyntaxError {
+                    id: "syntax-expected",
+                    message: format!("`.{field}()` takes no arguments"),
+                    span,
+                });
+            }
+            let var = self.fresh_opt_var();
+            let is_some = field == "isSome";
+            return Ok(Some(Expr::Match {
+                subject: Box::new(recv),
+                var,
+                some: Box::new(Expr::Bool(is_some, span)),
+                none: Box::new(Expr::Bool(!is_some, span)),
+                span,
+            }));
+        }
+        if matches!(field, "prepend" | "append" | "toggle") {
+            let max_args = if field == "append" { 1 } else { 2 };
+            if args.is_empty() || args.len() > max_args {
+                return Err(SyntaxError {
+                    id: "syntax-expected",
+                    message: if field == "append" {
+                        "`.append(item)` takes exactly one argument".into()
+                    } else {
+                        format!("`.{field}(item[, cap])` takes 1 or 2 arguments")
+                    },
+                    span,
+                });
+            }
+            let mut it = args.into_iter();
+            let item = it.next().unwrap();
+            let cap = it.next();
+            if let Some(ref c) = cap {
+                let valid = matches!(c, Expr::Number(n, _) if n.is_finite() && *n >= 1.0 && n.fract() == 0.0);
+                if !valid {
+                    return Err(SyntaxError {
+                        id: "syntax-expected",
+                        message: format!(
+                            "`.{field}(item, cap)` requires `cap` to be a positive integer literal"
+                        ),
+                        span: c.span(),
+                    });
+                }
+            }
+            let body = match field {
+                "prepend" => Expr::Call(
+                    "concat".into(),
+                    vec![Expr::List(vec![item], span), recv],
+                    span,
+                ),
+                "append" => Expr::Call(
+                    "concat".into(),
+                    vec![recv, Expr::List(vec![item], span)],
+                    span,
+                ),
+                "toggle" => {
+                    let tl = self.fresh_opt_var();
+                    let tv = self.fresh_opt_var();
+                    let ti = self.fresh_opt_var();
+                    let tl_ref = || Expr::Ident(tl.clone(), span);
+                    let tv_ref = || Expr::Ident(tv.clone(), span);
+                    let ti_ref = Expr::Ident(ti.clone(), span);
+                    let cond = Expr::Call("includes".into(), vec![tl_ref(), tv_ref()], span);
+                    let pred = Expr::Arrow {
+                        params: vec![ti],
+                        body: Box::new(Expr::Binary(
+                            BinOp::Ne,
+                            Box::new(ti_ref),
+                            Box::new(tv_ref()),
+                            span,
+                        )),
+                        span,
+                    };
+                    let removed = Expr::Call("filter".into(), vec![tl_ref(), pred], span);
+                    let added = Expr::Call(
+                        "concat".into(),
+                        vec![Expr::List(vec![tv_ref()], span), tl_ref()],
+                        span,
+                    );
+                    let branch =
+                        Expr::Ternary(Box::new(cond), Box::new(removed), Box::new(added), span);
+                    Expr::Let {
+                        name: tl,
+                        value: Box::new(recv),
+                        body: Box::new(Expr::Let {
+                            name: tv,
+                            value: Box::new(item),
+                            body: Box::new(branch),
+                            span,
+                        }),
+                        span,
+                    }
+                }
+                _ => unreachable!(),
+            };
+            let lowered = match cap {
+                Some(cap_expr) => Expr::Call(
+                    "slice".into(),
+                    vec![body, Expr::Number(0.0, span), cap_expr],
+                    span,
+                ),
+                None => body,
+            };
+            return Ok(Some(lowered));
+        }
         if args.len() != 1 {
             return Err(SyntaxError {
                 id: "syntax-expected",
