@@ -14,7 +14,7 @@ export function artifactPath(messages, { name, kind, extension, executable = fal
 }
 
 /** Builds with Cargo and returns the path for each selected target, in request order. */
-export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
+export async function cargoArtifact(args, selection, { cwd, env = {}, inherit = true } = {}) {
   assert(!args.some(arg => arg === '--message-format' || arg.startsWith('--message-format=')), 'cargoArtifact owns --message-format');
   const separator = args.indexOf('--');
   const at = separator < 0 ? args.length : separator;
@@ -22,7 +22,7 @@ export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
   const child = Bun.spawn(command, {
     cwd,
     env: {
-      ...process.env,
+      ...(inherit ? process.env : {}),
       CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
       CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? '0',
       CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? '0',
@@ -44,7 +44,7 @@ export const compilerCache = (target, kind) => join(target, `compiler-${kind}`);
 /** Builds the page's module and keeps the compiler bytes used by its delivery link checks. */
 export async function pageWasm(args, pkg, example, env, keep) {
   const name = example ?? pkg.replaceAll('-', '_'), kind = example ? 'example' : 'cdylib';
-  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { env });
+  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { env, inherit: false });
   if (keep) {
     const dir = compilerCache(env.CARGO_TARGET_DIR, kind);
     await mkdir(dir, { recursive: true });
