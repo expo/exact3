@@ -33,6 +33,7 @@ impl<'src> Parser<'src> {
             first_refused: false,
             opt_seq: 0,
             cst: None,
+            stop_before_strict_eq: false,
         }
     }
 

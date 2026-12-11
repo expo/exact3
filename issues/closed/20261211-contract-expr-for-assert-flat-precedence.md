@@ -1,9 +1,10 @@
 # `expr_for_assert` folds `==`, `!=`, `&&`, and `||` at flat equal precedence, mis-evaluating assertions
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract parser (`contract/syntax/src/parser/vnext_decls.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Delegated `expr_for_assert` in `contract/syntax/src/parser/vnext_decls.rs` to `self.expr()` with a parser flag that stops `binary()` before `===`, preserving standard operator precedence and expression depth caps, covered by `compile_time_assert_respects_operator_precedence_and_depth_cap`.
 **Severity:** P1
 **Related:** LLP 1184 (Asymmetric pairs, Stack depth), LLP 1223.002 D1, LLP 1223.002 D2
 

@@ -1,9 +1,10 @@
 # `contract/validate` fails open on write-allowlist enforcement when `declared.is_empty()`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract plan bytecode validator (`contract/validate/src/lib.rs`, `contract/validate/src/dag.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Removed the `declared.is_empty()` bypass in `contract/validate/src/lib.rs` and `contract/validate/src/dag.rs` so empty write allowlists on read-only actions and derives reject any `StoreSlot` with `BodyVerdict::Mismatch`, covered by `empty_write_allowlist_refuses_store_slot_in_actions_and_derives`.
 **Severity:** P2
 **Related:** LLP 1184 (Fail-open defaults, Boundaries), LLP 1196 D5a
 

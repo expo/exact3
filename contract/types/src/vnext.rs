@@ -655,7 +655,15 @@ fn check_child_action_calls_in_stmts(
                 check_child_action_calls_in_stmts(&some.1, typed_props, scope, shapes, sink);
                 check_child_action_calls_in_stmts(none, typed_props, scope, shapes, sink);
             }
-            _ => {}
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    check_child_action_calls_in_stmts(&arm.body, typed_props, scope, shapes, sink);
+                }
+            }
+            Stmt::Call { body, .. } => {
+                check_child_action_calls_in_stmts(body, typed_props, scope, shapes, sink);
+            }
+            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
         }
     }
 }

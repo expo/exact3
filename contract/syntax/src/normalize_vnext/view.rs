@@ -726,110 +726,132 @@ fn lower_list_sections(
         }
     }
 
-    let main_section: Vec<Node> =
-        if let Some((grid_attrs, grid_when, grid_children, grid_span)) = grid_section {
-            let cols = grid_attrs
-                .iter()
-                .find(|a| a.name == "columns")
-                .and_then(|a| match a.value {
-                    Expr::Number(n, _) if n >= 1.0 => Some(n as usize),
-                    _ => None,
-                })
-                .unwrap_or(2);
-            let template = vec!["minmax(0, 1fr)"; cols].join(" ");
-            let mut view_attrs = vec![
-                Attr {
-                    name: "display".into(),
-                    value: Expr::Str("grid".into(), grid_span),
-                    span: grid_span,
-                    written: false,
-                },
-                Attr {
-                    name: "grid-template-columns".into(),
-                    value: Expr::Str(template, grid_span),
-                    span: grid_span,
-                    written: false,
-                },
-            ];
-            for a in grid_attrs {
-                if a.name != "columns" {
-                    view_attrs.push(a);
+    let main_section: Vec<Node> = if let Some((grid_attrs, grid_when, grid_children, grid_span)) =
+        grid_section
+    {
+        const MAX_GRID_COLUMNS: usize = 64;
+        let cols = if let Some(col_attr) = grid_attrs.iter().find(|a| a.name == "columns") {
+            let err_span = col_attr
+                .span
+                .line
+                .eq(&0)
+                .then_some(grid_span)
+                .unwrap_or(col_attr.span);
+            match col_attr.value {
+                Expr::Number(n, _)
+                    if n.is_finite()
+                        && n.fract() == 0.0
+                        && (1.0..=(MAX_GRID_COLUMNS as f64)).contains(&n) =>
+                {
+                    n as usize
                 }
-            }
-            let iter_list = find_each_list(&grid_children);
-            let grid_box = Node::Element {
-                tag: "view".into(),
-                positional: Vec::new(),
-                attrs: view_attrs,
-                children: normalize_view_nodes(&grid_children, styles)?,
-                span: grid_span,
-                instance,
-            };
-            let grid_or_empty = if !empty_nodes.is_empty() {
-                let Some(iter_list) = iter_list else {
+                _ => {
                     return Err(SyntaxError {
-                    id: "syntax-list-empty-no-loop",
-                    message:
-                        "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
-                            .into(),
-                    span: empty_span.unwrap_or(span),
-                });
-                };
-                Node::When {
-                    tag: 0,
-                    cond: Expr::Binary(
-                        BinOp::Eq,
-                        Box::new(Expr::Call("length".into(), vec![iter_list], span)),
-                        Box::new(Expr::Number(0.0, span)),
-                        span,
-                    ),
-                    then: normalize_view_nodes(&empty_nodes, styles)?,
-                    otherwise: vec![grid_box],
-                    span,
+                            id: "lower-grid-columns",
+                            message: format!(
+                                "`@grid(columns=...)` requires an integer literal from 1 to {MAX_GRID_COLUMNS}"
+                            ),
+                            span: err_span,
+                        });
                 }
-            } else {
-                grid_box
-            };
-            if let Some(cond) = grid_when {
-                vec![Node::When {
-                    tag: 0,
-                    cond,
-                    then: vec![grid_or_empty],
-                    otherwise: Vec::new(),
-                    span: grid_span,
-                }]
-            } else {
-                vec![grid_or_empty]
             }
         } else {
-            let iter_list = find_each_list(&row_nodes);
-            let norm_rows = normalize_view_nodes(&row_nodes, styles)?;
-            if !empty_nodes.is_empty() {
-                let Some(iter_list) = iter_list else {
-                    return Err(SyntaxError {
+            2
+        };
+        let template = vec!["minmax(0, 1fr)"; cols].join(" ");
+        let mut view_attrs = vec![
+            Attr {
+                name: "display".into(),
+                value: Expr::Str("grid".into(), grid_span),
+                span: grid_span,
+                written: false,
+            },
+            Attr {
+                name: "grid-template-columns".into(),
+                value: Expr::Str(template, grid_span),
+                span: grid_span,
+                written: false,
+            },
+        ];
+        for a in grid_attrs {
+            if a.name != "columns" {
+                view_attrs.push(a);
+            }
+        }
+        let iter_list = find_each_list(&grid_children);
+        let grid_box = Node::Element {
+            tag: "view".into(),
+            positional: Vec::new(),
+            attrs: view_attrs,
+            children: normalize_view_nodes(&grid_children, styles)?,
+            span: grid_span,
+            instance,
+        };
+        let grid_or_empty = if !empty_nodes.is_empty() {
+            let Some(iter_list) = iter_list else {
+                return Err(SyntaxError {
                     id: "syntax-list-empty-no-loop",
                     message:
                         "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
                             .into(),
                     span: empty_span.unwrap_or(span),
                 });
-                };
-                vec![Node::When {
-                    tag: 0,
-                    cond: Expr::Binary(
-                        BinOp::Eq,
-                        Box::new(Expr::Call("length".into(), vec![iter_list], span)),
-                        Box::new(Expr::Number(0.0, span)),
-                        span,
-                    ),
-                    then: normalize_view_nodes(&empty_nodes, styles)?,
-                    otherwise: norm_rows,
+            };
+            Node::When {
+                tag: 0,
+                cond: Expr::Binary(
+                    BinOp::Eq,
+                    Box::new(Expr::Call("length".into(), vec![iter_list], span)),
+                    Box::new(Expr::Number(0.0, span)),
                     span,
-                }]
-            } else {
-                norm_rows
+                ),
+                then: normalize_view_nodes(&empty_nodes, styles)?,
+                otherwise: vec![grid_box],
+                span,
             }
+        } else {
+            grid_box
         };
+        if let Some(cond) = grid_when {
+            vec![Node::When {
+                tag: 0,
+                cond,
+                then: vec![grid_or_empty],
+                otherwise: Vec::new(),
+                span: grid_span,
+            }]
+        } else {
+            vec![grid_or_empty]
+        }
+    } else {
+        let iter_list = find_each_list(&row_nodes);
+        let norm_rows = normalize_view_nodes(&row_nodes, styles)?;
+        if !empty_nodes.is_empty() {
+            let Some(iter_list) = iter_list else {
+                return Err(SyntaxError {
+                    id: "syntax-list-empty-no-loop",
+                    message:
+                        "`@empty` requires a `for` loop in `@rows` or `@grid` to check emptiness"
+                            .into(),
+                    span: empty_span.unwrap_or(span),
+                });
+            };
+            vec![Node::When {
+                tag: 0,
+                cond: Expr::Binary(
+                    BinOp::Eq,
+                    Box::new(Expr::Call("length".into(), vec![iter_list], span)),
+                    Box::new(Expr::Number(0.0, span)),
+                    span,
+                ),
+                then: normalize_view_nodes(&empty_nodes, styles)?,
+                otherwise: norm_rows,
+                span,
+            }]
+        } else {
+            norm_rows
+        }
+    };
 
     let mut scroll_children = Vec::new();
     if !header_nodes.is_empty() {

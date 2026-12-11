@@ -448,8 +448,15 @@ pub fn send_using(body: &[Stmt], name: &str, commands: bool) -> Option<Span> {
         Stmt::Match { some, none, .. } => {
             send_using(&some.1, name, commands).or_else(|| send_using(none, name, commands))
         }
+        Stmt::MatchArms { arms, .. } => arms
+            .iter()
+            .find_map(|arm| send_using(&arm.body, name, commands)),
         Stmt::Call { body, .. } => send_using(body, name, commands),
-        _ => None,
+        Stmt::Let { .. }
+        | Stmt::Assign { .. }
+        | Stmt::Command { .. }
+        | Stmt::Send { .. }
+        | Stmt::Refresh { .. } => None,
     })
 }
 

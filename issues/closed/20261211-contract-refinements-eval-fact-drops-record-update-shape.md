@@ -1,9 +1,10 @@
 # `RefinementChecker::eval_fact` drops `record_update_shape` on `(r with { ... }).field` inside `map` callbacks
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract refinement type checker (`contract/types/src/refinements/eval.rs`, `contract/types/src/refinements/mod.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `RefinementChecker::eval_fact` in `contract/types/src/refinements/eval.rs` to check overwritten fields and fall back to `record_update_shape` on `Expr::RecordUpdate` projections, covered by `refinements_eval_fact_preserves_record_update_shape_inside_map_callback`.
 **Severity:** P2
 **Related:** LLP 1184 (Incomplete walks, Copy-paste drift)
 

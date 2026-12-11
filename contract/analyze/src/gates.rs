@@ -218,8 +218,13 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
                     effects(&some.1, out, sends);
                     effects(none, out, sends);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        effects(&arm.body, out, sends);
+                    }
+                }
                 Stmt::Call { body, .. } => effects(body, out, sends),
-                _ => {}
+                Stmt::Let { .. } | Stmt::Command { .. } => {}
             }
         }
     }

@@ -300,19 +300,38 @@ impl BranchState {
             self.form_bounds(la).ok_or(msg)?,
             self.form_bounds(lb).ok_or(msg)?,
         );
-        let (aop, out) = match op {
+        let (lhs, rhs, aop, out, lhs_form, rhs_form) = match op {
             BinOp::Add => (
+                lhs,
+                rhs,
                 ArithOp::Add,
                 lhs.0.checked_add(rhs.0).zip(lhs.1.checked_add(rhs.1)),
+                la,
+                lb,
             ),
             BinOp::Sub => (
+                lhs,
+                rhs,
                 ArithOp::Sub,
                 lhs.0.checked_sub(rhs.1).zip(lhs.1.checked_sub(rhs.0)),
+                la,
+                lb,
             ),
             _ => {
-                let k = if lb.0.is_empty() { lb.1 } else { la.1 };
-                let p = lhs.0.checked_mul(k).zip(lhs.1.checked_mul(k));
-                (ArithOp::MulConst(k), p.map(|(x, y)| (x.min(y), x.max(y))))
+                let (var_b, var_f, const_b, const_f, k) = if lb.0.is_empty() {
+                    (lhs, la, rhs, lb, lb.1)
+                } else {
+                    (rhs, lb, lhs, la, la.1)
+                };
+                let p = var_b.0.checked_mul(k).zip(var_b.1.checked_mul(k));
+                (
+                    var_b,
+                    const_b,
+                    ArithOp::MulConst(k),
+                    p.map(|(x, y)| (x.min(y), x.max(y))),
+                    var_f,
+                    const_f,
+                )
             }
         };
         let out = out.ok_or(msg)?;
@@ -322,16 +341,17 @@ impl BranchState {
         if !ok {
             return Err(msg.into());
         }
-        let lv =
-            la.0.keys()
-                .next()
-                .or_else(|| self.domains.keys().next())
-                .cloned()
-                .unwrap_or_else(|| "$c".into());
+        let lv = lhs_form
+            .0
+            .keys()
+            .next()
+            .or_else(|| self.domains.keys().next())
+            .cloned()
+            .unwrap_or_else(|| "$c".into());
         self.domains
             .entry(lv.clone())
             .or_insert_with(|| mk_dom(&lv, true, true, Some(lhs)));
-        let rv = lb.0.keys().next().cloned();
+        let rv = rhs_form.0.keys().next().cloned();
         self.safe_checks.push(SafeArithCheck {
             op: aop,
             lhs_var: lv,

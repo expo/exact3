@@ -1,9 +1,10 @@
 # Incomplete `Stmt` walks silently skip `Stmt::MatchArms` across Contract compiler passes
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract type checker, analyzer, lowerer, and CLI (`contract/types/src/posts.rs`, `contract/analyze/src/gates.rs`, `contract/lower/src/origin.rs`, `contract/cli/src/modules.rs`, `contract/cli/src/shape_schema.rs`, `contract/cli/src/grants.rs`, `contract/lower/src/fetches.rs`, `contract/cli/src/picker.rs`, `contract/types/src/vnext.rs`, `contract/types/src/component.rs`, `contract/lower/src/warnings/`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced `_ =>` wildcards with exhaustive `Stmt` matches traversing `Stmt::MatchArms` (and `Stmt::Call` where missed) across `posts.rs`, `gates.rs`, `origin.rs`, `modules.rs`, `shape_schema.rs`, `grants.rs`, `fetches.rs`, `picker.rs`, `vnext.rs`, `component.rs`, and `warnings/{root_replace,launch,sounds}.rs`, covered by `stmt_match_arms_walks_cover_posts_gates_child_actions_and_picker`.
 **Severity:** P1
 **Related:** LLP 1184 (Incomplete walks, Closed vocabularies)
 

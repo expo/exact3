@@ -695,7 +695,11 @@ impl<'a> JsonParser<'a> {
     }
 
     fn line_col(&self) -> (usize, usize) {
-        let prefix = &self.src[..self.pos.min(self.src.len())];
+        let mut end = self.pos.min(self.src.len());
+        while end > 0 && !self.src.is_char_boundary(end) {
+            end -= 1;
+        }
+        let prefix = &self.src[..end];
         let mut line = 1usize;
         let mut col = 1usize;
         for b in prefix.bytes() {
@@ -882,6 +886,12 @@ impl<'a> JsonParser<'a> {
                     let Some(&esc) = self.bytes.get(self.pos) else {
                         return self.err("data-invalid-json", "unterminated escape in JSON string");
                     };
+                    if esc >= 0x80 {
+                        return self.err(
+                            "data-invalid-json",
+                            "invalid escape sequence in JSON string",
+                        );
+                    }
                     self.pos += 1;
                     match esc {
                         b'"' => out.push('"'),

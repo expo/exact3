@@ -1,9 +1,10 @@
 # Incomplete `Node` walks in `assert_scenarios` purity check and `snapshot` check skip `Use`, `WithStyle`, `MatchArms`, and `Let`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract CLI assert scenarios and snapshot checker (`contract/cli/src/assert_scenarios.rs`, `contract/cli/src/snapshot.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced `_ =>` wildcards with exhaustive `Node` matches covering `Use`, `WithStyle`, `MatchArms`, `Let`, and `Section` in `contract/cli/src/assert_scenarios.rs` and `contract/cli/src/snapshot.rs`, covered by `assert_scenarios_purity_checks_use_args_and_with_style_attrs` and `snapshot_check_inspects_match_arms_let_and_with_style`.
 **Severity:** P2
 **Related:** LLP 1184 (Incomplete walks, Closed vocabularies)
 

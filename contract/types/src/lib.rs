@@ -1194,6 +1194,7 @@ pub fn check_declarations(
         shapes.map.insert(s.name.clone(), Vec::new());
         shapes.declared.insert(s.name.clone());
     }
+    tagged_enums::register_names(file, &mut shapes)?;
     check_shape_cycles(file, &shapes)?;
     tagged_enums::declare(file, &mut shapes)?;
     for s in &file.shapes {

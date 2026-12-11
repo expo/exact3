@@ -210,8 +210,17 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                     targets(&some.1, found, errors);
                     targets(none, found, errors);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        targets(&arm.body, found, errors);
+                    }
+                }
                 Stmt::Call { body, .. } => targets(body, found, errors),
-                _ => {}
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
             }
         }
     }

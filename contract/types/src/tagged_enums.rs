@@ -5,9 +5,9 @@ use crate::{checks, err, ids, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Span, TypeExpr};
 use std::collections::BTreeMap;
 
-/// Register all top-level `enum` declarations into `shapes`, refusing name
-/// collisions and recursive cycles (including mutual cycles with shapes).
-pub(crate) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
+/// Pre-register top-level `enum` names into `shapes` before shape cycle checks
+/// so `type`/`shape` fields can resolve declared enum references.
+pub(crate) fn register_names(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
     for decl in &file.enums {
         if shapes.map.contains_key(&decl.name) || shapes.tagged_enums.contains_key(&decl.name) {
             return err(
@@ -18,6 +18,11 @@ pub(crate) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         shapes.tagged_enums.insert(decl.name.clone(), Vec::new());
     }
+    Ok(())
+}
+
+/// Check enum/shape cycles and populate variant field types into `shapes`.
+pub(crate) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
     check_cycles(file, shapes)?;
     for decl in &file.enums {
         let mut variants = Vec::with_capacity(decl.variants.len());

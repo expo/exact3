@@ -1,9 +1,10 @@
 # Shadowed `RecordUpdate` base bypasses `analyze-read-after-assign`, and `PureScenario` violates action snapshot semantics
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract analyzer and pure scenario runner (`contract/analyze/src/rereads.rs`, `contract/cli/src/assert_scenarios.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Passed active `bound` names into `copied()` in `contract/analyze/src/rereads.rs` so shadowed `RecordUpdate` bases are treated as full slot writes, and split `PureScope` into immutable `read_slots` (`&self.slots`) and mutable `write_slots` (`&mut next_slots`) in `contract/cli/src/assert_scenarios.rs` to match action snapshot semantics, covered by `shadowed_record_update_triggers_read_after_assign_and_pure_scenario_uses_snapshot` and `pure_scenario_act_reads_pre_action_snapshot_not_pending_writes`.
 **Severity:** P1
 **Related:** LLP 1184 (Shadowing, Asymmetric runtime semantics), LLP 1172.013 Q9, LLP 1249 D2, LLP 1223.002 D2
 

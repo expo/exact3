@@ -38,7 +38,8 @@ struct PureScenario {
 }
 
 struct PureScope<'a> {
-    slots: &'a mut [Value],
+    read_slots: &'a [Value],
+    write_slots: Option<&'a mut [Value]>,
     derives: &'a [Option<Rc<[Step]>>],
     cached_derives: &'a mut [Option<Value>],
     params: &'a [Value],
@@ -47,7 +48,7 @@ struct PureScope<'a> {
 
 impl Scope for PureScope<'_> {
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
-        self.slots
+        self.read_slots
             .get(slot.0 as usize)
             .cloned()
             .ok_or(Trap::Malformed { pc })
@@ -83,8 +84,9 @@ impl Scope for PureScope<'_> {
             }
         }
         let target = self
-            .slots
-            .get_mut(slot.0 as usize)
+            .write_slots
+            .as_deref_mut()
+            .and_then(|slots| slots.get_mut(slot.0 as usize))
             .ok_or(Trap::Malformed { pc })?;
         *target = val;
         Ok(())
@@ -104,7 +106,8 @@ impl PureScenario {
             if slot.init.len > 0 {
                 let steps = lower(plan.code(slot.init))?;
                 let mut scope = PureScope {
-                    slots: &mut slots,
+                    read_slots: &slots,
+                    write_slots: None,
                     derives: &derives,
                     cached_derives: &mut cached_derives,
                     params: &[],
@@ -141,7 +144,8 @@ impl PureScenario {
                 continue;
             };
             let mut scope = PureScope {
-                slots: &mut self.slots,
+                read_slots: &self.slots,
+                write_slots: None,
                 derives: &self.derives,
                 cached_derives: &mut self.cached_derives,
                 params: &[],
@@ -210,7 +214,8 @@ impl PureScenario {
         let mut next_slots = self.slots.clone();
         let res = {
             let mut scope = PureScope {
-                slots: &mut next_slots,
+                read_slots: &self.slots,
+                write_slots: Some(&mut next_slots),
                 derives: &self.derives,
                 cached_derives: &mut self.cached_derives,
                 params: &params,
@@ -559,6 +564,10 @@ fn check_component_purity<'a>(
                     .iter()
                     .chain(attrs.iter().map(|a| &a.value))
                     .any(|e| expr_uses_route(e, rslot)),
+                Node::Use { args, .. } => args.iter().any(|a| expr_uses_route(&a.value, rslot)),
+                Node::WithStyle { attrs, .. } => {
+                    attrs.iter().any(|a| expr_uses_route(&a.value, rslot))
+                }
                 Node::When { cond, .. } => expr_uses_route(cond, rslot),
                 Node::Each { list, key, .. } => {
                     expr_uses_route(list, rslot) || expr_uses_route(key, rslot)
@@ -567,7 +576,11 @@ fn check_component_purity<'a>(
                     expr_uses_route(subject, rslot)
                 }
                 Node::Let { value, .. } => expr_uses_route(value, rslot),
-                _ => false,
+                Node::Section { attrs, when, .. } => {
+                    attrs.iter().any(|a| expr_uses_route(&a.value, rslot))
+                        || when.as_ref().is_some_and(|w| expr_uses_route(w, rslot))
+                }
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => false,
             });
         if reads_routes {
             return Err(assert_err(
@@ -1307,4 +1320,98 @@ fn check_state_invariants(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_plan::{Opcode, StrId};
+
+    #[test]
+    fn pure_scenario_act_reads_pre_action_snapshot_not_pending_writes() {
+        let mut plan = Plan::default();
+        let mut intern = |s: &str| -> StrId {
+            let id = StrId(plan.strings.len() as u32);
+            plan.strings.push(s.to_string());
+            id
+        };
+        let s_empty = intern("");
+        let s_a = intern("a");
+        let s_out = intern("out");
+        let s_act = intern("act");
+        let num_ty = exact_plan::TypesId(0);
+        plan.types.push(exact_plan::TypesRow {
+            kind: exact_plan::TypeKind::Number,
+            elem: None,
+            fields: exact_plan::FieldsRange { start: 0, len: 0 },
+            name: s_empty,
+        });
+
+        let mut push_code = |bytes: &[u8]| -> exact_plan::Code {
+            let offset = plan.code.len() as u32;
+            plan.code.to_mut().extend_from_slice(bytes);
+            exact_plan::Code {
+                offset,
+                len: bytes.len() as u32,
+            }
+        };
+
+        let mut init_a = vec![Opcode::Number as u8];
+        init_a.extend_from_slice(&2.0f64.to_le_bytes());
+        init_a.push(Opcode::Return as u8);
+        let init_a = push_code(&init_a);
+
+        let mut init_out = vec![Opcode::Number as u8];
+        init_out.extend_from_slice(&0.0f64.to_le_bytes());
+        init_out.push(Opcode::Return as u8);
+        let init_out = push_code(&init_out);
+
+        plan.slots.push(exact_plan::SlotsRow {
+            name: s_a,
+            ty: num_ty,
+            init: init_a,
+            owner: None,
+            late: false,
+            persist: false,
+        });
+        plan.slots.push(exact_plan::SlotsRow {
+            name: s_out,
+            ty: num_ty,
+            init: init_out,
+            owner: None,
+            late: false,
+            persist: false,
+        });
+
+        // Bytecode writes slot 0 (`a = 20`) then reads slot 0 into slot 1 (`out = a`).
+        // Snapshot semantics require `out == 2`, not `20`.
+        let mut body = vec![Opcode::Number as u8];
+        body.extend_from_slice(&20.0f64.to_le_bytes());
+        body.push(Opcode::StoreSlot as u8);
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.push(Opcode::LoadSlot as u8);
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.push(Opcode::StoreSlot as u8);
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.push(Opcode::Return as u8);
+        let body = push_code(&body);
+
+        plan.writes.push(exact_plan::WritesRow { slot: SlotsId(0) });
+        plan.writes.push(exact_plan::WritesRow { slot: SlotsId(1) });
+        plan.actions.push(exact_plan::ActionsRow {
+            name: s_act,
+            params: exact_plan::ParamsRange { start: 0, len: 0 },
+            writes: exact_plan::WritesRange { start: 0, len: 2 },
+            body,
+        });
+
+        let mut sc = PureScenario::boot(plan).expect("boot");
+        sc.act("act", vec![]).expect("act");
+        assert_eq!(sc.slot("a"), Some(&Value::Number(20.0)));
+        assert_eq!(
+            sc.slot("out"),
+            Some(&Value::Number(2.0)),
+            "PureScenario must read pre-action snapshot, not in-turn written slots"
+        );
+    }
 }

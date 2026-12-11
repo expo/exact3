@@ -92,7 +92,16 @@ fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
                     walk_stmts(&some.1, actions, visited, found);
                     walk_stmts(none, actions, visited, found);
                 }
-                _ => {}
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk_stmts(&arm.body, actions, visited, found);
+                    }
+                }
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
             }
         }
     }
@@ -461,7 +470,15 @@ impl App<'_> {
             || all.iter().any(|s| match s {
                 Stmt::Let { name, .. } => name == self.slot,
                 Stmt::Match { some, .. } => some.0 == self.slot,
-                _ => false,
+                Stmt::MatchArms { arms, .. } => arms
+                    .iter()
+                    .any(|arm| arm.pattern.bindings().into_iter().any(|b| b == self.slot)),
+                Stmt::Assign { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::If { .. }
+                | Stmt::Call { .. } => false,
             })
     }
 
@@ -753,7 +770,17 @@ fn every<'s>(body: &'s [Stmt], out: &mut Vec<&'s Stmt>) {
                 every(&some.1, out);
                 every(none, out);
             }
-            other => out.push(other),
+            Stmt::MatchArms { arms, .. } => {
+                out.push(s);
+                for arm in arms {
+                    every(&arm.body, out);
+                }
+            }
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. } => out.push(s),
         }
     }
 }

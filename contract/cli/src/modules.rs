@@ -201,8 +201,13 @@ fn stmts(
                 stmts(&mut some.1, modules, shapes, surfaces, errors);
                 stmts(none, modules, shapes, surfaces, errors);
             }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    stmts(&mut arm.body, modules, shapes, surfaces, errors);
+                }
+            }
             Stmt::Call { body, .. } => stmts(body, modules, shapes, surfaces, errors),
-            _ => {}
+            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => {}
         }
     }
 }
@@ -675,11 +680,17 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                     walk(none, modules, found);
                     continue;
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, modules, found);
+                    }
+                    continue;
+                }
                 Stmt::Call { body, .. } => {
                     walk(body, modules, found);
                     continue;
                 }
-                _ => continue,
+                Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => continue,
             };
             let Some(m) = modules.get(name.as_str()) else {
                 continue;

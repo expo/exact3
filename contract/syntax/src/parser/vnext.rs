@@ -99,15 +99,23 @@ impl Parser<'_> {
     /// Parse `let name = expr` inside an indented view block (separate stack frame from `view_rest`).
     #[inline(never)]
     pub(super) fn view_rest_let(&mut self, out: &mut Vec<Node>) -> R<()> {
-        let (name, value, span) = self.parse_view_let_header(false)?;
-        let body = self.view_rest()?;
-        out.push(Node::Let {
-            name,
-            value,
-            body,
-            span,
-        });
-        Ok(())
+        if self.view_depth >= 256 {
+            return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+        }
+        self.view_depth += 1;
+        let res = (|| {
+            let (name, value, span) = self.parse_view_let_header(false)?;
+            let body = self.view_rest()?;
+            out.push(Node::Let {
+                name,
+                value,
+                body,
+                span,
+            });
+            Ok(())
+        })();
+        self.view_depth -= 1;
+        res
     }
 
     /// Parse `action(T1, T2)` or `action()` (`Some(...)`) vs legacy bare `action` (`None`).

@@ -652,7 +652,7 @@ fn exec_range(
             }
             VmOp::StoreSlot(s) => {
                 let v = st.pop()?;
-                st.allowlist_ok &= vc.declared.is_empty() || vc.declared.contains(s);
+                st.allowlist_ok &= vc.declared.contains(s);
                 st.writes.insert(*s, v);
             }
             VmOp::Command(name, argc) => {

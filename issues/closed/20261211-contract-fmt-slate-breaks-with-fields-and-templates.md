@@ -1,9 +1,10 @@
 # `format_slate` (`exact fmt --canonical`) breaks valid `base with { ... }`, `not`/`and`/`or` fields, and nested templates
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract canonical formatter (`contract/syntax/src/fmt_slate.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `contract/syntax/src/fmt_slate.rs` to skip keyword-to-operator rewrites before `:`, detect arbitrary spacing and parenthesized bases before `with {`, pop `KeepBraced` when closing `})` inside delimiter tracking, and use `lexer::template_literal_end` for nested template scanning, covered by `format_slate_handles_multiline_with_keywords_as_fields_and_nested_templates`.
 **Severity:** P2
 **Related:** LLP 1184 (Asymmetric pairs, Implicit state machine, Copy-paste drift), LLP 1248 D3, LLP 1249 D1.3
 

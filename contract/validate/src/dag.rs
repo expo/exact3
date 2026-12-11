@@ -180,11 +180,7 @@ impl DagArena {
         if a.writes != b.writes {
             return Err(format!("write mismatch: {:?} vs {:?}", a.writes, b.writes));
         }
-        if let Some(s) = b
-            .writes
-            .keys()
-            .find(|s| !declared.is_empty() && !declared.contains(s))
-        {
+        if let Some(s) = b.writes.keys().find(|s| !declared.contains(s)) {
             return Err(format!("slot {s} missing from declared write table"));
         }
         if a.effects != b.effects {

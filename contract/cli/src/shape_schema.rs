@@ -33,11 +33,21 @@ pub(crate) fn tool_inputs(file: &mut File, shapes: &HashMap<String, ShapeDecl>) 
                     walk(none, module, shapes, out);
                     continue;
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, module, shapes, out);
+                    }
+                    continue;
+                }
                 Stmt::Call { body, .. } => {
                     walk(body, module, shapes, out);
                     continue;
                 }
-                _ => continue,
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => continue,
             };
             let named = |args: &[Expr], name: &str| {
                 args.iter().find_map(|arg| match arg {

@@ -96,7 +96,17 @@ impl<'a> Names<'a> {
                     self.assigns(&some.1, out);
                     self.assigns(none, out);
                 }
-                _ => {}
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        self.assigns(&arm.body, out);
+                    }
+                }
+                Stmt::Call { body, .. } => self.assigns(body, out),
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
             }
         }
     }

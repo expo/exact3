@@ -169,6 +169,15 @@ impl Loader<'_, '_> {
         }
 
         if let Some(existing) = cache.get(&key) {
+            if existing.format != format {
+                return Err(name_error(
+                    "data-unsupported-format",
+                    format!(
+                        "`data {name} from \"{spec}\"` resolves to a file with a different format category"
+                    ),
+                    span,
+                ));
+            }
             return Ok(existing.clone());
         }
 
@@ -187,7 +196,15 @@ impl Loader<'_, '_> {
                 ));
             }
         };
-        debug_assert_eq!(format, canonical_format);
+        if format != canonical_format {
+            return Err(name_error(
+                "data-unsupported-format",
+                format!(
+                    "`data {name} from \"{spec}\"` resolves to a file with a different format category"
+                ),
+                span,
+            ));
+        }
 
         let bytes = read_static_data_bytes(
             self.cx.policy.as_mut(),

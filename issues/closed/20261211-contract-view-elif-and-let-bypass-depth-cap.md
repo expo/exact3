@@ -1,9 +1,10 @@
 # Contract view `elif` chains and `view` `let` sequences bypass the 256-site `syntax-view-depth` cap
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract view parser (`contract/syntax/src/parser/view.rs`, `contract/syntax/src/parser/vnext.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Converted `node_if` in `contract/syntax/src/parser/view.rs` to loop over `elif` chains while enforcing the 256-site `syntax-view-depth` cap and added `view_depth` tracking to `view_rest_let` in `contract/syntax/src/parser/vnext.rs`, covered by `view_elif_chains_and_view_let_sequences_enforce_depth_cap`.
 **Severity:** P2
 **Related:** LLP 1184 (Stack depth, Copy-paste drift)
 

@@ -1,9 +1,10 @@
 # `contract-certify` has two soundness holes producing validated false `CertVerdict::Checked` proofs
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract proof certifier and certificate validator (`contract/certify/src/lib.rs`, `contract/certify/src/vc.rs`, `contract/certify-validator/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Made `stmts_call` in `contract/certify/src/lib.rs` traverse `Stmt::MatchArms` exhaustively, fixed `record_safe` in `contract/certify/src/vc.rs` to multiply the non-constant operand interval for `k * x`, and independently verified claimed operand intervals against declared domains and inequalities in `contract/certify-validator/src/lib.rs`, covered by `contract/certify/tests/soundness_regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Incomplete walks, Numeric narrowing, TCB validator soundness), LLP 1196 D3b
 

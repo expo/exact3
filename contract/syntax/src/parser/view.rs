@@ -60,24 +60,48 @@ impl Parser<'_> {
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         let cond = self.node_if_head()?;
         let then = self.required_view(span, "if")?;
-        let otherwise = if self.at_ident("elif") {
-            let mut branch = Vec::new();
+        let mut chain = vec![(span, cond, then)];
+        let mut depth_added = 0usize;
+        while self.at_ident("elif") {
+            if self.view_depth >= 256 {
+                self.view_depth -= depth_added;
+                return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+            }
+            self.view_depth += 1;
+            depth_added += 1;
             let elif_span = self.peek().span;
-            self.node_if(elif_span, &mut branch)?;
-            branch
-        } else if self.at_ident("else") {
-            self.node_if_else(span)?
+            let elif_res = (|| {
+                let elif_cond = self.node_if_head()?;
+                let elif_then = self.required_view(elif_span, "if")?;
+                Ok((elif_span, elif_cond, elif_then))
+            })();
+            match elif_res {
+                Ok(entry) => chain.push(entry),
+                Err(e) => {
+                    self.view_depth -= depth_added;
+                    return Err(e);
+                }
+            }
+        }
+        let else_res = if self.at_ident("else") {
+            let last_span = chain.last().map_or(span, |c| c.0);
+            self.node_if_else(last_span)
         } else {
-            Vec::new()
+            Ok(Vec::new())
         };
-        self.record_extent(span);
-        out.push(Node::When {
-            tag: 0,
-            cond,
-            then,
-            otherwise,
-            span,
-        });
+        self.view_depth -= depth_added;
+        let mut otherwise = else_res?;
+        for (branch_span, branch_cond, branch_then) in chain.into_iter().rev() {
+            self.record_extent(branch_span);
+            otherwise = vec![Node::When {
+                tag: 0,
+                cond: branch_cond,
+                then: branch_then,
+                otherwise,
+                span: branch_span,
+            }];
+        }
+        out.extend(otherwise);
         Ok(())
     }
 

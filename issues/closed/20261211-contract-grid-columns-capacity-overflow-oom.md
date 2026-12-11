@@ -1,9 +1,10 @@
 # Contract `@grid(columns=1e30)` panics with `capacity overflow` or OOMs the compiler
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract syntax normalization (`contract/syntax/src/normalize_vnext/view.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Validated `@grid(columns=...)` in `contract/syntax/src/normalize_vnext/view.rs` as a finite integer in `1..=64` before allocating the column template, emitting `lower-grid-columns` otherwise, covered by `grid_columns_rejects_overflow_large_and_fractional_values`.
 **Severity:** P1
 **Related:** LLP 1184 (Numeric narrowing, Unbounded allocation before validation), LLP 1223.001 D3, P13
 

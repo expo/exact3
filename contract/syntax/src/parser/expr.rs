@@ -145,6 +145,9 @@ impl Parser<'_> {
                 );
             }
             if let TokenKind::Punct(strict @ ("===" | "!==")) = self.peek_kind().clone() {
+                if strict == "===" && self.stop_before_strict_eq {
+                    break;
+                }
                 if 3 < min_prec {
                     break;
                 }

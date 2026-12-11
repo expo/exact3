@@ -85,8 +85,16 @@ fn commands(file: &File) -> Vec<(&str, &[Expr], Span)> {
                     walk(&some.1, out);
                     walk(none, out);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, out);
+                    }
+                }
                 Stmt::Call { body, .. } => walk(body, out),
-                _ => {}
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
             }
         }
     }

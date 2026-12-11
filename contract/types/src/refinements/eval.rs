@@ -179,7 +179,30 @@ impl<'a> Checker<'a, '_> {
                         seq: SeqFact::Unknown,
                     };
                 }
-                if let Ok(Ty::Record(shape)) = infer(obj, scope, &self.types.shapes) {
+                if let Expr::RecordUpdate { fields, .. } = strip_typed(obj) {
+                    for f in fields.iter().rev() {
+                        if let Expr::NamedArg(fname, val, _) = f {
+                            if fname == field {
+                                return self.eval_fact(val, env, scope);
+                            }
+                        }
+                    }
+                }
+                let shape = match strip_typed(obj) {
+                    Expr::RecordUpdate { base, span, .. } => {
+                        self.types.shapes.record_update_shape(*span).or_else(|| {
+                            match infer(base, scope, &self.types.shapes) {
+                                Ok(Ty::Record(s)) => Some(s),
+                                _ => None,
+                            }
+                        })
+                    }
+                    _ => match infer(obj, scope, &self.types.shapes) {
+                        Ok(Ty::Record(s)) => Some(s),
+                        _ => None,
+                    },
+                };
+                if let Some(shape) = shape {
                     let key = RefinementTarget::ShapeField {
                         shape: shape.clone(),
                         field: field.clone(),

@@ -94,7 +94,17 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
                 stmts(&some.1, targets, ambiguous, sink);
                 stmts(none, targets, ambiguous, sink);
             }
-            _ => {}
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    stmts(&arm.body, targets, ambiguous, sink);
+                }
+            }
+            Stmt::Call { body, .. } => stmts(body, targets, ambiguous, sink),
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. } => {}
         }
     }
 }

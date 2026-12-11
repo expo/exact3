@@ -21,14 +21,14 @@ struct Write<'a> {
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
 
 /// The fields a record update replaces. Other fields retain their value.
-fn copied<'a>(target: &str, expr: &'a Expr) -> Option<BTreeSet<&'a str>> {
+fn copied<'a>(target: &str, expr: &'a Expr, bound: &[&str]) -> Option<BTreeSet<&'a str>> {
     let Expr::RecordUpdate { base, fields, .. } = expr else {
         return None;
     };
     let Expr::Ident(from, _) = base.as_ref() else {
         return None;
     };
-    if from != target {
+    if from != target || bound.contains(&from.as_str()) {
         return None;
     }
     fields
@@ -101,7 +101,7 @@ impl<'a> Walk<'a> {
                         span: *span,
                         guard: guard.clone(),
                         calls: self.calls.clone(),
-                        fields: copied(target, expr),
+                        fields: copied(target, expr, bound),
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {

@@ -977,26 +977,11 @@ impl Parser<'_> {
 
     /// Parse LHS of `assert` stopping cleanly before `===`.
     fn expr_for_assert(&mut self) -> R<Expr> {
-        // Parse at precedence above `==` (prec 4) so `===` isn't refused as `syntax-refused-idiom`.
-        let mut left = self.binary(4)?;
-        if self.at_punct("===") {
-            return Ok(left);
-        }
-        // Otherwise finish parsing a normal boolean expression starting from `left`.
-        loop {
-            let op = match self.peek_kind() {
-                TokenKind::Punct("==") => BinOp::Eq,
-                TokenKind::Punct("!=") => BinOp::Ne,
-                TokenKind::Punct("&&") => BinOp::And,
-                TokenKind::Punct("||") => BinOp::Or,
-                _ => break,
-            };
-            self.next();
-            let right = self.binary(4)?;
-            let sp = left.span();
-            left = Expr::Binary(op, Box::new(left), Box::new(right), sp);
-        }
-        Ok(left)
+        let prev = self.stop_before_strict_eq;
+        self.stop_before_strict_eq = true;
+        let res = self.expr();
+        self.stop_before_strict_eq = prev;
+        res
     }
 
     /// Parse top-level source-resident preview:

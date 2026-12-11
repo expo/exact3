@@ -1,9 +1,10 @@
 # Contract static-data JSON parser panics on `\` followed by multi-byte UTF-8 (and debug-asserts on symlink extension mismatch)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract static data parser and CLI source loader (`contract/types/src/static_data.rs`, `contract/cli/src/sources/static_data.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Guarded multi-byte UTF-8 escapes and made `JsonParser::line_col` char-boundary-safe in `contract/types/src/static_data.rs`, and replaced `debug_assert_eq!(format, canonical_format)` with a structured `data-unsupported-format` error (including on cache hits) in `contract/cli/src/sources/static_data.rs`, covered by `static_data_json_invalid_escape_before_utf8_returns_structured_error` and `static_data_symlink_changing_format_category_returns_unsupported_format`.
 **Severity:** P1
 **Related:** LLP 1184 (Unicode slicing, Boundaries), LLP 1234 D2, P13
 

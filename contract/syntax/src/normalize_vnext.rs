@@ -456,11 +456,11 @@ fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
         .map(|s| (s.name.clone(), s.clone()))
         .collect();
     let mut resolved: BTreeMap<String, StyleDecl> = BTreeMap::new();
+    let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     for s in &file.styles {
         if !resolved.contains_key(&s.name) {
             let mut stack = Vec::new();
-            let decl = resolve_one_style(&s.name, &map, &mut stack)?;
-            resolved.insert(s.name.clone(), decl);
+            resolve_one_style(&s.name, &map, &mut resolved, &mut depths, &mut stack)?;
         }
     }
     for s in &mut file.styles {
@@ -473,14 +473,23 @@ fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
     Ok(())
 }
 
+const MAX_STYLE_INHERITANCE_DEPTH: usize = 64;
+
 fn resolve_one_style(
     name: &str,
     map: &BTreeMap<String, StyleDecl>,
+    resolved: &mut BTreeMap<String, StyleDecl>,
+    depths: &mut BTreeMap<String, usize>,
     stack: &mut Vec<String>,
-) -> Result<StyleDecl, SyntaxError> {
+) -> Result<usize, SyntaxError> {
+    if let Some(&depth) = depths.get(name) {
+        return Ok(depth);
+    }
     let decl = map.get(name).expect("style exists").clone();
     let Some(base_name) = &decl.base else {
-        return Ok(decl);
+        resolved.insert(name.to_string(), decl);
+        depths.insert(name.to_string(), 0);
+        return Ok(0);
     };
     if stack.iter().any(|s| s == name) {
         return Err(SyntaxError {
@@ -489,17 +498,38 @@ fn resolve_one_style(
             span: decl.span,
         });
     }
-    stack.push(name.to_string());
-    let base_decl = if map.contains_key(base_name.as_str()) {
-        resolve_one_style(base_name, map, stack)?
-    } else {
+    if stack.len() >= MAX_STYLE_INHERITANCE_DEPTH {
+        return Err(SyntaxError {
+            id: "syntax-style-depth",
+            message: format!(
+                "style `{name}` exceeds maximum inheritance depth ({MAX_STYLE_INHERITANCE_DEPTH})"
+            ),
+            span: decl.span,
+        });
+    }
+    if !map.contains_key(base_name.as_str()) {
         return Err(SyntaxError {
             id: "syntax-unknown-style",
             message: format!("style `{name}` extends unknown style `{base_name}`"),
             span: decl.span,
         });
-    };
+    }
+    stack.push(name.to_string());
+    let base_depth = resolve_one_style(base_name, map, resolved, depths, stack)?;
     stack.pop();
+    let depth = base_depth + 1;
+    if depth > MAX_STYLE_INHERITANCE_DEPTH {
+        return Err(SyntaxError {
+            id: "syntax-style-depth",
+            message: format!(
+                "style `{name}` exceeds maximum inheritance depth ({MAX_STYLE_INHERITANCE_DEPTH})"
+            ),
+            span: decl.span,
+        });
+    }
+    let base_decl = resolved
+        .get(base_name.as_str())
+        .expect("base style resolved");
     if !base_decl.params.is_empty() {
         return Err(SyntaxError {
             id: "syntax-style-args",
@@ -511,12 +541,17 @@ fn resolve_one_style(
     }
     let merged_attrs = merge_attrs(&base_decl.attrs, &decl.attrs);
     let merged_rm = merge_attrs(&base_decl.reduced_motion, &decl.reduced_motion);
-    Ok(StyleDecl {
-        base: None,
-        attrs: merged_attrs,
-        reduced_motion: merged_rm,
-        ..decl
-    })
+    resolved.insert(
+        name.to_string(),
+        StyleDecl {
+            base: None,
+            attrs: merged_attrs,
+            reduced_motion: merged_rm,
+            ..decl
+        },
+    );
+    depths.insert(name.to_string(), depth);
+    Ok(depth)
 }
 
 /// Collect style names applied anywhere via `class=` or `style=[...]` across views & fragments.

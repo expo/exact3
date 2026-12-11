@@ -202,8 +202,17 @@ fn assigned(body: &[Stmt], names: &BTreeSet<String>, out: &mut BTreeSet<*const E
                 assigned(&some.1, names, out);
                 assigned(none, names, out);
             }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    assigned(&arm.body, names, out);
+                }
+            }
             Stmt::Call { body, .. } => assigned(body, names, out),
-            _ => {}
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. } => {}
         }
     }
 }

@@ -194,6 +194,8 @@ struct Parser<'src> {
     opt_seq: u32,
     /// Optional parser-driven lossless CST event sink (`None` during normal compile).
     cst: Option<blocks::CstSink>,
+    /// When true, `binary()` stops before `===` so `assert lhs === rhs` can consume it.
+    stop_before_strict_eq: bool,
 }
 
 type R<T> = Result<T, SyntaxError>;

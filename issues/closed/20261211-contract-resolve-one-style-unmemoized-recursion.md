@@ -1,9 +1,10 @@
 # Unmemoized and unbounded recursion in `resolve_one_style` causes super-linear compile times and stack growth
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract syntax normalization (`contract/syntax/src/normalize_vnext.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Memoized resolved styles and inheritance depths in `resolve_one_style` in `contract/syntax/src/normalize_vnext.rs` and enforced a 64-level `syntax-style-depth` cap, covered by `style_inheritance_is_memoized_and_enforces_depth_cap`.
 **Severity:** P2
 **Related:** LLP 1184 (Quadratic/cubic work, Stack depth)
 

@@ -227,8 +227,26 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
                 expression(list, file, 0, &mut errors);
                 expression(key, file, 0, &mut errors);
             }
-            Node::Match { subject, .. } => expression(subject, file, 0, &mut errors),
-            _ => {}
+            Node::Match { subject, .. } | Node::MatchArms { subject, .. } => {
+                expression(subject, file, 0, &mut errors)
+            }
+            Node::Let { value, .. } => expression(value, file, 0, &mut errors),
+            Node::WithStyle { attrs: a, .. } => {
+                attrs("with style", a, &mut errors);
+                for attr in a {
+                    expression(&attr.value, file, 0, &mut errors);
+                }
+            }
+            Node::Section { attrs: a, when, .. } => {
+                attrs("section", a, &mut errors);
+                for attr in a {
+                    expression(&attr.value, file, 0, &mut errors);
+                }
+                if let Some(w) = when {
+                    expression(w, file, 0, &mut errors);
+                }
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         });
     }
     for s in file.styles.iter().filter(|s| styles.contains(&s.name)) {

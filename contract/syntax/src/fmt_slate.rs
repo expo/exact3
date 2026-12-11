@@ -87,11 +87,13 @@ fn rewrite_tokens_slate(src: &str) -> String {
             });
             let next_is_eq = next_non_ws(&raw, i + 1)
                 .is_some_and(|n| raw[n].kind == RawKind::Punct && raw[n].text(src) == "=");
+            let next_is_colon = next_non_ws(&raw, i + 1)
+                .is_some_and(|n| raw[n].kind == RawKind::Punct && raw[n].text(src) == ":");
             let next_is_old = text == "not"
                 && next_non_ws(&raw, i + 1)
                     .is_some_and(|n| raw[n].kind == RawKind::Ident && raw[n].text(src) == "old");
             let in_opaque = is_opaque_word_line(&raw, i, src);
-            if !prev_is_dot && !next_is_eq && !next_is_old && !in_opaque {
+            if !prev_is_dot && !next_is_eq && !next_is_colon && !next_is_old && !in_opaque {
                 match text {
                     "and" => {
                         out.push_str("&&");
@@ -168,38 +170,52 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
 
         // Inside multi-line `(...)` or `[...]`: preserve verbatim, tracking delimiter depth.
         if paren_depth > 0 || bracket_depth > 0 {
+            if brace_stack
+                .last()
+                .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
+                && code_trimmed.starts_with('}')
+            {
+                brace_stack.pop();
+            }
             let (dp, db) = line_paren_bracket_delta(code_part);
             paren_depth = (paren_depth + dp).max(0);
             bracket_depth = (bracket_depth + db).max(0);
             if paren_depth == 0 && bracket_depth == 0 {
                 // Closing line of multi-line `tag(...) {` or `tag(...)` with children!
                 if let Some(before_brace) = strip_trailing_open_brace_unbalanced(code_trimmed) {
-                    let lead = &raw_line[..indent];
-                    out.push_str(lead);
-                    out.push_str(before_brace);
-                    out.push(':');
-                    push_comment(&mut out, comment_part);
-                    out.push('\n');
-                    brace_stack.push((indent, BraceKind::SlateBlock));
-                    i += 1;
-                    continue;
+                    if ends_with_record_update_open_brace(code_trimmed) {
+                        brace_stack.push((indent, BraceKind::KeepBraced));
+                    } else {
+                        let lead = &raw_line[..indent];
+                        out.push_str(lead);
+                        out.push_str(before_brace);
+                        out.push(':');
+                        push_comment(&mut out, comment_part);
+                        out.push('\n');
+                        brace_stack.push((indent, BraceKind::SlateBlock));
+                        i += 1;
+                        continue;
+                    }
+                } else {
+                    let next_ind = next_non_blank_indent(&lines, i + 1);
+                    if next_ind > indent
+                        && !code_trimmed.ends_with(':')
+                        && !code_trimmed.ends_with('=')
+                        && !code_trimmed.ends_with('}')
+                        && !next_is_continued_attr_only(&lines, i + 1, indent)
+                    {
+                        let lead = &raw_line[..indent];
+                        out.push_str(lead);
+                        out.push_str(code_trimmed);
+                        out.push(':');
+                        push_comment(&mut out, comment_part);
+                        out.push('\n');
+                        i += 1;
+                        continue;
+                    }
                 }
-                let next_ind = next_non_blank_indent(&lines, i + 1);
-                if next_ind > indent
-                    && !code_trimmed.ends_with(':')
-                    && !code_trimmed.ends_with('=')
-                    && !code_trimmed.ends_with('}')
-                    && !next_is_continued_attr_only(&lines, i + 1, indent)
-                {
-                    let lead = &raw_line[..indent];
-                    out.push_str(lead);
-                    out.push_str(code_trimmed);
-                    out.push(':');
-                    push_comment(&mut out, comment_part);
-                    out.push('\n');
-                    i += 1;
-                    continue;
-                }
+            } else if ends_with_record_update_open_brace(code_trimmed) {
+                brace_stack.push((indent, BraceKind::KeepBraced));
             }
             out.push_str(raw_line);
             out.push('\n');
@@ -302,7 +318,7 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
                 && code_trimmed.contains('}'))
             || (code_trimmed.contains("= match ") && code_trimmed.ends_with('{'))
             || (code_trimmed.contains("=> match ") && code_trimmed.ends_with('{'))
-            || code_trimmed.ends_with(" with {")
+            || ends_with_record_update_open_brace(code_trimmed)
             || is_inline_match_expr
         {
             if code_trimmed.ends_with('{') && !code_trimmed.ends_with('}') {
@@ -855,13 +871,28 @@ fn convert_enum_block(lines: &[&str], start: usize) -> Option<(String, usize)> {
     Some((out, i))
 }
 
+fn ends_with_record_update_open_brace(s: &str) -> bool {
+    let Some(before) = s.trim_end().strip_suffix('{') else {
+        return false;
+    };
+    let head = before.trim_end();
+    if head == "with" {
+        return true;
+    }
+    head.strip_suffix("with").is_some_and(|prefix| {
+        prefix
+            .as_bytes()
+            .last()
+            .is_some_and(|b| !(b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-'))
+    })
+}
+
 fn split_single_line_brace_block(s: &str) -> Option<(&str, &str)> {
     if !s.ends_with('}') {
         return None;
     }
     let bytes = s.as_bytes();
     let mut in_str = false;
-    let mut in_tpl = false;
     let mut dp = 0i32;
     let mut db = 0i32;
     let mut brace_depth = 0i32;
@@ -869,39 +900,38 @@ fn split_single_line_brace_block(s: &str) -> Option<(&str, &str)> {
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if in_str || in_tpl => i += 2,
-            b'"' if !in_tpl => {
+            b'\\' if in_str => i += 2,
+            b'"' => {
                 in_str = !in_str;
                 i += 1;
             }
             b'`' if !in_str => {
-                in_tpl = !in_tpl;
-                i += 1;
+                i = crate::lexer::template_literal_end(s, i).map_or(bytes.len(), |end| end + 1);
             }
-            b'(' if !in_str && !in_tpl => {
+            b'(' if !in_str => {
                 dp += 1;
                 i += 1;
             }
-            b')' if !in_str && !in_tpl => {
+            b')' if !in_str => {
                 dp -= 1;
                 i += 1;
             }
-            b'[' if !in_str && !in_tpl => {
+            b'[' if !in_str => {
                 db += 1;
                 i += 1;
             }
-            b']' if !in_str && !in_tpl => {
+            b']' if !in_str => {
                 db -= 1;
                 i += 1;
             }
-            b'{' if !in_str && !in_tpl && dp == 0 && db == 0 => {
+            b'{' if !in_str && dp == 0 && db == 0 => {
                 if brace_depth == 0 {
                     first_open = Some(i);
                 }
                 brace_depth += 1;
                 i += 1;
             }
-            b'}' if !in_str && !in_tpl && dp == 0 && db == 0 => {
+            b'}' if !in_str && dp == 0 && db == 0 => {
                 brace_depth -= 1;
                 if brace_depth == 0 && i == bytes.len() - 1 {
                     let open = first_open?;
@@ -923,30 +953,28 @@ fn split_semicolon_items(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let bytes = s.as_bytes();
     let mut in_str = false;
-    let mut in_tpl = false;
     let mut depth = 0i32;
     let mut start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if in_str || in_tpl => i += 2,
-            b'"' if !in_tpl => {
+            b'\\' if in_str => i += 2,
+            b'"' => {
                 in_str = !in_str;
                 i += 1;
             }
             b'`' if !in_str => {
-                in_tpl = !in_tpl;
-                i += 1;
+                i = crate::lexer::template_literal_end(s, i).map_or(bytes.len(), |end| end + 1);
             }
-            b'(' | b'[' | b'{' if !in_str && !in_tpl => {
+            b'(' | b'[' | b'{' if !in_str => {
                 depth += 1;
                 i += 1;
             }
-            b')' | b']' | b'}' if !in_str && !in_tpl => {
+            b')' | b']' | b'}' if !in_str => {
                 depth -= 1;
                 i += 1;
             }
-            b';' if !in_str && !in_tpl && depth == 0 => {
+            b';' if !in_str && depth == 0 => {
                 let piece = s[start..i].trim();
                 if !piece.is_empty() {
                     out.push(piece);
@@ -1011,20 +1039,18 @@ fn push_comment(out: &mut String, comment: &str) {
 fn split_line_comment(line: &str) -> (&str, &str) {
     let bytes = line.as_bytes();
     let mut in_str = false;
-    let mut in_tpl = false;
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if in_str || in_tpl => i += 2,
-            b'"' if !in_tpl => {
+            b'\\' if in_str => i += 2,
+            b'"' => {
                 in_str = !in_str;
                 i += 1;
             }
             b'`' if !in_str => {
-                in_tpl = !in_tpl;
-                i += 1;
+                i = crate::lexer::template_literal_end(line, i).map_or(bytes.len(), |end| end + 1);
             }
-            b'/' if !in_str && !in_tpl && bytes.get(i + 1) == Some(&b'/') => {
+            b'/' if !in_str && bytes.get(i + 1) == Some(&b'/') => {
                 return (&line[..i], &line[i..]);
             }
             _ => i += 1,
@@ -1036,34 +1062,32 @@ fn split_line_comment(line: &str) -> (&str, &str) {
 fn line_paren_bracket_delta(code: &str) -> (i32, i32) {
     let bytes = code.as_bytes();
     let mut in_str = false;
-    let mut in_tpl = false;
     let mut dp = 0i32;
     let mut db = 0i32;
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if in_str || in_tpl => i += 2,
-            b'"' if !in_tpl => {
+            b'\\' if in_str => i += 2,
+            b'"' => {
                 in_str = !in_str;
                 i += 1;
             }
             b'`' if !in_str => {
-                in_tpl = !in_tpl;
-                i += 1;
+                i = crate::lexer::template_literal_end(code, i).map_or(bytes.len(), |end| end + 1);
             }
-            b'(' if !in_str && !in_tpl => {
+            b'(' if !in_str => {
                 dp += 1;
                 i += 1;
             }
-            b')' if !in_str && !in_tpl => {
+            b')' if !in_str => {
                 dp -= 1;
                 i += 1;
             }
-            b'[' if !in_str && !in_tpl => {
+            b'[' if !in_str => {
                 db += 1;
                 i += 1;
             }
-            b']' if !in_str && !in_tpl => {
+            b']' if !in_str => {
                 db -= 1;
                 i += 1;
             }

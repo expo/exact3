@@ -1175,7 +1175,12 @@ fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
         Stmt::Match { some, none, .. } => {
             handed_on(&some.1, capture).or_else(|| handed_on(none, capture))
         }
-        _ => None,
+        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| handed_on(&arm.body, capture)),
+        Stmt::Let { .. }
+        | Stmt::Assign { .. }
+        | Stmt::Command { .. }
+        | Stmt::Send { .. }
+        | Stmt::Refresh { .. } => None,
     })
 }
 

@@ -102,10 +102,7 @@ pub fn validate(cert: &Certificate) -> Result<Validated, ValidationError> {
     let mut domains = BTreeMap::new();
     for d in &cert.domains {
         if d.bounds.is_some_and(|b| !ok_range(b)) {
-            return Err(err(format!(
-                "domain `{}` outside binary64 safe range",
-                d.name
-            )));
+            return Err(err(format!("domain `{}` outside safe range", d.name)));
         }
         domains.insert(d.name.as_str(), d);
     }
@@ -128,48 +125,55 @@ pub fn validate(cert: &Certificate) -> Result<Validated, ValidationError> {
     })
 }
 
-fn require_fi(ctx: &Ctx<'_>, var: &str) -> Result<(), ValidationError> {
+fn require_fi<'a>(ctx: &Ctx<'a>, var: &str) -> Result<&'a VarDomain, ValidationError> {
     let d = ctx
         .domains
         .get(var)
+        .copied()
         .ok_or_else(|| err(format!("undeclared `{var}`")))?;
     (d.proven_finite && d.proven_integral)
-        .then_some(())
+        .then_some(d)
         .ok_or_else(|| err(format!("`{var}` lacks proven finiteness/integrality")))
 }
 
 fn check_arith(ctx: &Ctx<'_>, c: &SafeArithCheck) -> Result<(), ValidationError> {
-    require_fi(ctx, &c.lhs_var)?;
-    if let Some(rv) = &c.rhs_var {
-        require_fi(ctx, rv)?;
+    for (v, (clo, chi)) in
+        std::iter::once((c.lhs_var.as_str(), c.lhs)).chain(c.rhs_var.as_deref().map(|r| (r, c.rhs)))
+    {
+        let d = require_fi(ctx, v)?;
+        let (mut lo, mut hi) = d.bounds.map_or((None, None), |(l, h)| (Some(l), Some(h)));
+        for iq in &ctx.ineqs {
+            if let [(iv, coeff)] = iq.terms.as_slice() {
+                if iv == v && *coeff > 0 {
+                    let b = iq.rhs.div_euclid(*coeff);
+                    hi = Some(hi.map_or(b, |x| x.min(b)));
+                } else if iv == v && *coeff < 0 {
+                    let b = (-iq.rhs - *coeff - 1).div_euclid(-*coeff);
+                    lo = Some(lo.map_or(b, |x| x.max(b)));
+                }
+            }
+        }
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            if lo <= hi && (clo > lo || chi < hi) {
+                return Err(err(format!("`{v}` bounds tighter than proven domain")));
+            }
+        }
     }
     if !ok_range(c.lhs) || !ok_range(c.rhs) || !ok_range(c.out) {
         return Err(err("safe-arith bounds outside binary64 safe range"));
     }
+    let ((al, ah), (bl, bh)) = (c.lhs, c.rhs);
     let res = match c.op {
-        ArithOp::Add => c
-            .lhs
-            .0
-            .checked_add(c.rhs.0)
-            .zip(c.lhs.1.checked_add(c.rhs.1)),
-        ArithOp::Sub => c
-            .lhs
-            .0
-            .checked_sub(c.rhs.1)
-            .zip(c.lhs.1.checked_sub(c.rhs.0)),
-        ArithOp::MulConst(k) => c
-            .lhs
-            .0
+        ArithOp::Add => al.checked_add(bl).zip(ah.checked_add(bh)),
+        ArithOp::Sub => al.checked_sub(bh).zip(ah.checked_sub(bl)),
+        ArithOp::MulConst(k) => al
             .checked_mul(k)
-            .zip(c.lhs.1.checked_mul(k))
+            .zip(ah.checked_mul(k))
             .map(|(a, b)| (a.min(b), a.max(b))),
     };
     let (lo, hi) = res.ok_or_else(|| err("arithmetic overflow in safe check"))?;
     if !ok_range((lo, hi)) || lo < c.out.0 || hi > c.out.1 {
-        return Err(err(format!(
-            "range [{lo}, {hi}] exceeds [{}, {}]",
-            c.out.0, c.out.1
-        )));
+        return Err(err(format!("range [{lo}, {hi}] exceeds {:?}", c.out)));
     }
     Ok(())
 }
@@ -186,11 +190,10 @@ fn check_node(ctx: &mut Ctx<'_>, node: &CertNode) -> Result<(), ValidationError>
                 .neqs
                 .iter()
                 .any(|(x, y)| (x == a && y == b) || (x == b && y == a));
-            if !has
-                || [a.as_str(), b.as_str()]
-                    .iter()
-                    .any(|v| ctx.domains.get(v).is_some_and(|d| !d.proven_finite))
-            {
+            let non_fin = [a.as_str(), b.as_str()]
+                .iter()
+                .any(|v| ctx.domains.get(v).is_some_and(|d| !d.proven_finite));
+            if !has || non_fin {
                 return Err(err("invalid or non-finite equality step"));
             }
             reachable_eq(&ctx.eqs, a, b)
@@ -201,9 +204,7 @@ fn check_node(ctx: &mut Ctx<'_>, node: &CertNode) -> Result<(), ValidationError>
             .then_some(())
             .ok_or_else(|| err("bool contradiction missing")),
         CertNode::SafeArith(checks, inner) => {
-            for c in checks {
-                check_arith(ctx, c)?;
-            }
+            checks.iter().try_for_each(|c| check_arith(ctx, c))?;
             check_node(ctx, inner)
         }
         CertNode::CaseSplit(rule, branches) => check_split(ctx, rule, branches),
@@ -233,9 +234,7 @@ fn check_farkas(ctx: &Ctx<'_>, weights: &[(usize, u128)]) -> Result<(), Validati
             *e = e.checked_add(p).ok_or_else(|| err("sum overflow"))?;
         }
         let rp = iq.rhs.checked_mul(w).ok_or_else(|| err("rhs overflow"))?;
-        rhs_sum = rhs_sum
-            .checked_add(rp)
-            .ok_or_else(|| err("rhs sum overflow"))?;
+        rhs_sum = rhs_sum.checked_add(rp).ok_or_else(|| err("rhs overflow"))?;
     }
     (coeffs.values().all(|&v| v == 0) && rhs_sum < 0)
         .then_some(())
@@ -289,19 +288,17 @@ fn check_split(
 }
 
 fn reachable_eq(eqs: &[(String, String)], start: &str, goal: &str) -> bool {
-    let (mut seen, mut stack) = (BTreeSet::from([start.to_string()]), vec![start.to_string()]);
+    let (mut seen, mut stack) = (BTreeSet::from([start]), vec![start]);
     while let Some(cur) = stack.pop() {
         if cur == goal {
             return true;
         }
         for (a, b) in eqs {
-            if let Some(n) = (a == &cur)
-                .then_some(b)
-                .or_else(|| (b == &cur).then_some(a))
-            {
-                if seen.insert(n.clone()) {
-                    stack.push(n.clone());
-                }
+            let next = (a == cur)
+                .then_some(b.as_str())
+                .or_else(|| (b == cur).then_some(a.as_str()));
+            if let Some(n) = next.filter(|n| seen.insert(*n)) {
+                stack.push(n);
             }
         }
     }

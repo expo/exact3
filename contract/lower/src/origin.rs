@@ -744,6 +744,13 @@ fn write_bound<'a>(
                 .max(write_bound(otherwise, writes, count, call, named)?),
             Stmt::Match { some, none, .. } => write_bound(&some.1, writes, count, call, named)?
                 .max(write_bound(none, writes, count, call, named)?),
+            Stmt::MatchArms { arms, .. } => {
+                let mut best = count;
+                for arm in arms {
+                    best = best.max(write_bound(&arm.body, writes, count, call, named)?);
+                }
+                best
+            }
             Stmt::Call { body, span, .. } => {
                 write_bound(body, writes, count, call.or(Some(*span)), named)?
             }
@@ -758,7 +765,11 @@ fn write_bound<'a>(
                 named(*span, &writes[span]);
                 count + 1
             }
-            _ => count,
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. } => count,
         };
     }
     Ok(count)

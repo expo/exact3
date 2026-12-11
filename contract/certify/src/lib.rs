@@ -294,7 +294,8 @@ fn stmts_call(stmts: &[contract_syntax::Stmt], n: &str) -> bool {
             then, otherwise, ..
         } => stmts_call(then, n) || stmts_call(otherwise, n),
         Match { some, none, .. } => stmts_call(&some.1, n) || stmts_call(none, n),
-        _ => false,
+        MatchArms { arms, .. } => arms.iter().any(|a| stmts_call(&a.body, n)),
+        Let { .. } | Assign { .. } | Send { .. } | Refresh { .. } => false,
     })
 }
 
