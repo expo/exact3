@@ -386,6 +386,7 @@ grow = [
   [210, "Add opt-in UIKit TransformHost compositor translate presenter (Table::Transform), batched CATransaction fast path, 3D-safe frameView/frameLayer, BoxShadowHost and RowRecycle transform sync, and Links.swift hooks."],
   [55, "Refine TransformHost fast-path pixel-only transform check and avoid redundant layer comparisons."],
   [103, "Enable off-main CoreEngine worker for image-bearing virtualized lists via exact_worker_image_sizes and add velocity-scaled RowRaster guard band + in-place live tile refresh during active scrolling."],
+  [100, "Preserve bounded detached in-flight remote image downloads into decoded/disk cache on scroll-past, order hero assets ahead of thumbnails, and defer off-screen remote warming during fast scrolling."],
 ]
 
 [[piece]]

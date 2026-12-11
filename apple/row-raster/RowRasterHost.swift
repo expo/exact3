@@ -191,7 +191,7 @@ final class RowRasterHost {
     host.materializeApproaching(view: view, scroll: scroll)
   }
 
-  private func currentScrollVelocity(_ scrollId: UInt32) -> CGFloat {
+  func currentScrollVelocity(_ scrollId: UInt32) -> CGFloat {
     guard let sample = lastScrollSample[scrollId], CACurrentMediaTime() - sample.t < 0.15 else {
       return 0
     }
@@ -453,7 +453,7 @@ final class RowRasterHost {
             rowId: rowId, nodeGeneration: pending.nodeGeneration,
             snapshotKey: pending.captured.snapshot.key, image: cached,
             scale: pending.captured.snapshot.scale, captured: pending.captured, view: view,
-            scene: scene, warmAssets: false)
+            scene: scene, warmAssets: !pending.captured.pendingAssets.isEmpty)
         } else {
           batch.append((rowId, pending))
         }

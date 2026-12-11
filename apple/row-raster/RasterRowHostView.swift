@@ -211,20 +211,37 @@ extension RowRasterHost {
     guard !pendingAssets.isEmpty else { return }
     cancelWarmAssets(rowId, view: view)
     let onScreen: Bool
+    let skipRemoteLookahead: Bool
     if let scene = view.snapshot, let rowNode = scene.node(rowId) {
       let scrollId = scene.parent(rowId)
       if scrollId >= 0, let scroll = view.views[UInt32(scrollId)] as? UIScrollView,
         scroll.bounds.height > 0
       {
         onScreen = !isFarOffscreen(rowFrame: rowNode.frame, scroll: scroll)
+        skipRemoteLookahead = !onScreen && currentScrollVelocity(UInt32(scrollId)) >= 2_500
       } else {
         onScreen = true
+        skipRemoteLookahead = false
       }
     } else {
       onScreen = true
+      skipRemoteLookahead = false
     }
+    // Sort larger images (e.g. hero photos) before small thumbnails so visible hero regions
+    // claim HTTP socket slots first under high-latency / choppy networks.
+    let orderedAssets =
+      pendingAssets.count > 1
+      ? pendingAssets.sorted {
+        ($0.pixels.width * $0.pixels.height) > ($1.pixels.width * $1.pixels.height)
+      }
+      : pendingAssets
+    var deferredRemote = false
     var tickets: [(NSString, UUID)] = []
-    for asset in pendingAssets {
+    for asset in orderedAssets {
+      if skipRemoteLookahead && asset.kind == 0 {
+        deferredRemote = true
+        continue
+      }
       let handle = rowRasterWarmAsset(view, asset, onScreen: onScreen) {
         [weak self, weak view] cgImage in
         guard let self, let view, let scene = view.snapshot,
@@ -269,6 +286,12 @@ extension RowRasterHost {
       if let handle { tickets.append(handle) }
     }
     if !tickets.isEmpty { warmingAssets[rowId] = tickets }
+    if deferredRemote, let scene = view.snapshot {
+      let scrollId = scene.parent(rowId)
+      if scrollId >= 0 {
+        deferredAssetRepaints[rowId] = (UInt32(scrollId), nodeGeneration)
+      }
+    }
   }
 
   func retryDeferredMatchingKey(

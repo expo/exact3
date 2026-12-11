@@ -339,6 +339,23 @@ extension ImageLoader.Flight {
     lock.unlock()
   }
 
+  /// Preserves an in-flight download when it has already been dispatched so high-latency /
+  /// lossy scroll-past does not cancel and re-download the same URL from scratch.
+  /// Bounded by `maxDetached` to keep socket slots free for newly visible rows.
+  func shouldPreserveInFlight(activeDetached: Int, maxDetached: Int = 16) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !cancelled, let t = task, t.state == .running else { return false }
+    guard activeDetached < maxDetached else { return false }
+    return t.countOfBytesReceived > 0 || t.response != nil || t.countOfBytesSent > 0
+  }
+
+  func receivedByteCount() -> Int64 {
+    lock.lock()
+    defer { lock.unlock() }
+    return task?.countOfBytesReceived ?? 0
+  }
+
   func cancelAndTakeTask() -> URLSessionDataTask? {
     lock.lock()
     cancelled = true
@@ -350,6 +367,22 @@ extension ImageLoader.Flight {
 }
 
 extension ImageLoader {
+  func detachedFlightCount() -> Int {
+    flights.values.reduce(0) { $0 + ($1.detached ? 1 : 0) }
+  }
+
+  /// Evicts least-progressed detached background flights when a visible row needs a socket slot.
+  func evictDetachedFlightIfNeeded(maxDetached: Int) {
+    var detached = flights.filter { $0.value.detached }
+    guard detached.count >= maxDetached else { return }
+    let victim = detached.min { $0.value.receivedByteCount() < $1.value.receivedByteCount() }
+    if let (url, flight) = victim {
+      flight.cancelAndTakeTask()?.cancel()
+      if let jobId = flight.decodeJobId { scheduler.cancel(jobId) }
+      flights.removeValue(forKey: url)
+    }
+  }
+
   /// Off-main disk lookup and deadlock-free off-main cache-miss dispatch (`LLP 1240.005` D1).
   func startLookupAndFetch(_ url: URL, _ flight: Flight, inSession: Bool) {
     diskCache.lookupAsync(url) { [weak self, weak flight] disk in
