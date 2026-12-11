@@ -74,6 +74,23 @@ final class MacDialogHost {
     Set(openSheets.keys).union(openAlertTargets.keys).union(openPopovers)
   }
 
+  func requestCloseTopmost() {
+    guard let top = openSheets.keys.max() ?? openPopovers.max() ?? openAlertTargets.keys.max()
+    else { return }
+    requestCloseDialog(top)
+  }
+
+  func containsDescendant(_ nodeId: UInt32, in snapshot: Snapshot) -> Bool {
+    let open = openDialogIds
+    guard !open.isEmpty else { return false }
+    var at = Int64(nodeId)
+    while at >= 0 {
+      if open.contains(UInt32(at)) { return true }
+      at = snapshot.parent(UInt32(at))
+    }
+    return false
+  }
+
   /// Whether `dialogId` is currently hosted in an external modal sheet or popover container
   /// so `Applier.apply()` must preserve its superview instead of reparenting it into `SessionView`.
   func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {

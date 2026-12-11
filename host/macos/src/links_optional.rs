@@ -257,6 +257,12 @@ func appOpenDialogsCount(_ host: SessionView) -> Int {
 func requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) {
   (host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId)
 }
+func requestCloseTopmostAppDialog(_ host: SessionView) {
+  (host.dialogHostStorage as? MacDialogHost)?.requestCloseTopmost()
+}
+func isInsideOpenAppDialog(_ host: SessionView, _ nodeId: UInt32, _ snapshot: Snapshot) -> Bool {
+  (host.dialogHostStorage as? MacDialogHost)?.containsDescendant(nodeId, in: snapshot) ?? false
+}
 func syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot) {
   (host.dialogHostStorage as? MacDialogHost)?.syncDialogs(in: snapshot)
 }
@@ -327,6 +333,8 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
 @inline(__always) func appDialogsPresentedCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) {}
+@inline(__always) func requestCloseTopmostAppDialog(_ host: SessionView) {}
+@inline(__always) func isInsideOpenAppDialog(_ host: SessionView, _ nodeId: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot) {}
 @inline(__always) func applyAppDialogCommands(_ host: SessionView, _ commands: [(UInt32, Bool)]) {}
 @inline(__always) func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
@@ -432,11 +440,16 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
     }
   }
 }
+func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let row: ExactSceneChromeItem? = snapshot.row(id, .chromeitem)
+  return row != nil
+}
 "#,
         );
     } else {
         swift.push_str(
-            "@inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {}\n",
+            "@inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {}\n\
+             @inline(__always) func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n",
         );
     }
 

@@ -1266,7 +1266,9 @@ fn style_entries(
         let forms = exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>;
         let Some(forms) = forms(p, &b, parse_fn) else {
             if exact_core_plan::literal_value(p, &b).is_none() {
-                if paint && matches!(paint::field(id.name()), Some(paint::PaintField::Corner(_))) {
+                if paint
+                    && paint::field(id.name()).is_some_and(paint::PaintField::supports_open_scalar)
+                {
                     paints = true;
                     bound_paint = true;
                     open_paint = true;

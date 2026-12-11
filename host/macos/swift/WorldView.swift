@@ -53,6 +53,15 @@ final class MacWorldView: NSView {
     preconditionFailure("create MacWorldView programmatically")
   }
 
+  func closeHandle() {
+    removeLifecycleObservers()
+    audio.stopSync()
+    if let h = handle {
+      handle = nil
+      exact_world_close(h)
+    }
+  }
+
   deinit {
     for tok in lifecycleObservers { NotificationCenter.default.removeObserver(tok) }
     audio.stopSync()
@@ -79,10 +88,18 @@ final class MacWorldView: NSView {
     let wakeCtx = UInt(bitPattern: wakePtr)
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
+    let bundleId = (Bundle.main.bundleIdentifier ?? "exact.world").map {
+      $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? $0 : "_"
+    }
     let saveDir: [UInt8]? =
       (try? FileManager.default.url(
         for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-      .map { Array($0.appendingPathComponent("exact-worlds", isDirectory: true).path.utf8) }
+      .map {
+        let dir = $0.appendingPathComponent("exact-worlds", isDirectory: true)
+          .appendingPathComponent(String(bundleId), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return Array(dir.path.utf8)
+      }
     let mounted = nameBytes.withUnsafeBufferPointer { name in
       (saveDir ?? []).withUnsafeBufferPointer { dir in
         exact_world_mount(
@@ -225,27 +242,49 @@ final class MacWorldView: NSView {
     exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), event.timestamp)
   }
 
-  override func keyDown(with event: NSEvent) {
-    guard let handle else {
-      super.keyDown(with: event)
-      return
-    }
-    let chars = event.charactersIgnoringModifiers ?? ""
-    let bytes = Array(chars.utf8)
+  func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
+    guard let handle else { return false }
+    let w3cCode = Self.w3cCodeForKeyEvent(event)
+    guard !w3cCode.isEmpty else { return false }
+    let bytes = Array(w3cCode.utf8)
     bytes.withUnsafeBufferPointer {
-      exact_world_key(handle, $0.baseAddress, $0.count, true, event.timestamp)
+      exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
+    }
+    return true
+  }
+
+  private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String {
+    let (_, mapped) = macKeyCodeToW3C(event.keyCode)
+    if !mapped.isEmpty { return mapped }
+    guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return "" }
+    switch chars {
+    case " ": return "Space"
+    case "\r", "\n": return "Enter"
+    case "\t": return "Tab"
+    case "\u{1B}": return "Escape"
+    case "\u{7F}": return "Backspace"
+    case "\u{F700}": return "ArrowUp"
+    case "\u{F701}": return "ArrowDown"
+    case "\u{F702}": return "ArrowLeft"
+    case "\u{F703}": return "ArrowRight"
+    default:
+      if chars.count == 1, let ch = chars.first {
+        if ch.isASCII && ch.isLetter { return "Key\(ch.uppercased())" }
+        if ch.isASCII && ch.isNumber { return "Digit\(ch)" }
+      }
+      return chars
+    }
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if !sendKeyEvent(event, down: true) {
+      super.keyDown(with: event)
     }
   }
 
   override func keyUp(with event: NSEvent) {
-    guard let handle else {
+    if !sendKeyEvent(event, down: false) {
       super.keyUp(with: event)
-      return
-    }
-    let chars = event.charactersIgnoringModifiers ?? ""
-    let bytes = Array(chars.utf8)
-    bytes.withUnsafeBufferPointer {
-      exact_world_key(handle, $0.baseAddress, $0.count, false, event.timestamp)
     }
   }
 

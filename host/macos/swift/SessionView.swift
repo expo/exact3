@@ -71,6 +71,7 @@ final class SessionView: NSView {
     freeTestIdentifierCursor(identifierCursor)
     identifierCursor = nil
     if let s = session {
+      closeMacWorldViews(self)
       exact_session_free(s)
       session = nil
     }
@@ -155,13 +156,16 @@ final class SessionView: NSView {
       presentRefusal(sessionError())
       return
     }
+    // Install live clock BEFORE `openAppSession` so boot-armed `mount` timers anchor to live
+    // host time instead of session clock 0 (avoiding immediate fire & host-second phase lock;
+    // `Wave 6g Bug #2`).
+    installAppClock(self, raw)
     attachAppTransport(self, raw)
     let opened = openAppSession(self, raw, startURL)
     if !opened {
       presentRefusal(sessionError())
       return
     }
-    installAppClock(self, raw)
     startMacControlServerIfRequested(self)
     take()
   }
@@ -214,6 +218,9 @@ final class SessionView: NSView {
     // update produces no visual delta returns `nil` from `exact_session_take`, and returning
     // before `rearmAppClock` permanently kills repeating `every(...)` timers!
     rearmAppClock(self)
+    // Always drain `postMessage(cmd, "world")` commands even when the Contract action mutated no
+    // UI state and `exact_session_take` returns `nil` (`Wave 6d B1`, matching iOS `ApplierTake`).
+    drainMacWorldCommands(self)
     guard let raw = exact_session_take(session) else {
       let err = sessionError()
       if !err.isEmpty { presentRefusal(err) }
@@ -332,6 +339,16 @@ final class SessionView: NSView {
       "window_width": bounds.width,
       "window_height": bounds.height,
       "texts": (snapshot?.all ?? []).compactMap { id -> String? in
+        guard let node = snapshot?.node(id) else { return nil }
+        // Exclude `display: none` nodes (`frame.width == 0 && frame.height == 0`) from probe
+        // `texts` (`Wave 6e B6`), while preserving zero-sized native button caption children
+        // whose parent button has non-zero bounds.
+        if node.width <= 0 && node.height <= 0 {
+          let pid = snapshot?.parent(id) ?? -1
+          let parentVisible =
+            pid >= 0 && (snapshot?.node(UInt32(pid)).map { $0.width > 0 || $0.height > 0 } ?? false)
+          if !parentVisible { return nil }
+        }
         guard let t = snapshot?.text(id), !t.isEmpty else { return nil }
         return t
       },
@@ -530,16 +547,44 @@ final class SessionView: NSView {
               stepsRun += 1
             }
           }
+        case "submit":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            deliverAppFieldSubmit(self, id)
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+            stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
+          }
+        case "focus":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]), let v = views[id] {
+            let targetView: NSView = (v as? NSScrollView)?.documentView ?? v
+            _ = window?.makeFirstResponder(targetView)
+            deliverAppFieldFocus(self, id, true)
+            stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
+          }
+        case "blur":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+            _ = window?.makeFirstResponder(self)
+            deliverAppFieldFocus(self, id, false)
+            stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
+          }
         case "request-close":
           if parts.count >= 2, let id = nodeByTestId(parts[1]) {
             requestCloseAppDialog(self, id)
             stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
           }
         case "tab":
           window?.selectNextKeyView(nil)
           stepsRun += 1
         default:
-          break
+          missedSteps.append(rawStep)
         }
       }
 

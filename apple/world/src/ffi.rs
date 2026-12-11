@@ -45,6 +45,9 @@ enum HandleInner {
         session: WorldSession,
         #[cfg(target_vendor = "apple")]
         host_layer: Option<exact_gpu_metal::HostLayer>,
+        /// Retains the host wake source until `exact_world_close` so a terminal frame-thread
+        /// refusal never cancels the wake before the main queue drains it (`Wave 6d B6`).
+        _wake: Arc<WakeCallback>,
     },
     Ended {
         status: Status,
@@ -318,6 +321,7 @@ unsafe fn mount_with(
                 inner: HandleInner::Live {
                     session,
                     host_layer: Some(host),
+                    _wake: wake,
                 },
             })),
             Err(why) => {
@@ -340,6 +344,7 @@ unsafe fn mount_with(
                 session,
                 #[cfg(target_vendor = "apple")]
                 host_layer: None,
+                _wake: wake,
             },
         })),
         Err(why) => ExactWorldHandle::ended(why, wake),
@@ -364,6 +369,7 @@ pub unsafe extern "C" fn exact_world_resize(
         session,
         #[cfg(target_vendor = "apple")]
         host_layer,
+        ..
     } = &h.inner
     else {
         return;
@@ -856,8 +862,10 @@ pub unsafe extern "C" fn exact_world_close(handle: *mut ExactWorldHandle) {
             session,
             #[cfg(target_vendor = "apple")]
             host_layer,
+            _wake,
         } => {
             session.close_detached(move || {
+                drop(_wake);
                 #[cfg(target_vendor = "apple")]
                 if let Some(layer) = host_layer {
                     dispatch2::DispatchQueue::main().exec_async(move || {
@@ -956,6 +964,11 @@ mod tests {
                 session,
                 #[cfg(target_vendor = "apple")]
                 host_layer: None,
+                _wake: Arc::new(WakeCallback {
+                    context: 0,
+                    signal: None,
+                    release: None,
+                }),
             },
         }))
     }

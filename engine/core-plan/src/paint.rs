@@ -759,7 +759,11 @@ fn choices<const ROWS: u32>(
                 keys.numbers.insert(n.to_bits(), i);
             }
             s => {
-                keys.strings.insert(s.as_str()?.to_owned(), i);
+                let raw = s.as_str()?;
+                keys.strings.insert(raw.to_owned(), i);
+                if let Some(resolved) = crate::theme::fixed_literal(p, raw) {
+                    keys.strings.entry(resolved.to_owned()).or_insert(i);
+                }
             }
         }
     }

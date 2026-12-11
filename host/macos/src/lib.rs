@@ -73,6 +73,9 @@ pub struct MacosAppConfig {
     pub window: WindowConfig,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
+    /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
+    #[serde(default)]
+    pub url_schemes: Vec<String>,
 }
 
 impl MacosAppConfig {
@@ -113,6 +116,41 @@ impl MacosAppConfig {
             .filter(|s| !s.trim().is_empty())
         {
             config.bundle_id = id.to_owned();
+        }
+        if let Some(ver) = value
+            .pointer("/app/version")
+            .or_else(|| value.get("version"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            config.version = ver.to_owned();
+        }
+        if let Some(bn) = value
+            .pointer("/app/buildNumber")
+            .or_else(|| value.get("buildNumber"))
+            .and_then(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            })
+            .filter(|s| !s.trim().is_empty())
+        {
+            config.build_number = bn;
+        }
+        if let Some(handlers) = value.get("protocol_handlers").and_then(|v| v.as_array()) {
+            for h in handlers {
+                if let Some(proto) = h
+                    .get("protocol")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let scheme = proto.trim_end_matches(':').to_owned();
+                    if !config.url_schemes.contains(&scheme) {
+                        config.url_schemes.push(scheme);
+                    }
+                }
+            }
         }
         if let Some(start) = value
             .get("start_url")
@@ -169,6 +207,7 @@ impl MacosAppConfig {
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
             explicit_otp_autofill: true,
+            url_schemes: Vec::new(),
         }
     }
 

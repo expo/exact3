@@ -272,10 +272,9 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
                 drop_list.push(name.clone());
                 continue;
             };
-            if direct_use_targets(c)
-                .into_iter()
-                .any(|target| !keep.contains(target) && !inlineable_pure_child(target))
-            {
+            if direct_use_targets(c).into_iter().any(|target| {
+                !keep.contains(target) && (has_children_slot(c) || !inlineable_pure_child(target))
+            }) {
                 drop_list.push(name.clone());
             }
         }

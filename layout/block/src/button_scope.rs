@@ -119,6 +119,10 @@ fn check<'a>(
             && (*fragmented
                 || !*compound && !(direct && style.display == Display::Block && auto)
                 || !(style.display == Display::Block
+                    || (allow_clamped_labels
+                        && style.display == Display::Inline
+                        && !direct
+                        && read(*parent).display == Display::Block)
                     || items(style)
                         && !button.is_scroll_container()
                         && !(direct && button.size[1].is_percentage()))

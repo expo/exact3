@@ -22,6 +22,22 @@ pub enum PaintField {
     Corner(usize),
 }
 
+impl PaintField {
+    pub fn supports_open_scalar(self) -> bool {
+        matches!(
+            self,
+            Self::Corner(_)
+                | Self::Opacity
+                | Self::Scale
+                | Self::Translate
+                | Self::TranslatePercent
+                | Self::TranslateZ
+                | Self::Background
+                | Self::Border(_)
+        )
+    }
+}
+
 /// The physical side/corner order used by Paint. The schema supplies every field name.
 pub fn field(name: &str) -> Option<PaintField> {
     const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];

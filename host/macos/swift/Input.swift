@@ -14,7 +14,8 @@ extension SessionView {
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     for id in snapshot.order {
-      guard let view = views[id], !view.isHiddenOrHasHiddenAncestor, view.acceptsFirstResponder
+      guard let view = views[id], !view.isHiddenOrHasHiddenAncestor, view.acceptsFirstResponder,
+        let node = snapshot.node(id), node.width > 0 || node.height > 0
       else { continue }
       if snapshot.inert(id) { continue }
       focusables.append(view)
@@ -124,15 +125,43 @@ extension SessionView {
     super.keyDown(with: event)
   }
 
+  override func keyUp(with event: NSEvent) {
+    if forwardMacWorldKey(self, event: event, down: false) { return }
+    super.keyUp(with: event)
+  }
+
   @discardableResult
   func dispatchMacKeyEvent(_ event: NSEvent) -> Bool {
     guard let session, let snapshot else { return false }
-    // Pick focused node if it listens to keys, otherwise find the first enabled non-inert key listener.
+    // Intercept Escape (`keyCode == 53`) when a modal dialog is open: trigger `request-close`
+    // on the topmost dialog and never leak Escape into background workspace `keydown=` handlers
+    // (`Wave 6f P0-4`).
+    let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}"
+    if macosHasDialogs && appOpenDialogsCount(self) > 0 {
+      if isEscape {
+        requestCloseTopmostAppDialog(self)
+        return true
+      }
+      // Do not leak non-Escape keys to inert background listeners when a modal dialog is open;
+      // only consider listeners inside open dialogs.
+    }
+    // 1. Check the focused responder (including `SceneTextField`/`SceneSecureTextField`/
+    //    `SceneTextAreaView` and `SceneBoxView`) before falling back to document order so
+    //    field `keydown=` handlers are never shadowed by listening ancestors (`Wave 6a B3`).
     var targetId: UInt32?
     if let responder = window?.firstResponder as? NSView {
       var cur: NSView? = responder
       while let v = cur {
-        if let box = v as? SceneBoxView, box.listensKey, !box.isDisabled {
+        if let fid = macFieldNodeId(v), let fNode = snapshot.node(fid),
+          (fNode.flags & SceneFlag.fieldKey) != 0, (fNode.flags & SceneFlag.disabled) == 0,
+          !snapshot.inert(fid)
+        {
+          targetId = fid
+          break
+        }
+        if let box = v as? SceneBoxView, box.listensKey, !box.isDisabled,
+          !snapshot.inert(box.nodeId)
+        {
           targetId = box.nodeId
           break
         }
@@ -140,21 +169,29 @@ extension SessionView {
       }
     }
     if targetId == nil {
+      let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
       for id in snapshot.all {
         if let node = snapshot.node(id), (node.flags & SceneFlag.fieldKey) != 0,
           (node.flags & SceneFlag.disabled) == 0, !snapshot.inert(id)
         {
+          if modalOpen && !isInsideOpenAppDialog(self, id, snapshot) { continue }
           targetId = id
           break
         }
       }
     }
-    guard let id = targetId, let node = snapshot.node(id) else { return false }
-    let payload = macKeyboardPayload(event, composing: false)
-    let target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: id, generation: node.generation)
-    if postAppNativeEvent(session, target, 6, payload, snapshot) {
-      take()
+    if let id = targetId, let node = snapshot.node(id) {
+      let payload = macKeyboardPayload(event, composing: false)
+      let target = ExactSceneTarget(
+        revision: snapshot.header.revision, node: id, generation: node.generation)
+      if postAppNativeEvent(session, target, 6, payload, snapshot) {
+        take()
+        return true
+      }
+    }
+    // 2. If no Contract key listener handled the event, forward to an active Metal `MacWorldView`
+    //    so WASD/Space/Arrows work immediately on launch without clicking the canvas (`Wave 6d B3`).
+    if forwardMacWorldKey(self, event: event, down: true) {
       return true
     }
     return false
@@ -165,6 +202,11 @@ extension SessionView {
       snapshot.acceptsTarget(id, generation: node.generation),
       node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
     else { return false }
+    // Refuse presses on `display: none` (zero-sized) controls unless they are native toolbar
+    // chrome items projected into `NSToolbar` (`Wave 6h Bug #4`).
+    if node.width <= 0 && node.height <= 0 && !isAppToolbarChromeNode(snapshot, id) {
+      return false
+    }
     flushPendingFocusOut()
     // 1. Check dialog invoker or dialog action part first (`apps/apple-alerts`).
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot) {
@@ -202,18 +244,65 @@ func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   return "\(chord)\(name)\n\(code)\n\(event.isARepeat)\n\(composing)"
 }
 
-private func macKeyCodeToW3C(_ keyCode: UInt16) -> (String?, String) {
+func macKeyCodeToW3C(_ keyCode: UInt16) -> (String?, String) {
   switch keyCode {
+  case 0: return (nil, "KeyA")
+  case 1: return (nil, "KeyS")
+  case 2: return (nil, "KeyD")
+  case 3: return (nil, "KeyF")
+  case 4: return (nil, "KeyH")
+  case 5: return (nil, "KeyG")
+  case 6: return (nil, "KeyZ")
+  case 7: return (nil, "KeyX")
+  case 8: return (nil, "KeyC")
+  case 9: return (nil, "KeyV")
+  case 11: return (nil, "KeyB")
+  case 12: return (nil, "KeyQ")
+  case 13: return (nil, "KeyW")
+  case 14: return (nil, "KeyE")
+  case 15: return (nil, "KeyR")
+  case 16: return (nil, "KeyY")
+  case 17: return (nil, "KeyT")
+  case 18: return (nil, "Digit1")
+  case 19: return (nil, "Digit2")
+  case 20: return (nil, "Digit3")
+  case 21: return (nil, "Digit4")
+  case 22: return (nil, "Digit6")
+  case 23: return (nil, "Digit5")
+  case 24: return (nil, "Equal")
+  case 25: return (nil, "Digit9")
+  case 26: return (nil, "Digit7")
+  case 27: return (nil, "Minus")
+  case 28: return (nil, "Digit8")
+  case 29: return (nil, "Digit0")
+  case 30: return (nil, "BracketRight")
+  case 31: return (nil, "KeyO")
+  case 32: return (nil, "KeyU")
+  case 33: return (nil, "BracketLeft")
+  case 34: return (nil, "KeyI")
+  case 35: return (nil, "KeyP")
   case 36: return ("Enter", "Enter")
-  case 76: return ("Enter", "NumpadEnter")
+  case 37: return (nil, "KeyL")
+  case 38: return (nil, "KeyJ")
+  case 39: return (nil, "Quote")
+  case 40: return (nil, "KeyK")
+  case 41: return (nil, "Semicolon")
+  case 42: return (nil, "Backslash")
+  case 43: return (nil, "Comma")
+  case 44: return (nil, "Slash")
+  case 45: return (nil, "KeyN")
+  case 46: return (nil, "KeyM")
+  case 47: return (nil, "Period")
   case 48: return ("Tab", "Tab")
   case 49: return (" ", "Space")
+  case 50: return (nil, "Backquote")
   case 51: return ("Backspace", "Backspace")
   case 53: return ("Escape", "Escape")
-  case 117: return ("Delete", "Delete")
+  case 76: return ("Enter", "NumpadEnter")
   case 115: return ("Home", "Home")
-  case 119: return ("End", "End")
   case 116: return ("PageUp", "PageUp")
+  case 117: return ("Delete", "Delete")
+  case 119: return ("End", "End")
   case 121: return ("PageDown", "PageDown")
   case 123: return ("ArrowLeft", "ArrowLeft")
   case 124: return ("ArrowRight", "ArrowRight")

@@ -540,21 +540,25 @@ where
                     return Verdict::AppRefused;
                 };
                 value.clear();
-                let wants_record = self
-                    .plan
-                    .action(handler_id)
-                    .params
-                    .iter()
-                    .next()
-                    .is_some_and(|p| {
-                        self.plan.type_(self.plan.param(p).ty).kind == exact_plan::TypeKind::Record
-                    });
-                let payload = if wants_record {
-                    record
+                let params = &self.plan.action(handler_id).params;
+                let mut param_iter = params.iter();
+                let first_record = param_iter.next().is_some_and(|p| {
+                    self.plan.type_(self.plan.param(p).ty).kind == exact_plan::TypeKind::Record
+                });
+                let second_record = param_iter.next().is_some_and(|p| {
+                    self.plan.type_(self.plan.param(p).ty).kind == exact_plan::TypeKind::Record
+                });
+                if !first_record && second_record {
+                    let args = [Value::str(&key), record];
+                    self.deliver_action_args(id, exact_plan::EventKind::Key, &args, writes)
                 } else {
-                    Value::str(&key)
-                };
-                self.deliver_action(id, exact_plan::EventKind::Key, Some(payload), writes)
+                    let payload = if first_record {
+                        record
+                    } else {
+                        Value::str(&key)
+                    };
+                    self.deliver_action(id, exact_plan::EventKind::Key, Some(payload), writes)
+                }
             }
             #[cfg(exact_native)]
             Event::Native {

@@ -108,7 +108,19 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
             exact_plan::EventKind::Key | exact_plan::EventKind::Focus | exact_plan::EventKind::Blur
         )
     });
+    // Also include `input type="password"` fields (static or dynamic) so `FieldHints.secure`
+    // is always linked and password fields never leak plaintext when an app has no placeholders
+    // or other field hints (`Wave 6a B8`).
+    let has_secure_field = plan.nodes.iter().any(|n| {
+        n.node_type == exact_schema::NodeType::TextInput as u8
+            && n.bindings.iter().any(|id| {
+                let b = plan.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && exact_schema::PropId::from_wire(b.id) == Some(exact_schema::PropId::Type)
+            })
+    });
     let native_hints = selection::native_hints(plan)
+        || has_secure_field
         || scene_admission
         || dialogs
         || visual_effects
@@ -401,6 +413,12 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         .out_dir
         .clone()
         .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
+    if app_dir.join("app.ts").is_file() {
+        return Err(
+            "macOS native host does not yet link app.ts (ibex3); remove app.ts or target web/iOS"
+                .into(),
+        );
+    }
     let work_dir = out_dir.join("work");
     fs::create_dir_all(&work_dir).map_err(|e| format!("create {}: {e}", work_dir.display()))?;
 

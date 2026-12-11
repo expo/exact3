@@ -223,16 +223,109 @@ pub fn bind_scalar_style(
     })
 }
 
-/// Scalar-only parser for open style/corner bindings in generated products (`#![no_std]` safe).
+/// Scalar-only parser for open style/paint bindings in generated products (`#![no_std]` safe).
 pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
     if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
-        if let Some(crate::paint::PaintField::Corner(i)) = crate::paint::field(id.name()) {
-            let n = match value {
-                Value::Number(n) => *n as f32,
-                v => v.as_str()?.trim().strip_suffix("px")?.parse::<f32>().ok()?,
-            };
-            return (n.is_finite() && n >= 0.)
-                .then(|| Declaration::Paint(crate::paint::PaintOp::points(i, n.to_bits())));
+        if let Some(field) = crate::paint::field(id.name()) {
+            use crate::paint::{PaintField, PaintOp};
+            match field {
+                PaintField::Corner(i) => {
+                    let n = match value {
+                        Value::Number(n) => *n as f32,
+                        v => v.as_str()?.trim().strip_suffix("px")?.parse::<f32>().ok()?,
+                    };
+                    return (n.is_finite() && n >= 0.)
+                        .then(|| Declaration::Paint(PaintOp::points(i, n.to_bits())));
+                }
+                PaintField::Opacity => {
+                    let n = match value {
+                        Value::Number(n) => *n as f32,
+                        v => v.as_str()?.trim().parse::<f32>().ok()?,
+                    };
+                    return n
+                        .is_finite()
+                        .then(|| Declaration::Paint(PaintOp::opacity(n.clamp(0., 1.).to_bits())));
+                }
+                PaintField::Scale => {
+                    let n = match value {
+                        Value::Number(n) => *n as f32,
+                        v => v.as_str()?.trim().parse::<f32>().ok()?,
+                    };
+                    return n
+                        .is_finite()
+                        .then(|| Declaration::Paint(PaintOp::scale(n.to_bits())));
+                }
+                PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ => {
+                    let s = value.as_str()?.trim();
+                    if s.eq_ignore_ascii_case("none") {
+                        return Some(Declaration::Paint(match field {
+                            PaintField::Translate => PaintOp::translate([0.0f32.to_bits(); 2]),
+                            PaintField::TranslatePercent => {
+                                PaintOp::translate_percent([0.0f32.to_bits(); 2])
+                            }
+                            PaintField::TranslateZ => PaintOp::translate_z(0.0f32.to_bits()),
+                            _ => unreachable!(),
+                        }));
+                    }
+                    let mut parts = s.split_whitespace();
+                    let parse_axis = |tok: &str| -> Option<(f32, f32)> {
+                        if let Some(pct) = tok.strip_suffix('%') {
+                            let n = pct.parse::<f32>().ok()?;
+                            n.is_finite().then_some((0.0, n))
+                        } else {
+                            let raw = tok.strip_suffix("px").unwrap_or(tok);
+                            let n = raw.parse::<f32>().ok()?;
+                            n.is_finite().then_some((n, 0.0))
+                        }
+                    };
+                    let (x_px, x_pct) = parse_axis(parts.next()?)?;
+                    let (y_px, y_pct) = match parts.next() {
+                        Some(tok) => parse_axis(tok)?,
+                        None => (0.0, 0.0),
+                    };
+                    let z_px = match parts.next() {
+                        Some(tok) => {
+                            let raw = tok.strip_suffix("px").unwrap_or(tok);
+                            let n = raw.parse::<f32>().ok()?;
+                            n.is_finite().then_some(n)?
+                        }
+                        None => 0.0,
+                    };
+                    if parts.next().is_some() {
+                        return None;
+                    }
+                    return Some(Declaration::Paint(match field {
+                        PaintField::Translate => {
+                            PaintOp::translate([x_px.to_bits(), y_px.to_bits()])
+                        }
+                        PaintField::TranslatePercent => {
+                            PaintOp::translate_percent([x_pct.to_bits(), y_pct.to_bits()])
+                        }
+                        PaintField::TranslateZ => PaintOp::translate_z(z_px.to_bits()),
+                        _ => unreachable!(),
+                    }));
+                }
+                PaintField::Background | PaintField::Border(_) => {
+                    let raw = value.as_str()?.trim();
+                    let resolved = crate::theme::colour(_p, raw).unwrap_or(raw);
+                    let lit = exact_core::style_ir::literal::Literal::Str(resolved);
+                    let pair = match exact_core::style_ir::literal::value_in(
+                        exact_core::style_ir::StylePropId::COLOR,
+                        lit,
+                        None,
+                    )? {
+                        StyleValue::Color(c) => [c, c],
+                        StyleValue::ColorPair(p) => p,
+                        _ => return None,
+                    };
+                    return Some(Declaration::Paint(match field {
+                        PaintField::Background => PaintOp::background(pair),
+                        PaintField::Border(i) => PaintOp::border(i, pair),
+                        _ => unreachable!(),
+                    }));
+                }
+                _ => {}
+            }
         }
     }
     let key = crate::binding_name(b);

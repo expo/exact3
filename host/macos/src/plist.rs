@@ -46,6 +46,22 @@ pub fn render_info_plist_with_fonts(
     } else {
         ""
     };
+    let url_types = if config.url_schemes.is_empty() {
+        String::new()
+    } else {
+        let mut s = String::from(
+            "  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleURLName</key>\n      <string>",
+        );
+        s.push_str(&id);
+        s.push_str("</string>\n      <key>CFBundleURLSchemes</key>\n      <array>\n");
+        for scheme in &config.url_schemes {
+            s.push_str("        <string>");
+            s.push_str(&xml_escape(scheme));
+            s.push_str("</string>\n");
+        }
+        s.push_str("      </array>\n    </dict>\n  </array>\n");
+        s
+    };
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,7 +91,7 @@ pub fn render_info_plist_with_fonts(
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
-{otp}{fonts}  <key>ExactStartURL</key>
+{otp}{fonts}{url_types}  <key>ExactStartURL</key>
   <string>{start_url}</string>
   <key>ExactWindow</key>
   <dict>

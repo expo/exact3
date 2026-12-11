@@ -750,9 +750,15 @@ component Detail:
         applier.contains("macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)")
     );
     assert!(fonts.contains("postScriptName"));
-    assert!(links_full.contains("let dark = macViewIsDark(field)"));
-    assert!(links_full.contains("let dark = macViewIsDark(imgView)"));
-    assert!(links_full.contains("let dark = macViewIsDark(areaScroll)"));
+    assert!(links_full.contains(
+        "let dark = field.superview != nil ? macViewIsDark(field) : host.isDarkAppearance"
+    ));
+    assert!(links_full.contains(
+        "let dark = imgView.superview != nil ? macViewIsDark(imgView) : host.isDarkAppearance"
+    ));
+    assert!(links_full.contains(
+        "let dark = areaScroll.superview != nil ? macViewIsDark(areaScroll) : host.isDarkAppearance"
+    ));
     assert!(links_full.contains("macWhitespaceIsPreLine"));
 
     // 3. Field IME pendingValue, fieldPolicy/fieldChange, placeholder clear, and re-entrant take().
@@ -1044,4 +1050,127 @@ fn macos_wave5_dogfood_regressions_hold() {
     assert!(video.contains("AVAssetImageGenerator(asset: asset)"));
     assert!(dialogs.contains("let shadowHost = NSView(frame: cardFrame)"));
     assert!(dialogs.contains("content.layer?.masksToBounds = true"));
+}
+
+#[test]
+fn macos_wave6_dogfood_regressions_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
+    let build_rs = read("src/build.rs");
+    let control = read("swift/ControlServer.swift");
+    let dialogs = read("swift/Dialogs.swift");
+    let field = read("swift/Field.swift");
+    let images = read("swift/Images.swift");
+    let input = read("swift/Input.swift");
+    let router = read("swift/Router.swift");
+    let session = read("swift/SessionView.swift");
+    let world = read("swift/WorldView.swift");
+
+    // 1. Static `type="password"` selects `native_hints` even without placeholders (`Wave 6a B8`).
+    let pw_src = r#"component App:
+  state secret = "hunter2"
+  action setSecret(v: string):
+    secret = v
+  view:
+    column padding=12:
+      input type="password" value=secret input=setSecret aria-label="Password"
+"#;
+    let pw_plan = contract::compile(pw_src).expect("compile password-only contract");
+    let pw_sel = select_for_plan(&pw_plan, &MacosAppConfig::defaults_for("pw"), false);
+    assert!(
+        pw_sel.native_hints,
+        "password input must enable native_hints so FieldHints.secure is linked"
+    );
+
+    // 2. Open dynamic paint (`translate`, `scale`, `opacity`, `background-color`) emits
+    //    `dynamic_bound_with` in `exact_core_link` (`Wave 6f P0-2`).
+    let open_paint_src = r#"component App:
+  state dx = 0
+  state h = 64
+  view:
+    column padding=12:
+      column height=`${h}px` translate=`${dx}px 0px` background-color="light-dark(#2563EB, #1D4ED8)":
+        text "moved"
+"#;
+    let open_plan = contract::compile(open_paint_src).expect("compile open translate contract");
+    let emitted =
+        exact_core_link::emit_native_with_colours(&open_plan, false, false, false, false, true)
+            .expect("open translate/height must admit cleanly");
+    assert!(
+        emitted.contains("dynamic_bound_with"),
+        "open translate binding must emit dynamic_bound_with paint unit"
+    );
+
+    // 3. `app.version`, `app.buildNumber`, and `protocol_handlers` reach `Info.plist` (`Wave 6g Bug #3`).
+    let cfg = MacosAppConfig::parse_json(
+        r#"{
+          "app": { "name": "Chrono", "id": "com.exact.chrono", "version": "2.4.0", "buildNumber": "99" },
+          "protocol_handlers": [{ "protocol": "chrono", "url": "/open?u=%s" }]
+        }"#,
+        "chrono",
+    )
+    .expect("parse app.json with version and protocol_handlers");
+    assert_eq!(cfg.version, "2.4.0");
+    assert_eq!(cfg.build_number, "99");
+    assert_eq!(cfg.url_schemes, vec!["chrono".to_owned()]);
+    let plist = render_info_plist(&cfg).expect("render plist");
+    assert!(plist.contains("<string>2.4.0</string>"));
+    assert!(plist.contains("<string>99</string>"));
+    assert!(plist.contains("<key>CFBundleURLTypes</key>"));
+    assert!(plist.contains("<string>chrono</string>"));
+
+    // 4. `Images.swift`: post-decode EXIC persistence, `object-fit: none` full-res decode,
+    //    broken-URL clear on failure, raster tinting, and SF Symbol layout crispness (`Wave 6b`).
+    assert!(images.contains("var pendingMeta: DiskMeta?"));
+    assert!(images.contains("if fit == 4 {"));
+    assert!(images.contains("case .failure:\n          // Clear stale bitmap"));
+    assert!(images.contains("private func tintedRasterImage("));
+    assert!(images.contains("imageLayer.contentsScale = usesCenter && kind != 2 ? 1.0 : scale"));
+    assert!(images.contains("bounds.size != lastSymbolBounds"));
+
+    // 5. Fields, Escape modal close, `display: none` guards, and ControlServer ergonomics.
+    let mut sel_all = select_for_plan(&pw_plan, &MacosAppConfig::defaults_for("all"), false);
+    sel_all.field = true;
+    sel_all.native_hints = true;
+    sel_all.dialogs = true;
+    sel_all.worlds = true;
+    sel_all.nav_chrome = true;
+    let links_all = emit_links(&sel_all).1;
+    assert!(!links_all.contains("else if hasPolicy ||"));
+    assert!(links_all.contains("func macFieldNodeId(_ view: NSView) -> UInt32?"));
+    assert!(links_all.contains("if disabled && field.alphaValue == 1 { field.alphaValue = 0.45 }"));
+    assert!(field.contains("superview != nil ? macViewIsDark(self) : (host?.isDarkAppearance"));
+    assert!(input.contains("if isEscape {\n        requestCloseTopmostAppDialog(self)"));
+    assert!(input.contains("if let fid = macFieldNodeId(v)"));
+    assert!(input.contains("if node.width <= 0 && node.height <= 0 && !isAppToolbarChromeNode"));
+    assert!(dialogs.contains("func requestCloseTopmost()"));
+    assert!(control.contains("exceeds sun_path limit"));
+    assert!(control.contains("case \"key\":"));
+    assert!(control.contains("case \"submit\":"));
+    assert!(build_rs.contains("app_dir.join(\"app.ts\").is_file()"));
+
+    // 6. Router split columns, live-clock-before-open ordering, and Direct Metal World fixes.
+    assert!(router.contains("SlotKey(outlet: e.outlet, column: e.column)"));
+    let install_idx = session.find("installAppClock(self, raw)").unwrap();
+    let open_idx = session.find("openAppSession(self, raw, startURL)").unwrap();
+    assert!(
+        install_idx < open_idx,
+        "installAppClock must run before openAppSession so boot timers anchor to live time"
+    );
+    let drain_idx = session.find("drainMacWorldCommands(self)").unwrap();
+    let take_idx = session
+        .find("guard let raw = exact_session_take(session)")
+        .unwrap();
+    assert!(
+        drain_idx < take_idx,
+        "drainMacWorldCommands must run before exact_session_take early return"
+    );
+    assert!(session.contains("closeMacWorldViews(self)"));
+    assert!(world.contains("func closeHandle()"));
+    assert!(world.contains(".appendingPathComponent(String(bundleId), isDirectory: true)"));
+    assert!(world.contains("private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String"));
+    assert!(links_all.contains("func closeMacWorldViews(_ host: SessionView)"));
+    assert!(links_all.contains(
+        "func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool"
+    ));
 }

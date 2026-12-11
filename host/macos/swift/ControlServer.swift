@@ -34,6 +34,9 @@ final class MacControlServer {
     let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
     let bytes = Array(socketPath.utf8)
     guard bytes.count < maxLen else {
+      fputs(
+        "exact-macos control server: socket path length \(bytes.count) exceeds sun_path limit \(maxLen - 1): \(socketPath)\n",
+        stderr)
       close(fd)
       return
     }
@@ -49,6 +52,9 @@ final class MacControlServer {
       }
     }
     guard bound == 0, listen(fd, 8) == 0 else {
+      fputs(
+        "exact-macos control server: bind/listen failed for \(socketPath): errno=\(errno)\n",
+        stderr)
       close(fd)
       return
     }
@@ -217,8 +223,38 @@ final class MacControlServer {
       if ok { _ = scriptAppScrollSettle(host, id) }
       return showPayload(host, ok: ok)
     case "url":
+      if let targetUrl = cmd["url"] as? String, !targetUrl.isEmpty, let session = host.session {
+        let bytes = Array(targetUrl.utf8)
+        let ok = bytes.withUnsafeBufferPointer {
+          exact_session_open(session, $0.baseAddress, $0.count)
+        }
+        if ok { host.take() }
+        return showPayload(host, ok: ok)
+      }
       let url = host.session.map { queryAppSessionURL($0) } ?? "/"
       return ["ok": true, "url": url]
+    case "key":
+      let chars = (cmd["key"] as? String) ?? (cmd["chars"] as? String) ?? ""
+      let code = UInt16((cmd["keyCode"] as? NSNumber)?.intValue ?? 0)
+      guard !chars.isEmpty || code != 0,
+        let ev = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: host.window?.windowNumber ?? 0, context: nil, characters: chars,
+          charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+      else {
+        return ["ok": false, "error": "invalid key"]
+      }
+      let ok = host.dispatchMacKeyEvent(ev)
+      return showPayload(host, ok: ok)
+    case "submit":
+      guard let testId = cmd["testId"] as? String,
+        let id = host.testIds.first(where: { $0.value == testId })?.key
+      else {
+        return ["ok": false, "error": "unknown field testId"]
+      }
+      deliverAppFieldSubmit(host, id)
+      return showPayload(host, ok: true)
     case "back":
       let ok = host.performNavigationBack()
       return showPayload(host, ok: ok)

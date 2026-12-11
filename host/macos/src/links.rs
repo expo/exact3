@@ -816,6 +816,19 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, secure: Bool) -> Bool 
   if multiline { return view is SceneTextAreaScroll }
   return secure ? (view is SceneSecureTextField) : (view is SceneTextField)
 }
+func macFieldNodeId(_ view: NSView) -> UInt32? {
+  if let f = view as? SceneTextField { return f.nodeId }
+  if let f = view as? SceneSecureTextField { return f.nodeId }
+  if let a = view as? SceneTextAreaView { return a.nodeId }
+  if let s = view as? SceneTextAreaScroll { return s.textArea.nodeId }
+  return nil
+}
+func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {
+  host.deliverFieldSubmit(nodeId: id)
+}
+func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {
+  host.deliverFieldFocus(nodeId: id, focused: focused)
+}
 func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?
@@ -837,7 +850,9 @@ func configureMacFieldView(
     if field.font != font { field.font = font }
     let alignRaw = ts?.alignment ?? 0
     field.applyAlignmentSafely(alignRaw == 0 ? .natural : textAlignment(alignRaw - 1))
-    let dark = macViewIsDark(field)
+    // Resolve dark mode against `host.isDarkAppearance` while `field` is still detached during
+    // initial configure (`Wave 6a B2`, `Wave 6h Bug #3`).
+    let dark = field.superview != nil ? macViewIsDark(field) : host.isDarkAppearance
     if let paint: ExactScenePaint = snapshot.row(id, .paint) {
       let bgRgba = dark ? paint.background_dark : paint.background_light
       let hasBg = (bgRgba & 255) != 0
@@ -853,10 +868,10 @@ func configureMacFieldView(
       field.layer?.borderWidth = bw
       let bcRgba = dark ? paint.top_dark : paint.top_light
       field.layer?.borderColor = (bw > 0 && (bcRgba & 255) != 0) ? packedNSColor(bcRgba).cgColor : nil
-    } else if hasPolicy || snapshot.row(id, .textstyle) as ExactSceneTextStyle? != nil {
-      // An input with authored typography (e.g. borderless title field with `border-width=0` and
-      // `background-color="transparent"` emits no `Paint` row) stays borderless rather than
-      // forcing a stock AppKit rounded bezel (`B9`).
+    } else if snapshot.row(id, .textstyle) as ExactSceneTextStyle? != nil && fontSize >= 17 {
+      // A large display/title input with authored typography (e.g. borderless document title field
+      // where `border-width=0` and `background-color="transparent"` emit no `Paint` row) stays
+      // borderless (`B9`), while ordinary form inputs keep their native AppKit bezel (`Wave 6a B1`).
       field.isBezeled = false
       field.isBordered = false
       field.drawsBackground = false
@@ -873,6 +888,7 @@ func configureMacFieldView(
       field.layer?.borderWidth = 0
       field.layer?.borderColor = nil
     }
+    if disabled && field.alphaValue == 1 { field.alphaValue = 0.45 }
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       field.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {
@@ -896,11 +912,12 @@ func configureMacFieldView(
     field.isEnabled = !disabled && !inert
     field.isEditable = permitsEdit
     field.changeOnly = changeOnly
+    if disabled && field.alphaValue == 1 { field.alphaValue = 0.45 }
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if field.font != font { field.font = font }
-    let dark = macViewIsDark(field)
+    let dark = field.superview != nil ? macViewIsDark(field) : host.isDarkAppearance
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       field.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {
@@ -925,11 +942,12 @@ func configureMacFieldView(
     area.isEditable = permitsEdit
     area.isSelectable = !disabled && !inert
     area.changeOnly = changeOnly
+    if disabled && areaScroll.alphaValue == 1 { areaScroll.alphaValue = 0.45 }
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if area.font != font { area.font = font }
-    let dark = macViewIsDark(areaScroll)
+    let dark = areaScroll.superview != nil ? macViewIsDark(areaScroll) : host.isDarkAppearance
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       area.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {
@@ -980,6 +998,9 @@ func configureMacFieldView(
         swift.push_str(
             r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, secure: Bool, host: SessionView) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
 @inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool, secure: Bool) -> Bool { false }
+@inline(__always) func macFieldNodeId(_ view: NSView) -> UInt32? { nil }
+@inline(__always) func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {}
+@inline(__always) func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {}
 @inline(__always) func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?
@@ -1101,7 +1122,9 @@ func configureMacImageView(
     exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(id), $0)
   }}
   let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)
-  let dark = macViewIsDark(imgView)
+  // Resolve dark mode against `host.isDarkAppearance` while `imgView` is detached on first mount
+  // (`Wave 6b Bug #2`), and forward direct `<image>` borders + snapshot `node.frame.size` (`Wave 6b Bug #5`).
+  let dark = imgView.superview != nil ? macViewIsDark(imgView) : host.isDarkAppearance
   let tint: NSColor? =
     (style?.tint == 1) ? packedNSColor(dark ? (style?.dark ?? 0) : (style?.light ?? 0)) : nil
   let revision = snapshot.header.revision
@@ -1111,11 +1134,16 @@ func configureMacImageView(
   let cornerRadius = CGFloat(paint?.top_left_x ?? 0)
   let bgRgba = paint.map {{ dark ? $0.background_dark : $0.background_light }} ?? 0
   let bgColor: CGColor? = (bgRgba & 255) != 0 ? packedNSColor(bgRgba).cgColor : nil
+  let borderWidth = paint.map {{ CGFloat(max($0.top, max($0.right, max($0.bottom, $0.left)))) }} ?? 0
+  let borderRgba = paint.map {{ dark ? $0.top_dark : $0.top_light }} ?? 0
+  let borderColor: CGColor? = (borderWidth > 0 && (borderRgba & 255) != 0) ? packedNSColor(borderRgba).cgColor : nil
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
-  imgView.applyBoxChrome(cornerRadius: cornerRadius, backgroundColor: bgColor)
+  imgView.applyBoxChrome(
+    cornerRadius: cornerRadius, backgroundColor: bgColor, borderWidth: borderWidth,
+    borderColor: borderColor)
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, dark: dark,
-    label: snapshot.name(id), loader: macImageLoader(host)
+    label: snapshot.name(id), hintSize: node.frame.size, loader: macImageLoader(host)
   ) {{ [weak host] size in
     guard let host, let session = host.session, let size, size.width > 0, size.height > 0 else {{ return }}
     let bytes = Array(source.utf8)
@@ -1385,6 +1413,19 @@ func prepareMacVideoSnapshot(_ view: NSView) {
     }
   }
 }
+@MainActor func closeMacWorldViews(_ host: SessionView) {
+  for v in host.views.values {
+    (v as? MacWorldView)?.closeHandle()
+  }
+}
+@MainActor func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool {
+  for v in host.views.values {
+    if let wv = v as? MacWorldView, !wv.isHiddenOrHasHiddenAncestor, wv.sendKeyEvent(event, down: down) {
+      return true
+    }
+  }
+  return false
+}
 "#,
         );
     } else {
@@ -1394,6 +1435,8 @@ func prepareMacVideoSnapshot(_ view: NSView) {
 @inline(__always) func isMacWorldView(_ view: NSView) -> Bool { false }
 @inline(__always) func configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
 @inline(__always) func drainMacWorldCommands(_ host: SessionView) {}
+@inline(__always) func closeMacWorldViews(_ host: SessionView) {}
+@inline(__always) func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool { false }
 "#,
         );
     }

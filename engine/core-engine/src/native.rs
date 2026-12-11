@@ -320,7 +320,10 @@ impl Navigation {
                             let Some(nav_node) = self.nodes.get(&item_id) else {
                                 continue;
                             };
-                            if nav_node.facts & (fact::PRESS | fact::OPENS | fact::DISABLED) == 0 {
+                            if nav_node.facts
+                                & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK)
+                                == 0
+                            {
                                 continue;
                             }
                             let (item_title, item_symbol, item_label) =

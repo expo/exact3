@@ -256,7 +256,8 @@ final class SceneTextAreaView: NSTextView {
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
     if placeholderField.stringValue != text { placeholderField.stringValue = text }
-    let dark = macViewIsDark(self)
+    let dark =
+      superview != nil ? macViewIsDark(self) : (host?.isDarkAppearance ?? macViewIsDark(self))
     let resolved =
       colour
       ?? (dark

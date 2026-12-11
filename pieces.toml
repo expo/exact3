@@ -380,6 +380,7 @@ grow = [
   [571, "Admit Heading nodes (preserving Heading weight when TextStyle.weight == 0 and matching non-TEXT_STYLES binary weight via Links.swift hooks), exact WhiteSpace modes 0..=4 in RowRasterPainter (pre-line collapsing, pre non-wrapping, Unicode-scalar CRLF normalization, clamped pre ellipsis), and remote HTTP images (kind == 0) in RowRasterHost with authored fit/scale keys, cache-hit + warm natural-size reporting, retained warm CGImages, deferred offscreen repaint flush + shared-key retry, viewport priority rebalancing, failure logging, RasterRowHostView extraction, row_raster hook split out of swift_hooks.rs, and post-decode bounded 503/429 retry honoring RFC 9110 Retry-After (LLP 1250.002, LLP 1240.005)."],
   [28, "Register bundled custom font faces from plan families in apple/src/tier2_text.rs so Tier-2 CoreText shaping resolves app-bundled font files (Wave 5 macOS dogfood)."],
   [199, "Wire native events, dialog commands, and image size reporting into exact-apple-origin and pass selected scene catalogue cfgs through build_target_origin_archive for macOS Origin apps (LLP 1252)."],
+  [11, "Retain WakeCallback in ExactWorldHandle::Live until exact_world_close so terminal world frame-thread refusals are not cancelled before main drains them (Wave 6d macOS dogfood)."],
 ]
 
 [[piece]]
@@ -589,6 +590,7 @@ grow = [
   [366, "Fix Engine/Layout/Plan P2/P3 bugs: row-pairs routing & transactional rollback, list prefix/suffix diffing, mutation Option failure reads, modal-escaping inert & back-guard resolution, rekeyed timer reschedule, split height preservation, Tier-2 inline run lifecycle & percent scaling, TerminalLayoutDriver forwarding & companion router reprojection, lifecycle retire_step/viewport accounting, Popover stacking, negative-wall time clamping, and length-prefixed TabBarItem specs."],
   [34, "Wave 5 macOS dogfood engine fixes: alias MathOp/ViewportAxis in generated MATH_TABLE for min/max/clamp, apply text-transform in Tier-2 inline text and runs, admit non-field keydown handlers via FIELDKEY, and allow multi-run text children under keyed if/for regions."],
   [50, "Lower PropId::Markup=\"markdown\" through exact_markdown::pieces with WhiteSpace::PreWrap in CoreEngine publication, and forward dialog/native-decision/image-size hooks on engine/origin Collecting."],
+  [121, "Wave 6 macOS dogfood engine fixes: index resolved app.forma literals in paint::choices, parse open dynamic translate/scale/opacity/background/border paint in parse_scalar_open and core-link (via PaintField::supports_open_scalar), deliver 2-arg keydown(k, KeyboardEvent) via deliver_action_args, and include header links in ChromeItem projection."],
 ]
 
 [[piece]]
@@ -1333,6 +1335,7 @@ grow = [
   [161, "Replace append-only inline_cache recency queue with bounded O(1) doubly-linked LRU and single-pass CSS grid area validation with unit tests."],
   [16, "Add disjoint FontInstance::custom_stack sentinel range covering all u16 plan stack ordinals and italic flag in layout/api/src/shaper.rs (LLP 1019)."],
   [196, "Fix transactional local text-style/paragraph-limit rollback, style_epoch gating on flex/grid/block patchers, GridFrame/MeasuredBlockFrame recycle resets, LanesRecord alignment, and checked GridLineNames arithmetic."],
+  [4, "Admit Tier-2 synthetic inline spans inside compound ButtonFrame labels in layout/block/src/button_scope.rs (Wave 6h macOS dogfood)."],
 ]
 
 [[piece]]
@@ -1659,6 +1662,7 @@ grow = [
   [405, "Wave 4 macOS dogfood fixes: launch-dark text ink, NSFont.systemFontSize parity, default native button face, MacMaterialView backdrop order + z-index subview sorting, rounded multi-color border wedge clipping, SceneProgressView, showModal() dialog command bridging, background sheet scrim, muted unbezeled placeholders, async probe script stepping, and transport probe metrics (LLP 1252)."],
   [318, "Wave 5 macOS dogfood fixes: MacControlServer non-blocking accept + NDJSON framing + scroll/url ops + socket cleanup on exit + Origin mounting, Origin refusal exit & feature clearing, horizontal scroll-snap + extent-shrink clamping + stale hover cleanup on scroll/RowRecycle, toolbar-covered hit testing + content-size preservation across toolbar attach/detach, Tier-1 multi-run text synthesis + block-link LinkText ink, video box chrome + AVAssetImageGenerator snapshot stills, clipped rounded background modal sheets, and hostless regressions (LLP 1252)."],
   [86, "Fix macOS modal sheet appearance inheritance, flipped MacSheetContainerView hosting, display refresh, clean sheet dismissal on quit, and full scene-catalogue Origin links (LLP 1252)."],
+  [480, "Wave 6 macOS dogfood fixes: password FieldHints selection, form bezel preservation, launch-dark detached-view resolution for fields/textareas/SF Symbols, disabled field dimming, focused-field keydown priority, Escape modal close without leaking, multi-column Router split framing, post-decode EXIC caching, object-fit:none full-res decode, broken-URL bitmap clearing, image borders & raster tinting, WorldView postMessage drain/per-bundle saveDir/W3C key codes/termination close, live-clock-before-open timer anchoring, manifest version & protocol_handlers plist wiring, app.ts fail-fast refusal, display:none press/focus/probe guards, ControlServer diagnostics & ops, and hostless regressions (LLP 1252)."],
 ]
 
 [[piece]]
