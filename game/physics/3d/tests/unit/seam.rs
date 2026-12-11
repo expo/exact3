@@ -96,14 +96,24 @@ fn seeded_unadmitted_span_end_is_refused() {
 /// Neither reversing the core nor swapping the colliders changes its anchor.
 #[test]
 fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
-    for rise in [None, Some(-0.4), Some(0.4)] {
-        let vertices = vec![
+    for (rise, split) in [
+        (None, false),
+        (Some(-0.4), false),
+        (Some(0.4), false),
+        (Some(0.4), true),
+    ] {
+        let mut vertices = vec![
             V::new(0., 0., -2.),
             V::new(0., 0., 2.),
             V::new(-2., 0., 0.),
             V::new(2., rise.unwrap_or_default(), 0.),
         ];
-        let mut faces = vec![[1, 0, 2]];
+        let mut faces = if split {
+            vertices.push(V::new(-0.05, 0., 0.1));
+            vec![[1, 0, 4], [0, 2, 4], [2, 1, 4]]
+        } else {
+            vec![[1, 0, 2]]
+        };
         if rise.is_some() {
             faces.push([0, 1, 3]);
         }
@@ -124,6 +134,10 @@ fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
             let (a, b) = (mesh.part(0), capsule.part(0));
             for (travel, reaches) in [
                 (V::new(-0.3, -0.05, 0.), true),
+                (V::new(-0.3, -0.095, 0.), true), // enters the triangle within the band
+                (V::new(-0.3, -0.06, 2.2), true), // leaves the triangle within the band
+                (V::new(-0.3, -0.05, 2.4), false), // leaves before the band
+                (V::new(0.3 - 0.45, -0.05, 0.), false), // stops on the crease
                 (V::new(-0.1, -0.05, 0.), false), // short of the edge
                 (V::new(-0.3, -0.2, 0.), false),  // past the plane before the edge
                 (V::new(-0.3, -0.05, 5.), false), // beyond the finite triangle
@@ -142,10 +156,13 @@ fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
                     assert_eq!(
                         face.is_some(),
                         reaches && rise == Some(0.4),
-                        "{rise:?} {travel:?}"
+                        "rise {rise:?}, split {split}, travel {travel:?}"
                     );
                     if let Some(pt) = face {
                         assert_eq!(p.n, V::Y);
+                        assert!(pt.a.x < 0. && pt.a.z.abs() <= 2. + pt.a.x);
+                        let time = (pt.a.x - pt.b.x) / travel.x;
+                        assert!((0.05 + time * travel.y).abs() <= 0.005001);
                         assert!((pt.b - V::new(0.15, 0.05, 0.)).length() < 1e-6);
                         assert!(((pt.b - pt.a).dot(p.n) - 0.05).abs() < 1e-6);
                     }
