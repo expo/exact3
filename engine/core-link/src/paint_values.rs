@@ -19,7 +19,7 @@ pub fn plan_uses_box_shadow(p: &Plan) -> bool {
         {
             return false;
         }
-        if let Some(val) = exact_core_plan::literal_value(p, &b) {
+        if let Some(val) = super::super::literal_value(p, &b) {
             return val.as_str().is_some_and(|text| {
                 let t = text.trim();
                 !t.is_empty()
@@ -52,7 +52,7 @@ pub fn plan_uses_translate(p: &Plan) -> bool {
         {
             return false;
         }
-        if let Some(val) = exact_core_plan::literal_value(p, &b) {
+        if let Some(val) = super::super::literal_value(p, &b) {
             return val.as_str().is_some_and(|text| {
                 let t = text.trim();
                 !t.is_empty()

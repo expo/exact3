@@ -250,6 +250,22 @@ fn parse_pixel_length_open(token: &str) -> Option<f32> {
     } else {
         token
     };
+    let bytes = number.as_bytes();
+    if pixels && !bytes.is_empty() && bytes.len() <= 7 {
+        let (neg, digits) = if bytes[0] == b'-' {
+            (true, &bytes[1..])
+        } else {
+            (false, bytes)
+        };
+        if !digits.is_empty() && digits.iter().all(|b| b.is_ascii_digit()) {
+            let mut acc: u32 = 0;
+            for &b in digits {
+                acc = acc * 10 + u32::from(b - b'0');
+            }
+            let v = acc as f32;
+            return Some(if neg { -v } else { v });
+        }
+    }
     let value = parse_css_number_open(number)?;
     let mantissa = number.split(['e', 'E']).next()?;
     if value.abs() > f32::MAX as f64

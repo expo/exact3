@@ -45,6 +45,9 @@ impl<T> Declarations<T> {
         }
         Ok(Declarations(nodes))
     }
+    pub fn fields(&self, id: u32) -> Option<&[(Field, T)]> {
+        self.0.get(&id).map(|n| n.fields.as_slice())
+    }
     pub fn evaluate<V, E>(
         &self,
         id: u32,

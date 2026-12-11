@@ -24,6 +24,12 @@ pub type Render = fn(
     &Instances<Value>,
     &LocalWrites<Value>,
 ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap>;
+pub struct LeafBindingPlan {
+    declaration: u32,
+    branch_regions: Vec<u32>,
+    dynamic_indices: Vec<usize>,
+}
+
 pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
@@ -712,6 +718,155 @@ impl Forest {
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
+    /// Pre-validated leaf binding plan for a single declaration inside a keyed region.
+    pub fn prepare_leaf_plan(
+        &self,
+        region: u32,
+        declaration: u32,
+        p: &Plan,
+    ) -> Option<LeafBindingPlan> {
+        if self.scoped || !self.tree.children(Group::Node(declaration)).is_empty() {
+            return None;
+        }
+        let arm = p.regions.get(region as usize)?.arms.iter().next()?;
+        let mut group = Group::Arm(arm.0);
+        let mut branch_regions: Vec<u32> = Vec::new();
+        loop {
+            let kids = self.tree.children(group);
+            if kids.len() != 1 {
+                return None;
+            }
+            match kids[0].1 {
+                Site::Node(id) => {
+                    if id != declaration {
+                        return None;
+                    }
+                    break;
+                }
+                Site::Branch(branch_region) => {
+                    let r = &p.regions[branch_region as usize];
+                    if r.kind != RegionKind::When || code_reads_external(p.code(r.subject)) {
+                        return None;
+                    }
+                    let next_arm = r
+                        .arms
+                        .iter()
+                        .find(|a| self.arm_contains_node(p, Group::Arm(a.0), declaration))?
+                        .0;
+                    branch_regions.push(branch_region);
+                    group = Group::Arm(next_arm);
+                }
+                Site::Use(_) | Site::Slot(_) => return None,
+            }
+        }
+        let fields = self.nodes.fields(declaration)?;
+        let mut dynamic_indices = Vec::new();
+        for (idx, (field, (bid, _))) in fields.iter().enumerate() {
+            if is_literal_code(p.code(p.binding(*bid).expr)) {
+                continue;
+            }
+            if !matches!(field, Field::HostStyle(_)) {
+                return None;
+            }
+            dynamic_indices.push(idx);
+        }
+        Some(LeafBindingPlan {
+            declaration,
+            branch_regions,
+            dynamic_indices,
+        })
+    }
+
+    /// Execute a pre-validated [`LeafBindingPlan`] for one occurrence without re-checking
+    /// tree topology or static bindings.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_leaf_plan(
+        &self,
+        region: u32,
+        plan: &LeafBindingPlan,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        item: &Value,
+        index: usize,
+        mut emit: impl FnMut(Field, &Value) -> Result<(), Trap>,
+    ) -> Result<(), Trap> {
+        let fields = self.nodes.fields(plan.declaration).unwrap();
+        fn eval_nested_when(
+            branches: &[u32],
+            indices: &[usize],
+            fields: &[(Field, (BindingsId, Body))],
+            p: &Plan,
+            scope: &mut dyn Scope,
+            emit: &mut impl FnMut(Field, &Value) -> Result<(), Trap>,
+        ) -> Result<(), Trap> {
+            if let Some((&branch_region, rest)) = branches.split_first() {
+                let mut inner = super::Item {
+                    region: Some(branch_region),
+                    value: None,
+                    index: None,
+                    outer: scope,
+                    context: Default::default(),
+                    initializing: Default::default(),
+                    track_owned: false,
+                };
+                return eval_nested_when(rest, indices, fields, p, &mut inner, emit);
+            }
+            let mut last_expr: Option<(exact_plan::Code, Value)> = None;
+            for &idx in indices {
+                let (field, (bid, body)) = &fields[idx];
+                let expr = p.binding(*bid).expr;
+                if let Some((e, val)) = &last_expr {
+                    if *e == expr {
+                        emit(*field, val)?;
+                        continue;
+                    }
+                }
+                let v = exact_core_eval::one_nan(
+                    run(body, p, scope).map_err(|e| e.at(ReadSite::Binding(*bid)))?,
+                );
+                emit(*field, &v)?;
+                last_expr = Some((expr, v));
+            }
+            Ok(())
+        }
+        let mut frame = super::Item {
+            region: Some(region),
+            value: Some(item),
+            index: Some(index),
+            outer: scope,
+            context: Default::default(),
+            initializing: Default::default(),
+            track_owned: false,
+        };
+        eval_nested_when(
+            &plan.branch_regions,
+            &plan.dynamic_indices,
+            fields,
+            p,
+            &mut frame,
+            &mut emit,
+        )
+    }
+
+    fn arm_contains_node(&self, p: &Plan, group: Group, target: u32) -> bool {
+        for (_, site) in self.tree.children(group) {
+            match *site {
+                Site::Node(id) if id == target => return true,
+                Site::Branch(branch_region) => {
+                    if let Some(r) = p.regions.get(branch_region as usize) {
+                        for a in r.arms.iter() {
+                            if self.arm_contains_node(p, Group::Arm(a.0), target) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// One occurrence of the keyed region `region` at `index`, the region's site at `path`
     /// in the enclosing `context`: its nodes at the region's parent, the cells it read and
     /// the bytes it charged. Its live frames and handler sites go into `live`; a keyed
@@ -1043,6 +1198,49 @@ impl Forest {
         }
         Ok(())
     }
+}
+
+fn is_literal_code(code: &[u8]) -> bool {
+    let mut r = exact_plan::bytes::Reader::new(code);
+    let Ok((op, _)) = exact_core_eval::instruction(&mut r) else {
+        return false;
+    };
+    if !matches!(
+        op,
+        Opcode::Number | Opcode::Str | Opcode::Bool | Opcode::Unit | Opcode::None
+    ) {
+        return false;
+    }
+    matches!(
+        exact_core_eval::instruction(&mut r),
+        Ok((Opcode::Return, _))
+    )
+}
+
+fn code_reads_external(code: &[u8]) -> bool {
+    let mut r = exact_plan::bytes::Reader::new(code);
+    while let Ok((op, _)) = exact_core_eval::instruction(&mut r) {
+        if matches!(
+            op,
+            Opcode::LoadSlot
+                | Opcode::LoadDerive
+                | Opcode::LoadResource
+                | Opcode::PendingResource
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                | Opcode::CurrentResource
+                | Opcode::PendingMutation
+                | Opcode::FailedMutation
+                | Opcode::FailureMutation
+                | Opcode::Call
+        ) {
+            return true;
+        }
+        if op == Opcode::Return {
+            break;
+        }
+    }
+    false
 }
 
 /// The panel link's render through a gate; generic, so only a product with the link holds it.

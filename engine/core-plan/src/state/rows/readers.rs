@@ -20,6 +20,10 @@ impl Readers {
         self.0.contains_key(&cell)
     }
 
+    pub fn count(&self, cell: usize) -> usize {
+        self.0.get(&cell).map_or(0, |ids| ids.len())
+    }
+
     /// Every cell some occurrence reads, in order.
     pub fn cells(&self) -> impl Iterator<Item = usize> + '_ {
         self.0.keys().copied()

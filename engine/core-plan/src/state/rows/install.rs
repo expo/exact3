@@ -66,6 +66,16 @@ impl Patch {
 impl Rows {
     /// Stage everything `patch` changes, before the commit.
     pub(crate) fn prepare_install(&self, patch: &mut Patch, previous: &Instances<Value>) {
+        if patch.kept.is_empty()
+            && patch.nested.is_empty()
+            && patch.order.is_none()
+            && patch.runs.is_none()
+            && patch.replaced.is_empty()
+            && patch.dropped.is_empty()
+            && patch.live.is_empty()
+        {
+            return;
+        }
         self.prepare(patch);
         let live = patch.staged_live(previous);
         #[cfg(test)]

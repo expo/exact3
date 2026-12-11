@@ -156,6 +156,10 @@ pub(crate) enum PropertyWrite {
     Role(Option<u32>),
     Heading(Option<u32>),
     String(StringProperty, Option<Text>),
+    Choice(u16, u32),
+    ClearChoice(u16),
+    ChoicePair(u16, [u32; 2]),
+    ClearChoicePair(u16),
     Section(alloc::boxed::Box<dyn Change>),
 }
 
@@ -183,6 +187,29 @@ impl PropertyStorage {
         current: &Properties,
         write: &PropertyWrite,
     ) -> Result<Properties, CoreFault> {
+        match write {
+            PropertyWrite::Choice(field, choice) => {
+                if current.style_choice(*field) == Some(*choice) {
+                    return Ok(current.clone());
+                }
+            }
+            PropertyWrite::ClearChoice(field) => {
+                if current.style_choice(*field).is_none() {
+                    return Ok(current.clone());
+                }
+            }
+            PropertyWrite::ChoicePair(field, pair) => {
+                if current.style_choice_pair(*field) == Some(*pair) {
+                    return Ok(current.clone());
+                }
+            }
+            PropertyWrite::ClearChoicePair(field) => {
+                if current.style_choice_pair(*field).is_none() {
+                    return Ok(current.clone());
+                }
+            }
+            _ => {}
+        }
         let mut fields = current
             .0
             .as_ref()
@@ -211,6 +238,22 @@ impl PropertyStorage {
                     fields.level = *level;
                     false
                 }
+            }
+            PropertyWrite::Choice(field, choice) => {
+                Choice(*field, *choice).apply(&mut fields)?;
+                false
+            }
+            PropertyWrite::ClearChoice(field) => {
+                ClearChoice(*field).apply(&mut fields)?;
+                false
+            }
+            PropertyWrite::ChoicePair(field, pair) => {
+                ChoicePair(*field, *pair).apply(&mut fields)?;
+                false
+            }
+            PropertyWrite::ClearChoicePair(field) => {
+                ClearChoicePair(*field).apply(&mut fields)?;
+                false
             }
             PropertyWrite::Section(change) => {
                 let changed = change.apply_changed(&mut fields)?;

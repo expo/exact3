@@ -147,7 +147,7 @@ impl<V> Instances<V> {
     pub(super) fn set_fields(&mut self, id: SlotId, fields: Vec<(Field, Option<V>)>) {
         self.fields.put(id.bits(), Rc::new(fields));
     }
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.fields.is_empty() && self.frames.is_empty() && self.sites.is_empty()
     }
     /// Whether a site that takes input is bound: its handler runs in the context its

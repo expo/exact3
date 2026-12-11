@@ -589,6 +589,7 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+pub(crate) use exact_core_plan::literal_value;
 pub use style::paint_values::{plan_uses_box_shadow, plan_uses_translate};
 
 /// Whether `p` declares any `color-scheme` binding (`Table::ColourScope` scheme override).

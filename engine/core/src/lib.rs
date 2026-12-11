@@ -778,9 +778,7 @@ impl Turn<'_> {
         self.stage(|s| {
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(scene_delta::Choice(
-                    field, choice,
-                ))),
+                scene_delta::PropertyWrite::Choice(field, choice),
             ))
         })
     }
@@ -788,9 +786,7 @@ impl Turn<'_> {
         self.stage(|s| {
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
-                    scene_delta::ClearChoice(field),
-                )),
+                scene_delta::PropertyWrite::ClearChoice(field),
             ))
         })
     }
@@ -803,9 +799,7 @@ impl Turn<'_> {
         self.stage(|s| {
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
-                    scene_delta::ChoicePair(field, pair),
-                )),
+                scene_delta::PropertyWrite::ChoicePair(field, pair),
             ))
         })
     }
@@ -813,9 +807,7 @@ impl Turn<'_> {
         self.stage(|s| {
             s.stage(Write::Property(
                 id,
-                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
-                    scene_delta::ClearChoicePair(field),
-                )),
+                scene_delta::PropertyWrite::ClearChoicePair(field),
             ))
         })
     }
