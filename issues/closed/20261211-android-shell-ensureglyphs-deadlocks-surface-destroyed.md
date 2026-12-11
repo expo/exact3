@@ -1,6 +1,7 @@
 # `android/shell` `ExactWorldSurface.ensureGlyphs()` deadlocks UI thread against `surfaceDestroyed` on `handleLock` and uses non-volatile DCL
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Made `ExactWorldSurface.glyphs` `volatile` and synchronized `ensureGlyphs()` on a dedicated `glyphsLock` instead of `handleLock` so frame-thread text shaping/rasterization callbacks can never deadlock against `surfaceDestroyed`. Verified by `android/shell/tests/boundary.rs::world_surface_haptics_stay_zero_permission_and_ensure_glyphs_avoids_handle_lock`.
 **Systems:** android/shell (`java/dev/exact/shell/ExactWorldSurface.java`, `src/crossing.rs`)
 **Author:** audit
 **Date:** 2026-12-11

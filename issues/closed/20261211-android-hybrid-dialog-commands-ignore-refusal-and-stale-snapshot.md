@@ -1,6 +1,7 @@
 # `android/hybrid` `try_press_dialog` and `activate_dialog_action` mutate dialog state on refused events and stale snapshots
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `android/hybrid/src/dialogs.rs` and `android/hybrid/src/flight.rs` so `post_native_dialog_event` requires `Verdict::Accepted`, refused activations never close or mutate `open`, and declarative `commandfor`/`command` invokers defer until `take_delta`/`acknowledge_delta` advances `Session.snapshot` and applies same-turn imperative commands; also initialized `PresentedDialog` before installing `OnApplyWindowInsetsListener` in `ExactDialogHost.presentSheet`. Verified by `android/hybrid/tests/dialogs.rs::dialog_tests::refused_dialog_events_and_stale_snapshots_do_not_mutate_open_stack` and `imperative_close_in_show_modal_press_handler_keeps_dialog_closed`.
 **Systems:** android/hybrid (`src/dialogs.rs`, `dialogs/ExactDialogHost.kt`)
 **Author:** audit
 **Date:** 2026-12-11

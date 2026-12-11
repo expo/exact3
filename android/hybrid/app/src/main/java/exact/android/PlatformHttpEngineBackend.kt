@@ -9,9 +9,34 @@ import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
 import android.net.http.UrlResponseInfo
 import java.io.ByteArrayOutputStream
+import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+internal const val PLATFORM_HTTP_CONNECT_TIMEOUT_MS = 8_000L
+internal const val PLATFORM_HTTP_READ_TIMEOUT_MS = 10_000L
+internal const val PLATFORM_HTTP_TOTAL_TIMEOUT_MS = 30_000L
+
+internal fun isValidHttpRequestUrl(url: String): Boolean {
+    if (url.isEmpty()) return false
+    for (ch in url) {
+        val c = ch.code
+        if (c < 0x21 || c == 0x7F) return false
+    }
+    val parsed = try {
+        URL(url)
+    } catch (_: Throwable) {
+        return false
+    }
+    val scheme = parsed.protocol?.lowercase() ?: return false
+    return (scheme == "https" || scheme == "http") && !parsed.host.isNullOrEmpty()
+}
 
 internal fun classifyNetworkExceptionErrorCode(errorCode: Int): Pair<Int, String> = when (errorCode) {
     NetworkException.ERROR_TIMED_OUT,
@@ -39,6 +64,78 @@ internal fun classifyHttpEngineError(error: HttpException): Pair<Int, String> {
 }
 
 /**
+ * Watchdog state machine driving connect, read-idle, and total timeouts for callback-based HTTP
+ * requests (matching `PooledUrlConnectionBackend`'s 8 s connect / 10 s read bounds). Kept pure
+ * JVM so deterministic tests exercise every timeout and cancellation race without `HttpEngine`.
+ */
+internal class RequestTimeoutGuard(
+    private val scheduler: ScheduledExecutorService,
+    private val connectTimeoutMs: Long = PLATFORM_HTTP_CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Long = PLATFORM_HTTP_READ_TIMEOUT_MS,
+    private val totalTimeoutMs: Long = PLATFORM_HTTP_TOTAL_TIMEOUT_MS,
+    private val onTimeout: () -> Unit,
+) {
+    private val lock = Any()
+    private var closed = false
+    private var phaseTask: ScheduledFuture<*>? = null
+    private var totalTask: ScheduledFuture<*>? = null
+
+    fun startConnect() {
+        synchronized(lock) {
+            if (closed) return
+            totalTask = scheduleSafe(totalTimeoutMs)
+            phaseTask = scheduleSafe(connectTimeoutMs)
+        }
+    }
+
+    fun onActivity() {
+        synchronized(lock) {
+            if (closed) return
+            phaseTask?.cancel(false)
+            phaseTask = scheduleSafe(readTimeoutMs)
+        }
+    }
+
+    fun finish() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            phaseTask?.cancel(false)
+            totalTask?.cancel(false)
+            phaseTask = null
+            totalTask = null
+        }
+    }
+
+    private fun scheduleSafe(delayMs: Long): ScheduledFuture<*>? {
+        if (delayMs <= 0L) return null
+        return try {
+            scheduler.schedule({ fireTimeout() }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    private fun fireTimeout() {
+        val shouldFire = synchronized(lock) {
+            if (closed) {
+                false
+            } else {
+                closed = true
+                phaseTask?.cancel(false)
+                totalTask?.cancel(false)
+                phaseTask = null
+                totalTask = null
+                true
+            }
+        }
+        if (shouldFire) {
+            onTimeout()
+        }
+    }
+}
+
+/**
  * Isolated platform `android.net.http.HttpEngine` backend (HTTP/3 QUIC + HTTP/2 multiplexing +
  * Brotli, zero APK bytes, `LLP 1240.001` D4). Instantiated ONLY behind the runtime SDK check in
  * `HttpTransport.createBackend` so API 29-30 ART verification never resolves `android.net.http.*`.
@@ -55,6 +152,10 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         Thread(r, "ExactHttpEngineCb").apply { isDaemon = true }
     }
 
+    private val timeoutScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "ExactHttpTimeout").apply { isDaemon = true }
+    }
+
     override fun execute(
         method: String,
         url: String,
@@ -65,13 +166,62 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
-        val refusal = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val refusal = AtomicReference<String?>(null)
+        val timedOut = AtomicBoolean(false)
+        val reqRef = AtomicReference<UrlRequest?>(null)
         val out = ByteArrayOutputStream(16 * 1024)
         val readBuf = ByteBuffer.allocateDirect(16 * 1024)
 
+        var timeoutGuard: RequestTimeoutGuard? = null
+
         fun deliverOnce(reply: HttpReply) {
+            timeoutGuard?.finish()
             if (finished.compareAndSet(false, true)) {
                 onDone(reply)
+            }
+        }
+
+        fun failRefusedAsync(message: String): HttpCallHandle {
+            val reply = HttpReply(
+                0,
+                emptyList(),
+                null,
+                HTTP_FAIL_REFUSED,
+                message,
+                HTTP_FAIL_CATEGORY_REFUSED,
+            )
+            try {
+                callbackExecutor.execute { deliverOnce(reply) }
+            } catch (_: RejectedExecutionException) {
+                deliverOnce(reply)
+            }
+            return object : HttpCallHandle {
+                override fun cancel() {
+                    finished.set(true)
+                }
+            }
+        }
+
+        if (!isValidHttpRequestUrl(url)) {
+            return failRefusedAsync("request-url: supply an absolute HTTP URL")
+        }
+
+        timeoutGuard = RequestTimeoutGuard(timeoutScheduler) {
+            if (timedOut.compareAndSet(false, true)) {
+                try {
+                    reqRef.get()?.cancel()
+                } catch (_: Throwable) {
+                }
+                deliverOnce(
+                    HttpReply(
+                        0,
+                        emptyList(),
+                        null,
+                        HTTP_FAIL_TIMEOUT,
+                        HTTP_FAIL_CATEGORY_TIMEOUT,
+                        HTTP_FAIL_CATEGORY_TIMEOUT,
+                    ),
+                )
             }
         }
 
@@ -89,6 +239,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
             }
 
             override fun onResponseStarted(request: UrlRequest, info: UrlResponseInfo) {
+                timeoutGuard.onActivity()
                 readBuf.clear()
                 request.read(readBuf)
             }
@@ -98,6 +249,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 info: UrlResponseInfo,
                 byteBuffer: ByteBuffer,
             ) {
+                timeoutGuard.onActivity()
                 byteBuffer.flip()
                 val n = byteBuffer.remaining()
                 if (out.size() + n > maxBytes) {
@@ -170,43 +322,67 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_CATEGORY_REFUSED,
                         ),
                     )
+                } else if (timedOut.get()) {
+                    deliverOnce(
+                        HttpReply(
+                            0,
+                            emptyList(),
+                            null,
+                            HTTP_FAIL_TIMEOUT,
+                            HTTP_FAIL_CATEGORY_TIMEOUT,
+                            HTTP_FAIL_CATEGORY_TIMEOUT,
+                        ),
+                    )
                 }
             }
         }
 
-        val builder = engine.newUrlRequestBuilder(url, callbackExecutor, callback)
-            .setHttpMethod(method)
-            .setPriority(
-                when (priority) {
-                    HTTP_PRIORITY_HIGH -> UrlRequest.REQUEST_PRIORITY_HIGHEST
-                    HTTP_PRIORITY_LOW -> UrlRequest.REQUEST_PRIORITY_LOW
-                    else -> UrlRequest.REQUEST_PRIORITY_MEDIUM
-                },
-            )
+        val req = try {
+            val builder = engine.newUrlRequestBuilder(url, callbackExecutor, callback)
+                .setHttpMethod(method)
+                .setPriority(
+                    when (priority) {
+                        HTTP_PRIORITY_HIGH -> UrlRequest.REQUEST_PRIORITY_HIGHEST
+                        HTTP_PRIORITY_LOW -> UrlRequest.REQUEST_PRIORITY_LOW
+                        else -> UrlRequest.REQUEST_PRIORITY_MEDIUM
+                    },
+                )
 
-        var hasContentType = false
-        for ((k, v) in headers) {
-            if (k.equals("content-type", ignoreCase = true)) hasContentType = true
-            builder.addHeader(k, v)
-        }
-        if (body.isNotEmpty()) {
-            if (!hasContentType) {
-                builder.addHeader("Content-Type", "application/octet-stream")
+            var hasContentType = false
+            for ((k, v) in headers) {
+                if (k.equals("content-type", ignoreCase = true)) hasContentType = true
+                builder.addHeader(k, v)
             }
-            builder.setUploadDataProvider(ByteArrayUploadProvider(body), callbackExecutor)
-        }
+            if (body.isNotEmpty()) {
+                if (!hasContentType) {
+                    builder.addHeader("Content-Type", "application/octet-stream")
+                }
+                builder.setUploadDataProvider(ByteArrayUploadProvider(body), callbackExecutor)
+            }
 
-        val req = builder.build()
-        req.start()
+            val built = builder.build()
+            reqRef.set(built)
+            timeoutGuard.startConnect()
+            built.start()
+            built
+        } catch (_: RuntimeException) {
+            timeoutGuard.finish()
+            return failRefusedAsync("request-refused: invalid HTTP request or closed engine")
+        }
         return object : HttpCallHandle {
             override fun cancel() {
+                timeoutGuard.finish()
                 finished.set(true)
-                req.cancel()
+                try {
+                    req.cancel()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
 
     override fun shutdown() {
+        timeoutScheduler.shutdownNow()
         callbackExecutor.shutdownNow()
         try {
             engine.shutdown()

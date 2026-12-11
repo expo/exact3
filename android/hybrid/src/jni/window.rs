@@ -201,6 +201,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
             wake_fn,
             vm,
             env,
+            measurer,
         )
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]

@@ -1141,6 +1141,30 @@ fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     )
     .unwrap_err();
     assert!(err.contains("uncompressed"), "{err}");
+
+    // Seed 4: compressed app.plan (method != 0) must be refused instead of bypassing exls.plan-digest!
+    let comp_plan_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"TAMPERED-PLAN", 8),
+            ("assets/launch.exls", &valid_exls, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &comp_plan_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.shop", false),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("assets/app.plan") && err.contains("uncompressed"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -1271,4 +1295,59 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
     )
     .unwrap_err();
     assert!(err.contains("unexpected hybrid APK entry"), "{err}");
+
+    // Seed 5: compressed font-stacks.json must be refused fail-closed (never skip JSON validation).
+    let compressed_stacks = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/font-stacks.json", b"{bad json", 8),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &compressed_stacks,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("font-stacks.json") && err.contains("uncompressed"),
+        "{err}"
+    );
+
+    // Seed 6: malformed uncompressed font-stacks.json refused.
+    let malformed_stacks = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/font-stacks.json", b"{not-json", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &malformed_stacks,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("is not valid JSON"), "{err}");
+
+    // Seed 7: build.sh stores .json uncompressed so font-stacks.json is verified on real APKs.
+    let build_sh = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/build.sh"),
+    )
+    .expect("read android/hybrid/build.sh");
+    assert!(
+        build_sh.contains("-0 .json"),
+        "android/hybrid/build.sh must pass `-0 .json` to aapt2 link"
+    );
 }

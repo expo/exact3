@@ -31,7 +31,7 @@ internal class ExactFieldHost(
     private val packageName: String,
     private val rootLayout: FrameLayout,
     private val scene: SceneState,
-    private val canvasView: ExactCanvasView,
+    private val canvasView: ExactCanvasView?,
     private val fonts: ExactFontRegistry? = null,
     private val onDispatchText: (
         nodeId: Int,
@@ -133,10 +133,39 @@ internal class ExactFieldHost(
     fun sync(darkMode: Boolean) {
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
-        val rootOverride = canvasView.renderRootOverride
-        val live = HashSet<Int>(scene.editableIds.size)
+        val rootOverride = canvasView?.renderRootOverride ?: 0
+        syncEditableIds(darkMode, density, rootOverride, promptOnly = false)
+    }
 
-        for (id in scene.editableIds) {
+    /**
+     * Synchronize editable `<input>` descendants inside a native prompt `AlertDialog` directly
+     * into [rootLayout] without painting the surrounding alert subtree (`ExactCanvasView`),
+     * matching Apple's `alert.addTextField` adoption.
+     */
+    fun syncPromptDialogFields(dialogNodeId: Int, darkMode: Boolean) {
+        if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
+        val density = context.resources.displayMetrics.density
+        syncEditableIds(darkMode, density, dialogNodeId, promptOnly = true)
+    }
+
+    private fun syncEditableIds(
+        darkMode: Boolean,
+        density: Float,
+        rootOverride: Int,
+        promptOnly: Boolean,
+    ) {
+        val live = HashSet<Int>(scene.editableIds.size)
+        var promptStackY = 0f
+
+        val orderedIds = if (promptOnly) {
+            val found = ArrayList<Int>(4)
+            collectPromptFieldsInOrder(rootOverride, found, 0)
+            found
+        } else {
+            scene.editableIds
+        }
+
+        for (id in orderedIds) {
             val node = scene.nodes[id] ?: continue
             if (node.inert || node.isCovered || (node.isDialogRoot && rootOverride != id) || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
 
@@ -169,14 +198,16 @@ internal class ExactFieldHost(
                 pid = p.parentId
                 depth++
             }
-            if (hidden || !matchedOverride || scene.coveredByLaterSibling(
+            if (hidden || !matchedOverride) continue
+            val cv = canvasView
+            if (!promptOnly && cv != null && scene.coveredByLaterSibling(
                     id,
                     absX,
                     absY,
                     absX + node.width,
                     absY + node.height,
-                    canvasView::gestureTransform,
-                    canvasView.height / density,
+                    cv::gestureTransform,
+                    cv.height / density,
                     rootOverride = rootOverride,
                 )
             ) continue
@@ -184,7 +215,6 @@ internal class ExactFieldHost(
             live.add(id)
             val isNewBinding = !bindings.containsKey(id)
             val binding = bindings.getOrPut(id) { createBinding(id, node, density) }
-            val edit = binding.view
 
             if (binding.generation != node.generation) {
                 binding.generation = node.generation
@@ -199,7 +229,13 @@ internal class ExactFieldHost(
                 setEditTextSafely(binding, node.text, preserveCursor = false)
             }
 
-            syncGeometry(binding, absX, absY, node.width, node.height, density)
+            if (promptOnly) {
+                val fieldH = node.height.coerceAtLeast(44f)
+                syncPromptGeometry(binding, promptStackY, fieldH, density)
+                promptStackY += fieldH + 8f
+            } else {
+                syncGeometry(binding, absX, absY, node.width, node.height, density)
+            }
             syncVisualStyle(binding, node, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             reconcileEngineText(binding, node.text)
@@ -217,6 +253,58 @@ internal class ExactFieldHost(
                 it.remove()
             }
         }
+    }
+
+    private fun collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
+        if (depth >= MAX_SCENE_DEPTH) return
+        val node = scene.nodes[nodeId] ?: return
+        if (depth > 0 && node.isDialogRoot) return
+        if (node.isEditable) {
+            out.add(nodeId)
+            return
+        }
+        for (cid in node.children) {
+            collectPromptFieldsInOrder(cid, out, depth + 1)
+        }
+    }
+
+    private fun syncPromptGeometry(
+        binding: FieldBinding,
+        topDp: Float,
+        heightDp: Float,
+        density: Float,
+    ) {
+        val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+        val tPx = (topDp * density).roundToInt()
+        if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
+            binding.leftPx = 0
+            binding.topPx = tPx
+            binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
+            binding.heightPx = hPx
+            val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
+                ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
+            lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.height = hPx
+            lp.leftMargin = 0
+            lp.topMargin = tPx
+            binding.view.layoutParams = lp
+        }
+    }
+
+    /** Compute total container height (in dp) needed for stacked prompt fields inside [dialogNodeId]. */
+    fun promptStackHeightDp(dialogNodeId: Int): Float {
+        val found = ArrayList<Int>(4)
+        collectPromptFieldsInOrder(dialogNodeId, found, 0)
+        var total = 0f
+        var count = 0
+        for (id in found) {
+            val node = scene.nodes[id] ?: continue
+            if (node.inert || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
+            if (count > 0) total += 8f
+            total += node.height.coerceAtLeast(44f)
+            count++
+        }
+        return total.coerceAtLeast(48f)
     }
 
     private fun createBinding(id: Int, node: SceneNode, density: Float): FieldBinding {

@@ -197,6 +197,7 @@ interface AuthFenceWaker {
 class TextMeasurer(
     private val density: Float,
     private val fonts: ExactFontRegistry? = null,
+    @JvmField val tier2Shaper: Any? = null,
 ) {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Long, Typeface>(16)

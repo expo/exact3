@@ -625,6 +625,202 @@ component App
             .unwrap();
         assert!(row.actions[0].enabled);
     }
+
+    #[test]
+    fn refused_dialog_events_and_stale_snapshots_do_not_mutate_open_stack() {
+        // Case 1: Declarative `commandfor="sheet-a" command="show-modal" press=onOpen` where
+        // `onOpen` unmounts `sheet-a` (with its invoker) or marks it `inert=true` must NOT push
+        // it onto `open_stack` against the stale pre-turn snapshot.
+        let src = r##"
+component App
+  state mounted = true
+  state makeInert = false
+  state clicks = 0
+  state okDisabled = false
+  action unmountSheet
+    mounted = false
+  action inertSheet
+    makeInert = true
+  action inc
+    clicks = clicks + 1
+  action disableOk
+    okDisabled = true
+  view
+    column width="100%" height="100%"
+      text `Clicks: ${clicks} M:${mounted} I:${makeInert}` testId="clicks"
+      button press=inc testId="btn-inc"
+        text "Inc"
+      button press=disableOk testId="btn-disable-ok"
+        text "Disable OK"
+      if mounted
+        button commandfor="sheet-unmount" command="show-modal" press=unmountSheet testId="open-unmount"
+          text "Open & Unmount"
+        dialog id="sheet-unmount" closedby="any" testId="dlg-unmount"
+          text "Should stay closed when unmounted"
+      button commandfor="sheet-inert" command="show-modal" press=inertSheet testId="open-inert"
+        text "Open & Inert"
+      column inert=makeInert
+        dialog id="sheet-inert" closedby="any" testId="dlg-inert"
+          text "Should stay closed when inert"
+      button commandfor="alert-a" command="show-modal" testId="open-alert"
+        text "Open Alert"
+      dialog id="alert-a" role="alertdialog" aria-label="Confirm" testId="dlg-alert"
+        text "Proceed?"
+        button press=inc disabled=okDisabled commandfor="alert-a" command="close" testId="act-ok"
+          text "OK"
+"##;
+        let plan_bytes = compile_plan(src);
+        let mut session = Session::boot(
+            &plan_bytes,
+            7,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        // Press handler unmounts sheet-unmount -> must NOT open it against the stale snapshot.
+        let open_unmount = mirror.by_test_id("open-unmount").unwrap();
+        let clicks_id = mirror.by_test_id("clicks").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            open_unmount,
+            mirror.nodes[&open_unmount].generation,
+            10
+        ));
+        let d_unmount = pump_all(&mut session, &mut mirror);
+        assert!(!d_unmount.is_empty());
+        assert_eq!(mirror.nodes[&clicks_id].text, "Clicks: 0 M:false I:false");
+        assert!(mirror.any_by_test_id("dlg-unmount").is_empty());
+        assert!(
+            mirror.dialogs.as_ref().unwrap().open_stack.is_empty(),
+            "declarative show-modal must not open a dialog unmounted by its press handler"
+        );
+
+        // Press handler makes sheet-inert inert=true -> must NOT open it against the stale snapshot.
+        let open_inert = mirror.by_test_id("open-inert").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            open_inert,
+            mirror.nodes[&open_inert].generation,
+            20
+        ));
+        pump_all(&mut session, &mut mirror);
+        let dlg_inert = mirror.any_by_test_id("dlg-inert")[0];
+        assert!(
+            session.snapshot().inert(dlg_inert),
+            "sheet-inert must be inert in post-turn snapshot"
+        );
+        assert!(
+            mirror.dialogs.as_ref().unwrap().open_stack.is_empty(),
+            "declarative show-modal must not open a dialog made inert by its press handler"
+        );
+
+        // Refused press (stale revision/generation) must NOT open alert-a.
+        let open_alert = mirror.by_test_id("open-alert").unwrap();
+        let alert_gen = mirror.nodes[&open_alert].generation;
+        assert!(!session.press(mirror.revision + 99, open_alert, alert_gen, 25));
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+
+        // Open alert-a legitimately, then bump engine revision via an unrelated press while alert
+        // stays open and send a stale-revision `activate_dialog_action` -> refused and alert stays open.
+        assert!(session.press(mirror.revision, open_alert, alert_gen, 30));
+        pump_all(&mut session, &mut mirror);
+        let dlg_alert = mirror.any_by_test_id("dlg-alert")[0];
+        let tail = mirror.dialogs.as_ref().unwrap();
+        assert_eq!(tail.open_stack, vec![dlg_alert]);
+        let ok_act = tail
+            .dialogs
+            .iter()
+            .find(|d| d.node == dlg_alert)
+            .unwrap()
+            .actions[0]
+            .clone();
+        let stale_rev = mirror.revision;
+
+        // Now disable the alert action in the engine BEFORE taking its delta: `self.snapshot` still
+        // has `ok_act` enabled at `stale_rev`, so `snapshot.accepts_target` passes, while
+        // `CoreEngine::live_native_slot` drops `NativeEvent::Activate` (`Verdict::Dropped`) because
+        // the live button is now disabled. `activate_dialog_action` must return false and leave the
+        // alert open instead of closing it on refusal!
+        let btn_disable = mirror.by_test_id("btn-disable-ok").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            btn_disable,
+            mirror.nodes[&btn_disable].generation,
+            35
+        ));
+        assert!(
+            !session.activate_dialog_action(stale_rev, ok_act.node, ok_act.generation, 40),
+            "activate_dialog_action dropped by CoreEngine must return false"
+        );
+        // Pump and confirm alert-a remained open (not prematurely closed on refusal) and `clicks` stayed 0.
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_alert],
+            "refused activate_dialog_action must leave the alert open"
+        );
+        assert_eq!(mirror.nodes[&clicks_id].text, "Clicks: 0 M:false I:true");
+    }
+
+    #[test]
+    fn imperative_close_in_show_modal_press_handler_keeps_dialog_closed() {
+        let src = r##"
+component App
+  state closedFlag = false
+  action openThenClose
+    closedFlag = true
+    close("sheet-x")
+  view
+    column width="100%" height="100%"
+      text `Flag: ${closedFlag}` testId="flag"
+      button commandfor="sheet-x" command="show-modal" press=openThenClose testId="open-x"
+        text "Open & Close"
+      dialog id="sheet-x" closedby="any" testId="dlg-x"
+        text "Sheet X"
+"##;
+        let plan_bytes = compile_plan(src);
+        let mut session = Session::boot(
+            &plan_bytes,
+            8,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        // First open via imperative or normal press so `close("sheet-x")` resolves when open;
+        // also test when already open and `command="show-modal" press=openThenClose` closes it.
+        let dlg_x = mirror.any_by_test_id("dlg-x")[0];
+        let open_x = mirror.by_test_id("open-x").unwrap();
+        // Open sheet-x, then press open_x which runs `close("sheet-x")` in the same turn.
+        assert!(session.press(
+            mirror.revision,
+            open_x,
+            mirror.nodes[&open_x].generation,
+            10
+        ));
+        pump_all(&mut session, &mut mirror);
+        // On first press sheet-x was not yet open so engine filters no-op close; now sheet-x is open.
+        assert_eq!(mirror.dialogs.as_ref().unwrap().open_stack, vec![dlg_x]);
+        // Pressing again while open runs imperative `close("sheet-x")` -> must end closed!
+        assert!(session.press(
+            mirror.revision,
+            open_x,
+            mirror.nodes[&open_x].generation,
+            20
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert!(
+            mirror.dialogs.as_ref().unwrap().open_stack.is_empty(),
+            "imperative close() in press handler must keep dialog closed instead of re-opening via stale show-modal"
+        );
+    }
 }
 
 #[cfg(not(exact_dialogs))]
@@ -714,8 +910,37 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     }
     assert!(build_sh.contains("--has-dialogs"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
+    assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
+    assert!(build_sh.contains("jni-dialogs.map"));
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
     assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
+
+    // AlertDialog fixes:
+    // 1. No auto-dismissing Builder button lambdas; bind click listeners after dialog.show().
+    assert!(real.contains("builder.setNegativeButton(cancelAction.title, null)"));
+    assert!(real.contains("builder.setPositiveButton(act.title, null)"));
+    assert!(real.contains("builder.setNeutralButton(act.title, null)"));
+    assert!(real.contains("btn.setOnClickListener {"));
+    // 2. Prompt AlertDialogs host only prompt fields via syncPromptDialogFields (no duplicate alert canvas).
+    assert!(real.contains("syncPromptDialogFields"));
+    assert!(field_kt.contains("fun syncPromptDialogFields("));
+    // 3. Disabled destructive buttons use ColorStateList + alpha dimming.
+    assert!(real.contains("destructiveButtonColorStateList()"));
+    assert!(real.contains("btn.alpha = if (spec.enabled) 1f else 0.38f"));
+    // 4. presentSheet constructs PresentedDialog before attaching OnApplyWindowInsetsListener (no lateinit race).
+    let sheet_fn = &real[real.find("private fun presentSheet(").unwrap()..];
+    assert!(
+        !sheet_fn.contains("lateinit var record: PresentedDialog"),
+        "presentSheet must initialize record before installing window insets listener"
+    );
+    let rec_pos = sheet_fn.find("val record = PresentedDialog(").unwrap();
+    let insets_pos = sheet_fn
+        .find("backdrop.setOnApplyWindowInsetsListener")
+        .unwrap();
+    assert!(
+        rec_pos < insets_pos,
+        "presentSheet must initialize record before setOnApplyWindowInsetsListener"
+    );
     assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
     assert!(scene_kt.contains("gesturesVersion"));
     assert!(canvas_kt.contains("renderRootOverride"));

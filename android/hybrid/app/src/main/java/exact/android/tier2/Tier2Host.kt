@@ -21,10 +21,14 @@ internal class Tier2Host {
     private var lastFontScale = Float.NaN
     private var lastLocaleTags: String? = null
 
+    private var fontRegistry: ExactFontRegistry? = null
+
     fun attachFonts(registry: ExactFontRegistry?) {
+        fontRegistry = registry
         renderer.attachFonts(registry)
-        Tier2Shaper.attachFonts(registry)
     }
+
+    fun createShaper(): Any = Tier2Shaper(fontRegistry)
 
     fun clear() {
         glyphFaces.clear()
@@ -38,28 +42,48 @@ internal class Tier2Host {
     }
 
     fun applyTail(buf: ByteBuffer, scene: SceneState, markDirty: (Int) -> Unit) {
-        if (buf.remaining() < 8) return
+        if (buf.remaining() < 4) return
         val pos = buf.position()
         val magic = buf.int
         if (magic != ExglWire.TAIL_MAGIC) {
             buf.position(pos)
             return
         }
+        check(buf.remaining() >= 4) { "truncated EXGL tail face count" }
         val faceCount = buf.int
-        if (faceCount < 0) return
+        check(faceCount >= 0 && faceCount <= buf.remaining() / 8) {
+            "invalid EXGL face count $faceCount"
+        }
+        val decodedFaces = ArrayList<Pair<Int, String>>(faceCount.coerceAtMost(256))
         for (i in 0 until faceCount) {
-            if (buf.remaining() < 8) return
+            check(buf.remaining() >= 8) { "truncated EXGL face entry" }
             val faceIdx = buf.int
-            val key = readUtf8(buf) ?: return
+            val key = readUtf8Strict(buf)
+            decodedFaces.add(faceIdx to key)
+        }
+        check(buf.remaining() >= 4) { "truncated EXGL update count" }
+        val updateCount = buf.int
+        check(updateCount >= 0 && updateCount <= buf.remaining() / 8) {
+            "invalid EXGL update count $updateCount"
+        }
+        val decodedUpdates = ArrayList<Pair<Int, String>>(updateCount.coerceAtMost(256))
+        for (i in 0 until updateCount) {
+            check(buf.remaining() >= 8) { "truncated EXGL update entry" }
+            val nid = buf.int
+            val wire = readUtf8Strict(buf)
+            decodedUpdates.add(nid to wire)
+        }
+        check(buf.remaining() >= 4) { "truncated EXGL removed count" }
+        val removedCount = buf.int
+        check(removedCount >= 0 && removedCount <= buf.remaining() / 4) {
+            "invalid EXGL removed count $removedCount"
+        }
+        val decodedRemoved = IntArray(removedCount) { buf.int }
+
+        for ((faceIdx, key) in decodedFaces) {
             glyphFaces[faceIdx] = key
         }
-        if (buf.remaining() < 4) return
-        val updateCount = buf.int
-        if (updateCount < 0) return
-        for (i in 0 until updateCount) {
-            if (buf.remaining() < 8) return
-            val nid = buf.int
-            val wire = readUtf8(buf) ?: return
+        for ((nid, wire) in decodedUpdates) {
             val node = scene.nodes[nid]
             if (node != null && nodeWires[nid] != wire) {
                 if (wire.isEmpty()) {
@@ -73,12 +97,7 @@ internal class Tier2Host {
                 markDirty(nid)
             }
         }
-        if (buf.remaining() < 4) return
-        val removedCount = buf.int
-        if (removedCount < 0) return
-        for (i in 0 until removedCount) {
-            if (buf.remaining() < 4) return
-            val nid = buf.int
+        for (nid in decodedRemoved) {
             val had = nodeWires.remove(nid) != null
             nodeDocs.remove(nid)
             if (had) {
@@ -127,10 +146,10 @@ internal class Tier2Host {
         }
     }
 
-    private fun readUtf8(buf: ByteBuffer): String? {
-        if (buf.remaining() < 4) return null
+    private fun readUtf8Strict(buf: ByteBuffer): String {
+        check(buf.remaining() >= 4) { "truncated EXGL string length" }
         val len = buf.int
-        if (len < 0 || len > buf.remaining()) return null
+        check(len >= 0 && len <= buf.remaining()) { "invalid EXGL string length $len" }
         if (len == 0) return ""
         if (len > utf8Scratch.size) {
             utf8Scratch = ByteArray(len.coerceAtLeast(utf8Scratch.size * 2))

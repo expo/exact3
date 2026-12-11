@@ -56,7 +56,9 @@ object HttpTransportTest {
         testShutdownCancelsPendingAndClearsActive()
         testPlatformErrorClassification()
         testPooledBackendFailureRedactionWithoutNetworkIo()
-        println("HttpTransportTest: all 11 cases passed")
+        testOwnerCoordinatorCatchesSyncBackendThrowWithoutWedging()
+        testPlatformUrlValidationAndRequestTimeoutGuard()
+        println("HttpTransportTest: all 13 cases passed")
     }
 
     private fun testCancelBeforeCompletionUnblocksSettled() {
@@ -696,6 +698,106 @@ object HttpTransportTest {
             }
         } finally {
             transport.shutdown()
+        }
+    }
+
+    private fun testOwnerCoordinatorCatchesSyncBackendThrowWithoutWedging() {
+        val throwingBackend = object : HttpBackend {
+            override fun execute(
+                method: String,
+                url: String,
+                headers: List<Pair<String, String>>,
+                body: ByteArray,
+                maxBytes: Int,
+                priority: Int,
+                onDone: (HttpReply) -> Unit,
+            ): HttpCallHandle {
+                throw IllegalArgumentException("bad header or closed engine")
+            }
+        }
+        val transport = HttpTransport(throwingBackend, ownsBackend = true)
+        val ownerQueue = ArrayDeque<() -> Unit>()
+        val failed = ArrayList<Pair<Long, Int>>()
+        val afterCount = AtomicInteger(0)
+        val coordinator = OwnerHttpCoordinator(
+            transport = transport,
+            logWarn = {},
+            onComplete = { _, _ -> throw AssertionError("unexpected completion") },
+            onFail = { id, kind, _ -> failed.add(id to kind) },
+        )
+
+        // Must NOT throw synchronously on the owner thread.
+        coordinator.dispatch(
+            id = 77L,
+            method = "GET",
+            url = "https://example.test/sync-throw",
+            headers = listOf("Bad\r\nHeader" to "v"),
+            body = ByteArray(0),
+            scheduleOwner = { ownerQueue.addLast(it) },
+            onAfterReply = { afterCount.incrementAndGet() },
+        )
+        requireEquals(0, transport.activeCount(), "transport cleaned up active entry")
+        requireEquals(1, ownerQueue.size, "owner callback scheduled asynchronously")
+
+        while (ownerQueue.isNotEmpty()) {
+            ownerQueue.removeFirst().invoke()
+        }
+        requireEquals(listOf(77L to HTTP_FAIL_REFUSED), failed, "sync throw reports HTTP_FAIL_REFUSED")
+        requireEquals(1, afterCount.get(), "post-reply drain ran once")
+        requireEquals(0, coordinator.tracker.pendingCount(), "pending count retired cleanly")
+        requireTrue(coordinator.tracker.isSettled(hasNewRequests = false)) {
+            "tracker settled after sync backend throw"
+        }
+    }
+
+    private fun testPlatformUrlValidationAndRequestTimeoutGuard() {
+        // URL validator matches PooledUrlConnectionBackend scheme & host rules.
+        requireTrue(isValidHttpRequestUrl("https://example.test/api")) { "valid https URL" }
+        requireTrue(isValidHttpRequestUrl("http://127.0.0.1:8080/items")) { "valid http URL" }
+        requireTrue(!isValidHttpRequestUrl("file:///etc/passwd")) { "rejects file scheme" }
+        requireTrue(!isValidHttpRequestUrl("ftp://example.test/x")) { "rejects ftp scheme" }
+        requireTrue(!isValidHttpRequestUrl("not-a-url")) { "rejects malformed URL" }
+        requireTrue(!isValidHttpRequestUrl("https://example.test/bad\r\npath")) { "rejects control chars" }
+        requireTrue(!isValidHttpRequestUrl("")) { "rejects empty URL" }
+
+        // RequestTimeoutGuard fires connect timeout once for a blackholed peer.
+        val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        try {
+            val fired = AtomicInteger(0)
+            val latch = CountDownLatch(1)
+            val guard = RequestTimeoutGuard(
+                scheduler = scheduler,
+                connectTimeoutMs = 40L,
+                readTimeoutMs = 200L,
+                totalTimeoutMs = 500L,
+            ) {
+                fired.incrementAndGet()
+                latch.countDown()
+            }
+            guard.startConnect()
+            requireTrue(latch.await(2, TimeUnit.SECONDS)) { "connect timeout did not fire" }
+            requireEquals(1, fired.get(), "timeout fires exactly once")
+
+            // Activity resets phase timeout so a slow read completing before readTimeout never times out.
+            val fired2 = AtomicInteger(0)
+            val guard2 = RequestTimeoutGuard(
+                scheduler = scheduler,
+                connectTimeoutMs = 40L,
+                readTimeoutMs = 300L,
+                totalTimeoutMs = 500L,
+            ) {
+                fired2.incrementAndGet()
+            }
+            guard2.startConnect()
+            guard2.onActivity()
+            guard2.finish()
+            // Verify scheduler has no pending firing after finish.
+            val settled = CountDownLatch(1)
+            scheduler.schedule({ settled.countDown() }, 80L, TimeUnit.MILLISECONDS)
+            requireTrue(settled.await(2, TimeUnit.SECONDS)) { "barrier wait" }
+            requireEquals(0, fired2.get(), "finished request must never fire timeout")
+        } finally {
+            scheduler.shutdownNow()
         }
     }
 }

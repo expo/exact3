@@ -55,7 +55,8 @@ impl Session {
     #[inline]
     pub fn has_pending_revision(&self) -> bool {
         #[cfg(all(exact_native, exact_dialogs))]
-        let dialog_pending = self.dialogs.pending_tail_sync;
+        let dialog_pending =
+            self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty();
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let dialog_pending = false;
         self.flight.is_in_flight()
@@ -119,8 +120,14 @@ impl Session {
         self.flight = FlightState::Idle;
         self.need_whole_delta = false;
         #[cfg(all(exact_native, exact_dialogs))]
-        if !dialog_commands.is_empty() {
-            let _ = self.apply_dialog_commands(&dialog_commands);
+        if !theme_only {
+            if !dialog_commands.is_empty() {
+                let _ = self.apply_dialog_commands(&dialog_commands);
+            }
+            if !self.dialogs.deferred_invokers.is_empty() {
+                let now_ms = self.dialogs.last_now_ms;
+                self.flush_deferred_invokers(now_ms);
+            }
         }
         true
     }
@@ -228,19 +235,27 @@ impl Session {
                 return Some(&self.delta_buf);
             }
             #[cfg(all(exact_native, exact_dialogs))]
-            if self.dialogs.pending_tail_sync && !self.roots.is_empty() {
-                let hdr = self.snapshot.header;
-                self.encode_dialog_tail_only(hdr.revision, hdr.generation);
-                self.next_flight_seq += 1;
-                self.flight = FlightState::InFlight {
-                    flight_seq: self.next_flight_seq,
-                    session: hdr.session,
-                    revision: hdr.revision,
-                    generation: hdr.generation,
-                    whole: false,
-                    theme_only: true,
-                };
-                return Some(&self.delta_buf);
+            if (!self.dialogs.deferred_invokers.is_empty() || self.dialogs.pending_tail_sync)
+                && !self.roots.is_empty()
+            {
+                if !self.dialogs.deferred_invokers.is_empty() {
+                    let now_ms = self.dialogs.last_now_ms;
+                    self.flush_deferred_invokers(now_ms);
+                }
+                if self.dialogs.pending_tail_sync {
+                    let hdr = self.snapshot.header;
+                    self.encode_dialog_tail_only(hdr.revision, hdr.generation);
+                    self.next_flight_seq += 1;
+                    self.flight = FlightState::InFlight {
+                        flight_seq: self.next_flight_seq,
+                        session: hdr.session,
+                        revision: hdr.revision,
+                        generation: hdr.generation,
+                        whole: false,
+                        theme_only: true,
+                    };
+                    return Some(&self.delta_buf);
+                }
             }
             return None;
         };
@@ -262,6 +277,10 @@ impl Session {
             let (_retired, changed) = self.dialogs.reconcile(&self.snapshot);
             if changed {
                 self.sync_presented_dialogs_to_engine();
+            }
+            if !self.dialogs.dialog_commands_enabled && !self.dialogs.deferred_invokers.is_empty() {
+                let now_ms = self.dialogs.last_now_ms;
+                self.flush_deferred_invokers(now_ms);
             }
         }
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;

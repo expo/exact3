@@ -1,6 +1,7 @@
 # `android/hybrid` `ExactActivity` skips `fieldHost.sync()` when an `<input>` ancestor moves or is covered
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `ExactActivity.kt` to invoke `syncNativeFields()` whenever `scene.editableChanged || scene.editableIds.isNotEmpty()`, ensuring ancestor layout shifts, opaque overlays, and inert/opacity toggles always reposition or retire native `EditText` views while remaining O(1) when no editable nodes exist. Verified by `android/hybrid/tests/fields_1246.rs::android_field_host_source_contracts_and_line_caps_hold`.
 **Systems:** android/hybrid (`ExactActivity.kt`, `Scene.kt`, `ExactFieldHost.kt`)
 **Author:** audit
 **Date:** 2026-12-11

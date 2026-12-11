@@ -151,17 +151,33 @@ internal class OwnerHttpCoordinator(
     ) {
         tracker.noteInitialHttp()
         tracker.register(id)
-        transport.execute(
-            id = id,
-            method = method,
-            url = url,
-            headers = headers,
-            body = body,
-            maxBytes = maxBytes,
-            priority = priority,
-        ) { reply ->
+        try {
+            transport.execute(
+                id = id,
+                method = method,
+                url = url,
+                headers = headers,
+                body = body,
+                maxBytes = maxBytes,
+                priority = priority,
+            ) { reply ->
+                scheduleOwner {
+                    if (deliverOnOwner(id, reply)) {
+                        onAfterReply()
+                    }
+                }
+            }
+        } catch (_: RuntimeException) {
+            val refused = HttpReply(
+                0,
+                emptyList(),
+                null,
+                HTTP_FAIL_REFUSED,
+                "request-refused: transport rejected request",
+                HTTP_FAIL_CATEGORY_REFUSED,
+            )
             scheduleOwner {
-                if (deliverOnOwner(id, reply)) {
+                if (deliverOnOwner(id, refused)) {
                     onAfterReply()
                 }
             }
@@ -321,10 +337,30 @@ class PooledUrlConnectionBackend : HttpBackend {
         val cancelled = AtomicBoolean(false)
         val connRef = AtomicReference<HttpURLConnection?>(null)
         val futureRef = AtomicReference<Future<*>?>(null)
-        val task = pool.submit {
-            val reply = runRequest(method, url, headers, body, maxBytes, cancelled, connRef)
+        val task = try {
+            pool.submit {
+                val reply = runRequest(method, url, headers, body, maxBytes, cancelled, connRef)
+                if (!cancelled.get()) {
+                    onDone(reply)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
             if (!cancelled.get()) {
-                onDone(reply)
+                onDone(
+                    HttpReply(
+                        0,
+                        emptyList(),
+                        null,
+                        HTTP_FAIL_REFUSED,
+                        "request-refused: transport shut down",
+                        HTTP_FAIL_CATEGORY_REFUSED,
+                    ),
+                )
+            }
+            return object : HttpCallHandle {
+                override fun cancel() {
+                    cancelled.set(true)
+                }
             }
         }
         futureRef.set(task)

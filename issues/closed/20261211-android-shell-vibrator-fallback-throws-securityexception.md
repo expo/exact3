@@ -1,6 +1,7 @@
 # `android/shell` `ExactWorldSurface.dispatchHaptic` throws uncaught `SecurityException` without `VIBRATE` permission
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Removed the `Vibrator.vibrate` fallback in `android/shell/java/dev/exact/shell/ExactWorldSurface.java` so world haptics use zero-permission `View.performHapticFeedback` only, matching `GestureController.kt` and `ExactGestureBridge.java`. Verified by `android/shell/tests/boundary.rs::world_surface_haptics_stay_zero_permission_and_ensure_glyphs_avoids_handle_lock`.
 **Systems:** android/shell (`java/dev/exact/shell/ExactWorldSurface.java`), android/hybrid (`AndroidManifest.xml`)
 **Author:** audit
 **Date:** 2026-12-11

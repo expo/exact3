@@ -30,14 +30,14 @@ const JNI_OK: JInt = 0;
 const JNI_VERSION_1_6: JInt = 0x0001_0006;
 
 // Standard Android NDK JNI function table indices (`jni.h`).
-const FN_FIND_CLASS: usize = 6;
 const FN_EXCEPTION_CHECK: usize = 228;
 const FN_EXCEPTION_CLEAR: usize = 17;
 const FN_NEW_GLOBAL_REF: usize = 21;
 const FN_DELETE_GLOBAL_REF: usize = 22;
 const FN_DELETE_LOCAL_REF: usize = 23;
-const FN_GET_STATIC_METHOD_ID: usize = 113;
-const FN_CALL_STATIC_OBJECT_METHOD_A: usize = 116;
+const FN_GET_OBJECT_CLASS: usize = 31;
+const FN_GET_METHOD_ID: usize = 33;
+const FN_CALL_OBJECT_METHOD_A: usize = 36;
 const FN_NEW_STRING: usize = 163;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_GET_BYTE_ARRAY_REGION: usize = 200;
@@ -52,10 +52,10 @@ union JValue {
     l: JObject,
 }
 
-/// Session-owned JNI bridge to `exact.android.Tier2Shaper`.
+/// Session-owned JNI bridge to a per-session `exact.android.Tier2Shaper` instance (`P12`).
 pub struct JniAndroidShaperBridge {
     vm: JavaVM,
-    shaper_cls: JClass,
+    shaper_obj: JObject,
     m_shape_run: JMethodId,
     m_font_metrics: JMethodId,
     m_word_boundaries: JMethodId,
@@ -63,18 +63,24 @@ pub struct JniAndroidShaperBridge {
 }
 
 impl JniAndroidShaperBridge {
-    /// Creates a session-owned bridge from a live `JavaVM` and current thread's `JNIEnv`.
+    /// Creates a session-owned bridge from a live `JavaVM`, current thread's `JNIEnv`, and
+    /// session-owned `Tier2Shaper` object reference.
     ///
     /// # Safety
-    /// `vm` and `env` must be valid, attached Android JNI pointers on the calling thread.
-    pub unsafe fn new(vm: JavaVM, env: JNIEnv, api_level: i32) -> Option<Self> {
-        if vm.is_null() || env.is_null() {
+    /// `vm`, `env`, and `shaper_local` must be valid, attached Android JNI pointers on the
+    /// calling thread.
+    pub unsafe fn new(
+        vm: JavaVM,
+        env: JNIEnv,
+        shaper_local: JObject,
+        api_level: i32,
+    ) -> Option<Self> {
+        if vm.is_null() || env.is_null() || shaper_local.is_null() {
             return None;
         }
-        let find_cls: unsafe extern "C" fn(JNIEnv, *const c_char) -> JClass =
-            std::mem::transmute(*(*env).add(FN_FIND_CLASS));
-        let cls_name = CString::new("exact/android/Tier2Shaper").ok()?;
-        let local_cls = find_cls(env, cls_name.as_ptr());
+        let get_cls: unsafe extern "C" fn(JNIEnv, JObject) -> JClass =
+            std::mem::transmute(*(*env).add(FN_GET_OBJECT_CLASS));
+        let local_cls = get_cls(env, shaper_local);
         if local_cls.is_null() || clear_if_exception(env) {
             return None;
         }
@@ -82,21 +88,16 @@ impl JniAndroidShaperBridge {
             std::mem::transmute(*(*env).add(FN_NEW_GLOBAL_REF));
         let del_local: unsafe extern "C" fn(JNIEnv, JObject) =
             std::mem::transmute(*(*env).add(FN_DELETE_LOCAL_REF));
-        let shaper_cls = new_global(env, local_cls);
-        del_local(env, local_cls);
-        if shaper_cls.is_null() {
-            return None;
-        }
-        let get_smid: unsafe extern "C" fn(
+        let get_mid: unsafe extern "C" fn(
             JNIEnv,
             JClass,
             *const c_char,
             *const c_char,
-        ) -> JMethodId = std::mem::transmute(*(*env).add(FN_GET_STATIC_METHOD_ID));
+        ) -> JMethodId = std::mem::transmute(*(*env).add(FN_GET_METHOD_ID));
         let lookup = |name: &str, sig: &str| -> Option<JMethodId> {
             let n = CString::new(name).ok()?;
             let s = CString::new(sig).ok()?;
-            let id = get_smid(env, shaper_cls, n.as_ptr(), s.as_ptr());
+            let id = get_mid(env, local_cls, n.as_ptr(), s.as_ptr());
             if id.is_null() || clear_if_exception(env) {
                 None
             } else {
@@ -106,13 +107,20 @@ impl JniAndroidShaperBridge {
         let m_shape_run = lookup(
             "shapeRun",
             "(Ljava/lang/String;IILjava/lang/String;FIZLjava/lang/String;)[B",
-        )?;
-        let m_font_metrics = lookup("fontMetrics", "(Ljava/lang/String;FI)[F")?;
+        );
+        let m_font_metrics = lookup("fontMetrics", "(Ljava/lang/String;FI)[F");
         let m_word_boundaries =
-            lookup("wordBoundaries", "(Ljava/lang/String;Ljava/lang/String;)[I")?;
+            lookup("wordBoundaries", "(Ljava/lang/String;Ljava/lang/String;)[I");
+        del_local(env, local_cls);
+        let (m_shape_run, m_font_metrics, m_word_boundaries) =
+            (m_shape_run?, m_font_metrics?, m_word_boundaries?);
+        let shaper_obj = new_global(env, shaper_local);
+        if shaper_obj.is_null() || clear_if_exception(env) {
+            return None;
+        }
         Some(Self {
             vm,
-            shaper_cls,
+            shaper_obj,
             m_shape_run,
             m_font_metrics,
             m_word_boundaries,
@@ -134,12 +142,12 @@ impl JniAndroidShaperBridge {
 
 impl Drop for JniAndroidShaperBridge {
     fn drop(&mut self) {
-        // SAFETY: `shaper_cls` is a global reference owned solely by this struct.
+        // SAFETY: `shaper_obj` is a global reference owned solely by this struct.
         unsafe {
             if let Some(env) = self.env() {
                 let del_global: unsafe extern "C" fn(JNIEnv, JObject) =
                     std::mem::transmute(*(*env).add(FN_DELETE_GLOBAL_REF));
-                del_global(env, self.shaper_cls);
+                del_global(env, self.shaper_obj);
             }
         }
     }
@@ -202,8 +210,8 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
                 }
                 return HostShapedRun::default();
             }
-            let call: unsafe extern "C" fn(JNIEnv, JClass, JMethodId, *const JValue) -> JObject =
-                std::mem::transmute(*(*env).add(FN_CALL_STATIC_OBJECT_METHOD_A));
+            let call: unsafe extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
+                std::mem::transmute(*(*env).add(FN_CALL_OBJECT_METHOD_A));
             let args = [
                 JValue { l: j_ctx },
                 JValue {
@@ -222,7 +230,7 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
                 },
                 JValue { l: j_lang },
             ];
-            let arr = call(env, self.shaper_cls, self.m_shape_run, args.as_ptr()) as JByteArray;
+            let arr = call(env, self.shaper_obj, self.m_shape_run, args.as_ptr()) as JByteArray;
             del_local(env, j_ctx);
             del_local(env, j_face);
             del_local(env, j_lang);
@@ -268,8 +276,8 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
             if j_face.is_null() {
                 return fallback;
             }
-            let call: unsafe extern "C" fn(JNIEnv, JClass, JMethodId, *const JValue) -> JObject =
-                std::mem::transmute(*(*env).add(FN_CALL_STATIC_OBJECT_METHOD_A));
+            let call: unsafe extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
+                std::mem::transmute(*(*env).add(FN_CALL_OBJECT_METHOD_A));
             let args = [
                 JValue { l: j_face },
                 JValue { f: size },
@@ -277,7 +285,7 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
                     i: i32::from(weight),
                 },
             ];
-            let arr = call(env, self.shaper_cls, self.m_font_metrics, args.as_ptr()) as JFloatArray;
+            let arr = call(env, self.shaper_obj, self.m_font_metrics, args.as_ptr()) as JFloatArray;
             del_local(env, j_face);
             if arr.is_null() || clear_if_exception(env) {
                 if !arr.is_null() {
@@ -325,11 +333,11 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
                 }
                 return None;
             }
-            let call: unsafe extern "C" fn(JNIEnv, JClass, JMethodId, *const JValue) -> JObject =
-                std::mem::transmute(*(*env).add(FN_CALL_STATIC_OBJECT_METHOD_A));
+            let call: unsafe extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
+                std::mem::transmute(*(*env).add(FN_CALL_OBJECT_METHOD_A));
             let args = [JValue { l: j_text }, JValue { l: j_lang }];
             let arr =
-                call(env, self.shaper_cls, self.m_word_boundaries, args.as_ptr()) as JIntArray;
+                call(env, self.shaper_obj, self.m_word_boundaries, args.as_ptr()) as JIntArray;
             del_local(env, j_text);
             del_local(env, j_lang);
             if arr.is_null() || clear_if_exception(env) {

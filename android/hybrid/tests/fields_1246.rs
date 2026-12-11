@@ -129,7 +129,14 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         );
     }
 
-    // JNI uses verified NDK table indices (164 GetStringLength, 220 GetStringRegion), never 172 for string region.
+    // ExactActivity syncs native fields whenever live editable nodes exist so ancestor shifts / overlays update EditText.
+    assert!(
+        activity.contains("if (scene.editableChanged || scene.editableIds.isNotEmpty())"),
+        "ExactActivity.kt must sync native fields whenever editableIds is non-empty"
+    );
+
+    // JNI uses verified NDK table indices (163 NewString, 164 GetStringLength, 220 GetStringRegion), never 172 for string region.
+    assert!(jni_rs.contains("const FN_NEW_STRING: usize = 163;"));
     assert!(jni_rs.contains("const FN_GET_STRING_LENGTH: usize = 164;"));
     assert!(jni_rs.contains("const FN_GET_STRING_REGION: usize = 220;"));
     assert!(jni_rs.contains("const FN_NEW_OBJECT_ARRAY: usize = 172;"));

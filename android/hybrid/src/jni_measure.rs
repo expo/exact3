@@ -226,4 +226,32 @@ mod tests {
         assert_eq!(ok_ops.deleted, 1);
         assert_eq!(ok_ops.array_reads, 1);
     }
+
+    #[test]
+    fn hybrid_jni_uses_utf16_new_string_and_get_string_region_for_all_strings() {
+        let jni_src = include_str!("jni.rs");
+        assert!(
+            !jni_src.contains("FN_NEW_STRING_UTF")
+                && !jni_src.contains("FN_GET_STRING_UTF_CHARS")
+                && !jni_src.contains("FN_RELEASE_STRING_UTF_CHARS")
+                && !jni_src.contains("new_string_utf("),
+            "android/hybrid/src/jni.rs must use UTF-16 NewString/GetStringRegion instead of NewStringUTF/GetStringUTFChars"
+        );
+        assert!(jni_src.contains("const FN_NEW_STRING: usize = 163;"));
+        assert!(jni_src.contains("const FN_GET_STRING_REGION: usize = 220;"));
+        assert!(jni_src.contains("unsafe fn new_jstring("));
+        // Round-trip 4-byte supplementary scalars (emoji, math, CJK Ext B) and embedded NUL through UTF-16.
+        for sample in [
+            "Hello 🚀 world",
+            "Math 𝕳 and CJK 𠀀",
+            "with\0nul\0bytes",
+            "",
+        ] {
+            let units: Vec<u16> = sample.encode_utf16().collect();
+            assert_eq!(
+                crate::fields::decode_utf16_strict(&units).as_deref(),
+                Some(sample)
+            );
+        }
+    }
 }

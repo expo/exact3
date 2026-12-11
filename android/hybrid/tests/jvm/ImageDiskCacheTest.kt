@@ -34,7 +34,9 @@ object ImageDiskCacheTest {
         testReopenOneEntryPerInstanceEnforcesDiskBudget()
         testLargeCacheDurationsSaturateWithoutWrapping()
         testAgeConsumesFreshnessAndStaleWhileRevalidateIndependently()
-        println("ImageDiskCacheTest: all 6 cases passed")
+        testExicRejectsNewlineAndNulInjectionInUrlAndValidators()
+        testDiskCacheOperationsAfterShutdownNeverThrowRejectedExecution()
+        println("ImageDiskCacheTest: all 8 cases passed")
     }
 
     private fun withTempDir(block: (File) -> Unit) {
@@ -514,6 +516,88 @@ object ImageDiskCacheTest {
             } finally {
                 cache.shutdown()
             }
+        }
+    }
+
+    private fun testExicRejectsNewlineAndNulInjectionInUrlAndValidators() {
+        withTempDir { root ->
+            val cache = ImageDiskCache(root, partition = "exic-inj", maxBytes = 4L * 1024L * 1024L)
+            try {
+                // Interior newline in ETag attempting to shift storedAtWallMs/maxAgeMs/immutable fields.
+                val spoofedEtag = "\"v1\"\n\n9999999999999\n999999999\n0\n001"
+                requireEquals(
+                    null,
+                    ImageDiskCache.parseMeta(
+                        url = "https://cdn.example/img.png",
+                        headers = listOf("ETag" to spoofedEtag, "Cache-Control" to "max-age=60"),
+                        byteLen = 8,
+                        nowWallMs = 1_000L,
+                    ),
+                    "parseMeta must refuse newline in ETag",
+                )
+                requireEquals(
+                    null,
+                    ImageDiskCache.parseMeta(
+                        url = "https://cdn.example/img.png",
+                        headers = listOf("Last-Modified" to "Wed, 21 Oct 2025\r\nInjected"),
+                        byteLen = 8,
+                        nowWallMs = 1_000L,
+                    ),
+                    "parseMeta must refuse CR/LF in Last-Modified",
+                )
+                requireEquals(
+                    null,
+                    ImageDiskCache.parseMeta(
+                        url = "https://cdn.example/img.png",
+                        headers = listOf("ETag" to "\"ok\u0000nul\""),
+                        byteLen = 8,
+                        nowWallMs = 1_000L,
+                    ),
+                    "parseMeta must refuse NUL in ETag",
+                )
+                requireEquals(
+                    null,
+                    ImageDiskCache.parseMeta(
+                        url = "https://cdn.example/bad\nurl.png",
+                        headers = listOf("Cache-Control" to "max-age=60"),
+                        byteLen = 8,
+                        nowWallMs = 1_000L,
+                    ),
+                    "parseMeta must refuse newline in URL",
+                )
+
+                // Verify storeAsync with injected ETag writes nothing to disk.
+                val victimUrl = "https://cdn.example/victim.png"
+                cache.storeAsync(
+                    victimUrl,
+                    listOf("ETag" to spoofedEtag, "Cache-Control" to "max-age=60"),
+                    byteArrayOf(1, 2, 3, 4),
+                    nowWallMs = 1_000L,
+                )
+                requireTrue(cache.awaitIdle()) { "awaitIdle after rejected storeAsync" }
+                requireEquals(null, cache.get(victimUrl), "injected entry must not be stored")
+            } finally {
+                cache.shutdown()
+            }
+        }
+    }
+
+    private fun testDiskCacheOperationsAfterShutdownNeverThrowRejectedExecution() {
+        withTempDir { root ->
+            val cache = ImageDiskCache(root, partition = "shutdown-safe", maxBytes = 4L * 1024L * 1024L)
+            val url = "https://cdn.example/before.png"
+            val bytes = byteArrayOf(9, 8, 7, 6)
+            cache.storeAsync(url, listOf("ETag" to "\"v1\"", "Cache-Control" to "max-age=60"), bytes, 1_000L)
+            requireTrue(cache.awaitIdle()) { "initial store finished" }
+            val existing = requireNotNull(cache.get(url)) { "initial entry present" }
+
+            cache.shutdown()
+            // Repeated async calls after shutdown must silently no-op instead of throwing RejectedExecutionException.
+            cache.storeAsync("https://cdn.example/late.png", listOf("Cache-Control" to "max-age=60"), bytes, 2_000L)
+            cache.refreshMetadataAsync(url, existing, listOf("ETag" to "\"v2\""), 2_000L)
+            cache.refreshMetadataAsync(url, existing, listOf("Cache-Control" to "no-store"), 2_000L)
+            cache.wipe()
+            cache.shutdown()
         }
     }
 }

@@ -418,6 +418,30 @@ fn gesture_session_shell_enforces_kind_and_close_isolation() {
         Java_dev_exact_core_ExactJni_gestureNextDeadline as *const () as usize,
         Java_dev_exact_core_ExactJni_gestureDetachNode as *const () as usize,
         Java_dev_exact_core_ExactJni_gestureTakeHaptics as *const () as usize,
+        Java_dev_exact_core_ExactJni_gestureTakeCommits as *const () as usize,
+    );
+    assert_eq!(gesture_commit_array_len(0).unwrap(), 0);
+    assert_eq!(gesture_commit_array_len(200).unwrap(), 600);
+    assert!(gesture_commit_array_len((jint::MAX as usize / 3) + 1).is_err());
+    assert!(gesture_commit_array_len(usize::MAX).is_err());
+    let src = include_str!("../jni.rs");
+    let fn_start = src
+        .find("Java_dev_exact_core_ExactJni_gestureTakeCommits")
+        .unwrap();
+    let fn_end = fn_start
+        + src[fn_start..]
+            .find("Java_dev_exact_core_ExactJni_gestureObserveStyle")
+            .unwrap();
+    let fn_body = &src[fn_start..fn_end];
+    assert!(
+        fn_body.contains("env.delete_local_ref(s0)")
+            && fn_body.contains("env.delete_local_ref(s1)")
+            && fn_body.contains("env.delete_local_ref(s2)"),
+        "gestureTakeCommits must delete per-commit local string refs"
+    );
+    assert!(
+        !fn_body.contains("as jint"),
+        "gestureTakeCommits must validate commit array length without unchecked `as jint`"
     );
     let session = Box::into_raw(Shell::new(
         Kind::GestureSession,

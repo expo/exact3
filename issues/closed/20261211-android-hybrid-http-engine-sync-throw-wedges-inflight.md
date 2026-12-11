@@ -1,6 +1,7 @@
 # `android/hybrid` `PlatformHttpEngineBackend.execute` throws synchronously on `ExactOwner`, wedging `FlightState::InFlight`, and lacks request timeouts
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added URL validation (`isValidHttpRequestUrl`), synchronous `RuntimeException` handling returning async `HTTP_FAIL_REFUSED`, and `RequestTimeoutGuard` connect/read/total timeouts (8 s / 10 s / 30 s) in `PlatformHttpEngineBackend.kt`, plus defensive sync-throw and shutdown `RejectedExecutionException` guards in `OwnerHttpCoordinator.dispatch` and `PooledUrlConnectionBackend.execute`. Verified by `HttpTransportTest`.
 **Systems:** android/hybrid (`PlatformHttpEngineBackend.kt`, `HttpTransport.kt`, `ExactActivity.kt`)
 **Author:** audit
 **Date:** 2026-12-11

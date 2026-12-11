@@ -1,6 +1,7 @@
 use exact_android_shell::boundary::{BOUNDARY_ENTRIES, BOUNDARY_FINGERPRINT};
 
 const JAVA: &str = include_str!("../java/dev/exact/shell/ExactSurfaceActivity.java");
+const WORLD_SURFACE_JAVA: &str = include_str!("../java/dev/exact/shell/ExactWorldSurface.java");
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod jvm;
@@ -89,4 +90,38 @@ fn seeded_boundary_parameter_drift() {
     let reason = check(&seeded).unwrap_err();
     println!("{reason}");
     assert!(reason.starts_with("nativeSurfaceChanged declaration differs:"));
+}
+
+#[test]
+fn world_surface_haptics_stay_zero_permission_and_ensure_glyphs_avoids_handle_lock() {
+    // Zero-permission haptics: must never call Vibrator.vibrate (requires VIBRATE permission).
+    assert!(
+        !WORLD_SURFACE_JAVA.contains("VIBRATOR_SERVICE")
+            && !WORLD_SURFACE_JAVA.contains(".vibrate("),
+        "ExactWorldSurface must use zero-permission View.performHapticFeedback without Vibrator.vibrate"
+    );
+    assert!(WORLD_SURFACE_JAVA.contains("target.performHapticFeedback(constant);"));
+
+    // ensureGlyphs must publish volatile glyphs under its own lock, never acquiring handleLock
+    // (which surfaceDestroyed holds while blocking for the frame thread).
+    assert!(
+        WORLD_SURFACE_JAVA.contains("private volatile ExactWorldGlyphs glyphs;"),
+        "glyphs field must be volatile for safe double-checked locking"
+    );
+    let eg_start = WORLD_SURFACE_JAVA
+        .find("private ExactWorldGlyphs ensureGlyphs()")
+        .expect("ensureGlyphs method");
+    let eg_end = eg_start
+        + WORLD_SURFACE_JAVA[eg_start..]
+            .find("return g;\n    }")
+            .expect("ensureGlyphs body end");
+    let eg_body = &WORLD_SURFACE_JAVA[eg_start..eg_end];
+    assert!(
+        !eg_body.contains("handleLock"),
+        "ensureGlyphs must never synchronize on handleLock: {eg_body}"
+    );
+    assert!(
+        eg_body.contains("synchronized (glyphsLock)"),
+        "ensureGlyphs must synchronize on dedicated glyphsLock"
+    );
 }

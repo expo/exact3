@@ -11,22 +11,19 @@ import java.nio.ByteOrder
 import java.util.Locale
 
 /**
- * Android Tier-2 shaping bridge called by `exact-text-android` over JNI
- * (`LLP 1186` §5.4, `LLP 1186.003`).
+ * Session-owned Android Tier-2 shaping bridge called by `exact-text-android` over JNI
+ * (`LLP 1186` §5.4, `LLP 1186.003`, `P12`).
  *
- * Uses Android API 31+ `TextRunShaper.shapeTextRun` (`PositionedGlyphs`) for
- * native Android platform glyph IDs, advances, offsets, and resolved font faces,
- * with a clean pre-API-31 `Paint.getTextRunAdvances` fallback, plus Android ICU
- * `BreakIterator.getLineInstance` for SA-script (Thai/Myanmar/Khmer) word breaks.
+ * Each `ExactActivity` session creates its own [Tier2Shaper] bound to that session's
+ * [ExactFontRegistry] (`TextMeasurer.tier2Shaper`), eliminating process-wide mutable font state
+ * and preventing destroyed Activities' `AssetManager` references from leaking across sessions.
+ *
+ * Uses Android API 31+ `TextRunShaper.shapeTextRun` (`PositionedGlyphs`) for native Android
+ * platform glyph IDs, advances, offsets, and resolved font faces, with a clean pre-API-31
+ * `Paint.getTextRunAdvances` fallback, plus Android ICU `BreakIterator.getLineInstance` for
+ * SA-script (Thai/Myanmar/Khmer) word breaks.
  */
-object Tier2Shaper {
-    @Volatile
-    private var fontRegistry: ExactFontRegistry? = null
-
-    fun attachFonts(registry: ExactFontRegistry?) {
-        fontRegistry = registry
-    }
-
+class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
     private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
@@ -71,7 +68,6 @@ object Tier2Shaper {
      * packs the result into the little-endian wire format read by
      * `exact_text_android::decode_packed_run`.
      */
-    @JvmStatic
     fun shapeRun(
         context: String,
         targetStart: Int,
@@ -223,7 +219,6 @@ object Tier2Shaper {
     }
 
     /** Returns `[ascent, descent, leading, xHeight]` in pixels (positive magnitudes). */
-    @JvmStatic
     fun fontMetrics(faceKey: String, sizePx: Float, weight: Int): FloatArray {
         val paint = makePaint(faceKey, sizePx, weight, "")
         val fm = paint.fontMetrics
@@ -235,7 +230,6 @@ object Tier2Shaper {
     }
 
     /** Returns sorted UTF-8 byte boundary offsets from Android ICU `BreakIterator`. */
-    @JvmStatic
     fun wordBoundaries(text: String, langTag: String): IntArray {
         val locale = if (langTag.isNotEmpty()) Locale.forLanguageTag(langTag) else Locale.getDefault()
         val iter = BreakIterator.getLineInstance(locale)

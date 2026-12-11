@@ -188,6 +188,22 @@ class ExactFontRegistry(private val assets: AssetManager) {
         return resolveStackTypeface(members, weight.coerceIn(100, 900), italic)
     }
 
+    internal fun resolveStackAssetPath(members: List<String>, weight: Int, italic: Boolean): String? {
+        return resolveStackAssetPathWith(
+            members = members,
+            lookupAsset = { name -> assetPathForFamily(name, weight, italic) },
+            isInstalled = ::isInstalledSystemFont,
+        )
+    }
+
+    private fun isInstalledSystemFont(name: String): Boolean {
+        return try {
+            Typeface.create(name, Typeface.NORMAL) != Typeface.DEFAULT
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun resolveApi31Font(faceKey: String): Font? {
         if (Build.VERSION.SDK_INT < 31) return null
         val queryIdx = faceKey.indexOf('?')
@@ -207,14 +223,7 @@ class ExactFontRegistry(private val assets: AssetManager) {
             }
             baseKey.startsWith("stack:") -> {
                 val members = baseKey.removePrefix("stack:").substringBefore(':').split('|')
-                members.firstNotNullOfOrNull { m ->
-                    val lower = m.lowercase()
-                    if (lower in setOf("system-ui", "-apple-system", "ui-sans-serif", "sans-serif", "ui-rounded", "ui-serif", "serif", "ui-monospace", "monospace")) {
-                        null
-                    } else {
-                        assetPathForFamily(m, wantWeight, wantItalic)
-                    }
-                }
+                resolveStackAssetPath(members, wantWeight, wantItalic)
             }
             else -> null
         } ?: return null
@@ -303,6 +312,26 @@ class ExactFontRegistry(private val assets: AssetManager) {
     }
 
     companion object {
+        internal fun resolveStackAssetPathWith(
+            members: List<String>,
+            lookupAsset: (String) -> String?,
+            isInstalled: (String) -> Boolean,
+        ): String? {
+            for (member in members) {
+                when (member.lowercase()) {
+                    "system-ui", "-apple-system", "ui-sans-serif", "sans-serif", "ui-rounded",
+                    "ui-serif", "serif", "ui-monospace", "monospace",
+                    -> return null
+                    else -> {
+                        val assetPath = lookupAsset(member)
+                        if (assetPath != null) return assetPath
+                        if (isInstalled(member)) return null
+                    }
+                }
+            }
+            return null
+        }
+
         private fun normalize(s: String): String {
             val sb = StringBuilder(s.length)
             for (ch in s) {

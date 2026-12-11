@@ -230,6 +230,15 @@ fn read_only(env: &mut Env<'_>, direct: &JByteBuffer<'_>) -> Result<jobject> {
     .map(JObject::into_raw)
 }
 
+/// Validate and compute the flat 3-string-per-commit Java array length without truncation.
+#[cfg(feature = "gestures")]
+pub fn gesture_commit_array_len(commits: usize) -> std::result::Result<jint, String> {
+    commits
+        .checked_mul(3)
+        .and_then(|n| jint::try_from(n).ok())
+        .ok_or_else(|| "gesture commit array exceeds Java array bounds".into())
+}
+
 /// Export the Android JNI entry points from a product's cdylib.
 /// Pass the product's build-selected `exact_core_plan::Links` value.
 #[macro_export]
@@ -575,17 +584,37 @@ macro_rules! __android_gesture_jni_entries {
             let shell = reported(env, unsafe { gesture_session(raw) })?;
             let mut session = reported(env, shell.open())?;
             let commits = session.take_commits();
+            let count = reported(env, gesture_commit_array_len(commits.len()))?;
             let cls = env.find_class(jni_str!("java/lang/String"))?;
             let empty = env.new_string("")?;
-            let arr = env.new_object_array((commits.len() * 3) as jint, cls, &empty)?;
+            let arr = env.new_object_array(count, &cls, &empty)?;
+            env.delete_local_ref(cls);
+            env.delete_local_ref(empty);
             for (i, c) in commits.into_iter().enumerate() {
                 let s0 = env.new_string(c.node.to_string())?;
-                let s1 = env.new_string(c.wire_id().to_string())?;
-                let s2 = env.new_string(c.format_payload())?;
-                let base = (i * 3) as usize;
-                arr.set_element(env, base, s0)?;
-                arr.set_element(env, base + 1, s1)?;
-                arr.set_element(env, base + 2, s2)?;
+                let s1 = match env.new_string(c.wire_id().to_string()) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        env.delete_local_ref(s0);
+                        return Err(e);
+                    }
+                };
+                let s2 = match env.new_string(c.format_payload()) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        env.delete_local_ref(s0);
+                        env.delete_local_ref(s1);
+                        return Err(e);
+                    }
+                };
+                let base = i * 3;
+                let r0 = arr.set_element(env, base, &s0);
+                let r1 = r0.and_then(|()| arr.set_element(env, base + 1, &s1));
+                let r2 = r1.and_then(|()| arr.set_element(env, base + 2, &s2));
+                env.delete_local_ref(s0);
+                env.delete_local_ref(s1);
+                env.delete_local_ref(s2);
+                r2?;
             }
             Ok(arr.into_raw())
         });

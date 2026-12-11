@@ -132,7 +132,7 @@ class ExactActivity : Activity() {
         val density = dm.density
         fonts = ExactFontRegistry(assets)
         scene.tier2.attachFonts(fonts)
-        measurer = TextMeasurer(density, fonts)
+        measurer = TextMeasurer(density, fonts, scene.tier2.createShaper())
 
         // Read initial window bounds and system bar insets immediately so native boot,
         // LaunchSet HTTP preloads, and initial layout overlap with Android window creation.
@@ -217,33 +217,36 @@ class ExactActivity : Activity() {
         // Decode & dispatch on a background worker so `onCreate()` never blocks UI display on
         // asset I/O or `HttpEngine` initialization.
         val exlsFuture = CompletableFuture<ExlsReader.Manifest?>()
-        keptIo.execute {
-            val manifest = try {
-                assets.open("launch.exls").use { input ->
-                    ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+        if (!executeKeptIo {
+                val manifest = try {
+                    assets.open("launch.exls").use { input ->
+                        ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+                    }
+                } catch (_: Throwable) {
+                    null
                 }
-            } catch (_: Throwable) {
-                null
-            }
-            if (manifest != null) {
-                for (r in manifest.preUrlRows) {
-                    val key = preloadKey(r.method, r.url, r.headers, r.body)
-                    preloads.computeIfAbsent(key) {
-                        val future = CompletableFuture<HttpReply>()
-                        httpTransport.execute(
-                            id = 0L,
-                            method = r.method,
-                            url = rewriteOrigin(r.url),
-                            headers = r.headers,
-                            body = r.body,
-                            maxBytes = API_BODY_CEILING_BYTES,
-                            priority = HTTP_PRIORITY_NORMAL,
-                        ) { reply -> future.complete(reply) }
-                        future
+                if (manifest != null) {
+                    for (r in manifest.preUrlRows) {
+                        val key = preloadKey(r.method, r.url, r.headers, r.body)
+                        preloads.computeIfAbsent(key) {
+                            val future = CompletableFuture<HttpReply>()
+                            httpTransport.execute(
+                                id = 0L,
+                                method = r.method,
+                                url = rewriteOrigin(r.url),
+                                headers = r.headers,
+                                body = r.body,
+                                maxBytes = API_BODY_CEILING_BYTES,
+                                priority = HTTP_PRIORITY_NORMAL,
+                            ) { reply -> future.complete(reply) }
+                            future
+                        }
                     }
                 }
+                exlsFuture.complete(manifest)
             }
-            exlsFuture.complete(manifest)
+        ) {
+            exlsFuture.complete(null)
         }
 
         owner.post {
@@ -514,7 +517,7 @@ class ExactActivity : Activity() {
         applySystemBarAppearance(darkMode)
     }
 
-    private fun createFieldHost(container: FrameLayout, targetCanvas: ExactCanvasView): ExactFieldHost =
+    private fun createFieldHost(container: FrameLayout, targetCanvas: ExactCanvasView?): ExactFieldHost =
         ExactFieldHost(
             context = this,
             packageName = packageName,
@@ -1139,7 +1142,7 @@ class ExactActivity : Activity() {
                         scene.entriesChanged = false
                         syncBackCallback()
                     }
-                    if (scene.editableChanged) {
+                    if (scene.editableChanged || scene.editableIds.isNotEmpty()) {
                         syncNativeFields()
                     }
                     if (::videoHost.isInitialized) {
@@ -1320,8 +1323,21 @@ class ExactActivity : Activity() {
     }
 
     private val keptWriteSeq = AtomicInteger(0)
+    private val keptIoLock = Any()
     private val keptIo = Executors.newSingleThreadExecutor { r ->
         Thread(r, "exact-kept-io").apply { isDaemon = true }
+    }
+
+    private fun executeKeptIo(block: () -> Unit): Boolean {
+        synchronized(keptIoLock) {
+            if (activityDestroyed || keptIo.isShutdown) return false
+            return try {
+                keptIo.execute(block)
+                true
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                false
+            }
+        }
     }
 
     private fun readKeptFile(): ByteArray? {
@@ -1335,7 +1351,7 @@ class ExactActivity : Activity() {
         val pid = android.os.Process.myPid()
         val sid = windowSessionId
         val target = java.io.File(cacheDir, "exact-kept.bin")
-        keptIo.execute {
+        executeKeptIo {
             val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
             try {
                 tmp.writeBytes(bytes)
@@ -1368,7 +1384,9 @@ class ExactActivity : Activity() {
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
         }
-        keptIo.shutdown()
+        synchronized(keptIoLock) {
+            keptIo.shutdown()
+        }
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
         super.onDestroy()

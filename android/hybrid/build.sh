@@ -206,17 +206,6 @@ cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-de
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-  local:
-    *;
-};
-MAP
-if ! cmp -s "$stage/jni.map" "$root/target/android/jni.map" 2>/dev/null; then
-    mv "$stage/jni.map" "$root/target/android/jni.map"
-fi
 has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-images "$stage/assets/app.plan")
@@ -254,7 +243,7 @@ has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
-rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
+rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
@@ -278,6 +267,32 @@ if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
     cargo_tier2_flags="--features tier2-text"
 fi
+jni_map_file="$root/target/android/jni.map"
+if [ "$has_dialogs" = "1" ]; then
+    jni_map_file="$root/target/android/jni-dialogs.map"
+    cat > "$stage/jni.map" <<'MAP'
+{
+  global:
+    Java_exact_android_Native_*;
+    Java_exact_android_DialogNative_*;
+  local:
+    *;
+};
+MAP
+else
+    cat > "$stage/jni.map" <<'MAP'
+{
+  global:
+    Java_exact_android_Native_*;
+  local:
+    *;
+};
+MAP
+fi
+if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
+    mv "$stage/jni.map" "$jni_map_file"
+fi
+rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 if [ "$use_core" = "1" ]; then
     echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
     link_extra_flags=""
@@ -600,6 +615,7 @@ fi
     -0 .assets \
     -0 .name \
     -0 .exls \
+    -0 .json \
     -0 .mp4 \
     -0 .m4v \
     -0 .MP4 \

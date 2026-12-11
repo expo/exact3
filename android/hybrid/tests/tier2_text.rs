@@ -449,4 +449,128 @@ component App
             );
         }
     }
+
+    #[test]
+    fn empty_wire_glyph_lines_update_emits_removal_instead_of_leaving_stale_glyphs() {
+        let src = r#"
+component App
+  state body = "Initial shaped text"
+  action clearBody
+    body = ""
+  view
+    column width=300
+      button press=clearBody testId="clear-btn"
+        text "Clear"
+      text body text-wrap="balance" testId="dyn-text"
+"#;
+        let plan = contract::compile(src).expect("compile").encode();
+        let bridge = CountingBridge::default();
+        let mut session = Session::boot_tier2_with_bridge(
+            &plan,
+            9,
+            Viewport {
+                width: 300.0,
+                height: 600.0,
+                font: 16.0,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            bridge,
+        )
+        .expect("boot tier2");
+        let delta1 = session
+            .take_and_acknowledge_delta()
+            .expect("frame 1")
+            .to_vec();
+        let tail1 = parse_glyph_tail(&delta1).expect("frame 1 EXGL tail");
+        let text_id = tail1
+            .updates
+            .iter()
+            .find(|(id, _)| {
+                session
+                    .snapshot()
+                    .row::<exact_scene::Text>(*id)
+                    .is_some_and(|(_, s)| s == "Initial shaped text")
+            })
+            .expect("initial shaped text row")
+            .0;
+
+        let rev1 = session.snapshot().header.revision;
+        let btn = session
+            .snapshot()
+            .all_reading_order()
+            .into_iter()
+            .find(|&id| {
+                session
+                    .snapshot()
+                    .item(id)
+                    .is_some_and(|i| i.node.flags & exact_scene::flag::PRESSABLE != 0)
+            })
+            .expect("clear button");
+        let gen = session.snapshot().item(btn).unwrap().node.generation;
+
+        assert!(session.press(rev1, btn, gen, 10));
+        let delta2 = session
+            .take_and_acknowledge_delta()
+            .expect("clear delta")
+            .to_vec();
+        let tail2 = parse_glyph_tail(&delta2).expect("clearing text must emit EXGL removal tail");
+        assert!(
+            tail2.removed.contains(&text_id),
+            "empty-wire glyph_lines update must emit {text_id} in EXGL removed list, got {tail2:?}"
+        );
+        assert!(
+            !tail2.updates.iter().any(|(id, _)| *id == text_id),
+            "empty-wire glyph_lines update must not appear in EXGL updates"
+        );
+    }
+
+    #[test]
+    fn tier2_shaper_is_session_scoped_and_tails_fail_closed_contracts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let shaper_kt =
+            std::fs::read_to_string(root.join("app/src/main/java/exact/android/Tier2Shaper.kt"))
+                .unwrap();
+        let host_kt = std::fs::read_to_string(
+            root.join("app/src/main/java/exact/android/tier2/Tier2Host.kt"),
+        )
+        .unwrap();
+        let scene_kt =
+            std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+        let fonts_kt = std::fs::read_to_string(
+            root.join("app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"),
+        )
+        .unwrap();
+        let text_jni = std::fs::read_to_string(root.join("../../text/android/src/jni.rs")).unwrap();
+
+        // P12: Tier2Shaper must be an instantiable session-scoped class, never a mutable global singleton.
+        assert!(
+            !shaper_kt.contains("object Tier2Shaper"),
+            "Tier2Shaper must be a session-scoped class, not a process-wide singleton object (P12)"
+        );
+        assert!(shaper_kt
+            .contains("class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null)"));
+        assert!(host_kt.contains("fun createShaper(): Any = Tier2Shaper(fontRegistry)"));
+        assert!(text_jni.contains("FN_CALL_OBJECT_METHOD_A"));
+
+        // Fail-closed tail decoding in Scene.kt (ENTR) and Tier2Host.kt (EXGL).
+        assert!(
+            scene_kt.contains("truncated ENTR entries tail"),
+            "Scene.kt must fail closed on truncated ENTR tails"
+        );
+        assert!(
+            !scene_kt.contains("if (buf.remaining() < 36) break"),
+            "Scene.kt must not silently break on truncated ENTR tails"
+        );
+        assert!(
+            host_kt.contains("truncated EXGL"),
+            "Tier2Host.kt must fail closed on truncated EXGL tails"
+        );
+
+        // Font stack priority alignment: resolveStackAssetPath stops at generics like resolveStackTypeface.
+        assert!(
+            fonts_kt.contains("internal fun resolveStackAssetPath("),
+            "ExactFontRegistry.kt must align API 31 font stack resolution priority with resolveStackTypeface"
+        );
+    }
 }

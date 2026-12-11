@@ -1,6 +1,7 @@
 # `android/hybrid` Tier-2 text has process-wide `Tier2Shaper` singleton (`P12`), fail-open tail decoding (`ENTR`/`EXGL`), font-stack inversion, and stale empty-wire glyphs
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Converted `Tier2Shaper` from a process-wide singleton into a per-session instance stored on `TextMeasurer.tier2Shaper` and invoked via `CallObjectMethodA` in `text/android/src/jni.rs` (P12), made `SceneState` (`ENTR`) and `Tier2Host` (`EXGL`) fail closed with exceptions on truncated or invalid tails, aligned `ExactFontRegistry.resolveApi31Font` stack resolution priority with `resolveStackTypeface`, and emitted `removed` entries in `android/hybrid/src/tier2_text.rs` when `rev.glyph_lines` carries an empty wire. Verified by `android/hybrid/tests/tier2_text.rs` and `AndroidHybridRegressionTest`.
 **Systems:** android/hybrid (`Tier2Shaper.kt`, `tier2/Tier2Host.kt`, `Scene.kt`, `fonts/ExactFontRegistry.kt`, `src/tier2_text.rs`)
 **Author:** audit
 **Date:** 2026-12-11

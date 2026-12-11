@@ -21,6 +21,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 4-byte magic (`"EXDG"`, little-endian) identifying the trailing dialog table in a delta frame.
 pub const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
+/// Pending declarative `commandfor` / `command` transition queued by `try_press_dialog` when the
+/// activating press produced a new engine revision that must advance `Session.snapshot` before
+/// opening/toggling the target dialog (so handlers that unmount, make inert, or imperatively close
+/// the target take precedence over the stale pre-turn snapshot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingInvokerTransition {
+    pub(crate) target: u32,
+    pub(crate) command: u32,
+}
+
 /// Per-session dialog presentation state owned by [`crate::Session`] (`P12`).
 #[derive(Default)]
 pub struct DialogHostState {
@@ -33,6 +43,11 @@ pub struct DialogHostState {
     pub(crate) last_tail: Option<DialogTail>,
     /// Whether local dialog state changed and requires emitting a lightweight tail-only delta.
     pub(crate) pending_tail_sync: bool,
+    /// Declarative invoker commands waiting for the press turn's revision to advance `snapshot`.
+    pub(crate) deferred_invokers: Vec<PendingInvokerTransition>,
+    /// Dialogs whose imperative `close()` arrived on the same press turn as a deferred invoker,
+    /// suppressing a stale declarative `show-modal` for that target in the same turn.
+    pub(crate) closed_in_pending_turn: BTreeSet<u32>,
     /// Monotonic request counter for `NativeEvent::RequestClose` (`cancel` event negotiation).
     pub(crate) next_request: u64,
     /// Last monotonic host timestamp passed into any session method (`now_ms`), reused when
@@ -537,11 +552,13 @@ impl crate::Session {
         for cmd in commands {
             match cmd.action {
                 DialogAction::ShowModal | DialogAction::Show => {
+                    self.dialogs.closed_in_pending_turn.remove(&cmd.target);
                     if self.dialogs.open_dialog(&self.snapshot, cmd.target) {
                         changed = true;
                     }
                 }
                 DialogAction::Close | DialogAction::Hide => {
+                    self.dialogs.closed_in_pending_turn.insert(cmd.target);
                     if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                         changed = true;
                         closed_targets.extend(closed);
@@ -549,11 +566,13 @@ impl crate::Session {
                 }
                 DialogAction::Toggle => {
                     if self.dialogs.is_open(cmd.target) {
+                        self.dialogs.closed_in_pending_turn.insert(cmd.target);
                         if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                             changed = true;
                             closed_targets.extend(closed);
                         }
                     } else if self.dialogs.open_dialog(&self.snapshot, cmd.target) {
+                        self.dialogs.closed_in_pending_turn.remove(&cmd.target);
                         changed = true;
                     }
                 }
@@ -569,6 +588,57 @@ impl crate::Session {
             }
         }
         changed
+    }
+
+    pub(crate) fn flush_deferred_invokers(&mut self, now_ms: u64) {
+        if self.dialogs.deferred_invokers.is_empty() {
+            self.dialogs.closed_in_pending_turn.clear();
+            return;
+        }
+        if !self.dialogs.dialog_commands_enabled {
+            self.dialogs.closed_in_pending_turn.clear();
+        }
+        let deferred = std::mem::take(&mut self.dialogs.deferred_invokers);
+        let closed_by_handler = std::mem::take(&mut self.dialogs.closed_in_pending_turn);
+        let mut any_changed = false;
+        for item in deferred {
+            match item.command {
+                1 | 4 => {
+                    if !closed_by_handler.contains(&item.target)
+                        && self.dialogs.open_dialog(&self.snapshot, item.target)
+                    {
+                        self.sync_presented_dialogs_to_engine();
+                        any_changed = true;
+                    }
+                }
+                2 | 5 => {
+                    if self.close_dialog_and_notify(item.target, now_ms) {
+                        any_changed = true;
+                    }
+                }
+                3 => {
+                    if self.request_close_dialog(item.target, None, now_ms) {
+                        any_changed = true;
+                    }
+                }
+                6 => {
+                    if self.dialogs.is_open(item.target) {
+                        if self.close_dialog_and_notify(item.target, now_ms) {
+                            any_changed = true;
+                        }
+                    } else if !closed_by_handler.contains(&item.target)
+                        && self.dialogs.open_dialog(&self.snapshot, item.target)
+                    {
+                        self.sync_presented_dialogs_to_engine();
+                        any_changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if any_changed {
+            self.dialogs.pending_tail_sync = true;
+        }
     }
 
     pub(crate) fn deliver_dialog_close_event(
@@ -624,10 +694,7 @@ impl crate::Session {
         }
         let v = self.drain_engine();
         self.pump_loader(now_ms);
-        matches!(
-            v,
-            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle
-        )
+        v == exact_engine_api::Verdict::Accepted
     }
 
     pub(crate) fn try_press_dialog(
@@ -648,7 +715,11 @@ impl crate::Session {
                     0,
                     now_ms,
                 );
-                self.close_dialog_and_notify(owner, now_ms);
+                if ok {
+                    self.close_dialog_and_notify(owner, now_ms);
+                } else {
+                    self.dialogs.pending_tail_sync = true;
+                }
                 Some(ok)
             }
             DialogPressAction::Invoker { target, command } => {
@@ -660,30 +731,17 @@ impl crate::Session {
                     0,
                     now_ms,
                 );
-                match command {
-                    1 | 4 => {
-                        if self.dialogs.open_dialog(&self.snapshot, target) {
-                            self.sync_presented_dialogs_to_engine();
-                            self.dialogs.pending_tail_sync = true;
-                        }
-                    }
-                    2 | 5 => {
-                        self.close_dialog_and_notify(target, now_ms);
-                    }
-                    3 => {
-                        self.request_close_dialog(target, None, now_ms);
-                    }
-                    6 => {
-                        if self.dialogs.is_open(target) {
-                            self.close_dialog_and_notify(target, now_ms);
-                        } else if self.dialogs.open_dialog(&self.snapshot, target) {
-                            self.sync_presented_dialogs_to_engine();
-                            self.dialogs.pending_tail_sync = true;
-                        }
-                    }
-                    _ => {}
+                if !ok {
+                    return Some(false);
                 }
-                Some(ok)
+                // Defer declarative transitions until `take_delta` / `acknowledge_delta` advances
+                // `self.snapshot` to the post-turn state (or runs on the tail-only branch if the
+                // press produced no scene revision) so press handlers that unmount, make inert,
+                // or imperatively close the target dialog take precedence over a stale snapshot.
+                self.dialogs
+                    .deferred_invokers
+                    .push(PendingInvokerTransition { target, command });
+                Some(true)
             }
         }
     }
@@ -789,7 +847,11 @@ impl crate::Session {
             0,
             now_ms,
         );
-        self.close_dialog_and_notify(owner, now_ms);
+        if ok {
+            self.close_dialog_and_notify(owner, now_ms);
+        } else {
+            self.dialogs.pending_tail_sync = true;
+        }
         ok
     }
 

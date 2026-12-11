@@ -786,13 +786,16 @@ class SceneState {
         rebuildGestureAncestors()
         entries.clear()
         entryByNode.clear()
-        if (buf.remaining() >= 8) {
+        if (buf.remaining() >= 4) {
             val pos = buf.position()
             val magic = buf.int
             if (magic == ENTRIES_TAIL_MAGIC) {
+                check(buf.remaining() >= 4) { "truncated ENTR entries tail count" }
                 val count = buf.int
+                check(count >= 0 && count <= buf.remaining() / 36) {
+                    "truncated ENTR entries tail: count=$count remaining=${buf.remaining()}"
+                }
                 for (i in 0 until count) {
-                    if (buf.remaining() < 36) break
                     val visit = buf.long
                     val nodeId = buf.int
                     val outlet = buf.int

@@ -134,17 +134,24 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
 }
 
 /// Install the live JNI `Tier2Shaper` bridge on Android (`target_os = "android"`),
-/// querying `Build.VERSION.SDK_INT` via JNI instead of hardcoding an API level.
+/// querying `Build.VERSION.SDK_INT` via JNI and binding the session-owned `Tier2Shaper`
+/// from `TextMeasurer.tier2Shaper` (`P12`).
 #[cfg(target_os = "android")]
 pub unsafe fn install_jni(
     engine: &mut CoreEngine,
     plan: Option<&exact_plan::Plan>,
     vm: *const *const *const std::ffi::c_void,
     env: *const *const *const std::ffi::c_void,
+    measurer: *mut std::ffi::c_void,
 ) -> bool {
     let sdk_int = crate::jni::tier2::query_sdk_int(env);
-    let Some(bridge) = exact_text_android::jni::JniAndroidShaperBridge::new(vm, env, sdk_int)
-    else {
+    let shaper = crate::jni::tier2::read_measurer_shaper(env, measurer);
+    if shaper.is_null() {
+        return false;
+    }
+    let bridge = exact_text_android::jni::JniAndroidShaperBridge::new(vm, env, shaper, sdk_int);
+    crate::jni::delete_local_ref(env, shaper);
+    let Some(bridge) = bridge else {
         return false;
     };
     install_with_bridge(engine, plan, bridge);
@@ -205,9 +212,12 @@ pub(crate) fn encode_glyph_lines_tail(
         let mut seen: BTreeSet<u32> = BTreeSet::new();
         for row in &rev.glyph_lines {
             if seen.insert(row.node) {
-                if let Some((_, wire)) = snapshot.row::<GlyphLines>(row.node) {
-                    if !wire.is_empty() {
+                match snapshot.row::<GlyphLines>(row.node) {
+                    Some((_, wire)) if !wire.is_empty() => {
                         updates.push((row.node, wire.clone()));
+                    }
+                    _ => {
+                        removed.push(row.node);
                     }
                 }
             }
@@ -299,6 +309,7 @@ impl crate::Session {
 
     /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
     #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn boot_tier2_jni<M: crate::AndroidMeasure>(
         plan: &[u8],
         session_id: u64,
@@ -307,8 +318,11 @@ impl crate::Session {
         measure: M,
         vm: *const *const *const std::ffi::c_void,
         env: *const *const *const std::ffi::c_void,
+        measurer: *mut std::ffi::c_void,
     ) -> Result<Self, String> {
-        Self::boot_tier2_jni_with_kept(plan, session_id, viewport, insets, measure, None, vm, env)
+        Self::boot_tier2_jni_with_kept(
+            plan, session_id, viewport, insets, measure, None, vm, env, measurer,
+        )
     }
 
     /// Boot a compiled plan with optional persisted `EXKP` kept-answers, installing the live
@@ -324,6 +338,7 @@ impl crate::Session {
         kept: Option<&[u8]>,
         vm: *const *const *const std::ffi::c_void,
         env: *const *const *const std::ffi::c_void,
+        measurer: *mut std::ffi::c_void,
     ) -> Result<Self, String> {
         let (mut engine, decoded_plan) = crate::core_engine::boot_with_plan(
             plan,
@@ -331,7 +346,7 @@ impl crate::Session {
             Box::new(crate::CachedMeasure::new(measure)),
             viewport,
         )?;
-        if !install_jni(&mut engine, Some(&decoded_plan), vm, env) {
+        if !install_jni(&mut engine, Some(&decoded_plan), vm, env, measurer) {
             return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
         }
         Self::finish_boot(engine, viewport, insets, kept)

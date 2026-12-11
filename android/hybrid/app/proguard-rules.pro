@@ -22,10 +22,11 @@
     public static <methods>;
 }
 -keep class exact.android.TextMeasurer {
+    public java.lang.Object tier2Shaper;
     public void measure(java.lang.String, float, int, int, boolean, float, boolean, float, float[]);
 }
 -keep class exact.android.Tier2Shaper {
-    public static <methods>;
+    public <methods>;
 }
 -dontwarn androidx.window.extensions.**
 -dontwarn android.net.http.**

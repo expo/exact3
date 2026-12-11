@@ -1,6 +1,7 @@
 # `android/tool` `verify-hybrid` skips `font-stacks.json` validation on real APKs and fails open on compressed `app.plan`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `-0 .json` to `aapt2 link` in `android/hybrid/build.sh` and required uncompressed storage (`item.method == 0`) for both `assets/app.plan` and `assets/font-stacks.json` in `android/tool/src/hybrid_verify.rs` so JSON validation and `exls.plan-digest` SHA-256 verification always run fail-closed. Verified by `android/tool/src/hybrid_verify_tests.rs`.
 **Systems:** android/tool (`src/hybrid_verify.rs`, `src/hybrid_verify_tests.rs`), android/hybrid (`build.sh`)
 **Author:** audit
 **Date:** 2026-12-11

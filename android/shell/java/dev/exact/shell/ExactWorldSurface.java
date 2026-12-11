@@ -6,9 +6,6 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
-import android.content.Context;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -94,7 +91,8 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
     private final float[] hapticIntensities = new float[MAX_PENDING_HAPTICS];
     private final float[] hapticSharpnesses = new float[MAX_PENDING_HAPTICS];
-    private ExactWorldGlyphs glyphs;
+    private final Object glyphsLock = new Object();
+    private volatile ExactWorldGlyphs glyphs;
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
         this.activity = activity;
@@ -188,7 +186,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private ExactWorldGlyphs ensureGlyphs() {
         ExactWorldGlyphs g = glyphs;
         if (g == null) {
-            synchronized (handleLock) {
+            synchronized (glyphsLock) {
                 g = glyphs;
                 if (g == null) {
                     g = new ExactWorldGlyphs();
@@ -247,17 +245,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
                     constant = HapticFeedbackConstants.KEYBOARD_TAP;
                     break;
             }
-            if (target.performHapticFeedback(constant)) {
-                return;
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 26) {
-            Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null && vibrator.hasVibrator()) {
-                long ms = kind == HAPTIC_IMPACT_HEAVY ? 28L : (kind == HAPTIC_SELECTION ? 10L : 18L);
-                int amp = Math.max(1, Math.min(255, Math.round(Math.max(0.15f, Math.min(1.0f, intensity)) * 255.0f)));
-                vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
-            }
+            target.performHapticFeedback(constant);
         }
     }
 

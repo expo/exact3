@@ -4,7 +4,7 @@
 
 use crate::{AndroidMeasure, Session};
 use exact_engine_api::{Metrics, SafeAreaInsets, Viewport};
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void};
 use std::ptr;
 
 mod gestures;
@@ -60,10 +60,8 @@ const FN_DELETE_LOCAL_REF: usize = 23;
 const FN_GET_OBJECT_CLASS: usize = 31;
 const FN_GET_METHOD_ID: usize = 33;
 const FN_CALL_VOID_METHOD_A: usize = 63;
+const FN_NEW_STRING: usize = 163;
 const FN_GET_STRING_LENGTH: usize = 164;
-const FN_NEW_STRING_UTF: usize = 167;
-const FN_GET_STRING_UTF_CHARS: usize = 169;
-const FN_RELEASE_STRING_UTF_CHARS: usize = 170;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_OBJECT_ARRAY: usize = 172;
 const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
@@ -135,28 +133,32 @@ unsafe fn call_void_method_a(env: JNIEnv, obj: JObject, mid: JMethodId, args: *c
     f(env, obj, mid, args);
 }
 
-unsafe fn new_string_utf(env: JNIEnv, s: &str) -> JString {
-    let c = CString::new(s).unwrap_or_else(|_| CString::new("").unwrap());
-    let f: extern "C" fn(JNIEnv, *const c_char) -> JString =
-        std::mem::transmute(env_fn(env, FN_NEW_STRING_UTF));
-    f(env, c.as_ptr())
+/// Create a Java `String` via UTF-16 JNI `NewString` so 4-byte UTF-8 supplementary code points
+/// (emoji, SMP scripts) and embedded NULs never trip ART's Modified-UTF-8 `NewStringUTF` check.
+unsafe fn new_jstring(env: JNIEnv, s: &str) -> JString {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let Ok(len) = JSize::try_from(units.len()) else {
+        throw_refusal(
+            env,
+            &format!("jni.string-overflow: {} utf16 units", units.len()),
+        );
+        return ptr::null_mut();
+    };
+    let f: extern "C" fn(JNIEnv, *const u16, JSize) -> JString =
+        std::mem::transmute(env_fn(env, FN_NEW_STRING));
+    let ptr = if units.is_empty() {
+        ptr::null()
+    } else {
+        units.as_ptr()
+    };
+    f(env, ptr, len)
 }
 
 unsafe fn try_read_jstring(env: JNIEnv, s: JString) -> Option<String> {
     if s.is_null() {
         return Some(String::new());
     }
-    let get: extern "C" fn(JNIEnv, JString, *mut JBoolean) -> *const c_char =
-        std::mem::transmute(env_fn(env, FN_GET_STRING_UTF_CHARS));
-    let rel: extern "C" fn(JNIEnv, JString, *const c_char) =
-        std::mem::transmute(env_fn(env, FN_RELEASE_STRING_UTF_CHARS));
-    let ptr = get(env, s, ptr::null_mut());
-    if ptr.is_null() {
-        return None;
-    }
-    let out = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-    rel(env, s, ptr);
-    Some(out)
+    try_read_jstring_utf16(env, s)
 }
 
 unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
@@ -187,20 +189,36 @@ unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
 }
 
 unsafe fn new_string_array(env: JNIEnv, items: &[String]) -> JObjectArray {
+    let Ok(count) = JSize::try_from(items.len()) else {
+        throw_refusal(env, &format!("jni.array-overflow: {} items", items.len()));
+        return ptr::null_mut();
+    };
     let cls = find_class(env, b"java/lang/String\0");
+    if cls.is_null() {
+        return ptr::null_mut();
+    }
     let mk: extern "C" fn(JNIEnv, JSize, JClass, JObject) -> JObjectArray =
         std::mem::transmute(env_fn(env, FN_NEW_OBJECT_ARRAY));
     let set: extern "C" fn(JNIEnv, JObjectArray, JSize, JObject) =
         std::mem::transmute(env_fn(env, FN_SET_OBJECT_ARRAY_ELEMENT));
-    let arr = mk(env, items.len() as JSize, cls, ptr::null_mut());
+    let arr = mk(env, count, cls, ptr::null_mut());
     delete_local_ref(env, cls);
     if arr.is_null() {
         return ptr::null_mut();
     }
     for (idx, s) in items.iter().enumerate() {
-        let js = new_string_utf(env, s);
+        let js = new_jstring(env, s);
+        if js.is_null() || raw::exception_pending(env) {
+            delete_local_ref(env, js);
+            delete_local_ref(env, arr);
+            return ptr::null_mut();
+        }
         set(env, arr, idx as JSize, js);
         delete_local_ref(env, js);
+        if raw::exception_pending(env) {
+            delete_local_ref(env, arr);
+            return ptr::null_mut();
+        }
     }
     arr
 }
@@ -302,7 +320,7 @@ impl AndroidMeasure for JniMeasure {
         impl crate::jni_measure::MeasureOps for LiveJniMeasureOps<'_> {
             type JString = JString;
             fn new_string(&mut self, text: &str) -> Option<JString> {
-                let s = unsafe { new_string_utf(self.env, text) };
+                let s = unsafe { new_jstring(self.env, text) };
                 if s.is_null() {
                     None
                 } else {
@@ -471,7 +489,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let vm = measure.vm;
-        Session::boot_tier2_jni(&plan, 1, viewport, insets, measure, vm, env)
+        Session::boot_tier2_jni(&plan, 1, viewport, insets, measure, vm, env, measurer)
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
     let booted = Session::boot(&plan, 1, viewport, insets, measure);
@@ -545,6 +563,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createWithKept(
             kept.as_deref(),
             vm,
             env,
+            measurer,
         )
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
@@ -979,10 +998,10 @@ pub unsafe extern "C" fn Java_exact_android_Native_lastError(
     handle: JLong,
 ) -> JString {
     if handle == 0 {
-        return new_string_utf(env, "");
+        return new_jstring(env, "");
     }
     let session = &*(handle as *const Session);
-    new_string_utf(env, session.last_error())
+    new_jstring(env, session.last_error())
 }
 
 #[no_mangle]

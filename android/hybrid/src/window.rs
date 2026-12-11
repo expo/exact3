@@ -175,6 +175,7 @@ impl Session {
         wake: impl Fn() + Send + Sync + 'static,
         vm: *const *const *const std::ffi::c_void,
         env: *const *const *const std::ffi::c_void,
+        measurer: *mut std::ffi::c_void,
     ) -> Result<Self, String> {
         let app_plan = app.app.plan().clone();
         Self::new_in_app_with_hook(
@@ -190,7 +191,7 @@ impl Session {
             measure,
             wake,
             move |engine| {
-                if !crate::tier2_text::install_jni(engine, Some(&app_plan), vm, env) {
+                if !crate::tier2_text::install_jni(engine, Some(&app_plan), vm, env, measurer) {
                     return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
                 }
                 Ok(())

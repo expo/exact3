@@ -1,6 +1,7 @@
 # `android/hybrid` linker version script strips `DialogNative` JNI exports (`UnsatisfiedLinkError`)
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `android/hybrid/build.sh` to generate `target/android/jni-dialogs.map` exporting `Java_exact_android_DialogNative_*;` alongside `Java_exact_android_Native_*;` when `has_dialogs=1`, while keeping `target/android/jni.map` dialog-free when `has_dialogs=0` (P9). Verified with `cc`/`nm -D` and `android/hybrid/tests/dialogs.rs::android_dialog_source_contracts_p9_selection_and_line_caps_hold`.
 **Systems:** android/hybrid (`build.sh`, `src/jni.rs`, `dialogs/ExactDialogHost.kt`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -79,7 +79,7 @@ internal class ExactDialogHost(
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     private val onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
-    private val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView) -> ExactFieldHost,
+    private val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?) -> ExactFieldHost,
     private val onSheetLocalScroll: () -> Unit,
 ) {
     internal data class AlertActionSpec(
@@ -112,6 +112,7 @@ internal class ExactDialogHost(
         val sheetCard: FrameLayout? = null,
         val sheetBackdrop: FrameLayout? = null,
         val sheetFieldHost: ExactFieldHost? = null,
+        val promptFieldFrame: FrameLayout? = null,
         val alertMessageView: TextView? = null,
         val alertAdapter: AlertActionAdapter? = null,
         var backCallback: OnBackInvokedCallback? = null,
@@ -154,7 +155,7 @@ internal class ExactDialogHost(
                 view.isEnabled = act.enabled
                 view.alpha = if (act.enabled) 1f else 0.38f
                 if (act.style == 2) {
-                    view.setTextColor(0xFFD32F2F.toInt())
+                    view.setTextColor(destructiveButtonColorStateList())
                 } else {
                     defaultTextColors?.let { view.setTextColor(it) }
                 }
@@ -454,7 +455,7 @@ internal class ExactDialogHost(
         val hasPromptField = hasEditableDescendant(spec.node)
         var messageView: TextView? = null
         var adapter: AlertActionAdapter? = null
-        var promptCanvas: ExactCanvasView? = null
+        var promptFieldFrame: FrameLayout? = null
         var promptFields: ExactFieldHost? = null
         lateinit var recordRef: PresentedDialog
 
@@ -482,36 +483,12 @@ internal class ExactDialogHost(
             }
             if (hasPromptField) {
                 val fieldFrame = FrameLayout(activity)
-                lateinit var cv: ExactCanvasView
-                lateinit var fh: ExactFieldHost
-                cv = ExactCanvasView(
-                    context = activity,
-                    scene = scene,
-                    measurer = measurer,
-                    images = images,
-                    onPress = onPress,
-                    onScrollReport = { nodeId, offsetY -> onScrollReport(cv, nodeId, offsetY) },
-                    onGestureCommit = { rev, node, gen, wireKind, payload ->
-                        onGestureCommit(cv, rev, node, gen, wireKind, payload)
-                    },
-                    onLocalScroll = { fh.sync(lastDarkMode) },
-                ).apply {
-                    isDarkMode = darkMode
-                    renderRootOverride = spec.node
-                }
-                fh = onCreateSheetFieldHost(fieldFrame, cv)
-                promptCanvas = cv
+                val fh = onCreateSheetFieldHost(fieldFrame, null)
+                promptFieldFrame = fieldFrame
                 promptFields = fh
-                val node = scene.nodes[spec.node]
-                val hPx = if (node != null && node.height > 0f) {
-                    ceil(node.height * density).toInt().coerceIn((48 * density).roundToInt(), (240 * density).roundToInt())
-                } else {
-                    (56 * density).roundToInt()
-                }
-                fieldFrame.addView(
-                    cv,
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, hPx),
-                )
+                val hPx = ceil(fh.promptStackHeightDp(spec.node) * density)
+                    .toInt()
+                    .coerceIn((48 * density).roundToInt(), (240 * density).roundToInt())
                 container.addView(
                     fieldFrame,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, hPx),
@@ -546,24 +523,17 @@ internal class ExactDialogHost(
             for (act in spec.actions) {
                 if (act.style == 1 && cancelAction == null) cancelAction = act else regular.add(act)
             }
+            // Pass null listeners to AlertDialog.Builder and bind non-dismissing click listeners
+            // on `dialog.getButton(which)` after `show()` so Rust controls alert dismissal and a
+            // stale/refused activation never closes the dialog or wipes prompt input.
             if (cancelAction != null) {
-                val act = cancelAction
-                builder.setNegativeButton(act.title) { _, _ ->
-                    presented[spec.node]?.programmaticDismiss = true
-                    dispatchActivateAlertAction(scene.revision, act.node, act.generation)
-                }
+                builder.setNegativeButton(cancelAction.title, null)
             }
             regular.getOrNull(0)?.let { act ->
-                builder.setPositiveButton(act.title) { _, _ ->
-                    presented[spec.node]?.programmaticDismiss = true
-                    dispatchActivateAlertAction(scene.revision, act.node, act.generation)
-                }
+                builder.setPositiveButton(act.title, null)
             }
             regular.getOrNull(1)?.let { act ->
-                builder.setNeutralButton(act.title) { _, _ ->
-                    presented[spec.node]?.programmaticDismiss = true
-                    dispatchActivateAlertAction(scene.revision, act.node, act.generation)
-                }
+                builder.setNeutralButton(act.title, null)
             }
         }
 
@@ -574,8 +544,8 @@ internal class ExactDialogHost(
             isAlert = true,
             spec = spec,
             hasPromptField = hasPromptField,
-            sheetCanvas = promptCanvas,
             sheetFieldHost = promptFields,
+            promptFieldFrame = promptFieldFrame,
             alertMessageView = messageView,
             alertAdapter = adapter,
         )
@@ -612,12 +582,20 @@ internal class ExactDialogHost(
         } else if (spec.message.isNotEmpty()) {
             dialog.setMessage(spec.message)
         }
-        record.sheetCanvas?.let { cv ->
-            cv.isDarkMode = darkMode
-            cv.renderRootOverride = spec.node
-            cv.onSceneUpdated()
+        record.sheetFieldHost?.let { fh ->
+            fh.syncPromptDialogFields(spec.node, darkMode)
+            record.promptFieldFrame?.let { frame ->
+                val density = activity.resources.displayMetrics.density
+                val hPx = ceil(fh.promptStackHeightDp(spec.node) * density)
+                    .toInt()
+                    .coerceIn((48 * density).roundToInt(), (240 * density).roundToInt())
+                val lp = frame.layoutParams
+                if (lp != null && lp.height != hPx) {
+                    lp.height = hPx
+                    frame.layoutParams = lp
+                }
+            }
         }
-        record.sheetFieldHost?.sync(darkMode)
         if (record.alertAdapter != null) {
             record.alertAdapter.replaceAll(spec.actions)
             return
@@ -627,17 +605,28 @@ internal class ExactDialogHost(
         for (act in spec.actions) {
             if (act.style == 1 && cancelAction == null) cancelAction = act else regular.add(act)
         }
-        bindAlertButton(dialog, DialogInterface.BUTTON_NEGATIVE, cancelAction)
-        bindAlertButton(dialog, DialogInterface.BUTTON_POSITIVE, regular.getOrNull(0))
-        bindAlertButton(dialog, DialogInterface.BUTTON_NEUTRAL, regular.getOrNull(1))
+        bindAlertButton(dialog, record, DialogInterface.BUTTON_NEGATIVE, cancelAction)
+        bindAlertButton(dialog, record, DialogInterface.BUTTON_POSITIVE, regular.getOrNull(0))
+        bindAlertButton(dialog, record, DialogInterface.BUTTON_NEUTRAL, regular.getOrNull(1))
     }
 
-    private fun bindAlertButton(dialog: AlertDialog, which: Int, spec: AlertActionSpec?) {
+    private fun bindAlertButton(
+        dialog: AlertDialog,
+        record: PresentedDialog,
+        which: Int,
+        spec: AlertActionSpec?,
+    ) {
         val btn = dialog.getButton(which) ?: return
         if (spec == null) return
         btn.isEnabled = spec.enabled
+        btn.alpha = if (spec.enabled) 1f else 0.38f
         if (spec.style == 2) {
-            btn.setTextColor(0xFFD32F2F.toInt())
+            btn.setTextColor(destructiveButtonColorStateList())
+        }
+        btn.setOnClickListener {
+            if (spec.enabled && presented[record.spec.node] === record) {
+                dispatchActivateAlertAction(scene.revision, spec.node, spec.generation)
+            }
         }
         if (spec.testId.isNotEmpty()) {
             val tid = spec.testId
@@ -686,27 +675,35 @@ internal class ExactDialogHost(
         }
         sheetFields = onCreateSheetFieldHost(card, sheetCanvas)
 
-        lateinit var record: PresentedDialog
         val backdrop = FrameLayout(activity).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            setOnApplyWindowInsetsListener { v, insets ->
-                if (Build.VERSION.SDK_INT >= 30) {
-                    val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                    v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    v.setPadding(
-                        insets.systemWindowInsetLeft,
-                        insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight,
-                        insets.systemWindowInsetBottom,
-                    )
-                }
-                if (presented[record.spec.node] === record) {
-                    updateSheet(record, record.spec, lastDarkMode, density)
-                }
-                insets
+        }
+        val record = PresentedDialog(
+            dialog = dialog,
+            isAlert = false,
+            spec = spec,
+            sheetCanvas = sheetCanvas,
+            sheetCard = card,
+            sheetBackdrop = backdrop,
+            sheetFieldHost = sheetFields,
+        )
+        backdrop.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom,
+                )
             }
+            if (presented[record.spec.node] === record) {
+                updateSheet(record, record.spec, lastDarkMode, density)
+            }
+            insets
         }
         card.isClickable = true
         card.addView(
@@ -737,16 +734,6 @@ internal class ExactDialogHost(
                 win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
-
-        record = PresentedDialog(
-            dialog = dialog,
-            isAlert = false,
-            spec = spec,
-            sheetCanvas = sheetCanvas,
-            sheetCard = card,
-            sheetBackdrop = backdrop,
-            sheetFieldHost = sheetFields,
-        )
         backdrop.setOnClickListener {
             if (presented[record.spec.node] === record && record.spec.closedby == 2) {
                 dispatchDismissDialog(record.spec.node, record.spec.generation, true)
@@ -856,6 +843,13 @@ internal class ExactDialogHost(
 
     internal companion object {
         const val DIALOG_TAIL_MAGIC: Int = 0x45584447
+        const val DESTRUCTIVE_ENABLED_COLOR: Int = 0xFFD32F2F.toInt()
+        const val DESTRUCTIVE_DISABLED_COLOR: Int = 0x61D32F2F
+
+        fun destructiveButtonColorStateList(): ColorStateList = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), IntArray(0)),
+            intArrayOf(DESTRUCTIVE_DISABLED_COLOR, DESTRUCTIVE_ENABLED_COLOR),
+        )
 
         /**
          * Decode an `EXDG` dialog tail from [buf], validating every count against remaining bytes

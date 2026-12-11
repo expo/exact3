@@ -40,7 +40,21 @@ pub(super) unsafe fn throw_refusal(env: JNIEnv, message: &str) {
     }
     let throw: extern "C" fn(JNIEnv, JClass, *const c_char) -> JInt =
         std::mem::transmute(env_fn(env, FN_THROW_NEW));
-    let text = CString::new(message.replace('\0', " ")).unwrap_or_default();
+    // JNI ThrowNew expects Modified UTF-8; encode non-ASCII scalars safely so 4-byte UTF-8
+    // never trips CheckJNI when reporting refusals.
+    let safe: String = message
+        .chars()
+        .map(|c| {
+            if c == '\0' {
+                ' '
+            } else if c.is_ascii() {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    let text = CString::new(safe).unwrap_or_default();
     throw(env, cls, text.as_ptr());
     delete_local_ref(env, cls);
 }

@@ -6,7 +6,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Multi-session-safe persistent encoded image disk cache (`LLP 1240.003` D3, `P12`, `P13`).
@@ -53,6 +55,8 @@ class ImageDiskCache(
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ExactImageDiskCache").apply { isDaemon = true }
     }
+    private val closed = AtomicBoolean(false)
+    private val ioLock = Any()
     @Volatile
     private var writeCount = 0
 
@@ -98,15 +102,27 @@ class ImageDiskCache(
         return Freshness.EXPIRED
     }
 
+    private fun executeIo(block: () -> Unit): Boolean {
+        synchronized(ioLock) {
+            if (closed.get() || io.isShutdown) return false
+            return try {
+                io.execute(block)
+                true
+            } catch (_: RejectedExecutionException) {
+                false
+            }
+        }
+    }
+
     fun storeAsync(
         url: String,
         headers: List<Pair<String, String>>,
         encodedBytes: ByteArray,
         nowWallMs: Long = System.currentTimeMillis(),
     ) {
-        if (encodedBytes.isEmpty() || encodedBytes.size > 16 * 1024 * 1024) return
+        if (closed.get() || encodedBytes.isEmpty() || encodedBytes.size > 16 * 1024 * 1024) return
         val meta = parseMeta(url, headers, encodedBytes.size, nowWallMs) ?: return
-        io.execute {
+        executeIo {
             writeAtomic(url, meta, encodedBytes)
             maybeSweepAfterWrite()
         }
@@ -118,12 +134,13 @@ class ImageDiskCache(
         notModifiedHeaders: List<Pair<String, String>>,
         nowWallMs: Long = System.currentTimeMillis(),
     ) {
+        if (closed.get()) return
         val merged = parseMeta(url, notModifiedHeaders, existing.bytes.size, nowWallMs, existing.meta)
         if (merged == null) {
-            io.execute { entryFile(url).delete() }
+            executeIo { entryFile(url).delete() }
             return
         }
-        io.execute {
+        executeIo {
             writeAtomic(url, merged, existing.bytes)
             maybeSweepAfterWrite()
         }
@@ -139,13 +156,16 @@ class ImageDiskCache(
     }
 
     fun wipe() {
-        io.execute {
+        executeIo {
             dir.listFiles()?.forEach { it.delete() }
         }
     }
 
     fun shutdown() {
-        io.shutdown()
+        synchronized(ioLock) {
+            closed.set(true)
+            io.shutdown()
+        }
     }
 
     internal fun awaitIdle(timeoutMs: Long = 5_000L): Boolean {
@@ -225,6 +245,13 @@ class ImageDiskCache(
             return String(chars)
         }
 
+        fun isSafeExicField(value: String): Boolean {
+            for (ch in value) {
+                if (ch == '\u0000' || ch == '\r' || ch == '\n') return false
+            }
+            return true
+        }
+
         fun parseMeta(
             url: String,
             headers: List<Pair<String, String>>,
@@ -232,6 +259,7 @@ class ImageDiskCache(
             nowWallMs: Long,
             prior: EntryMeta? = null,
         ): EntryMeta? {
+            if (url.isEmpty() || !isSafeExicField(url)) return null
             var hasCacheControl = false
             var noStore = false
             var ccNoCache = false
@@ -240,8 +268,8 @@ class ImageDiskCache(
             var ccMaxAgeMs = 0L
             var ccSwrMs = 0L
             var ageMs = 0L
-            var etag = prior?.etag
-            var lastModified = prior?.lastModified
+            var etag = prior?.etag?.takeIf(::isSafeExicField)
+            var lastModified = prior?.lastModified?.takeIf(::isSafeExicField)
 
             for ((k, v) in headers) {
                 if (k.equals("vary", ignoreCase = true)) {
@@ -280,10 +308,16 @@ class ImageDiskCache(
                     parseDeltaSecondsMs(v.trim())?.let { ageMs = it }
                 } else if (k.equals("etag", ignoreCase = true)) {
                     val trimmed = v.trim()
-                    if (trimmed.isNotEmpty()) etag = trimmed
+                    if (trimmed.isNotEmpty()) {
+                        if (!isSafeExicField(trimmed)) return null
+                        etag = trimmed
+                    }
                 } else if (k.equals("last-modified", ignoreCase = true)) {
                     val trimmed = v.trim()
-                    if (trimmed.isNotEmpty()) lastModified = trimmed
+                    if (trimmed.isNotEmpty()) {
+                        if (!isSafeExicField(trimmed)) return null
+                        lastModified = trimmed
+                    }
                 }
             }
             if (noStore) return null
@@ -355,6 +389,9 @@ class ImageDiskCache(
         }
 
         private fun encodeExic(meta: EntryMeta, body: ByteArray): ByteArray {
+            require(isSafeExicField(meta.url)) { "EXIC url contains forbidden control character" }
+            require(meta.etag == null || isSafeExicField(meta.etag)) { "EXIC etag contains forbidden control character" }
+            require(meta.lastModified == null || isSafeExicField(meta.lastModified)) { "EXIC lastModified contains forbidden control character" }
             val metaStr = buildString {
                 append(meta.url).append('\n')
                 append(meta.etag ?: "").append('\n')
@@ -389,7 +426,10 @@ class ImageDiskCache(
             if (metaLen <= 0 || 10 + metaLen > raw.size) return null
             val metaStr = String(raw, 10, metaLen, Charsets.UTF_8)
             val lines = metaStr.split('\n')
-            if (lines.size < 7 || lines[6].length < 3) return null
+            if (lines.size != 7 && lines.size != 10) return null
+            if (lines[0].isEmpty() || !isSafeExicField(lines[0])) return null
+            if (!isSafeExicField(lines[1]) || !isSafeExicField(lines[2])) return null
+            if (lines[6].length != 3) return null
             val bodyLen = raw.size - (10 + metaLen)
             val body = ByteArray(bodyLen)
             System.arraycopy(raw, 10 + metaLen, body, 0, bodyLen)

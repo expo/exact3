@@ -563,10 +563,15 @@ pub(crate) fn verify_hybrid_with(
                 sizes.resources += len;
             }
             HYBRID_PLAN => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_PLAN} must be stored uncompressed (aapt2 -0 .plan)"
+                    ));
+                }
                 if item.data.is_empty() {
                     return Err("assets/app.plan is empty".into());
                 }
-                plan_bytes = (item.method == 0).then_some(item.data);
+                plan_bytes = Some(item.data);
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
@@ -583,15 +588,18 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_FONT_STACKS => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_FONT_STACKS} must be stored uncompressed (aapt2 -0 .json)"
+                    ));
+                }
                 if item.data.is_empty() || item.uncompressed_len == 0 {
                     return Err(format!("{HYBRID_FONT_STACKS} is empty"));
                 }
-                if item.method == 0 {
-                    let parsed: serde_json::Value = serde_json::from_slice(item.data)
-                        .map_err(|e| format!("{HYBRID_FONT_STACKS} is not valid JSON: {e}"))?;
-                    if !parsed.is_object() {
-                        return Err(format!("{HYBRID_FONT_STACKS} must be a JSON object"));
-                    }
+                let parsed: serde_json::Value = serde_json::from_slice(item.data)
+                    .map_err(|e| format!("{HYBRID_FONT_STACKS} is not valid JSON: {e}"))?;
+                if !parsed.is_object() {
+                    return Err(format!("{HYBRID_FONT_STACKS} must be a JSON object"));
                 }
                 sizes.resources += len;
             }

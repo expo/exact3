@@ -1,6 +1,7 @@
 # `android/session` `ExactJni_gestureTakeCommits` leaks 3 JNI local refs per commit and casts length unchecked
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `Java_dev_exact_core_ExactJni_gestureTakeCommits` in `android/session/src/jni.rs` to validate the flat 3-string-per-commit array length with `checked_mul` and `jint::try_from` via `gesture_commit_array_len` and delete every per-commit local string reference (`s0`, `s1`, `s2`) plus temporary `cls`/`empty` refs. Verified by `android/session/src/jni/tests.rs::gesture_session_shell_enforces_kind_and_close_isolation`.
 **Systems:** android/session (`src/jni.rs`)
 **Author:** audit
 **Date:** 2026-12-11

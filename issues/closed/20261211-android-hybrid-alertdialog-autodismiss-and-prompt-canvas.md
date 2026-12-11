@@ -1,6 +1,7 @@
 # `android/hybrid` `AlertDialog` auto-dismisses before Rust accepts actions, clobbers disabled destructive styling, and duplicates alert UI inside prompt canvas
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt` and `ExactFieldHost.kt` to pass `null` button listeners to `AlertDialog.Builder` and attach non-dismissing click listeners on `dialog.getButton(which)` after `show()` so Rust controls dismissal, render prompt alert inputs directly through `ExactFieldHost.syncPromptDialogFields` without mounting a duplicate alert `ExactCanvasView`, and style destructive buttons with `destructiveButtonColorStateList()` plus disabled alpha dimming.
 **Systems:** android/hybrid (`dialogs/ExactDialogHost.kt`, `src/dialogs.rs`, `ExactCanvasView.kt`, `ExactFieldHost.kt`)
 **Author:** audit
 **Date:** 2026-12-11

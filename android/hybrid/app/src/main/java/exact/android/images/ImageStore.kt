@@ -19,6 +19,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,15 +66,68 @@ class ImageStore(
     private val pendingUrls = ConcurrentLinkedQueue<String>()
     private val notifyScheduled = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
+    private val shutdown = AtomicBoolean(false)
+    private val poolLock = Any()
 
-    private class Flight(
+    internal class Flight(
         val url: String,
-        val demands: ConcurrentHashMap<ImageCacheKey, Int> = ConcurrentHashMap(),
+        val demands: LinkedHashMap<ImageCacheKey, Int> = LinkedHashMap(),
         @Volatile var handle: HttpCallHandle? = null,
         @Volatile var cancelled: Boolean = false,
-    )
+        var completed: Boolean = false,
+    ) {
+        /** Attach a demand if this flight is still open; returns false once cancelled or completed. */
+        fun addDemand(key: ImageCacheKey, priority: Int): Boolean = synchronized(this) {
+            if (cancelled || completed) return false
+            val prev = demands[key]
+            demands[key] = if (prev != null) maxOf(prev, priority) else priority
+            true
+        }
+
+        /** Claim the next pending demand not yet in [processed], or mark the flight completed when drained. */
+        fun nextUnprocessedOrComplete(processed: Set<ImageCacheKey>): ImageCacheKey? = synchronized(this) {
+            if (cancelled) {
+                completed = true
+                return null
+            }
+            for (k in demands.keys) {
+                if (!processed.contains(k)) return k
+            }
+            completed = true
+            null
+        }
+
+        /** Install network handle atomically; cancels it immediately if flight was already cancelled. */
+        fun installHandle(newHandle: HttpCallHandle): Boolean {
+            val cancelNow = synchronized(this) {
+                if (cancelled || completed) {
+                    true
+                } else {
+                    handle = newHandle
+                    false
+                }
+            }
+            if (cancelNow) {
+                try {
+                    newHandle.cancel()
+                } catch (_: Throwable) {
+                }
+                return false
+            }
+            return true
+        }
+
+        /** Cancel flight and return any installed handle to cancel outside the lock. */
+        fun cancel(): HttpCallHandle? = synchronized(this) {
+            cancelled = true
+            val h = handle
+            handle = null
+            h
+        }
+    }
 
     private val flights = ConcurrentHashMap<String, Flight>()
+    private val revalidations = ConcurrentHashMap<Long, HttpCallHandle>()
 
     private class DecodeTask(
         val priority: Int,
@@ -135,6 +189,7 @@ class ImageStore(
 
     /** Trigger prefetch/fetches directly from committed scene delta nodes and cancel retired URLs. */
     fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>) {
+        if (shutdown.get()) return
         val liveUrls = HashSet<String>(liveSpecs.size)
         for (spec in liveSpecs) {
             if (spec.url.isEmpty() || spec.url.startsWith("exact-vec:")) continue
@@ -145,9 +200,8 @@ class ImageStore(
         while (it.hasNext()) {
             val (url, flight) = it.next()
             if (!liveUrls.contains(url)) {
-                flight.cancelled = true
-                flight.handle?.cancel()
                 it.remove()
+                flight.cancel()?.cancel()
             }
         }
     }
@@ -156,11 +210,14 @@ class ImageStore(
     fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int = 0): Bitmap? {
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         cache.get(key)?.let { return it }
-        requestIfNeeded(url, reqWidthPx, reqHeightPx, fit, HTTP_PRIORITY_HIGH)
+        if (!shutdown.get()) {
+            requestIfNeeded(url, reqWidthPx, reqHeightPx, fit, HTTP_PRIORITY_HIGH)
+        }
         return null
     }
 
     private fun requestIfNeeded(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int, priority: Int) {
+        if (shutdown.get()) return
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val assetPath = if (isHttp) null else bundledAssetPath(url)
         if (!isHttp && assetPath == null) return
@@ -172,37 +229,42 @@ class ImageStore(
             if (backoff != null && isHttpRetrySuppressed(backoff, SystemClock.uptimeMillis())) return
         }
 
-        val existing = flights[url]
-        if (existing != null && !existing.cancelled) {
-            existing.demands.merge(key, priority) { a, b -> maxOf(a, b) }
-            return
-        }
         val flight = Flight(url)
-        flight.demands[key] = priority
-        if (flights.putIfAbsent(url, flight) != null) {
-            flights[url]?.demands?.merge(key, priority) { a, b -> maxOf(a, b) }
-            return
+        flight.addDemand(key, priority)
+        while (true) {
+            if (shutdown.get()) return
+            val existing = flights.putIfAbsent(url, flight)
+            if (existing == null) break
+            if (existing.addDemand(key, priority)) return
+            // Existing flight already completed or was cancelled; remove stale map entry and retry.
+            flights.remove(url, existing)
         }
 
         if (assetPath != null) {
-            enqueueDecode(priority) {
-                try {
-                    if (flight.cancelled) return@enqueueDecode
-                    decodeAndDeliverAll(flight, null, assetPath, null, null)
-                } finally {
-                    flights.remove(url, flight)
+            if (!enqueueDecode(priority) {
+                    try {
+                        if (!flight.cancelled && !shutdown.get()) {
+                            decodeAndDeliverAll(flight, null, assetPath, null, null)
+                        }
+                    } finally {
+                        flight.cancel()
+                        flights.remove(url, flight)
+                    }
                 }
+            ) {
+                flight.cancel()
+                flights.remove(url, flight)
             }
             return
         }
 
         // Check persistent encoded disk cache on a dedicated lookup pool so CPU image decodes
         // never head-of-line block dispatching network fetches for cache misses!
-        lookupPool.execute(
-            DecodeTask(priority, seqGen.incrementAndGet()) {
-                if (flight.cancelled) {
+        if (!enqueueLookup(priority) {
+                if (flight.cancelled || shutdown.get()) {
+                    flight.cancel()
                     flights.remove(url, flight)
-                    return@DecodeTask
+                    return@enqueueLookup
                 }
                 val diskEntry = diskCache.get(url)
                 if (diskEntry != null) {
@@ -210,39 +272,61 @@ class ImageStore(
                     val state = diskCache.freshness(diskEntry.meta, now, deliveredInSession.contains(url))
                     when (state) {
                         ImageDiskCache.Freshness.FRESH -> {
-                            enqueueDecode(priority) {
-                                try {
-                                    if (!flight.cancelled) decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
-                                } finally {
-                                    flights.remove(url, flight)
+                            if (!enqueueDecode(priority) {
+                                    try {
+                                        if (!flight.cancelled && !shutdown.get()) {
+                                            decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
+                                        }
+                                    } finally {
+                                        flight.cancel()
+                                        flights.remove(url, flight)
+                                    }
                                 }
+                            ) {
+                                flight.cancel()
+                                flights.remove(url, flight)
                             }
-                            return@DecodeTask
+                            return@enqueueLookup
                         }
                         ImageDiskCache.Freshness.STALE_WHILE_REVALIDATE -> {
-                            enqueueDecode(priority) {
-                                try {
-                                    if (!flight.cancelled) decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
-                                } finally {
-                                    flights.remove(url, flight)
+                            if (!enqueueDecode(priority) {
+                                    try {
+                                        if (!flight.cancelled && !shutdown.get()) {
+                                            decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
+                                        }
+                                    } finally {
+                                        flight.cancel()
+                                        flights.remove(url, flight)
+                                    }
                                 }
+                            ) {
+                                flight.cancel()
+                                flights.remove(url, flight)
                             }
                             revalidateBackground(url, diskEntry)
-                            return@DecodeTask
+                            return@enqueueLookup
                         }
                         ImageDiskCache.Freshness.REVALIDATE -> {
                             startNetworkFetch(flight, priority, diskEntry)
-                            return@DecodeTask
+                            return@enqueueLookup
                         }
                         ImageDiskCache.Freshness.EXPIRED -> {}
                     }
                 }
                 startNetworkFetch(flight, priority, null)
-            },
-        )
+            }
+        ) {
+            flight.cancel()
+            flights.remove(url, flight)
+        }
     }
 
     private fun startNetworkFetch(flight: Flight, priority: Int, revalidating: ImageDiskCache.CachedEntry?) {
+        if (flight.cancelled || shutdown.get()) {
+            flight.cancel()
+            flights.remove(flight.url, flight)
+            return
+        }
         val headers = ArrayList<Pair<String, String>>(3)
         headers.add("Accept" to acceptHeader)
         if (revalidating != null) {
@@ -250,71 +334,122 @@ class ImageStore(
             revalidating.meta.lastModified?.let { headers.add("If-Modified-Since" to it) }
         }
         val targetUrl = address(flight.url)
-        flight.handle = transport.execute(
-            id = 0L,
-            method = "GET",
-            url = targetUrl,
-            headers = headers,
-            body = ByteArray(0),
-            maxBytes = IMAGE_BODY_CEILING_BYTES,
-            priority = priority,
-        ) { reply ->
-            if (flight.cancelled) {
-                flights.remove(flight.url, flight)
-                return@execute
-            }
-            if (reply.status == 304 && revalidating != null) {
-                diskCache.refreshMetadataAsync(flight.url, revalidating, reply.headers)
-                enqueueDecode(priority) {
-                    try {
-                        if (!flight.cancelled) {
-                            decodeAndDeliverAll(flight, revalidating.bytes, null, null, null)
+        val handle = try {
+            transport.execute(
+                id = 0L,
+                method = "GET",
+                url = targetUrl,
+                headers = headers,
+                body = ByteArray(0),
+                maxBytes = IMAGE_BODY_CEILING_BYTES,
+                priority = priority,
+            ) { reply ->
+                if (flight.cancelled || shutdown.get()) {
+                    flight.cancel()
+                    flights.remove(flight.url, flight)
+                    return@execute
+                }
+                if (reply.status == 304 && revalidating != null) {
+                    diskCache.refreshMetadataAsync(flight.url, revalidating, reply.headers)
+                    if (!enqueueDecode(priority) {
+                            try {
+                                if (!flight.cancelled && !shutdown.get()) {
+                                    decodeAndDeliverAll(flight, revalidating.bytes, null, null, null)
+                                }
+                            } finally {
+                                flight.cancel()
+                                flights.remove(flight.url, flight)
+                            }
                         }
-                    } finally {
+                    ) {
+                        flight.cancel()
                         flights.remove(flight.url, flight)
                     }
+                    return@execute
                 }
-                return@execute
-            }
-            val bytes = reply.body
-            if (!reply.ok || bytes == null || bytes.isEmpty() || reply.status !in 200..299) {
-                recordHttpFailure(flight.url, reply.status, SystemClock.uptimeMillis())
-                flights.remove(flight.url, flight)
-                return@execute
-            }
-            enqueueDecode(priority) {
-                try {
-                    if (!flight.cancelled) {
-                        decodeAndDeliverAll(flight, bytes, null, reply.headers, flight.url)
+                val bytes = reply.body
+                if (!reply.ok || bytes == null || bytes.isEmpty() || reply.status !in 200..299) {
+                    recordHttpFailure(flight.url, reply.status, SystemClock.uptimeMillis())
+                    flight.cancel()
+                    flights.remove(flight.url, flight)
+                    return@execute
+                }
+                if (!enqueueDecode(priority) {
+                        try {
+                            if (!flight.cancelled && !shutdown.get()) {
+                                decodeAndDeliverAll(flight, bytes, null, reply.headers, flight.url)
+                            }
+                        } finally {
+                            flight.cancel()
+                            flights.remove(flight.url, flight)
+                        }
                     }
-                } finally {
+                ) {
+                    flight.cancel()
                     flights.remove(flight.url, flight)
                 }
             }
+        } catch (_: Throwable) {
+            flight.cancel()
+            flights.remove(flight.url, flight)
+            return
+        }
+        if (!flight.installHandle(handle)) {
+            flights.remove(flight.url, flight)
         }
     }
 
     private fun revalidateBackground(url: String, existing: ImageDiskCache.CachedEntry) {
+        if (shutdown.get()) return
         val headers = ArrayList<Pair<String, String>>(3)
         headers.add("Accept" to acceptHeader)
         existing.meta.etag?.let { headers.add("If-None-Match" to it) }
         existing.meta.lastModified?.let { headers.add("If-Modified-Since" to it) }
-        transport.execute(
-            id = 0L,
-            method = "GET",
-            url = address(url),
-            headers = headers,
-            body = ByteArray(0),
-            maxBytes = IMAGE_BODY_CEILING_BYTES,
-            priority = HTTP_PRIORITY_LOW,
-        ) { reply ->
-            if (reply.status == 304) {
-                diskCache.refreshMetadataAsync(url, existing, reply.headers)
-            } else if (reply.ok && reply.status in 200..299 && reply.body != null && reply.body.isNotEmpty()) {
-                enqueueDecode(HTTP_PRIORITY_LOW) {
-                    val probe = decodeBitmap(reply.body, null, 64, 64, 0)
-                    if (probe != null) {
-                        diskCache.storeAsync(url, reply.headers, reply.body)
+        val revalId = seqGen.incrementAndGet()
+        val done = AtomicBoolean(false)
+        val handle = try {
+            transport.execute(
+                id = 0L,
+                method = "GET",
+                url = address(url),
+                headers = headers,
+                body = ByteArray(0),
+                maxBytes = IMAGE_BODY_CEILING_BYTES,
+                priority = HTTP_PRIORITY_LOW,
+            ) { reply ->
+                done.set(true)
+                revalidations.remove(revalId)
+                if (shutdown.get()) return@execute
+                if (reply.status == 304) {
+                    diskCache.refreshMetadataAsync(url, existing, reply.headers)
+                } else if (reply.ok && reply.status in 200..299 && reply.body != null && reply.body.isNotEmpty()) {
+                    enqueueDecode(HTTP_PRIORITY_LOW) {
+                        if (shutdown.get()) return@enqueueDecode
+                        val probe = decodeBitmap(reply.body, null, 64, 64, 0)
+                        if (probe != null && !shutdown.get()) {
+                            diskCache.storeAsync(url, reply.headers, reply.body)
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            return
+        }
+        if (shutdown.get()) {
+            try {
+                handle.cancel()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        if (!done.get()) {
+            revalidations[revalId] = handle
+            if (shutdown.get() || done.get()) {
+                revalidations.remove(revalId, handle)
+                if (shutdown.get()) {
+                    try {
+                        handle.cancel()
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -328,9 +463,12 @@ class ImageStore(
         storeHeaders: List<Pair<String, String>>?,
         storeUrl: String?,
     ) {
+        val processed = HashSet<ImageCacheKey>(4)
         var anyDecoded = false
-        for ((key, _) in flight.demands) {
-            if (flight.cancelled) return
+        while (true) {
+            val key = flight.nextUnprocessedOrComplete(processed) ?: break
+            processed.add(key)
+            if (flight.cancelled || shutdown.get()) return
             if (cache.get(key) != null) {
                 anyDecoded = true
                 continue
@@ -342,6 +480,7 @@ class ImageStore(
                 anyDecoded = true
             }
         }
+        if (flight.cancelled || shutdown.get()) return
         if (anyDecoded) {
             failedHttp.remove(flight.url)
             if (deliveredInSession.size < 1024) {
@@ -354,9 +493,9 @@ class ImageStore(
             if (notifyScheduled.compareAndSet(false, true)) {
                 onBatchReady()
             }
-        } else if (assetPath != null && failedAssets.size < 1024) {
+        } else if (processed.isNotEmpty() && assetPath != null && failedAssets.size < 1024) {
             failedAssets.add(flight.url)
-        } else if (assetPath == null) {
+        } else if (processed.isNotEmpty() && assetPath == null) {
             recordHttpFailure(flight.url, 422, SystemClock.uptimeMillis())
         }
     }
@@ -398,8 +537,28 @@ class ImageStore(
         }
     }
 
-    private fun enqueueDecode(priority: Int, block: () -> Unit) {
-        decodePool.execute(DecodeTask(priority, seqGen.incrementAndGet(), block))
+    private fun enqueueLookup(priority: Int, block: () -> Unit): Boolean {
+        synchronized(poolLock) {
+            if (shutdown.get() || lookupPool.isShutdown) return false
+            return try {
+                lookupPool.execute(DecodeTask(priority, seqGen.incrementAndGet(), block))
+                true
+            } catch (_: RejectedExecutionException) {
+                false
+            }
+        }
+    }
+
+    private fun enqueueDecode(priority: Int, block: () -> Unit): Boolean {
+        synchronized(poolLock) {
+            if (shutdown.get() || decodePool.isShutdown) return false
+            return try {
+                decodePool.execute(DecodeTask(priority, seqGen.incrementAndGet(), block))
+                true
+            } catch (_: RejectedExecutionException) {
+                false
+            }
+        }
     }
 
     private fun cacheKey(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int): ImageCacheKey {
@@ -431,13 +590,24 @@ class ImageStore(
     }
 
     fun shutdown() {
-        for (f in flights.values) {
-            f.cancelled = true
-            f.handle?.cancel()
+        synchronized(poolLock) {
+            if (!shutdown.compareAndSet(false, true)) return
+            lookupPool.shutdownNow()
+            decodePool.shutdownNow()
         }
-        flights.clear()
-        lookupPool.shutdownNow()
-        decodePool.shutdownNow()
+        val entries = flights.entries.toList()
+        for ((url, f) in entries) {
+            flights.remove(url, f)
+            f.cancel()?.cancel()
+        }
+        val revals = revalidations.entries.toList()
+        for ((id, handle) in revals) {
+            revalidations.remove(id, handle)
+            try {
+                handle.cancel()
+            } catch (_: Throwable) {
+            }
+        }
         diskCache.shutdown()
         cache.evictAll()
         failedAssets.clear()
@@ -451,17 +621,21 @@ class ImageStore(
         val permanent: Boolean,
     )
 
+    /**
+     * Pure-JVM helper exercising `Flight` demand-draining and cancellation transitions directly
+     * (used by JVM regression tests without requiring Android `ImageDecoder` / `LruCache`).
+     */
     internal companion object {
         const val HTTP_RETRY_BASE_MS = 5_000L
         const val HTTP_RETRY_MAX_MS = 60_000L
 
-        /** Permanent 4xx client errors (excluding 408/429) stop retrying for the session; transient/5xx back off exponentially. */
+        /** Permanent 4xx client errors (excluding 408/429 and local decode 422) stop retrying for the session; transient/5xx back off exponentially. */
         fun nextHttpFailureBackoff(
             prev: HttpFailureBackoff?,
             status: Int,
             nowMs: Long,
         ): HttpFailureBackoff {
-            val permanent = status in 400..499 && status != 408 && status != 429
+            val permanent = status in 400..499 && status != 408 && status != 422 && status != 429
             val attempts = ((prev?.attempts ?: 0) + 1).coerceAtMost(8)
             if (permanent) {
                 return HttpFailureBackoff(attempts = attempts, retryAfterMs = Long.MAX_VALUE, permanent = true)
