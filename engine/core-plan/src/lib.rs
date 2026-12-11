@@ -894,16 +894,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 let (_, rule, _, computed) = &bindings[id.0 as usize];
                 *computed
                     && match rule.and_then(Lower::style) {
-                        Some(P::COLOR) => !style_selection::plain_button_colour(p, i as u32, &n),
-                        Some(
-                            P::WEIGHT
-                            | P::TEXT_ALIGN
-                            | P::DIRECTION
-                            | P::LINE_HEIGHT
-                            | P::FONT_STYLE
-                            | P::FONT_VARIANT_NUMERIC
-                            | P::FONT_FAMILY,
-                        ) => true,
+                        Some(P::DIRECTION) => true,
                         Some(P::APPEARANCE) => matches!(
                             catalog::name(catalog::NODES, n.node_type.into()),
                             Some("Control" | "Pressable" | "TextInput")

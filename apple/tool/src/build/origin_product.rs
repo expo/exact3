@@ -57,6 +57,33 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     )
 }
 
+/// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
+/// on macOS) and return its path (`LLP 1252` Slice 2).
+pub fn build_target_origin_archive(
+    out: &Path,
+    target: &str,
+    deployment_target: Option<&str>,
+    envelope: &[u8],
+    timer: bool,
+) -> Result<(PathBuf, String, String)> {
+    let collection = OriginCollection::for_envelope(envelope)?;
+    let (mut cargo, args) = command(out, target, ("rust", "inputs"), (false, collection, timer))?;
+    if let Some(deploy) = deployment_target {
+        cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
+    }
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    let archive_path = core_product::artifact_archive(&messages, ARCHIVE)
+        .ok_or_else(|| "Cargo reported no origin archive")?;
+    let ((reg_h, reg_swift), _) = crate::selection::swift_origin_registry(envelope)?;
+    let reg_swift = reg_swift
+        .replace("import UIKit\n", "import AppKit\n")
+        .replace(
+            "extension SessionView { func presentEntries() throws {} }\n",
+            "",
+        );
+    Ok((archive_path, reg_h, reg_swift))
+}
+
 /// The archive an origin product links: an account product's own unit in place of the
 /// origin archive, so one origin archive carries the session's entries.
 pub(super) fn product_archive(

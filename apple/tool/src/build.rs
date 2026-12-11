@@ -114,21 +114,25 @@ mod canvas;
 mod delivery;
 mod sdui;
 mod world;
+mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
+pub use world_target::build_target_world_archive;
 mod captured_inputs;
 pub use captured_inputs::{CapturedInputs, LinkSelection};
 mod catalogue;
 mod core_product;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
-    build_dev_device, build_observed_pair, build_target_core_archive, build_tier2,
-    core_archive_recipe, CoreArchivePlan,
+    build_dev_device, build_observed_pair, build_target_core_archive,
+    build_target_dynamic_core_archive, build_tier2, core_archive_recipe, CoreArchivePlan,
 };
 pub mod dev_host;
 mod images;
 mod origin;
 mod origin_product;
-pub use origin_product::{build as build_origin_product, build_probe as build_origin_probe};
+pub use origin_product::{
+    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+};
 mod products;
 use products::app_product;
 pub use products::{

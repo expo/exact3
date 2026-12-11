@@ -607,3 +607,19 @@ fn a_derive_dependency_in_a_let_initializer_is_outside_its_binding() {
         assert_eq!(sink.errors[0].id, id, "{:?}", sink.errors);
     }
 }
+
+#[test]
+fn unknown_type_boolean_suggests_bool() {
+    let source =
+        "type Flag = {\n  active: boolean,\n}\n\ncomponent App:\n  view:\n    text \"x\"\n";
+    let file = contract_syntax::parse(source).unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .unwrap();
+    assert_eq!(errors[0].id, "type-unknown", "{errors:?}");
+    assert!(
+        errors[0].message.contains("write `bool` instead"),
+        "{}",
+        errors[0].message
+    );
+}

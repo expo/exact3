@@ -19,6 +19,15 @@ fn xml_escape(input: &str) -> String {
 
 /// Render a well-formed Apple XML `Info.plist` for `config`.
 pub fn render_info_plist(config: &MacosAppConfig) -> Result<String, String> {
+    render_info_plist_with_fonts(config, false)
+}
+
+/// Render `Info.plist`, optionally advertising bundled `Resources/assets/fonts` via
+/// `ATSApplicationFontsPath` (`LLP 1019`, `LLP 1252` Slice 1c).
+pub fn render_info_plist_with_fonts(
+    config: &MacosAppConfig,
+    has_bundled_fonts: bool,
+) -> Result<String, String> {
     config.validate()?;
     let exec = xml_escape(&config.executable_name());
     let name = xml_escape(&config.name);
@@ -29,6 +38,11 @@ pub fn render_info_plist(config: &MacosAppConfig) -> Result<String, String> {
     let start_url = xml_escape(&config.start_url);
     let otp = if config.explicit_otp_autofill {
         "  <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>\n  <true/>\n"
+    } else {
+        ""
+    };
+    let fonts = if has_bundled_fonts {
+        "  <key>ATSApplicationFontsPath</key>\n  <string>assets/fonts</string>\n"
     } else {
         ""
     };
@@ -61,7 +75,7 @@ pub fn render_info_plist(config: &MacosAppConfig) -> Result<String, String> {
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
-{otp}  <key>ExactStartURL</key>
+{otp}{fonts}  <key>ExactStartURL</key>
   <string>{start_url}</string>
   <key>ExactWindow</key>
   <dict>

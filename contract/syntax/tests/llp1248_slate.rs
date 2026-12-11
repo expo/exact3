@@ -290,3 +290,39 @@ fn llp1248_slate_converts_all_remaining_contract_files_in_repo() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn resource_trailing_when_gate_parses_identically_to_leading_when() {
+    let leading = r#"type Item = {
+  id: string,
+}
+
+source fetchItem(id: string) -> Item:
+  url "https://example.invalid/items/{id}"
+
+component App:
+  state selectedId = ""
+  resource item = fetchItem(selectedId) when selectedId != "" as shape Item else empty() keep
+  view:
+    text item.id
+"#;
+    let trailing = r#"type Item = {
+  id: string,
+}
+
+source fetchItem(id: string) -> Item:
+  url "https://example.invalid/items/{id}"
+
+component App:
+  state selectedId = ""
+  resource item = fetchItem(selectedId) as shape Item else empty() when selectedId != "" keep
+  view:
+    text item.id
+"#;
+    let a = contract_syntax::parse(leading).expect("leading when parses");
+    let b = contract_syntax::parse(trailing).expect("trailing when parses");
+    assert!(a.components[0].resources[0].gate.is_some());
+    assert!(b.components[0].resources[0].gate.is_some());
+    assert!(a.components[0].resources[0].keep);
+    assert!(b.components[0].resources[0].keep);
+}

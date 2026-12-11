@@ -83,8 +83,24 @@ fn row_recycle_hooks_are_void_without_lists_and_stub_only_unselected_features() 
     assert!(list.contains("SceneFlag.nativeHover"));
     assert!(!list.contains("func resetRecycledImage("));
     assert!(!list.contains("func resetRecycledHover("));
+    assert!(!list.contains("func resetRecycledLabel("));
+    assert!(!list.contains("func clearAttributedForTypography("));
     assert!(!list.contains("Field("), "a field row is never paired");
     assert!(!list.contains("clearImageLoadFailure"));
+
+    let mut list_typo = String::new();
+    SwiftHooks {
+        row_recycle: true,
+        typography: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut list_typo);
+    assert!(list_typo.contains(
+        "func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }"
+    ));
+    assert!(list_typo.contains(
+        "func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }"
+    ));
 }
 
 #[test]

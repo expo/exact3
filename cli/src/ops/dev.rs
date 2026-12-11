@@ -92,10 +92,19 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut ios = IosRunner::new(app.clone());
+    let mut macos = MacosRunner::new(app.clone());
     if host == Some("web") {
         open_browser(&url);
     } else if host == Some("ios") {
         if let Err(err) = ios.launch(sim_arg.as_deref(), pick, &mut term) {
+            if let Some(mut guard) = term.take() {
+                guard.restore();
+            }
+            server.shutdown();
+            return Outcome::refused(vec![refused(err, None)]);
+        }
+    } else if host == Some("macos") {
+        if let Err(err) = macos.launch() {
             if let Some(mut guard) = term.take() {
                 guard.restore();
             }
@@ -134,7 +143,17 @@ pub fn run(request: &Request) -> Outcome {
                                 eprintln!("exact dev (iOS): {err}");
                             }
                         }
+                        if macos.is_active() {
+                            if let Err(err) = macos.reload() {
+                                eprintln!("exact dev (macOS): {err}");
+                            }
+                        }
                         last_snapshot = Snapshot::capture(&app);
+                    }
+                    b'm' => {
+                        if let Err(err) = macos.launch() {
+                            eprintln!("exact dev (macOS): {err}");
+                        }
                     }
                     b'i' => {
                         if let Err(err) = ios.launch(sim_arg.as_deref(), false, &mut term) {
@@ -175,6 +194,11 @@ pub fn run(request: &Request) -> Outcome {
                             eprintln!("exact dev (iOS): {err}");
                         }
                     }
+                    if macos.is_active() {
+                        if let Err(err) = macos.reload() {
+                            eprintln!("exact dev (macOS): {err}");
+                        }
+                    }
                     let after = Snapshot::capture(&app);
                     if after == last_snapshot {
                         break;
@@ -186,6 +210,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     ios.stop_logs();
+    macos.stop();
     if let Some(mut guard) = term.take() {
         guard.restore();
     }
@@ -238,15 +263,25 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         None
     };
 
+    if host == Some("macos") {
+        let cache = app.join(".exact/dev-macos");
+        if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
+            return Outcome::refused(vec![refused(err, None)]);
+        }
+    }
+
     let sim_json = simulator.as_ref().map(simulator_json);
-    let text = match &simulator {
-        Some(sim) => format!(
+    let text = match (&simulator, host) {
+        (Some(sim), _) => format!(
             "exact dev --once: web build passed; target simulator {} ({}, {})\n",
             sim.name,
             sim.os_label(),
             sim.udid
         ),
-        None => "exact dev --once: web build passed\n".to_string(),
+        (None, Some("macos")) => {
+            "exact dev --once: web and macOS dev host builds passed\n".to_string()
+        }
+        (None, _) => "exact dev --once: web build passed\n".to_string(),
     };
     Outcome::new(
         json!({
@@ -482,6 +517,68 @@ impl IosRunner {
 impl Drop for IosRunner {
     fn drop(&mut self) {
         self.stop_logs();
+    }
+}
+
+struct MacosRunner {
+    app: PathBuf,
+    cache_dir: PathBuf,
+    child: Option<Child>,
+    active: bool,
+}
+
+impl MacosRunner {
+    fn new(app: PathBuf) -> Self {
+        let cache_dir = app.join(".exact/dev-macos");
+        Self {
+            app,
+            cache_dir,
+            child: None,
+            active: false,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn launch(&mut self) -> Result<(), String> {
+        self.active = true;
+        self.reload()
+    }
+
+    fn reload(&mut self) -> Result<(), String> {
+        if !self.active {
+            return Ok(());
+        }
+        self.stop();
+        eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
+        let product = exact_macos::build::build_or_stamp_dev_host(&self.app, &self.cache_dir)?;
+        let child = Command::new(&product.executable)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| format!("launch {}: {e}", product.executable.display()))?;
+        let pid = child.id();
+        self.child = Some(child);
+        eprintln!(
+            "exact dev (macOS): running {} [pid {pid}]",
+            product.bundle.display()
+        );
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for MacosRunner {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

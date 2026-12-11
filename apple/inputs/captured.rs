@@ -558,6 +558,74 @@ macro_rules! host_entries {
             }
         }
 
+        /// Report host-decoded natural image sizes to a captured CoreEngine session (`LLP 1252`).
+        ///
+        /// # Safety
+        /// Session, records, and arena follow the `exact_images_sizes` contract.
+        #[cfg(exact_canvas_images)]
+        #[export_name = concat!($prefix, "image_sizes")]
+        pub unsafe extern "C" fn image_sizes(
+            raw: *mut c_void,
+            records: *const exact_scene::NaturalImageSize,
+            n: usize,
+            arena: *const u8,
+            len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            if n == 0 {
+                return true;
+            }
+            if records.is_null() || (arena.is_null() && len != 0) {
+                return s.record(Err(
+                    "image size records and source arena must be present; report the shown source"
+                        .into(),
+                ));
+            }
+            let recs = slice::from_raw_parts(records, n);
+            let bytes = if len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(arena, len)
+            };
+            let verdict = match s.engine() {
+                Ok(loaded) => {
+                    let mut decoded = Vec::with_capacity(n);
+                    for r in recs {
+                        let Some(source) = bytes
+                            .get(r.source_offset as usize..)
+                            .and_then(|b| b.get(..r.source_count as usize))
+                            .and_then(|b| core::str::from_utf8(b).ok())
+                        else {
+                            return s.record(Err(
+                                "image size source is outside its UTF-8 arena; report the shown source"
+                                    .into(),
+                            ));
+                        };
+                        decoded.push(exact_apple_session::ImageSize {
+                            session: r.session,
+                            revision: r.revision,
+                            node: r.node,
+                            generation: r.generation,
+                            width: r.width,
+                            height: r.height,
+                            source: source.into(),
+                        });
+                    }
+                    let v = exact_apple_session::CoreEngine::image_sizes(&mut loaded.engine, &decoded);
+                    if v == Verdict::Accepted {
+                        let _ = loaded.engine.run();
+                    }
+                    Ok(v)
+                }
+                Err(e) => Err(e),
+            };
+            match verdict {
+                Ok(Verdict::Accepted | Verdict::Idle | Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration) => true,
+                Ok(v) => s.record(Err(format!("image sizes {v:?}; report the shown source"))),
+                Err(e) => s.record(Err(e)),
+            }
+        }
+
         #[export_name = concat!($prefix, "carrier_poll")]
         unsafe extern "C" fn carrier_poll(
             raw: *mut c_void,

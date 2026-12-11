@@ -939,6 +939,16 @@ impl SwiftHooks {
                 ""
             }
         );
+        if self.typography {
+            out.push_str(
+                "@MainActor @inline(__always) func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }\n",
+            );
+        }
+        if self.typography && self.row_recycle {
+            out.push_str(
+                "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n",
+            );
+        }
         if self.typography && (self.button || self.field) {
             // A native control draws its own title; a label it holds draws nothing.
             let owners: Vec<_> = [

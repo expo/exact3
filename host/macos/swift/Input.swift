@@ -21,10 +21,12 @@ extension SessionView {
       self.nextKeyView = nil
       return
     }
+    // Link `self.nextKeyView` BEFORE linking the closed ring so `focusables[0].previousKeyView`
+    // stays `focusables.last` for Shift-Tab wraparound (`Exact2 Trap 16`).
+    self.nextKeyView = focusables[0]
     for i in 0..<focusables.count {
       focusables[i].nextKeyView = focusables[(i + 1) % focusables.count]
     }
-    self.nextKeyView = focusables[0]
     if window.firstResponder === window {
       window.makeFirstResponder(self)
     }

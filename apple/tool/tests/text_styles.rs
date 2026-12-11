@@ -388,3 +388,6 @@ mod type_support;
 
 #[path = "typography/ink.rs"]
 mod ink;
+
+#[path = "typography/recycled_label.rs"]
+mod recycled_label;

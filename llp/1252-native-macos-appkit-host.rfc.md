@@ -1,7 +1,7 @@
 # LLP 1252: Native macOS AppKit host (`host/macos/`) — Performance-First Architecture and Staged Slices
 
 **Type:** RFC
-**Status:** Slice 1a implemented, 2026-12-10
+**Status:** Implemented (Slices 1a, 1b, 1c, 2, 3 hardware-verified on macOS), 2026-12-10
 **Scope:** Bring native macOS AppKit `.app` builds (`aarch64-apple-darwin`) into Exact 3 under an explicit owner waiver of `rules/DEFERRED.md` §Platforms (lifting both the macOS app-host deferral and its "no check is added that only they read" clause for `host/macos/`), structured as a standalone workspace piece `host/macos/` (`exact-macos`) that reuses Exact 3's Darwin Rust runtime (`exact-apple-session`, `exact-apple-inputs`, `exact-apple-transport`, `exact-apple-shown`, `exact-core-engine`, `exact-scene`, `exact-text-coretext`, `LLP 1251.000` `Revision::replaces` row pairing) and UIKit-free Darwin Swift (`Scene.swift`, `ExglWire.swift`, `Clock.c`, `Carrier.swift`) via one shared Apple Core-product archive selector (`P11`), leaving iOS `apple/swift/` ratchets and `apps/hello` bytes at `+0 B` (`P9`). Fixes the live macOS `Table::GlyphLines` discriminant mismatch in `scene/tables/scene.json` + `scene/build.rs`, unifies colour-role emission behind an explicit product cfg (`exact_no_scene_colours`) + build-host `literal_colours` flag instead of `target_os == "ios"`, removes the `exact_core_product` `false` stub on `exact_session_scroll_quiet`, and enforces four structural AppKit performance invariants from day one across hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`). Implementer: `apple` lane; shipping consumers: `apps/hello`, `apps/apple-appearance`, `apps/apple-text`, `apps/tier2-text`, `apps/notes`, `apps/shop`, and `apps/notebook` on macOS.
 **Systems:** `host/macos/`, `scene/`, `engine/core-engine/`, `engine/core-link/`, `engine/core-plan/`, `apple/`, `cli/`, `toolchain/`
 **Governs:** `host/macos/`, `scene/build.rs`, `engine/core-engine/build.rs`, `engine/core-engine/src/border.rs`, `engine/core-engine/src/publication.rs`, `engine/core-link/src/paint_values.rs`, `engine/core-link/src/style.rs`, `engine/core-plan/src/lib.rs`, `apple/inputs/entries.rs`, `apple/inputs/captured.rs`, `apple/tool/src/build/core_product.rs`, `cli/src/ops/release.rs`
@@ -189,4 +189,23 @@ Measured via `cargo test -p exact-macos --test appkit_hardware -- --ignored --no
 
 - **`P9` symbol audit on `apps/hello`:** `nm` confirmed zero `URLCarrier`, `GlyphTextView`, `row_pairs`, or `collect_from_revision` symbols linked.
 - **`apps/hello` parity vs AppKit Floor:** identical physical memory footprint at rest (`21.0 MB` vs `21.0 MB`), faster warm launch (`109.7 ms` vs `121.1 ms`), `807 KB` zipped `.app` bundle, `1` live `NSTrackingArea` across all mounted views, and `0` eager key-view-loop rebuilds.
-- Slice 1a meets its hardware measurement gate (`RULES.md` §Scope), unblocking Slice 1b (`Scroll.swift` quiet-band virtualization + `RowRecycle` + `Field.swift` IME + Tier-2 `EXGL` + 100/10,000-row key & wheel latency benchmarks).
+
+## 5. Slices 1b, 1c, 2 & 3 Hardware Measurements (2026-12-10, `aarch64-apple-darwin`)
+
+Measured via `cargo test --locked -p exact-macos --test appkit_hardware -- --ignored --nocapture --test-threads=1` on Apple Silicon macOS:
+
+| Slice | Target / Workload | Stripped Exec | Key Hardware Verification Metrics | `NSTrackingArea`s | Key-Loop Rebuilds |
+|---|---|---:|---|---:|---:|
+| **Slice 1b** | **`apps/tier2-text`** (9 scripts, EXGL v3 auto-promoted) | `3,472,528 B` | `35` `MacGlyphTextView`s mounted; warm launch `264.2 ms`; `1` Tab rebuild | **`1`** | `1` (after 1 Tab) |
+| **Slice 1b** | **`apps/apple-fields`** (`SceneTextField`, placeholder hints, IME fencing) | `3,353,248 B` | `2` `SceneTextField`s mounted; 2 stage presses (`0.125 ms` median); warm `259.9 ms` | **`1`** | **`0`** |
+| **Slice 1b** | **1,000-row virtualized list benchmark** (40 cursor moves + scroll + dataset swap) | `3,532,336 B` | **`0.075 ms`** median turn, **`2.577 ms`** p95 (`< 8.33 ms` 120 Hz budget), `4` quiet-band skips, **`148`** views recycled (`RowRecycle`), `121` created | **`1`** | **`0`** |
+| **Slice 1c** | **`apps/apple-vectors`** (baked `vectors.bin` + `CAShapeLayer`) | `3,432,736 B` | `13` `SceneVectorView`s mounted, live stroke press updated, warm `195.0 ms` | **`1`** | **`0`** |
+| **Slice 1c** | **Native images** (SF Symbol + bundled PNG + `contain`/`cover` + tint) | `3,037,072 B` | `3` `SceneImageView`s mounted, live tint toggle, warm `197.9 ms` | **`1`** | **`0`** |
+| **Slice 1c** | **`apps/notes`** (live `URLCarrier` HTTP + router) | `6,608,288 B` (dev) | Fetched & rendered live loopback notes `["Alpha note", "Beta note"]` | **`1`** | **`0`** |
+| **Slice 1c** | **Stampable dynamic-core `exact dev macos` host** | `10,253,072 B` (dev) | Warm re-stamp of `apps/apple-vectors` in **`23.0 ms`** (`28` views rendered) | **`1`** | **`0`** |
+| **Slice 2** | **`apps/notebook`** (`exact-apple-origin` + `MacOriginStartup`) | `5,626,656 B` | Embedded `Resources/origin.plan`, initialized local Origin store, typed & added note (`7` views) | **`1`** | **`0`** |
+| **Slice 2** | **Interactive `MacControlServer`** (`AF_UNIX` socket) | (dev host) | `ping` -> `show` (`19` views) -> `close` clean shutdown over domain socket | **`1`** | **`0`** |
+| **Slice 3** | **`apps/plant-life`** (embedded 3D Metal `MacWorldView` + baked shaders/assets) | `19,097,216 B` | Verified `macos` baked shaders (`1.17 MB`) + dual-family assets (`6.00 MB`), zero `naga::` symbols, `52` HUD+world views mounted on `CAMetalLayer` | **`1`** | **`0`** |
+| **Slice 3** | **Release `.dmg` & `.dSYM` packaging** (`hdiutil` + `dsymutil`) | — | `Hello.dmg` `1,282,985 B` (`UDZO` with `/Applications` link) + digest-keyed `.dSYM.zip` | — | — |
+
+- All four structural AppKit work laws held across every slice: strictly `1` app-owned viewport `NSTrackingArea`, `0` eager key-view-loop rebuilds on non-Tab interactions, `0.075 ms` median / `2.577 ms` p95 1,000-row virtualized list turns with `148` recycled views and quiet-band skip hits, and `23.0 ms` hot-stamp `exact dev macos` turnaround.

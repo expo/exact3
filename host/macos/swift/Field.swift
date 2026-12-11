@@ -1,0 +1,328 @@
+import AppKit
+import Foundation
+
+/// Single-line (`NSTextField` / `NSSecureTextField`) and multiline (`NSTextView`) inputs on macOS
+/// implementing Exact 2's battle-tested AppKit editor lessons (`Traps 12, 13, 14, 15, 18`):
+/// - Never overrides `draw(_:)` on `FieldEditor` or `SceneTextAreaView` (stays on TextKit 2).
+/// - Tracks `currentEditor()?.hasMarkedText()` on `NSTextField`'s shared field editor and holds
+///   controlled `value` updates in `pendingValue` until IME composition ends.
+/// - Implements explicit `undo:` / `redo:` on multiline `SceneTextAreaView` backed by its own
+///   `UndoManager` so ⌘Z never hits the empty `NSWindow` undo manager.
+/// - Never touches `field.alignment` / `placeholderString` while `currentEditor() != nil` without
+///   preserving editing state, and clamps selection ranges after `makeFirstResponder`.
+
+/// Custom cell snapping single-line baseline to backing pixels so focus does not shift text
+/// upward by 0.5–1 pt on Retina displays (`Exact2 #3902`, `Trap 13`).
+final class SceneTextFieldCell: NSTextFieldCell {
+  private func snappedTextRect(forBounds rect: NSRect) -> NSRect {
+    let scale = controlView?.window?.backingScaleFactor ?? 2.0
+    let textH = cellSize(forBounds: NSRect(x: 0, y: 0, width: rect.width, height: 1000)).height
+    let y = floor(((rect.height - textH) * 0.5) * scale + 0.5) / scale
+    return NSRect(
+      x: rect.minX + 6, y: max(rect.minY, y), width: max(0, rect.width - 12), height: textH)
+  }
+
+  override func drawingRect(forBounds rect: NSRect) -> NSRect {
+    isBezeled || isBordered ? super.drawingRect(forBounds: rect) : snappedTextRect(forBounds: rect)
+  }
+
+  override func edit(
+    withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?,
+    event: NSEvent?
+  ) {
+    let target = (isBezeled || isBordered) ? rect : snappedTextRect(forBounds: rect)
+    super.edit(
+      withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
+  }
+
+  override func select(
+    withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?,
+    start selStart: Int, length selLength: Int
+  ) {
+    let target = (isBezeled || isBordered) ? rect : snappedTextRect(forBounds: rect)
+    super.select(
+      withFrame: target, in: controlView, editor: textObj, delegate: delegate,
+      start: selStart, length: selLength)
+  }
+}
+
+final class SceneTextField: NSTextField, NSTextFieldDelegate {
+  let nodeId: UInt32
+  weak var host: SessionView?
+  var isReadOnly = false
+  var writingValue = false
+  var leavingFocus = false
+  var pendingValue: String?
+  var lastAuthoredValue: String = ""
+  private var deferredAlignment: NSTextAlignment?
+
+  init(nodeId: UInt32, frame: NSRect = .zero) {
+    self.nodeId = nodeId
+    super.init(frame: frame)
+    cell = SceneTextFieldCell(textCell: "")
+    isEditable = true
+    isSelectable = true
+    isBezeled = true
+    bezelStyle = .roundedBezel
+    drawsBackground = true
+    usesSingleLineMode = true
+    lineBreakMode = .byTruncatingTail
+    focusRingType = .default
+    delegate = self
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneTextField programmatically")
+  }
+
+  var activeEditor: NSTextView? {
+    leavingFocus ? nil : (currentEditor() as? NSTextView)
+  }
+
+  var isComposing: Bool {
+    activeEditor?.hasMarkedText() == true
+  }
+
+  func applyControlledValue(_ value: String) {
+    guard value != lastAuthoredValue else { return }
+    lastAuthoredValue = value
+    if isComposing {
+      pendingValue = value
+      return
+    }
+    if let editor = activeEditor {
+      if editor.string == value { return }
+      let prevSel = editor.selectedRange()
+      writingValue = true
+      editor.string = value
+      let clampedLoc = min(prevSel.location, (value as NSString).length)
+      let clampedLen = min(prevSel.length, (value as NSString).length - clampedLoc)
+      editor.setSelectedRange(NSRange(location: clampedLoc, length: max(0, clampedLen)))
+      writingValue = false
+    } else if stringValue != value {
+      writingValue = true
+      stringValue = value
+      writingValue = false
+    }
+  }
+
+  func applyAlignmentSafely(_ align: NSTextAlignment) {
+    if let editor = activeEditor {
+      editor.alignment = align
+      deferredAlignment = align
+    } else if alignment != align {
+      alignment = align
+    }
+  }
+
+  func applyPlaceholder(_ text: String, colour: NSColor?) {
+    if let colour, !text.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .foregroundColor: colour,
+        .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+      ]
+      let next = NSAttributedString(string: text, attributes: attrs)
+      if placeholderAttributedString != next { placeholderAttributedString = next }
+    } else if placeholderString != text {
+      placeholderAttributedString = nil
+      placeholderString = text
+    }
+  }
+
+  func controlTextDidBeginEditing(_ obj: Notification) {
+    host?.flushPendingFocusOut()
+  }
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard !writingValue else { return }
+    if isComposing { return }
+    let current = activeEditor?.string ?? stringValue
+    lastAuthoredValue = current
+    host?.deliverFieldText(nodeId: nodeId, value: current)
+  }
+
+  func controlTextDidEndEditing(_ obj: Notification) {
+    if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
+      // Discard marked text BEFORE unmarkText to prevent double-commit (`Exact2 Trap 15`).
+      writingValue = true
+      editor.inputContext?.discardMarkedText()
+      if editor.hasMarkedText() { editor.unmarkText() }
+      writingValue = false
+    }
+    leavingFocus = true
+    let finalText = stringValue
+    leavingFocus = false
+    if let pending = pendingValue {
+      pendingValue = nil
+      applyControlledValue(pending)
+    } else if finalText != lastAuthoredValue {
+      lastAuthoredValue = finalText
+      host?.deliverFieldText(nodeId: nodeId, value: finalText)
+    }
+    if let align = deferredAlignment {
+      deferredAlignment = nil
+      DispatchQueue.main.async { [weak self] in
+        if let self, self.currentEditor() == nil { self.alignment = align }
+      }
+    }
+    host?.noteFieldBlur(nodeId)
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+    if sel == #selector(NSResponder.insertNewline(_:)) {
+      if textView.hasMarkedText() { return false }
+      host?.deliverFieldSubmit(nodeId: nodeId)
+      return true
+    }
+    return false
+  }
+}
+
+/// Multiline `textarea` backed by `NSScrollView` + `NSTextView` on TextKit 2 (never overrides
+/// `draw(_:)`) with its own per-editor `UndoManager` and explicit `undo:`/`redo:` (`Exact2 Trap 14`).
+final class SceneTextAreaView: NSTextView {
+  let nodeId: UInt32
+  weak var host: SessionView?
+  let editorUndo = UndoManager()
+  var writingValue = false
+  var pendingValue: String?
+  var lastAuthoredValue: String = ""
+
+  init(nodeId: UInt32, frame: NSRect) {
+    self.nodeId = nodeId
+    let storage = NSTextStorage()
+    let manager = NSLayoutManager()
+    storage.addLayoutManager(manager)
+    let container = NSTextContainer(size: NSSize(width: max(1, frame.width), height: 10_000_000))
+    container.widthTracksTextView = true
+    manager.addTextContainer(container)
+    super.init(frame: frame, textContainer: container)
+    isRichText = false
+    allowsUndo = true
+    isEditable = true
+    isSelectable = true
+    drawsBackground = false
+    textContainerInset = NSSize(width: 6, height: 6)
+    isVerticallyResizable = true
+    isHorizontallyResizable = false
+    autoresizingMask = [.width]
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneTextAreaView programmatically")
+  }
+
+  override var undoManager: UndoManager? { editorUndo }
+
+  @objc func undo(_ sender: Any?) {
+    guard editorUndo.canUndo else { return }
+    editorUndo.undo()
+    lastAuthoredValue = string
+    host?.deliverFieldText(nodeId: nodeId, value: string)
+  }
+
+  @objc func redo(_ sender: Any?) {
+    guard editorUndo.canRedo else { return }
+    editorUndo.redo()
+    lastAuthoredValue = string
+    host?.deliverFieldText(nodeId: nodeId, value: string)
+  }
+
+  override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    if item.action == #selector(undo(_:)) { return editorUndo.canUndo }
+    if item.action == #selector(redo(_:)) { return editorUndo.canRedo }
+    return super.validateUserInterfaceItem(item)
+  }
+
+  func applyControlledValue(_ value: String) {
+    guard value != lastAuthoredValue else { return }
+    lastAuthoredValue = value
+    if hasMarkedText() {
+      pendingValue = value
+      return
+    }
+    if string == value { return }
+    let prev = selectedRange()
+    writingValue = true
+    string = value
+    let len = (value as NSString).length
+    let loc = min(prev.location, len)
+    setSelectedRange(NSRange(location: loc, length: min(prev.length, len - loc)))
+    writingValue = false
+  }
+
+  override func didChangeText() {
+    super.didChangeText()
+    guard !writingValue, !hasMarkedText() else { return }
+    lastAuthoredValue = string
+    host?.deliverFieldText(nodeId: nodeId, value: string)
+  }
+
+  override func resignFirstResponder() -> Bool {
+    if hasMarkedText() {
+      writingValue = true
+      inputContext?.discardMarkedText()
+      if hasMarkedText() { unmarkText() }
+      writingValue = false
+    }
+    let ok = super.resignFirstResponder()
+    if ok {
+      if let pending = pendingValue {
+        pendingValue = nil
+        applyControlledValue(pending)
+      }
+      host?.noteFieldBlur(nodeId)
+    }
+    return ok
+  }
+}
+
+final class SceneTextAreaScroll: NSScrollView {
+  let textArea: SceneTextAreaView
+
+  init(nodeId: UInt32, frame: NSRect = .zero) {
+    self.textArea = SceneTextAreaView(nodeId: nodeId, frame: frame)
+    super.init(frame: frame)
+    wantsLayer = true
+    drawsBackground = true
+    backgroundColor = .textBackgroundColor
+    borderType = .bezelBorder
+    hasVerticalScroller = true
+    autohidesScrollers = true
+    documentView = textArea
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneTextAreaScroll programmatically")
+  }
+}
+
+extension SessionView {
+  func deliverFieldText(nodeId: UInt32, value: String) {
+    guard let session, let snapshot, let node = snapshot.node(nodeId), !snapshot.inert(nodeId),
+      node.flags & SceneFlag.disabled == 0
+    else { return }
+    flushPendingFocusOut()
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    if postAppText(session, target, value, snapshot) {
+      take()
+    }
+  }
+
+  func deliverFieldSubmit(nodeId: UInt32) {
+    guard let session, let snapshot, let node = snapshot.node(nodeId), !snapshot.inert(nodeId),
+      node.flags & SceneFlag.disabled == 0
+    else { return }
+    flushPendingFocusOut()
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: nodeId, generation: node.generation)
+    if postAppFieldSubmit(session, target, snapshot) {
+      take()
+    }
+  }
+
+  func noteFieldBlur(_ nodeId: UInt32) {
+    pendingFocusOutNode = nodeId
+  }
+}

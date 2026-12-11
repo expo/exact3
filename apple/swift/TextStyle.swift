@@ -23,7 +23,10 @@ extension SessionView {
   private func applyAlignment(_ label: UILabel, _ id: UInt32) {
     let a = textStyle(id)?.alignment ?? 0
     let next = a == 0 ? .natural : textAlignment(a - 1)
-    if label.textAlignment != next { label.textAlignment = next }
+    if label.textAlignment != next {
+      clearAttributedForTypography(self, label)
+      label.textAlignment = next
+    }
   }
   #if TYPOGRAPHY
     func applyLabel(_ label: UILabel, _ id: UInt32) {
@@ -33,8 +36,9 @@ extension SessionView {
       applyTypography(label, id, text: snapshot?.text(id) ?? "")
     }
     func styleText(_ label: UILabel, _ id: UInt32) {
+      let existing = label.text ?? ""
       applyAlignment(label, id)
-      applyTypography(label, id)
+      applyTypography(label, id, text: existing)
     }
   #else
     func applyLabel(_ label: UILabel, _ id: UInt32) {
@@ -46,3 +50,5 @@ extension SessionView {
     func styleText(_ label: UILabel, _ id: UInt32) { applyAlignment(label, id) }
   #endif
 }
+@inline(__always)
+private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}

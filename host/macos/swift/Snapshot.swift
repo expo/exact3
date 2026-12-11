@@ -46,6 +46,12 @@ final class Snapshot {
     return Array(UnsafeBufferPointer(start: ptr, count: count))
   }
 
+  var entries: [ExactSceneEntry] {
+    var count = 0
+    guard let ptr = exact_snapshot_entries(raw, &count), count > 0 else { return [] }
+    return Array(UnsafeBufferPointer(start: ptr, count: count))
+  }
+
   var hasModal: Bool { exact_snapshot_has_modal(raw) }
 
   func scrollExtent(_ id: UInt32) -> CGSize {

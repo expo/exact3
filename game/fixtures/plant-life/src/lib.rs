@@ -34,7 +34,10 @@ pub mod present;
 pub mod published;
 pub mod schedule;
 pub mod tuning;
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(all(
+    feature = "native-window",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 pub mod window;
 
 use exact_game_core::math::Vec3;

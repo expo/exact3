@@ -258,6 +258,10 @@ final class SceneTextView: NSView {
   private var hasAuthoredInk: Bool = false
   private var lastKey: String = ""
 
+  private var cachedImage: CGImage?
+  private var cachedImageKey: String = ""
+  private var cachedScale: CGFloat = 0
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -270,6 +274,16 @@ final class SceneTextView: NSView {
 
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
+  override var wantsUpdateLayer: Bool { true }
+
+  func resetForRecycle() {
+    lastKey = ""
+    plainText = ""
+    attributed = NSAttributedString()
+    cachedImage = nil
+    cachedImageKey = ""
+    layer?.contents = nil
+  }
 
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
@@ -290,11 +304,15 @@ final class SceneTextView: NSView {
     self.darkInk = darkInk
     self.hasAuthoredInk = hasInk
     rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
+    cachedImage = nil
+    cachedImageKey = ""
     needsDisplay = true
   }
 
   func refreshAppearance(font: NSFont, decoration: UInt32, spacing: Float) {
     rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
+    cachedImage = nil
+    cachedImageKey = ""
     needsDisplay = true
   }
 
@@ -322,10 +340,14 @@ final class SceneTextView: NSView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    if let scale = window?.backingScaleFactor {
+    let scale = window?.backingScaleFactor ?? 2.0
+    if scale != cachedScale {
+      cachedScale = scale
+      cachedImage = nil
+      cachedImageKey = ""
       layer?.contentsScale = scale
+      needsDisplay = true
     }
-    needsDisplay = true
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -333,12 +355,36 @@ final class SceneTextView: NSView {
     nil
   }
 
-  override func draw(_ dirtyRect: NSRect) {
-    guard attributed.length > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
-    ctx.saveGState()
-    // Unflip CGContext for CoreText so glyphs render right-side-up inside our flipped NSView.
-    ctx.translateBy(x: 0, y: bounds.height)
-    ctx.scaleBy(x: 1, y: -1)
+  /// Renders CoreText once into a cached `CGImage` assigned to `layer.contents` so moving a view or
+  /// scrolling an enclosing clip view performs ZERO glyph redraws (`Exact2 #1762`, `#3603`, `Trap 30`).
+  override func updateLayer() {
+    guard let layer else { return }
+    guard attributed.length > 0, bounds.width > 0.5, bounds.height > 0.5 else {
+      layer.contents = nil
+      cachedImage = nil
+      cachedImageKey = ""
+      return
+    }
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let pw = max(1, Int(ceil(bounds.width * scale)))
+    let ph = max(1, Int(ceil(bounds.height * scale)))
+    let renderKey = "\(lastKey)|\(pw)x\(ph)|\(dark ? 1 : 0)"
+    if renderKey == cachedImageKey, let img = cachedImage {
+      if layer.contents == nil {
+        layer.contentsScale = scale
+        layer.contents = img
+      }
+      return
+    }
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard
+      let ctx = CGContext(
+        data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+          | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return }
+    ctx.scaleBy(x: scale, y: scale)
     ctx.textMatrix = .identity
 
     let framesetter = CTFramesetterCreateWithAttributedString(attributed)
@@ -366,7 +412,17 @@ final class SceneTextView: NSView {
       ctx.textPosition = origins[i]
       CTLineDraw(line, ctx)
     }
-    ctx.restoreGState()
+    if let img = ctx.makeImage() {
+      cachedImage = img
+      cachedImageKey = renderKey
+      cachedScale = scale
+      layer.contentsScale = scale
+      // `isFlipped == true` sets `layer.isGeometryFlipped = true` on macOS, so `contentsGravity`
+      // uses flipped vertical semantics: `.bottomLeft` pins row 0 (top of the `CGImage`) to the
+      // top of the flipped view, matching CoreText's upright bitmap orientation.
+      layer.contentsGravity = .bottomLeft
+      layer.contents = img
+    }
   }
 
   override func isAccessibilityElement() -> Bool { true }

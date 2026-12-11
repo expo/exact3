@@ -4014,11 +4014,11 @@ Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-inter
 
 Watches the app in the current directory, serves its development web build on
 loopback HTTP with live reload, and offers single-key interactive shortcuts on
-a TTY (w web, i iOS Simulator, Shift+I pick simulator, r rebuild, l logs,
-q quit). Pass `web` or `ios` to launch immediately, or `--once` to build once
-and return.
+a TTY (w web, i iOS Simulator, Shift+I pick simulator, m macOS, r rebuild,
+l logs, q quit). Pass `web`, `ios`, or `macos` to launch immediately, or
+`--once` to build once and return.
 
-Hosts: web, ios; optional (with none, serves the app interactively).
+Hosts: web, ios, macos; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --port <integer>  optional. Loopback HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864).
@@ -4045,6 +4045,7 @@ Its result, when it passes:
       "enum": [
         "web",
         "ios",
+        "macos",
         null
       ]
     },

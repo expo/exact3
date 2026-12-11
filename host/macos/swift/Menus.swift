@@ -1,0 +1,175 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+
+/// Keyboard shortcut chord normalization and O(1) root `performKeyEquivalent` table (`LLP 1252`
+/// Slice 2, `Exact2 Traps 17, 19, 25, 26`):
+/// - Normalizes Dvorak-QWERTY ⌘, Option dead keys, and Shift punctuation via
+///   `characters(byApplyingModifiers:)`.
+/// - Builds a flat `[MacKeyChord: [UInt32]]` table at menu-projection time for O(1) root lookup
+///   instead of walking the view hierarchy per keystroke.
+/// - Opens context menus on `CFRunLoopPerformBlock(CFRunLoopGetMain(), .commonModes, ...)` —
+///   NEVER `DispatchQueue.main.async` (which deadlocks the main GCD queue while menu tracking
+///   runs; `Exact2 Trap 25`).
+/// - Defers `NSMenuItem.isHidden` changes while a menu is actively tracking (`Exact2 Trap 26`).
+struct MacKeyChord: Hashable {
+  let key: String
+  let command: Bool
+  let shift: Bool
+  let option: Bool
+  let control: Bool
+
+  static func from(_ event: NSEvent) -> MacKeyChord? {
+    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    let cmd = mods.contains(.command)
+    let shift = mods.contains(.shift)
+    let opt = mods.contains(.option)
+    let ctrl = mods.contains(.control)
+    let raw =
+      event.characters(byApplyingModifiers: shift ? [.shift] : [])
+      ?? event.charactersIgnoringModifiers ?? ""
+    guard !raw.isEmpty else { return nil }
+    return MacKeyChord(
+      key: raw.lowercased(), command: cmd, shift: shift, option: opt, control: ctrl)
+  }
+
+  /// Read physical modifier device bits directly (`NX_DEVICE*` via `modifierFlags`) instead of
+  /// toggling booleans across missed `flagsChanged` events (`Exact2 Trap 19`).
+  static func activeModifiers(from event: NSEvent) -> NSEvent.ModifierFlags {
+    event.modifierFlags.intersection([.shift, .control, .option, .command])
+  }
+}
+
+final class MacMenuHost: NSObject, NSMenuDelegate {
+  weak var host: SessionView?
+  private var trackingCount = 0
+  private var deferredVisibility: [(NSMenuItem, Bool)] = []
+  private(set) var shortcutIndex: [MacKeyChord: [UInt32]] = [:]
+  private var activeContextMenu: NSMenu?
+
+  var isTracking: Bool { trackingCount > 0 }
+
+  func menuWillOpen(_ menu: NSMenu) {
+    trackingCount += 1
+  }
+
+  func menuDidClose(_ menu: NSMenu) {
+    trackingCount = max(0, trackingCount - 1)
+    if trackingCount == 0 && !deferredVisibility.isEmpty {
+      let pending = deferredVisibility
+      deferredVisibility.removeAll(keepingCapacity: true)
+      for (item, hidden) in pending {
+        item.isHidden = hidden
+      }
+    }
+    if activeContextMenu === menu {
+      activeContextMenu = nil
+    }
+  }
+
+  /// Safely toggle `NSMenuItem.isHidden`, deferring while an `NSMenu` is tracking (`Trap 26`).
+  func setMenuItemHidden(_ item: NSMenuItem, _ hidden: Bool) {
+    if isTracking {
+      deferredVisibility.append((item, hidden))
+    } else if item.isHidden != hidden {
+      item.isHidden = hidden
+    }
+  }
+
+  /// Rebuild the O(1) chord index from declared menu/command items in `snapshot`.
+  /// Inert or disabled commands are excluded so standard Edit ⌘C/⌘V/⌘Z continues working (`Trap 26`).
+  func rebuildShortcutIndex(items: [(nodeId: UInt32, chord: MacKeyChord, enabled: Bool)]) {
+    shortcutIndex.removeAll(keepingCapacity: true)
+    for item in items where item.enabled {
+      shortcutIndex[item.chord, default: []].append(item.nodeId)
+    }
+  }
+
+  /// O(1) root `performKeyEquivalent` lookup. Returns `false` if no active command owns the chord
+  /// so standard AppKit Edit / Window menu equivalents run unimpeded.
+  func dispatchKeyEquivalent(_ event: NSEvent) -> Bool {
+    guard let chord = MacKeyChord.from(event), let nodes = shortcutIndex[chord],
+      let host, let snapshot = host.snapshot
+    else { return false }
+    for id in nodes {
+      guard let node = snapshot.node(id), !snapshot.inert(id),
+        (node.flags & SceneFlag.disabled) == 0
+      else { continue }
+      if host.performAccessiblePress(id) { return true }
+    }
+    return false
+  }
+
+  /// Schedule a context menu popup on the main CFRunLoop in `.commonModes` — never via
+  /// `DispatchQueue.main.async`, which deadlocks during synchronous AppKit menu tracking (`Trap 25`).
+  func popUpContextMenu(
+    items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool)],
+    at point: NSPoint, in view: NSView
+  ) {
+    guard !items.isEmpty else { return }
+    let menu = NSMenu(title: "")
+    menu.autoenablesItems = false
+    menu.delegate = self
+    for entry in items {
+      let item = NSMenuItem(
+        title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = Int(entry.nodeId)
+      item.isEnabled = entry.enabled
+      menu.addItem(item)
+    }
+    activeContextMenu = menu
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak view] in
+      guard let view, view.window != nil else { return }
+      menu.popUp(positioning: nil, at: point, in: view)
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
+    let id = UInt32(clamping: sender.tag)
+    _ = host?.performAccessiblePress(id)
+  }
+}
+
+/// Native macOS `NSPopover` wrapper fixing the toolbar-button dismiss double-click race (`Trap 27`).
+final class MacPopoverHost: NSObject, NSPopoverDelegate {
+  private var popovers: [UInt32: NSPopover] = [:]
+  private var lastCloseTime: Double = 0
+  private var lastClosedInvoker: UInt32 = 0
+
+  func shouldSuppressReopen(invokerId: UInt32) -> Bool {
+    invokerId == lastClosedInvoker && (CFAbsoluteTimeGetCurrent() - lastCloseTime) < 0.25
+  }
+
+  func show(
+    nodeId: UInt32, invokerId: UInt32, contentView: NSView, relativeTo rect: NSRect,
+    of positioningView: NSView, edge: NSRectEdge = .maxY
+  ) {
+    guard !shouldSuppressReopen(invokerId: invokerId) else { return }
+    close(nodeId)
+    let vc = NSViewController()
+    vc.view = contentView
+    let pop = NSPopover()
+    pop.behavior = .transient
+    pop.delegate = self
+    pop.contentViewController = vc
+    pop.contentSize = contentView.frame.size
+    popovers[nodeId] = pop
+    lastClosedInvoker = invokerId
+    pop.show(relativeTo: rect, of: positioningView, preferredEdge: edge)
+  }
+
+  func close(_ nodeId: UInt32) {
+    if let pop = popovers.removeValue(forKey: nodeId) {
+      pop.performClose(nil)
+    }
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    lastCloseTime = CFAbsoluteTimeGetCurrent()
+    if let pop = notification.object as? NSPopover {
+      popovers = popovers.filter { $0.value !== pop }
+    }
+  }
+}

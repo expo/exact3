@@ -794,6 +794,42 @@ pub fn core_archive_recipe(
     Ok(args)
 }
 
+/// Build a stampable dynamic-core staticlib archive for a target (`aarch64-apple-darwin` on macOS)
+/// supporting full scene admission, typography, native hints, images, and vectors (`LLP 1252` D1.3).
+pub fn build_target_dynamic_core_archive(
+    out: &Path,
+    target: &str,
+    deployment_target: Option<&str>,
+) -> Result<PathBuf> {
+    let piece = "inputs";
+    let catalogue = "rust-vectors-admission-images";
+    let (_, library) = admit(true, catalogue, piece)?;
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let directory = out.join(DYNAMIC_DIRECTORY);
+    let dir_str = directory
+        .clone()
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "the dynamic macOS archive output path is not UTF-8")?;
+    let mut args = dynamic_recipe(&dir_str, target, catalogue, piece);
+    if let Some(last) = args
+        .last_mut()
+        .filter(|a| a.starts_with("build.rustflags=["))
+    {
+        let trimmed = last.trim_end_matches(']');
+        *last = format!(
+            "{trimmed},'--cfg','exact_vectors','--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission','--cfg','exact_canvas_images','--cfg','exact_vector_images','--cfg','exact_no_scene_colours']"
+        );
+    }
+    let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
+    if let Some(deploy) = deployment_target {
+        cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
+    }
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    artifact_archive(&messages, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+}
+
 /// Compile one Apple Core-product staticlib archive for `plan` (e.g. `aarch64-apple-darwin`
 /// on macOS) and return the path Cargo emitted (`LLP 1252` D1.2, `P11`).
 pub fn build_target_core_archive(
