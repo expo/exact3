@@ -193,7 +193,7 @@ impl Snapshot {
     }
 
     pub(crate) fn inert_reading(&self, node: u32, facts: Option<&Facts>, inherits: bool) -> bool {
-        self.inert_reading_skipping(node, facts, inherits, None)
+        self.inert_reading_skipping(node, facts, inherits, self.has_coverage(), None)
     }
 
     fn inert_reading_skipping(
@@ -201,29 +201,13 @@ impl Snapshot {
         node: u32,
         facts: Option<&Facts>,
         mut inherits: bool,
+        coverage: bool,
         skip_table_cover: Option<u32>,
     ) -> bool {
-        let coverage = self.has_coverage();
         let mut at = Some(node);
         while let Some(id) = at.filter(|_| coverage || inherits) {
-            if coverage {
-                let table_covered = if skip_table_cover == Some(id) {
-                    false
-                } else {
-                    #[cfg(exact_native)]
-                    {
-                        (facts.is_some() || !Covered::of(&self.sides).is_empty())
-                            && input_read(facts, || self.row::<Covered>(id))
-                                .is_some_and(|(r, _)| r.whole != 0)
-                    }
-                    #[cfg(not(exact_native))]
-                    {
-                        false
-                    }
-                };
-                if table_covered || input_read(facts, || self.covered.contains(&id)) {
-                    return true;
-                }
+            if coverage && self.covered_at(id, facts, skip_table_cover) {
+                return true;
             }
             if inherits {
                 let own = input_read(facts, || {
@@ -245,17 +229,29 @@ impl Snapshot {
         self.inert_reading(node, None, false)
     }
 
-    fn has_coverage(&self) -> bool {
+    /// Nodes where a cover starts. Retained trees can hide the subtree at its root.
+    pub fn cover_roots(&self) -> impl Iterator<Item = u32> + '_ {
+        let roots = self.covered.iter().copied();
         #[cfg(exact_native)]
-        if !Covered::of(&self.sides).is_empty() {
-            return true;
-        }
-        !self.covered.is_empty()
+        let roots = roots.chain(
+            self.rows::<Covered>().values().filter_map(|(r, _)| (r.whole != 0).then_some(r.node)),
+        );
+        roots
     }
 
-    fn covered_at(&self, id: u32, facts: Option<&Facts>) -> bool {
+    /// Authored inertness, including inheritance across the tree up to a sheet boundary.
+    pub fn authored_inert(&self, node: u32) -> bool {
+        self.inert_reading_skipping(node, None, self.has_authored_inert(), false, None)
+    }
+
+    fn has_coverage(&self) -> bool {
+        self.has_covered() || !self.covered.is_empty()
+    }
+
+    fn covered_at(&self, id: u32, facts: Option<&Facts>, _skip: Option<u32>) -> bool {
         #[cfg(exact_native)]
-        if (facts.is_some() || !Covered::of(&self.sides).is_empty())
+        if _skip != Some(id)
+            && (facts.is_some() || self.has_covered())
             && input_read(facts, || self.row::<Covered>(id)).is_some_and(|(r, _)| r.whole != 0)
         {
             return true;
@@ -283,6 +279,7 @@ impl Snapshot {
                         id,
                         facts,
                         self.authored_inert != 0,
+                        self.has_coverage(),
                         Some(item.bar),
                     );
                 }
@@ -303,6 +300,7 @@ impl Snapshot {
                         id,
                         facts,
                         self.authored_inert != 0,
+                        self.has_coverage(),
                         Some(item.header),
                     );
                 }
@@ -331,7 +329,8 @@ impl Snapshot {
         let (mut out, mut stack) = (vec![], vec![node]);
         while let Some(id) = stack.pop() {
             visit();
-            if let Some(item) = self.items.get(&id).filter(|_| !live || !self.covered_at(id, None))
+            if let Some(item) =
+                self.items.get(&id).filter(|_| !live || !self.covered_at(id, None, None))
             {
                 stack.extend(item.children.iter().rev());
                 out.push(id);
@@ -349,7 +348,7 @@ impl Snapshot {
         let (mut out, mut stack) = (vec![], vec![(node, inherited)]);
         while let Some((id, inherited)) = stack.pop() {
             visit();
-            let Some(item) = self.item(id).filter(|_| !self.covered_at(id, None)) else {
+            let Some(item) = self.item(id).filter(|_| !self.covered_at(id, None, None)) else {
                 continue;
             };
             let inert = self.authored_in_walk(item, inherited);
@@ -472,7 +471,7 @@ impl Snapshot {
     ) -> Option<u32> {
         #[cfg(test)]
         visit();
-        let item = self.item(id).filter(|_| !self.covered_at(id, None))?;
+        let item = self.item(id).filter(|_| !self.covered_at(id, None, None))?;
         let inert = self.authored_inert != 0 && self.authored_in_walk(item, inherited);
         if inert && self.modals.is_empty() {
             return None;
