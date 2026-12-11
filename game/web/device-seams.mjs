@@ -177,11 +177,13 @@ export function deviceSeams(sources, game) {
   world = epoch;
   ${bridgeRestore}
   if (replaced) {
-    ${game.gamepad ? `put(encode([...pads].map(([id, pad]) => [id, pad.buttons]), {seq: {array: [2, 'U32']}}));
+    // The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
+    ${game.gamepad ? `const sample = {keys: [...physical.Key], actions: [...physical.Action], buttons: [...physical.Button], pads: [...pads].map(([id, pad]) => [id, pad.buttons])};
+    put(encode(sample, {record: [['keys', {seq: 'Str'}], ['actions', {seq: 'Str'}], ['buttons', {seq: 'U32'}], ['pads', {seq: {array: [2, 'U32']}}]]}));
     try { invoke('devices_pad_resume'); } catch (error) { if (wasm.panicked(pointer)) throw error; }
-    ` : ''}// The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
-    for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }
-    ${game.gamepad ? 'for (const [id, pad] of pads) for (const [axis, value] of pad.axes) try { invoke("devices_pad_axis", id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }\n    ' : ''}${game.pointerLock ? 'pointerWanted(true);' : ''}
+    for (const [id, pad] of pads) for (const [axis, value] of pad.axes) try { invoke('devices_pad_axis', id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }` :
+    'for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }'}
+    ${game.pointerLock ? 'pointerWanted(true);' : ''}
   }`],
     );
   }

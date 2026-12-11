@@ -89,23 +89,40 @@ fn standard_pad_up_and_east_reach_the_beacon_like_w_and_e() {
     );
 }
 
+// Match the worker's snapshot of keys, page actions, pointer buttons and pads.
+fn resume(game: &mut exact_game_web::Session, using_key: bool) -> u32 {
+    let keys = if using_key {
+        vec![String::from("KeyE")]
+    } else {
+        vec![]
+    };
+    game.bytes = data::encode(&keys);
+    game.bytes.extend(data::encode(&Vec::<String>::new()));
+    game.bytes.extend(data::encode(&Vec::<u32>::new()));
+    let mask = if using_key { 0 } else { 1 << 1 };
+    game.bytes.extend(data::encode(&vec![[3_u32, mask]]));
+    devices::pad_resume(game)
+}
+
 #[test]
-fn a_live_east_button_absent_from_the_save_still_lights_the_beacon() {
+fn a_live_east_button_or_e_absent_from_the_save_still_lights_the_beacon() {
     let mut game = page();
     assert_eq!(key(&mut game, "KeyW", true), 0);
     run(&mut game, 90);
     assert_eq!(key(&mut game, "KeyW", false), 0);
     assert_eq!(game.save(), 0);
-    game.bytes = game.output.clone();
-    assert_eq!(game.load(), 0);
-    game.bytes = data::encode(&vec![[3_u32, 1 << 1]]);
-    assert_eq!(devices::pad_resume(&mut game), 0);
-    run(&mut game, 1);
-    assert_eq!(lit(&mut game), Some(90));
+    let save = game.output.clone();
+    for using_key in [false, true] {
+        game.bytes = save.clone();
+        assert_eq!(game.load(), 0);
+        assert_eq!(resume(&mut game, using_key), 0, "{}", game.message);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), Some(90));
+    }
 }
 
 #[test]
-fn a_held_east_button_does_not_light_the_beacon_again_on_load() {
+fn a_held_east_button_or_a_switch_to_e_does_not_light_the_beacon_again_on_load() {
     let mut game = page();
     assert_eq!(devices::pad_join(&mut game, 3), 0);
     assert_eq!(devices::pad_button(&mut game, 3, 1, true), 0);
@@ -117,17 +134,22 @@ fn a_held_east_button_does_not_light_the_beacon_again_on_load() {
     run(&mut game, 1);
     assert_eq!(lit(&mut game), None);
     let uninterrupted = game.shared().hash().unwrap();
-    game.bytes = save;
-    assert_eq!(game.load(), 0);
-    game.bytes = data::encode(&vec![[3_u32, 1 << 1]]);
-    assert_eq!(devices::pad_resume(&mut game), 0);
-    run(&mut game, 1);
-    assert_eq!(lit(&mut game), None);
-    assert_eq!(game.shared().hash().unwrap(), uninterrupted);
-    assert_eq!(devices::pad_button(&mut game, 3, 1, false), 0);
-    assert_eq!(devices::pad_button(&mut game, 3, 1, true), 0);
-    run(&mut game, 1);
-    assert_eq!(lit(&mut game), Some(91));
+    for using_key in [false, true] {
+        game.bytes = save.clone();
+        assert_eq!(game.load(), 0);
+        assert_eq!(resume(&mut game, using_key), 0, "{}", game.message);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), None);
+        assert_eq!(game.shared().hash().unwrap(), uninterrupted);
+        if using_key {
+            assert_eq!(key(&mut game, "KeyE", false), 0);
+        } else {
+            assert_eq!(devices::pad_button(&mut game, 3, 1, false), 0);
+        }
+        assert_eq!(devices::pad_button(&mut game, 3, 1, true), 0);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), Some(91));
+    }
 }
 
 #[test]
@@ -140,8 +162,7 @@ fn a_refused_east_press_on_load_still_releases_every_saved_action() {
     assert_eq!(game.save(), 0);
     game.bytes = game.output.clone();
     assert_eq!(game.load(), 0);
-    game.bytes = data::encode(&vec![[3_u32, 1 << 1]]);
-    assert_eq!(devices::pad_resume(&mut game), 1);
+    assert_eq!(resume(&mut game, false), 1);
     assert!(game.message.contains("act"), "{}", game.message);
     run(&mut game, 1);
     assert!(game.shared().read(|sim| sim.holding().is_empty()).unwrap());

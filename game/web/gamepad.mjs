@@ -5,9 +5,7 @@ export function poll(send, signal, env = globalThis, active = () => true, report
   const leave = index => {
     if (state.delete(index)) send({ name: 'PadLeave', 0: index });
   };
-  const reset = () => {
-    for (const index of state.keys()) leave(index);
-  };
+  const reset = () => state.forEach((_, index) => leave(index));
   const standard = pad => pad?.connected && pad.mapping === 'standard';
   const sample = ({ index, id, buttons, axes }) => {
     if (state.get(index)?.id !== id) leave(index);

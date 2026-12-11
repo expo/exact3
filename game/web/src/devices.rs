@@ -10,6 +10,7 @@ use exact_game_core::data::{self, DecodeError};
 use exact_game_core::{Player, PointerPhase, ViewId};
 use exact_game_session::{
     refusal, At, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Held, Pad, PointerButton,
+    Refusal,
 };
 
 /// Installs the device rules under `bindings`, the game's statement of them.
@@ -23,24 +24,15 @@ pub fn install_with_wheel<const WHEEL: bool>(s: &mut Session, bindings: Bindings
     s.done(done)
 }
 
+type Apply<T> = fn(&mut exact_game_session::Session<()>, T) -> Result<(), Refusal>;
+
 #[inline(always)]
-fn admit<T: 'static>(
-    s: &mut Session,
-    value: T,
-    apply: fn(&mut exact_game_session::Session<()>, T) -> Result<(), exact_game_session::Refusal>,
-) -> Result<(), exact_game_session::Refusal> {
+fn admit<T: 'static>(s: &mut Session, value: T, apply: Apply<T>) -> Result<(), Refusal> {
     s.shared().healthy()?;
     match s.take_stamp() {
         Some(at_ms) if s.world().is_some() => {
-            type Pair<T> = (
-                T,
-                fn(
-                    &mut exact_game_session::Session<()>,
-                    T,
-                ) -> Result<(), exact_game_session::Refusal>,
-            );
             s.enqueue_deferred(at_ms, (value, apply), |session, data| {
-                let (v, f) = *data.downcast::<Pair<T>>().expect("device payload");
+                let (v, f) = *data.downcast::<(T, Apply<T>)>().expect("device payload");
                 f(session, v)
             });
             Ok(())
@@ -49,35 +41,40 @@ fn admit<T: 'static>(
     }
 }
 
+fn invalid_control(s: &mut Session, what: &'static str) -> Refusal {
+    s.take_stamp();
+    refusal::decode_error(invalid(0, what))
+}
+
+fn text(s: &mut Session, what: &'static str) -> Result<String, Refusal> {
+    String::from_utf8(std::mem::take(&mut s.bytes)).map_err(|_| invalid_control(s, what))
+}
+
 /// A key, by the W3C `code` the input bytes hold, went down or up.
 pub fn key(s: &mut Session, down: bool) -> u32 {
-    let code = String::from_utf8(std::mem::take(&mut s.bytes));
-    let done = code
-        .map_err(|_| {
-            s.take_stamp();
-            refusal::decode_error(invalid(0, "a key's code"))
+    let done = text(s, "a key's code").and_then(|code| {
+        admit(s, (code, down), |sh, (c, d)| {
+            sh.device(DeviceEvent::Key(c, d))
         })
-        .and_then(|code| {
-            admit(s, (code, down), |sh, (c, d)| {
-                sh.device(DeviceEvent::Key(c, d))
-            })
-        });
+    });
     s.done(done)
 }
 
-/// A pointer button, by the page's number for it (0 left, 1 middle, 2 right,
-/// 3 back, 4 forward), went down or up.
-pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
+fn pointer_button(s: &mut Session, code: u32) -> Result<PointerButton, Refusal> {
     use PointerButton::{Back, Forward, Left, Middle, Right};
-    let done = match [Left, Middle, Right, Back, Forward].get(button as usize) {
-        Some(&button) => admit(s, (button, down), |sh, (b, d)| {
+    [Left, Middle, Right, Back, Forward]
+        .get(code as usize)
+        .copied()
+        .ok_or_else(|| invalid_control(s, "a pointer button"))
+}
+
+/// A pointer button by its DOM number, down or up.
+pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
+    let done = pointer_button(s, button).and_then(|button| {
+        admit(s, (button, down), |sh, (b, d)| {
             sh.device(DeviceEvent::Button(b, d))
-        }),
-        None => {
-            s.take_stamp();
-            Err(refusal::decode_error(invalid(0, "a pointer button")))
-        }
-    };
+        })
+    });
     s.done(done)
 }
 
@@ -96,10 +93,7 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
             };
             admit(s, at, |sh, at| sh.device(DeviceEvent::Pointer(at)))
         }
-        None => {
-            s.take_stamp();
-            Err(refusal::decode_error(invalid(0, "a pointer's phase")))
-        }
+        None => Err(invalid_control(s, "a pointer's phase")),
     };
     s.done(done)
 }
@@ -108,17 +102,11 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
 /// the action the input bytes hold, held or let go: the world holds the action
 /// while the control or a key bound to it does.
 pub fn action(s: &mut Session, down: bool) -> u32 {
-    let name = String::from_utf8(std::mem::take(&mut s.bytes));
-    let done = name
-        .map_err(|_| {
-            s.take_stamp();
-            refusal::decode_error(invalid(0, "an action's name"))
+    let done = text(s, "an action's name").and_then(|name| {
+        admit(s, (name, down), |sh, (n, d)| {
+            sh.device(DeviceEvent::Action(n, d))
         })
-        .and_then(|name| {
-            admit(s, (name, down), |sh, (n, d)| {
-                sh.device(DeviceEvent::Action(n, d))
-            })
-        });
+    });
     s.done(done)
 }
 
@@ -136,9 +124,7 @@ pub fn rebind(s: &mut Session) -> u32 {
     rebind_with_wheel::<true>(s)
 }
 
-fn available<const WHEEL: bool>(
-    bindings: Bindings,
-) -> Result<Bindings, exact_game_session::Refusal> {
+fn available<const WHEEL: bool>(bindings: Bindings) -> Result<Bindings, Refusal> {
     if !WHEEL && bindings.wants_wheel(Player(0)) {
         return Err(refusal::wheel_unavailable());
     }
@@ -159,14 +145,11 @@ pub fn rebind_with_wheel<const WHEEL: bool>(s: &mut Session) -> u32 {
 /// Player zero's bindings from rows, one a line: a target and one control binds
 /// an action (`act KeyF`); a target and four keys, up, down, left and right,
 /// bind an axis (`move KeyI KeyK KeyJ KeyL`). Rows of one target add to it.
-pub fn rows(text: &[u8]) -> Result<Bindings, exact_game_session::Refusal> {
+pub fn rows(text: &[u8]) -> Result<Bindings, Refusal> {
     rows_with(text, None)
 }
 
-fn rows_with(
-    text: &[u8],
-    previous: Option<&Bindings>,
-) -> Result<Bindings, exact_game_session::Refusal> {
+fn rows_with(text: &[u8], previous: Option<&Bindings>) -> Result<Bindings, Refusal> {
     let mut bindings = Bindings::new();
     let mut at = 0;
     for (row, line) in (1..).zip(text.split(|b| *b == b'\n')) {
@@ -282,20 +265,33 @@ pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
 }
 
 fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
-    let sample = sample.ok_or_else(|| {
-        s.take_stamp();
-        refusal::decode_error(invalid(0, "a standard gamepad sample"))
-    });
+    let sample = sample.ok_or_else(|| invalid_control(s, "a standard gamepad sample"));
     let done = sample.and_then(|pad| admit(s, (index, pad), |sh, (i, pad)| sh.host_pad(i, pad)));
     s.done(done)
 }
 
-/// A row holds one connected pad's index and its standard button mask.
+#[derive(Clone, exact_game_core::Data)]
+struct Physical {
+    #[data(owned)]
+    keys: Vec<String>,
+    #[data(owned)]
+    actions: Vec<String>,
+    #[data(owned)]
+    buttons: Vec<u32>,
+    #[data(owned)]
+    pads: Vec<[u32; 2]>,
+}
+
+/// All digital controls form one sample. A key can take over a pad's action.
 pub fn pad_resume(s: &mut Session) -> u32 {
-    let rows = data::decode::<Vec<[u32; 2]>>(&s.bytes);
-    let done = rows.map_err(refusal::decode_error).and_then(|rows| {
-        let mut held = Vec::new();
-        for [index, bits] in rows {
+    let sample = data::decode::<Physical>(&s.bytes).map_err(refusal::decode_error);
+    let done = sample.and_then(|sample| {
+        let mut held: Vec<_> = sample.keys.into_iter().map(Held::Key).collect();
+        held.extend(sample.actions.into_iter().map(Held::Action));
+        for button in sample.buttons {
+            held.push(Held::Button(pointer_button(s, button)?));
+        }
+        for [index, bits] in sample.pads {
             held.push(Held::Pad(index, Player(0)));
             for (i, &button) in GamepadButton::ALL.iter().enumerate() {
                 if bits & (1 << i) != 0 {

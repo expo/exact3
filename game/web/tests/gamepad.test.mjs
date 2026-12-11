@@ -71,7 +71,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
 });
 
 async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
-  let next, epoch = 0;
+  let next, snapshot, epoch = 0;
   const calls = [], resumed = [], replacements = [];
   const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
   const pads = [null, null, null, pad];
@@ -90,11 +90,10 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
         if (data.type === 'pointerWanted') replacements.push(data.world);
         else receive(data);
       },
-      wasm: memory => ({
+      wasm: () => ({
         input() { calls.push(['synthetic action']); return 0; },
         devices_pad_resume() {
-          const count = new DataView(memory.buffer).getUint32(8192, true);
-          resumed.push([...new Uint32Array(memory.buffer, 8196, count * 2)]);
+          resumed.push(snapshot);
           return refuseRestored === 'button' && epoch ? 1 : 0;
         },
         devices_epoch: () => epoch,
@@ -112,7 +111,10 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
       }),
     }),
   });
-  page.worker.port.env.encode = encode;
+  page.worker.port.env.encode = (value, shape) => {
+    snapshot = value;
+    return encode(value, shape);
+  };
   const sample = async () => {
     assert(next, 'page schedules the next pad sample');
     next();
@@ -121,6 +123,7 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
   return { ...page, calls, resumed, replacements, pad, pads, sample, polling: () => !!next };
 }
 
+const sampleOf = (pads, keys = [], actions = [], buttons = []) => ({keys, actions, buttons, pads});
 const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
 
 for (const refuseRestored of ['stick', 'button']) {
@@ -134,6 +137,20 @@ for (const refuseRestored of ['stick', 'button']) {
     await p.game.close();
   });
 }
+
+test('a replacement reconciles all physical action sources together', async () => {
+  const p = await controllerPage();
+  p.pad.buttons.push({pressed: true});
+  await p.sample();
+  p.canvas.dispatch('keydown', {code: 'KeyE'});
+  p.canvas.dispatch('pointerdown', {pointerId: 1, buttons: 2, clientX: 30, clientY: 40});
+  await p.game.press('act');
+  p.pad.buttons[1].pressed = false;
+  await p.sample();
+  await p.game.load([]);
+  assert.deepEqual(p.resumed, [sampleOf([[3, 1]], ['KeyE'], ['act'], [2])]);
+  await p.game.close();
+});
 
 test('a replacement at the same index releases the old pad even if its mapping changes', async () => {
   const p = await controllerPage();
@@ -156,16 +173,18 @@ async function heldAcrossLoad(pointerLock, mutate) {
     assert.deepEqual(p.calls.splice(0), [['join', 3], ...down]);
     await Promise.all([p.game.load([]), p.game.advance(1)]);
     assert.deepEqual(p.calls.splice(0), [['load'], down[1], ['tick']]);
+    p.canvas.dispatch('keydown', {code: 'Space'});
     p.pad.buttons[0].pressed = false;
     await p.sample();
     await p.game.load([]);
     assert.deepEqual(p.calls.splice(0), [['button', 3, 0, 0], ['load'], down[1]]);
+    p.canvas.dispatch('keyup', {code: 'Space'});
     p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
     p.pads[3] = null;
     await p.sample();
     await p.game.load([]);
     assert.deepEqual(p.calls, [['leave', 3], ['load']]);
-    assert.deepEqual(p.resumed, [[3, 1], [3, 0], []]);
+    assert.deepEqual(p.resumed, [sampleOf([[3, 1]]), sampleOf([[3, 0]], ['Space']), sampleOf([])]);
   } finally {
     await p.game.close();
   }
@@ -203,7 +222,7 @@ test('blur, leaving the game, hiding and suspension stop input and resample on r
     await p.sample();
     await p.game.load([]);
     assert.deepEqual(p.calls.splice(0), [['load']], loss);
-    assert.deepEqual(p.resumed.pop(), [], loss);
+    assert.deepEqual(p.resumed.pop(), sampleOf([]), loss);
     p.pad.axes[0] = 0.75;
     p.doc.activeElement = p.canvas;
     p.doc.hidden = false;

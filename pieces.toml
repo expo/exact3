@@ -1174,6 +1174,7 @@ grow = [
     [-2, "Share host gamepad admission and retain pending releases on refused loads (LLP 1226.002 D3)."],
     [-4, "Embed the controller poller and restore physical levels only on opted-in pages (LLP 1226.002 D3)."],
     [15, "Resume connected controllers and their button masks together before restoring stick levels (LLP 1226.002 D3)."],
+    [-8, "Share input decoding and resume keys, buttons and page actions together with gamepads (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
