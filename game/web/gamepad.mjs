@@ -6,9 +6,10 @@ export function poll(send, signal, env = globalThis, active = () => true, report
   const leave = (index, source) => state.delete(index) && send({ name: 'PadLeave', 0: index }, source);
   const reset = () => state.forEach((_, index) => leave(index));
   let frame;
-  const step = (source, schedule = false) => {
+  const step = (disconnect, schedule = false) => {
     if (signal.aborted) return;
-    const standard = pad => pad?.connected && pad.mapping === 'standard' && pad !== source?.gamepad;
+    const source = {timeStamp: performance.now()};
+    const standard = pad => pad?.connected && pad.mapping === 'standard' && pad !== disconnect?.gamepad;
     let pads;
     try { pads = active() ? env.navigator.getGamepads() : []; }
     catch (error) {
@@ -17,8 +18,7 @@ export function poll(send, signal, env = globalThis, active = () => true, report
     }
     // Admit new owners before releasing old ones, regardless of controller order.
     const releases = [];
-    for (const pad of pads) if (standard(pad)) {
-      const { index, buttons, axes } = pad;
+    for (const [index, pad] of pads.entries()) if (standard(pad)) {
       if (!state.has(index)) {
         state.set(index, new Float64Array(BUTTONS + AXES));
         send({ name: 'PadJoin', 0: index }, source);
@@ -30,9 +30,9 @@ export function poll(send, signal, env = globalThis, active = () => true, report
         const event = { name, 0: index, 1: control, 2: value };
         if (value === false) releases.push(event); else send(event, source);
       };
-      for (let i = 0; i < BUTTONS; i++) change(i, 'PadButton', i, !!buttons[i]?.pressed);
+      for (let i = 0; i < BUTTONS; i++) change(i, 'PadButton', i, !!pad.buttons[i]?.pressed);
       for (let i = 0; i < AXES; i++) {
-        const value = i < 4 ? axes[i] : buttons[i + 2]?.value;
+        const value = i < 4 ? pad.axes[i] : pad.buttons[i + 2]?.value;
         change(BUTTONS + i, 'PadAxis', i, Number.isFinite(value) ? value : 0);
       }
     }
@@ -40,7 +40,7 @@ export function poll(send, signal, env = globalThis, active = () => true, report
     for (const i of state.keys()) if (!standard(pads[i])) leave(i, source);
     if (schedule) frame = env.requestAnimationFrame?.(tick);
   };
-  const tick = () => step({timeStamp: performance.now()}, true);
+  const tick = () => step(undefined, true);
   env.addEventListener('gamepaddisconnected', step, { signal });
   signal.addEventListener('abort', () => env.cancelAnimationFrame?.(frame), { once: true });
   tick();

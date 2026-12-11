@@ -67,7 +67,7 @@ export async function devicePage({ pointerLock = false, wheel = true, bridge = f
     }
     terminate() { this.terminated = true; }
   }
-  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance, actions: ['act'],
+  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance: browser.performance ?? performance, actions: ['act'],
     record: (type, data) => ({ type, ...data }), console: { error() {} }, ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target() };
   const open = compile(mutate(built['./host.mjs']), env, 'open');
   const game = await open(canvas, { held, onError() {}, ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });

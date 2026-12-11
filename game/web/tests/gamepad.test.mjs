@@ -83,15 +83,16 @@ test('Grey box delivers the poller in its host and other games omit both halves'
   }
 });
 
-async function controllerPage({ pointerLock = true, refuseRestored = false, missing, mutate = source => source } = {}) {
+async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseRestored = false, missing, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
   const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
   const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
   const pads = [null, null, null, pad];
   const page = await devicePage({
-    pointerLock, gamepad: true, bridge: true,
+    pointerLock, gamepad: true, bridge: true, held,
     browser: {
+      performance: { timeOrigin: performance.timeOrigin, now },
       navigator: { getGamepads: () => pads },
       requestAnimationFrame(fn) {
         assert.equal(next, undefined, 'one pending poll per page');
@@ -198,14 +199,38 @@ test('disconnect samples a new owner before releasing the old pad', async () => 
 });
 
 test('releasing E between frames lets a newly held East take over at the same timestamp', async () => {
-  const p = await controllerPage();
+  let time = 0;
+  const p = await controllerPage({held: false, now: () => time});
   try {
     p.canvas.dispatch('keydown', {code: 'KeyE', timeStamp: 10});
+    time = 25;
     p.clear();
     p.pad.buttons[1] = {pressed: true};
     p.canvas.dispatch('keyup', {code: 'KeyE', timeStamp: 20});
     await turns();
-    assert.deepEqual(p.sent.map(m => [m.event.name, m.at]), [['PadButton', 20], ['Key', 20]]);
+    assert.deepEqual(p.sent.map(m => [m.event.name, m.at]), [['PadButton', 25], ['Key', 25]]);
+  } finally {
+    await p.game.close();
+  }
+});
+
+test('late pointer and disconnect callbacks cannot put new controller levels before old ones', async () => {
+  let time = 0;
+  const p = await controllerPage({held: false, now: () => time});
+  try {
+    p.canvas.dispatch('pointerdown', {pointerId: 1, buttons: 1, timeStamp: 10});
+    p.clear();
+    time = 20;
+    p.pad.axes[0] = -1;
+    await p.sample();
+    time = 25;
+    p.pad.axes[0] = 0;
+    p.canvas.dispatch('pointerup', {pointerId: 1, buttons: 0, timeStamp: 15});
+    time = 30;
+    p.win.dispatch('gamepaddisconnected', {gamepad: p.pad, timeStamp: 16});
+    await turns();
+    const changes = p.sent.filter(m => m.event?.name !== 'Pointer');
+    assert.deepEqual(changes.map(m => [m.event.name, m.at]), [['PadAxis', 20], ['PadAxis', 25], ['Button', 25], ['PadLeave', 30]]);
   } finally {
     await p.game.close();
   }

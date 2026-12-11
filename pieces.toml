@@ -1178,6 +1178,7 @@ grow = [
     [-8, "Share input decoding and resume keys, buttons and page actions together with gamepads (LLP 1226.002 D3)."],
     [1, "Import the generated gamepad shape only on opted-in pages (LLP 1226.002 D3)."],
     [-1, "Reconcile standard controllers by occupied browser slot (LLP 1226.002 D3)."],
+    [1, "Order controller samples and delayed releases on the live page clock (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

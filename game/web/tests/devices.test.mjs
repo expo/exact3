@@ -7,10 +7,11 @@ import { NIGHTLY, games, wireMode } from '../build.mjs';
 import { encode } from '../wire.mjs';
 import { cargoArtifact, compilerCache } from '../../scripts/artifact.mjs';
 import { assertDeviceExports, assertNoDeviceRules, assertOneCallDriver, DEVICE_EXPORTS } from './devices.mjs';
+import { devicePage } from './device-harness.mjs';
 
 const wasmNames = wasm => demangle(inspectWasm(wasm).functions.map(f => f.name));
 
-test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', async () => {
+async function buildGreybox() {
   const game = games.greybox;
   const args = ['--manifest-path', 'game/Cargo.toml', '-p', game.package];
   const child = Bun.spawn(['cargo', 'run', '--quiet', ...args, '--example', 'schema'], { stdout: 'pipe', stderr: 'inherit' });
@@ -21,33 +22,81 @@ test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', 
   const decode = new Function(reader.replaceAll('export ', '') + '\nreturn decode;')();
   const file = await cargoArtifact(['build', ...args, '--lib', '--release', '--target', 'wasm32-unknown-unknown'],
     { name: game.package.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' });
-  const { instance: { exports: wasm } } = await WebAssembly.instantiate(await readFile(file));
-  assertDeviceExports(game, Object.keys(wasm));
+  const module = await WebAssembly.compile(await readFile(file));
+  assertDeviceExports(game, WebAssembly.Module.exports(module).map(e => e.name));
+  const start = [...encode(game.start({}), argumentsShape), ...encode(seed, 'U64')];
+  return {module, start, gamepadShape, decode, input};
+}
+
+let builtGreybox;
+async function greyboxSession(check) {
+  const {module, start, gamepadShape, decode, input} = await (builtGreybox ??= buildGreybox());
+  const {exports: wasm} = await WebAssembly.instantiate(module);
   const session = wasm.session_new(1, 1n);
   const put = bytes => {
     const at = wasm.allocate(session, bytes.length);
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
   };
   try {
-    put([...encode(game.start({}), argumentsShape), ...encode(seed, 'U64')]);
+    put(start);
     assert.equal(wasm.make(session), 0);
     assert.equal(wasm.attach(session, 0, 640, 360, 1), 0);
     assert.equal(wasm.devices_install(session), 0);
-    const sample = { keys: ['KeyE'], actions: ['act'], buttons: [2], pads: [[3, 1]] };
-    const bytes = encode(sample, gamepadShape);
-    put(bytes.slice(0, -2));
-    assert.equal(wasm.devices_pad_resume(session), 1, 'a truncated pad mask must fail');
-    put(bytes);
-    assert.equal(wasm.devices_pad_resume(session), 0);
-    assert.equal(wasm.advance(session, 1n), 0);
-    assert.equal(wasm.bridge_holding(session), 0);
-    const held = new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session));
-    const presses = decode(held, {seq: input}).filter(e => e.kind.name === 'Pressed');
-    assert.deepEqual(presses.map(e => e.kind[0]).sort(), ['act', 'jump']);
+    const holding = () => {
+      assert.equal(wasm.bridge_holding(session), 0);
+      const held = new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session));
+      return decode(held, {seq: input}).map(e => e.kind);
+    };
+    await check({wasm, session, put, gamepadShape, holding});
   } finally {
     wasm.session_free(session);
   }
-}, 600_000);
+}
+
+test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', () => greyboxSession(({wasm, session, put, gamepadShape, holding}) => {
+  const sample = { keys: ['KeyE'], actions: ['act'], buttons: [2], pads: [[3, 1]] };
+  const bytes = encode(sample, gamepadShape);
+  put(bytes.slice(0, -2));
+  assert.equal(wasm.devices_pad_resume(session), 1, 'a truncated pad mask must fail');
+  put(bytes);
+  assert.equal(wasm.devices_pad_resume(session), 0);
+  assert.equal(wasm.advance(session, 1n), 0);
+  const presses = holding().filter(kind => kind.name === 'Pressed');
+  assert.deepEqual(presses.map(kind => kind[0]).sort(), ['act', 'jump']);
+}), 600_000);
+
+test('Grey box Wasm accepts a live stick release sampled by a delayed keyup in order', () => greyboxSession(async ({wasm, session, holding}) => {
+  let time = 0, frame;
+  const pad = {index: 0, connected: true, mapping: 'standard', buttons: [], axes: [0, 0]};
+  const page = await devicePage({gamepad: true, held: false, browser: {
+    performance: {now: () => time, timeOrigin: performance.timeOrigin},
+    navigator: {getGamepads: () => [pad]},
+    requestAnimationFrame(fn) { frame = fn; },
+  }});
+  try {
+    assert.equal(wasm.live(session, 0), 0);
+    assert.equal(wasm.devices_pad_join(session, 0), 0);
+    page.canvas.dispatch('keydown', {code: 'KeyQ', timeStamp: 10});
+    time = 20;
+    pad.axes[1] = -1;
+    frame();
+    time = 25;
+    pad.axes[1] = 0;
+    page.canvas.dispatch('keyup', {code: 'KeyQ', timeStamp: 15});
+    const axes = page.sent.filter(m => m.event?.name === 'PadAxis');
+    assert.deepEqual(axes.map(m => m.event[2]), [-1, 0]);
+    for (const {at, event} of axes) {
+      wasm.stamp(session, at);
+      assert.equal(wasm.devices_pad_axis(session, event[0], event[1], event[2]), 0);
+    }
+    assert.equal(wasm.live(session, 34), 0);
+    assert.equal(wasm.next_tick(session), 2n);
+    const move = holding().find(kind => kind.name === 'Axis' && kind[0] === 'move');
+    assert.deepEqual(move?.[1] ?? [0, 0], [0, 0]);
+  } finally {
+    await page.game.close();
+  }
+}), 600_000);
 
 // Each game's page under the pinned nightly and under stable, by name, where its
 // delivery build leaves its named wasm.
