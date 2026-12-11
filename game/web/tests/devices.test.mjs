@@ -65,6 +65,31 @@ test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', 
   assert.deepEqual(presses.map(kind => kind[0]).sort(), ['act', 'jump']);
 }), 600_000);
 
+test('Grey box Wasm accepts a queued release after a live controller press exceeds the saved limit', () => greyboxSession(({wasm, session, put, gamepadShape, holding}) => {
+  for (let i = 0; i < 256; i++) {
+    put(new TextEncoder().encode('z' + i));
+    assert.equal(wasm.devices_action(session, 1), 0);
+  }
+  assert.equal(wasm.advance(session, 1n), 0);
+  assert.equal(wasm.save(session), 0);
+  put(new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session)).slice());
+  assert.equal(wasm.load(session), 0);
+  put(encode({keys: [], actions: [], buttons: [], pads: [[3, 0]]}, gamepadShape));
+  assert.equal(wasm.devices_pad_resume(session), 0);
+  assert.equal(wasm.live(session, 0), 0);
+  for (const down of [1, 0]) {
+    wasm.stamp(session, 10 - down);
+    assert.equal(wasm.devices_pad_button(session, 3, 1, down), 0);
+  }
+  assert.equal(wasm.live(session, 17), 1);
+  const bytes = new Uint8Array(wasm.memory.buffer, wasm.message(session), wasm.message_len(session));
+  assert.equal(new TextDecoder().decode(bytes.subarray(1, 6)), 'E0160');
+  assert.equal(wasm.panicked(session), 0);
+  assert.equal(wasm.live(session, 34), 0);
+  assert.equal(wasm.next_tick(session), 2n);
+  assert.deepEqual(holding(), []);
+}), 600_000);
+
 test('Grey box Wasm accepts a live stick release sampled by a delayed keyup in order', () => greyboxSession(async ({wasm, session, holding}) => {
   let time = 0, frame;
   const pad = {index: 0, connected: true, mapping: 'standard', buttons: [], axes: [0, 0]};

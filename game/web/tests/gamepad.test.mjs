@@ -83,7 +83,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
   }
 });
 
-async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseSample = false, refuseRestored = false, missing, mutate = source => source } = {}) {
+async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseSample = false, refuseRestored = false, live, missing, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
   const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
@@ -109,7 +109,8 @@ async function controllerPage({ pointerLock = true, held = true, now = () => 0, 
         if (data.type === 'pointerWanted') replacements.push(data.world);
         else receive(data);
       },
-      wasm: () => ({
+      wasm: (_, output) => ({
+        ...(live ? {live: () => live(output)} : {}),
         input() { calls.push(['synthetic action']); return 0; },
         devices_pad_resume() {
           resumed.push(snapshot);
@@ -276,13 +277,51 @@ test('a refused East press before a load reports once and leaves the replacement
   }
 });
 
+test('a deferred controller refusal reports once, leaves requests alone and schedules the next live tick', async () => {
+  let turnsRun = 0;
+  const p = await controllerPage({held: false, live(output) {
+    if (++turnsRun === 1) return 1;
+    output(Uint8Array.of(2, 0, 0, 0, 0, 1, 0, 0, 0));
+    return 0;
+  }});
+  try {
+    await p.game.load([]);
+    p.pad.buttons[1] = {pressed: true};
+    await p.sample();
+    p.worker.port.frame();
+    await p.game.barrier();
+    assert.equal(p.errors.length, 1);
+    assert(p.polling());
+    p.worker.port.frame();
+    await p.game.barrier();
+    assert.equal(turnsRun, 2);
+    p.pad.buttons[1].pressed = false;
+    await p.sample();
+    assert.deepEqual(p.calls.at(-1), ['button', 3, 1, 0]);
+    assert.equal(p.errors.length, 1);
+  } finally {
+    await p.game.close();
+  }
+});
+
+test('an unexpected live trap still stops the worker and controller polling', async () => {
+  const p = await controllerPage({held: false, live() { throw Error('live trap'); }});
+  p.worker.port.frame();
+  await turns();
+  assert(!p.polling());
+  assert.match(String(p.errors[0]), /live trap/);
+  await p.game.close();
+});
+
 for (const refuseRestored of ['stick', 'button']) {
   test(`a refused ${refuseRestored} cannot undo a completed load`, async () => {
     const p = await controllerPage({ refuseRestored });
     await p.sample();
     p.calls.length = 0;
     await p.game.load([]);
-    assert.deepEqual(p.calls, [['load'], down[1]]);
+    await p.game.advance(1);
+    assert.equal(p.errors.length, 1);
+    assert.deepEqual(p.calls, [['load'], down[1], ['tick']]);
     assert.equal(p.replacements.at(-1), 1);
     await p.game.close();
   });

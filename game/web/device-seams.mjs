@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { poll } from './gamepad.mjs';
 
 export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(${game.gamepad ? 'error => !error.reported && report(error)' : 'failure'});
-  // The keys whose down was sent, each owed its up; the one pointer whose contact is admitted, from its down on the canvas to its
-  // up, cancel or lost capture, its last position and the buttons it holds (\`buttons\`' bits, which a chord changes with no down
-  // or up of its own, and a touch's move reporting none does not change). Another pointer is not sent until that contact ends.
+  // Each admitted key is owed its up. One pointer owns its contact and button chord until up, cancel or lost capture.
 ${game.pointerLock ? pointerPage(game.wheel) : ''}  const owed = new Set();
   ${game.gamepad ? 'let gamepads, padAt = -Infinity;\n  ' : ''}let owner = null, last = [0, 0], pressed = 0, touch = false;
   const release = e => { ${game.pointerLock ? 'settle(suspended ? "suspend" : "loss"); absolute = false; ' : ''}owed.clear(); owner = null; pressed = 0; BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e); ${game.gamepad ? 'gamepads?.reset(); ' : ''}};
@@ -128,8 +126,7 @@ const PAD_CASES = `else if (Object.hasOwn(padCalls, name)) {
         else if (name === 'PadLeave') pads.delete(index);
         else if (name === 'PadButton') pad.buttons = event[2] ? pad.buttons | (1 << code) : pad.buttons & ~(1 << code);
         else pad.axes[code] = event[2];
-        if (code === undefined) invoke(padCalls[name], index);
-        else invoke(padCalls[name], index, code, +event[2]);
+        invoke(padCalls[name], index, ...(code === undefined ? [] : [code, +event[2]]));
       } `;
 const DEVICE_CASES = game => `case 'device': {
       const event = data.event, name = event.name, at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;
@@ -165,21 +162,26 @@ export function deviceSeams(sources, game) {
     if (type === 'device') data.at = Math.max(data.at, padAt);
     const id = ++sequence, message =`]);
     if (game.gamepad) own.push(['./worker.mjs', 'import { input, argumentsShape', 'import { gamepadShape, input, argumentsShape']);
+    if (game.gamepad) own.push(['./host.mjs', 'const p = pending.get(data.id);', "if (data.id === 0 && data.error) return report(Error(data.error));\n    const p = pending.get(data.id);"]);
+    if (game.gamepad) own.push(['./worker.mjs', "invoke('live', now);", "try { invoke('live', now); } catch (error) { reportInput(error); return schedule(); }"]);
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
       ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down }, at: performance.now() })`],
       ['./host.mjs', 'const { onError: _, ...workerOptions } = options;', `const { onError: _, keyTarget: __, ${game.pointerLock ? 'onPointerLockLost: ___, ' : ''}...workerOptions } = options;`],
-      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? `\nconst pads = new Map(), padCalls = ${JSON.stringify(PAD_CALLS)};` : '') + '\nlet chain = Promise.resolve();'],
+      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? `\nconst pads = new Map(), padCalls = ${JSON.stringify(PAD_CALLS)};
+const reportInput = error => {
+  if (!error.bytes || wasm.panicked(pointer)) throw error;
+  describe(error).then(reason => !stopped && postMessage(record('reply', {id: 0, error: String(reason)}))).catch(fail);
+};` : '') + '\nlet chain = Promise.resolve();'],
       ['./worker.mjs', bridgeRestore, `const epoch = world === undefined ? world : wasm.devices_epoch(pointer);
   const replaced = epoch !== world;
   world = epoch;
   ${bridgeRestore}
   if (replaced) {
-    // The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     ${game.gamepad ? `const sample = {keys: [...physical.Key], actions: [...physical.Action], buttons: [...physical.Button], pads: [...pads].map(([id, pad]) => [id, pad.buttons])};
     put(encode(sample, gamepadShape));
-    try { invoke('devices_pad_resume'); } catch (error) { if (wasm.panicked(pointer)) throw error; }
-    for (const [id, pad] of pads) for (const [axis, value] of pad.axes.entries()) if (value) try { invoke('devices_pad_axis', id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }` :
+    try { invoke('devices_pad_resume'); } catch (error) { reportInput(error); }
+    for (const [id, pad] of pads) for (const [axis, value] of pad.axes.entries()) if (value) try { invoke('devices_pad_axis', id, axis, value); } catch (error) { reportInput(error); }` :
     'for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }'}
     ${game.pointerLock ? 'pointerWanted(true);' : ''}
   }`],

@@ -24,16 +24,14 @@ export function poll(send, signal, env = globalThis, active = () => true, report
         send({ name: 'PadJoin', 0: index }, source);
       }
       const levels = state.get(index);
-      const change = (slot, name, control, value) => {
-        if (levels[slot] === +value) return;
+      for (let slot = 0; slot < levels.length; slot++) {
+        const button = slot < BUTTONS, code = button ? slot : slot - BUTTONS;
+        const raw = button ? !!pad.buttons[code]?.pressed : code < 4 ? pad.axes[code] : pad.buttons[code + 2]?.value;
+        const value = button || Number.isFinite(raw) ? raw : 0;
+        if (levels[slot] === +value) continue;
         levels[slot] = +value;
-        const event = { name, 0: index, 1: control, 2: value };
+        const event = { name: button ? 'PadButton' : 'PadAxis', 0: index, 1: code, 2: value };
         if (value === false) releases.push(event); else send(event, source);
-      };
-      for (let i = 0; i < BUTTONS; i++) change(i, 'PadButton', i, !!pad.buttons[i]?.pressed);
-      for (let i = 0; i < AXES; i++) {
-        const value = i < 4 ? pad.axes[i] : pad.buttons[i + 2]?.value;
-        change(BUTTONS + i, 'PadAxis', i, Number.isFinite(value) ? value : 0);
       }
     }
     for (const event of releases) send(event, source);
