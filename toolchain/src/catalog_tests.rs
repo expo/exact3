@@ -605,3 +605,47 @@ fn seeded_ordinary_update_check_ignores_catalog_and_enrolled_dir_lists_readonly(
     let by_file = list_releases_at(&origin, &root_file, true, true, now).unwrap();
     assert_eq!(by_file.releases, verified.releases);
 }
+
+#[test]
+fn verified_catalog_text_handles_short_and_non_ascii_hashes_without_panicking() {
+    let cat = VerifiedCatalog {
+        domain: "exact.example".into(),
+        channel: "beta".into(),
+        target: "x86_64-unknown-linux-gnu".into(),
+        root_version: 1,
+        head_sequence: 2,
+        head_targets_sha256: "0".repeat(64),
+        issued_at: 100,
+        expires_at: 200,
+        pages_fetched: 1,
+        has_more_pages: false,
+        releases: vec![
+            CatalogReleasePin {
+                sequence: 1,
+                status: CatalogReleaseStatus::Active,
+                signed_at: 100,
+                commit: "short".into(),
+                version: None,
+                core_sha256: "ééééééé".into(),
+                core_bytes: 1024,
+                record_sha256: "0".repeat(64),
+                parts: std::collections::BTreeMap::new(),
+            },
+            CatalogReleasePin {
+                sequence: 2,
+                status: CatalogReleaseStatus::Active,
+                signed_at: 101,
+                commit: "é".repeat(20),
+                version: Some("1.0".into()),
+                core_sha256: "ab".into(),
+                core_bytes: 2048,
+                record_sha256: "0".repeat(64),
+                parts: std::collections::BTreeMap::new(),
+            },
+        ],
+    };
+    let rendered = cat.text();
+    assert!(rendered.contains("short"));
+    assert!(rendered.contains("core=sha256:ééééééé"));
+    assert!(rendered.contains("core=sha256:ab"));
+}

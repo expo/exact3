@@ -1,9 +1,10 @@
 # `exact dev` loopback HTTP server lacks `Host`/`Origin` checks, bounds on `read_line`, symlink refusal, and connection concurrency
 
-**Status:** Open
+**Status:** Closed
 **Systems:** CLI dev HTTP server (`cli/src/ops/dev/server.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Hardened `cli/src/ops/dev/server.rs` with strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, bounded header-line reads under a per-connection deadline, symlink refusal (`symlink_metadata`, canonical root containment, and `O_NOFOLLOW`), bounded concurrent worker handling (`MAX_CONNECTIONS`), and control-character refusal on redirect `Location` headers; added regression tests in `cli/src/ops/dev.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundaries, Copy-paste drift), LLP 1193 D3.2, LLP 1199 D4
 

@@ -484,3 +484,66 @@ fn dev_preflight_complete_payload_fits_max_bytes_and_session_budget_holds() {
         "session_budget_exceeded"
     );
 }
+
+#[test]
+fn dev_preflight_requires_initialize_before_notifications_initialized_and_rejects_huge_u64() {
+    let tmp = TempDir::new("init-order");
+    let mut session = DevPreflightSession::new(tmp.path()).unwrap();
+
+    // notifications/initialized before initialize must NOT initialize the session.
+    assert!(session
+        .handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#)
+        .is_none());
+    let pre: Value = serde_json::from_str(
+        &session
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pre["error"]["code"], -32002);
+
+    // Now initialize properly and verify huge u64 values (which would truncate on 32-bit) are rejected.
+    let _ = session
+        .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#)
+        .unwrap();
+    let bad_limit: Value = serde_json::from_str(
+        &session
+            .handle_line(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "list_contract_files",
+                        "arguments": { "limit": (u32::MAX as u64) + 2 }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bad_limit["error"]["code"], -32602);
+    let bad_max_bytes: Value = serde_json::from_str(
+        &session
+            .handle_line(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "check_source",
+                        "arguments": {
+                            "path": "app.contract",
+                            "source": "component A\n  view\n    text \"x\"\n",
+                            "max_bytes": (u32::MAX as u64) + 512
+                        }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bad_max_bytes["error"]["code"], -32602);
+}

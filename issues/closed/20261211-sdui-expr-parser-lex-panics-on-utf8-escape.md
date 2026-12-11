@@ -1,9 +1,10 @@
 # SDUI `expr_parser::lex` panics on `\` followed by multi-byte UTF-8
 
-**Status:** Open
+**Status:** Closed
 **Systems:** SDUI server expression lexer (`sdui/server/src/expr_parser.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Decoded the escaped character in `expr_parser::lex` via `input[i..].chars().next()` and advanced `i` by `ch.len_utf8()` (and rendered unexpected non-ASCII characters via `chars().next()`); added regression test in `sdui/server/tests/widgets.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Unicode slicing, Boundaries), LLP 1210.000 D4.2, P13
 

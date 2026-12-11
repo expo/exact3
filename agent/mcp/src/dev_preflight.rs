@@ -226,9 +226,8 @@ impl DevPreflightSession {
         };
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
         if !has_id {
-            if method == "notifications/initialized" {
-                self.initialized = true;
-            }
+            // `notifications/initialized` acknowledges a prior `initialize` handshake and
+            // must not bypass `initialize`.
             return None;
         }
         let response = match method {
@@ -363,16 +362,18 @@ impl DevPreflightSession {
         };
         let limit = match args.get("limit") {
             Some(Value::Number(n)) => {
-                let v = n
+                let raw = n
                     .as_u64()
-                    .ok_or_else(|| (-32602, "`limit` must be a positive integer".into()))?
-                    as usize;
-                if !(1..=MAX_LIST_FILES).contains(&v) {
-                    return Err((
-                        -32602,
-                        format!("`limit` must be within 1..={MAX_LIST_FILES}"),
-                    ));
-                }
+                    .ok_or_else(|| (-32602, "`limit` must be a positive integer".into()))?;
+                let v = usize::try_from(raw)
+                    .ok()
+                    .filter(|v| (1..=MAX_LIST_FILES).contains(v))
+                    .ok_or_else(|| {
+                        (
+                            -32602,
+                            format!("`limit` must be within 1..={MAX_LIST_FILES}"),
+                        )
+                    })?;
                 v
             }
             None => DEFAULT_LIST_FILES,
@@ -610,18 +611,20 @@ fn reject_unknown_keys(map: &Map<String, Value>, allowed: &[&str]) -> Result<(),
 fn parse_max_bytes(args: &Map<String, Value>) -> Result<usize, (i32, String)> {
     match args.get("max_bytes") {
         Some(Value::Number(n)) => {
-            let v = n
+            let raw = n
                 .as_u64()
-                .ok_or_else(|| (-32602, "`max_bytes` must be a positive integer".into()))?
-                as usize;
-            if !(MIN_RESPONSE_BYTES..=MAX_RESPONSE_BYTES).contains(&v) {
-                return Err((
-                    -32602,
-                    format!(
-                        "`max_bytes` must be within {MIN_RESPONSE_BYTES}..={MAX_RESPONSE_BYTES}"
-                    ),
-                ));
-            }
+                .ok_or_else(|| (-32602, "`max_bytes` must be a positive integer".into()))?;
+            let v = usize::try_from(raw)
+                .ok()
+                .filter(|v| (MIN_RESPONSE_BYTES..=MAX_RESPONSE_BYTES).contains(v))
+                .ok_or_else(|| {
+                    (
+                        -32602,
+                        format!(
+                            "`max_bytes` must be within {MIN_RESPONSE_BYTES}..={MAX_RESPONSE_BYTES}"
+                        ),
+                    )
+                })?;
             Ok(v)
         }
         None => Ok(DEFAULT_RESPONSE_BYTES),

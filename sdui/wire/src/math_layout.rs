@@ -270,8 +270,9 @@ fn take_u8(b: &[u8], at: &mut usize) -> Result<u8, WireError> {
 }
 
 fn take_u16(b: &[u8], at: &mut usize) -> Result<u16, WireError> {
-    let slice = b.get(*at..*at + 2).ok_or(WireError::Truncated)?;
-    *at += 2;
+    let end = at.checked_add(2).ok_or(WireError::Truncated)?;
+    let slice = b.get(*at..end).ok_or(WireError::Truncated)?;
+    *at = end;
     Ok(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
@@ -779,22 +780,20 @@ pub fn decode_diagram_labels(bytes: &[u8]) -> Result<(f32, f32, Vec<DiagramLabel
         return Err(WireError::InvalidTag);
     }
     let rd_f32 = |at: &mut usize| -> Result<f32, WireError> {
-        if *at + 4 > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let v = f32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap());
-        *at += 4;
+        let end = at.checked_add(4).ok_or(WireError::Truncated)?;
+        let slice = bytes.get(*at..end).ok_or(WireError::Truncated)?;
+        let v = f32::from_le_bytes(slice.try_into().unwrap());
+        *at = end;
         if !v.is_finite() {
             return Err(WireError::InvalidTag);
         }
         Ok(v)
     };
     let rd_u16 = |at: &mut usize| -> Result<u16, WireError> {
-        if *at + 2 > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let v = u16::from_le_bytes([bytes[*at], bytes[*at + 1]]);
-        *at += 2;
+        let end = at.checked_add(2).ok_or(WireError::Truncated)?;
+        let slice = bytes.get(*at..end).ok_or(WireError::Truncated)?;
+        let v = u16::from_le_bytes([slice[0], slice[1]]);
+        *at = end;
         Ok(v)
     };
     let mut at = 4usize;
@@ -817,13 +816,12 @@ pub fn decode_diagram_labels(bytes: &[u8]) -> Result<(f32, f32, Vec<DiagramLabel
             return Err(WireError::InvalidTag);
         }
         let tlen = usize::from(rd_u16(&mut at)?);
-        if at + tlen > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let text = core::str::from_utf8(&bytes[at..at + tlen])
+        let text_end = at.checked_add(tlen).ok_or(WireError::Truncated)?;
+        let text_slice = bytes.get(at..text_end).ok_or(WireError::Truncated)?;
+        let text = core::str::from_utf8(text_slice)
             .map_err(|_| WireError::InvalidUtf8)?
             .to_string();
-        at += tlen;
+        at = text_end;
         labels.push(DiagramLabelRun {
             x,
             y,

@@ -102,22 +102,20 @@ pub fn decode_sdv1(bytes: &[u8]) -> Result<LeafVectorScene, WireError> {
         return Err(WireError::InvalidTag);
     }
     let rd_f32 = |at: &mut usize| -> Result<f32, WireError> {
-        if *at + 4 > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let v = f32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap());
-        *at += 4;
+        let end = at.checked_add(4).ok_or(WireError::Truncated)?;
+        let slice = bytes.get(*at..end).ok_or(WireError::Truncated)?;
+        let v = f32::from_le_bytes(slice.try_into().unwrap());
+        *at = end;
         if !v.is_finite() {
             return Err(WireError::InvalidTag);
         }
         Ok(v)
     };
     let rd_u16 = |at: &mut usize| -> Result<u16, WireError> {
-        if *at + 2 > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let v = u16::from_le_bytes([bytes[*at], bytes[*at + 1]]);
-        *at += 2;
+        let end = at.checked_add(2).ok_or(WireError::Truncated)?;
+        let slice = bytes.get(*at..end).ok_or(WireError::Truncated)?;
+        let v = u16::from_le_bytes([slice[0], slice[1]]);
+        *at = end;
         Ok(v)
     };
     let mut at = 4usize;
@@ -126,13 +124,18 @@ pub fn decode_sdv1(bytes: &[u8]) -> Result<LeafVectorScene, WireError> {
     if width <= 0.0 || height <= 0.0 {
         return Err(WireError::InvalidTag);
     }
-    let vec_len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-    at += 4;
-    if at + vec_len + 2 > bytes.len() {
+    let vec_end_hdr = at.checked_add(4).ok_or(WireError::Truncated)?;
+    let vec_len_bytes = bytes.get(at..vec_end_hdr).ok_or(WireError::Truncated)?;
+    let vec_len = usize::try_from(u32::from_le_bytes(vec_len_bytes.try_into().unwrap()))
+        .map_err(|_| WireError::Truncated)?;
+    at = vec_end_hdr;
+    let vec_end = at.checked_add(vec_len).ok_or(WireError::Truncated)?;
+    let min_end = vec_end.checked_add(2).ok_or(WireError::Truncated)?;
+    if min_end > bytes.len() {
         return Err(WireError::Truncated);
     }
-    let vector_wire = bytes[at..at + vec_len].to_vec();
-    at += vec_len;
+    let vector_wire = bytes[at..vec_end].to_vec();
+    at = vec_end;
     validate_runtime_wire(&vector_wire).map_err(|_| WireError::InvalidTag)?;
     let run_count = usize::from(rd_u16(&mut at)?);
     if run_count > MAX_SDV1_RUNS {
@@ -148,19 +151,15 @@ pub fn decode_sdv1(bytes: &[u8]) -> Result<LeafVectorScene, WireError> {
         if w < 0.0 || h < 0.0 || font_size_pt <= 0.0 {
             return Err(WireError::InvalidTag);
         }
-        if at >= bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let flags = bytes[at];
+        let flags = *bytes.get(at).ok_or(WireError::Truncated)?;
         at += 1;
         let tlen = usize::from(rd_u16(&mut at)?);
-        if at + tlen > bytes.len() {
-            return Err(WireError::Truncated);
-        }
-        let text = std::str::from_utf8(&bytes[at..at + tlen])
+        let text_end = at.checked_add(tlen).ok_or(WireError::Truncated)?;
+        let text_slice = bytes.get(at..text_end).ok_or(WireError::Truncated)?;
+        let text = std::str::from_utf8(text_slice)
             .map_err(|_| WireError::InvalidUtf8)?
             .to_owned();
-        at += tlen;
+        at = text_end;
         runs.push(LeafTextRun {
             x,
             y,

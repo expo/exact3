@@ -89,6 +89,11 @@ fn seeded_math_depth_and_command_bombs_fail_closed() {
     // Seeded unsupported/raw TeX macro must be refused.
     assert!(parse_tex_to_math_ast(r"\href{javascript:alert(1)}{click}").is_err());
     assert!(parse_tex_to_math_ast(r"\input{/etc/passwd}").is_err());
+
+    // Seeded trailing tokens (unmatched `}` or stray `&` / `\\`) must be refused.
+    assert!(parse_tex_to_math_ast("x} + 999").is_err());
+    assert!(parse_tex_to_math_ast("a & b").is_err());
+    assert!(parse_tex_to_math_ast(r"a \\ b").is_err());
 }
 
 #[test]

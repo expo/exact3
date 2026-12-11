@@ -13,16 +13,16 @@ use crate::ffi::{
     exact_sdui_register_action, exact_sdui_register_component, exact_sdui_remote_get_island_number,
     exact_sdui_remote_invoke_server_action, exact_sdui_remote_push_begin,
     exact_sdui_remote_push_feed, exact_sdui_remote_resume_cursor,
-    exact_sdui_remote_set_island_number, exact_sdui_unmount_arena, exact_sdui_widget_lower_chart,
-    exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
+    exact_sdui_remote_set_island_number, exact_sdui_set_quarantine_path, exact_sdui_unmount_arena,
+    exact_sdui_widget_lower_chart, exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
     exact_sdui_widget_set_number_cell, exact_sdui_widget_set_string_cell,
     exact_sdui_widget_take_event, ExactSduiHost, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_ARG,
     SDUI_OK,
 };
-pub use ::jni::errors::{Result, ThrowRuntimeExAndDefault};
-pub use ::jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JString};
-pub use ::jni::sys::{jboolean, jbyteArray, jdouble, jfloat, jint, jlong};
-pub use ::jni::{Env, EnvUnowned};
+pub use jni::errors::{Result, ThrowRuntimeExAndDefault};
+pub use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JString};
+pub use jni::sys::{jboolean, jbyteArray, jdouble, jfloat, jint, jlong};
+pub use jni::{Env, EnvUnowned};
 use std::ptr;
 
 /// Convert a non-zero, properly aligned `jlong` handle back to a live `ExactSduiHost` pointer.
@@ -54,6 +54,15 @@ pub unsafe fn destroy_host(raw: jlong) {
     if let Some(ptr) = handle_from_jlong(raw) {
         unsafe { exact_sdui_host_destroy(ptr) };
     }
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn set_quarantine_path(raw: jlong, path: &str) -> jint {
+    let Some(ptr) = handle_from_jlong(raw) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    unsafe { exact_sdui_set_quarantine_path(ptr, path.as_ptr(), path.len()) }
 }
 
 /// # Safety
@@ -574,7 +583,7 @@ pub fn optional_byte_array(env: &mut Env<'_>, bytes: Option<Vec<u8>>) -> Result<
     }
 }
 
-/// Export all 26 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
+/// Export all 28 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
 /// Android `cdylib` (`LLP 1210.000`, `LLP 1219.002`, `LLP 1220.000`, `LLP 1222.000`, `LLP 1222.001`, `P9`).
 #[macro_export]
 macro_rules! android_sdui_jni {
@@ -586,6 +595,13 @@ macro_rules! android_sdui_jni {
                 _env, session_id: jlong, envelope_digest: jlong, viewport_height_px: jfloat
             ) -> jlong {
                 Ok(create_host(session_id, envelope_digest, viewport_height_px))
+            });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeSetQuarantinePath(
+                env, handle: jlong, path: JString<'frame>
+            ) -> jint {
+                let path = path.try_to_string(env)?;
+                Ok(unsafe { set_quarantine_path(handle, &path) })
             });
 
             $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeDestroyHost(
@@ -825,13 +841,25 @@ macro_rules! android_sdui_jni {
 mod tests {
     use super::*;
 
-    // Expand all 26 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
+    // Expand all 28 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
     crate::android_sdui_jni!();
 
     #[test]
     fn jni_helpers_lifecycle_and_projected_scene_roundtrip() {
         let handle = create_host(99, 0xABCD_1234, 844.0);
         assert_ne!(handle, 0);
+        assert_eq!(
+            unsafe { set_quarantine_path(handle, "/tmp/exact-sdui-jni-test-ledger.bin") },
+            SDUI_OK
+        );
+        assert_eq!(
+            unsafe { set_quarantine_path(handle, "") },
+            SDUI_ERR_INVALID_ARG
+        );
+        assert_eq!(
+            unsafe { set_quarantine_path(0, "/tmp/exact-sdui-jni-test-ledger.bin") },
+            SDUI_ERR_INVALID_ARG
+        );
         assert_eq!(
             unsafe { register_component(handle, "NoteInspector") },
             SDUI_OK

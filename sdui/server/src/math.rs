@@ -22,6 +22,9 @@ pub fn parse_tex_to_math_ast(tex: &str) -> Result<MathBox, String> {
         nodes: 0,
     };
     let ast = p.parse_row(0, None)?;
+    if let Some(extra) = p.peek() {
+        return Err(format!("unexpected trailing TeX token: {extra:?}"));
+    }
     validate_math_ast(&ast).map_err(|e| format!("math AST ceiling exceeded: {e:?}"))?;
     Ok(ast)
 }

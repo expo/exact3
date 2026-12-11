@@ -157,8 +157,8 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         kotlin_natives.len(),
-        27,
-        "expected 27 ExactSduiBridge JNI methods"
+        28,
+        "expected 28 ExactSduiBridge JNI methods"
     );
     check_symbol_parity(&kotlin_natives, &jni_exports).expect("ExactSduiBridge.kt <-> jni.rs");
     check_symbol_parity(&kotlin_natives, &java_natives)

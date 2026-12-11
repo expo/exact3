@@ -41,6 +41,10 @@ public final class ExactSduiBridge implements AutoCloseable {
         System.loadLibrary(name);
     }
 
+    public int setQuarantinePath(String path) {
+        return nativeSetQuarantinePath(handle, path);
+    }
+
     public int registerComponent(String name) {
         return nativeRegisterComponent(handle, name);
     }
@@ -225,6 +229,7 @@ public final class ExactSduiBridge implements AutoCloseable {
     public static native long nativeCreateHost(
         long sessionId, long envelopeDigest, float viewportHeightPx
     );
+    public static native int nativeSetQuarantinePath(long handle, String path);
     public static native void nativeDestroyHost(long handle);
     public static native int nativeRegisterComponent(long handle, String name);
     public static native int nativeRegisterAction(long handle, String name);

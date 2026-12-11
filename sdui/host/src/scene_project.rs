@@ -435,10 +435,12 @@ const PRJ1_FLAG_ACTION_LOCAL: u32 = 1 << 11;
 const PRJ1_FLAG_ACTION_SERVER: u32 = 1 << 12;
 
 fn push_prj1_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = bytes.len().min(u16::MAX as usize);
+    let mut len = s.len().min(u16::MAX as usize);
+    while len > 0 && !s.is_char_boundary(len) {
+        len -= 1;
+    }
     out.extend_from_slice(&(len as u16).to_le_bytes());
-    out.extend_from_slice(&bytes[..len]);
+    out.extend_from_slice(&s.as_bytes()[..len]);
 }
 
 fn read_prj1_u8(buf: &[u8], cur: &mut usize) -> Result<u8, WireError> {

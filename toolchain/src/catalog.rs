@@ -87,13 +87,15 @@ impl VerifiedCatalog {
         );
         for row in &self.releases {
             let ver = row.version.as_deref().unwrap_or("-");
+            let commit_short: String = row.commit.chars().take(12).collect();
+            let core_short: String = row.core_sha256.chars().take(12).collect();
             out.push_str(&format!(
                 "\n  #{} {} {} {} core=sha256:{}",
                 row.sequence,
                 row.status.as_str(),
-                &row.commit[..12],
+                commit_short,
                 ver,
-                &row.core_sha256[..12],
+                core_short,
             ));
         }
         out

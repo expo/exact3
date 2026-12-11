@@ -1,9 +1,10 @@
 # `validate_first_party_url` bypassed by `127.0.0.1.evil.example`, `localhost@evil.example`, and CRLF injection
 
-**Status:** Open
+**Status:** Closed
 **Systems:** SDUI server SDK URL validation (`sdui/server/src/sdk.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced prefix checks in `validate_first_party_url` with strict authority and port parsing, rejecting control/whitespace/backslash characters, userinfo (`@`), and non-exact loopback hosts; added bypass regression cases in `sdui/server/tests/first_party.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundary, URL authority parsing), LLP 1193 D2, LLP 1210.000 D1.1
 

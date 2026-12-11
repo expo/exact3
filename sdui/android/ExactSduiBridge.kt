@@ -21,6 +21,8 @@ class ExactSduiBridge(
     private var handle: Long = nativeCreateHost(sessionId, envelopeDigest, viewportHeightPx)
     private var activeSheet: BottomSheetDialog? = null
 
+    fun setQuarantinePath(path: String): Int = nativeSetQuarantinePath(handle, path)
+
     fun registerComponent(name: String): Int = nativeRegisterComponent(handle, name)
 
     fun registerAction(name: String): Int = nativeRegisterAction(handle, name)
@@ -231,6 +233,7 @@ class ExactSduiBridge(
         }
 
         @JvmStatic external fun nativeCreateHost(sessionId: Long, envelopeDigest: Long, viewportHeightPx: Float): Long
+        @JvmStatic external fun nativeSetQuarantinePath(handle: Long, path: String): Int
         @JvmStatic external fun nativeDestroyHost(handle: Long)
         @JvmStatic external fun nativeRegisterComponent(handle: Long, name: String): Int
         @JvmStatic external fun nativeRegisterAction(handle: Long, name: String): Int

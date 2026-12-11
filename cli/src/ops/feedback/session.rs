@@ -215,7 +215,7 @@ fn active_pointer_path(project_dir: &Path) -> PathBuf {
     feedback_root(project_dir).join("active-session")
 }
 
-fn is_safe_session_id(s: &str) -> bool {
+pub fn is_safe_session_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
         && s.bytes()

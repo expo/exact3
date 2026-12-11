@@ -792,3 +792,95 @@ fn git_status_parser_counts_one_char_unstaged_same_suffix_staged_and_renamed_pat
         .success());
     assert_eq!(diff_count(dir), Some(5));
 }
+
+#[test]
+fn feedback_send_refuses_path_traversal_and_endpoint_flag_injection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let cfg = tmp.path().join("cfg");
+    fs::write(dir.join("outside.json"), "{}").unwrap();
+
+    // 1. Path traversal in --staged must be refused before reading outside staged/.
+    for bad_staged in ["../../../../outside", "/tmp/outside", "a/b"] {
+        let out = run_bin(
+            dir,
+            &cfg,
+            &["feedback", "send", "--staged", bad_staged, "--json"],
+            &[],
+        );
+        assert!(
+            !out.status.success(),
+            "expected refusal for --staged {bad_staged}"
+        );
+    }
+
+    // 2. Crafted sessionId inside a staged JSON file must not write outside .exact3/feedback/.
+    let staged_dir = dir.join(".exact3/feedback/staged");
+    fs::create_dir_all(&staged_dir).unwrap();
+    let escaped = tmp.path().join("escaped_write.json");
+    let bad_env = json!({
+        "payload": {
+            "sessionId": "../../../../escaped_write",
+            "tier": 1
+        },
+        "secretMatches": 0,
+        "highEntropyHits": 0,
+        "payloadSha256": "00"
+    });
+    fs::write(
+        staged_dir.join("craft.json"),
+        serde_json::to_vec(&bad_env).unwrap(),
+    )
+    .unwrap();
+    let out = run_bin(
+        dir,
+        &cfg,
+        &["feedback", "send", "--staged", "craft", "--json"],
+        &[],
+    );
+    assert!(!out.status.success());
+    assert!(
+        !escaped.exists(),
+        "crafted sessionId must never create files outside .exact3/feedback/"
+    );
+
+    // 3. Flag injection and cleartext non-loopback HTTP in --endpoint must be refused before curl runs.
+    write_staged_fixture(dir, "valid");
+    for bad_ep in [
+        "-K/nonexistent_curl_cfg",
+        "http://collector.example/api",
+        "https://user:pass@collector.example",
+        "https://collector.example\r\nX-Inj: 1",
+    ] {
+        let out = run_bin(
+            dir,
+            &cfg,
+            &[
+                "feedback",
+                "send",
+                "--staged",
+                "valid",
+                "--endpoint",
+                bad_ep,
+                "--json",
+            ],
+            &[
+                ("EXACT3_FEEDBACK_AUTO_SEND", "1"),
+                ("EXACT3_FEEDBACK_TOKEN", "tok"),
+            ],
+        );
+        assert!(
+            !out.status.success(),
+            "expected refusal for --endpoint {bad_ep}"
+        );
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !combined.contains("curl: option"),
+            "curl must not interpret endpoint `{bad_ep}` as a flag: {combined}"
+        );
+    }
+}

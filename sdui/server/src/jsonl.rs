@@ -28,10 +28,14 @@ use exact_sdui_wire::{
     compute_skeleton_id, decode_x3wd, is_reserved_unrendered_kind_name,
     node_kind_from_rendered_name, try_encode_frame, AssignOp, CalcDef, CellDef, FormulaExpr, Frame,
     NodeAction, NodeAttr, NodeKind, Profile, ScalarValue, SeriesDef, StaticTable, StylePresetTable,
-    WidgetCellGraph, WireError, WireNode,
+    WidgetCellGraph, WireError, WireNode, MAX_CALCS, MAX_CELLS, MAX_SERIES, MAX_TABLES,
+    MAX_TABLE_ROWS_TOTAL,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+
+const MAX_SANDBOXED_NODES: usize = 512;
+const MAX_TABLE_COLS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamFrame {
@@ -203,6 +207,16 @@ impl JsonlCompiler {
                 }])
             }
             "cell" => {
+                if self.cells.len() >= MAX_CELLS {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "id",
+                        "BUDGET_EXCEEDED",
+                        format!("cell count exceeds MAX_CELLS ({MAX_CELLS})"),
+                        Some(format!("keep at most {MAX_CELLS} scalar cells")),
+                    ));
+                }
                 let name = require_str(line_no, op, obj, "id")?;
                 let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("number");
                 let init = match kind {
@@ -241,6 +255,16 @@ impl JsonlCompiler {
                 Ok(Vec::new())
             }
             "table" => {
+                if self.tables.len() >= MAX_TABLES {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "id",
+                        "BUDGET_EXCEEDED",
+                        format!("table count exceeds MAX_TABLES ({MAX_TABLES})"),
+                        Some(format!("keep at most {MAX_TABLES} static tables")),
+                    ));
+                }
                 let name = require_str(line_no, op, obj, "id")?;
                 let cols_val = obj.get("cols").and_then(Value::as_array).ok_or_else(|| {
                     JsonlDiagnostic::new(
@@ -252,6 +276,16 @@ impl JsonlCompiler {
                         Some("add \"cols\": [\"col1\", \"col2\"]".into()),
                     )
                 })?;
+                if cols_val.is_empty() || cols_val.len() > MAX_TABLE_COLS {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "cols",
+                        "BUDGET_EXCEEDED",
+                        format!("table 'cols' must have between 1 and {MAX_TABLE_COLS} columns"),
+                        Some(format!("use 1..={MAX_TABLE_COLS} column names")),
+                    ));
+                }
                 let cols: Vec<String> = cols_val
                     .iter()
                     .map(|c| {
@@ -277,6 +311,21 @@ impl JsonlCompiler {
                 Ok(Vec::new())
             }
             "row" => {
+                let total_rows: usize = self.tables.iter().map(|t| t.rows.len()).sum();
+                if total_rows >= MAX_TABLE_ROWS_TOTAL {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "table",
+                        "BUDGET_EXCEEDED",
+                        format!(
+                            "total table rows exceed MAX_TABLE_ROWS_TOTAL ({MAX_TABLE_ROWS_TOTAL})"
+                        ),
+                        Some(format!(
+                            "keep at most {MAX_TABLE_ROWS_TOTAL} rows across all tables"
+                        )),
+                    ));
+                }
                 let tbl_name = require_str(line_no, op, obj, "table")?;
                 let Some(&tbl_idx) = self.table_index.get(tbl_name) else {
                     return Err(JsonlDiagnostic::new(
@@ -326,6 +375,16 @@ impl JsonlCompiler {
                 }])
             }
             "calc" => {
+                if self.calcs.len() >= MAX_CALCS {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "id",
+                        "BUDGET_EXCEEDED",
+                        format!("calc count exceeds MAX_CALCS ({MAX_CALCS})"),
+                        Some(format!("keep at most {MAX_CALCS} calc formulas")),
+                    ));
+                }
                 let name = require_str(line_no, op, obj, "id")?;
                 let expr_str = obj.get("expr").and_then(Value::as_str).unwrap_or("");
                 let ctx = ParseCtx {
@@ -352,6 +411,16 @@ impl JsonlCompiler {
                 Ok(Vec::new())
             }
             "series" => {
+                if self.series.len() >= MAX_SERIES {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "id",
+                        "BUDGET_EXCEEDED",
+                        format!("series count exceeds MAX_SERIES ({MAX_SERIES})"),
+                        Some(format!("keep at most {MAX_SERIES} series generators")),
+                    ));
+                }
                 let name = require_str(line_no, op, obj, "id")?;
                 let var = obj.get("var").and_then(Value::as_str).unwrap_or("i");
                 let ctx = ParseCtx {
@@ -407,6 +476,16 @@ impl JsonlCompiler {
                 Ok(Vec::new())
             }
             "node" => {
+                if self.nodes.len() >= MAX_SANDBOXED_NODES {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        "id",
+                        "BUDGET_EXCEEDED",
+                        format!("node count exceeds sandboxed ceiling ({MAX_SANDBOXED_NODES})"),
+                        Some(format!("keep at most {MAX_SANDBOXED_NODES} widget nodes")),
+                    ));
+                }
                 let node = self.compile_node(line_no, obj)?;
                 let bytes = try_encode_frame(Profile::Sandboxed, &Frame::AppendNode(node.clone()))
                     .map_err(|e| {

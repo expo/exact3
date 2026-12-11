@@ -337,7 +337,7 @@ fn insert<'a>(
 #[derive(Debug, Default)]
 struct PatternNode<'a> {
     children: BTreeMap<&'a str, usize>,
-    row: Option<usize>,
+    rows: Vec<usize>,
 }
 
 impl<'a> RouteIndex<'a> {
@@ -351,17 +351,21 @@ impl<'a> RouteIndex<'a> {
                 self.patterns.push(PatternNode::default());
             }
         }
-        self.patterns[node].row = Some(row);
+        self.patterns[node].rows.push(row);
     }
 
-    fn find(&self, parts: &[&str], mut visit: impl FnMut()) -> Option<usize> {
+    fn find(&self, rows: &[Route<'a>], parts: &[&str], mut visit: impl FnMut()) -> Option<usize> {
         let mut pending = vec![(0, 0)];
+        let mut fallback: Option<usize> = None;
         while let Some((id, depth)) = pending.pop() {
             visit();
             let node = &self.patterns[id];
             let Some(&part) = parts.get(depth) else {
-                if node.row.is_some() {
-                    return node.row;
+                for &idx in &node.rows {
+                    if row_path_captures_match(&rows[idx], parts) {
+                        return Some(idx);
+                    }
+                    fallback.get_or_insert(idx);
                 }
                 continue;
             };
@@ -376,8 +380,54 @@ impl<'a> RouteIndex<'a> {
                 }
             }
         }
-        None
+        fallback
     }
+}
+
+fn row_path_captures_match(row: &Route<'_>, segments: &[&str]) -> bool {
+    parts(row.pattern).zip(segments).all(|(pat, seg)| {
+        let Some(name) = pat.strip_prefix(':') else {
+            return true;
+        };
+        let Some(p) = row.params.iter().find(|p| p.name == name) else {
+            return false;
+        };
+        match p.kind {
+            Kind::Text => {
+                !seg.is_empty() && *seg != "." && *seg != ".." && !seg.contains(['/', '\\'])
+            }
+            Kind::Uint => {
+                !seg.is_empty()
+                    && seg.bytes().all(|b| b.is_ascii_digit())
+                    && seg.parse::<u64>().is_ok()
+            }
+            Kind::SafeUint => {
+                let canonical_uint = *seg == "0"
+                    || (!seg.is_empty()
+                        && !seg.starts_with('0')
+                        && seg.bytes().all(|b| b.is_ascii_digit()));
+                canonical_uint && seg.parse::<u64>().is_ok_and(|n| n <= SAFE_INT_MAX)
+            }
+            Kind::SafeInt => {
+                let digits = seg.strip_prefix('-').unwrap_or(seg);
+                let canonical_int = if *seg == "0" {
+                    true
+                } else if *seg == "-0" {
+                    false
+                } else {
+                    !digits.is_empty()
+                        && !digits.starts_with('0')
+                        && digits.bytes().all(|b| b.is_ascii_digit())
+                };
+                canonical_int
+                    && seg
+                        .parse::<i64>()
+                        .is_ok_and(|n| n >= SAFE_INT_MIN && n <= SAFE_INT_MAX as i64)
+            }
+            Kind::Bool => matches!(*seg, "true" | "false"),
+            Kind::Enum(variants) => variants.contains(seg),
+        }
+    })
 }
 pub(crate) fn identifier(s: &str) -> bool {
     !s.is_empty()
@@ -619,11 +669,13 @@ impl<'a> Routes<'a> {
         #[cfg(debug_assertions)]
         if let Some(count) = &self.index.lookup_visits {
             let mut visits = 0;
-            let row = self.index.find(&parts, || visits += 1);
+            let row = self.index.find(self.rows, &parts, || visits += 1);
             count.fetch_add(visits, core::sync::atomic::Ordering::Relaxed);
             return row.map(|i| &self.rows[i]);
         }
-        self.index.find(&parts, || {}).map(|i| &self.rows[i])
+        self.index
+            .find(self.rows, &parts, || {})
+            .map(|i| &self.rows[i])
     }
 
     /// Development counts of nodes visited by overlap checks and, on an observed table,
@@ -831,6 +883,103 @@ fn overlapping_patterns_refuse_the_later_row_in_either_order() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn disjoint_enum_captures_and_literal_backtracking_both_match() {
+    let enum_rows = [
+        Route {
+            name: "by_status",
+            pattern: "/items/:status",
+            params: &[Param {
+                name: "status",
+                kind: Kind::Enum(&["open", "closed"]),
+                required: true,
+            }],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "by_kind",
+            pattern: "/items/:kind",
+            params: &[Param {
+                name: "kind",
+                kind: Kind::Enum(&["book", "pen"]),
+                required: true,
+            }],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+    ];
+    let table = Routes::new(&enum_rows).unwrap();
+    let open = table.open("/items/open").unwrap();
+    assert_eq!(open.destination().route(), "by_status");
+    assert_eq!(
+        open.destination().params().get("status"),
+        Some(&Parameter::Enum("open".into()))
+    );
+    let book = table.open("/items/book").unwrap();
+    assert_eq!(book.destination().route(), "by_kind");
+    assert_eq!(
+        book.destination().params().get("kind"),
+        Some(&Parameter::Enum("book".into()))
+    );
+    assert_eq!(table.open("/items/other").unwrap_err().reason, Reason::Type);
+
+    let bt_rows = [
+        Route {
+            name: "text_x",
+            pattern: "/:a/x",
+            params: &[Param {
+                name: "a",
+                kind: Kind::Text,
+                required: true,
+            }],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+        Route {
+            name: "foo_bool",
+            pattern: "/foo/:b",
+            params: &[Param {
+                name: "b",
+                kind: Kind::Bool,
+                required: true,
+            }],
+            places: &[Place::Main],
+            contexts: &[],
+            default_context: None,
+            outlets: &[],
+            parent: None,
+            presentation: Presentation::Column,
+        },
+    ];
+    let bt_table = Routes::new(&bt_rows).unwrap();
+    let hit = bt_table.open("/foo/x").unwrap();
+    assert_eq!(hit.destination().route(), "text_x");
+    assert_eq!(
+        hit.destination().params().get("a"),
+        Some(&Parameter::Text("foo".into()))
+    );
+    let bool_hit = bt_table.open("/foo/true").unwrap();
+    assert_eq!(bool_hit.destination().route(), "foo_bool");
+    assert_eq!(
+        bool_hit.destination().params().get("b"),
+        Some(&Parameter::Bool(true))
+    );
+}
+
 #[cfg(all(test, debug_assertions))]
 fn typed_rows<'a>(declared: &'a [(String, String)], captured: &'a [Param<'a>]) -> Vec<Route<'a>> {
     declared
@@ -917,7 +1066,7 @@ fn expanded_overlap_visits(rows: &[Route<'_>]) -> usize {
             visits += 1;
             let node = &index.patterns[id];
             let Some(&part) = parts.get(depth) else {
-                assert!(node.row.is_none(), "disjoint fixture");
+                assert!(node.rows.is_empty(), "disjoint fixture");
                 continue;
             };
             if part.starts_with(':') {

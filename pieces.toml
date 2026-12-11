@@ -41,6 +41,7 @@ grow = [
   [55, "Wire E5 tab contexts, canonical_resolved static redirects, and leading-zero SafeUint/SafeInt agreement in location/declared (LLP 1212 D1)."],
   [361, "Add WindowPolicy and canonical_entity_key for cross-window targetContentIdentifier derivation in location/src/entity.rs (LLP 1212.000 D3)."],
   [14, "Strip URL fragment before parsing query parameters in search_param_url and add regression test."],
+  [159, "Retain multi-row typed captures and backtracking in RouteIndex::find and prevent double-slash custom-scheme location_of."],
 ]
 
 [[piece]]
@@ -165,6 +166,7 @@ grow = [
   [30, "Support exact --version flag alongside exact version in cli/src/parse.rs with regression test."],
   [90, "Add MacosRunner live reload and exact dev macos --once support in cli/src/ops/dev.rs (LLP 1252 Slice 1c)."],
   [12, "Gate verbose result.closure behind --closure in cli/src/static_web.rs and omit generic Explain check.finding/check.warning boilerplate in cli/src/ops/{check,fmt}.rs."],
+  [578, "Harden feedback sessionId/endpoint/curl-config/O_EXCL, dev server Host/Origin/symlink/concurrency/deadlines, atomic fmt writes, and bounded fix/check stdin reads."],
 ]
 
 [[piece]]
@@ -845,6 +847,7 @@ grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust fl
   [2, "Migrate toolchain/web-bake contract overlay compilation onto explicit contract::CompileSession (P12, LLP 1243.003 D1)."],
   [238, "Extract PreparedOriginTrust::install into toolchain/src/trust_publish_install.rs (bringing trust_publish_origin.rs under 1,500 lines) with a test-only durable-operation observer and two-axis crash-image/error-return cut matrix (LLP 1247.003)."],
   [75, "Harden origin URL host, port, and literal loopback validation in toolchain/src/http.rs."],
+  [42, "Reject multiple PT_DYNAMIC headers in ELF64 verification, enforce ENROLLMENT_APP_LIMIT in read_app_at, write component tarballs atomically, and slice VerifiedCatalog fields char-safely."],
 ]
 
 [[piece]]
@@ -1391,6 +1394,9 @@ check = "cargo test -p exact-data-seam"
 seeded = "cargo test -p exact-data-seam seeded_"
 interface = "data/seam/src/lib.rs"
 ceiling = 6600
+grow = [
+  [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
+]
 
 [[piece]]
 path = "issues"

@@ -758,7 +758,8 @@ fn seeded_malformed_and_oversized_frames_fail_closed() {
         })
         .unwrap();
 
-    // 1. Pre-initialize tools/list is refused with -32002; notification returns None.
+    // 1. Pre-initialize tools/list is refused with -32002; notification returns None
+    // and notifications/initialized before initialize MUST NOT initialize the session.
     let pre = rpc(
         &mut session,
         json!({"jsonrpc":"2.0","id":"pre-1","method":"tools/list","params":{}}),
@@ -768,6 +769,14 @@ fn seeded_malformed_and_oversized_frames_fail_closed() {
     assert!(session
         .handle_line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#)
         .is_none());
+    assert!(session
+        .handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#)
+        .is_none());
+    let still_uninit = rpc(
+        &mut session,
+        json!({"jsonrpc":"2.0","id":"pre-2","method":"tools/list","params":{}}),
+    );
+    assert_eq!(still_uninit["error"]["code"], -32002);
 
     // 2. serve_stdio handles an oversized (>64 KiB) frame cleanly, drains to newline, and serves the next frame.
     let mut stream = String::new();

@@ -19,7 +19,7 @@
 //! included). A callback URL carries a code, so no journal line, hold
 //! summary or refusal here ever includes one.
 
-use crate::encoding::{field_bool, field_str, quote};
+use crate::encoding::{field_bool, field_str, has_duplicate_top_level_key, quote};
 
 /// The reserved URL of an auth session request.
 pub const AUTH_URL: &str = "exact-auth:";
@@ -50,6 +50,9 @@ pub const MESSAGE_CHARS: usize = 500;
 impl Session {
     /// The request body, `{"url","callback","state","ephemeral","message"}`.
     pub fn from_json(json: &str) -> Result<Session, String> {
+        if has_duplicate_top_level_key(json) {
+            return Err("an auth session body must not repeat JSON keys".into());
+        }
         let text = |k: &str| field_str(json, k).filter(|v| !v.is_empty());
         let (Some(url), Some(callback), Some(state)) =
             (text("url"), text("callback"), text("state"))
@@ -434,10 +437,12 @@ pub fn check_grants(
     if url.authority.is_some_and(|a| a.contains('@')) {
         return Err("the authorization URL carries userinfo".into());
     }
-    if Url::parse(&session.callback).is_some_and(|u| {
-        u.authority.is_some_and(|a| a.contains('@'))
-            || (matches!(u.scheme.as_str(), "http" | "https") && u.authority.is_none())
-    }) {
+    let callback_url =
+        Url::parse(&session.callback).ok_or("the callback is not an absolute URL")?;
+    if callback_url.authority.is_some_and(|a| a.contains('@'))
+        || (matches!(callback_url.scheme.as_str(), "http" | "https")
+            && callback_url.authority.is_none())
+    {
         return Err("the callback has userinfo or malformed HTTP(S) authority".into());
     }
     let origin = url.origin().unwrap_or_default();

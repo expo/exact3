@@ -580,10 +580,9 @@ impl<H: OperationHost> McpSession<H> {
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
 
         // Notifications (absent `id`) never emit a reply.
+        // `notifications/initialized` acknowledges a prior `initialize` handshake and never
+        // initializes an un-handshaked session on its own.
         if !has_id {
-            if method == "notifications/initialized" {
-                self.initialized = true;
-            }
             return None;
         }
 

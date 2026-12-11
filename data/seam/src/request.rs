@@ -688,10 +688,13 @@ impl Request {
     /// that is not HTTP. The path's grant and the file are the host's to check.
     pub fn body_from_refusal(&self) -> Option<&'static str> {
         let path = self.body_from.as_deref()?;
+        let segments = path.get(5..).unwrap_or("").split('/');
         if !path.starts_with("app:/") {
             Some("exactBodyFrom must be an app:/ path")
         } else if path.len() > MAX_BODY_FROM_PATH {
             Some("exactBodyFrom: a path is at most 4096 bytes")
+        } else if path.contains('\0') || segments.into_iter().any(|s| s == "." || s == "..") {
+            Some("exactBodyFrom: an app:/ path has no . or .. segment")
         } else if !self.body.is_empty() {
             Some("fetch: a request has one body: body or exactBodyFrom")
         } else if self.stream

@@ -1,9 +1,10 @@
 # `ActorDoor::sign_out()` fails to clear `ordering_cursors` and saturates `account_partition_epoch` at `u64::MAX`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Data actor API door (`data/actor-api/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Cleared `ordering_cursors` in `ActorDoor::sign_out()` and handled `account_partition_epoch.checked_add(1)` overflow by cancelling existing streams and draining all queued frames at `u64::MAX`; added regression test in `data/actor-api/tests/explorer.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (Incomplete reset, Boundaries), LLP 1192 D1
 

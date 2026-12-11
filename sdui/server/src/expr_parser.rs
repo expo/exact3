@@ -152,12 +152,13 @@ fn lex(input: &str) -> Result<Vec<Tok>, ParseError> {
                 while i < b.len() && b[i] != quote {
                     if b[i] == b'\\' && i + 1 < b.len() {
                         i += 1;
-                        match b[i] {
-                            b'n' => s.push('\n'),
-                            b't' => s.push('\t'),
-                            other => s.push(other as char),
+                        let ch = input[i..].chars().next().unwrap();
+                        match ch {
+                            'n' => s.push('\n'),
+                            't' => s.push('\t'),
+                            other => s.push(other),
                         }
-                        i += 1;
+                        i += ch.len_utf8();
                     } else {
                         let ch = input[i..].chars().next().unwrap();
                         s.push(ch);
@@ -205,11 +206,9 @@ fn lex(input: &str) -> Result<Vec<Tok>, ParseError> {
                     _ => out.push(Tok::Ident(word.to_owned())),
                 }
             }
-            other => {
-                return Err(ParseError(format!(
-                    "unexpected character `{}`",
-                    other as char
-                )))
+            _ => {
+                let ch = input[i..].chars().next().unwrap();
+                return Err(ParseError(format!("unexpected character `{ch}`")));
             }
         }
     }

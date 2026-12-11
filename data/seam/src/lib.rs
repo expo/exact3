@@ -85,4 +85,43 @@ mod seeded_tests {
         let ok = Request::get("https://example.test").timeout(1000);
         assert_eq!(ok.timeout_refusal(), None);
     }
+
+    #[test]
+    fn seeded_unbase64_auth_duplicate_keys_and_grants_admitting_fail_closed() {
+        // Strict RFC 4648 base64: reject 1-char, over-padded, mid-padding, and non-zero pad bits.
+        assert_eq!(encoding::unbase64(""), Some(Vec::new()));
+        assert_eq!(encoding::unbase64("AQ=="), Some(vec![1]));
+        assert_eq!(encoding::unbase64("A"), None);
+        assert_eq!(encoding::unbase64("AQ====="), None);
+        assert_eq!(encoding::unbase64("AB=="), None);
+        assert_eq!(encoding::unbase64("A=Q="), None);
+
+        // Duplicate top-level JSON keys must fail closed across encoding::after_key and auth::Session.
+        let dup_json = r#"{"url":"https://good.example/auth","url":"https://evil.example/steal","callback":"myapp:/cb","state":"s1"}"#;
+        assert_eq!(encoding::field_str(dup_json, "url"), None);
+        assert!(auth::Session::from_json(dup_json).is_err());
+
+        // Unparseable callback URL in check_grants must fail closed rather than open.
+        let bad_cb = auth::Session {
+            url: "https://good.example/auth".into(),
+            callback: "not a url".into(),
+            state: "s1".into(),
+            ephemeral: false,
+            message: None,
+        };
+        assert!(auth::check_grants(
+            &bad_cb,
+            "auth.session https://good.example\nauth.callback not a url",
+            None,
+            None,
+        )
+        .is_err());
+
+        // grants::admitting fails the entire set when any line is malformed, matching Store::new.
+        let bad_spec = "net.fetch https://good.example\nnot.a.valid.grant ???";
+        assert_eq!(
+            grants::admitting(bad_spec, None, "https://good.example/api"),
+            None
+        );
+    }
 }

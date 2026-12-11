@@ -214,3 +214,53 @@ fn seeded_fail_soft_calc_non_text_sink_quota_rollback_and_poison_pill() {
         WidgetRenderState::FallbackQuarantined { .. }
     ));
 }
+
+#[test]
+fn seeded_expr_parser_utf8_escape_and_jsonl_streaming_caps_hold() {
+    // Multi-byte UTF-8 after backslash inside expression string literal must not panic.
+    let mut c = JsonlCompiler::new();
+    let res =
+        c.feed_line(r#"{"op":"node","id":"n","parent":"root","kind":"text","text":"{\"\\é\"}"}"#);
+    assert!(res.is_ok());
+
+    // Streaming >512 nodes must fail closed before `done` without u16 wraparound.
+    let mut nc = JsonlCompiler::new();
+    nc.feed_line_checked(r#"{"op":"init","id":"w","title":"W"}"#)
+        .unwrap();
+    for i in 0..512 {
+        nc.feed_line_checked(&format!(
+            r#"{{"op":"node","id":"n{i}","parent":"root","kind":"text","text":"x"}}"#
+        ))
+        .unwrap();
+    }
+    let over_node = nc
+        .feed_line_checked(r#"{"op":"node","id":"n512","parent":"root","kind":"text","text":"x"}"#)
+        .expect_err("513th node must be refused");
+    assert_eq!(over_node.code, "BUDGET_EXCEEDED");
+
+    // Streaming >32 cells must fail closed before `done`.
+    let mut cc = JsonlCompiler::new();
+    for i in 0..32 {
+        cc.feed_line_checked(&format!(
+            r#"{{"op":"cell","id":"c{i}","kind":"number","value":0}}"#
+        ))
+        .unwrap();
+    }
+    let over_cell = cc
+        .feed_line_checked(r#"{"op":"cell","id":"c32","kind":"number","value":0}"#)
+        .expect_err("33rd cell must be refused");
+    assert_eq!(over_cell.code, "BUDGET_EXCEEDED");
+
+    // Streaming >256 table rows must fail closed before `done`.
+    let mut rc = JsonlCompiler::new();
+    rc.feed_line_checked(r#"{"op":"table","id":"t","cols":["a"]}"#)
+        .unwrap();
+    for i in 0..256 {
+        rc.feed_line_checked(&format!(r#"{{"op":"row","table":"t","vals":[{i}]}}"#))
+            .unwrap();
+    }
+    let over_row = rc
+        .feed_line_checked(r#"{"op":"row","table":"t","vals":[256]}"#)
+        .expect_err("257th row must be refused");
+    assert_eq!(over_row.code, "BUDGET_EXCEEDED");
+}

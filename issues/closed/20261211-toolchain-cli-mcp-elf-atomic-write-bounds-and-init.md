@@ -1,9 +1,10 @@
 # Toolchain, CLI, and MCP hygiene defects: ELF multi-`PT_DYNAMIC` overwrite, unbounded reads, non-atomic writes, panic slicing, and MCP init ordering
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Toolchain, CLI, and MCP agent server (`toolchain/src/payload.rs`, `toolchain/src/local.rs`, `toolchain/src/lib.rs`, `toolchain/src/catalog.rs`, `cli/src/ops/fmt.rs`, `cli/src/ops/fix.rs`, `cli/src/ops/check.rs`, `agent/mcp/src/lib.rs`, `agent/mcp/src/dev_preflight.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected multiple `PT_DYNAMIC` program headers in `parse_elf64_segments`, enforced `ENROLLMENT_APP_LIMIT` in `read_app_at`, wrote `{hash}.tar.gz` and `exact fmt` outputs atomically via temp file + sync + rename, sliced catalog commit/hash prefixes safely by `chars().take(12)`, bounded `stdin` reads in `exact fix` and `exact check` at 16 MiB, prevented `notifications/initialized` from initializing MCP sessions without `initialize`, and replaced `as usize` with `usize::try_from` in `dev_preflight`; added regression tests across `toolchain`, `cli`, and `agent/mcp`.
 **Severity:** P2
 **Related:** LLP 1184 (Trust boundaries, Parser differential, Unbounded reads, Non-atomic writes, Unicode slicing, Protocol state machine)
 

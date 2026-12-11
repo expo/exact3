@@ -83,14 +83,20 @@ impl Table {
             } else {
                 let normalized = canonical(&route.pattern);
                 let parts = segments(&normalized);
-                if patterns.first(&parts, &mut || {}).is_some() {
+                if is_shadowed(&patterns, &parts, route.allowed_values.as_deref()) {
                     return Err(reject(
                         "route-shadowed",
                         i,
                         format!("an earlier pattern fully shadows {}", route.name),
                     ));
                 }
-                patterns.insert(&parts, i, &mut || {});
+                insert_route_pattern(
+                    &mut patterns,
+                    &parts,
+                    route.allowed_values.as_deref(),
+                    i,
+                    &mut || {},
+                );
             }
             let own = names_in(&route.pattern);
             let mut seen = vec![i];
@@ -261,32 +267,15 @@ impl Table {
         for (i, route) in self.routes.iter().enumerate() {
             if route.notfound {
                 fallback.get_or_insert(i);
-            } else if let Some(allowed) = &route.allowed_values {
-                // Closed static domain (`LLP 1235` D2): expand each allowed parameter
-                // value as a concrete literal path in the trie (`pages=[]` inserts nothing
-                // and matches zero URLs). Canonicalize the concrete path so the trie key
-                // matches `canonical(url)` identically to `match_pattern_index`.
-                let path = canonical(&route.pattern);
-                let template = segments(&path);
-                for value in allowed {
-                    if let Ok(encoded) = encode_route_segment(value) {
-                        let concrete_url: String = core::iter::once("")
-                            .chain(template.iter().map(|seg| {
-                                if seg.starts_with(':') {
-                                    encoded.as_str()
-                                } else {
-                                    *seg
-                                }
-                            }))
-                            .collect::<Vec<_>>()
-                            .join("/");
-                        let concrete_canon = canonical(&concrete_url);
-                        patterns.insert(&segments(&concrete_canon), i, &mut visit);
-                    }
-                }
             } else {
                 let path = canonical(&route.pattern);
-                patterns.insert(&segments(&path), i, &mut visit);
+                insert_route_pattern(
+                    &mut patterns,
+                    &segments(&path),
+                    route.allowed_values.as_deref(),
+                    i,
+                    &mut visit,
+                );
             }
         }
         PatternIndex { patterns, fallback }
@@ -662,7 +651,96 @@ impl Default for Patterns {
 struct PatternNode {
     literals: BTreeMap<String, usize>,
     parameter: Option<usize>,
+    /// Rows with unconstrained `:param` segments (or literal segments) at this node.
     row: Option<usize>,
+    /// Rows with closed `allowed_values` domains reaching this node: `(row, canonical_allowed_segments)`.
+    constrained: Vec<(usize, BTreeSet<String>)>,
+}
+
+/// Canonical encoded segment strings for a closed `allowed_values` set, matching `match_pattern_index`.
+fn canonical_allowed_set(allowed: &[String]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for candidate in allowed {
+        if let Ok(enc) = encode_route_segment(candidate) {
+            let canon = canonical(&format!("/{enc}"));
+            let seg = canon.strip_prefix('/').unwrap_or(&canon);
+            if !seg.is_empty() && decode(seg, false) == *candidate {
+                out.insert(seg.to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn insert_route_pattern(
+    patterns: &mut Patterns,
+    parts: &[&str],
+    allowed: Option<&[String]>,
+    row: usize,
+    visit: &mut impl FnMut(),
+) {
+    let has_param = parts.iter().any(|p| p.starts_with(':'));
+    match allowed {
+        Some(allowed) if has_param => {
+            let set = canonical_allowed_set(allowed);
+            if !set.is_empty() {
+                patterns.insert_constrained(parts, row, set, visit);
+            }
+        }
+        Some(_) | None => patterns.insert(parts, row, visit),
+    }
+}
+
+/// Whether earlier routes in `patterns` cover every concrete path matched by `(parts, allowed)`.
+///
+/// For a candidate with unconstrained `:param` segments, an earlier route covers it only if
+/// `patterns` has an unconstrained matching pattern (finite `allowed_values` cannot cover an
+/// infinite parameter domain). For a candidate with finite `allowed_values`, check whether an
+/// unconstrained earlier pattern covers it or every valid combination of allowed values is
+/// covered by earlier routes (bounded Cartesian product).
+fn is_shadowed(patterns: &Patterns, parts: &[&str], allowed: Option<&[String]>) -> bool {
+    let param_positions: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, seg)| seg.starts_with(':').then_some(idx))
+        .collect();
+    if param_positions.is_empty() {
+        return patterns.first(parts, &mut || {}).is_some();
+    }
+    let Some(allowed) = allowed else {
+        return patterns.first_unconstrained(parts).is_some();
+    };
+    let canon_values: Vec<String> = canonical_allowed_set(allowed).into_iter().collect();
+    if canon_values.is_empty() {
+        // Empty closed domain matches zero URLs; it is unreachable, not shadowed by an earlier route.
+        return false;
+    }
+    if patterns.first_unconstrained(parts).is_some() {
+        return true;
+    }
+    // Check whether every concrete path in the finite Cartesian product is already matched.
+    let mut concrete: Vec<&str> = parts.to_vec();
+    all_combinations_matched(patterns, &mut concrete, &param_positions, 0, &canon_values)
+}
+
+fn all_combinations_matched<'a>(
+    patterns: &Patterns,
+    concrete: &mut Vec<&'a str>,
+    param_positions: &[usize],
+    depth: usize,
+    values: &'a [String],
+) -> bool {
+    if depth == param_positions.len() {
+        return patterns.first(concrete, &mut || {}).is_some();
+    }
+    let pos = param_positions[depth];
+    for val in values {
+        concrete[pos] = val.as_str();
+        if !all_combinations_matched(patterns, concrete, param_positions, depth + 1, values) {
+            return false;
+        }
+    }
+    true
 }
 
 /// A table's route patterns indexed in declaration order, with its fallback row.
@@ -693,7 +771,7 @@ impl PatternIndex {
 }
 
 impl Patterns {
-    fn insert(&mut self, parts: &[&str], row: usize, visit: &mut impl FnMut()) {
+    fn walk_or_create(&mut self, parts: &[&str], visit: &mut impl FnMut()) -> usize {
         let mut current = 0;
         for part in parts {
             visit();
@@ -712,14 +790,29 @@ impl Patterns {
             }
         }
         visit();
+        current
+    }
+
+    fn insert(&mut self, parts: &[&str], row: usize, visit: &mut impl FnMut()) {
+        let current = self.walk_or_create(parts, visit);
         self.0[current].row.get_or_insert(row);
     }
 
-    fn first(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+    fn insert_constrained(
+        &mut self,
+        parts: &[&str],
+        row: usize,
+        allowed: BTreeSet<String>,
+        visit: &mut impl FnMut(),
+    ) {
+        let current = self.walk_or_create(parts, visit);
+        self.0[current].constrained.push((row, allowed));
+    }
+
+    fn first_unconstrained(&self, parts: &[&str]) -> Option<usize> {
         let mut stack = vec![(0, 0)];
         let mut first = None;
         while let Some((current, depth)) = stack.pop() {
-            visit();
             let node = &self.0[current];
             let Some(&head) = parts.get(depth) else {
                 first = first.into_iter().chain(node.row).min();
@@ -728,8 +821,42 @@ impl Patterns {
             if let Some(child) = node.parameter.filter(|_| !head.is_empty()) {
                 stack.push((child, depth + 1));
             }
+            if !head.starts_with(':') {
+                if let Some(&child) = node.literals.get(head) {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+        first
+    }
+
+    fn first(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
+        // Carry a small bitmask/vector of depths taken via `parameter` edges so constrained
+        // routes can verify every captured segment belongs to their `allowed_values` set.
+        let mut stack: Vec<(usize, usize, Vec<usize>)> = vec![(0, 0, Vec::new())];
+        let mut first = None;
+        while let Some((current, depth, captured)) = stack.pop() {
+            visit();
+            let node = &self.0[current];
+            let Some(&head) = parts.get(depth) else {
+                first = first.into_iter().chain(node.row).min();
+                for (row, allowed) in &node.constrained {
+                    if first.is_some_and(|best| *row >= best) {
+                        continue;
+                    }
+                    if captured.iter().all(|&pos| allowed.contains(parts[pos])) {
+                        first = Some(*row);
+                    }
+                }
+                continue;
+            };
+            if let Some(child) = node.parameter.filter(|_| !head.is_empty()) {
+                let mut next_captured = captured.clone();
+                next_captured.push(depth);
+                stack.push((child, depth + 1, next_captured));
+            }
             if let Some(&child) = node.literals.get(head) {
-                stack.push((child, depth + 1));
+                stack.push((child, depth + 1, captured));
             }
         }
         first
@@ -852,4 +979,93 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
             "Router::launch mismatch for {url}"
         );
     }
+}
+
+#[test]
+fn multi_param_allowed_values_matches_checked_table_and_shadow_analysis() {
+    let table = Table {
+        routes: vec![
+            crate::Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                parent: None,
+                tab: true,
+                notfound: false,
+                allowed_values: None,
+            },
+            crate::Route {
+                name: "pair".into(),
+                pattern: "/:a/:b".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: Some(vec!["x".into(), "y".into()]),
+            },
+            crate::Route {
+                name: "literal_after".into(),
+                pattern: "/x/z".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: None,
+            },
+            crate::Route {
+                name: "catch_all".into(),
+                pattern: "/:p/:q".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: None,
+            },
+        ],
+    };
+    table
+        .check()
+        .expect("allowed_values route must not falsely shadow disjoint literal or catch-all");
+    let checked = crate::CheckedTable::new(table.clone(), true).unwrap();
+    for url in ["/x/y", "/y/x", "/x/x", "/y/y", "/x/z", "/foo/bar"] {
+        assert_eq!(
+            checked.matches(url),
+            table.matches(url),
+            "CheckedTable diverged from Table::matches on {url}"
+        );
+    }
+    assert_eq!(checked.matches("/x/y").unwrap().name, "pair");
+    assert_eq!(checked.matches("/x/z").unwrap().name, "literal_after");
+    assert_eq!(checked.matches("/foo/bar").unwrap().name, "catch_all");
+
+    // True shadowing: a literal inside the allowed_values domain IS shadowed.
+    let shadowed = Table {
+        routes: vec![
+            crate::Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                parent: None,
+                tab: true,
+                notfound: false,
+                allowed_values: None,
+            },
+            crate::Route {
+                name: "pair".into(),
+                pattern: "/:a/:b".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: Some(vec!["x".into(), "y".into()]),
+            },
+            crate::Route {
+                name: "dup".into(),
+                pattern: "/x/y".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: None,
+            },
+        ],
+    };
+    let err = shadowed
+        .check()
+        .expect_err("covered literal must be shadowed");
+    assert_eq!(err.code, "route-shadowed");
+    assert_eq!(err.route, 2);
 }

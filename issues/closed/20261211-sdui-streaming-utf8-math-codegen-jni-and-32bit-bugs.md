@@ -1,9 +1,10 @@
 # SDUI robustness gaps: unbounded `JsonlCompiler` / `lower_node`, `PRJ1` UTF-8 split, `math.rs` trailing drop, unescaped codegen, Android quarantine JNI, and 32-bit overflow
 
-**Status:** Open
+**Status:** Closed
 **Systems:** SDUI server, host, wire, and Android bridge (`sdui/server/src/jsonl.rs`, `sdui/server/src/template.rs`, `sdui/server/src/math.rs`, `sdui/server/src/sdk.rs`, `sdui/host/src/scene_project.rs`, `sdui/host/src/jni.rs`, `sdui/android/ExactSduiBridge.kt`, `sdui/host/src/leaf_scene.rs`, `sdui/wire/src/math_layout.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced streaming cell/table/row/calc/series/node ceilings in `JsonlCompiler::feed_line_checked` and recursion/node caps in `lower_node`/`push_wire`, truncated `push_prj1_str` on UTF-8 char boundaries, rejected trailing unparsed tokens in `parse_tex_to_math_ast`, escaped string literals and deduplicated colliding identifiers in Rust/TS codegen, exposed `set_quarantine_path` / `nativeSetQuarantinePath` across JNI, Kotlin, and Java bridges, and replaced unchecked decoder additions with `checked_add` / `usize::try_from` in `leaf_scene.rs` and `math_layout.rs`; added regression tests across all three SDUI crates.
 **Severity:** P2
 **Related:** LLP 1184 (Boundaries, Unicode slicing, Codegen escaping, Platform parity, Integer overflow), LLP 1210.000 D2.3, LLP 1222.002
 

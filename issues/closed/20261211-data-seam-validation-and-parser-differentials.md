@@ -1,9 +1,10 @@
 # `data/seam` validation gaps: `body_from_refusal` allows `..`/`\0`, permissive `unbase64`, `auth` JSON duplicate-key differential, and `grants::admitting` drift
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Data seam request, encoding, auth, and grants (`data/seam/src/request.rs`, `data/seam/src/encoding.rs`, `data/seam/src/auth.rs`, `data/seam/src/grants.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected `.`, `..`, and `\0` in `body_from_refusal` matching `body_to_refusal`, enforced strict RFC 4648 length/padding/canonical zero bits in `unbase64`, rejected duplicate top-level JSON keys in `after_key` and `auth::Session::from_json`, failed closed when `Url::parse(&session.callback)` returns `None` in `auth::check_grants`, and parsed the full grant set via `grants::parse` in `grants::admitting` matching `Store::new`; added regression tests in `data/seam/src/request_tests.rs` and `data/seam/src/lib.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (Asymmetric pairs, Parser differential, Sibling drift)
 

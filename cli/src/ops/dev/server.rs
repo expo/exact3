@@ -3,19 +3,25 @@
 
 use exact_op::Verdict;
 use std::{
-    fs,
-    io::{BufRead, BufReader, Write},
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, RwLock,
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;setInterval(function(){fetch("/__exact_dev/version",{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){if(v===null){v=t}else if(v!==t){location.reload()}}).catch(function(){})},400)})();</script>"#;
+const MAX_CONNECTIONS: usize = 32;
+const IO_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_HEADER_LINE: usize = 8 * 1024;
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_HEADERS: usize = 64;
+const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct RouteRow {
@@ -87,7 +93,7 @@ impl DevServer {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
         let worker_stop = Arc::clone(&stop);
-        let worker = thread::spawn(move || serve_loop(listener, worker_state, worker_stop));
+        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, worker_stop));
 
         Ok(Self {
             app,
@@ -296,22 +302,69 @@ fn read_routes(dir: &Path) -> Vec<RouteRow> {
     }
 }
 
-fn serve_loop(listener: TcpListener, state: Arc<RwLock<ActiveState>>, stop: Arc<AtomicBool>) {
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
+    let mut current = active.load(Ordering::Acquire);
+    loop {
+        if current >= MAX_CONNECTIONS {
+            return None;
+        }
+        match active.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(ConnectionGuard(Arc::clone(active))),
+            Err(next) => current = next,
+        }
+    }
+}
+
+fn serve_loop(
+    listener: TcpListener,
+    port: u16,
+    state: Arc<RwLock<ActiveState>>,
+    stop: Arc<AtomicBool>,
+) {
+    let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((mut stream, _)) => {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
                 let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-                let snapshot = state.read().ok().map(|s| s.clone());
-                if let Some(snapshot) = snapshot {
-                    handle_connection(stream, &snapshot);
-                }
+                let Some(guard) = try_acquire_slot(&active) else {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                    write_response(
+                        &mut stream,
+                        503,
+                        "Service Unavailable",
+                        "text/plain; charset=utf-8",
+                        b"Too many concurrent connections",
+                        None,
+                        false,
+                    );
+                    continue;
+                };
+                let state = Arc::clone(&state);
+                let _ = thread::Builder::new().spawn(move || {
+                    let _guard = guard;
+                    let snapshot = state.read().ok().map(|s| s.clone());
+                    if let Some(snapshot) = snapshot {
+                        handle_connection(stream, port, &snapshot);
+                    }
+                });
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(_) => {
@@ -321,19 +374,205 @@ fn serve_loop(listener: TcpListener, state: Arc<RwLock<ActiveState>>, stop: Arc<
     }
 }
 
-fn handle_connection(mut stream: TcpStream, state: &ActiveState) {
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    });
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
-        return;
+fn allowed_host(port: u16, host: &str) -> bool {
+    let allowed = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    if allowed.iter().any(|ok| host.eq_ignore_ascii_case(ok)) {
+        return true;
     }
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let raw_target = parts.next().unwrap_or("/");
-    if !matches!(method, "GET" | "HEAD") {
+    port == 80
+        && ["127.0.0.1", "localhost", "[::1]"]
+            .iter()
+            .any(|ok| host.eq_ignore_ascii_case(ok))
+}
+
+fn allowed_origin(port: u16, origin: &str) -> bool {
+    let Some(rest) = origin
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("http://"))
+        .map(|_| &origin[7..])
+    else {
+        return false;
+    };
+    allowed_host(port, rest)
+}
+
+fn is_header_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+fn strip_http_crlf(line: &str) -> Result<&str, (u16, &'static str)> {
+    let Some(without_lf) = line.strip_suffix('\n') else {
+        return Err((400, "truncated HTTP header line"));
+    };
+    let trimmed = without_lf.strip_suffix('\r').unwrap_or(without_lf);
+    if trimmed.contains('\r') {
+        return Err((400, "bare CR in HTTP header line"));
+    }
+    Ok(trimmed)
+}
+
+fn read_bounded_line(
+    reader: &mut BufReader<TcpStream>,
+    max_bytes: usize,
+    deadline: Instant,
+) -> Result<String, (u16, &'static str)> {
+    let mut buf = Vec::new();
+    let limit = max_bytes.saturating_add(1);
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err((408, "request timed out"));
+        };
+        if remaining.is_zero() {
+            return Err((408, "request timed out"));
+        }
+        let _ = reader.get_ref().set_read_timeout(Some(remaining));
+        let avail = match reader.fill_buf() {
+            Ok([]) => return Err((400, "truncated HTTP header")),
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                return Err((408, "request timed out"));
+            }
+            Err(_) => return Err((400, "read error")),
+        };
+        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len() + take > max_bytes {
+                reader.consume(take);
+                return Err((431, "request header too large"));
+            }
+            buf.extend_from_slice(&avail[..take]);
+            reader.consume(take);
+            return String::from_utf8(buf).map_err(|_| (400, "request header must be UTF-8"));
+        }
+        let take = avail.len().min(limit.saturating_sub(buf.len()));
+        buf.extend_from_slice(&avail[..take]);
+        reader.consume(take);
+        if buf.len() > max_bytes {
+            return Err((431, "request header too large"));
+        }
+    }
+}
+
+fn parse_request(
+    stream: &TcpStream,
+    port: u16,
+    deadline: Instant,
+) -> Result<(String, String), (u16, &'static str)> {
+    let read_stream = stream.try_clone().map_err(|_| (500, "clone socket"))?;
+    let mut reader = BufReader::new(read_stream);
+    let line = read_bounded_line(&mut reader, MAX_HEADER_LINE, deadline)?;
+    let mut total_headers = line.len();
+    let req_line = strip_http_crlf(&line)?;
+    if req_line.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err((400, "control character in request line"));
+    }
+    let mut parts = req_line.split(' ');
+    let Some(method) = parts.next().filter(|m| !m.is_empty()) else {
+        return Err((400, "missing HTTP method"));
+    };
+    let Some(target) = parts.next().filter(|t| !t.is_empty()) else {
+        return Err((400, "missing HTTP request target"));
+    };
+    let Some(version) = parts
+        .next()
+        .filter(|v| matches!(*v, "HTTP/1.0" | "HTTP/1.1"))
+    else {
+        return Err((400, "unsupported HTTP version"));
+    };
+    if parts.next().is_some() || version.is_empty() {
+        return Err((400, "malformed HTTP request line"));
+    }
+
+    let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
+    let mut fetch_site: Option<String> = None;
+    let mut headers = 0usize;
+    loop {
+        let remaining = MAX_HEADER_BYTES.saturating_sub(total_headers);
+        let header = read_bounded_line(&mut reader, remaining.min(MAX_HEADER_LINE), deadline)?;
+        total_headers += header.len();
+        let trimmed = strip_http_crlf(&header)?;
+        if trimmed.is_empty() {
+            break;
+        }
+        headers += 1;
+        if headers > MAX_HEADERS {
+            return Err((431, "too many headers"));
+        }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            return Err((400, "malformed header"));
+        };
+        if k.is_empty() || !k.bytes().all(is_header_token) {
+            return Err((400, "malformed header name"));
+        }
+        if v.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+            return Err((400, "control character in header value"));
+        }
+        let val = v.trim_matches([' ', '\t']);
+        if k.eq_ignore_ascii_case("host") {
+            if host.is_some() {
+                return Err((400, "duplicate Host header"));
+            }
+            host = Some(val.to_string());
+        } else if k.eq_ignore_ascii_case("origin") {
+            if origin.is_some() {
+                return Err((403, "duplicate Origin header"));
+            }
+            origin = Some(val.to_string());
+        } else if k.eq_ignore_ascii_case("sec-fetch-site") {
+            if fetch_site.is_some() {
+                return Err((403, "duplicate Sec-Fetch-Site header"));
+            }
+            fetch_site = Some(val.to_string());
+        }
+    }
+
+    let Some(host) = host else {
+        return Err((400, "missing Host header"));
+    };
+    if !allowed_host(port, &host) {
+        return Err((403, "Host must name this loopback dev server"));
+    }
+    if let Some(origin_val) = origin.as_deref() {
+        if !allowed_origin(port, origin_val) {
+            return Err((403, "Origin must match this loopback dev server"));
+        }
+    }
+    if let Some(site_val) = fetch_site.as_deref() {
+        let ok =
+            site_val.eq_ignore_ascii_case("same-origin") || site_val.eq_ignore_ascii_case("none");
+        if !ok {
+            return Err((403, "cross-site dev server request refused"));
+        }
+    }
+    Ok((method.to_string(), target.to_string()))
+}
+
+fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
+    let deadline = Instant::now() + IO_TIMEOUT;
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let (method, raw_target) = match parse_request(&stream, port, deadline) {
+        Ok(parsed) => parsed,
+        Err((status, msg)) => {
+            write_response(
+                &mut stream,
+                status,
+                reason_phrase(status),
+                "text/plain; charset=utf-8",
+                msg.as_bytes(),
+                None,
+                false,
+            );
+            return;
+        }
+    };
+    if !matches!(method.as_str(), "GET" | "HEAD") {
         write_response(
             &mut stream,
             405,
@@ -386,6 +625,18 @@ fn handle_connection(mut stream: TcpStream, state: &ActiveState) {
 
     match resolve_request(dir, &state.routes, path) {
         Resolved::Redirect { status, location } => {
+            if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
+                write_response(
+                    &mut stream,
+                    500,
+                    "Internal Server Error",
+                    "text/plain; charset=utf-8",
+                    b"Invalid redirect location",
+                    None,
+                    method == "HEAD",
+                );
+                return;
+            }
             write_response(
                 &mut stream,
                 status,
@@ -440,14 +691,12 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_path: &str) -> Resolved 
                 location: target.clone(),
             };
         }
-        if let Some(file) = safe_join(dir, &row.document) {
-            if let Ok(body) = fs::read(&file) {
-                return Resolved::File {
-                    status: row.status.unwrap_or(200),
-                    content_type: content_type_for(&file),
-                    body,
-                };
-            }
+        if let Some((file, body)) = read_confined_file(dir, &row.document) {
+            return Resolved::File {
+                status: row.status.unwrap_or(200),
+                content_type: content_type_for(&file),
+                body,
+            };
         }
     }
 
@@ -458,31 +707,24 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_path: &str) -> Resolved 
     } else {
         trimmed.to_string()
     };
-    if let Some(file) = safe_join(dir, &rel) {
-        if file.is_file() {
-            if let Ok(body) = fs::read(&file) {
-                return Resolved::File {
-                    status: 200,
-                    content_type: content_type_for(&file),
-                    body,
-                };
-            }
-        }
-        let nested = file.join("index.html");
-        if nested.is_file() {
-            if let Ok(body) = fs::read(&nested) {
-                return Resolved::File {
-                    status: 200,
-                    content_type: "text/html; charset=utf-8",
-                    body,
-                };
-            }
-        }
+    if let Some((file, body)) = read_confined_file(dir, &rel) {
+        return Resolved::File {
+            status: 200,
+            content_type: content_type_for(&file),
+            body,
+        };
+    }
+    let nested_rel = format!("{}/index.html", rel.trim_end_matches('/'));
+    if let Some((_, body)) = read_confined_file(dir, &nested_rel) {
+        return Resolved::File {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body,
+        };
     }
 
     // 3. Dedicated 404.html when present, else plain 404.
-    let not_found = dir.join("404.html");
-    if let Ok(body) = fs::read(&not_found) {
+    if let Some((_, body)) = read_confined_file(dir, "404.html") {
         return Resolved::File {
             status: 404,
             content_type: "text/html; charset=utf-8",
@@ -524,16 +766,64 @@ pub fn match_route<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRo
     })
 }
 
-fn safe_join(base: &Path, relative: &str) -> Option<PathBuf> {
-    let mut path = base.to_path_buf();
+fn read_confined_file(base: &Path, relative: &str) -> Option<(PathBuf, Vec<u8>)> {
+    if relative.contains(['\\', '\0']) {
+        return None;
+    }
+    let canon_base = fs::canonicalize(base).ok()?;
+    let mut path = canon_base.clone();
+    let mut has_segment = false;
     for comp in Path::new(relative).components() {
         match comp {
-            Component::Normal(part) => path.push(part),
+            Component::Normal(part) => {
+                path.push(part);
+                let meta = fs::symlink_metadata(&path).ok()?;
+                if meta.file_type().is_symlink() {
+                    return None;
+                }
+                has_segment = true;
+            }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    Some(path)
+    if !has_segment {
+        return None;
+    }
+    let canon_target = fs::canonicalize(&path).ok()?;
+    if !canon_target.starts_with(&canon_base) {
+        return None;
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86")))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o0400000); // O_NOFOLLOW on x86/x86_64 Linux
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o0100000); // O_NOFOLLOW on aarch64 Linux
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x0100); // O_NOFOLLOW on macOS
+    }
+    let file = opts.open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_STATIC_FILE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(64 * 1024) as usize);
+    file.take(MAX_STATIC_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_STATIC_FILE_BYTES {
+        return None;
+    }
+    Some((path, bytes))
 }
 
 fn inject_reload(html_bytes: &[u8]) -> Vec<u8> {
@@ -583,8 +873,12 @@ fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
         308 => "Permanent Redirect",
+        400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "OK",
@@ -605,7 +899,9 @@ fn write_response(
         body.len()
     );
     if let Some(loc) = location {
-        header.push_str(&format!("Location: {loc}\r\n"));
+        if !loc.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            header.push_str(&format!("Location: {loc}\r\n"));
+        }
     }
     header.push_str("\r\n");
     let _ = stream.write_all(header.as_bytes());

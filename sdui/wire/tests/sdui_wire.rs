@@ -689,3 +689,115 @@ fn seeded_stream_decoder_and_slot_delta_bounds_fail_closed() {
     assert_eq!(dec_act, "act\0name");
     assert_eq!(dec_json, json);
 }
+
+#[test]
+fn seeded_append_node_enforces_stateless_validation_and_item_budget() {
+    let bad_sink = encode_frame(
+        Profile::Sandboxed,
+        &Frame::AppendNode(WireNode {
+            parent: u16::MAX,
+            kind: NodeKind::Text,
+            template_id: 0,
+            style_rule: 0,
+            attrs: vec![NodeAttr::ForbiddenStringSink("href".into())],
+            action: NodeAction::None,
+        }),
+    );
+    let mut b = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(
+        decode_x3wd(&bad_sink, &mut b),
+        Err(WireError::NonTextStringSink)
+    );
+
+    let bad_island = encode_frame(
+        Profile::Sandboxed,
+        &Frame::AppendNode(WireNode {
+            parent: u16::MAX,
+            kind: NodeKind::Text,
+            template_id: 0,
+            style_rule: 0,
+            attrs: vec![NodeAttr::IslandRef {
+                component_id: "Island".into(),
+                slot_name: "main".into(),
+                fallback_node: None,
+            }],
+            action: NodeAction::None,
+        }),
+    );
+    let mut b = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(
+        decode_x3wd(&bad_island, &mut b),
+        Err(WireError::ProfileMismatch)
+    );
+
+    let bad_text_sink = encode_frame(
+        Profile::Sandboxed,
+        &Frame::AppendNode(WireNode {
+            parent: u16::MAX,
+            kind: NodeKind::Text,
+            template_id: 0,
+            style_rule: 0,
+            attrs: vec![NodeAttr::TextSink {
+                sink: 6,
+                expr: FormulaExpr::Lit(ScalarValue::Str("x".into())),
+            }],
+            action: NodeAction::None,
+        }),
+    );
+    let mut b = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(
+        decode_x3wd(&bad_text_sink, &mut b),
+        Err(WireError::NonTextStringSink)
+    );
+
+    let dup_assign = encode_frame(
+        Profile::Sandboxed,
+        &Frame::AppendNode(WireNode {
+            parent: u16::MAX,
+            kind: NodeKind::Button,
+            template_id: 0,
+            style_rule: 0,
+            attrs: vec![],
+            action: NodeAction::Local {
+                assignments: vec![
+                    AssignOp {
+                        target_cell: 0,
+                        expr: FormulaExpr::Lit(ScalarValue::Number(1.0)),
+                    },
+                    AssignOp {
+                        target_cell: 0,
+                        expr: FormulaExpr::Lit(ScalarValue::Number(2.0)),
+                    },
+                ],
+                emit: None,
+            },
+        }),
+    );
+    let mut b = DecodeBudget::sandboxed_widget().track();
+    assert_eq!(
+        decode_x3wd(&dup_assign, &mut b),
+        Err(WireError::DuplicateAssignTarget)
+    );
+
+    // AppendNode charges 1 item against DecodeBudget.
+    let ok_node = encode_frame(
+        Profile::Sandboxed,
+        &Frame::AppendNode(WireNode {
+            parent: u16::MAX,
+            kind: NodeKind::Text,
+            template_id: 0,
+            style_rule: 0,
+            attrs: vec![],
+            action: NodeAction::None,
+        }),
+    );
+    let mut zero_items = DecodeBudget {
+        max_items: 0,
+        ..DecodeBudget::sandboxed_widget()
+    }
+    .track();
+    assert_eq!(
+        decode_x3wd(&ok_node, &mut zero_items),
+        Err(WireError::BudgetExceeded)
+    );
+}

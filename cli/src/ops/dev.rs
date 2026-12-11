@@ -1000,4 +1000,84 @@ component Example:
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
+        let dir = temp_dir("hardened");
+        fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
+        fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+        let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+        let built = server.rebuild();
+        assert!(built.passed, "{}", built.summary);
+        let port = server.port();
+
+        let send_raw = |raw: &[u8]| -> u16 {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let _ = stream.write_all(raw);
+            let mut resp = String::new();
+            let _ = stream.read_to_string(&mut resp);
+            resp.lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0)
+        };
+
+        // 1. DNS-rebinding Host and cross-origin Origin headers are refused with 403.
+        assert_eq!(
+            send_raw(format!("GET / HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n").as_bytes()),
+            403
+        );
+        assert_eq!(
+            send_raw(
+                format!(
+                    "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\n\r\n"
+                )
+                .as_bytes()
+            ),
+            403
+        );
+        assert_eq!(send_raw(b"GET / HTTP/1.1\r\n\r\n"), 400);
+
+        // 2. Oversized header line without newline is bounded and refused with 431.
+        let mut huge = b"GET /".to_vec();
+        huge.resize(16 * 1024, b'a');
+        assert_eq!(send_raw(&huge), 431);
+
+        // 3. Symlink inside gen-N pointing outside is refused (404).
+        #[cfg(unix)]
+        {
+            let outside = dir.join("secret.txt");
+            fs::write(&outside, "secret-data").unwrap();
+            let gen1 = fs::read_dir(dir.join(".exact/dev-web"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.path().join("gen-1"))
+                .find(|p| p.is_dir())
+                .unwrap();
+            std::os::unix::fs::symlink(&outside, gen1.join("leak.txt")).unwrap();
+            let (status, _, body) = http_get(port, "/leak.txt");
+            assert_eq!(status, 404);
+            assert!(!body.contains("secret-data"));
+        }
+
+        // 4. An idle open TCP connection must not block another client for 2 seconds.
+        let _idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let t0 = std::time::Instant::now();
+        let (status, _, version) = http_get(port, "/__exact_dev/version");
+        assert_eq!(status, 200);
+        assert_eq!(version, built.revision);
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "concurrent request stalled behind idle connection: {:?}",
+            t0.elapsed()
+        );
+        drop(_idle);
+
+        server.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

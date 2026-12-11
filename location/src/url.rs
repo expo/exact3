@@ -56,14 +56,19 @@ pub fn encode_fragment(fragment: &str) -> String {
 /// Derive a location from a host's incoming URL, its fragment kept. For
 /// non-HTTP schemes the authority is the first path segment, so
 /// `interview://post/42` is `/post/42`. A scheme without `//` uses
-/// everything after `:` as that path.
+/// everything after `:` as that path without doubling a leading `/`.
 pub fn location_of(href: &str) -> String {
     let input = clean(href);
     let location = match scheme(&input) {
         Some((name, after))
             if !name.eq_ignore_ascii_case("http") && !name.eq_ignore_ascii_case("https") =>
         {
-            path_query(&format!("/{}", after.strip_prefix("//").unwrap_or(after)))
+            let rest = after.strip_prefix("//").unwrap_or(after);
+            if rest.starts_with('/') {
+                path_query(rest)
+            } else {
+                path_query(&format!("/{rest}"))
+            }
         }
         Some((_, after)) => path_query(without_authority(after.trim_start_matches(['/', '\\']))),
         None => canonical(&input),
@@ -278,5 +283,14 @@ mod tests {
             search_param_url("/doc?a=1&b=hello+world#sec?c=3", "b"),
             "hello world"
         );
+    }
+
+    #[test]
+    fn location_of_custom_scheme_does_not_double_leading_slash() {
+        assert_eq!(location_of("myapp:/posts/42"), "/posts/42");
+        assert_eq!(location_of("myapp:///posts/42"), "/posts/42");
+        assert_eq!(location_of("myapp://posts/42"), "/posts/42");
+        assert_eq!(location_of("file:///tmp/x"), "/tmp/x");
+        assert_eq!(location_of("myapp:/posts/42?a=1#h"), "/posts/42?a=1#h");
     }
 }

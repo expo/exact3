@@ -1,9 +1,10 @@
 # `CheckedTable` diverges from `Table::matches` on multi-param `allowed_values`, `Table::check` false-shadows, and `location_of` emits `"//posts/42"`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Route table matching and location URL normalization (`route/src/table.rs`, `location/src/url.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Stored closed `allowed_values` domains as constrained parameter entries on `PatternNode` in `route/src/table.rs` so `CheckedTable` matches every valid cross-combination identically to `Table::matches`, updated `Table::check` shadow analysis (`is_shadowed`) to account for finite `allowed_values` domains, and avoided doubling a leading slash in `location_of` (and matching JS `locationOf` / `route/tests/corpus.json`); added regression tests in `route/src/table.rs` and `location/src/url.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (Asymmetric pairs, Index-vs-scan parity)
 

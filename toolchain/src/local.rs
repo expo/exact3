@@ -276,14 +276,28 @@ pub(crate) fn read_app(path: &Path) -> Result<(Vec<u8>, Metadata)> {
 }
 
 pub(crate) fn read_app_at(parent: impl AsFd, path: &Path) -> Result<(Vec<u8>, Metadata)> {
-    let (mut file, metadata) = regular(
+    let invalid = || {
+        refuse(
+            "toolchain.app-invalid",
+            format!("app.json must be within {ENROLLMENT_APP_LIMIT} bytes"),
+        )
+    };
+    let (file, metadata) = regular(
         parent,
         path,
         "toolchain.app-invalid",
         "toolchain.app-invalid",
     )?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(io)?;
+    if metadata.len() > ENROLLMENT_APP_LIMIT {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(ENROLLMENT_APP_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() as u64 > ENROLLMENT_APP_LIMIT {
+        return Err(invalid());
+    }
     Ok((bytes, metadata))
 }
 
@@ -551,4 +565,18 @@ pub fn separate(directories: &[&Path], nested: Option<(usize, usize)>) -> Result
         .into_iter()
         .map(|(own, _, _, resolved)| (resolved, own));
     Ok(Places(seen.collect()))
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn read_app_at_enforces_enrollment_app_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("app.json");
+        std::fs::write(&big, vec![b' '; (ENROLLMENT_APP_LIMIT as usize) + 1]).unwrap();
+        let err = read_app(&big).expect_err("oversized app.json must be refused");
+        assert_eq!(err.code, "toolchain.app-invalid");
+    }
 }

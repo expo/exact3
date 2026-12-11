@@ -1359,3 +1359,62 @@ fn seeded_stream_cancel_allows_consecutive_reconnect_and_preserves_newer_cold_sy
         .begin_push_connection(4, 4)
         .expect("consecutive reconnect ID 4 must succeed after cancel_stream(3)");
 }
+
+#[test]
+fn seeded_prj1_truncates_utf8_on_char_boundary_and_sdv1_rejects_huge_vec_len() {
+    use exact_core::SlotId;
+    use exact_sdui_host::{
+        decode_sdv1, ProjectedAction, ProjectedNode, ProjectedScene, SDV1_MAGIC,
+    };
+
+    // Place a 2-byte UTF-8 character straddling byte offset 65,535.
+    let mut text = "a".repeat(65_534);
+    text.push('é');
+    text.push_str("tail");
+    let scene = ProjectedScene {
+        arena_id: SubArenaId(1),
+        profile: "sandboxed",
+        skeleton_id: 1,
+        revision: 1,
+        nodes: vec![ProjectedNode {
+            node_idx: 0,
+            parent_idx: None,
+            slot_id: SlotId {
+                slot: 1,
+                generation: 0,
+            },
+            kind: NodeKind::Text,
+            semantic_tag: "text",
+            style: 0,
+            text,
+            label: None,
+            value: None,
+            number_value: None,
+            bool_value: None,
+            placeholder: None,
+            aria_label: None,
+            bound_cell: None,
+            min: None,
+            max: None,
+            step: None,
+            action: ProjectedAction::None,
+            island: None,
+            chart: None,
+            chart_index: None,
+        }],
+    };
+    let bin = scene.to_prj1_bytes(None, 0).expect("encode PRJ1");
+    let (is_delta, decoded) = ProjectedScene::from_prj1_bytes(&bin)
+        .expect("PRJ1 must preserve valid UTF-8 on truncation");
+    assert!(!is_delta);
+    assert_eq!(decoded.nodes[0].text.len(), 65_534);
+
+    // Crafted SDV1 header with vec_len = u32::MAX must return Truncated without overflowing.
+    let mut bad = Vec::new();
+    bad.extend_from_slice(&SDV1_MAGIC);
+    bad.extend_from_slice(&100.0f32.to_le_bytes());
+    bad.extend_from_slice(&100.0f32.to_le_bytes());
+    bad.extend_from_slice(&u32::MAX.to_le_bytes());
+    bad.extend_from_slice(&[0u8; 4]);
+    assert_eq!(decode_sdv1(&bad), Err(WireError::Truncated));
+}

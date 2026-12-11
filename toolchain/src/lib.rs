@@ -187,7 +187,14 @@ fn pack_component_inner(
     let bytes = gzip(&raw)?;
     let hash = digest(&bytes);
     fs::create_dir_all(&p.origin).map_err(io)?;
-    fs::write(p.origin.join(format!("{hash}.tar.gz")), &bytes).map_err(io)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(&format!(".{hash}.tar.gz.tmp-"))
+        .tempfile_in(&p.origin)
+        .map_err(io)?;
+    tmp.write_all(&bytes).map_err(io)?;
+    tmp.as_file().sync_all().map_err(io)?;
+    tmp.persist(p.origin.join(format!("{hash}.tar.gz")))
+        .map_err(|e| io(e.error))?;
     Ok(Packed {
         hash,
         raw_bytes: raw.len() as u64,

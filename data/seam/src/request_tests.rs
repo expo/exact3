@@ -37,6 +37,12 @@ fn a_body_from_a_file_is_http_with_no_other_body() {
         .body_from_refusal()
         .unwrap()
         .contains("app:/"));
+    for bad in ["app:/tmp/../../etc/passwd", "app:/tmp/./a", "app:/tmp/a\0b"] {
+        assert!(
+            post(bad).body_from_refusal().unwrap().contains(". or .."),
+            "{bad}"
+        );
+    }
     let mut both = post("app:/tmp/a.jpg");
     both.body = b"x".to_vec();
     assert!(both.body_from_refusal().unwrap().contains("one body"));

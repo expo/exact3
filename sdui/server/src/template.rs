@@ -11,12 +11,14 @@ use crate::diagnostics::{format_did_you_mean, suggest_closest};
 use exact_sdui_wire::{
     compute_skeleton_id, encode_stream, try_encode_frame, FormulaExpr, Frame, NodeAction, NodeAttr,
     NodeKind, Profile, ScalarValue, StylePreset, StylePresetTable, WireError, WireNode,
-    ALIGN_NAMES, EMPHASIS_NAMES, MAX_SLOT_DELTA_PATCHES, MAX_STRING_BYTES, SPACING_NAMES,
-    SURFACE_NAMES, TONE_NAMES,
+    ALIGN_NAMES, EMPHASIS_NAMES, MAX_DEPTH_FIRST_PARTY, MAX_SLOT_DELTA_PATCHES, MAX_STRING_BYTES,
+    SPACING_NAMES, SURFACE_NAMES, TONE_NAMES,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+const MAX_FIRST_PARTY_NODES: usize = 4_096;
 
 /// Maps each unique human-readable slot name to its pre-order `u16` wire `node_idx`.
 pub type NamedSlotMap = BTreeMap<String, u16>;
@@ -427,6 +429,7 @@ impl ScreenTemplate {
             lower_node(
                 root,
                 u16::MAX,
+                0,
                 self.envelope_digest,
                 &mut nodes,
                 &mut presets,
@@ -545,15 +548,26 @@ fn register_slot(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_node(
     node: &ScreenNode,
     parent: u16,
+    depth: usize,
     envelope_digest: u64,
     nodes: &mut Vec<WireNode>,
     presets: &mut StylePresetTable,
     slots: &mut NamedSlotMap,
     initial_values: &mut BTreeMap<u16, ScalarValue>,
 ) -> Result<u16, TemplateError> {
+    if depth > MAX_DEPTH_FIRST_PARTY {
+        return Err(TemplateError {
+            code: "DEPTH_EXCEEDED",
+            message: format!(
+                "ScreenTemplate nesting depth {depth} exceeds MAX_DEPTH_FIRST_PARTY ({MAX_DEPTH_FIRST_PARTY})"
+            ),
+            fix: Some(format!("keep tree nesting <= {MAX_DEPTH_FIRST_PARTY} levels")),
+        });
+    }
     match node {
         ScreenNode::Column { style, children } => {
             let style_rule = intern_style(style, presets)?;
@@ -564,11 +578,12 @@ fn lower_node(
                 style_rule,
                 Vec::new(),
                 NodeAction::None,
-            );
+            )?;
             for child in children {
                 lower_node(
                     child,
                     idx,
+                    depth + 1,
                     envelope_digest,
                     nodes,
                     presets,
@@ -587,11 +602,12 @@ fn lower_node(
                 style_rule,
                 Vec::new(),
                 NodeAction::None,
-            );
+            )?;
             for child in children {
                 lower_node(
                     child,
                     idx,
+                    depth + 1,
                     envelope_digest,
                     nodes,
                     presets,
@@ -610,11 +626,12 @@ fn lower_node(
                 style_rule,
                 Vec::new(),
                 NodeAction::None,
-            );
+            )?;
             for child in children {
                 lower_node(
                     child,
                     idx,
+                    depth + 1,
                     envelope_digest,
                     nodes,
                     presets,
@@ -636,7 +653,7 @@ fn lower_node(
                     expr: FormulaExpr::Lit(ScalarValue::Str(text.clone())),
                 }],
                 NodeAction::None,
-            );
+            )?;
             if let Some(name) = slot {
                 register_slot(
                     slots,
@@ -671,7 +688,7 @@ fn lower_node(
                     },
                 ],
                 NodeAction::None,
-            );
+            )?;
             if let Some(name) = slot {
                 register_slot(
                     slots,
@@ -703,7 +720,7 @@ fn lower_node(
                     action_name: action.clone(),
                     envelope_digest,
                 },
-            );
+            )?;
             if let Some(name) = slot {
                 register_slot(
                     slots,
@@ -725,6 +742,7 @@ fn lower_node(
                 Some(fb) => Some(lower_node(
                     fb,
                     parent,
+                    depth + 1,
                     envelope_digest,
                     nodes,
                     presets,
@@ -744,11 +762,12 @@ fn lower_node(
                     fallback_node: fallback_idx,
                 }],
                 NodeAction::None,
-            );
+            )?;
             for child in children {
                 lower_node(
                     child,
                     idx,
+                    depth + 1,
                     envelope_digest,
                     nodes,
                     presets,
@@ -780,7 +799,7 @@ fn lower_node(
                     },
                 ],
                 NodeAction::None,
-            );
+            )?;
             register_slot(
                 slots,
                 slot,
@@ -800,7 +819,16 @@ fn push_wire(
     style_rule: u16,
     attrs: Vec<NodeAttr>,
     action: NodeAction,
-) -> u16 {
+) -> Result<u16, TemplateError> {
+    if nodes.len() >= MAX_FIRST_PARTY_NODES {
+        return Err(TemplateError {
+            code: "BUDGET_EXCEEDED",
+            message: format!(
+                "ScreenTemplate node count exceeds MAX_FIRST_PARTY_NODES ({MAX_FIRST_PARTY_NODES})"
+            ),
+            fix: Some(format!("keep at most {MAX_FIRST_PARTY_NODES} nodes")),
+        });
+    }
     let idx = nodes.len() as u16;
     nodes.push(WireNode {
         parent,
@@ -810,7 +838,7 @@ fn push_wire(
         attrs,
         action,
     });
-    idx
+    Ok(idx)
 }
 
 /// Sealed, fingerprinted `X3RS` screen compiled once from a `ScreenTemplate`.
@@ -834,8 +862,9 @@ impl CompiledScreen {
     /// Emit Rust string constants for every named slot so server handlers catch typos at compile time.
     pub fn generate_rust_slot_constants(&self) -> String {
         let mut out = String::from("// Generated slot constants from ScreenTemplate.\n");
+        let mut used_idents = BTreeSet::new();
         for name in self.slots.keys() {
-            let ident: String = name
+            let base: String = name
                 .chars()
                 .map(|c| {
                     if c.is_ascii_alphanumeric() {
@@ -845,7 +874,19 @@ impl CompiledScreen {
                     }
                 })
                 .collect();
-            out.push_str(&format!("pub const SLOT_{ident}: &str = \"{name}\";\n"));
+            let ident = if used_idents.insert(base.clone()) {
+                base
+            } else {
+                let mut suffix = 2usize;
+                loop {
+                    let candidate = format!("{base}_{suffix}");
+                    if used_idents.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                    suffix += 1;
+                }
+            };
+            out.push_str(&format!("pub const SLOT_{ident}: &str = {name:?};\n"));
         }
         out
     }

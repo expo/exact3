@@ -26,13 +26,31 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The inverse of [`base64`]; `None` for anything that is not base64.
+/// The inverse of [`base64`]; `None` for anything that is not strict RFC 4648 base64
+/// (valid length, at most 2 `=` pad bytes only at the end, and canonical zero trailing bits).
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim_end_matches('=');
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let raw = text.as_bytes();
+    if raw.is_empty() {
+        return Some(Vec::new());
+    }
+    let pad = raw.iter().rev().take_while(|&&b| b == b'=').count();
+    if pad > 2 {
+        return None;
+    }
+    let body = &raw[..raw.len() - pad];
+    if body.contains(&b'=') {
+        return None;
+    }
+    if pad > 0 && raw.len() % 4 != 0 {
+        return None;
+    }
+    if body.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0;
-    for b in text.bytes() {
+    for &b in body {
         let v = match b {
             b'A'..=b'Z' => b - b'A',
             b'a'..=b'z' => b - b'a' + 26,
@@ -48,6 +66,9 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
             out.push((acc >> bits) as u8);
             acc &= (1 << bits) - 1;
         }
+    }
+    if bits > 0 && acc != 0 {
+        return None;
     }
     Some(out)
 }
@@ -173,11 +194,14 @@ pub fn field_bool(json: &str, key: &str) -> bool {
 }
 
 /// What follows `"key":` at the top level of a JSON object.
+/// Returns `None` if the key is absent or appears more than once at the top level,
+/// preventing duplicate-key parser differentials against last-wins JSON parsers.
 #[doc(hidden)]
 pub fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let b = json.as_bytes();
     let mut i = 0;
     let mut depth = 0i32;
+    let mut found: Option<&'a str> = None;
     while i < b.len() {
         match b[i] {
             b'"' => {
@@ -193,12 +217,15 @@ pub fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
                         j += 1;
                     }
                 }
-                let token = &json[start..j.min(b.len())];
+                let token = json.get(start..j)?;
                 i = j + 1;
                 if depth == 1 && token == key {
                     let rest = json.get(i..)?.trim_start();
                     if let Some(rest) = rest.strip_prefix(':') {
-                        return Some(rest.trim_start());
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(rest.trim_start());
                     }
                 }
             }
@@ -213,5 +240,55 @@ pub fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
             _ => i += 1,
         }
     }
-    None
+    found
+}
+
+/// Whether a top-level JSON object declares any key more than once (including escaped key spellings).
+pub fn has_duplicate_top_level_key(json: &str) -> bool {
+    let b = json.as_bytes();
+    let mut i = 0;
+    let mut depth = 0i32;
+    let mut seen = std::collections::BTreeSet::new();
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let start = i;
+                let mut j = i + 1;
+                while let Some(&c) = b.get(j) {
+                    if c == b'\\' {
+                        j = j.saturating_add(2);
+                    } else if c == b'"' {
+                        break;
+                    } else {
+                        j += 1;
+                    }
+                }
+                let Some(raw) = json.get(start..=j) else {
+                    return true;
+                };
+                i = j + 1;
+                if depth == 1 {
+                    let rest = json.get(i..).unwrap_or("").trim_start();
+                    if rest.starts_with(':') {
+                        let Ok(decoded) = serde_json::from_str::<String>(raw) else {
+                            return true;
+                        };
+                        if !seen.insert(decoded) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    false
 }

@@ -629,14 +629,28 @@ impl ActorDoor {
         })
     }
 
-    /// Sign-out bumps account epoch immediately and fences all queued deltas
-    /// belonging to prior account epochs.
+    /// Sign-out bumps account epoch immediately, clears ordering cursors, and
+    /// fences all queued deltas belonging to prior account epochs.
     pub fn sign_out(&mut self) -> u64 {
-        self.account_partition_epoch = self.account_partition_epoch.saturating_add(1);
-        for s in self.streams.values_mut() {
-            if s.grant.account_partition_epoch != self.account_partition_epoch {
-                s.queued.clear();
-                s.queued_bytes = 0;
+        self.ordering_cursors.clear();
+        let next_epoch = self.account_partition_epoch.checked_add(1);
+        match next_epoch {
+            Some(next) => {
+                self.account_partition_epoch = next;
+                for s in self.streams.values_mut() {
+                    if s.grant.account_partition_epoch != self.account_partition_epoch {
+                        s.queued.clear();
+                        s.queued_bytes = 0;
+                    }
+                }
+            }
+            None => {
+                // Epoch reached u64::MAX: permanently fence all existing streams and drop queued frames.
+                for s in self.streams.values_mut() {
+                    s.grant_cancelled = true;
+                    s.queued.clear();
+                    s.queued_bytes = 0;
+                }
             }
         }
         self.account_partition_epoch

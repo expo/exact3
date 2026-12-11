@@ -12,7 +12,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_op::{Envelope, Outcome, Request};
@@ -27,7 +27,7 @@ use identity::{
 use redact::{redact_text, sanitize_repro_url};
 use session::{
     append_ack, append_cli_telemetry, append_note, begin_session, evaluate_session_audit,
-    feedback_root, format_utc_rfc3339, now_epoch_secs, now_rfc3339,
+    feedback_root, format_utc_rfc3339, is_safe_session_id, now_epoch_secs, now_rfc3339,
     resolve_or_create_active_session, seal_session, with_file_lock, write_atomic, AuditEvaluation,
     CliTelemetryLine, FeedbackNote, NoteDetail, ReceiptAck,
 };
@@ -680,6 +680,9 @@ fn act_preview(cwd: &Path, request: &Request) -> Outcome {
 fn write_staged_in(cwd: &Path, subdir: &str, staged: &StagedEnvelope) -> Result<PathBuf, String> {
     let dir = feedback_root(cwd).join(subdir);
     let sid = staged.payload["sessionId"].as_str().unwrap_or("session");
+    if !is_safe_session_id(sid) {
+        return Err(format!("invalid sessionId `{sid}` in feedback payload"));
+    }
     let path = dir.join(format!("{sid}.json"));
     let bytes = serde_json::to_vec_pretty(staged).map_err(|e| e.to_string())?;
     write_atomic(&path, &bytes)?;
@@ -756,10 +759,89 @@ fn collector_endpoint(explicit: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned())
 }
 
+/// Validates the feedback collector endpoint URL: `https://` everywhere, plus literal
+/// loopback `http://127.0.0.1[:port]` / `http://[::1][:port]` for local testing (no
+/// userinfo, control/whitespace characters, backslashes, queries, fragments, or flag
+/// prefixes).
+fn validate_collector_endpoint(endpoint: &str) -> Result<(), String> {
+    if endpoint
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace())
+        || endpoint.contains(['?', '#', '\\'])
+    {
+        return Err("feedback endpoint contains invalid URL characters".into());
+    }
+    let Some((scheme, rest)) = endpoint.split_once("://") else {
+        return Err("feedback endpoint must be an https:// URL".into());
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err("feedback endpoint must have a host and no userinfo".into());
+    }
+    match scheme {
+        "https" => Ok(()),
+        "http" => {
+            let is_loopback = authority
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|a| a.ip().is_loopback())
+                || authority
+                    .strip_prefix('[')
+                    .and_then(|s| s.strip_suffix(']'))
+                    .and_then(|s| s.parse::<std::net::Ipv6Addr>().ok())
+                    .is_some_and(|ip| ip.is_loopback())
+                || authority
+                    .parse::<std::net::Ipv4Addr>()
+                    .is_ok_and(|ip| ip.is_loopback());
+            if is_loopback {
+                Ok(())
+            } else {
+                Err("feedback endpoint requires https:// (plain http:// is allowed only for literal loopback IPs)".into())
+            }
+        }
+        _ => Err("feedback endpoint must use https://".into()),
+    }
+}
+
 fn ingest_token() -> Option<String> {
     env::var("EXACT3_FEEDBACK_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty())
+}
+
+fn create_private_temp_body(bytes: &[u8]) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = env::temp_dir().join(format!("exact3-fb-{}.json", identity::mint_uuid_v4()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts
+        .open(&path)
+        .map_err(|e| format!("create temp feedback body: {e}"))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("write temp feedback body: {e}"))?;
+    file.flush()
+        .map_err(|e| format!("flush temp feedback body: {e}"))?;
+    Ok(path)
+}
+
+fn escape_curl_config_value(value: &str) -> Result<String, String> {
+    if value.chars().any(|c| c.is_control()) {
+        return Err("header value contains control characters".into());
+    }
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    Ok(out)
 }
 
 fn curl_request(
@@ -768,6 +850,15 @@ fn curl_request(
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> Result<(u16, String), String> {
+    // Pass headers over stdin (`-K -`) so tokens never appear in process argv (`ps`).
+    let mut config = String::new();
+    for (k, v) in headers {
+        let escaped = escape_curl_config_value(&format!("{k}: {v}"))?;
+        config.push_str("header = ");
+        config.push_str(&escaped);
+        config.push('\n');
+    }
+
     let mut cmd = Command::new("curl");
     cmd.args([
         "-sS",
@@ -777,24 +868,36 @@ fn curl_request(
         method,
         "-w",
         "\n%{http_code}",
+        "-K",
+        "-",
     ]);
-    for (k, v) in headers {
-        cmd.args(["-H", &format!("{k}: {v}")]);
-    }
     let tmp_body = if let Some(b) = body {
-        let p = env::temp_dir().join(format!("exact3-fb-{}.json", identity::mint_uuid_v4()));
-        fs::write(&p, b).map_err(|e| e.to_string())?;
+        let p = create_private_temp_body(b)?;
         cmd.args(["--data-binary", &format!("@{}", p.display())]);
         Some(p)
     } else {
         None
     };
-    cmd.arg(url);
-    let out = cmd.output().map_err(|e| format!("curl failed: {e}"));
+    cmd.arg("--").arg(url);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let run = (|| -> Result<std::process::Output, String> {
+        let mut child = cmd.spawn().map_err(|e| format!("curl failed: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(config.as_bytes())
+                .map_err(|e| format!("write curl config: {e}"))?;
+        }
+        child
+            .wait_with_output()
+            .map_err(|e| format!("curl failed: {e}"))
+    })();
     if let Some(p) = tmp_body {
         let _ = fs::remove_file(p);
     }
-    let out = out?;
+    let out = run?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
@@ -839,6 +942,9 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
         return malformed("project consent is `local`");
     }
     let (staged, maybe_meta) = if let Some(sid) = request.string("staged") {
+        if !is_safe_session_id(sid) {
+            return malformed(format!("invalid staged session id `{sid}`"));
+        }
         let p = feedback_root(cwd)
             .join("staged")
             .join(format!("{sid}.json"));
@@ -847,7 +953,16 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
             Err(e) => return malformed(format!("read staged `{sid}`: {e}")),
         };
         match serde_json::from_str::<StagedEnvelope>(&raw) {
-            Ok(s) => (s, None),
+            Ok(s) => {
+                if let Some(payload_sid) = s.payload["sessionId"].as_str() {
+                    if !is_safe_session_id(payload_sid) {
+                        return malformed(format!(
+                            "invalid sessionId `{payload_sid}` in staged `{sid}`"
+                        ));
+                    }
+                }
+                (s, None)
+            }
             Err(e) => return malformed(e.to_string()),
         }
     } else {
@@ -949,6 +1064,9 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
     }
 
     let endpoint = collector_endpoint(request.string("endpoint"));
+    if let Err(e) = validate_collector_endpoint(&endpoint) {
+        return malformed(e);
+    }
     let url = format!("{}/v2/diary", endpoint.trim_end_matches('/'));
     let body = serde_json::to_vec(&staged.payload).unwrap_or_default();
     let mut hdrs = vec![("Content-Type", "application/json")];
@@ -1024,10 +1142,16 @@ fn act_delete(cwd: &Path, request: &Request) -> Outcome {
         },
         Err(e) => return malformed(e),
     };
+    if !is_safe_session_id(id) {
+        return malformed(format!("invalid diary id `{id}`"));
+    }
     let ep = request
         .string("endpoint")
         .map(str::to_owned)
         .unwrap_or_else(|| rec.endpoint.clone());
+    if let Err(e) = validate_collector_endpoint(&ep) {
+        return malformed(e);
+    }
     let url = format!("{}/v2/diary/{id}", ep.trim_end_matches('/'));
     match curl_request(
         "DELETE",

@@ -574,10 +574,9 @@ fn decode_with_profile(
             }
         }
         4 => {
+            r.item()?;
             let node = r.node()?;
-            if profile == Profile::Sandboxed && node.kind.is_first_party_only() {
-                return Err(WireError::ProfileMismatch);
-            }
+            validate_node_stateless(&node, profile)?;
             Frame::AppendNode(node)
         }
         5 => {
@@ -611,48 +610,26 @@ fn decode_with_profile(
     Ok(frame)
 }
 
-fn validate_node(
-    node: &WireNode,
-    profile: Profile,
-    cell_count: usize,
-    calc_count: usize,
-    tables: &[StaticTable],
-    series_count: usize,
-) -> Result<(), WireError> {
+fn validate_node_stateless(node: &WireNode, profile: Profile) -> Result<(), WireError> {
     if profile == Profile::Sandboxed && node.kind.is_first_party_only() {
         return Err(WireError::ProfileMismatch);
     }
     if node.kind.is_reserved_unrendered() {
         return Err(WireError::UnsupportedNodeKind);
     }
-    let mut dummy = 0usize;
     for attr in &node.attrs {
         match attr {
             NodeAttr::ForbiddenStringSink(_) => return Err(WireError::NonTextStringSink),
             NodeAttr::IslandRef { .. } if profile == Profile::Sandboxed => {
                 return Err(WireError::ProfileMismatch);
             }
-            NodeAttr::TextSink { sink, expr } => {
+            NodeAttr::TextSink { sink, .. } => {
                 if *sink > 5 {
                     return Err(WireError::NonTextStringSink);
                 }
-                validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
             }
-            NodeAttr::Visibility(expr) => {
-                validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
-            }
-            NodeAttr::BindingCell(c) => {
-                if usize::from(*c) >= cell_count {
-                    return Err(WireError::InvalidTag);
-                }
-            }
-            NodeAttr::ChartSpec { mark, series_idx } => {
-                if *mark > 5 || usize::from(*series_idx) >= series_count {
-                    return Err(WireError::InvalidTag);
-                }
-            }
-            NodeAttr::EachTable(t) => {
-                if usize::from(*t) >= tables.len() {
+            NodeAttr::ChartSpec { mark, .. } => {
+                if *mark > 5 {
                     return Err(WireError::InvalidTag);
                 }
             }
@@ -666,27 +643,70 @@ fn validate_node(
                 return Err(WireError::ProfileMismatch);
             }
         }
-        NodeAction::Local { assignments, emit } => {
+        NodeAction::Local { assignments, .. } => {
             if assignments.len() > MAX_ASSIGNMENTS_PER_EVENT {
                 return Err(WireError::BudgetExceeded);
             }
             let mut seen = Vec::with_capacity(assignments.len());
             for op in assignments {
-                if usize::from(op.target_cell) >= cell_count {
-                    return Err(WireError::InvalidTag);
-                }
                 if seen.contains(&op.target_cell) {
                     return Err(WireError::DuplicateAssignTarget);
                 }
                 seen.push(op.target_cell);
-                validate_expr(
-                    &op.expr, cell_count, calc_count, tables, false, 0, &mut dummy,
-                )?;
             }
-            if let Some((_, fields)) = emit {
-                for (_, expr) in fields {
-                    validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_node(
+    node: &WireNode,
+    profile: Profile,
+    cell_count: usize,
+    calc_count: usize,
+    tables: &[StaticTable],
+    series_count: usize,
+) -> Result<(), WireError> {
+    validate_node_stateless(node, profile)?;
+    let mut dummy = 0usize;
+    for attr in &node.attrs {
+        match attr {
+            NodeAttr::TextSink { expr, .. } => {
+                validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
+            }
+            NodeAttr::Visibility(expr) => {
+                validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
+            }
+            NodeAttr::BindingCell(c) => {
+                if usize::from(*c) >= cell_count {
+                    return Err(WireError::InvalidTag);
                 }
+            }
+            NodeAttr::ChartSpec { series_idx, .. } => {
+                if usize::from(*series_idx) >= series_count {
+                    return Err(WireError::InvalidTag);
+                }
+            }
+            NodeAttr::EachTable(t) => {
+                if usize::from(*t) >= tables.len() {
+                    return Err(WireError::InvalidTag);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let NodeAction::Local { assignments, emit } = &node.action {
+        for op in assignments {
+            if usize::from(op.target_cell) >= cell_count {
+                return Err(WireError::InvalidTag);
+            }
+            validate_expr(
+                &op.expr, cell_count, calc_count, tables, false, 0, &mut dummy,
+            )?;
+        }
+        if let Some((_, fields)) = emit {
+            for (_, expr) in fields {
+                validate_expr(expr, cell_count, calc_count, tables, false, 0, &mut dummy)?;
             }
         }
     }

@@ -146,6 +146,16 @@ fn seeded_reorder_drop_cancel_transport_and_profile_isolation_hold() {
     assert!(validate_first_party_url("http://app.example/screens/feed", false).is_err());
     assert!(validate_first_party_url("http://127.0.0.1:8080/feed", false).is_err());
     assert!(validate_first_party_url("http://127.0.0.1:8080/feed", true).is_ok());
+    assert!(validate_first_party_url("http://[::1]:8080/feed", true).is_ok());
+    assert!(validate_first_party_url("ws://localhost:3000/stream", true).is_ok());
+    // Authority bypasses, userinfo, and control characters must all be refused.
+    assert!(validate_first_party_url("http://127.0.0.1.evil.example/feed", true).is_err());
+    assert!(validate_first_party_url("http://localhost.evil.example/feed", true).is_err());
+    assert!(validate_first_party_url("http://localhost@evil.example/feed", true).is_err());
+    assert!(validate_first_party_url("https://user@good.example/feed", false).is_err());
+    assert!(validate_first_party_url("https://good.example\r\nX-Inj: 1", false).is_err());
+    assert!(validate_first_party_url("https://good.example/feed?a=1\n", false).is_err());
+    assert!(validate_first_party_url("http://127.0.0.1\\@evil.example/feed", true).is_err());
 
     let digest = sample_manifest().envelope_digest();
     let mut b = ScreenBuilder::new("s", "S", digest);
@@ -618,4 +628,71 @@ fn seeded_missed_delta_action_response_and_legacy_republish_epoch_rotation_hold(
         style: StyleSpec::default(),
         text: String::new(),
     };
+}
+
+#[test]
+fn seeded_template_depth_cap_and_codegen_escaping_dedup() {
+    use exact_sdui_server::{ScreenNode, ScreenTemplate, StyleSpec};
+
+    // Deeply nested ScreenTemplate (> 32 levels) fails closed with DEPTH_EXCEEDED without stack overflow.
+    let mut deep = ScreenNode::Text {
+        slot: None,
+        style: StyleSpec::default(),
+        text: "leaf".into(),
+    };
+    for _ in 0..40 {
+        deep = ScreenNode::Column {
+            style: StyleSpec::default(),
+            children: vec![deep],
+        };
+    }
+    let err = ScreenTemplate::from_root("deep", "Deep", 0, deep)
+        .compile(1)
+        .expect_err("depth > 32 must be refused");
+    assert_eq!(err.code, "DEPTH_EXCEEDED");
+
+    // Escaping + colliding slot/action/component names emit valid, non-colliding Rust and TS.
+    let mut tmpl = ScreenTemplate::new("esc", "Esc", 0);
+    tmpl.column(StyleSpec::default(), |c| {
+        c.slot_text("foo-bar", StyleSpec::default(), "a");
+        c.slot_text("foo_bar", StyleSpec::default(), "b");
+        c.slot_text("bad\"\\n\nname", StyleSpec::default(), "c");
+    });
+    let compiled = tmpl.compile(1).unwrap();
+    let rust_consts = compiled.generate_rust_slot_constants();
+    assert!(rust_consts.contains("pub const SLOT_FOO_BAR: &str = \"foo-bar\";"));
+    assert!(rust_consts.contains("pub const SLOT_FOO_BAR_2: &str = \"foo_bar\";"));
+    assert!(rust_consts.contains("\"bad\\\"\\\\n\\nname\""));
+    assert!(!rust_consts.contains("bad\"\\n\nname"));
+
+    let manifest = EnvelopeManifest {
+        linked_primitives: vec!["column".into()],
+        forma_tokens: vec!["tok\"\\x\ny".into()],
+        components: vec![
+            ComponentSignature {
+                name: "foo-bar".into(),
+                props: vec![("bad\"key".into(), "string".into())],
+                slots: vec!["s\"1\n2".into()],
+                schema_hash: 1,
+            },
+            ComponentSignature {
+                name: "foo_bar".into(),
+                props: vec![],
+                slots: vec![],
+                schema_hash: 2,
+            },
+        ],
+        server_actions: vec!["act\"\\\n1".into()],
+        server_action_params: Default::default(),
+    };
+    let ts = manifest.generate_typescript_sdk_with_slots(Some(&compiled.slots));
+    assert!(ts.contains("export interface foo_barProps"));
+    assert!(ts.contains("export interface foo_bar_2Props"));
+    assert!(ts.contains("export function islandfoo_bar("));
+    assert!(ts.contains("export function islandfoo_bar_2("));
+    assert!(ts.contains("componentId: \"foo-bar\""));
+    assert!(ts.contains("\"bad\\\"key\": string"));
+    assert!(ts.contains("\"act\\\"\\\\\\n1\""));
+    assert!(ts.contains("\"tok\\\"\\\\x\\ny\""));
+    assert!(ts.contains("\"bad\\\"\\\\n\\nname\""));
 }

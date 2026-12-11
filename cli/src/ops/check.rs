@@ -85,14 +85,15 @@ pub fn run(request: &Request) -> Outcome {
     let path = request.cwd.join(target);
 
     let report = if request.flag("stdin") {
-        use std::io::Read as _;
-        let mut buf = String::new();
-        if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CLI_INTERNAL,
-                format!("cannot read stdin: {e}"),
-            )]);
-        }
+        let buf = match read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES) {
+            Ok(s) => s,
+            Err(e) => {
+                return Outcome::refused(vec![Diagnostic::new(
+                    ids::CLI_INTERNAL,
+                    format!("cannot read stdin: {e}"),
+                )]);
+            }
+        };
         contract::check_path_source(&path, &buf)
     } else {
         contract::check_path(&path)
@@ -171,4 +172,34 @@ pub fn run(request: &Request) -> Outcome {
     );
     out.findings = findings;
     out
+}
+
+/// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
+const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_bounded_stdin<R: std::io::Read>(reader: R, limit: usize) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut raw = Vec::new();
+    reader
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("stdin exceeds {limit} byte limit"),
+        ));
+    }
+    String::from_utf8(raw).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+#[cfg(test)]
+mod stdin_bound_tests {
+    use super::*;
+
+    #[test]
+    fn read_bounded_stdin_enforces_limit() {
+        assert_eq!(read_bounded_stdin(&b"ok"[..], 2).unwrap(), "ok");
+        let err = read_bounded_stdin(&b"too"[..], 2).expect_err("must reject oversized stdin");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
 }

@@ -389,6 +389,13 @@ fn parse_elf64_segments(
                 filesz: p_filesz,
             });
         } else if p_type == 2 {
+            if dynamic.is_some() {
+                return Err(bad(
+                    path,
+                    "ELF64 binary declares multiple PT_DYNAMIC program headers",
+                    fix,
+                ));
+            }
             if p_filesz < 16 || p_filesz % 16 != 0 {
                 return Err(bad(path, "PT_DYNAMIC has invalid size", fix));
             }

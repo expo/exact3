@@ -84,7 +84,7 @@ pub fn run(request: &Request) -> Outcome {
         );
     }
     if changed {
-        if let Err(e) = std::fs::write(&path, &formatted) {
+        if let Err(e) = write_atomic_source(&path, formatted.as_bytes()) {
             return Outcome::refused(vec![Diagnostic::new(
                 ids::CLI_INTERNAL,
                 format!("cannot write `{target}`: {e}"),
@@ -99,4 +99,68 @@ pub fn run(request: &Request) -> Outcome {
             format!("{target}: unchanged")
         },
     )
+}
+
+fn write_atomic_source(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::io::Write as _;
+
+    let meta = std::fs::metadata(path)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut temp_path = None;
+    let mut temp_file = None;
+    for n in 0..1000u32 {
+        let candidate =
+            path.with_file_name(format!(".{name}.exact-fmt.{}.{n}", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => {
+                temp_path = Some(candidate);
+                temp_file = Some(f);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let (Some(tmp_path), Some(mut file)) = (temp_path, temp_file) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "every temporary name beside target is taken",
+        ));
+    };
+    let write_res = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.set_permissions(meta.permissions())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, path)
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_atomic_source_replaces_file_and_leaves_no_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("app.contract");
+        std::fs::write(&target, "old\n").unwrap();
+        write_atomic_source(&target, b"new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new\n");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(entries.len(), 1);
+    }
 }

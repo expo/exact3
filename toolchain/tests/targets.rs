@@ -284,3 +284,47 @@ fn real_host_bootstrap_binary_passes_payload_verification() {
         String::from_utf8_lossy(&verify_bad.stderr)
     );
 }
+
+#[test]
+fn seeded_elf64_multiple_pt_dynamic_headers_are_refused() {
+    // Minimal ELF64 with 1 PT_LOAD + 2 PT_DYNAMIC program headers:
+    // header 0 has DT_RPATH (15), header 1 has only DT_NULL (0).
+    let mut elf = vec![0u8; 512];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2; // ELFCLASS64
+    elf[5] = 1; // ELFDATA2LSB
+    elf[6] = 1; // EV_CURRENT
+    elf[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    elf[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    elf[20..24].copy_from_slice(&1u32.to_le_bytes()); // EV_CURRENT
+    elf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff = 64
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize = 56
+    elf[56..58].copy_from_slice(&3u16.to_le_bytes()); // e_phnum = 3
+
+    let write_phdr =
+        |buf: &mut [u8], idx: usize, p_type: u32, off: u64, vaddr: u64, sz: u64, align: u64| {
+            let base = 64 + idx * 56;
+            buf[base..base + 4].copy_from_slice(&p_type.to_le_bytes());
+            buf[base + 8..base + 16].copy_from_slice(&off.to_le_bytes());
+            buf[base + 16..base + 24].copy_from_slice(&vaddr.to_le_bytes());
+            buf[base + 32..base + 40].copy_from_slice(&sz.to_le_bytes());
+            buf[base + 40..base + 48].copy_from_slice(&sz.to_le_bytes());
+            buf[base + 48..base + 56].copy_from_slice(&align.to_le_bytes());
+        };
+    write_phdr(&mut elf, 0, 1, 0, 0, 512, 4096); // PT_LOAD
+    write_phdr(&mut elf, 1, 2, 256, 256, 32, 8); // PT_DYNAMIC 0 (DT_RPATH + DT_NULL)
+    write_phdr(&mut elf, 2, 2, 320, 320, 16, 8); // PT_DYNAMIC 1 (empty DT_NULL)
+
+    // PT_DYNAMIC 0 at 256: DT_RPATH (tag=15, val=0), DT_NULL (tag=0, val=0).
+    elf[256..264].copy_from_slice(&15i64.to_le_bytes());
+    // PT_DYNAMIC 1 at 320: DT_NULL (tag=0, val=0) already zeroed.
+
+    let err = exact_toolchain::payload::verify_host_executable(
+        &elf,
+        "x86_64-unknown-linux-gnu",
+        "bin/exact",
+    )
+    .expect_err("multiple PT_DYNAMIC program headers must be refused");
+    assert_eq!(err.code, "toolchain.payload-invalid");
+    assert!(err.reason.contains("multiple PT_DYNAMIC"), "{}", err.reason);
+}

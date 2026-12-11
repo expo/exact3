@@ -1,9 +1,10 @@
 # `exact feedback send` path traversal in `--staged` / `sessionId`, `curl` flag injection in `--endpoint`, and token exposure
 
-**Status:** Open
+**Status:** Closed
 **Systems:** CLI feedback command (`cli/src/ops/feedback/mod.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced `is_safe_session_id` on `--staged`, deserialized `sessionId` (and `write_staged_in`), and delete `--id`; validated collector endpoints as `https://` (or literal loopback `http://127.0.0.1` / `http://[::1]`) with no userinfo or control chars; passed `--` before URLs and headers via `curl -K -` stdin config; created temp request body files with `O_EXCL` and mode `0600`; added regression tests in `cli/tests/feedback_v2.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundary, Path traversal, Command flag injection), LLP 1193 D2, P13
 

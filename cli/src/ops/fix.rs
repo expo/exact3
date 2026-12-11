@@ -107,17 +107,35 @@ fn parse_records(path: &str, bytes: &[u8]) -> Result<Records, Box<Diagnostic>> {
     Ok(Records { records, producer })
 }
 
+/// Maximum bytes accepted from `stdin` for `exact fix -` (16 MiB).
+const MAX_STDIN_RECORDS_BYTES: usize = 16 * 1024 * 1024;
+
+fn read_bounded_bytes<R: std::io::Read>(
+    reader: R,
+    limit: usize,
+) -> Result<Vec<u8>, std::io::Error> {
+    use std::io::Read as _;
+    let mut buf = Vec::new();
+    reader
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("input exceeds {limit} byte limit"),
+        ));
+    }
+    Ok(buf)
+}
+
 /// Reads the records file (or stdin when `path == "-"`), or refuses the run with the reason.
 fn read_records(request: &Request, path: &str) -> Result<Records, Box<Diagnostic>> {
     let bytes = if path == "-" {
-        use std::io::Read as _;
-        let mut buf = Vec::new();
-        std::io::stdin().read_to_end(&mut buf).map_err(|e| {
+        read_bounded_bytes(std::io::stdin(), MAX_STDIN_RECORDS_BYTES).map_err(|e| {
             let (line, at) = super::target_at(request);
             let d = malformed(path, "cannot read stdin".into(), Some(line.token(at)));
             Box::new(d.actual(file::io_detail(&e)))
-        })?;
-        buf
+        })?
     } else {
         std::fs::read(request.cwd.join(path)).map_err(|e| {
             let (line, at) = super::target_at(request);
@@ -210,5 +228,17 @@ pub fn run(request: &Request) -> Envelope {
         findings: model::findings(&items, &records, &producer),
         next: model::next(&records),
         artifacts: model::artifacts(&items),
+    }
+}
+
+#[cfg(test)]
+mod stdin_bound_tests {
+    use super::*;
+
+    #[test]
+    fn read_bounded_bytes_enforces_limit() {
+        assert_eq!(read_bounded_bytes(&b"abc"[..], 3).unwrap(), b"abc");
+        let err = read_bounded_bytes(&b"abcd"[..], 3).expect_err("must reject oversized stdin");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }

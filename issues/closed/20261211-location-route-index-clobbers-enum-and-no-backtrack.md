@@ -1,9 +1,10 @@
 # `RouteIndex` clobbers enum-disjoint capture routes and fails to backtrack from literal branch to `Text` capture
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Location route index (`location/src/model.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Changed `PatternNode` to retain all candidate rows (`rows: Vec<usize>`) and updated `RouteIndex::find` to verify capture kinds (`row_path_captures_match`) before committing, backtracking across literal and capture branches while preserving the first candidate as fallback for `Reason::Type` diagnostics; added regression test in `location/src/model.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (Data-structure invariant, Route matching soundness), LLP 1212 D1
 

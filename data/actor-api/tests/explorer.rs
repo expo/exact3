@@ -438,3 +438,59 @@ fn w10_admit_delta_is_o1_across_10_and_1000_open_streams() {
     assert_eq!(at_10, 1);
     assert_eq!(at_1000, 1);
 }
+
+#[test]
+fn seeded_sign_out_clears_ordering_cursors_and_fences_at_u64_max() {
+    let mut door = ActorDoor::new("acct-1", 1, 7, DecodeBudget::default());
+    door.max_ordering_cursors = 2;
+    door.register_stream(sample_grant(1, 1), 8, 4096).unwrap();
+
+    let mut d1 = sample_delta(1, 1, 1, b"a");
+    d1.ordering_key = "k1".into();
+    door.admit_delta(d1, accept_nonempty_utf8, |_| Ok(()))
+        .unwrap();
+    let mut d2 = sample_delta(1, 2, 1, b"b");
+    d2.ordering_key = "k2".into();
+    door.admit_delta(d2, accept_nonempty_utf8, |_| Ok(()))
+        .unwrap();
+
+    // Sign out clears ordering_cursors so the next account has the full cursor budget.
+    let epoch2 = door.sign_out();
+    assert_eq!(epoch2, 2);
+    door.register_stream(sample_grant(2, epoch2), 8, 4096)
+        .unwrap();
+    let mut d3 = sample_delta(2, 1, epoch2, b"c");
+    d3.ordering_key = "k3".into();
+    door.admit_delta(d3, accept_nonempty_utf8, |_| Ok(()))
+        .expect("fresh ordering key after sign_out must not hit prior account's cursor budget");
+
+    // Sign out at u64::MAX must still drain queued frames and fence existing streams.
+    let mut max_door = ActorDoor::new("acct-1", u64::MAX, 7, DecodeBudget::default());
+    max_door
+        .register_stream(sample_grant(10, u64::MAX), 8, 4096)
+        .unwrap();
+    max_door
+        .set_owner_life(10, OwnerLife::HiddenPaused)
+        .unwrap();
+    let held = max_door
+        .admit_delta(
+            sample_delta(10, 1, u64::MAX, b"queued"),
+            accept_nonempty_utf8,
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(held, DeliveryVerdict::HeldPaused);
+    assert_eq!(max_door.queued_count(10), Some(1));
+
+    let same_epoch = max_door.sign_out();
+    assert_eq!(same_epoch, u64::MAX);
+    assert_eq!(max_door.queued_count(10), Some(0));
+    let after_sign_out = max_door
+        .admit_delta(
+            sample_delta(10, 2, u64::MAX, b"late"),
+            accept_nonempty_utf8,
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(after_sign_out, DeliveryVerdict::DroppedOwnerEnded);
+}

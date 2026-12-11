@@ -132,6 +132,22 @@ pub fn parse_with(spec: &str, link: GrantsLink) -> Result<Grants<'_>, Vec<String
 /// names it (LLP 1016.000 D7).
 pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option<&'a str> {
     use exact_grants::{GrantSet, Operation};
+    // Parse the whole grant set fail-closed, matching `Store::new`: any malformed line
+    // in `spec` or `scope` invalidates the entire set instead of silently ignoring it.
+    let parsed_spec = parse(spec).ok()?;
+    let parsed_scope = match scope {
+        Some(scope) => Some(parse(scope).ok()?),
+        None => None,
+    };
+    if let Some(ref narrowed) = parsed_scope {
+        if narrowed
+            .lines()
+            .iter()
+            .any(|l| !parsed_spec.lines().contains(l))
+        {
+            return None;
+        }
+    }
     // A listener's line, by its path as written (LLP 1133.005 D11).
     if let Ok(path) = crate::listen::unix_path(url) {
         return crate::listen::admitting(spec, scope, path, str::to_string);
@@ -142,12 +158,11 @@ pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option
     } else {
         Operation::Fetch { origin }
     };
-    let lines = |text: &'a str| text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let mut candidates = lines(scope.unwrap_or(spec));
-    if scope.is_some_and(|scope| lines(scope).any(|l| !lines(spec).any(|a| a == l))) {
-        return None;
-    }
-    candidates.find(|line| {
+    let candidates = parsed_scope
+        .as_ref()
+        .map(Grants::lines)
+        .unwrap_or_else(|| parsed_spec.lines());
+    candidates.iter().copied().find(|line| {
         matches!(
             line.split_whitespace().next(),
             Some("net.fetch" | "net.websocket")

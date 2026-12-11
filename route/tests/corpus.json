@@ -384,15 +384,15 @@
     },
     {
       "input": "app:/thread/42",
-      "expected": "//thread/42"
+      "expected": "/thread/42"
     },
     {
       "input": "app:///thread/42",
-      "expected": "//thread/42"
+      "expected": "/thread/42"
     },
     {
       "input": "file:///tmp/x",
-      "expected": "//tmp/x"
+      "expected": "/tmp/x"
     },
     {
       "input": "app://line break",
