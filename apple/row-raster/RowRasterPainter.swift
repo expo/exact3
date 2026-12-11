@@ -248,7 +248,8 @@ public enum RowRasterPainter {
         clipDepth += 1
         let r = min(max(0, cornerRadius), min(max(0, rect.width), max(0, rect.height)) * 0.5)
         if r > 0 {
-          context.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+          context.addPath(
+            CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
           context.clip()
         } else {
           context.clip(to: rect)

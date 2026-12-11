@@ -421,7 +421,8 @@ extension ImageLoader {
         var revalidating: ImageDiskCache.CachedEntry?
         if let existing {
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-          switch self.diskCache.freshness(existing.meta, nowWallMs: nowMs, inSessionDelivered: false)
+          switch self.diskCache.freshness(
+            existing.meta, nowWallMs: nowMs, inSessionDelivered: false)
           {
           case .fresh:
             DispatchQueue.main.async { self.prefetching.remove(url) }
