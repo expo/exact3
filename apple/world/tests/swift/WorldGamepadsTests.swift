@@ -123,8 +123,15 @@ struct WorldGamepadsTests {
     let other = mount.input!
     other.setActive(true) { [a, b] }
     first.full = true
+    let delayed = DispatchQueue(label: "delayed-controller", target: .main)
+    b.handlerQueue = delayed
+    delayed.suspend()
     shoulder.setValue(1)
+    other.sample()
     shoulder.setValue(0)
+    other.sample()
+    delayed.resume()
+    precondition(second.taps.isEmpty)
     until { second.taps.count >= 2 && outside.count >= 2 }
     let relieved = ProcessInfo.processInfo.systemUptime
     precondition(first.taps.isEmpty && second.taps == [true, false] && outside == second.taps)
@@ -174,5 +181,18 @@ struct WorldGamepadsTests {
     shoulder.setValue(0)
     until { replacement }
     precondition(second.buttons.count == 1 && second.buttons.values.contains([2]))
+
+    // The mount must receive captured taps ahead of an actual disconnect.
+    let pad = GCController.withExtendedGamepad()
+    center.post(name: .GCControllerDidConnect, object: pad)
+    second.full = true
+    let before = second.calls
+    pad.extendedGamepad!.rightShoulder.setValue(1)
+    pad.extendedGamepad!.rightShoulder.setValue(0)
+    until { second.calls > before }
+    center.post(name: .GCControllerDidDisconnect, object: pad)
+    second.full = false
+    until { second.departures.count == 3 }
+    precondition(second.taps == [true, false, true, true, false])
   }
 }

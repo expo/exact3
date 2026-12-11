@@ -65,7 +65,7 @@ final class WorldGamepads {
             if name == .GCControllerDidConnect {
               self.connect(controller)
             } else {
-              self.pads.first { $0.controller === controller }?.controller = nil
+              self.pads.first { $0.controller === controller }?.disconnect()
             }
             self.sample()
           }
@@ -75,7 +75,7 @@ final class WorldGamepads {
     } else {
       for token in tokens { center.removeObserver(token) }
       tokens.removeAll()
-      for pad in pads where pad.controller != nil { pad.controller = nil }
+      for pad in pads { pad.disconnect(cancel: true) }
     }
     sample()
   }
@@ -97,7 +97,7 @@ final class WorldGamepads {
     // fresh id so that retry can never release the replacement's controls.
     pads.removeAll { pad in
       guard pad.controller != nil else {
-        return exact_world_gamepad_left(handle, pad.id, pad.leftAt)
+        return pad.flushButtons(handle) && exact_world_gamepad_left(handle, pad.id, pad.leftAt)
       }
       if !needsFocus { pad.sendChanges(handle, now) }
       return false
@@ -117,13 +117,8 @@ final class WorldGamepads {
   }
 
   @MainActor private final class Pad {
-    var controller: GCController? {
-      didSet {
-        leftAt = ProcessInfo.processInfo.systemUptime
-        edges = nil
-      }
-    }
-    var leftAt: TimeInterval = 0
+    private(set) var controller: GCController?
+    private(set) var leftAt: TimeInterval = 0
     let id: UInt32
     let profile: GCExtendedGamepad
     let buttons: [GCControllerButtonInput?]
@@ -131,6 +126,7 @@ final class WorldGamepads {
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
     private var queued: [(UInt8, Bool, TimeInterval)] = []
+    private var readLevels = true
     private var sampled: TimeInterval?
     private var activated: TimeInterval = 0
 
@@ -150,14 +146,26 @@ final class WorldGamepads {
     func button(_ index: UInt8, down: Bool, at: TimeInterval) {
       let bit = UInt32(1) << index
       // Match the host queue bound. After a burst, resample the live levels.
-      guard controller != nil, at >= activated, down != (held & bit != 0), queued.count < 64 else {
+      guard controller != nil, at >= activated, down != (held & bit != 0) else { return }
+      guard queued.count < 64 else {
+        readLevels = true
         return
       }
       held ^= bit
       queued.append((index, down, at))
     }
 
-    private func flushButtons(_ handle: OpaquePointer) -> Bool {
+    func disconnect(cancel: Bool = false) {
+      // Losing activity cancels input. A physical disconnect follows any
+      // captured edges for this connection in the same world queue.
+      if cancel { queued.removeAll() }
+      guard controller != nil else { return }
+      leftAt = ProcessInfo.processInfo.systemUptime
+      controller = nil
+      edges = nil
+    }
+
+    func flushButtons(_ handle: OpaquePointer) -> Bool {
       while let (index, down, time) = queued.first {
         guard exact_world_gamepad_button(handle, id, index, down, time) else { return false }
         queued.removeFirst()
@@ -171,15 +179,18 @@ final class WorldGamepads {
         edges = ButtonEdges.listen(self)
       }
       let stamp = profile.lastEventTimestamp
-      let changed = stamp == 0 || stamp != sampled
       let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
-      // Flush edges in order even when a tap has already returned to neutral.
-      // After a refusal, reconcile the current levels once the queue drains.
-      guard flushButtons(handle), changed else { return }
-      for (i, button) in buttons.enumerated() {
-        self.button(UInt8(i), down: button?.isPressed == true, at: at)
-      }
       guard flushButtons(handle) else { return }
+      // Read levels only on activation or overflow. Between those points
+      // callbacks own every edge, including ones still on the device queue.
+      if readLevels {
+        readLevels = false
+        for (i, button) in buttons.enumerated() {
+          self.button(UInt8(i), down: button?.isPressed == true, at: at)
+        }
+        guard flushButtons(handle) else { return }
+      }
+      guard stamp == 0 || stamp != sampled else { return }
       // The C boundary takes standard stick coordinates, with down positive.
       let values = [
         profile.leftThumbstick.xAxis.value, -profile.leftThumbstick.yAxis.value,
@@ -223,9 +234,14 @@ final class WorldGamepads {
           let stamp = profile?.lastEventTimestamp ?? 0
           let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
           previous?(button, value, down)
-          DispatchQueue.main.async { [weak self] in
+          let deliver = { @MainActor [weak self] in
             guard let self else { return }
             for pad in self.pads.allObjects { pad.button(UInt8(index), down: down, at: at) }
+          }
+          if Thread.isMainThread {
+            MainActor.assumeIsolated { deliver() }
+          } else {
+            DispatchQueue.main.async { deliver() }
           }
         }
         // The Swift getter bridges the block to a new closure. Compare the
