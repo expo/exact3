@@ -6,11 +6,17 @@ import { join } from 'node:path';
 import { assertContentExports, currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
 import { instrument, probing } from './inject.mjs';
 
-test('both check workers fetch the main page’s development look part', async () => {
+test('both check workers select the requested probe and fetch the main look part', async () => {
   const worker = (await Bun.file('game/web/worker.mjs').text()).replace('PAGE_START', '{}');
-  for (const check of [instrument('', worker, ''), probing('', worker, '')]) {
+  const host = await Bun.file('game/web/host.mjs').text(), html = await Bun.file('game/fixtures/look-rows/web/index.html').text();
+  for (const check of [instrument(host, worker, '', html), probing(host, worker, html)]) {
     const start = check.worker.indexOf('const { canvas, facts, options } = data;');
     assert(start > 0 && check.worker.indexOf('options.wasm') > start, 'only the start message can select the probe module');
+    const prepare = check.host.slice(check.host.indexOf('workerOptions.origin ='), check.host.indexOf('/* PAGE_STORE_OPTIONS */'));
+    const select = check.worker.match(/fetch\(new URL\((options\.wasm .*?), import.meta.url\)/)[1];
+    const choose = new Function('location', 'workerOptions', `${prepare} const options = workerOptions; return ${select}`);
+    assert.equal(choose({ search: '?wasm=probe.wasm' }, {}), './probe.wasm');
+    assert.equal(choose({ search: '' }, {}), '../fixture.wasm');
     const url = check.worker.match(/new URL\('([^']*\/looks)', import.meta.url\)/)?.[1];
     assert.equal(new URL(url, 'https://page.invalid/game/check/worker.mjs').pathname, '/game/looks');
   }
