@@ -188,5 +188,14 @@
     "total": 246929,
     "grow": [],
     "tierAllowance": {"bytes": 80896, "for": "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
+  },
+  "starter-3d-low-stable": {
+    "total": 253426,
+    "grow": [],
+    "tierAllowance": {"bytes": 28672, "for": "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."}
+  },
+  "starter-3d-low-nightly": {
+    "total": 216822,
+    "grow": []
   }
 }

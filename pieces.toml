@@ -1066,6 +1066,7 @@ grow = [
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [26, "Select the 3D starter's shadow maps, post effects and look registrations together at build time (LLP 1183.009 O1)."],
     [-2, "Share the courtyard camera setup across graphics builds before selecting view effects."],
+    [7, "Give the low-power 3D page separate delivery records and measured stable library limits (LLP 1183.009 O1)."],
 ]
 
 [[piece]]
