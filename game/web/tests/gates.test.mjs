@@ -78,7 +78,7 @@ test('the text layout proof requires matching native, wasm and optimized wasm di
   });
   try {
     await mkdir(bin);
-    await command('cargo', `printf %s "$NATIVE"
+    await command('cargo', `printf %b "$NATIVE"
 if [ "$FAIL" = NATIVE ]; then exit 7; fi`);
     await command('bun', `case "$1" in
   */artifact.mjs) echo WASM > "$MODULE"; echo "$MODULE" ;;
@@ -86,8 +86,8 @@ if [ "$FAIL" = NATIVE ]; then exit 7; fi`);
   */layout-wasm.mjs)
     leg=$(cat "$2")
     case "$leg" in
-      WASM) printf %s "$WASM" ;;
-      OPTIMIZED) printf %s "$OPTIMIZED" ;;
+      WASM) printf %b "$WASM" ;;
+      OPTIMIZED) printf %b "$OPTIMIZED" ;;
       *) exit 2 ;;
     esac
     if [ "$FAIL" = "$leg" ]; then exit 7; fi ;;
@@ -97,9 +97,17 @@ esac`);
     const agreed = run();
     assert.equal(agreed.exitCode, 0, agreed.stderr.toString());
     assert.equal(agreed.stdout.toString(), digest + '\n');
+    for (const bad of ['', 'bogus', digest.slice(2), digest.slice(0, -1), digest + '0',
+      '0x0123456789abcdeF', '0x0123456789abcdeg', digest + '\\000', digest + '\nnoise', digest + '\n\n']) {
+      const result = run({ NATIVE: bad, WASM: bad, OPTIMIZED: bad });
+      assert.equal(result.exitCode, 1, `matching invalid digests passed: ${JSON.stringify(bad)}`);
+      assert.equal(result.stdout.length, 0);
+    }
     for (const leg of ['NATIVE', 'WASM', 'OPTIMIZED']) {
       assert.equal(run({ FAIL: leg }).exitCode, 7, `${leg} runner failure was lost`);
-      assert.equal(run({ [leg]: '' }).exitCode, 1, `empty ${leg} digest passed`);
+      const empty = run({ [leg]: '' });
+      assert.equal(empty.exitCode, 1);
+      assert.match(empty.stderr.toString(), new RegExp(`invalid ${leg.toLowerCase()}.*digest`));
     }
     for (const leg of ['WASM', 'OPTIMIZED']) {
       const different = run({ [leg]: '0x0123456789abcdee' });

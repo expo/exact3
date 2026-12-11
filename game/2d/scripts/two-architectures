@@ -4,12 +4,27 @@ cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 work=$(mktemp -d "${TMPDIR:-/tmp}/exact-2d-architectures.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-native=$(cargo run --quiet --release -p exact-game-2d --example text_layout_hash)
+
+read_digest() {
+    leg=$1
+    shift
+    # Check the bytes before command substitution drops trailing newlines or awk truncates at NUL.
+    "$@" > "$work/reading" || return $?
+    if ! LC_ALL=C tr '\000' '?' < "$work/reading" | LC_ALL=C awk '
+        NR == 1 && length == 18 && /^0x[0-9a-f]+$/ { digest = $0 }
+        END { if (NR != 1 || digest == "") exit 1; print digest }
+    '; then
+        echo "invalid $leg text layout digest: expected 0x followed by 16 lowercase hex digits" >&2
+        return 1
+    fi
+}
+
+native=$(read_digest native cargo run --quiet --release -p exact-game-2d --example text_layout_hash)
 module=$(bun ../scripts/artifact.mjs --name text_layout_hash_wasm --kind example --extension wasm -- build --quiet --release -p exact-game-2d --example text_layout_hash_wasm --target wasm32-unknown-unknown)
 cp "$module" "$work/text-layout.wasm"
-wasm=$(bun scripts/layout-wasm.mjs "$work/text-layout.wasm")
+wasm=$(read_digest wasm bun scripts/layout-wasm.mjs "$work/text-layout.wasm")
 test "$native" = "$wasm" || { echo "text layout differs: native $native, wasm $wasm" >&2; exit 1; }
 bun ../scripts/optimizer.mjs "$work/text-layout.wasm" "$work/text-layout.optimized.wasm"
-optimized=$(bun scripts/layout-wasm.mjs "$work/text-layout.optimized.wasm")
+optimized=$(read_digest "optimized wasm" bun scripts/layout-wasm.mjs "$work/text-layout.optimized.wasm")
 test "$native" = "$optimized" || { echo "text layout differs: native $native, optimized wasm $optimized" >&2; exit 1; }
 echo "$native"
