@@ -26,6 +26,7 @@ test('content pages require the exports the worker uses at startup', () => {
   assert.throws(() => assertContentExports({ name: game.name }, ['looks'], true), /looks.*directory.*fix:/);
   for (const development of [false, true]) {
     assert.throws(() => assertContentExports({ name: game.name }, pictures, development), /pictures.*assets.*fix:/);
+    assert.throws(() => assertContentExports({ name: game.name, looks: 'styles' }, ['content', 'looks'], development), /supplied.*exact_game_web::export!\(TheGame\)/);
   }
   assert.throws(() => assertContentExports(game, pictures, true), /looks.*export_looks!/);
   for (const missing of pictures) {

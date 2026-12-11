@@ -383,6 +383,8 @@ async function hasAssetInput(dir) {
 export function assertContentExports(game, exports, development) {
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
+  assert(game.assets || !exports.includes('content'),
+    `${game.name} expects supplied content without any page assets; fix: use exact_game_web::export!(TheGame) for a page with no assets`);
   if (game.assets) {
     assert(exports.includes('content'), `${game.name} supplies asset facts but has no content export; fix: use exact_game_web::export!(TheGame, supplied)`);
     const missing = ['pictures_facts', 'shelve', 'record', 'absent', 'upload', 'arrived'].filter(name => !exports.includes(name));
@@ -576,7 +578,8 @@ async function buildPage(argv, game, place) {
   // Running native and Wasm Cargo in the directory checked for standalone configuration adds 3 build lines.
   // Refusing a pictured page without its asset directory adds 3 build lines.
   // Checking for the directory a development look export requires adds 2 build lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10 + 3 + 3 + 2];
+  // Checking the startup protocol of both the page and its alternate Wasm module adds 5 build lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10 + 3 + 3 + 2 + 5];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -840,6 +843,8 @@ async function buildPage(argv, game, place) {
     await mkdir(`${dist}/check`, { recursive: true });
     const probePath = await wasmBuild(example);
     const probes = stripNames(await optimizeWasm(probePath, development));
+    const probeExports = WebAssembly.Module.exports(await WebAssembly.compile(probes)).map(e => e.name);
+    assertContentExports({ ...game, name: `${game.name} check example ${example}` }, probeExports, development);
     if (!development) assertNoRefusalSentences(probes, markers);
     await writeFile(`${dist}/check/${probe}`, probes);
     const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, checkModule);
