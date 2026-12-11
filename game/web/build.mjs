@@ -363,6 +363,12 @@ export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExpo
 }
 const sizes = body => ({ raw: body.length, gzip: gzipSync(body).length, brotli: brotliCompressSync(body).length });
 const summed = rows => rows.reduce((sum, b) => ({ raw: sum.raw + b.raw, gzip: sum.gzip + b.gzip, brotli: sum.brotli + b.brotli }), { raw: 0, gzip: 0, brotli: 0 });
+export function embedSource(source, command, messagesIn) {
+  const shape = Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
+  assert(shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0),
+    `embed.command "${command}" must name a text input in the game's schema`);
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command));
+}
 export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
   return description;
@@ -536,7 +542,8 @@ export async function build(argv = process.argv) {
   // Opt-in OS_TEXT OffscreenCanvas 2D bridge, compute staged/custom-hook exports, and deletion-equivalence gate (0 B when unused) add 31 Rust lines, 256 shipped JS lines, and 7 build lines.
   // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 shipped JS lines and 2 build comment lines.
   // Re-queuing a session's unprocessed events before a recoverable refusal (#355) adds 10 Rust lines and 1 build comment line.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1];
+  // Validate the embedded page's command against the compiled input schema before optimization (8 build lines).
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 8];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -600,6 +607,7 @@ export async function build(argv = process.argv) {
   if (game.embed || game.away) await writeFile(schemaBuild, shapes);
   const schemaValues = (game.embed || game.away) && await import(schemaBuild);
   if (game.embed || game.away) { await rm(schemaBuild); written.delete(output(schemaBuild)); }
+  const embed = game.embed && embedSource(await readFile('game/web/embed.mjs', 'utf8'), game.embed.command, schemaValues.messagesIn);
   if (game.away) assert(schemaValues.messagesIn?.[game.away.topic] === 'U64', 'away topic must take U64 milliseconds; fix: export its message shape');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
   await writeFile(`${dist}/names.json`, JSON.stringify(sidecar));
@@ -659,7 +667,7 @@ export async function build(argv = process.argv) {
   const omitted = Object.entries(schemaValues?.publications ?? {}).filter(([, shape]) => publication(shape).plain === null).map(([name]) => name);
   baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace('OMITTED_PUBLICATIONS', JSON.stringify(omitted));
   if (game.embed) baseSources['./plain.mjs'] = await readFile('game/web/plain.mjs', 'utf8');
-  if (game.embed) baseSources['./embed.mjs'] = (await readFile('game/web/embed.mjs', 'utf8')).replace('EMBED_COMMAND', JSON.stringify(game.embed.command));
+  if (game.embed) baseSources['./embed.mjs'] = embed;
   if (game.store) baseSources['./store.mjs'] = await readFile('game/web/store.mjs', 'utf8');
   // These entry points are kept out of line so the compiler's links name frames that can carry mips.
   const wasmNames = functionsOf(inspectWasm(compiler)).names;
