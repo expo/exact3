@@ -10,10 +10,11 @@ read_digest() {
     shift
     # Check the bytes before command substitution drops trailing newlines or awk truncates at NUL.
     "$@" > "$work/reading" || return $?
-    if ! LC_ALL=C tr '\000' '?' < "$work/reading" | LC_ALL=C awk '
+    LC_ALL=C tr '\000' '?' < "$work/reading" > "$work/text" || return $?
+    if ! LC_ALL=C awk '
         NR == 1 && length == 18 && /^0x[0-9a-f]+$/ { digest = $0 }
         END { if (NR != 1 || digest == "") exit 1; print digest }
-    '; then
+    ' "$work/text"; then
         echo "invalid $leg text layout digest: expected 0x followed by 16 lowercase hex digits" >&2
         return 1
     fi

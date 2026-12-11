@@ -114,6 +114,8 @@ esac`);
       assert.equal(different.exitCode, 1);
       assert.match(different.stderr.toString(), /text layout differs/);
     }
+    await command('tr', 'head -n 1\nexit 7');
+    assert.notEqual(run({ NATIVE: digest + '\nnoise' }).exitCode, 0, 'a failed filter hid extra output');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
