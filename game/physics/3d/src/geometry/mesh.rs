@@ -579,12 +579,13 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
     }
 }
 
-/// The core end's projection and the part of its tick within one slop of
-/// the plane. The mesh walk can visit the landing before the crease.
+/// The core end, its projection, and the part of its tick within one slop
+/// of the plane. The mesh walk can visit the landing before the crease.
+#[derive(Default)]
 struct Crossing {
+    core: [Point; 2],
     path: [Point; 2],
     band: [f64; 2],
-    bounds: Aabb,
     entry: f64,
     concave: bool,
     covered: bool,
@@ -592,7 +593,7 @@ struct Crossing {
 }
 
 impl Crossing {
-    fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32, eps: f32) -> Option<Self> {
+    fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32) -> Option<Self> {
         let [p, delta, origin, n] = [p, delta, origin, n].map(Point::from);
         let height = (p - origin).dot(n);
         let gap = height - f64::from(r);
@@ -608,30 +609,29 @@ impl Crossing {
         let start = p - n * height;
         let tangent = delta + n * closing;
         Some(Self {
+            core: [p, p + delta],
             path: [start, start + tangent],
             band,
-            bounds: bounds(&[start, start + tangent * band[1]].map(Point::to_vec), eps),
-            entry: 0.,
-            concave: false,
-            covered: false,
-            arrival: None,
+            ..Self::default()
         })
     }
 
     // A long diagonal crosses a strip of the mesh, even when its bounding
     // box spans the whole cluster.
-    fn meets(&self, area: &Aabb, pad: f32) -> bool {
-        if !self.bounds.intersects(area) {
-            return false;
-        }
-        let [a, b] = self.path.map(|p| array(p.to_vec()));
-        let (lo, hi) = (array(area.min), array(area.max));
-        let mut interval = [0., (self.band[1] as f32).next_up()];
-        for j in 0..3 {
-            rounded::clip_interval(&mut interval, [a[j] - lo[j] + pad, b[j] - lo[j] + pad]);
-            rounded::clip_interval(&mut interval, [hi[j] - a[j] + pad, hi[j] - b[j] + pad]);
-        }
-        interval[0] <= interval[1]
+    fn meets(&self, area: &Aabb, pad: f64) -> bool {
+        let [Point(a), Point(b)] = self.path;
+        let [Point(min), Point(max)] = [area.min, area.max].map(Point::from);
+        let (mut enter, mut leave) = (0.0_f64, self.band[1]);
+        (0..3).all(|j| {
+            let (lo, hi) = (min[j] - pad, max[j] + pad);
+            if a[j] == b[j] {
+                return (lo..=hi).contains(&a[j]);
+            }
+            let [u, v] = [lo, hi].map(|x| (x - a[j]) / (b[j] - a[j]));
+            enter = enter.max(u.min(v));
+            leave = leave.min(u.max(v));
+            enter <= leave
+        })
     }
 
     // On a split crease the triangle entered through the vertex can be
@@ -646,7 +646,7 @@ impl Crossing {
                 if m.interior[face] & (8 << j) == 0 {
                     let a = Point::from(m.vertices[ids[j] as usize]);
                     let b = Point::from(m.vertices[ids[(j + 1) % 3] as usize]);
-                    return n.cross(b - a).dot(self.path[1] - self.path[0]) > 0.
+                    return n.cross(b - a).dot(self.core[1] - self.core[0]) > 0.
                         && m.concave(face, j);
                 }
                 face = m.neighbors[face][j] as usize;
@@ -656,17 +656,16 @@ impl Crossing {
     }
 
     fn visit(&mut self, m: &TriMesh3D, i: usize, tri: [V; 3], normal: V) {
-        // Orient each edge about the same path point in binary64. Reversing
-        // a shared edge negates both areas exactly, so the two triangles
-        // agree on the crossing time. Keep even intervals shorter than one
-        // binary32 step until the footprint and contact band intersect.
+        // The triple product ignores displacement along the normal. Projecting
+        // first can round a stop on the crease into an entry. Reversing a shared
+        // edge negates both areas, so both triangles agree on the crossing time.
         let vertices = tri.map(Point::from);
         let n = Point::from(normal);
         let mut times = [Some(0.); 3];
         let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
         for j in 0..3 {
             let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
-            let [from, to] = self.path.map(|p| n.dot((a - p).cross(b - p)));
+            let [from, to] = self.core.map(|p| n.dot((a - p).cross(b - p)));
             if from < 0. && to < 0. {
                 return;
             }
@@ -782,12 +781,12 @@ pub(super) fn contact<const SOURCE: bool>(
     // projected ends that can enter the contact band during this tick.
     let mut crossings = [None, None];
     let [lo, hi] = m.spans[cluster];
-    let pad = hi - lo + (f32::EPSILON * hi.abs().max(lo.abs())).max(1e-5);
+    let pad = f64::from(hi - lo + (f32::EPSILON * hi.abs().max(lo.abs())).max(1e-5));
     if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
         if m.clusters.len() > 1 && rounded::spans_face(seg[1] - seg[0], normal) {
             for end in 0..2 {
                 let delta = g.inverse_rotate(travel[end]);
-                crossings[end] = Crossing::new(seg[end], delta, (origin, normal), r, slop, pad);
+                crossings[end] = Crossing::new(seg[end], delta, (origin, normal), r, slop);
             }
         }
     }
@@ -819,7 +818,7 @@ pub(super) fn contact<const SOURCE: bool>(
         let tri = ids.map(|v| m.vertices[v as usize]);
         if let Some((seg, r)) = core {
             for c in crossings.iter_mut().flatten() {
-                if area.intersects(&c.bounds) {
+                if c.meets(&area, pad) {
                     c.visit(m, i, tri, normal);
                 }
             }

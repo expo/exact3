@@ -349,6 +349,67 @@ fn a_short_contact_band_still_overlaps_the_face() {
     );
 }
 
+/// The end crosses the crease just before leaving through the tip of the
+/// triangle. Rounding its path to mesh coordinates can hide that interval.
+#[test]
+fn a_translated_corner_keeps_a_short_crossing() {
+    let Kind::Mesh(fold) = flat_fold(Some(0.125), Split::None).kind else {
+        unreachable!()
+    };
+    let (vertices, faces) = fold.topology();
+    for x in [0., -1024., 1024.] {
+        let shift = V::X * x;
+        let mesh = surface(
+            vertices.iter().map(|&p| p + shift).collect(),
+            faces.to_vec(),
+        );
+        for (dx, enters) in [(-0.250055, true), (-0.250025, false)] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0.4375, 0.1875, 1.8125) + shift,
+                V::X,
+                (0.125, 0.25),
+                V::new(dx, -0.08, 0.25004),
+                false,
+            );
+            let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+            assert_eq!(face, enters, "shift {x}, travel {dx}");
+        }
+    }
+}
+
+/// The first end finishes at (1, 1, 1)/16, directly above the crease.
+/// Only travel beyond that point enters the receiving face.
+#[test]
+fn stopping_on_an_oblique_crease_does_not_enter_the_face() {
+    let mesh = surface(
+        vec![
+            V::new(9., -9., 0.),
+            V::new(-3., 3., 0.),
+            V::new(-3., -3., 6.),
+            V::new(3., 3., -5.875),
+        ],
+        vec![[0, 1, 2], [1, 0, 3]],
+    );
+    let stop = 0.15625_f32;
+    for (dz, enters) in [
+        (stop.next_down(), false),
+        (stop, false),
+        (stop.next_up(), true),
+    ] {
+        let (p, _) = approach(
+            &mesh,
+            V::new(0.25, 0.140625, -0.09375),
+            V::new(0.8, -0.6, 0.),
+            (0.109375, 0.078125),
+            V::new(-0.125, -0.125, dz),
+            false,
+        );
+        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+        assert_eq!(face, enters, "travel {dz}");
+    }
+}
+
 /// The neighbour's opposite vertex is close to the near end of a long
 /// edge. Subtracting the far end in binary32 can reverse the fold.
 #[test]
