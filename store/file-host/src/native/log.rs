@@ -183,9 +183,9 @@ impl Log {
         Ok(())
     }
 
-    fn put(&mut self, file: &File, io: &mut Names, at: u64, b: &[u8]) -> io::Result<()> {
+    fn put(&mut self, file: &File, io: &mut Names, at: u64, b: Vec<u8>) -> io::Result<()> {
         self.place_floor(file, io)?;
-        io.put(file, at, b)?;
+        io.put(file, at, &b)?;
         self.physical = at + b.len() as u64;
         self.allocated = self.allocated.max(self.physical);
         Ok(())
@@ -200,8 +200,7 @@ impl Log {
         b: &[u8],
     ) -> io::Result<()> {
         let (offset, bytes) = self.stream.append(at, b);
-        self.put(file, io, offset, &bytes)?;
-        drop(bytes);
+        self.put(file, io, offset, bytes)?;
         seg.logical = at + b.len() as u64;
         let end = seg.logical as usize;
         seg.image.resize(end.max(seg.image.len()), 0);
@@ -213,13 +212,13 @@ impl Log {
     /// the frame's offset.
     pub fn segment(&mut self, file: &File, io: &mut Names, data: Vec<u8>) -> io::Result<u64> {
         let (at, bytes, primary) = self.stream.host(data);
-        self.put(file, io, at, &bytes)?;
+        self.put(file, io, at, bytes)?;
         Ok(primary)
     }
     pub fn cover(&mut self, file: &File, io: &mut Names) -> io::Result<()> {
         self.place_floor(file, io)?;
         if let Some((at, bytes)) = self.stream.barrier() {
-            self.put(file, io, at, &bytes)?;
+            self.put(file, io, at, bytes)?;
         }
         Ok(())
     }
@@ -234,7 +233,7 @@ impl Log {
     pub fn seal(&mut self, file: &File, io: &mut Names, logical: u64) -> io::Result<()> {
         if let Some((at, bytes)) = self.stream.floor(logical) {
             io.arm();
-            self.put(file, io, at, &bytes)?;
+            self.put(file, io, at, bytes)?;
             io.barrier(file)?;
             self.floored();
         }
@@ -276,7 +275,7 @@ impl Log {
         }
         if let Some((at, bytes)) = self.stream.close(logical) {
             io.arm();
-            self.put(file, io, at, &bytes)?;
+            self.put(file, io, at, bytes)?;
             io.barrier(file)?;
             self.floored();
         }
