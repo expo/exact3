@@ -83,10 +83,24 @@ export function compactHoldQueue(events) {
   return out.filter(Boolean);
 }
 
-/**
- * Mounts the stacked-canvas reload shell over `authorCanvas` (never transferring control of
- * `authorCanvas` itself) and subscribes to `/dev/reload/stream`.
- */
+// EventSource acknowledges receipt before a worker warms. Deduplicate inside the
+// queue so a reconnect retries a failed swap even if the first attempt is still running.
+export function createReloadQueue() {
+  let serial = Promise.resolve();
+  let applied;
+  return (fn, eventId) => {
+    const next = serial.then(async () => {
+      if (eventId && eventId === applied) return;
+      const result = await fn();
+      if (eventId && result.ok) applied = eventId;
+      return result;
+    });
+    serial = next.catch(() => {});
+    return next;
+  };
+}
+
+/** Stacks presentation canvases over the author's canvas, which keeps focus and input. */
 export async function mountReloadShell(
   authorCanvas,
   { keyMap = {}, defaultArgs, workerUrl = '/dev/web-worker.mjs' } = {},
@@ -108,7 +122,9 @@ export async function mountReloadShell(
   statusBar.style.opacity = '0.85';
   wrapper.insertAdjacentElement('afterend', statusBar);
 
+  let lastStatus = '';
   const setStatus = text => {
+    lastStatus = text;
     statusBar.textContent = text;
   };
 
@@ -119,7 +135,7 @@ export async function mountReloadShell(
   let holdQueue = [];
   const heldCodes = new Set();
   const events = [];
-  let serial = Promise.resolve();
+  const enqueue = createReloadQueue();
 
   const record = ev => {
     events.push(ev);
@@ -325,12 +341,6 @@ export async function mountReloadShell(
     }
   }
 
-  const enqueue = fn => {
-    const next = serial.then(fn, fn);
-    serial = next.catch(() => {});
-    return next;
-  };
-
   const applyGeneration = genInfo => enqueue(() => applyGenerationNow(genInfo));
 
   /** `back` (O11/O15): returns to the kept previous generation and carried save without rebuild. */
@@ -418,16 +428,10 @@ export async function mountReloadShell(
     });
 
   const sse = new EventSource('/dev/reload/stream');
-  const onGeneration = ev => {
-    if (closed) return;
-    const info = JSON.parse(ev.data);
-    applyGeneration(info);
-  };
-  const onDiagnostic = ev => {
-    if (closed) return;
-    const info = JSON.parse(ev.data);
-    enqueue(() => setStatus(info.message));
-  };
+  const onGeneration = ev => enqueue(() => applyGenerationNow(JSON.parse(ev.data)), ev.lastEventId);
+  const onDiagnostic = ev => enqueue(() => {
+    if (!closed) statusBar.textContent = JSON.parse(ev.data).message ?? lastStatus;
+  });
   sse.addEventListener('generation', onGeneration);
   sse.addEventListener('diagnostic', onDiagnostic);
 

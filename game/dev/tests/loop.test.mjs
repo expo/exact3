@@ -16,7 +16,7 @@ import { devCacheRoot } from '../build-cache.mjs';
 import { readGame } from '../line.mjs';
 import { scaffold } from '../new.mjs';
 import { copyGenerationArtifacts } from '../snapshot.mjs';
-import { compactHoldQueue } from '../web-shell.mjs';
+import * as shell from '../web-shell.mjs';
 import { apart, copiedLock } from './games.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
@@ -354,7 +354,7 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
       const tuneRes = await (await fetch(`${server.url}/tune/status`)).json();
       expect(tuneRes).toEqual({ ok: true, revision: 1 });
 
-      async function reconnect(lastId) {
+      async function reconnect(lastId, count = 1) {
         const stream = await fetch(`${server.url}/dev/reload/stream`, {
           headers: lastId ? { 'Last-Event-ID': lastId } : {},
           signal: AbortSignal.timeout(5_000),
@@ -362,23 +362,26 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
         let text = '';
         for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
           text += chunk;
-          if (text.includes('\n\n')) return text.split('\n\n')[0];
+          if (text.split('\n\n').length > count) return text.split('\n\n').slice(0, count);
         }
         throw new Error('reload stream ended before an event');
       }
       server.broadcast('diagnostic', { message: 'initial build failed' });
-      expect(await reconnect()).toContain('initial build failed');
+      expect((await reconnect())[0]).toContain('initial build failed');
       server.broadcast('generation', { gen: 1 });
-      const first = await reconnect();
+      const [first] = await reconnect();
       expect(first).toContain('event: generation');
       const id = first.match(/^id: (.+)$/m)?.[1];
       expect(id).toBeTruthy();
+      // Receipt can precede a failed Wasm fetch. Only the shell knows whether a swap succeeded.
+      expect(await reconnect(id)).toEqual([first]);
       server.broadcast('diagnostic', { message: 'src/lib.rs:1: expected item' });
-      const diagnostic = await reconnect(id);
+      const [replayed, diagnostic] = await reconnect(id, 2);
+      expect(replayed).toBe(first);
       expect(diagnostic).toContain('event: diagnostic');
       expect(diagnostic).toContain('src/lib.rs:1');
       server.broadcast('generation', { gen: 2 });
-      const next = await reconnect(id);
+      const [next] = await reconnect(id);
       expect(next).toContain('data: {"gen":2}');
       expect(next).not.toContain(id);
     } finally {
@@ -386,8 +389,25 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
     }
   });
 
+  test('a reconnect retries a failed worker load, skipping only successful swaps in queue order', async () => {
+    const enqueue = shell.createReloadQueue();
+    const swaps = [];
+    const apply = async id => {
+      swaps.push(id);
+      if (swaps.length === 1) return { ok: false, stage: 'warm', error: 'Wasm fetch disconnected' };
+      return { ok: true };
+    };
+    const send = id => enqueue(() => apply(id), id);
+    await Promise.all([send('a'), send('a'), send('a'), send('b'), send('b')]);
+    expect(swaps).toEqual(['a', 'a', 'b']);
+    const back = await enqueue(() => ({ ok: true, gen: 'a' }));
+    expect(back.gen).toBe('a');
+    await send('b');
+    expect(swaps).toEqual(['a', 'a', 'b']);
+  });
+
   test('compactHoldQueue drops key pressed and released during hold (O12 Law 6)', () => {
-    const out = compactHoldQueue([
+    const out = shell.compactHoldQueue([
       { type: 'keydown', code: 'ArrowLeft', timeStamp: 1 },
       { type: 'keydown', code: 'ArrowRight', timeStamp: 2 },
       { type: 'keyup', code: 'ArrowLeft', timeStamp: 3 },
@@ -662,6 +682,7 @@ for await (const chunk of Bun.stdin.stream()) {
     const cacheRoot = makeTemp('exact-web-recovery-');
     const artifactPath = join(cacheRoot, 'output.wasm');
     const broadcasts = [];
+    const compiled = [];
     const save = source => {
       writeFileSync(join(game.dir, 'src/lib.rs'), source);
       return loop.trigger();
@@ -672,13 +693,15 @@ for await (const chunk of Bun.stdin.stream()) {
       webServer: { broadcast: (name, payload) => broadcasts.push({ name, payload }) },
       compileWasm: async ({ snapshotDir }) => {
         const source = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
-        if (source === 'broken') return { ok: false, stderr: 'src/lib.rs:1: expected item' };
+        compiled.push(source);
+        if (source === 'broken') return { ok: false, compileMs: 23, stderr: 'src/lib.rs:1: expected item' };
         writeFileSync(artifactPath, source);
         return { ok: true, artifactPath };
       },
       generateSchema: async () => {
         const source = readFileSync(artifactPath, 'utf8');
         if (source === 'bad schema') throw new Error('examples/schema.rs:3: missing shape');
+        if (source === 'invalid') return { ok: false, schemaMs: 7, stderr: 'invalid schema' };
         if (source === 'revert') {
           save('original');
           throw new Error('superseded schema error');
@@ -692,6 +715,8 @@ for await (const chunk of Bun.stdin.stream()) {
     expect(await save('revert')).toEqual(first);
     const failed = await save('broken');
     expect(failed.stage).toBe('build');
+    expect(failed.compileMs).toBe(23);
+    expect(failed.message).toContain('23 ms');
     expect(failed.message).toContain('src/lib.rs:1');
     expect(failed.message).toContain('fix:');
     const refused = await save('bad schema');
@@ -708,6 +733,14 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(readFileSync(join(cacheRoot, 'gen/1', file), 'utf8')).toBe('original');
       expect(readFileSync(join(cacheRoot, 'gen/2', file), 'utf8')).toBe('newest');
     }
+    const invalid = await save('invalid');
+    expect(invalid.schemaMs).toBe(7);
+    expect(invalid.message).toContain('7 ms');
+    const attempts = compiled.length;
+    expect(await save('newest')).toEqual(recovered);
+    expect(compiled).toHaveLength(attempts);
+    expect(broadcasts.at(-1)).toEqual({ name: 'diagnostic', payload: { message: null } });
+    expect(broadcasts.filter(b => b.name === 'generation')).toHaveLength(2);
   });
 
   test('web dev watches a standalone starter during the first broken build, while --once refuses it', async () => {

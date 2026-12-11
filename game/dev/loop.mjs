@@ -742,9 +742,8 @@ export function startWebReloadServer({
   const broadcast = (eventName, payload) => {
     let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     if (eventName === 'generation') {
-      const id = crypto.randomUUID();
-      chunk = `id: ${id}\n${chunk}`;
-      generation = { id, chunk };
+      chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
+      generation = chunk;
       diagnostic = null;
     } else if (eventName === 'diagnostic') diagnostic = chunk;
     for (const c of streams) {
@@ -772,7 +771,7 @@ export function startWebReloadServer({
           start(c) {
             ctrl = c;
             streams.add(c);
-            if (generation && request.headers.get('Last-Event-ID') !== generation.id) c.enqueue(generation.chunk);
+            if (generation) c.enqueue(generation);
             if (diagnostic) c.enqueue(diagnostic);
           },
           cancel() {
@@ -863,57 +862,60 @@ export function createWebBuildLoop({
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
   const inputs = { game, snapshotDir, env };
-  let gen = 0;
   let currentRun = null;
   let pending = false;
   let published = null;
 
   async function runOnce() {
     let stage = 'snapshot';
+    const timings = {};
     try {
       const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit });
-      if (digest === published?.digest) return published.result;
+      if (digest === published?.digest) {
+        if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
+        published.failedEdit = false;
+        return published.result;
+      }
 
       stage = 'build';
       const built = await compileWasm(inputs);
       if (pending) return;
+      timings.compileMs = built?.compileMs ?? 0;
       if (!built?.ok) throw new Error(built?.stderr || built?.message || 'Wasm build failed');
 
       stage = 'schema';
       const schema = await generateSchema(inputs);
       if (pending) return;
+      timings.schemaMs = schema?.schemaMs ?? 0;
       if (!schema?.ok) throw new Error(schema?.stderr || schema?.message || 'schema generation failed');
 
       stage = 'publish';
-      const id = gen + 1;
+      const id = (published?.result.gen ?? 0) + 1;
       const genDir = join(cacheRoot, 'gen', String(id));
       copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
       writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
-      const compileMs = built.compileMs ?? 0;
-      const schemaMs = schema.schemaMs ?? 0;
       const info = {
         gen: id,
         wasmUrl: `/gen/${id}/fixture.wasm`,
         schemaUrl: `/gen/${id}/schema.mjs`,
         snapshotMs,
-        compileMs,
-        schemaMs,
+        ...timings,
       };
       webServer.broadcast('generation', info);
-      gen = id;
       published = { digest, result: { ok: true, ...info } };
-      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${compileMs} ms, schema ${schemaMs} ms)`);
+      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${timings.compileMs} ms, schema ${timings.schemaMs} ms)`);
       return published.result;
     } catch (error) {
       if (pending) return;
-      published = null;
+      if (published) published.failedEdit = true;
       const detail = String(error?.message ?? error).trim().replaceAll(snapshotDir, game.dir);
-      const problem = `${stage} failed: ${detail}`;
+      const ms = stage === 'build' ? timings.compileMs : stage === 'schema' ? timings.schemaMs : undefined;
+      const problem = `${stage} failed${ms == null ? '' : ` (${ms} ms)`}: ${detail}`;
       if (singleBuild) throw new Refusal(problem, 'correct the error and run ./game dev --once again');
       const message = `${problem}\nfix: correct the error and save again to retry`;
       console.error(`game dev: ${message}`);
-      webServer.broadcast('diagnostic', { stage, message });
-      return { ok: false, stage, message };
+      webServer.broadcast('diagnostic', { stage, message, ...timings });
+      return { ok: false, stage, message, ...timings };
     }
   }
 
