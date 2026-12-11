@@ -1,9 +1,10 @@
 # `host/terminal` `Grid::put`, `Grid::fill`, and `Grid::blit_rows` leave broken halves of 2-column wide graphemes
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/grid.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added `Grid::clear_split_wide` and boundary cleanup in `Grid::put`, `Grid::fill`, and `Grid::blit_rows` so overwriting either half of an existing multi-column grapheme neutralizes the surviving lead or continuation cell to `" "`. Added unit regressions in `host/terminal/src/grid.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (incomplete reset; Unicode and wide-char boundaries)
 

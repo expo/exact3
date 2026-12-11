@@ -1,9 +1,10 @@
 # `host/terminal` `Host::settle` prematurely acknowledges unflushed revisions and `handle_key` bypasses `is_armed`
 
-**Status:** Open
-**Systems:** host/terminal (`src/host.rs`)
+**Status:** Closed
+**Systems:** host/terminal (`src/host.rs`, `src/input.rs`, `src/vt.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Kept `self.pending_ack` held across repeated `Host::settle` calls until `Host::commit_presented` acknowledges the flushed revision (buffering commands in `pending_commands` and settling coalesced turns post-ack), and gated `Escape` modal dismissal, field typing/paste, and `Enter`/`Space` activation on `self.is_armed(...)`. Added regression tests in `host/terminal/tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (back doors; out of order; UI modality disagreement), LLP 1211 D3
 

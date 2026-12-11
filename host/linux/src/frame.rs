@@ -105,7 +105,15 @@ fn fitted(rect: Rect, radii: Radii) -> Radii {
         .filter(|(side, sum)| sum > side)
         .min_by(|a, b| (i64::from(a.0) * i64::from(b.1)).cmp(&(i64::from(b.0) * i64::from(a.1))));
     match over {
-        Some(&(side, sum)) => [tl, tr, br, bl].map(|(rx, ry)| (rx * side / sum, ry * side / sum)),
+        Some(&(side, sum)) => {
+            let (side, sum) = (i64::from(side.max(0)), i64::from(sum));
+            [tl, tr, br, bl].map(|(rx, ry)| {
+                (
+                    (i64::from(rx) * side / sum) as i32,
+                    (i64::from(ry) * side / sum) as i32,
+                )
+            })
+        }
         None => [tl, tr, br, bl],
     }
 }
@@ -259,16 +267,22 @@ impl Frame {
     ) {
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
         let (inner, inner_radii) = inner(rect, radii, widths);
+        let [top, right_w, bottom, left_w] = widths;
         for y in seen.y..seen.y + seen.h {
             let (left, right) = span(rect, radii, y);
-            if y < inner.y || inner.is_empty() {
+            if y < rect.y + top {
                 self.row(clip, y, left, right, colours[0]);
-            } else if y >= inner.y + inner.h {
+            } else if y >= rect.y + rect.h - bottom {
                 self.row(clip, y, left, right, colours[2]);
-            } else {
+            } else if inner.w > 0 && inner.h > 0 {
                 let (hole_left, hole_right) = span(inner, inner_radii, y);
                 self.row(clip, y, left, hole_left, colours[3]);
                 self.row(clip, y, hole_right, right, colours[1]);
+            } else {
+                let left_end = (rect.x + left_w).min(right);
+                let right_start = (rect.x + rect.w - right_w).max(left_end);
+                self.row(clip, y, left, left_end, colours[3]);
+                self.row(clip, y, right_start, right, colours[1]);
             }
         }
     }
@@ -313,16 +327,26 @@ impl Frame {
     /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
     /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
     pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
-        let whole = picture.pixels.len() == (picture.width * picture.height) as usize;
+        let Some(expected) = (picture.width as usize).checked_mul(picture.height as usize) else {
+            return;
+        };
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
-        if !whole || picture.pixels.is_empty() {
+        if expected == 0
+            || picture.pixels.len() != expected
+            || rect.w <= 0
+            || rect.h <= 0
+            || seen.is_empty()
+        {
             return;
         }
+        let (pw, ph) = (picture.width as usize, picture.height as usize);
+        let (rw, rh) = (rect.w as usize, rect.h as usize);
         for y in seen.y..seen.y + seen.h {
-            let from = (y - rect.y) as u32 * picture.height / rect.h as u32;
+            let from = (y - rect.y) as usize * ph / rh;
+            let row_base = from * pw;
             for x in seen.x..seen.x + seen.w {
-                let across = (x - rect.x) as u32 * picture.width / rect.w as u32;
-                let rgba = picture.pixels[(from * picture.width + across) as usize];
+                let across = (x - rect.x) as usize * pw / rw;
+                let rgba = picture.pixels[row_base + across];
                 self.row(clip, y, x, x + 1, rgba);
             }
         }

@@ -35,6 +35,7 @@ enum Input {
     KeyUp(u32),
     PointerDown(f32, f32),
     PointerUp(f32, f32),
+    PointerLeave,
     Wheel(f32, f32, f32),
     TouchDown(i32, f32, f32),
     TouchMove(i32, f32, f32),
@@ -56,6 +57,8 @@ struct Surface {
     /// The size the compositor last asked for, until the session is laid out at it.
     asked: Option<(u32, u32)>,
     configured: bool,
+    /// A `xdg_surface::Configure` was acknowledged and needs a `wl_surface.commit()`.
+    pending_configure: bool,
     /// A frame is with the compositor, which has not yet asked for the next.
     waiting: bool,
     /// How many buffer pixels the compositor prefers to each of the surface's, and how
@@ -137,6 +140,7 @@ where
         buffers: None,
         asked: None,
         configured: false,
+        pending_configure: false,
         waiting: false,
         scale: 1,
         shown_scale: 1,
@@ -153,12 +157,15 @@ where
     };
     let lost = |e: &dyn std::fmt::Display| format!("the Wayland display was lost: {e}");
     loop {
-        if state.configured && !state.waiting {
+        if state.configured && (!state.waiting || state.pending_configure) {
             if let Some(size) = state.asked.take().filter(|&size| size != host.size()) {
                 host.resize(size)?;
             }
             if host.stale() || state.scale != state.shown_scale {
                 state.show(host, &handle)?;
+            } else if state.pending_configure {
+                state.pending_configure = false;
+                state.surface.commit();
             }
         }
         queue.flush().map_err(|e| lost(&e))?;
@@ -216,6 +223,7 @@ where
                 Input::KeyUp(code) => host.key_up(code),
                 Input::PointerDown(x, y) => host.pointer_down(x, y)?,
                 Input::PointerUp(x, y) => host.pointer_up(x, y)?,
+                Input::PointerLeave => host.pointer_leave(),
                 Input::Wheel(x, y, dy) => host.wheel(x, y, dy)?,
                 Input::TouchDown(id, x, y) => host.touch_down(id, x, y),
                 Input::TouchMove(id, x, y) => host.touch_move(id, x, y)?,
@@ -313,6 +321,7 @@ impl Surface {
             .damage_buffer(0, 0, size.0 as i32, size.1 as i32);
         self.surface.frame(handle, ());
         self.surface.commit();
+        self.pending_configure = false;
         self.waiting = true;
         host.present(painted)
     }
@@ -411,6 +420,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Surface {
         if let xdg_surface::Event::Configure { serial } = event {
             shell.ack_configure(serial);
             state.configured = true;
+            state.pending_configure = true;
         }
     }
 }
@@ -482,6 +492,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for Surface {
                     cursor.destroy();
                 }
                 gone.release();
+                state.input.push(Input::PointerLeave);
             }
             (false, None) => {}
         }
@@ -571,6 +582,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Surface {
                 if let Some(cursor) = &state.cursor {
                     cursor.set_shape(serial, wp_cursor_shape_device_v1::Shape::Default);
                 }
+            }
+            wl_pointer::Event::Leave { .. } => {
+                state.input.push(Input::PointerLeave);
             }
             wl_pointer::Event::Motion {
                 surface_x,

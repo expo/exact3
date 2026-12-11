@@ -1,9 +1,10 @@
 # `host/linux` `Frame::fitted` overflows `i32` on pill radii, `Frame::border` hides vertical dividers, and `Frame::picture` overflows `u32`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/linux (`src/frame.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Performed `fitted` corner-radius scaling in `i64` in `host/linux/src/frame.rs`, updated `Frame::border` to select top/bottom/left/right edge colors correctly when `inner.w == 0` or `inner.h == 0`, and replaced unchecked `u32` multiplications in `Frame::picture` with `checked_mul` and `usize` indexing. Added regression tests in `host/linux/tests/regressions.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (numeric narrowing; boundaries)
 

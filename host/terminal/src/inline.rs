@@ -13,6 +13,7 @@ use exact_core_engine::{CoreEngine, DataPath};
 use std::collections::{HashSet, VecDeque};
 
 const MAX_PRINTED_HISTORY: usize = 4096;
+const MAX_PENDING_QUERIES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum PrintedKey {
@@ -335,7 +336,7 @@ impl Inline {
             });
             self.mouse = want_mouse;
         }
-        if self.mouse {
+        if self.mouse && self.queries.len() < MAX_PENDING_QUERIES {
             out.push_str("\x1b[6n");
             self.queries.push_back(self.cursor_row);
         }
@@ -364,18 +365,21 @@ impl Inline {
 
     fn print_rows(&self, painted: &Painted, images: &Images, out: &mut String) {
         let rows = painted.grid.rows;
+        let bounds = painted.grid.bounds();
         for y in 0..rows {
             out.push_str(&painted.grid.row_sgr(y));
             if self.protocol != Protocol::Blocks {
                 for (id, r) in &painted.images {
-                    if r.y + r.h - 1 == y as i32 && r.h > 0 {
+                    let r = r.intersect(bounds);
+                    if r.w > 0 && r.h > 0 && r.y + r.h - 1 == y as i32 {
                         if let Some(image) = images.get(*id) {
                             let mut bytes = String::new();
                             self.protocol
                                 .write(&mut bytes, image, r.w as usize, r.h as usize);
                             out.push_str("\x1b7");
-                            if r.h > 1 {
-                                out.push_str(&format!("\x1b[{}A", r.h - 1));
+                            let up = (r.h - 1).min(y as i32);
+                            if up > 0 {
+                                out.push_str(&format!("\x1b[{up}A"));
                             }
                             out.push_str(&format!("\x1b[{}G", r.x + 1));
                             out.push_str(&bytes);

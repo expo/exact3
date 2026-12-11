@@ -1608,6 +1608,7 @@ interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
   [-83, "Move the Flipper One's system interface and key table into its app, which gives the host a keypad's table and the system's keyboard and background (LLP 1231 D4, D8)"],
+  [41, "Gate unshown open_modals and modal keydown on live_focus, prune unmounted typed/scroll state, fix nested reveal offsets, commit Wayland configures/pointer_leave, and fix Frame border-radius overflow/dividers."],
 ]
 
 [[piece]]
@@ -1642,6 +1643,7 @@ grow = [
   [3027, "Add retained cell/pixel SurfaceStore, certified raster.ibx.ts kernel with build.rs C11 emit, generic InteractiveDriver, plan reload with state carry, and gated kernel-override VM dispatch in host/terminal (LLP 1211.002-1211.004)."],
   [11, "Update host/terminal vt100 0.18 NonZeroU16 sizing, screen_mut scrollback calls, and mutually exclusive bold/dim SGR test assertions."],
   [169, "Preserve breaking whitespace glyph, byte span, and display column in terminal pre-wrap mode with unit and paint regressions."],
+  [541, "Fix terminal VT/OSC 8 escape sanitization, per-cell overlay grid, nowrap/pre swap, split wide-grapheme cleanup, POLLHUP/ERR exit, post-flush ack/arming, authored inert modality, scroll/focus repaint/events, unmounted field pruning, nested reveal, reload/inline/keys/raster edges, and unit tests (extracting src/input.rs)."],
 ]
 
 [[piece]]

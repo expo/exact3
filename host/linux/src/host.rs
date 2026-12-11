@@ -242,6 +242,11 @@ where
         self.focus
     }
 
+    /// Number of locally held field drafts and scroll offsets (for retention checks).
+    pub fn retained_counts(&self) -> (usize, usize) {
+        (self.typed.len(), self.scroll.len())
+    }
+
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node;
@@ -338,10 +343,12 @@ where
             }
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
-                let open = self.engine.open_modals();
-                if self.companion.open_modals != open {
-                    self.companion.open_modals = open;
-                    self.stale = true;
+                if self.unshown.is_none() {
+                    let open = self.engine.open_modals();
+                    if self.companion.open_modals != open {
+                        self.companion.open_modals = open;
+                        self.stale = true;
+                    }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -369,10 +376,13 @@ where
             self.snapshot.apply(&revision)?;
             self.companion = companion;
             self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it.
+            // What the engine now holds as a field's value replaces what was typed into it;
+            // drop entries for unmounted fields and scrollers.
             let held = &self.companion.nodes;
             self.typed
-                .retain(|node, _| held.get(node).is_none_or(|m| m.value.is_none()));
+                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
+            self.scroll
+                .retain(|&node, _| self.snapshot.item(node).is_some());
             self.stale = true;
         }
         for (name, target) in std::mem::take(&mut self.aimed) {
@@ -550,8 +560,8 @@ where
             .open_modals
             .last()
             .and_then(|id| self.find(id));
-        self.engine
-            .dispatch_terminal_key(self.focus, dialog, name)?;
+        let focus = self.live_focus();
+        self.engine.dispatch_terminal_key(focus, dialog, name)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
@@ -798,7 +808,7 @@ where
 
     /// Scroll each scroller above `node` the least that brings `node` into its port.
     fn reveal(&mut self, node: u32) {
-        let Some((_, top, _, height)) = self.snapshot.window_frame(node) else {
+        let Some((_, mut top, _, height)) = self.snapshot.window_frame(node) else {
             return;
         };
         let mut at = self.snapshot.parent(node);
@@ -816,6 +826,7 @@ where
                 offset
             };
             self.scroll_to(scroller, wanted, port, content);
+            top -= self.offset(scroller);
         }
     }
 

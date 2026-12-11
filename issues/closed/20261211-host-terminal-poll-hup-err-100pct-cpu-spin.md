@@ -1,9 +1,10 @@
 # `host/terminal` `run_interactive_with_driver` busy-spins at 100% CPU forever on `stdin`/`wake_fd` `POLLHUP`/`POLLERR`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/term/unix.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Consolidated `poll()` handling in `poll_fds` (`host/terminal/src/term/unix.rs`) so `in_fd` checks `IN | HUP | ERR` (exiting cleanly on EOF/read error and restoring termios via `RawGuard`) and `wfd` stops being polled once `HUP | ERR` is reported. Added a unit regression using Unix socket pairs in `term/unix.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (lost wakeups and stalled pumps; unbounded CPU spin; asymmetric pairs)
 

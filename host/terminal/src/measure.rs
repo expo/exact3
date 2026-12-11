@@ -51,7 +51,7 @@ pub fn cluster_cols(g: &str) -> usize {
     if g == "\t" {
         return 4;
     }
-    if g.chars().all(|c| c.is_control()) {
+    if g.chars().any(|c| c.is_control()) {
         return 0;
     }
     let w = UnicodeWidthStr::width(g);
@@ -268,5 +268,13 @@ mod tests {
             .flat_map(|line| line.glyphs.iter().map(|g| g.text.as_str()))
             .collect();
         assert_eq!(normal_joined, "abcd");
+    }
+
+    #[test]
+    fn cluster_cols_rejects_clusters_containing_any_control_character() {
+        assert_eq!(cluster_cols("\x1b"), 0);
+        assert_eq!(cluster_cols("\x1b\u{0301}"), 0);
+        assert_eq!(cluster_cols("\u{009b}\u{0308}"), 0);
+        assert_eq!(cluster_cols("a"), 1);
     }
 }

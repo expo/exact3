@@ -51,6 +51,11 @@ where
         }
     }
 
+    /// The pointer left the display or the seat lost its pointer: nothing stays pressed.
+    pub fn pointer_leave(&mut self) {
+        self.pressed = None;
+    }
+
     /// The wheel turned over a point by `dy` pixels, down when positive: the innermost
     /// scroller there that can move that way moves.
     pub fn wheel(&mut self, x: f32, y: f32, dy: f32) -> Result<(), String> {

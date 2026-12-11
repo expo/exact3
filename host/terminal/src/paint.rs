@@ -7,7 +7,7 @@
 use crate::color::ColorDepth;
 use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::image::Images;
-use crate::measure::{columns, wrap_text};
+use crate::measure::{cluster_cols, columns, wrap_text};
 use crate::raster::blit_surface_with_override;
 #[cfg(feature = "kernel-override")]
 use crate::raster::PixelRasterOverride;
@@ -17,7 +17,6 @@ use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::{Kind, Paint, Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 /// A painted frame together with its presented hit/scroll/image/run maps.
 #[derive(Clone)]
@@ -237,10 +236,7 @@ fn paint_node(
         return;
     };
     // Skip inactive/covered route entries and closed dialogs.
-    if !in_modal
-        && ctx.snapshot.inert(node_id)
-        && item.node.flags & exact_scene::flag::AUTHOREDINERT == 0
-    {
+    if ctx.snapshot.navigation_covered(node_id) {
         return;
     }
     let meta = ctx.companion.nodes.get(&node_id);
@@ -356,15 +352,15 @@ fn paint_node(
             | exact_scene::flag::FOCUSABLE)
         != 0
         || meta.is_some_and(|m| m.has_press || m.href.is_some());
-    if is_interactive && !disabled {
+    if is_interactive && !disabled && !ctx.snapshot.inert(node_id) {
         out.hits.push((node_id, visible));
     }
 
     // Images (half-blocks in grid + record for kitty/iTerm2 protocol emission).
     if meta.is_some_and(|m| m.image_source.is_some()) {
         if let Some(decoded) = ctx.images.get(node_id) {
-            out.images.push((node_id, rect));
             if visible.w > 0 && visible.h > 0 {
+                out.images.push((node_id, visible));
                 let blocks = decoded.half_blocks(rect.w.max(1) as usize, rect.h.max(1) as usize);
                 for (r_idx, row_cells) in blocks.iter().enumerate() {
                     let cy = rect.y + r_idx as i32;
@@ -564,7 +560,7 @@ fn paint_text(
     let strike = dec & 2 != 0;
     let align = ts.map_or(0, |s| s.alignment);
     let ws = meta.map_or(0, |m| m.white_space);
-    let preserve_ws = ws == 1 || ws == 3;
+    let preserve_ws = ws == 2 || ws == 3;
     let no_wrap = ws == 2 || ws == 1;
     let ellipsis = meta.is_some_and(|m| m.text_overflow == 1);
 
@@ -701,6 +697,7 @@ fn paint_markdown_text(
         Some(rect.w.max(1) as usize)
     };
     let lines = wrap_text(&flat, limit, false);
+    let mut style_idx = 0usize;
     for (row_idx, line) in lines.iter().enumerate() {
         let cy = rect.y + row_idx as i32;
         if cy < clip.y || cy >= clip.y + clip.h {
@@ -712,9 +709,12 @@ fn paint_markdown_text(
             if cx >= rect.x + rect.w {
                 break;
             }
+            while style_idx < byte_styles.len() && byte_styles[style_idx].1 <= glyph.byte_start {
+                style_idx += 1;
+            }
             let (st, href) = byte_styles
-                .iter()
-                .find(|(s, e, _, _)| glyph.byte_start >= *s && glyph.byte_start < *e)
+                .get(style_idx)
+                .filter(|(s, e, _, _)| glyph.byte_start >= *s && glyph.byte_start < *e)
                 .map(|(_, _, st, href)| (*st, href.as_deref()))
                 .unwrap_or((base, None));
             out.grid.put(cx, cy, &glyph.text, glyph.cols, st, clip);
@@ -810,6 +810,13 @@ fn paint_field(
 
     let clusters: Vec<&str> = display.graphemes(true).collect();
     let width = rect.w.max(1) as usize;
+    fn field_cell(g: &str) -> (&str, usize) {
+        if g.chars().any(char::is_control) {
+            (" ", 1)
+        } else {
+            (g, cluster_cols(g).clamp(1, 2))
+        }
+    }
 
     if multiline {
         struct FieldLine {
@@ -817,13 +824,13 @@ fn paint_field(
             end: usize,
             hard_break: bool,
         }
-        let widths: Vec<usize> = clusters
+        let cells: Vec<(&str, usize)> = clusters
             .iter()
-            .map(|g| {
-                if *g == "\n" || *g == "\r" || *g == "\r\n" {
-                    0
+            .map(|&g| {
+                if g == "\n" || g == "\r" || g == "\r\n" {
+                    (g, 0)
                 } else {
-                    UnicodeWidthStr::width(*g).clamp(1, 2)
+                    field_cell(g)
                 }
             })
             .collect();
@@ -844,7 +851,7 @@ fn paint_field(
                 col = 0;
                 continue;
             }
-            let w = widths[idx];
+            let w = cells[idx].1;
             if col > 0 && col + w > width {
                 lines.push(FieldLine {
                     start: line_start,
@@ -876,7 +883,10 @@ fn paint_field(
                     || (caret_cluster == line.end && (line.hard_break || r + 1 == lines.len()))
                 {
                     caret_row = r;
-                    caret_col_cells = widths[line.start..caret_cluster].iter().sum();
+                    caret_col_cells = cells[line.start..caret_cluster]
+                        .iter()
+                        .map(|&(_, w)| w)
+                        .sum();
                     break;
                 }
             }
@@ -892,12 +902,11 @@ fn paint_field(
         for (vis_r, line) in lines.iter().skip(scroll_y).take(visible_rows).enumerate() {
             let y = rect.y + vis_r as i32;
             let mut cx = rect.x;
-            for i in line.start..line.end {
-                let w = widths[i];
+            for &(g, w) in &cells[line.start..line.end] {
                 if cx + w as i32 > rect.x + rect.w {
                     break;
                 }
-                out.grid.put(cx, y, clusters[i], w, style, clip);
+                out.grid.put(cx, y, g, w, style, clip);
                 cx += w as i32;
             }
         }
@@ -913,10 +922,7 @@ fn paint_field(
         return;
     }
 
-    let widths: Vec<usize> = clusters
-        .iter()
-        .map(|g| UnicodeWidthStr::width(*g).clamp(1, 2))
-        .collect();
+    let cells: Vec<(&str, usize)> = clusters.iter().map(|&g| field_cell(g)).collect();
     let caret_cluster = if focused && !showing_placeholder {
         ctx.caret.min(clusters.len())
     } else {
@@ -924,15 +930,15 @@ fn paint_field(
     };
     let mut scroll_x = 0usize;
     if focused {
-        let mut cells_before: usize = widths[..caret_cluster].iter().sum();
+        let mut cells_before: usize = cells[..caret_cluster].iter().map(|&(_, w)| w).sum();
         while cells_before >= width && scroll_x < caret_cluster {
-            cells_before = cells_before.saturating_sub(widths[scroll_x]);
+            cells_before = cells_before.saturating_sub(cells[scroll_x].1);
             scroll_x += 1;
         }
     }
 
     let mut cx = rect.x;
-    for (g, &w) in clusters[scroll_x..].iter().zip(&widths[scroll_x..]) {
+    for &(g, w) in &cells[scroll_x..] {
         if cx + w as i32 > rect.x + rect.w {
             break;
         }
@@ -941,7 +947,7 @@ fn paint_field(
     }
 
     if focused {
-        let caret_cells: usize = widths[scroll_x..caret_cluster].iter().sum();
+        let caret_cells: usize = cells[scroll_x..caret_cluster].iter().map(|&(_, w)| w).sum();
         let caret_col =
             (rect.x + caret_cells as i32).clamp(rect.x, (rect.x + rect.w - 1).max(rect.x));
         if clip.contains(caret_col, rect.y) {
@@ -1064,5 +1070,102 @@ mod tests {
         );
         assert_eq!(normal_out.grid.cell(0, 1).text, "c");
         assert_eq!(normal_out.grid.cell(1, 1).text, "d");
+    }
+
+    #[test]
+    fn paint_text_white_space_pre_preserves_and_nowrap_collapses_and_field_strips_controls() {
+        let snapshot = Snapshot::default();
+        let companion = TerminalCompanion::default();
+        let scroll = HashMap::new();
+        let images = Images::default();
+        let mut override_text = HashMap::new();
+        override_text.insert(1, "a\x1b]52;c;\x07b".to_string());
+        let ctx = PaintContext {
+            snapshot: &snapshot,
+            companion: &companion,
+            focus: Some(1),
+            scroll: &scroll,
+            caret: 0,
+            dark: true,
+            colors: ColorDepth::TrueColor,
+            images: &images,
+            surfaces: None,
+            cell_px: (8, 16),
+            center_modals: true,
+            override_text: &override_text,
+            cursor_override: None,
+            #[cfg(feature = "kernel-override")]
+            raster_override: None,
+        };
+        let rect = CellRect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 1,
+        };
+
+        // `white-space: pre` (wire code 2) preserves spaces and does not wrap.
+        let mut pre_out = Painted {
+            grid: Grid::new(12, 1),
+            hits: Vec::new(),
+            scrollers: Vec::new(),
+            images: Vec::new(),
+            layer: None,
+            runs: Vec::new(),
+            shown: Vec::new(),
+        };
+        let pre_meta = TerminalNodeMeta {
+            white_space: 2,
+            ..TerminalNodeMeta::default()
+        };
+        paint_text(
+            &ctx,
+            &mut pre_out,
+            1,
+            "  a  b",
+            rect,
+            rect,
+            None,
+            None,
+            false,
+            false,
+            Some(&pre_meta),
+        );
+        assert_eq!(pre_out.grid.cell(0, 0).text, " ");
+        assert_eq!(pre_out.grid.cell(1, 0).text, " ");
+        assert_eq!(pre_out.grid.cell(2, 0).text, "a");
+        assert_eq!(pre_out.grid.cell(3, 0).text, " ");
+        assert_eq!(pre_out.grid.cell(4, 0).text, " ");
+        assert_eq!(pre_out.grid.cell(5, 0).text, "b");
+
+        // `paint_field` strips C0/C1 control characters from values and placeholders.
+        let mut field_out = Painted {
+            grid: Grid::new(12, 1),
+            hits: Vec::new(),
+            scrollers: Vec::new(),
+            images: Vec::new(),
+            layer: None,
+            runs: Vec::new(),
+            shown: Vec::new(),
+        };
+        paint_field(
+            &ctx,
+            &mut field_out,
+            1,
+            rect,
+            rect,
+            None,
+            None,
+            false,
+            true,
+            None,
+        );
+        let row = field_out.grid.row_sgr(0);
+        assert!(
+            !row.contains("\x1b]52;") && !row.contains('\x07'),
+            "raw control bytes leaked into field output: {row:?}"
+        );
+        assert_eq!(field_out.grid.cell(0, 0).text, "a");
+        assert_eq!(field_out.grid.cell(1, 0).text, " ");
     }
 }

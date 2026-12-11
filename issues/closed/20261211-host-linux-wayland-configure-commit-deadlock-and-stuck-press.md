@@ -1,9 +1,10 @@
 # `host/linux` Wayland `xdg_surface::Configure` misses `wl_surface.commit()` and deadlocks remap while `waiting == true`; `wl_pointer::Leave` leaves `pressed` stuck
 
-**Status:** Open
-**Systems:** host/linux (`src/wayland.rs`)
+**Status:** Closed
+**Systems:** host/linux (`src/wayland.rs`, `src/host/pointer.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Tracked `pending_configure` on `xdg_surface::Event::Configure` in `host/linux/src/wayland.rs` so acknowledged configures bypass `state.waiting` and commit either a fresh buffer or `wl_surface.commit()`, and added `Input::PointerLeave` / `Host::pointer_leave` wired to `wl_pointer::Event::Leave` and pointer capability loss to clear `Host.pressed`. Added regression coverage in `host/linux/tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (lost wakeups and stalled pumps; incomplete reset)
 

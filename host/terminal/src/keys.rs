@@ -95,6 +95,9 @@ pub enum TermInput {
     CursorPos { row: usize, col: usize },
 }
 
+/// Maximum buffered bytes for one bracketed paste payload.
+const MAX_PASTE_BYTES: usize = 1024 * 1024;
+
 /// Incremental VTE byte-stream decoder producing [`TermInput`] events.
 pub struct Decoder {
     parser: vte::Parser,
@@ -108,6 +111,15 @@ struct State {
     pasting: bool,
     paste_buf: String,
     ss3: bool,
+    expect_cursor_pos: bool,
+}
+
+impl State {
+    fn push_paste(&mut self, c: char) {
+        if self.paste_buf.len() + c.len_utf8() <= MAX_PASTE_BYTES {
+            self.paste_buf.push(c);
+        }
+    }
 }
 
 impl Default for Decoder {
@@ -123,6 +135,12 @@ impl Decoder {
             state: State::default(),
             pending_escape: false,
         }
+    }
+
+    /// Record whether an `ESC[6n` cursor-position query is currently awaiting a reply.
+    /// When `false`, `CSI 1;<mods>R` is decoded as modified `F3` rather than `CursorPos`.
+    pub fn set_expect_cursor_pos(&mut self, expect: bool) {
+        self.state.expect_cursor_pos = expect;
     }
 
     /// Whether a trailing `0x1b` byte is waiting for a short disambiguation timeout
@@ -193,22 +211,25 @@ impl Decoder {
                     self.state.out.push(TermInput::Key(Key::Named("Backspace")));
                 }
                 start = i + 1;
-            } else if !self.state.pasting && b == 0x1b && work.get(i + 1) == Some(&0x1b) {
+            } else if b == 0x1b && work.get(i + 1) == Some(&0x1b) {
                 if start < i {
                     self.parser.advance(&mut self.state, &work[start..i]);
                 }
-                self.state.out.push(TermInput::Key(Key::Named("Escape")));
+                if !self.state.pasting {
+                    self.state.out.push(TermInput::Key(Key::Named("Escape")));
+                }
                 start = i + 1;
-            } else if !self.state.pasting
-                && b == 0x1b
-                && matches!(work.get(i + 1), Some(b'\r' | b'\n'))
-            {
+            } else if b == 0x1b && matches!(work.get(i + 1), Some(b'\r' | b'\n')) {
                 if start < i {
                     self.parser.advance(&mut self.state, &work[start..i]);
                 }
-                self.state
-                    .out
-                    .push(TermInput::Key(Key::Chord("Alt+Enter".into())));
+                if self.state.pasting {
+                    self.state.push_paste('\n');
+                } else {
+                    self.state
+                        .out
+                        .push(TermInput::Key(Key::Chord("Alt+Enter".into())));
+                }
                 i += 1;
                 start = i + 1;
             }
@@ -264,6 +285,9 @@ impl vte::Perform for State {
     fn print(&mut self, c: char) {
         if self.ss3 {
             self.ss3 = false;
+            if self.pasting {
+                return;
+            }
             let named = match c {
                 'A' => Some("ArrowUp"),
                 'B' => Some("ArrowDown"),
@@ -271,25 +295,30 @@ impl vte::Perform for State {
                 'D' => Some("ArrowLeft"),
                 'H' => Some("Home"),
                 'F' => Some("End"),
+                'P' => Some("F1"),
+                'Q' => Some("F2"),
+                'R' => Some("F3"),
+                'S' => Some("F4"),
                 _ => None,
             };
             if let Some(name) = named {
                 self.out.push(TermInput::Key(Key::Named(name)));
-                return;
             }
+            return;
         }
         if self.pasting {
-            self.paste_buf.push(c);
+            self.push_paste(c);
         } else {
             self.out.push(TermInput::Key(Key::Char(c)));
         }
     }
 
     fn execute(&mut self, byte: u8) {
+        self.ss3 = false;
         if self.pasting {
             match byte {
-                b'\r' | b'\n' => self.paste_buf.push('\n'),
-                b'\t' => self.paste_buf.push('\t'),
+                b'\r' | b'\n' => self.push_paste('\n'),
+                b'\t' => self.push_paste('\t'),
                 _ => {}
             }
             return;
@@ -317,10 +346,26 @@ impl vte::Perform for State {
         if ignore {
             return;
         }
+        self.ss3 = false;
         let p: Vec<u16> = params
             .iter()
             .map(|sub| sub.first().copied().unwrap_or(0))
             .collect();
+        // Bracketed paste: 200~ start, 201~ end
+        if intermediates.is_empty() && action == '~' && p.first() == Some(&200) {
+            self.pasting = true;
+            self.paste_buf.clear();
+            return;
+        }
+        if intermediates.is_empty() && action == '~' && p.first() == Some(&201) {
+            self.pasting = false;
+            let text = std::mem::take(&mut self.paste_buf);
+            self.out.push(TermInput::Paste(text));
+            return;
+        }
+        if self.pasting {
+            return;
+        }
         // SGR mouse: ESC [ < btn ; col ; row M/m
         if intermediates == [b'<'] && matches!(action, 'M' | 'm') && p.len() >= 3 {
             let btn = p[0];
@@ -341,24 +386,16 @@ impl vte::Perform for State {
                 .push(TermInput::Mouse(MouseEvent { col, row, kind }));
             return;
         }
-        // Cursor position report: ESC [ row ; col R
+        // Cursor position report: ESC [ row ; col R (or Shift/Ctrl/Alt+F3 when no query is pending).
         if intermediates.is_empty() && action == 'R' && p.len() >= 2 {
-            self.out.push(TermInput::CursorPos {
-                row: usize::from(p[0]),
-                col: usize::from(p[1]),
-            });
-            return;
-        }
-        // Bracketed paste: 200~ start, 201~ end
-        if action == '~' && p.first() == Some(&200) {
-            self.pasting = true;
-            self.paste_buf.clear();
-            return;
-        }
-        if action == '~' && p.first() == Some(&201) {
-            self.pasting = false;
-            let text = std::mem::take(&mut self.paste_buf);
-            self.out.push(TermInput::Paste(text));
+            if !self.expect_cursor_pos && p[0] == 1 && (2..=16).contains(&p[1]) {
+                self.out.push(TermInput::Key(format_modified("F3", p[1])));
+            } else {
+                self.out.push(TermInput::CursorPos {
+                    row: usize::from(p[0]),
+                    col: usize::from(p[1]),
+                });
+            }
             return;
         }
         // xterm modifyOtherKeys: ESC [ 27 ; mods ; code ~
@@ -427,6 +464,10 @@ impl vte::Perform for State {
             self.ss3 = true;
             return;
         }
+        self.ss3 = false;
+        if self.pasting {
+            return;
+        }
         if byte.is_ascii_graphic() {
             let ch = byte as char;
             self.out
@@ -476,13 +517,44 @@ mod tests {
             ]
         );
 
-        // SS3 application-mode arrow keys.
+        // SS3 application-mode arrow keys and F1..F4 (no literal P/Q/R/S leaked).
         assert_eq!(
-            dec.feed(b"\x1bOA\x1bOB"),
+            dec.feed(b"\x1bOA\x1bOB\x1bOP\x1bOQ\x1bOR\x1bOS\x1bOZ"),
             vec![
                 TermInput::Key(Key::Named("ArrowUp")),
                 TermInput::Key(Key::Named("ArrowDown")),
+                TermInput::Key(Key::Named("F1")),
+                TermInput::Key(Key::Named("F2")),
+                TermInput::Key(Key::Named("F3")),
+                TermInput::Key(Key::Named("F4")),
             ]
         );
+
+        // CSI 1;2R is Shift+F3 when no cursor-position query is pending, and CursorPos when expected.
+        assert_eq!(
+            dec.feed(b"\x1b[1;2R"),
+            vec![TermInput::Key(Key::Chord("Shift+F3".into()))]
+        );
+        dec.set_expect_cursor_pos(true);
+        assert_eq!(
+            dec.feed(b"\x1b[1;2R"),
+            vec![TermInput::CursorPos { row: 1, col: 2 }]
+        );
+        dec.set_expect_cursor_pos(false);
+
+        // Single-chunk bracketed paste containing ESC ESC and ESC CR must not emit Escape or Alt+Enter.
+        let pasted = dec.feed(b"\x1b[200~hi\x1b\x1b\x1b\rbye\x1b[201~");
+        assert_eq!(pasted, vec![TermInput::Paste("hi\nbye".into())]);
+
+        // Unterminated huge paste is capped at MAX_PASTE_BYTES.
+        let mut dec2 = Decoder::new();
+        let mut huge = Vec::from(&b"\x1b[200~"[..]);
+        huge.resize(huge.len() + MAX_PASTE_BYTES + 1024, b'x');
+        huge.extend_from_slice(b"\x1b[201~");
+        let capped = dec2.feed(&huge);
+        match capped.as_slice() {
+            [TermInput::Paste(s)] => assert_eq!(s.len(), MAX_PASTE_BYTES),
+            other => panic!("expected single capped paste, got {other:?}"),
+        }
     }
 }

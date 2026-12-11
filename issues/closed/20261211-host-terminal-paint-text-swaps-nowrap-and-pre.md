@@ -1,9 +1,10 @@
 # `host/terminal` `paint_text` swaps `white-space` wire codes for `nowrap` (`1`) and `pre` (`2`)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/paint.rs`, `src/measure.rs`), engine/core (`src/style_ir/typography.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Fixed `preserve_ws` in `host/terminal/src/paint.rs` (`paint_text`) to `ws == 2 || ws == 3` (`pre` and `pre-wrap`), matching `CellPlatform::measure` and `engine/core/src/style_ir/typography.rs`. Added regression coverage in `paint.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (closed vocabularies; copy-paste drift; two sources of truth), RULES.md P11
 

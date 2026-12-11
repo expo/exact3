@@ -17,6 +17,7 @@ pub mod host;
 pub mod ibex;
 pub mod image;
 pub mod inline;
+mod input;
 pub mod keys;
 pub mod measure;
 pub mod paint;

@@ -104,52 +104,68 @@ impl Vt {
         }
         match self.mode {
             Mode::Fullscreen => {
-                let staged = host.stage_frame();
-                let out = if self.shown.as_ref() != Some(&staged.grid) {
-                    let bytes = staged.grid.diff(self.shown.as_ref());
-                    self.shown = Some(staged.grid.clone());
-                    bytes
-                } else {
-                    String::new()
-                };
-                if !out.is_empty() {
-                    self.feed(&out);
+                let mut out = String::new();
+                for _ in 0..8 {
+                    let staged = host.stage_frame();
+                    let chunk = if self.shown.as_ref() != Some(&staged.grid) {
+                        let bytes = staged.grid.diff(self.shown.as_ref());
+                        self.shown = Some(staged.grid.clone());
+                        bytes
+                    } else {
+                        String::new()
+                    };
+                    if !chunk.is_empty() {
+                        self.feed(&chunk);
+                        out.push_str(&chunk);
+                    }
+                    host.commit_presented(staged);
+                    host.mark_surfaces_presented(0);
+                    if !host.has_pending_ack() {
+                        break;
+                    }
                 }
-                host.commit_presented(staged);
-                host.mark_surfaces_presented(0);
                 out
             }
             Mode::Inline => {
-                let mut out = String::new();
-                let result = {
-                    let inline = self
-                        .inline
-                        .get_or_insert_with(|| Inline::new(host.image_protocol));
-                    inline.frame(host, &mut out)
-                };
-                let Some((staged, surface_update)) = result else {
-                    return String::new();
-                };
-                if !out.is_empty() {
-                    self.feed(&out);
-                }
-                // Answer any `ESC[6n` cursor-position query emitted in this frame.
-                let queries = out.matches("\x1b[6n").count();
-                if queries > 0 {
-                    let (row0, _) = self.parser.screen().cursor_position();
-                    let row1 = usize::from(row0) + 1;
-                    if let Some(inline) = self.inline.as_mut() {
-                        for _ in 0..queries {
-                            inline.answered(host, row1);
+                let mut total_out = String::new();
+                for _ in 0..8 {
+                    let mut out = String::new();
+                    let result = {
+                        let inline = self
+                            .inline
+                            .get_or_insert_with(|| Inline::new(host.image_protocol));
+                        inline.frame(host, &mut out)
+                    };
+                    let Some((staged, surface_update)) = result else {
+                        break;
+                    };
+                    if !out.is_empty() {
+                        self.feed(&out);
+                        total_out.push_str(&out);
+                    }
+                    // Answer any `ESC[6n` cursor-position query emitted in this frame.
+                    let queries = out.matches("\x1b[6n").count();
+                    if queries > 0 {
+                        let (row0, _) = self.parser.screen().cursor_position();
+                        let row1 = usize::from(row0) + 1;
+                        if let Some(inline) = self.inline.as_mut() {
+                            for _ in 0..queries {
+                                inline.answered(host, row1);
+                            }
                         }
                     }
+                    let gen_before = host.generation;
+                    host.commit_presented(staged);
+                    host.mark_surfaces_presented(0);
+                    let more_before_sync = host.generation != gen_before;
+                    if let Some((log, printed)) = surface_update {
+                        let _ = host.sync_surface_printed(log, printed);
+                    }
+                    if !more_before_sync {
+                        break;
+                    }
                 }
-                host.commit_presented(staged);
-                host.mark_surfaces_presented(0);
-                if let Some((log, printed)) = surface_update {
-                    let _ = host.sync_surface_printed(log, printed);
-                }
-                out
+                total_out
             }
         }
     }

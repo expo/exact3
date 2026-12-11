@@ -149,6 +149,7 @@ impl Grid {
         let copy_cols = self.cols.min(src.cols);
         let copy_rows = self.rows.saturating_sub(dst_y).min(src.rows);
         for y in 0..copy_rows {
+            let row = dst_y + y;
             for x in 0..copy_cols {
                 let mut cell = src.cell(x, y).clone();
                 if cell.style.link > 0 {
@@ -157,8 +158,41 @@ impl Grid {
                         .copied()
                         .unwrap_or(0);
                 }
-                self.cells[(dst_y + y) * self.cols + x] = cell;
+                self.cells[row * self.cols + x] = cell;
             }
+            if copy_cols > 0 {
+                // If clipping truncated a wide grapheme at `copy_cols - 1`, or overwriting
+                // `copy_cols - 1` orphaned a continuation at `copy_cols`, neutralize the broken half.
+                if copy_cols < src.cols && src.cell(copy_cols, y).text.is_empty() {
+                    self.cells[row * self.cols + copy_cols - 1].text = " ".into();
+                }
+                if copy_cols < self.cols && self.cells[row * self.cols + copy_cols].text.is_empty()
+                {
+                    self.cells[row * self.cols + copy_cols].text = " ".into();
+                }
+            }
+        }
+    }
+
+    fn clear_split_wide(&mut self, row: usize, start: usize, end: usize) {
+        if start >= end || row >= self.rows {
+            return;
+        }
+        let base = row * self.cols;
+        if start > 0 && self.cells[base + start].text.is_empty() {
+            let mut lead = start - 1;
+            while lead > 0 && self.cells[base + lead].text.is_empty() {
+                lead -= 1;
+            }
+            self.cells[base + lead].text = " ".into();
+            for x in lead + 1..start {
+                self.cells[base + x].text = " ".into();
+            }
+        }
+        let mut x = end;
+        while x < self.cols && self.cells[base + x].text.is_empty() {
+            self.cells[base + x].text = " ".into();
+            x += 1;
         }
     }
 
@@ -171,16 +205,20 @@ impl Grid {
 
     /// Paint a background over a rectangle, within a clip.
     pub fn fill(&mut self, rect: CellRect, clip: CellRect, bg: Rgb) {
-        let r = rect.intersect(clip);
-        for y in r.y..r.y + r.h {
-            for x in r.x..r.x + r.w {
-                if let Some(c) = self.cell_mut(x, y) {
-                    c.text = " ".into();
-                    c.style = Style {
-                        bg: Some(bg),
-                        ..Style::default()
-                    };
-                }
+        let r = rect.intersect(clip).intersect(self.bounds());
+        if r.w <= 0 || r.h <= 0 {
+            return;
+        }
+        let (x0, x1) = (r.x as usize, (r.x + r.w) as usize);
+        for y in r.y as usize..(r.y + r.h) as usize {
+            self.clear_split_wide(y, x0, x1);
+            for x in x0..x1 {
+                let c = &mut self.cells[y * self.cols + x];
+                c.text = " ".into();
+                c.style = Style {
+                    bg: Some(bg),
+                    ..Style::default()
+                };
             }
         }
     }
@@ -188,20 +226,25 @@ impl Grid {
     /// Draw a cluster taking `cols` columns, keeping the background beneath
     /// when the style has none.
     pub fn put(&mut self, x: i32, y: i32, text: &str, cols: usize, style: Style, clip: CellRect) {
-        if !(0..cols as i32).all(|i| clip.contains(x + i, y)) {
+        if cols == 0
+            || y < 0
+            || y as usize >= self.rows
+            || x < 0
+            || x as usize + cols > self.cols
+            || !(0..cols as i32).all(|i| clip.contains(x + i, y))
+        {
             return;
         }
-        let Some(cell) = self.cell_mut(x, y) else {
-            return;
-        };
-        let bg = style.bg.or(cell.style.bg);
-        cell.text = text.into();
-        cell.style = Style { bg, ..style };
-        for i in 1..cols as i32 {
-            if let Some(c) = self.cell_mut(x + i, y) {
-                c.text = smol_str::SmolStr::default();
-                c.style = Style { bg, ..style };
-            }
+        let (row, x0) = (y as usize, x as usize);
+        self.clear_split_wide(row, x0, x0 + cols);
+        let base = row * self.cols;
+        let bg = style.bg.or(self.cells[base + x0].style.bg);
+        self.cells[base + x0].text = text.into();
+        self.cells[base + x0].style = Style { bg, ..style };
+        for i in 1..cols {
+            let c = &mut self.cells[base + x0 + i];
+            c.text = smol_str::SmolStr::default();
+            c.style = Style { bg, ..style };
         }
     }
 
@@ -221,8 +264,12 @@ impl Grid {
             .map(String::as_str)
     }
 
-    /// The link index for `url`, interned.
+    /// The link index for `url`, interned. Rejects URLs containing C0/C1 controls
+    /// so untrusted hrefs cannot terminate OSC 8 and inject terminal escapes (LLP 1101 D7).
     pub fn link(&mut self, url: &str) -> u16 {
+        if url.is_empty() || url.chars().any(char::is_control) {
+            return 0;
+        }
         if let Some(i) = self.links.iter().position(|l| l == url) {
             return i as u16 + 1;
         }
@@ -235,7 +282,11 @@ impl Grid {
         if from == to {
             return;
         }
-        match self.links.get((to as usize).wrapping_sub(1)) {
+        match self
+            .links
+            .get((to as usize).wrapping_sub(1))
+            .filter(|u| !u.chars().any(char::is_control))
+        {
             Some(url) => {
                 let _ = write!(out, "\x1b]8;;{url}\x1b\\");
             }
@@ -690,5 +741,99 @@ mod tests {
         let bytes = g.diff(Some(&before));
         assert!(bytes.contains("\x1b[1;3H"), "{bytes:?}");
         assert!(!bytes.contains('日'), "unchanged cells are not rewritten");
+    }
+
+    #[test]
+    fn link_rejects_control_and_escape_bytes() {
+        let mut g = Grid::new(6, 1);
+        assert_eq!(g.link("https://safe.example/ok"), 1);
+        assert_eq!(g.link("https://evil.example/\x1b]52;c;AAAA\x07"), 0);
+        assert_eq!(g.link("https://evil.example/\x07bell"), 0);
+        assert_eq!(g.link("https://evil.example/\u{009b}2J"), 0);
+        assert_eq!(g.link("https://evil.example/\n"), 0);
+        assert_eq!(g.link(""), 0);
+        g.put(
+            0,
+            0,
+            "a",
+            1,
+            Style {
+                link: 0,
+                ..Style::default()
+            },
+            g.bounds(),
+        );
+        let out = g.diff(None);
+        assert!(!out.contains("]52;"), "{out:?}");
+    }
+
+    #[test]
+    fn partial_overwrite_of_wide_grapheme_neutralizes_surviving_half() {
+        let all = CellRect {
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 1,
+        };
+        // Overwriting right half (continuation) via put neutralizes left half (lead).
+        let mut g = Grid::new(6, 1);
+        g.put(1, 0, "界", 2, Style::default(), all);
+        g.put(2, 0, "X", 1, Style::default(), all);
+        assert_eq!(g.cell(1, 0).text, " ");
+        assert_eq!(g.cell(2, 0).text, "X");
+
+        // Overwriting left half (lead) via put neutralizes right half (continuation).
+        let mut g2 = Grid::new(6, 1);
+        g2.put(1, 0, "界", 2, Style::default(), all);
+        g2.put(1, 0, "Y", 1, Style::default(), all);
+        assert_eq!(g2.cell(1, 0).text, "Y");
+        assert_eq!(g2.cell(2, 0).text, " ");
+
+        // Overwriting either half via fill neutralizes the surviving half.
+        let mut g3 = Grid::new(6, 1);
+        g3.put(1, 0, "界", 2, Style::default(), all);
+        g3.fill(
+            CellRect {
+                x: 2,
+                y: 0,
+                w: 2,
+                h: 1,
+            },
+            all,
+            Rgb(10, 20, 30),
+        );
+        assert_eq!(g3.cell(1, 0).text, " ");
+
+        let mut g4 = Grid::new(6, 1);
+        g4.put(2, 0, "界", 2, Style::default(), all);
+        g4.fill(
+            CellRect {
+                x: 0,
+                y: 0,
+                w: 3,
+                h: 1,
+            },
+            all,
+            Rgb(10, 20, 30),
+        );
+        assert_eq!(g4.cell(3, 0).text, " ");
+
+        // blit_rows narrower than dst neutralizes orphaned continuation at copy_cols.
+        let mut dst = Grid::new(6, 1);
+        dst.put(2, 0, "界", 2, Style::default(), all);
+        let mut src = Grid::new(3, 1);
+        src.put(0, 0, "a", 1, Style::default(), src.bounds());
+        src.put(1, 0, "b", 1, Style::default(), src.bounds());
+        src.put(2, 0, "c", 1, Style::default(), src.bounds());
+        dst.blit_rows(0, &src);
+        assert_eq!(dst.cell(2, 0).text, "c");
+        assert_eq!(dst.cell(3, 0).text, " ");
+
+        // blit_rows wider than dst neutralizes truncated wide lead at dst.cols - 1.
+        let mut wide_src = Grid::new(4, 1);
+        wide_src.put(2, 0, "界", 2, Style::default(), wide_src.bounds());
+        let mut narrow_dst = Grid::new(3, 1);
+        narrow_dst.blit_rows(0, &wide_src);
+        assert_eq!(narrow_dst.cell(2, 0).text, " ");
     }
 }

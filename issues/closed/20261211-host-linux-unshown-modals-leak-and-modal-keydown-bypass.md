@@ -1,9 +1,10 @@
 # `host/linux` `Host::settle` leaks unshown `open_modals` and `Host::heard` dispatches `keydown` behind open modals
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/linux (`src/host.rs`), engine/core-engine (`src/terminal_companion.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Gated `self.companion.open_modals` synchronization in `Host::settle` (`host/linux/src/host.rs`) on `self.unshown.is_none()` so unshown modal changes stay tied to their revision, and changed `Host::heard` to pass `self.live_focus()` to `engine.dispatch_terminal_key` so obscured main-page controls cannot dispatch `keydown` behind open modals. Added regression coverage in `host/linux/tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (two sources of truth; UI modality disagreement; out of order), LLP 1231 D2, D3, D11
 

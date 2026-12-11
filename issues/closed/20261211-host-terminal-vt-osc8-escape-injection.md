@@ -1,9 +1,10 @@
 # `host/terminal` permits VT and OSC 8 escape-sequence injection via URLs, field text, and reload overlays
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/grid.rs`, `src/paint.rs`, `src/host.rs`, `src/reload.rs`, `src/measure.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected URLs containing C0/C1 control characters in `Grid::link` and `Grid::link_to`, sanitized control characters in `paint_field`, `handle_paste`, `handle_field_key`, and `render_overlay_grid`, and rejected any grapheme cluster containing a control character in `cluster_cols` (`measure.rs`). Added unit and integration regressions in `grid.rs`, `measure.rs`, `paint.rs`, and `tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries; Unicode escaping), LLP 1101 D7
 

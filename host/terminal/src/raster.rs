@@ -80,8 +80,12 @@ pub fn rasterize_pixels_c11(
     params: &RasterParams,
     out: &mut [u8],
 ) -> Result<i32, String> {
-    let src_len = u32::try_from(src.len()).map_err(|_| "src buffer exceeds u32".to_string())?;
-    let out_len = u32::try_from(out.len()).map_err(|_| "out buffer exceeds u32".to_string())?;
+    let src_len = i32::try_from(src.len())
+        .map(|n| n as u32)
+        .map_err(|_| "src buffer exceeds i32::MAX".to_string())?;
+    let out_len = i32::try_from(out.len())
+        .map(|n| n as u32)
+        .map_err(|_| "out buffer exceeds i32::MAX".to_string())?;
     let mut written: i32 = 0;
     let mut trap_msg: *const c_char = ptr::null();
     let status = unsafe {
@@ -188,6 +192,9 @@ fn blit_cells_raw(
     frame_rows: usize,
     data: &[u8],
 ) {
+    if rect.w <= 0 || rect.h <= 0 || visible.w <= 0 || visible.h <= 0 {
+        return;
+    }
     let draw_cols = frame_cols.min(rect.w as usize);
     let draw_rows = frame_rows.min(rect.h as usize);
     let mut utf8 = [0u8; 4];
@@ -323,8 +330,17 @@ pub(crate) fn blit_pixels_with_override(
     cell_px: (u16, u16),
     #[cfg(feature = "kernel-override")] raster_override: Option<&dyn PixelRasterOverride>,
 ) {
+    if rect.w <= 0
+        || rect.h <= 0
+        || visible.w <= 0
+        || visible.h <= 0
+        || frame.width == 0
+        || frame.height == 0
+    {
+        return;
+    }
     let (dst, sx0, sy0, sw, sh) = fit_rect(rect, frame.width, frame.height, frame.fit, cell_px);
-    if dst.w <= 0 || dst.h <= 0 {
+    if dst.w <= 0 || dst.h <= 0 || !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
         return;
     }
     let cols = dst.w as usize;
@@ -335,13 +351,23 @@ pub(crate) fn blit_pixels_with_override(
     else {
         return;
     };
-    let (Ok(src_len), Ok(out_len)) = (u32::try_from(frame.data.len()), u32::try_from(byte_len))
+    let (Ok(src_len_i), Ok(out_len_i)) = (i32::try_from(frame.data.len()), i32::try_from(byte_len))
     else {
         return;
     };
+    let (src_len, out_len) = (src_len_i as u32, out_len_i as u32);
     let (Ok(src_w), Ok(src_h)) = (i32::try_from(frame.width), i32::try_from(frame.height)) else {
         return;
     };
+    let Some(expected_src) = (frame.width as usize)
+        .checked_mul(frame.height as usize)
+        .and_then(|n| n.checked_mul(frame.format.stride()))
+    else {
+        return;
+    };
+    if i32::try_from(expected_src).is_err() || frame.data.len() < expected_src {
+        return;
+    }
 
     let format = match frame.format {
         PixelFormat::Rgb24 => 0i32,
@@ -587,5 +613,47 @@ mod tests {
                 "fit={fit:?} center cell unpainted"
             );
         }
+    }
+
+    #[test]
+    fn blit_cells_and_blit_pixels_ignore_non_positive_rects() {
+        let raw = vec![0u8; 2 * 2 * CELL_STRIDE];
+        let cells = CellFrame::new(2, 2, Arc::from(raw)).unwrap();
+        let pixels = PixelFrame::new(
+            2,
+            2,
+            PixelFormat::Rgb24,
+            RasterMode::HalfBlock,
+            ScaleFit::Cover,
+            Arc::from(vec![128u8; 2 * 2 * 3]),
+        )
+        .unwrap();
+        let mut grid = Grid::new(4, 4);
+        let before = grid.clone();
+        let vis = grid.bounds();
+        for bad in [
+            CellRect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 2,
+            },
+            CellRect {
+                x: 0,
+                y: 0,
+                w: -3,
+                h: 2,
+            },
+            CellRect {
+                x: 0,
+                y: 0,
+                w: 2,
+                h: -1,
+            },
+        ] {
+            blit_cells(&mut grid, bad, vis, &cells);
+            blit_pixels(&mut grid, bad, vis, &pixels, (8, 16));
+        }
+        assert_eq!(grid, before);
     }
 }

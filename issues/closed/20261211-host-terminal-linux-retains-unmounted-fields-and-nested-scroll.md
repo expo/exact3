@@ -1,9 +1,10 @@
 # `host/terminal` and `host/linux` retain unmounted field text forever (`is_none_or`) and miscalculate nested `reveal`/`scroll_node_into_view` offsets
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/linux (`src/host.rs`), host/terminal (`src/host.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Changed field retention predicates in both hosts from `is_none_or` to `is_some_and`, pruned `self.scroll` for unmounted nodes in `host/linux/src/host.rs`, and subtracted each inner scroller's applied offset while walking ancestor scrollers in `Host::reveal` (`host/linux`) and `Host::scroll_node_into_view` (`host/terminal`). Added regression tests in both crates.
 **Severity:** P2
 **Related:** LLP 1184 (unbounded growth; incomplete reset; units and coordinates)
 

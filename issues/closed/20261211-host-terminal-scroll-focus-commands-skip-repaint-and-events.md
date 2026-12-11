@@ -1,9 +1,10 @@
 # `host/terminal` pure `scrollBy`/`scrollIntoView`/`focus` commands skip repaint, and wheel/`Home`/`End` skip `Event::Scroll`
 
-**Status:** Open
-**Systems:** host/terminal (`src/host.rs`, `src/term/unix.rs`)
+**Status:** Closed
+**Systems:** host/terminal (`src/host.rs`, `src/input.rs`, `src/term/unix.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Incremented `self.generation` in `execute_command` / `scroll_node_into_view` whenever pure `focus`, `scrollBy`, or `scrollIntoView` commands change state, and routed `scroll_primary`, `scroll_primary_to`, and wheel handling in `handle_mouse` through shared `apply_scroll_offset` so `Event::Scroll` is posted on all scroll paths. Added regression tests in `host/terminal/tests/regressions.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (copy-paste drift; two sources of truth)
 

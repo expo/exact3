@@ -1,9 +1,10 @@
 # `host/terminal` hot-reload state leaks, `Inline` clipping/query bugs, `Decoder` `F1`-`F4`/paste bugs, and `raster` FFI guards
 
-**Status:** Open
-**Systems:** host/terminal (`src/host.rs`, `src/reload.rs`, `src/inline.rs`, `src/keys.rs`, `src/paint.rs`, `src/raster.rs`, `src/raster.ibx.ts`)
+**Status:** Closed
+**Systems:** host/terminal (`src/host.rs`, `src/input.rs`, `src/reload.rs`, `src/inline.rs`, `src/keys.rs`, `src/paint.rs`, `src/raster.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Preserved `live://` images in `commit_staged_reload` via `load_companion_with` and updated `reload_plan` to drain old live tickets, refresh `boot_inits`, reset `cursor_override`, and boot via `open_terminal_with_surface`; recorded clipped `visible` image rects in `paint.rs`, bounded `Inline::print_rows` and `Inline::queries`, and disambiguated `CSI 1;2R` via `Decoder::set_expect_cursor_pos`; mapped/swallowed SS3 `F1`-`F4` and unknown SS3 finals, checked `pasting` after advancing VTE in `Decoder::feed`, and capped `paste_buf` at 1 MiB; made `paint_markdown_text` style lookup monotonic `O(glyphs + pieces)` and handled CRLF (`"\r\n"` / `"\r"`) line breaks in multiline field navigation; guarded non-positive rects and `i32::MAX` FFI lengths in `raster.rs`. Added regressions across `keys.rs`, `raster.rs`, and `tests/regressions.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (copy-paste drift; incomplete reset; boundaries; implicit state machines)
 

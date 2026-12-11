@@ -3,9 +3,11 @@
 
 use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::host::{CallHandler, Host, HttpHandler};
+use crate::measure::cluster_cols;
 use crate::paint::{inner_content_rect, snap_rect};
 use crate::surface::SurfaceStore;
 use exact_core_engine::{CarryReport, CoreEngine, DataPath, TerminalCompanion};
+use exact_engine_api::Engine;
 use exact_plan::{Plan, Value};
 use exact_scene::{Paint, Snapshot};
 use unicode_segmentation::UnicodeSegmentation;
@@ -84,7 +86,6 @@ pub struct StagedPlanReload<
     boot_inits: Vec<Option<Value>>,
     snapshot: Snapshot,
     companion: TerminalCompanion,
-    rev_num: u64,
     report: CarryReport,
 }
 
@@ -128,13 +129,17 @@ where
         let rev_num = rev.header.revision;
         let mut snapshot = Snapshot::default();
         snapshot.apply(&rev)?;
+        staged_engine.acknowledge(exact_engine_api::Acknowledgement {
+            session: snapshot.header.session,
+            generation: snapshot.header.generation,
+            revision: rev_num,
+        });
         Ok(StagedPlanReload {
             engine: staged_engine,
             engine_id: next_id,
             boot_inits,
             snapshot,
             companion,
-            rev_num,
             report,
         })
     }
@@ -184,9 +189,12 @@ where
         self.reload_epoch = self.reload_epoch.wrapping_add(1);
         self.snapshot = staged.snapshot;
         self.companion = staged.companion;
-        self.pending_ack = Some(staged.rev_num);
+        self.pending_ack = None;
+        self.pending_commands.clear();
         self.presented = None;
-        self.images.load_companion(&self.companion);
+        let calls = &mut self.calls;
+        self.images
+            .load_companion_with(&self.companion, |src| calls.live_image(src));
 
         self.field_text.clear();
         for (key, text) in prev_fields {
@@ -263,7 +271,7 @@ where
         }
         let mut mounted = Vec::new();
         for nid in self.snapshot.all_reading_order() {
-            if self.snapshot.inert(nid) {
+            if self.snapshot.navigation_covered(nid) {
                 continue;
             }
             let Some(meta) = self.companion.nodes.get(&nid) else {
@@ -385,20 +393,40 @@ pub fn render_overlay_grid(
         clip,
         bg,
     );
+    let put_line = |grid: &mut Grid, y: i32, text: &str, style: Style| {
+        let mut x = 0i32;
+        for g in text.graphemes(true) {
+            if g == "\n" || g == "\r" || g == "\r\n" {
+                break;
+            }
+            if g.chars().any(char::is_control) {
+                continue;
+            }
+            let w = cluster_cols(g);
+            if w == 0 {
+                continue;
+            }
+            if x + w as i32 > cols as i32 {
+                break;
+            }
+            grid.put(x, y, g, w, style, clip);
+            x += w as i32;
+        }
+    };
     let head_style = Style {
         fg: Some(fg),
         bg: Some(bg),
         bold: true,
         ..Style::default()
     };
-    grid.put(0, 0, headline, cols, head_style, clip);
+    put_line(&mut grid, 0, headline, head_style);
     let detail_style = Style {
         fg: Some(fg),
         bg: Some(bg),
         ..Style::default()
     };
     for (i, line) in details.iter().take(detail_count).enumerate() {
-        grid.put(0, (i + 1) as i32, line, cols, detail_style, clip);
+        put_line(&mut grid, (i + 1) as i32, line, detail_style);
     }
     Some(grid)
 }

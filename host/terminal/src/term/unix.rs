@@ -284,6 +284,62 @@ fn detect_dark_background() -> (bool, Vec<u8>) {
     (true, buf)
 }
 
+fn poll_fds(
+    in_fd: BorrowedFd<'_>,
+    wake_raw: Option<RawFd>,
+    extra: Option<(RawFd, bool)>,
+    timeout: Option<&rustix::event::Timespec>,
+) -> io::Result<Option<(bool, bool, bool, bool, bool)>> {
+    let readable = PollFlags::IN | PollFlags::HUP | PollFlags::ERR;
+    let wfd = wake_raw.map(|raw| unsafe { BorrowedFd::borrow_raw(raw) });
+    let efd = extra.map(|(raw, want_w)| {
+        let flags = if want_w {
+            PollFlags::IN | PollFlags::OUT
+        } else {
+            PollFlags::IN
+        };
+        (unsafe { BorrowedFd::borrow_raw(raw) }, flags)
+    });
+    let mut fds = Vec::with_capacity(3);
+    fds.push(PollFd::new(&in_fd, PollFlags::IN));
+    let wake_idx = wfd.as_ref().map(|fd| {
+        let idx = fds.len();
+        fds.push(PollFd::new(fd, PollFlags::IN));
+        idx
+    });
+    let extra_idx = efd.as_ref().map(|(fd, flags)| {
+        let idx = fds.len();
+        fds.push(PollFd::new(fd, *flags));
+        idx
+    });
+    match poll(&mut fds, timeout) {
+        Ok(n) if n > 0 => {
+            let stdin_ready = fds[0].revents().intersects(readable);
+            let (wake_ready, wake_closed) = wake_idx.map_or((false, false), |idx| {
+                let r = fds[idx].revents();
+                (
+                    r.contains(PollFlags::IN),
+                    r.intersects(PollFlags::HUP | PollFlags::ERR),
+                )
+            });
+            let (extra_r, extra_w) = extra_idx.map_or((false, false), |idx| {
+                let r = fds[idx].revents();
+                (r.intersects(readable), r.contains(PollFlags::OUT))
+            });
+            Ok(Some((
+                stdin_ready,
+                wake_ready,
+                wake_closed,
+                extra_r,
+                extra_w,
+            )))
+        }
+        Ok(_) => Ok(Some((false, false, false, false, false))),
+        Err(e) if e == rustix::io::Errno::INTR => Ok(None),
+        Err(e) => Err(io::Error::from(e)),
+    }
+}
+
 /// Run an interactive terminal session until the user quits (`Ctrl+C`, `q`, `close()`)
 /// or `SIGTERM`/`SIGHUP` arrives.
 pub fn run_interactive<
@@ -368,6 +424,7 @@ where
     let mut inline = (host.mode == Mode::Inline).then(|| Inline::new(host.image_protocol));
     let mut stdin = io::stdin();
     let mut buf = [0u8; 4096];
+    let mut wake_broken = false;
     let mut next_tick =
         Instant::now() + Duration::from_millis(host.calls().poll_interval_ms().clamp(8, 250));
 
@@ -470,7 +527,7 @@ where
         let events = if !pending_early.is_empty() {
             std::mem::take(&mut pending_early)
         } else {
-            let wake_raw = host.calls().wake_fd();
+            let wake_raw = (!wake_broken).then(|| host.calls().wake_fd()).flatten();
             let extra = driver.extra_fd();
 
             let now = Instant::now();
@@ -486,6 +543,7 @@ where
                 }
                 deadline = Some(deadline.map_or(next_tick, |cur| cur.min(next_tick)));
             } else if host.calls().has_engine_work()
+                || host.has_pending_ack()
                 || (host.mode == Mode::Fullscreen
                     && last_fullscreen
                         .map(|k| k.1)
@@ -501,100 +559,18 @@ where
                 }
             });
 
-            let (stdin_ready, wake_ready, extra_r, extra_w) = {
+            let Some((stdin_ready, wake_ready, wake_closed, extra_r, extra_w)) = ({
                 let in_fd = match &tty_input {
                     Some(f) => f.as_fd(),
                     None => stdin.as_fd(),
                 };
-                match (wake_raw, extra) {
-                    (Some(raw_wfd), Some((raw_efd, want_w))) => {
-                        let wfd = unsafe { BorrowedFd::borrow_raw(raw_wfd) };
-                        let efd = unsafe { BorrowedFd::borrow_raw(raw_efd) };
-                        let eflags = if want_w {
-                            PollFlags::IN | PollFlags::OUT
-                        } else {
-                            PollFlags::IN
-                        };
-                        let mut fds = [
-                            PollFd::new(&in_fd, PollFlags::IN),
-                            PollFd::new(&wfd, PollFlags::IN),
-                            PollFd::new(&efd, eflags),
-                        ];
-                        match poll(&mut fds, ts_opt.as_ref()) {
-                            Ok(n) if n > 0 => {
-                                let er = fds[2].revents();
-                                (
-                                    fds[0].revents().contains(PollFlags::IN),
-                                    fds[1].revents().contains(PollFlags::IN),
-                                    er.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
-                                    er.contains(PollFlags::OUT),
-                                )
-                            }
-                            Ok(_) => (false, false, false, false),
-                            Err(e) if e == rustix::io::Errno::INTR => continue,
-                            Err(e) => return Err(io::Error::from(e)),
-                        }
-                    }
-                    (Some(raw_wfd), None) => {
-                        let wfd = unsafe { BorrowedFd::borrow_raw(raw_wfd) };
-                        let mut fds = [
-                            PollFd::new(&in_fd, PollFlags::IN),
-                            PollFd::new(&wfd, PollFlags::IN),
-                        ];
-                        match poll(&mut fds, ts_opt.as_ref()) {
-                            Ok(n) if n > 0 => (
-                                fds[0].revents().contains(PollFlags::IN),
-                                fds[1].revents().contains(PollFlags::IN),
-                                false,
-                                false,
-                            ),
-                            Ok(_) => (false, false, false, false),
-                            Err(e) if e == rustix::io::Errno::INTR => continue,
-                            Err(e) => return Err(io::Error::from(e)),
-                        }
-                    }
-                    (None, Some((raw_efd, want_w))) => {
-                        let efd = unsafe { BorrowedFd::borrow_raw(raw_efd) };
-                        let eflags = if want_w {
-                            PollFlags::IN | PollFlags::OUT
-                        } else {
-                            PollFlags::IN
-                        };
-                        let mut fds = [
-                            PollFd::new(&in_fd, PollFlags::IN),
-                            PollFd::new(&efd, eflags),
-                        ];
-                        match poll(&mut fds, ts_opt.as_ref()) {
-                            Ok(n) if n > 0 => {
-                                let er = fds[1].revents();
-                                (
-                                    fds[0].revents().contains(PollFlags::IN),
-                                    false,
-                                    er.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
-                                    er.contains(PollFlags::OUT),
-                                )
-                            }
-                            Ok(_) => (false, false, false, false),
-                            Err(e) if e == rustix::io::Errno::INTR => continue,
-                            Err(e) => return Err(io::Error::from(e)),
-                        }
-                    }
-                    (None, None) => {
-                        let mut fds = [PollFd::new(&in_fd, PollFlags::IN)];
-                        match poll(&mut fds, ts_opt.as_ref()) {
-                            Ok(n) if n > 0 => (
-                                fds[0].revents().contains(PollFlags::IN),
-                                false,
-                                false,
-                                false,
-                            ),
-                            Ok(_) => (false, false, false, false),
-                            Err(e) if e == rustix::io::Errno::INTR => continue,
-                            Err(e) => return Err(io::Error::from(e)),
-                        }
-                    }
-                }
+                poll_fds(in_fd, wake_raw, extra, ts_opt.as_ref())?
+            }) else {
+                continue;
             };
+            if wake_closed {
+                wake_broken = true;
+            }
             if extra_r || extra_w {
                 driver.on_extra_fd(
                     host,
@@ -613,14 +589,18 @@ where
             }
             if stdin_ready {
                 let read = match &mut tty_input {
-                    Some(f) => f.read(&mut buf)?,
-                    None => stdin.read(&mut buf)?,
+                    Some(f) => f.read(&mut buf),
+                    None => stdin.read(&mut buf),
                 };
-                if read == 0 {
-                    break;
-                }
+                let read = match read {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                decoder.set_expect_cursor_pos(inline.as_ref().is_some_and(|w| w.unanswered() > 0));
                 decoder.feed(&buf[..read])
-            } else if !wake_ready && !extra_r && !extra_w {
+            } else if !wake_ready && !wake_closed && !extra_r && !extra_w {
                 let now = Instant::now();
                 if now >= next_tick {
                     next_tick += period;
@@ -679,4 +659,48 @@ where
         let _ = out.flush();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn poll_fds_reports_hup_on_closed_stdin_and_wake_fd() {
+        let (in_read, in_write) = UnixStream::pair().unwrap();
+        let (wake_read, wake_write) = UnixStream::pair().unwrap();
+        drop(in_write);
+        let ts = rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: 50_000_000,
+        };
+        let res = poll_fds(
+            in_read.as_fd(),
+            Some(wake_read.as_raw_fd()),
+            None,
+            Some(&ts),
+        )
+        .unwrap()
+        .expect("poll result");
+        assert!(res.0, "closed stdin peer must wake stdin_ready via POLLHUP");
+        assert!(!res.1 && !res.2, "open wake pipe stays idle");
+
+        let (in_open_read, _in_open_write) = UnixStream::pair().unwrap();
+        drop(wake_write);
+        let res = poll_fds(
+            in_open_read.as_fd(),
+            Some(wake_read.as_raw_fd()),
+            None,
+            Some(&ts),
+        )
+        .unwrap()
+        .expect("poll result");
+        assert!(!res.0, "open stdin stays idle");
+        assert!(
+            res.2,
+            "closed wake pipe must set wake_closed so loop stops polling it"
+        );
+    }
 }

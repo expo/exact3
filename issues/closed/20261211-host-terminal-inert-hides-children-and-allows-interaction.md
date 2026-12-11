@@ -1,9 +1,10 @@
 # `host/terminal` authored `inert=true` erases descendant visuals, keeps leaf controls clickable, and allows modal Tab focus
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/paint.rs`, `src/host.rs`, `src/reload.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Switched visual/surface/row visibility checks (`paint_node`, `document_rows`, `collect_mounted_surfaces`) to `snapshot.navigation_covered(id)` and enforced `!snapshot.inert(id)` uniformly for hit targets in `paint_node` and focus collection in `collect_focusable` both inside and outside modals. Added regression coverage in `host/terminal/tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (UI modality disagreement; incomplete walks)
 

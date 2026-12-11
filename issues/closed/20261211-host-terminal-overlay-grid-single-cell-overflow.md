@@ -1,9 +1,10 @@
 # `host/terminal` `render_overlay_grid` puts whole lines into cell `(0, y)`, wrapping narrow terminals and breaking `Inline` cursor tracking
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/terminal (`src/reload.rs`, `src/grid.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `render_overlay_grid` in `host/terminal/src/reload.rs` to place one sanitized grapheme cluster per cell clipped to `cols`, leaving trailing columns as filled background spaces. Added regression coverage in `host/terminal/tests/regressions.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (asymmetric pairs; boundaries)
 
