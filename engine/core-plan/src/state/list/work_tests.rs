@@ -1412,3 +1412,16 @@ fn row_charge_rejects_overflow_and_keeps_the_exact_limit() {
 
 mod ordered_turns_tests;
 mod streaming_tests;
+
+#[test]
+fn scrolling_after_paging_does_not_copy_the_page() {
+    let plan = contract::compile(DOC).unwrap();
+    let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+    let id = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..100)]).unwrap();
+    settle(&mut s, id, 720.);
+    s.action(ActionsId(0), &[numbers(0..40_000)]).unwrap();
+    let bytes = sample(&mut s, |s| settle(s, id, 744.)[0])[4];
+    assert!(bytes <= 524288, "{bytes} bytes");
+    assert_eq!(s.window_position(id).unwrap().0, 744.);
+}

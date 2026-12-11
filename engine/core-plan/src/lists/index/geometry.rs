@@ -86,23 +86,11 @@ struct RowHeight {
     measured_epoch: Option<u64>,
 }
 
-/// A short-lived anchor around a mutation, sharing an immutable order snapshot.
-/// A deleted key uses its next surviving old neighbor, then its previous neighbor,
-/// at the same within-row offset. If no old key survives, restore to the start.
-/// The JS target ports this anchor (`host/web-js/list.js` `SizeIndex`
-/// `anchor`, `anchorAt`, `restoreAnchor`): a change here is made there too.
+/// A position before an edit. The caller knows which old rows survive.
 #[derive(Debug, Clone)]
 pub struct Anchor {
-    order: Rc<[Rc<str>]>,
-    prefix: Vec<Rc<str>>,
-    suffix: Vec<Rc<str>>,
     row: Option<usize>,
-    /// How far the port's top was into the row; for an anchor at the
-    /// port's bottom, how far the port's bottom was past the row's end.
     within: f64,
-    /// Held by the last visible row's end and the port's bottom
-    /// ([`SizeIndex::capture_bottom_anchor`]) rather than the first's top.
-    pub(super) bottom: bool,
     follows_end: bool,
     /// How far past the end the port was (a rubber band under a finger or a
     /// fling): kept past the end, an end it follows included, so a
@@ -112,22 +100,6 @@ pub struct Anchor {
     /// port is kept there, past the end too (a rubber band on a list shorter
     /// than its port).
     raw: f64,
-}
-
-impl Anchor {
-    fn len(&self) -> usize {
-        self.prefix.len() + self.order.len() + self.suffix.len()
-    }
-    fn key_at(&self, i: usize) -> &Rc<str> {
-        let p = self.prefix.len();
-        if i < p {
-            &self.prefix[p - 1 - i]
-        } else if i < p + self.order.len() {
-            &self.order[i - p]
-        } else {
-            &self.suffix[i - p - self.order.len()]
-        }
-    }
 }
 
 /// Incremental prepends and appends kept outside the base snapshot, with a wrapping
@@ -184,8 +156,6 @@ pub struct SizeIndex {
     journal: Option<Box<Journal>>,
     #[cfg(test)]
     rebuilds: usize,
-    #[cfg(test)]
-    anchor_key_visits: std::cell::Cell<usize>,
 }
 
 /// How far short of a fractional end a port at its end may report, in CSS
@@ -216,8 +186,6 @@ impl SizeIndex {
             journal: None,
             #[cfg(test)]
             rebuilds: 0,
-            #[cfg(test)]
-            anchor_key_visits: std::cell::Cell::new(0),
         })
     }
 
@@ -942,19 +910,6 @@ impl SizeIndex {
         viewport: f64,
         follow_end: bool,
     ) -> Result<Anchor, IndexError> {
-        self.capture_anchor_excluding(raw, viewport, follow_end, &[])
-    }
-
-    /// A committed reorder anchors a visible row none of its drops moved. If
-    /// those fill the port, keep the offset instead. `within` is signed: a
-    /// successor below the port's top must stay below it after the move.
-    pub(crate) fn capture_anchor_excluding(
-        &self,
-        raw: f64,
-        viewport: f64,
-        follow_end: bool,
-        excluded: &[&str],
-    ) -> Result<Anchor, IndexError> {
         let offset = self.clamp_offset(raw, viewport)?;
         // The end is judged where the port is, padding before the rows
         // included: a short list's end is in it (LLP 1010 §6.9).
@@ -962,197 +917,42 @@ impl SizeIndex {
         let at = raw.min(max).max(-self.leading);
         let follows_end = follow_end && viewport > 0.0 && max - at < END_SLACK;
         // An end it follows wins: a short transcript is at both edges.
-        let mut row = if offset <= 0.0 && !follows_end {
+        let row = if offset <= 0.0 && !follows_end {
             None
         } else {
             self.tree.find(offset, false)
         };
-        let mut within = row.map_or(0.0, |i| (offset - self.tree.prefix(i)).max(0.0));
-        while !follows_end
-            && row.is_some_and(|i| self.key(i).is_some_and(|k| excluded.contains(&k)))
-        {
-            let next = self.tree.prefix(row.unwrap() + 1);
-            row = self
-                .tree
-                .find(next, false)
-                .filter(|&i| self.tree.prefix(i) < offset + viewport);
-            within = row.map_or(offset, |i| offset - self.tree.prefix(i));
-        }
         Ok(Anchor {
-            order: Rc::clone(&self.order),
-            prefix: self.ends.prefix_order.clone(),
-            suffix: self.ends.suffix_order.clone(),
             row,
-            within,
-            bottom: false,
+            within: row.map_or(0.0, |i| (offset - self.tree.prefix(i)).max(0.0)),
             follows_end,
             beyond: (raw - max).max(0.0),
             raw,
         })
     }
 
-    /// the anchor of a list that opens at its end
-    /// when an update puts rows before its window: the last row the port
-    /// shows, by key, and the distance from that row's end to the port's
-    /// bottom. It is taken at a zero offset too, where the first visible row
-    /// would anchor nothing, so a page that lands above a reader at the top
-    /// of the loaded window leaves them where they were reading; a leading
-    /// row or a separator that moves with the page cannot take them along.
-    /// A port below the rows (in the padding after them) holds the last row
-    /// with a height.
-    /// An end it follows wins, as in [`Self::capture_anchor`].
-    pub(crate) fn capture_bottom_anchor(
+    /// Resolve the old row only when the port needs its position.
+    pub fn restore_anchor(
         &self,
-        raw: f64,
+        anchor: &Anchor,
         viewport: f64,
-        follow_end: bool,
-    ) -> Result<Anchor, IndexError> {
-        let anchor = self.capture_anchor(raw, viewport, follow_end)?;
-        if anchor.follows_end {
-            return Ok(anchor);
-        }
-        // The port's bottom where the port is, in the padding before the
-        // rows too (`capture_anchor` has refused a bad offset or port).
-        let bottom = raw.min(self.max_offset(viewport)).max(-self.leading) + viewport;
-        // Below the rows, the last row with a height: a zero-height tail
-        // shows nothing to keep.
-        let row =
-            (self.tree.find(bottom, true)).or_else(|| self.tree.find(self.tree.total(), true));
-        let within = row.map_or(0.0, |i| bottom - self.tree.prefix(i + 1));
-        Ok(Anchor {
-            row,
-            within,
-            bottom: row.is_some(),
-            ..anchor
-        })
-    }
-
-    /// The anchors a committed reorder chooses from: the first visible row's,
-    /// then, while that row is one of `dropped`, the next visible row's. An
-    /// update anchors the first whose row it did not move by a drop.
-    pub(crate) fn capture_drop_anchors(
-        &self,
-        raw: f64,
-        viewport: f64,
-        follow_end: bool,
-        dropped: &[&str],
-    ) -> Result<Vec<Anchor>, IndexError> {
-        let mut skipped = Vec::new();
-        let mut anchors = Vec::new();
-        loop {
-            let anchor = self.capture_anchor_excluding(raw, viewport, follow_end, &skipped)?;
-            // An anchor that follows the end holds no row to skip.
-            let key = Self::anchor_key(&anchor).filter(|_| !anchor.follows_end);
-            let key = key.and_then(|k| dropped.iter().copied().find(|d| *d == k));
-            anchors.push(anchor);
-            match key {
-                Some(k) => skipped.push(k),
-                None => return Ok(anchors),
-            }
-        }
-    }
-
-    /// The key of the row an anchor holds.
-    pub(crate) fn anchor_key(anchor: &Anchor) -> Option<&str> {
-        anchor.row.map(|i| read_key(anchor.key_at(i)).as_ref())
-    }
-
-    /// A drop moved a surviving key past an old neighbour. Insertions and
-    /// deletions alone do not change its order among surviving rows.
-    pub(crate) fn moved_since(&self, anchor: &Anchor, key: &str) -> bool {
-        if self.ends.is_empty()
-            && anchor.prefix.is_empty()
-            && anchor.suffix.is_empty()
-            && Rc::ptr_eq(&self.order, &anchor.order)
-        {
-            return false;
-        }
-        let Some(now) = self.position(key) else {
-            return false;
-        };
-        let Some(old) = (0..anchor.len()).position(|i| {
-            #[cfg(test)]
-            self.anchor_key_visits.set(self.anchor_key_visits.get() + 1);
-            read_key(anchor.key_at(i)).as_ref() == key
-        }) else {
-            return false;
-        };
-        (0..old)
-            .rev()
-            .find_map(|i| self.position(read_key(anchor.key_at(i))))
-            .is_some_and(|p| p > now)
-            || (old + 1..anchor.len())
-                .find_map(|i| self.position(read_key(anchor.key_at(i))))
-                .is_some_and(|p| p < now)
-    }
-
-    /// An anchor at `key`'s item, `within` into it, however that compares
-    /// with the item's estimate: a restored position (LLP 1070 §4.2), held
-    /// until the item is measured.
-    pub(crate) fn anchor_at(&self, key: &str, within: f64) -> Option<Anchor> {
-        Some(Anchor {
-            order: Rc::clone(&self.order),
-            prefix: self.ends.prefix_order.clone(),
-            suffix: self.ends.suffix_order.clone(),
-            row: Some(self.position(key)?),
-            within,
-            bottom: false,
-            follows_end: false,
-            beyond: 0.0,
-            raw: 0.0,
-        })
-    }
-
-    /// Whether the anchor follows the end.
-    pub(crate) fn follows_end(anchor: &Anchor) -> bool {
-        anchor.follows_end
-    }
-
-    /// Whether restoration preserves the row's position without clamping.
-    /// An offset exactly on either boundary still preserves relative travel.
-    pub(crate) fn kept_row(&self, anchor: &Anchor, viewport: f64) -> bool {
-        !anchor.follows_end
-            && self
-                .anchor_position(anchor, viewport)
-                .is_some_and(|offset| (-self.leading..=self.max_offset(viewport)).contains(&offset))
-    }
-
-    /// O(log N) while the anchor survives. Deletion fallback scans the old order
-    /// only after structural edits (which already permit an index rebuild).
-    /// Drop/recapture the anchor after applying the correction; retaining many old
-    /// anchors would retain their old O(N) key snapshots too.
-    fn anchor_position(&self, anchor: &Anchor, viewport: f64) -> Option<f64> {
-        let old = anchor.row?;
-        let row = self.position(read_key(anchor.key_at(old))).or_else(|| {
-            (old + 1..anchor.len())
-                .chain((0..old).rev())
-                .find_map(|i| self.position(read_key(anchor.key_at(i))))
-        })?;
-        Some(if anchor.bottom {
-            self.tree.prefix(row + 1) + anchor.within - viewport
-        } else {
-            self.tree.prefix(row) + anchor.within
-        })
-    }
-
-    /// Ported to the JS target as `host/web-js/list.js` `restoreAnchor`.
-    pub fn restore_anchor(&self, anchor: &Anchor, viewport: f64) -> Result<f64, IndexError> {
+        resolve: impl FnOnce(usize) -> Option<usize>,
+    ) -> Result<f64, IndexError> {
         valid_geometry(viewport)?;
         let max = self.max_offset(viewport);
         if anchor.follows_end {
             return Ok(max + anchor.beyond);
         }
-        if anchor.row.is_none() {
+        let Some(old) = anchor.row else {
             if anchor.beyond > 0.0 {
                 return Ok(anchor.raw);
             }
             return self.clamp_offset(anchor.raw, viewport);
-        }
-        Ok(self
-            .anchor_position(anchor, viewport)
-            .map_or(0.0, |offset| {
-                offset.max(-self.leading).min(max) + anchor.beyond
-            }))
+        };
+        Ok(resolve(old).map_or(0.0, |row| {
+            let offset = self.tree.prefix(row) + anchor.within;
+            offset.max(-self.leading).min(max) + anchor.beyond
+        }))
     }
 
     fn band(&self, start: f64, end: f64) -> Range<usize> {
