@@ -678,7 +678,7 @@ impl GrantSet {
                             index + 1
                         ));
                     }
-                    let origin = origin_grant(target)
+                    let origin = origin_grant(target, false)
                         .map_err(|e| format!("line {}: bad origin `{target}`: {e}", index + 1))?;
                     if capability == "net.fetch"
                         && !matches!(origin.scheme.as_str(), "http" | "https")
@@ -797,13 +797,7 @@ pub(crate) fn is_scheme_source(target: &str) -> bool {
 /// The origin of a request's `url`, as a grant compares it: its scheme and
 /// host lowercased, its port or the scheme's default.
 pub fn origin_of(url: &str) -> Result<Origin, String> {
-    origin(url, false, false)
-}
-
-/// An origin target as declared in a grant line or policy object: no path
-/// (beyond an optional trailing `/`), no query, no fragment, and no empty DNS labels.
-pub(crate) fn origin_grant(target: &str) -> Result<Origin, String> {
-    origin(target, false, true)
+    origin(url, false)
 }
 
 /// The suffix origin of `scheme://*.suffix[:port]` (Exact patch 1): `*` is
@@ -817,22 +811,28 @@ pub(crate) fn subdomains(target: &str) -> Result<Origin, String> {
     if rest.contains('*') || scheme.contains('*') {
         return Err("`*` is allowed only as the whole leftmost label".into());
     }
-    origin(&format!("{scheme}://{rest}"), true, true)
+    origin_grant(&format!("{scheme}://{rest}"), true)
+}
+
+/// An origin grant may end in a single slash. Check the written target before
+/// WHATWG normalization removes dot segments.
+pub(crate) fn origin_grant(target: &str, wildcard: bool) -> Result<Origin, String> {
+    let (scheme, rest) = target.split_once("://").ok_or("expected scheme://host")?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if scheme.contains(':') || authority.contains(['/', '\\', '?', '#']) {
+        return Err("an origin has no path, query or fragment".into());
+    }
+    origin(target, wildcard)
 }
 
 // Native uses url's WHATWG parser; wasm asks its browser executor for the
 // same normalization. ICU tables belong to that executor, not each app.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result<Origin, String> {
+fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     let url = url::Url::parse(target).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("origin has no host")?;
     if matches!(url.host(), Some(url::Host::Domain(_))) && subsumes::host_has_empty_label(host) {
         return Err("host contains an empty DNS label".into());
-    }
-    if wildcard || strict_grant {
-        if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
-            return Err("an origin has no path, query or fragment".into());
-        }
     }
     if wildcard {
         if !matches!(url.host(), Some(url::Host::Domain(_))) {
@@ -851,7 +851,7 @@ pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result<Origin, String> {
+fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     #[link(wasm_import_module = "exact_grants")]
     unsafe extern "C" {
         fn origin(
@@ -861,14 +861,6 @@ pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result
             output: *mut u8,
             capacity: usize,
         ) -> i32;
-    }
-    if strict_grant && !wildcard {
-        if let Some((_, rest)) = target.split_once("://") {
-            let after_auth = rest.split_once('/').map(|(_, p)| p);
-            if rest.contains(['?', '#']) || after_auth.is_some_and(|p| !p.is_empty()) {
-                return Err("an origin has no path, query or fragment".into());
-            }
-        }
     }
     // The executor writes scheme, host and port separated by NUL. A negative
     // length refuses; a length-only call never borrows memory across growth.
@@ -1355,6 +1347,8 @@ mod tests {
     fn origin_grants_refuse_paths_queries_fragments_non_http_schemes_and_empty_labels() {
         for bad in [
             "net.fetch https://api.example/only-v1",
+            "net.fetch https://api.example/./",
+            "net.websocket wss://*.api.example/stream/..",
             "net.fetch https://api.example?a=1",
             "net.fetch https://api.example#frag",
             "net.fetch ftp://files.example",

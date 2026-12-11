@@ -378,7 +378,7 @@ fn parse_fetch_target(val: &Value, ctx: &str) -> Result<FetchTarget, String> {
                 return Err(format!("{ctx}: `*` requires kind `subdomains`"));
             }
             let parsed =
-                origin_grant(raw).map_err(|e| format!("{ctx}: bad origin `{raw}`: {e}"))?;
+                origin_grant(raw, false).map_err(|e| format!("{ctx}: bad origin `{raw}`: {e}"))?;
             if !matches!(parsed.scheme.as_str(), "http" | "https") {
                 return Err(format!(
                     "{ctx}: `net.fetch` origin requires `http` or `https`"
@@ -442,7 +442,7 @@ fn parse_ws_target(val: &Value, ctx: &str) -> Result<Grant, String> {
                 return Err(format!("{ctx}: `*` requires kind `subdomains`"));
             }
             let parsed =
-                origin_grant(raw).map_err(|e| format!("{ctx}: bad origin `{raw}`: {e}"))?;
+                origin_grant(raw, false).map_err(|e| format!("{ctx}: bad origin `{raw}`: {e}"))?;
             if !matches!(parsed.scheme.as_str(), "ws" | "wss") {
                 return Err(format!(
                     "{ctx}: `net.websocket` origin requires `ws` or `wss`"
