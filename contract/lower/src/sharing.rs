@@ -546,6 +546,26 @@ pub(super) struct SvgFold {
     pub(super) clone_seed: bool,
 }
 impl SvgFold {
+    pub(super) fn hoist_svg(
+        &mut self,
+        node: &Node,
+        fns: &BTreeMap<&str, (&contract_syntax::FnDecl, &Expr)>,
+        owners: &BTreeSet<u32>,
+    ) -> Option<Node> {
+        crate::svg::hoist_conditional_svg(
+            node,
+            &mut |cond| {
+                crate::keyframes::condition(
+                    cond,
+                    &|name| fns.get(name).copied(),
+                    #[cfg(test)]
+                    &mut self.calls,
+                )
+            },
+            owners,
+        )
+    }
+
     fn children<'n>(
         &mut self,
         nodes: &'n [Node],

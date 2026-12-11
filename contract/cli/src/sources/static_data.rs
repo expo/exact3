@@ -13,8 +13,9 @@ use contract_syntax::ast::vnext::{LoadedDataFile, StaticDataFormat};
 use std::path::{Path, PathBuf};
 
 /// Refuse `data ... from "..."` declarations when compiling raw source text without a file path.
+/// Inline `data name: T = expr` declarations need no external file and are allowed.
 pub(crate) fn check_text_data_decls(file: &contract_syntax::File) -> Result<(), CompileError> {
-    if let Some(d) = file.data_decls().first() {
+    if let Some(d) = file.data_decls().iter().find(|d| d.inline_expr.is_none()) {
         return Err(CompileError {
             pass: "use",
             id: "data-unresolved-path".into(),
@@ -61,6 +62,10 @@ impl Loader<'_, '_> {
             let mut results: Vec<Option<LoadedDataFile>> = Vec::with_capacity(decls.len());
 
             for decl in &decls {
+                if decl.inline_expr.is_some() {
+                    results.push(None);
+                    continue;
+                }
                 match self.resolve_and_read_data(
                     &decl.name,
                     &decl.path,

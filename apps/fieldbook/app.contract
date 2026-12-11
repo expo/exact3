@@ -85,16 +85,15 @@ fn initialEntries() -> Entry[]:
     ),
   ]
 
-fn folders() -> FolderItem[]:
-  [
-    FolderItem(id="all", label="All Notes"),
-    FolderItem(id="pinned", label="Pinned"),
-    FolderItem(id="inbox", label="Inbox"),
-    FolderItem(id="work", label="Work"),
-    FolderItem(id="ideas", label="Ideas"),
-    FolderItem(id="journal", label="Journal"),
-    FolderItem(id="done", label="Archive"),
-  ]
+data FOLDERS: FolderItem[] = [
+  FolderItem(id="all", label="All Notes"),
+  FolderItem(id="pinned", label="Pinned"),
+  FolderItem(id="inbox", label="Inbox"),
+  FolderItem(id="work", label="Work"),
+  FolderItem(id="ideas", label="Ideas"),
+  FolderItem(id="journal", label="Journal"),
+  FolderItem(id="done", label="Archive"),
+]
 
 fn folderLabel(id: string) -> string:
   id == "work" ? "Work" : id == "ideas" ? "Ideas" : id == "journal" ? "Journal" : id == "done" ? "Archive" : id == "pinned" ? "Pinned" : id == "all" ? "All Notes" : "Inbox"
@@ -395,7 +394,7 @@ component Fieldbook:
 
         column(gap=2, flex=1):
           text("LIBRARY", font-size=10, font-weight=700, color="light-dark(#868178, #787C86)", padding="4px 8px")
-          for f in folders() key=f.id:
+          for f in FOLDERS key=f.id:
             button(
               press=pickFolder(f.id), appearance="none",
               width="100%", height=32, padding="0px 8px", border-radius=7, box-sizing="border-box",
@@ -405,20 +404,7 @@ component Fieldbook:
               testId=`folder-${f.id}`
             ):
               row(align-items="center", gap=8):
-                if f.id == "all":
-                  FolderIcon(name="all", size=14)
-                elif f.id == "pinned":
-                  FolderIcon(name="pinned", size=14)
-                elif f.id == "inbox":
-                  FolderIcon(name="inbox", size=14)
-                elif f.id == "work":
-                  FolderIcon(name="work", size=14)
-                elif f.id == "ideas":
-                  FolderIcon(name="ideas", size=14)
-                elif f.id == "journal":
-                  FolderIcon(name="journal", size=14)
-                else:
-                  FolderIcon(name="done", size=14)
+                FolderIcon(name=f.id, size=14)
                 text(f.label, font-size=13, font-weight=(activeFolder == f.id ? 600 : 500))
               text(
                 `${folderCount(entries, f.id)}`,

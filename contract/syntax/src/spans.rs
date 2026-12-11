@@ -171,6 +171,9 @@ impl VisitSpans for VNextSyntax {
         }
         for d in &mut self.data_decls {
             d.ty.visit_spans(visit);
+            if let Some(expr) = &mut d.inline_expr {
+                expr.visit_spans(visit);
+            }
             d.span.visit_spans(visit);
             d.path_span.visit_spans(visit);
         }

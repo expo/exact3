@@ -100,6 +100,23 @@ fn validate_one(
         );
     }
 
+    if let Some(expr) = &decl.inline_expr {
+        let display = format!("data {}", decl.name);
+        let mut eval = InlineEval {
+            shapes,
+            field_refinements,
+            display: &display,
+            nodes: 0,
+        };
+        let value = eval.eval(expr, &ty, "")?;
+        if let Some(r) = data_refinements.get(decl.name.as_str()) {
+            check_refinement_value(&value, &r.kind, "", &display, decl.span)?;
+        }
+        let bytes: std::sync::Arc<[u8]> = value.to_bytes().into();
+        shapes.static_data.insert(decl.name.clone(), (ty, bytes));
+        return Ok(());
+    }
+
     let Some(loaded) = &decl.loaded else {
         return err(
             "data-unresolved-path",
@@ -1055,5 +1072,374 @@ impl<'a> JsonParser<'a> {
             );
         }
         Ok(JsonVal::Num(num))
+    }
+}
+
+/// Compile-time pure constant evaluator for inline `data NAME: T = expr` (`LLP 1254.001` D1).
+struct InlineEval<'a> {
+    shapes: &'a Shapes,
+    field_refinements: &'a BTreeMap<(&'a str, &'a str), &'a ScalarRefinement>,
+    display: &'a str,
+    nodes: usize,
+}
+
+impl<'a> InlineEval<'a> {
+    fn bump(&mut self, span: Span, ptr: &str) -> Result<(), TypeError> {
+        self.nodes += 1;
+        if self.nodes > MAX_VALUE_NODES {
+            return err(
+                "data-too-large",
+                format!(
+                    "`{}` at `{}`: static data exceeds the maximum node count ({MAX_VALUE_NODES})",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                span,
+            );
+        }
+        Ok(())
+    }
+
+    fn eval(
+        &mut self,
+        expr: &contract_syntax::Expr,
+        ty: &Ty,
+        ptr: &str,
+    ) -> Result<Value, TypeError> {
+        use contract_syntax::{Expr, UnOp};
+        self.bump(expr.span(), ptr)?;
+
+        if let Expr::Ident(name, span) = expr {
+            if let Some((other_ty, bytes)) = self.shapes.static_data.get(name) {
+                if !types_compatible(other_ty, ty) {
+                    return err(
+                        "data-type-mismatch",
+                        format!(
+                            "`{}` at `{}`: `data {name}` has type `{other_ty}`, expected `{ty}`",
+                            self.display,
+                            shown_ptr(ptr)
+                        ),
+                        *span,
+                    );
+                }
+                return Value::from_bytes(bytes).map_err(|e| TypeError {
+                    id: "data-invalid-value",
+                    message: format!("`{}`: failed to decode `data {name}`: {e:?}", self.display),
+                    span: *span,
+                });
+            }
+        }
+
+        match ty {
+            Ty::Number => match expr {
+                Expr::Number(n, span) => {
+                    if !n.is_finite() {
+                        return err(
+                            "data-type-mismatch",
+                            format!(
+                                "`{}` at `{}`: number must be finite",
+                                self.display,
+                                shown_ptr(ptr)
+                            ),
+                            *span,
+                        );
+                    }
+                    Ok(Value::Number(*n))
+                }
+                Expr::Unary(UnOp::Neg, inner, span) => {
+                    let Value::Number(n) = self.eval(inner, &Ty::Number, ptr)? else {
+                        unreachable!()
+                    };
+                    if !(-n).is_finite() {
+                        return err(
+                            "data-type-mismatch",
+                            format!(
+                                "`{}` at `{}`: number must be finite",
+                                self.display,
+                                shown_ptr(ptr)
+                            ),
+                            *span,
+                        );
+                    }
+                    Ok(Value::Number(-n))
+                }
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected a constant `number` literal",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::String => match expr {
+                Expr::Str(s, span) => {
+                    if s.len() > MAX_STRING_BYTES {
+                        return err(
+                            "data-too-large",
+                            format!(
+                                "`{}` at `{}`: string exceeds maximum length ({MAX_STRING_BYTES} bytes)",
+                                self.display,
+                                shown_ptr(ptr)
+                            ),
+                            *span,
+                        );
+                    }
+                    Ok(Value::str(s))
+                }
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected a constant `string` literal",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::Bool => match expr {
+                Expr::Bool(b, _) => Ok(Value::Bool(*b)),
+                Expr::Unary(UnOp::Not, inner, _) => {
+                    let Value::Bool(b) = self.eval(inner, &Ty::Bool, ptr)? else {
+                        unreachable!()
+                    };
+                    Ok(Value::Bool(!b))
+                }
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected a constant `bool` literal",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::Enum(allowed) => match expr {
+                Expr::Str(s, span) => {
+                    if allowed.iter().any(|a| a == s) {
+                        Ok(Value::str(s))
+                    } else {
+                        let choices = allowed
+                            .iter()
+                            .map(|a| format!("\"{a}\""))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        err(
+                            "data-enum-value",
+                            format!(
+                                "`{}` at `{}`: invalid enum value \"{s}\"; expected one of {choices}",
+                                self.display,
+                                shown_ptr(ptr)
+                            ),
+                            *span,
+                        )
+                    }
+                }
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected a constant enum string literal",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::Id(_, carrier) => match (carrier, expr) {
+                (IdCarrier::String, Expr::Str(s, _)) => Ok(Value::str(s)),
+                (IdCarrier::Number, Expr::Number(n, _)) if n.is_finite() => Ok(Value::Number(*n)),
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected a constant `{ty}` literal",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::Option(inner) => match expr {
+                Expr::None(_) => Ok(Value::Option(None)),
+                Expr::Some(arg, _) => Ok(Value::some(self.eval(arg, inner, ptr)?)),
+                _ => err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: expected `none` or `some(...)` for `{ty}`",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    expr.span(),
+                ),
+            },
+            Ty::List(elem) => self.eval_list(expr, elem, None, ptr),
+            Ty::BoundedList(elem, max) => self.eval_list(expr, elem, Some(*max), ptr),
+            Ty::Record(shape_name) => self.eval_record(expr, shape_name, ptr),
+            _ => err(
+                "data-unsupported-type",
+                format!(
+                    "`{}` at `{}`: type `{ty}` is not supported in inline `data` constants",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                expr.span(),
+            ),
+        }
+    }
+
+    fn eval_list(
+        &mut self,
+        expr: &contract_syntax::Expr,
+        elem: &Ty,
+        max: Option<u32>,
+        ptr: &str,
+    ) -> Result<Value, TypeError> {
+        let contract_syntax::Expr::List(items, span) = expr else {
+            return err(
+                "data-const-expr",
+                format!(
+                    "`{}` at `{}`: expected a constant list literal `[...]`",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                expr.span(),
+            );
+        };
+        if let Some(limit) = max {
+            if items.len() > limit as usize {
+                return err(
+                    "data-list-maximum",
+                    format!(
+                        "`{}` at `{}`: list has {} items, exceeding maximum `{limit}`",
+                        self.display,
+                        shown_ptr(ptr),
+                        items.len()
+                    ),
+                    *span,
+                );
+            }
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let child_ptr = format!("{ptr}/{i}");
+            out.push(self.eval(item, elem, &child_ptr)?);
+        }
+        Ok(Value::list(out))
+    }
+
+    fn eval_record(
+        &mut self,
+        expr: &contract_syntax::Expr,
+        shape_name: &str,
+        ptr: &str,
+    ) -> Result<Value, TypeError> {
+        let contract_syntax::Expr::Call(shape, args, span) = expr else {
+            return err(
+                "data-const-expr",
+                format!(
+                    "`{}` at `{}`: expected a constant `{shape_name}(...)` record literal",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                expr.span(),
+            );
+        };
+        if shape != shape_name {
+            return err(
+                "data-type-mismatch",
+                format!(
+                    "`{}` at `{}`: expected `{shape_name}`, found `{shape}`",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                *span,
+            );
+        }
+        let Some(fields) = self.shapes.map.get(shape_name) else {
+            return err(
+                "data-unsupported-type",
+                format!(
+                    "`{}` at `{}`: unknown shape `{shape_name}`",
+                    self.display,
+                    shown_ptr(ptr)
+                ),
+                *span,
+            );
+        };
+        let mut by_key: BTreeMap<&str, &contract_syntax::Expr> = BTreeMap::new();
+        for arg in args {
+            let contract_syntax::Expr::NamedArg(k, v, arg_span) = arg else {
+                return err(
+                    "data-const-expr",
+                    format!(
+                        "`{}` at `{}`: record literal `{shape_name}(...)` in `data` requires named field arguments",
+                        self.display,
+                        shown_ptr(ptr)
+                    ),
+                    arg.span(),
+                );
+            };
+            if !fields.iter().any(|(fname, _)| fname == k) {
+                let child_ptr = append_ptr(ptr, k);
+                return err(
+                    "data-unknown-field",
+                    format!(
+                        "`{}` at `{}`: unknown field `{k}` on `shape {shape_name}`",
+                        self.display,
+                        shown_ptr(&child_ptr)
+                    ),
+                    *arg_span,
+                );
+            }
+            if by_key.insert(k.as_str(), v.as_ref()).is_some() {
+                let child_ptr = append_ptr(ptr, k);
+                return err(
+                    "data-duplicate-key",
+                    format!(
+                        "`{}` at `{}`: duplicate field `{k}` on `shape {shape_name}`",
+                        self.display,
+                        shown_ptr(&child_ptr)
+                    ),
+                    *arg_span,
+                );
+            }
+        }
+        let mut out = Vec::with_capacity(fields.len());
+        for (fname, fty) in fields {
+            let child_ptr = append_ptr(ptr, fname);
+            let val = match by_key.get(fname.as_str()) {
+                Some(fexpr) => self.eval(fexpr, fty, &child_ptr)?,
+                None => match fty {
+                    Ty::Option(_) => Value::Option(None),
+                    _ => {
+                        return err(
+                            "data-missing-field",
+                            format!(
+                                "`{}` at `{}`: missing required field `{fname}` (`{fty}`) on `shape {shape_name}`",
+                                self.display,
+                                shown_ptr(&child_ptr)
+                            ),
+                            *span,
+                        );
+                    }
+                },
+            };
+            if let Some(r) = self.field_refinements.get(&(shape_name, fname.as_str())) {
+                check_refinement_value(&val, &r.kind, &child_ptr, self.display, *span)?;
+            }
+            out.push(val);
+        }
+        Ok(Value::record(out))
+    }
+}
+
+fn types_compatible(actual: &Ty, expected: &Ty) -> bool {
+    match (actual, expected) {
+        (Ty::BoundedList(a, _), Ty::List(b)) => types_compatible(a, b),
+        (Ty::BoundedList(a, n), Ty::BoundedList(b, m)) => n <= m && types_compatible(a, b),
+        (Ty::List(a), Ty::List(b)) => types_compatible(a, b),
+        (Ty::Option(a), Ty::Option(b)) => types_compatible(a, b),
+        _ => actual == expected,
     }
 }

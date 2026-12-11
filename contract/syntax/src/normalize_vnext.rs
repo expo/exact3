@@ -242,6 +242,9 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
         }
         for d in &mut vn.data_decls {
             rewrite(&mut d.ty);
+            if let Some(expr) = &mut d.inline_expr {
+                rewrite_expr_vocabs(expr, vocabs);
+            }
         }
         for f in vn.fragments.values_mut() {
             for p in &mut f.params {

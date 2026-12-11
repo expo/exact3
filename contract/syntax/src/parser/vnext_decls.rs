@@ -1173,8 +1173,9 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Parse top-level build-time typed static data import (`LLP 1234` D1):
-    /// `data <name>: <Type> [where <pred>] from "<relative-path>"`
+    /// Parse top-level build-time typed static data declaration (`LLP 1234` D1, `LLP 1254.001` D1):
+    /// - `data <name>: <Type> [where <pred>] from "<relative-path>"`
+    /// - `data <name>: <Type> [where <pred>] = <const-expr>`
     pub(super) fn parse_data_decl(&mut self) -> R<()> {
         let dm = self.mark();
         let span = self.expect_word("data")?;
@@ -1184,22 +1185,29 @@ impl Parser<'_> {
         self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::Data {
             name: name.clone(),
         })?;
-        self.expect_word("from")?;
-        let path_span = self.peek().span;
-        let path = match self.peek_kind().clone() {
-            TokenKind::Str(s) => {
-                self.next();
-                s
-            }
-            other => {
-                return self.err(
-                    "syntax-expected-path",
-                    format!(
-                        "expected a relative file path in quotes after `from`, found {}",
-                        describe(&other)
-                    ),
-                );
-            }
+        let (path, inline_expr, path_span) = if self.eat_punct("=") {
+            let expr = self.expr()?;
+            let expr_span = expr.span();
+            (String::new(), Some(expr), expr_span)
+        } else {
+            self.expect_word("from")?;
+            let path_span = self.peek().span;
+            let path = match self.peek_kind().clone() {
+                TokenKind::Str(s) => {
+                    self.next();
+                    s
+                }
+                other => {
+                    return self.err(
+                        "syntax-expected-path",
+                        format!(
+                            "expected a relative file path in quotes after `from`, found {}",
+                            describe(&other)
+                        ),
+                    );
+                }
+            };
+            (path, None, path_span)
         };
         self.newline()?;
         self.finish(dm, crate::cst::SyntaxKind::DataDecl);
@@ -1211,6 +1219,7 @@ impl Parser<'_> {
             name,
             ty,
             path,
+            inline_expr,
             span,
             path_span,
             loaded: None,

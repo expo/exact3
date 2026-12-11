@@ -205,20 +205,24 @@ pub struct LoadedDataFile {
     pub text: std::sync::Arc<str>,
 }
 
-/// Build-time typed static data import (`data name: T from "./path"`, `LLP 1234` D1).
+/// Build-time typed static data binding:
+/// - `data name: T from "./path"` (`LLP 1234` D1)
+/// - `data name: T = expr` (`LLP 1254.001` D1)
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataDecl {
     /// Binding name (lives in `Kind::Call`, rescoped across `use` boundaries).
     pub name: String,
-    /// Declared Contract type (validated against file contents in `contract/types`).
+    /// Declared Contract type (validated against file contents or inline expr in `contract/types`).
     pub ty: TypeExpr,
-    /// Relative path specifier written after `from`.
+    /// Relative path specifier written after `from` (empty when `inline_expr` is `Some`).
     pub path: String,
+    /// Optional pure constant inline initializer (`data name: T = expr`, `LLP 1254.001` D1).
+    pub inline_expr: Option<Expr>,
     /// Declaration span.
     pub span: Span,
-    /// Span of the path string literal.
+    /// Span of the path string literal or inline initializer expression.
     pub path_span: Span,
-    /// File contents loaded by the driver (`None` in standalone text-only compiles).
+    /// File contents loaded by the driver (`None` in standalone text-only compiles or inline `data`).
     pub loaded: Option<LoadedDataFile>,
 }
 

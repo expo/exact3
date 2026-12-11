@@ -681,6 +681,9 @@ impl Rewriter<'_> {
         for d in &mut vn.data_decls {
             self.scope.rename(Kind::Call, &mut d.name, d.span)?;
             self.ty(&mut d.ty)?;
+            if let Some(expr) = &mut d.inline_expr {
+                self.expr(expr)?;
+            }
         }
         for a in &mut vn.asserts {
             self.expr(&mut a.lhs)?;

@@ -1110,6 +1110,20 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
+        // LLP 1254.001 D2: if a top-level `<svg>` has a single non-constant conditional
+        // child whose arms are plain SVG geometry, distribute `<svg>` over the arms so
+        // each arm lowers and bakes as a static vector node.
+        if self.svg_depth == 0 {
+            if let Some(hoisted) =
+                self.sharing
+                    .svg_fold
+                    .hoist_svg(n, &self.fns, &self.sharing.svg_arm_owners)
+            {
+                return self.node(
+                    &hoisted, parent, arm, order, scope, locals, parent_tag, None,
+                );
+            }
+        }
         let step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
             .map_err(|e| native::name_the_fix(n, e))?;

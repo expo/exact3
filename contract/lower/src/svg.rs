@@ -1447,9 +1447,13 @@ pub(crate) fn constant_children<'a>(
         .collect()
 }
 
+#[path = "svg/hoist.rs"]
+mod hoist;
+pub(crate) use hoist::hoist_conditional_svg;
+
 // Only shapes and groups may lose their surrounding arm. Inspect both arms
 // at every depth: even discarded state needs its owner during initialization.
-fn plain_svg(
+pub(super) fn plain_svg(
     nodes: &[contract_syntax::Node],
     arm_owners: &std::collections::BTreeSet<u32>,
 ) -> bool {
