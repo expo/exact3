@@ -154,6 +154,15 @@ test('a third app needs only a world declaration and an embedded page', async ()
       expect(() => build.buildWebApp(config, { run: fail })).toThrow(`${kind} build failed with exit code 7`);
       expect(read(join(world, 'bytes.json'))).toBe(bytes);
     }
+    const mixed = (cmd, opts) => {
+      const result = run(cmd, opts);
+      if (!opts.env) writeJson(join(cmd[cmd.indexOf('--out') + 1], 'provenance.json'), {});
+      return result;
+    };
+    expect(() => build.buildWebApp(config, { run: mixed })).toThrow(/provenance.json/);
+    expect(existsSync(join(out, 'provenance.json'))).toBe(false);
+    expect(read(join(world, 'bytes.json'))).toBe(bytes);
+
     const occupied = join(root, 'occupied');
     mkdirSync(occupied);
     writeFileSync(join(occupied, 'source'), 'keep');

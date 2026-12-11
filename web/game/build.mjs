@@ -175,6 +175,9 @@ function verifyCombinedDist(target, stageDir, { development = false, expectWorld
   for (const file of ['index.html', 'world-bridge.mjs', 'world-boot.mjs']) {
     if (!existsSync(join(stageDir, file))) throw new Error(`combined build missing "${file}" in ${stageDir}`);
   }
+  if (!development && existsSync(join(stageDir, 'provenance.json'))) {
+    throw new Error('refusing development UI artifact "provenance.json" in a release build');
+  }
   const html = readFileSync(join(stageDir, 'index.html'), 'utf8');
   const boot = html.indexOf(BOOT);
   if (boot < 0 || boot !== html.lastIndexOf(BOOT) || boot > html.search(/<\/body>/i)) {
