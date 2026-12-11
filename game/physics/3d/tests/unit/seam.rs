@@ -259,6 +259,55 @@ fn the_contact_band_has_no_gap_at_an_internal_edge() {
     }
 }
 
+/// The first triangle after the crease holds the end for less than one
+/// binary32 time step. The next triangle carries it into the band.
+#[test]
+fn a_short_first_interval_carries_the_crease_entry() {
+    for split in [Split::None, Split::Face] {
+        let mesh = flat_fold(Some(0.125), split);
+        let (p, _) = approach(
+            &mesh,
+            V::new(0.5, 0.1875, 2.5),
+            V::X,
+            (0.125, 0.25),
+            V::new(-0.5, -0.09375, -1.000001),
+            false,
+        );
+        assert!(
+            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
+            "{split:?}"
+        );
+    }
+}
+
+/// One end of the edge sits above the representative plane of this cluster.
+/// Only the opposite vertex of the neighbour determines the fold direction.
+#[test]
+fn a_slightly_warped_cluster_keeps_the_incident_fold_direction() {
+    for rise in [-0.4, 0.4] {
+        let mesh = surface(
+            vec![
+                V::new(0., 0.00002, -2.),
+                V::new(0., 0., 2.),
+                V::new(-20., 0., -2.),
+                V::new(-20., 0., 2.),
+                V::new(2., rise, 0.),
+            ],
+            vec![[1, 2, 3], [1, 0, 2], [0, 1, 4]],
+        );
+        let (p, _) = approach(
+            &mesh,
+            V::new(0.375, 0.1875, 0.),
+            V::X,
+            (0.125, 0.25),
+            V::new(-0.25, -0.09375, 0.),
+            false,
+        );
+        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+        assert_eq!(face, rise > 0., "rise {rise}");
+    }
+}
+
 #[test]
 fn coincident_mesh_projections_keep_both_capsule_arms() {
     let mesh = flat_fold(Some(0.4), Split::None);
@@ -283,7 +332,7 @@ fn coincident_mesh_projections_keep_both_capsule_arms() {
 
 #[test]
 fn a_diagonal_crease_crossing_visits_a_strip_of_the_grid() {
-    for n in [8u32, 64] {
+    for (n, distant) in [(8u32, false), (64, false), (64, true)] {
         let mut vertices = Vec::new();
         let mut faces = Vec::new();
         for z in 0..=n {
@@ -298,6 +347,15 @@ fn a_diagonal_crease_crossing_visits_a_strip_of_the_grid() {
         }
         faces.push([0, n + 1, vertices.len() as u32]);
         vertices.push(V::new(1., 0.2, 0.));
+        if distant {
+            let i = vertices.len() as u32;
+            vertices.extend([
+                V::new(1e8, 0., 0.),
+                V::new(1e8, 0., 1.),
+                V::new(1e8 + 16., 0., 0.),
+            ]);
+            faces.push([i, i + 1, i + 2]);
+        }
         let mesh = surface(vertices, faces);
         let size = n as f32;
         let (patch, triangles) = approach(
@@ -311,7 +369,7 @@ fn a_diagonal_crease_crossing_visits_a_strip_of_the_grid() {
         assert!(patch.points[..patch.count]
             .iter()
             .any(|pt| pt.feature[0] == 6));
-        println!("{n} by {n} grid, {triangles} triangles visited");
+        println!("{n} by {n} grid, distant {distant}, {triangles} triangles visited");
         // Each end crosses at most two rows of cells per column, including
         // touches on the diagonal. Allow a third row for padded node bounds.
         assert!(

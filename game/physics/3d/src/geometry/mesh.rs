@@ -208,6 +208,17 @@ impl TriMesh3D {
             })
             .collect()
     }
+    // The shared endpoints can be off the cluster plane. Test the opposite
+    // vertex against the incident triangle's own plane.
+    fn concave(&self, i: usize, edge: usize) -> bool {
+        let j = self.neighbors[i][edge];
+        let ids = self.triangles[i];
+        let a = self.vertices[ids[edge] as usize];
+        j != END
+            && self.triangles[j as usize].iter().any(|&v| {
+                !ids.contains(&v) && self.normals[i].dot(self.vertices[v as usize] - a) > 1e-5
+            })
+    }
     /// The sealed ordinal of triangle `i`'s local feature in `cluster`: its
     /// face, or an edge or vertex shared only within the cluster, is named
     /// by the cluster's face, so a body crossing the cluster keeps one
@@ -573,16 +584,16 @@ struct Crossing {
     path: [V; 2],
     band: [f32; 2],
     bounds: Aabb,
-    entry: f32,
+    entry: f64,
     concave: bool,
     covered: bool,
-    arrival: Option<f32>,
+    arrival: Option<f64>,
 }
 
 impl Crossing {
-    fn new(p: V, delta: V, origin: V, n: V, radius: f32, slop: f32, eps: f32) -> Option<Self> {
+    fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32, eps: f32) -> Option<Self> {
         let height = (p - origin).dot(n);
-        let gap = height - radius;
+        let gap = height - r;
         let closing = -delta.dot(n);
         if gap < -slop || closing <= 0. || gap - closing > slop {
             return None;
@@ -633,7 +644,7 @@ impl Crossing {
                     let a = m.vertices[ids[j] as usize];
                     let b = m.vertices[ids[(j + 1) % 3] as usize];
                     return n.cross(b - a).dot(self.path[1] - self.path[0]) > 0.
-                        && !admits(m, face, 3 + j, a, n);
+                        && m.concave(face, j);
                 }
                 face = m.neighbors[face][j] as usize;
             }
@@ -644,12 +655,13 @@ impl Crossing {
     fn visit(&mut self, m: &TriMesh3D, i: usize, tri: [V; 3], normal: V) {
         // Orient each edge about the same path point in binary64. Reversing
         // a shared edge negates both areas exactly, so the two triangles
-        // agree on the crossing time. Round only the final ratio.
+        // agree on the crossing time. Keep even intervals shorter than one
+        // binary32 step until the footprint and contact band intersect.
         let vertices = tri.map(Point::from);
         let path = self.path.map(Point::from);
         let n = Point::from(normal);
         let mut times = [Some(0.); 3];
-        let (mut enter, mut leave, mut edge) = (0.0f32, 1.0f32, 0);
+        let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
         for j in 0..3 {
             let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
             let [from, to] = path.map(|p| n.dot((a - p).cross(b - p)));
@@ -657,14 +669,14 @@ impl Crossing {
                 return;
             }
             if from < 0. {
-                let t = (from / (from - to)) as f32;
+                let t = from / (from - to);
                 times[j] = Some(t);
                 if t > enter {
                     enter = t;
                     edge = j;
                 }
             } else if to < 0. {
-                leave = leave.min((from / (from - to)) as f32);
+                leave = leave.min(from / (from - to));
             } else if from == 0. && to == 0. {
                 times[j] = None;
             }
@@ -672,7 +684,7 @@ impl Crossing {
                 return;
             }
         }
-        let [near, far] = self.band;
+        let [near, far] = self.band.map(f64::from);
         // At a vertex two edge constraints tie, or the path lies on one.
         let vertex = [edge, (edge + 1) % 3].into_iter().find(|&v| {
             let other = if v == edge { (edge + 2) % 3 } else { v };
@@ -686,7 +698,7 @@ impl Crossing {
         // The last entry before the band matters across a hole.
         let concave = match vertex {
             Some(v) => self.through_vertex(m, i, m.triangles[i][v], normal),
-            None => !admits(m, i, 3 + edge, tri[edge], normal),
+            None => m.concave(i, edge),
         };
         if enter < near {
             if enter > self.entry {
@@ -701,11 +713,12 @@ impl Crossing {
 
     fn point(&self) -> Option<V> {
         let t = if self.covered && self.concave {
-            self.band[0]
+            f64::from(self.band[0])
         } else {
             self.arrival?
         };
-        Some(self.path[0] + (self.path[1] - self.path[0]) * t)
+        let [a, b] = self.path.map(Point::from);
+        Some((a + (b - a) * t).to_vec())
     }
 }
 
@@ -766,19 +779,13 @@ pub(super) fn contact<const SOURCE: bool>(
     // The solver holds its anchors through all substeps. Include the
     // projected ends that can enter the contact band during this tick.
     let mut crossings = [None, None];
-    let pad = m.plane_eps.max(1e-5);
+    let [lo, hi] = m.spans[cluster];
+    let pad = hi - lo + (f32::EPSILON * hi.abs().max(lo.abs())).max(1e-5);
     if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
         if m.clusters.len() > 1 && rounded::spans_face(seg[1] - seg[0], normal) {
             for end in 0..2 {
-                crossings[end] = Crossing::new(
-                    seg[end],
-                    g.inverse_rotate(travel[end]),
-                    origin,
-                    normal,
-                    r,
-                    slop,
-                    pad,
-                );
+                let delta = g.inverse_rotate(travel[end]);
+                crossings[end] = Crossing::new(seg[end], delta, (origin, normal), r, slop, pad);
             }
         }
     }
