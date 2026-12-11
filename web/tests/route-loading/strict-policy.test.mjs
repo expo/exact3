@@ -629,13 +629,14 @@ test('the direct static handler sends the recorded document policy', async () =>
 test('the real host refuses invalid publication records', async () => {
   const path = site.out + '.json', original = readFileSync(path, 'utf8');
   try {
-    for (const defect of ['truncated', 'omitted', 'weakened', 'missing boot hash', 'added blob', 'empty inventory',
+    for (const defect of ['truncated', 'omitted', 'weakened', 'no framing limit', 'missing boot hash', 'added blob', 'empty inventory',
       'missing route table', 'missing document', 'missing continuation', 'missing template', 'missing import-map target']) {
       const envelope = JSON.parse(original);
       const policies = envelope.result.regions.policies;
       assert.ok(policies['index.html']);
       if (defect === 'omitted') delete policies['index.html'];
       if (defect === 'weakened') policies['index.html'] = "script-src 'self' 'unsafe-inline'";
+      if (defect === 'no framing limit') policies['index.html'] = policies['index.html'].split('; frame-ancestors')[0];
       if (defect === 'missing boot hash') {
         const html = readFileSync(join(site.out, 'index.html'), 'utf8');
         const [boot, ...other] = html.matchAll(/<script>([\s\S]*?)<\/script>/g);
@@ -1042,7 +1043,7 @@ component App
 async function walk(engine, reply, steps, {served = site, seed, press, waitUntil = 'load', violations = true, init, ready = waitUntil !== 'commit'} = {}) {
   const pressed = press && seedPress(served.out, press), loader = pressModule(served.out);
   const policy = served.regions.policies['index.html'];
-  assert.match(policy, /^script-src 'self'( 'sha256-[^']+'){2,}( blob:)?; worker-src 'none'$/);
+  assert.match(policy, /^script-src 'self'( 'sha256-[^']+'){2,}( blob:)?; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'$/);
   const digests = text => text.match(/'sha256-[^']+'/g).sort();
   for (const [file, recorded] of Object.entries(served.regions.policies)) {
     const html = readFileSync(join(served.out, file), 'utf8');
