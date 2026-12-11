@@ -525,3 +525,21 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
         .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
     assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
 }
+
+#[test]
+fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(!plain.contains("func notifyScrollRebalanceImages("));
+
+    let mut images_only = String::new();
+    SwiftHooks {
+        images: true,
+        appearance: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut images_only);
+    assert!(images_only.contains(
+        "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
+    ));
+}

@@ -16,6 +16,10 @@ final class SceneImageView: UIImageView {
   private var interest: (URL, UUID)?
   private var assetInterest: (NSString, UUID)?
   var hasActiveImageInterest: Bool { interest != nil }
+  var hasDeferredLazyLoad: Bool { deferredLazyLoad }
+  private var deferredLazyLoad = false
+  private var deferredLazySize: CGSize?
+  private var lazyLoading = false
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   private var pixels = CGSize.zero, natural = CGSize.zero
@@ -67,6 +71,9 @@ final class SceneImageView: UIImageView {
     fit = 0
     loader = nil
     onNatural = nil
+    deferredLazyLoad = false
+    deferredLazySize = nil
+    lazyLoading = false
     decodedOnMain = false
     authoredTint = nil
     tintColor = nil
@@ -94,6 +101,7 @@ final class SceneImageView: UIImageView {
   }
   func cancelImage() {
     cancelImageRequest()
+    (deferredLazyLoad, deferredLazySize) = (false, nil)
     (source, image, pixels, natural) = ("", nil, .zero, .zero)
   }
   #if BACK_GUARDS
@@ -117,13 +125,21 @@ final class SceneImageView: UIImageView {
   }
   func setImagePriority(_ priority: ImagePriority) {
     loadPriority = priority
-    if let (url, ticket) = interest { loader?.updatePriority(url, ticket, to: priority) }
+    if let (url, ticket) = interest {
+      loader?.updatePriority(url, ticket, to: priority)
+    } else if deferredLazyLoad && priority != .behind && kind != 2 {
+      deferredLazyLoad = false
+      let sz = deferredLazySize ?? bounds.size
+      deferredLazySize = nil
+      requestIfSized(true, in: sz)
+    }
   }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
-    loader: ImageLoader, initialSize: CGSize? = nil,
+    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,
     onNatural: ((CGSize?) -> Void)? = nil
   ) {
+    self.lazyLoading = lazy
     let refit = self.fit != fit
     self.onNatural = onNatural
     self.fit = fit
@@ -194,6 +210,13 @@ final class SceneImageView: UIImageView {
   }
   private func requestIfSized(_ changed: Bool, in points: CGSize) {
     guard let loader = loader, !source.isEmpty else { return }
+    if lazyLoading && loadPriority == .behind && kind == 0 && image == nil {
+      deferredLazyLoad = true
+      deferredLazySize = points
+      return
+    }
+    deferredLazyLoad = false
+    deferredLazySize = nil
     let scale = window?.screen.scale ?? UIScreen.main.scale
     let size = CGSize(
       width: max(1, ceil((points.width > 0 ? points.width : 512) * scale)),

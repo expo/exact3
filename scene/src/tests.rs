@@ -201,6 +201,8 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
     assert_eq!(flag::FIELDMULTILINE, 1 << 19);
     assert_eq!(flag::FIELDMULTILINE & flag::LAYOUTRTL, 0);
     assert!(SWIFT.contains("static let fieldMultiline: UInt32 = 1 << 19"));
+    assert_eq!(flag::IMAGELAZY, 1 << 20);
+    assert!(SWIFT.contains("static let imageLazy: UInt32 = 1 << 20"));
 
     let plan = contract::compile(
         r#"component App

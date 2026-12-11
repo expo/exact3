@@ -65,6 +65,11 @@ func rect(_ r: CGRect) -> [Double] {
         reportLaunchMark()
       }
       ticks += 1
+      if argument("--tree") == nil {
+        link.invalidate()
+        self.link = nil
+        return
+      }
       // Later ticks give the system time to present before the checks screenshot from outside.
       guard ticks >= 3, let controller = controller, let name = argument("--tree") else { return }
       #if ACCEPTANCE

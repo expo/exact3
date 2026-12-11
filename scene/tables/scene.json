@@ -62,7 +62,8 @@
     "fieldSubmit",
     "authoredInert",
     "layoutRtl",
-    "fieldMultiline"
+    "fieldMultiline",
+    "imageLazy"
   ],
   "roles": [
     {

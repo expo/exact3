@@ -54,11 +54,17 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
     let longhand = matches!(name, "column-count" | "column-rule-width");
     match &mut out {
         // An unset arm of a conditional class clears each expanded longhand.
-        Expr::None(_) => {},
+        Expr::None(_) => {}
         Expr::Str(text, span) if longhand => out = columns_longhand(name, text, *span)?,
-        Expr::Str(text, span) if name == "vertical-align" => out = vertical_align(text, *span)?[index].clone(),
+        Expr::Str(text, span) if name == "vertical-align" => {
+            out = vertical_align(text, *span)?[index].clone()
+        }
         Expr::Number(n, span) if name == "vertical-align" => {
-            out = if index == 0 { Expr::Str("baseline".into(), *span) } else { Expr::Number(*n, *span) };
+            out = if index == 0 {
+                Expr::Str("baseline".into(), *span)
+            } else {
+                Expr::Number(*n, *span)
+            };
         }
         Expr::Str(text, span) if name == "font" => out = font(text, *span)?[index].clone(),
         Expr::Str(text, span) if name.ends_with("-timeline") => {
@@ -66,9 +72,17 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         }
         Expr::Number(_, span) if name == "font" => return font("", *span).map(|_| out),
         Expr::Number(n, span) if name == "column-count" && *n < 1.0 => {
-            return err("lower-attr-value", "`column-count` is a positive integer or `auto`", *span);
+            return err(
+                "lower-attr-value",
+                "`column-count` is a positive integer or `auto`",
+                *span,
+            );
         }
-        _ if longhand && !matches!(value, Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }) => {}
+        _ if longhand
+            && !matches!(
+                value,
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
+            ) => {}
         Expr::Str(text, span) if name == "columns" => {
             out = columns(text, *span)?[index].clone();
         }
@@ -87,15 +101,25 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
         Expr::Str(text, span) => {
-            if name == "text-decoration" { out = Expr::Str(decoration(text, *span)?, *span); }
-            else {
+            if name == "text-decoration" {
+                out = Expr::Str(decoration(text, *span)?, *span);
+            } else {
                 let part = border(name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
-                out = if index.is_multiple_of(3) && exact_kernel_style::style::relative::named_length(&part).is_none() {
+                out = if index.is_multiple_of(3)
+                    && exact_kernel_style::style::relative::named_length(&part).is_none()
+                {
                     let pt = part.ends_with("pt");
-                    let value: f64 = part.strip_suffix("px").or_else(|| part.strip_suffix("pt")).unwrap_or(&part).parse().unwrap();
+                    let value: f64 = part
+                        .strip_suffix("px")
+                        .or_else(|| part.strip_suffix("pt"))
+                        .unwrap_or(&part)
+                        .parse()
+                        .unwrap();
                     Expr::Number(value * if pt { 4.0 / 3.0 } else { 1.0 }, *span)
-                } else { Expr::Str(part, *span) };
+                } else {
+                    Expr::Str(part, *span)
+                };
             }
         }
         // A number where CSS writes a shorthand string (for example, `border=0`).
@@ -107,9 +131,27 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
                 (true, false) => format!(", as CSS writes it: `\"{n}px solid -exact-separator\"`"),
                 _ => ", as CSS writes it".to_string(),
             };
-            return err("lower-css-shorthand", format!("`{name}`: `{n}` is a number, and a CSS shorthand is a string{like}"), *span);
+            return err(
+                "lower-css-shorthand",
+                format!("`{name}`: `{n}` is a number, and a CSS shorthand is a string{like}"),
+                *span,
+            );
         }
-        _ => return err("lower-css-shorthand", format!("`{name}` takes a literal CSS shorthand or a choice of literals; computed strings cannot be split into longhands"), value.span()),
+        _ => {
+            let hint = match name {
+                "border" => r#"; write the longhands (`border-width=1 border-style="solid" border-color=...`) or an inline literal choice (`border=(cond ? "1px solid #..." : "1px solid #...")`)"#.to_string(),
+                "border-top" | "border-right" | "border-bottom" | "border-left" => format!(
+                    r#"; write `{name}-width=1 {name}-style="solid" {name}-color=...` or an inline literal choice (`{name}=(cond ? "1px solid #..." : "1px solid #...")`)"#
+                ),
+                "column-rule" => r#"; write `column-rule-width=... column-rule-style="solid" column-rule-color=...` or an inline literal choice"#.to_string(),
+                _ => String::new(),
+            };
+            return err(
+                "lower-css-shorthand",
+                format!("`{name}` takes a literal CSS shorthand or a choice of literals; computed strings cannot be split into longhands{hint}"),
+                value.span(),
+            );
+        }
     }
     Ok(out)
 }

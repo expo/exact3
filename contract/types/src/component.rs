@@ -854,6 +854,13 @@ fn refine_element_handlers(
                 && !contract_syntax::text_input_type(&a.value)
         });
     for a in attrs {
+        if tag == "select" && a.name == "select" {
+            return err(
+                "type-handler-event",
+                "`select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)",
+                a.span,
+            );
+        }
         if handler_attr(&a.name) {
             let (name, args): (&str, &[Expr]) = match &a.value {
                 Expr::Ident(n, _) => (n, &[]),

@@ -863,3 +863,41 @@ component App
         "flag::FIELDMULTILINE must persist across incremental text updates"
     );
 }
+
+#[test]
+fn image_loading_lazy_projects_lazy_flag_while_eager_and_default_clear_it() {
+    let src = r#"
+component App:
+  view:
+    column width="100%" height="100%":
+      image "https://example.com/lazy.png" alt="Lazy" width=100 height=100 loading="lazy"
+      image "https://example.com/eager.png" alt="Eager" width=100 height=100 loading="eager"
+      image "https://example.com/default.png" alt="Default" width=100 height=100
+"#;
+    let plan = compile(src);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390.0, 844.0).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+
+    let (images, _) = engine.image_and_vector_rows().unwrap();
+    assert_eq!(images.len(), 3, "expected 3 images: {images:?}");
+    let by_src = |needle: &str| {
+        images
+            .iter()
+            .find(|r| r.source.contains(needle))
+            .unwrap_or_else(|| panic!("missing image {needle} in {images:?}"))
+    };
+    assert!(
+        by_src("lazy.png").lazy,
+        "loading=\"lazy\" must set ImageNodeRow::lazy"
+    );
+    assert!(
+        !by_src("eager.png").lazy,
+        "loading=\"eager\" must clear ImageNodeRow::lazy"
+    );
+    assert!(
+        !by_src("default.png").lazy,
+        "absent loading must clear ImageNodeRow::lazy"
+    );
+}

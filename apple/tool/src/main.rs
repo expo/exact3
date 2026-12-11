@@ -150,11 +150,20 @@ fn operation(args: &[String]) -> Result<Outcome> {
             i += 2;
             continue;
         }
-        if !["development", "reference", "core", "core-seed", "tier2"].contains(&arg) {
+        if ![
+            "development",
+            "reference",
+            "core",
+            "core-seed",
+            "tier2",
+            "--ibex-carrier",
+        ]
+        .contains(&arg)
+        {
             return Err(Failure::usage(
                 ids::CLI_UNKNOWN_FLAG,
                 format!(
-                    "unknown Apple build option {arg}; use --app <name|path>, development, reference, core, core-seed or tier2"
+                    "unknown Apple build option {arg}; use --app <name|path>, development, reference, core, core-seed, tier2 or --ibex-carrier"
                 ),
             ));
         }
@@ -163,11 +172,19 @@ fn operation(args: &[String]) -> Result<Outcome> {
     }
     match verb {
         Some("prebuild") => {
-            build::prebuild(simulator)?;
-            Ok(Outcome::new(
-                serde_json::json!({"prebuilt": true}),
-                "The Rust catalogue is prebuilt.",
-            ))
+            if flags.contains(&"--ibex-carrier") {
+                build::prebuild_ibex_carrier(simulator)?;
+                Ok(Outcome::new(
+                    serde_json::json!({"prebuilt": true, "ibexCarrier": true}),
+                    "The opt-in ibex-carrier archives are prebuilt.",
+                ))
+            } else {
+                build::prebuild(simulator)?;
+                Ok(Outcome::new(
+                    serde_json::json!({"prebuilt": true}),
+                    "The Rust catalogue is prebuilt.",
+                ))
+            }
         }
         Some("build") => {
             let named = |name: &str| flags.contains(&name);

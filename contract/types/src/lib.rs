@@ -942,11 +942,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     ids::check_eq(&ta, &tb, a.span(), b.span(), *span, shapes)?;
                     held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
-                        return err(
-                            "type-operand",
-                            format!("cannot compare `{ta}` with `{tb}`"),
-                            *span,
-                        );
+                        return Err(checks::option_compare_error(&ta, &tb, *span));
                     }
                     Ty::Bool
                 }

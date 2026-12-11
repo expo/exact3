@@ -517,7 +517,9 @@ fn link_and_finalize(
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
     // above 5% unexplained first-commit image growth, or on changed byte/memory cost.
     // Other Apple platforms get no argument: the reading is an iPhone's.
-    if ctx.launch_link {
+    // Simulator dyld_sim lacks the hardware shared-cache layout LLP 1177.013 measured and
+    // spends ~1.3-1.9s walking SafariServices' transitive closure on every launch (P9).
+    if !simulator && ctx.launch_link {
         for argument in ["-needed_framework", "SafariServices"] {
             args.extend(strings(&["-Xlinker", argument]));
         }

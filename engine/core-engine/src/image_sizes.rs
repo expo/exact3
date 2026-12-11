@@ -15,6 +15,7 @@ pub struct ImageNodeRow {
     pub fit: u32,
     pub tint: Option<[u32; 2]>,
     pub tint_role: Option<u8>,
+    pub lazy: bool,
 }
 
 /// Snapshot row for a mounted `Svg` / `SvgPart` node (`VectorPaint`).
@@ -184,6 +185,7 @@ where
                                     }),
                                 })
                             };
+                            let lazy = crate::carried::image_is_lazy(&row.properties);
                             images.push(ImageNodeRow {
                                 node,
                                 kind: img_kind,
@@ -191,6 +193,7 @@ where
                                 fit,
                                 tint,
                                 tint_role,
+                                lazy,
                             });
                         }
                     } else if matches!(kind, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart) {

@@ -1006,7 +1006,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         | "supportedInterfaceOrientations" => "orientationlock",
         "interactiveWidget" | "keyboardAvoidingView" | "keyboardAvoiding" => "interactive-widget",
         "secureTextEntry" => "type",
-        "onClick" | "onPress" => "press",
+        "click" | "on-click" | "onClick" | "onPress" | "tap" | "onTap" | "on-tap" => "press",
         "key" | "onKeyDown" => "keydown",
         // Web MIDI's handler properties (LLP 1125 D8).
         "onMIDIMessage" | "onmidimessage" | "midiMessage" => "midimessage",

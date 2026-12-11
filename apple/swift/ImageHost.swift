@@ -42,14 +42,17 @@ extension SessionView {
   }
 
   func scheduleImagePriorityRebalance() {
-    guard !imageLoader.flights.isEmpty, !imageLoader.priorityRebalancePending else { return }
+    let hasDeferred = views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
+    guard !imageLoader.flights.isEmpty || hasDeferred, !imageLoader.priorityRebalancePending else {
+      return
+    }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.imageLoader.priorityRebalancePending = false
-      guard !self.imageLoader.flights.isEmpty else { return }
       let port = self.contentRect
-      for case let view as SceneImageView in self.views.values where view.hasActiveImageInterest {
+      for case let view as SceneImageView in self.views.values
+      where view.hasActiveImageInterest || view.hasDeferredLazyLoad {
         let frame = view.window != nil ? view.convert(view.bounds, to: self) : view.frame
         view.setImagePriority(
           classifyImagePriority(frame: frame, contentRect: port, inWindow: view.window != nil))
@@ -100,15 +103,15 @@ extension SessionView {
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
       ? n.frame.size : nil
     view.recycledImage = false
-    let visibleRect = contentRect.insetBy(dx: -40, dy: -40)
-    let onScreen =
-      view.window != nil
-      ? visibleRect.intersects(view.convert(view.bounds, to: self))
-      : visibleRect.intersects(n.frame)
-    view.setImagePriority(onScreen ? .visible : .lookahead)
+    let lazy = n.flags & SceneFlag.imageLazy != 0
+    let frameInHost = view.window != nil ? view.convert(view.bounds, to: self) : n.frame
+    let mountPriority = classifyImagePriority(
+      frame: frameInHost, contentRect: contentRect, inWindow: true)
+    view.setImagePriority(
+      lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
-      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize
+      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy
     ) { [weak self, weak view] size in
       guard let self = self, let view = view, self.views[id] === view else { return }
       #if CANVAS

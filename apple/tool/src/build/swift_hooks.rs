@@ -1121,6 +1121,11 @@ impl SwiftHooks {
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
         }
+        if self.images && self.appearance {
+            out.push_str(
+                "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
+            );
+        }
         if self.worker_engine {
             out.push_str(row_raster::WORKER_ENGINE_HOOKS);
         }

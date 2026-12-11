@@ -1060,10 +1060,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
-            if let Some(translate::Binding::Paint(paint::PaintField::Border(side))) =
+            if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {
-                box_style.fixed_border_colours |= 1 << side;
+                if is_current {
+                    box_style.fixed_border_colours &= !(1 << side);
+                } else {
+                    box_style.fixed_border_colours |= 1 << side;
+                }
             } else if bindings[id.0 as usize].3
                 && b.kind == BindingKind::Style
                 && styles.is_some_and(|unit| {

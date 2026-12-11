@@ -324,6 +324,35 @@ impl Census {
                         .position(|n| n.handlers.iter().any(|h| h.0 as usize == id)),
                     _ => None,
                 });
+                if kind == "binding" {
+                    if let Some(bid) = id.filter(|&i| i < plan.bindings.len()) {
+                        let b = plan.binding(exact_plan::BindingsId(bid as u32));
+                        let label = match b.kind {
+                            exact_plan::BindingKind::Style => {
+                                exact_kernel_style::StyleId::from_bit(u32::from(b.id))
+                                    .map(|s| format!("style `{}` ({site})", s.name().replace('_', "-")))
+                            }
+                            exact_plan::BindingKind::Prop => {
+                                exact_kernel_style::PropId::from_wire(b.id)
+                                    .map(|p| format!("prop `{}` ({site})", p.name()))
+                            }
+                        };
+                        if let Some(label) = label {
+                            d.actual = Some(label);
+                        }
+                        if b.kind == exact_plan::BindingKind::Style
+                            && d.message
+                                .contains("replace the unbounded result with literal arms")
+                            && active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource)
+                        {
+                            d.fixes.push(exact_diag::Fix::command(
+                                "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
+                                exact_diag::Applicability::None,
+                                ["exact", "--static-web", "build", "APP", "--out", "DIRECTORY"],
+                            ));
+                        }
+                    }
+                }
                 d.range = d
                     .range
                     .or_else(|| {

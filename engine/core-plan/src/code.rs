@@ -301,8 +301,15 @@ mod domain {
         allow_identical_arms: bool,
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
-        let Some(slot) = direct(p.code(b.expr), Opcode::LoadSlot).map(SlotsId) else {
-            let mut r = exact_plan::bytes::Reader::new(p.code(b.expr));
+        let mut expr = b.expr;
+        for _ in 0..8 {
+            let Some(derive_id) = direct(p.code(expr), Opcode::LoadDerive) else {
+                break;
+            };
+            expr = p.derives.get(derive_id as usize)?.body;
+        }
+        let Some(slot) = direct(p.code(expr), Opcode::LoadSlot).map(SlotsId) else {
+            let mut r = exact_plan::bytes::Reader::new(p.code(expr));
             let mut steps = Vec::new();
             while !r.is_empty() {
                 let pc = r.position() as u64;

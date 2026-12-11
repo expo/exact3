@@ -430,9 +430,12 @@ fn convert_tables(
         let mut node: scene::Node =
             serde_json::from_value(serde_json::to_value(item.node).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        if image_nodes.contains_key(&node.node) {
+        if let Some(img) = image_nodes.get(&node.node) {
             node.kind = scene::Kind::Image as u32;
             node.flags |= scene::Kind::Image.flags();
+            if img.lazy {
+                node.flags |= scene::flag::IMAGELAZY;
+            }
         } else {
             node.kind = map_kind(node.kind);
         }

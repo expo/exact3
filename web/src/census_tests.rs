@@ -284,3 +284,47 @@ fn publication_reports_the_selected_site_closure() {
         "an omitted closure entry must fail the same coverage check"
     );
 }
+
+#[test]
+fn static_required_binding_names_authored_style_and_hints_resource_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"BindLabel","app":{"id":"dev.exact.bindlabel","name":"BindLabel"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"source loadColor() -> string:
+  url "https://example.com/color"
+
+component App:
+  resource c = loadColor() as shape string else empty()
+  view:
+    column background-color=c:
+      text "Hi"
+"#,
+    )
+    .unwrap();
+    let res = crate::build(&options(&app, &temp.path().join("out")));
+    assert_eq!(res.exit_code, 1, "{:?}", res.findings);
+    let d = res
+        .findings
+        .iter()
+        .find(|d| d.id == "web.static-required")
+        .expect("web.static-required finding");
+    let actual = d.actual.as_deref().unwrap_or("");
+    assert!(
+        actual.starts_with("style `background-color` (binding:"),
+        "expected authored style label in actual, got: {actual:?}"
+    );
+    assert!(
+        d.fixes.iter().any(|f| f
+            .title
+            .contains("Move style values out of `app.ts`/resources")),
+        "expected resource-to-derive fix hint, got: {:?}",
+        d.fixes
+    );
+}

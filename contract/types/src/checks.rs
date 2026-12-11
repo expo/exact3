@@ -1462,3 +1462,20 @@ pub(crate) fn option_field_error(
         span,
     }
 }
+
+pub(crate) fn option_compare_error(ta: &Ty, tb: &Ty, span: Span) -> TypeError {
+    let hint = match (ta, tb) {
+        (Ty::Option(inner), other) if inner.unify(other).is_some() => {
+            "; compare as options (`opt == some(val)`) or handle absence explicitly with `match opt:` / `case some(v): ...` / `case none: ...`"
+        }
+        (other, Ty::Option(inner)) if inner.unify(other).is_some() => {
+            "; compare as options (`some(val) == opt`) or handle absence explicitly with `match opt:` / `case some(v): ...` / `case none: ...`"
+        }
+        _ => "",
+    };
+    TypeError {
+        id: "type-operand",
+        message: format!("cannot compare `{ta}` with `{tb}`{hint}"),
+        span,
+    }
+}

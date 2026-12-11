@@ -139,7 +139,8 @@ fn launch_link_products() -> Result<()> {
             let plain_bytes = fs::read(&plain.executable).map_err(|e| e.to_string())?;
             let plain_path = out.join(format!("{name}.opted-out"));
             fs::write(&plain_path, &plain_bytes).map_err(|e| e.to_string())?;
-            for error in observe(&linked_path, true, plain.executable_bytes)?
+            let expected_linked = !simulator;
+            for error in observe(&linked_path, expected_linked, plain.executable_bytes)?
                 .into_iter()
                 .chain(observe(&plain_path, false, plain.executable_bytes)?)
             {
@@ -147,18 +148,21 @@ fn launch_link_products() -> Result<()> {
             }
             let header_delta =
                 command_bytes(&linked_bytes) as i64 - command_bytes(&plain_bytes) as i64;
-            if header_delta != 96 {
+            let expected_delta = if expected_linked { 96 } else { 0 };
+            if header_delta != expected_delta {
                 failures.push(format!(
-                    "{name}: load-command bytes changed by {header_delta}, expected 96"
+                    "{name}: load-command bytes changed by {header_delta}, expected {expected_delta}"
                 ));
             }
             // The opted-out executable is a real omitted-default mutation, read by the same check.
             assert!(observe(&plain_path, true, plain.executable_bytes)?
                 .iter()
                 .any(|e| e.contains("load command")));
-            assert!(observe(&linked_path, false, linked.executable_bytes)?
-                .iter()
-                .any(|e| e.contains("load command")));
+            if expected_linked {
+                assert!(observe(&linked_path, false, linked.executable_bytes)?
+                    .iter()
+                    .any(|e| e.contains("load command")));
+            }
             let unnamed = out.join(format!("{name}.uuid-free-seed"));
             fs::write(&unnamed, without_uuid(&linked_bytes)).map_err(|e| e.to_string())?;
             assert!(observe(&unnamed, true, linked.executable_bytes)?

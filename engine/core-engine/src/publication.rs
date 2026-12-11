@@ -1,4 +1,5 @@
 use super::*;
+use crate::carried::remove_rows;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -600,7 +601,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut next.tables.items[at].children);
-            remove_rows(&mut next.tables.sides, node);
+            crate::carried::remove_rows(&mut next.tables.sides, node);
             let host = HostRow::update(node, row, children).map_err(fault)?;
             #[cfg(exact_native)]
             if let Some(nav) = &mut next.nav {
@@ -717,7 +718,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &mut staged.rows,
                 &mut staged.removals,
             );
-            remove_rows(&mut fresh, node);
+            crate::carried::remove_rows(&mut fresh, node);
             core.table_work().count(|c| c.entries_compared += compared);
             if record != held.node {
                 staged.records.push((at, record));
@@ -989,6 +990,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if row.properties.flag(PropId::Inert as u16) == Some(true) {
                     flags |= exact_scene::flag::AUTHOREDINERT;
                 }
+                #[cfg(exact_canvas_images)]
+                if kind == Kind::Image && crate::carried::image_is_lazy(&row.properties) {
+                    flags |= exact_scene::flag::IMAGELAZY;
+                }
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),
@@ -996,26 +1001,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::Progress && SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
             state.0 &= !exact_scene::state::VALUED;
             state.1 = 0;
-            if let Some(value) = row.properties.owned(StringProperty::Value).map_err(fault)? {
-                let value = value.trim().parse::<f32>().ok().filter(|v| v.is_finite());
-                let max = row
-                    .properties
-                    .carried()
-                    .and_then(
-                        |set| match set.get(exact_core_plan::vocab::PropId::Max as u16) {
-                            Some(exact_core::scene_delta::columns::Value::Str(text)) => {
-                                text.try_string().ok().and_then(|t| {
-                                    t.trim().parse::<f32>().ok().filter(|v| v.is_finite())
-                                })
-                            }
-                            _ => None,
-                        },
-                    )
-                    .filter(|m| *m > 0.)
-                    .unwrap_or(1.);
-                let fraction = value.unwrap_or(0.).clamp(0., max) / max;
+            if let Some(scaled) =
+                crate::carried::progress_valued_state(&row.properties).map_err(fault)?
+            {
                 state.0 |= exact_scene::state::VALUED;
-                state.1 = (f64::from(fraction * 1e6) + 0.5) as u32;
+                state.1 = scaled;
             }
         }
         if flags & exact_scene::flag::SCROLLS != 0 && site.clips && !host.children.is_empty() {
@@ -1501,17 +1491,4 @@ pub(super) fn apply_back_guards(
         let guarded = entry_back_guarded(reader, &slot_of, entry.node, entry.outlet);
         *entry = entry.with_back_guarded(guarded);
     }
-}
-
-/// Remove every side row keyed by `node`, in each table the scene declares for this target.
-fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
-    struct Remove<'s>(&'s mut exact_scene::Sides, u64);
-    impl exact_scene::Visit for Remove<'_> {
-        fn side<R: exact_scene::Side>(&mut self) {
-            if R::BY_NODE {
-                R::of_mut(self.0).remove(&self.1);
-            }
-        }
-    }
-    exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }

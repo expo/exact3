@@ -158,6 +158,13 @@ pub(crate) fn control(
         );
     }
     if tag == "select" {
+        if let Some(a) = attrs.iter().find(|a| a.name == "select") {
+            return err(
+                "lower-attr-tag",
+                "`select` uses `change=handler` when an option is chosen; `select=` is text selection",
+                a.span,
+            );
+        }
         if let Some(a) = attrs
             .iter()
             .find(|a| matches!(a.name.as_str(), "type" | "checked" | "name"))

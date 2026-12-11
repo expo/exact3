@@ -18,7 +18,10 @@ final class SceneScroll: SceneScrollBase {
   var hasClipMask = false
   var hasFocusableChildren = false
   override var bounds: CGRect {
-    didSet { if hasClipMask || bounds.size != oldValue.size { host?.clip(UInt32(tag), self) } }
+    didSet {
+      if hasClipMask || bounds.size != oldValue.size { host?.clip(UInt32(tag), self) }
+      if bounds.origin != oldValue.origin, let host { notifyScrollRebalanceImages(host) }
+    }
   }
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -624,3 +627,5 @@ private func refreshMaterialAppearanceHook<T: UIView>(_: T) {}
 private func boxShadowFaceHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func refreshBoxShadowAppearanceHook<T: UIView>(_: T) {}
+@inline(__always)
+private func notifyScrollRebalanceImages<T: UIView>(_: T) {}

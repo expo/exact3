@@ -141,6 +141,7 @@ grow = [
   [2, "Skip click event metadata for routed range inputs in web/src/resource.rs so keyboard slider events attach oninput cleanly."],
   [791, "Replace body-wide has_concat heuristic in web/src/assets.rs::dynamic_asset_sources with field-, case-, use-, and stack-aware bytecode flow (preserving ternary local fallbacks, dynamic query/fragment suffixes, toString/toLowerCase/toUpperCase, Map/Filter end-of-callback jumps, compiled component props and scoped action-prop chains, slot_arm frames, lazy action analysis, and record-field precision without collecting unrelated fields or HTTP request args)."],
   [47, "Surface contract lower-width-padding warnings in static-web build output/result and admit read-only single-route searchParam resource apps without a dummy action."],
+  [29, "Resolve opaque binding:<id> sites in web.static-required diagnostics to authored style/prop names and add resource-to-derive fix hint in web/src/census.rs."],
 ]
 
 [[piece]]
@@ -387,6 +388,7 @@ grow = [
   [55, "Refine TransformHost fast-path pixel-only transform check and avoid redundant layer comparisons."],
   [103, "Enable off-main CoreEngine worker for image-bearing virtualized lists via exact_worker_image_sizes and add velocity-scaled RowRaster guard band + in-place live tile refresh during active scrolling."],
   [100, "Preserve bounded detached in-flight remote image downloads into decoded/disk cache on scroll-past, order hero assets ahead of thumbnails, and defer off-screen remote warming during fast scrolling."],
+  [72, "Defer off-screen loading=lazy UIKit image fetches via SceneFlag.imageLazy with scroll rebalance hook, gate SafariServices launchLink to device builds, invalidate FrameObserver without --tree, and add opt-in prebuild --ibex-carrier."],
 ]
 
 [[piece]]
@@ -604,6 +606,7 @@ grow = [
   [70, "Optimize core-eval stack-buffered concat and integer to_string, preallocate eval stack, direct parse_translate_parts_open in paint.rs, and reuse Sides scratch in update_in_place."],
   [58, "Admit LayoutKind::WebView in set_intrinsic_size and update auto-height WebView leaf sizing in engine/core and engine/core-layout (LLP 1253.002)."],
   [36, "Project carried PropId::MenuPlacement and PropId::AccessibilityKeyShortcuts into Table::MenuCommand rows in engine/core-engine/src/publication.rs (LLP 1253.001)."],
+  [39, "Unwrap direct LoadDerive chains in core-plan code::domain::values, track PaintValue::Current per side in fixed_border_colours, and project PropId::Loading=lazy onto flag::IMAGELAZY / ImageNodeRow::lazy."],
 ]
 
 [[piece]]

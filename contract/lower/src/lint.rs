@@ -101,8 +101,8 @@ fn logical(name: &str) -> Option<String> {
         .find_map(|b| name.strip_prefix(b).map(|r| (b, r)))?;
     let side = |s: &str| format!("`{base}-{s}`");
     Some(match rest {
-        "-block" => format!("{} and {}", side("top"), side("bottom")),
-        "-inline" => format!(
+        "-block" | "-y" => format!("{} and {}", side("top"), side("bottom")),
+        "-inline" | "-x" => format!(
             "{} and {} in a left-to-right flow",
             side("left"),
             side("right")
@@ -920,6 +920,14 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
         "border-collapse" => Some(
             "; tables use the separated model: `border-spacing=0` puts the cells edge to edge, and a \
              `border-bottom` on each cell draws a rule between rows"
+                .into(),
+        ),
+        "word-break" => Some(
+            r#"; `word-break` is not admitted: use `overflow-wrap="break-word"` to wrap only words wider than their line, or `overflow-wrap="anywhere"` for URLs and tokens (unlike CSS `word-break: break-all`, `break-word` preserves ordinary word boundaries)"#
+                .into(),
+        ),
+        "decoding" => Some(
+            "; `decoding` is not authored: hosts decode images off the main thread automatically"
                 .into(),
         ),
         // No `::marker` (CSS Lists 3 §3): every list is `list-style: none`, which is taken

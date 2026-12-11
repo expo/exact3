@@ -18,7 +18,7 @@ use exact_plan::{NodesId, Plan, StrId};
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(crate::paint::PaintField),
+    Paint(crate::paint::PaintField, bool),
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -129,12 +129,15 @@ fn binding_in<const SELECT: u32>(
             let value = resolve_theme_literal(plan, links.theme, value);
             match styles?(plan, binding, &value)? {
                 crate::Declaration::Shadows(_) => {
-                    Some(Binding::Paint(crate::paint::PaintField::Shadows))
+                    Some(Binding::Paint(crate::paint::PaintField::Shadows, false))
                 }
                 crate::Declaration::EmptyShadow | crate::Declaration::Clear => {
                     Some(Binding::NoLayout)
                 }
-                crate::Declaration::Paint(op) => Some(Binding::Paint(op.field)),
+                crate::Declaration::Paint(op) => Some(Binding::Paint(
+                    op.field,
+                    matches!(op.value, crate::paint::PaintValue::Current),
+                )),
                 _ => None,
             }
         }
@@ -394,7 +397,7 @@ pub(super) fn scene<const SELECT: u32>(
                 })
                 .ok_or(key)?
             {
-                Binding::NoLayout | Binding::Paint(_) => {}
+                Binding::NoLayout | Binding::Paint(..) => {}
                 Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {

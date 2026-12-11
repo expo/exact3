@@ -574,6 +574,55 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
+/// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).
+pub(crate) fn image_is_lazy(props: &exact_core::scene_delta::Properties) -> bool {
+    props.carried().is_some_and(|set| {
+        matches!(
+            set.get(exact_core_plan::vocab::PropId::Loading as u16),
+            Some(exact_core::scene_delta::columns::Value::Str(text))
+                if text.try_string().is_ok_and(|s| s.eq_ignore_ascii_case("lazy"))
+        )
+    })
+}
+
+/// Computes the scaled `fraction * 1e6` state word for `Kind::Progress` nodes.
+pub(crate) fn progress_valued_state(
+    props: &exact_core::scene_delta::Properties,
+) -> Result<Option<u32>, exact_core::CoreFault> {
+    let Some(value) = props.owned(exact_core::scene_delta::StringProperty::Value)? else {
+        return Ok(None);
+    };
+    let value = value.trim().parse::<f32>().ok().filter(|v| v.is_finite());
+    let max = props
+        .carried()
+        .and_then(
+            |set| match set.get(exact_core_plan::vocab::PropId::Max as u16) {
+                Some(exact_core::scene_delta::columns::Value::Str(text)) => text
+                    .try_string()
+                    .ok()
+                    .and_then(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite())),
+                _ => None,
+            },
+        )
+        .filter(|m| *m > 0.)
+        .unwrap_or(1.);
+    let fraction = value.unwrap_or(0.).clamp(0., max) / max;
+    Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
+}
+
+/// Remove every side row keyed by `node`, in each table the scene declares for this target.
+pub(super) fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
+    struct Remove<'s>(&'s mut exact_scene::Sides, u64);
+    impl exact_scene::Visit for Remove<'_> {
+        fn side<R: exact_scene::Side>(&mut self) {
+            if R::BY_NODE {
+                R::of_mut(self.0).remove(&self.1);
+            }
+        }
+    }
+    exact_scene::each_side(&mut Remove(sides, u64::from(node)));
+}
+
 #[cfg(all(test, exact_native))]
 mod material_tests {
     use super::*;

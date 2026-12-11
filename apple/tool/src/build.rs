@@ -31,6 +31,20 @@ pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
 
+/// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
+/// Never run during default `prebuild` so pure Contract+Rust users pay zero Ibex build cost.
+pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
+    let target = catalogue::target(simulator);
+    for (catalogue, piece) in [
+        ("rust-native", "session"),
+        ("rust-native", "shown"),
+        ("rust-native", "images_shown"),
+    ] {
+        swift_hooks::optional_feature_session_archive(target, catalogue, piece, false, true)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare_catalogue(simulator: bool) -> Result<PathBuf> {
     catalogue::prepare(simulator)
 }

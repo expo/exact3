@@ -25,6 +25,33 @@ fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() 
         Some(&1),
         "W1 seed arm with currentcolor must trigger paint.border-current-colour on iOS: {seed_missing:?}"
     );
+
+    // Closed derive border-color overriding shorthand `border="1px solid"` admits on iOS.
+    let via_derive = r##"component App
+  state picked = false
+  derive line = picked ? "#1C1B19" : "#E6E1D9"
+  view
+    view width=80 height=40 border="1px solid" border-color=line
+"##;
+    let derive_plan = contract::compile(via_derive).unwrap();
+    let derive_missing = ios_links.admit(&derive_plan).unwrap().missing;
+    assert!(
+        !derive_missing.contains_key("paint.border-current-colour"),
+        "border=\"1px solid\" overridden by closed-arm derive border-color must admit on iOS: {derive_missing:?}"
+    );
+
+    // W1 seed: `border="1px solid"` alone (without explicit border-color) must still refuse.
+    let bare_shorthand = r##"component App
+  view
+    view width=80 height=40 border="1px solid"
+"##;
+    let bare_plan = contract::compile(bare_shorthand).unwrap();
+    let bare_missing = ios_links.admit(&bare_plan).unwrap().missing;
+    assert_eq!(
+        bare_missing.get("paint.border-current-colour"),
+        Some(&1),
+        "bare border=\"1px solid\" with implicit currentcolor must refuse on iOS: {bare_missing:?}"
+    );
 }
 
 #[test]
