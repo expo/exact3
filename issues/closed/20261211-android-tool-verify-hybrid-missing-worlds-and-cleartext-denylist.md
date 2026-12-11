@@ -1,6 +1,7 @@
 # `android/tool` `verify-hybrid` omits `vector-swarm` and `chronobounce` from isolation checks and uses a fail-open cleartext denylist
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Consolidated all five in-tree embedded worlds (`plant-life`, `vector-swarm`, `chronobounce`, `drift`, `greybox`) into a single `BUILT_IN_WORLDS` table in `android/tool/src/hybrid_verify.rs` shared by both shader-bundle verification and `check_surface_world_isolation`, and updated `check_cleartext` to reuse `verify::attribute` with a fail-closed allowlist (`[] | ["false"]`) that refuses `@bool/...` references, raw `aapt2` boolean encodings (`(type 0x12)0xffffffff`), and duplicate `<application>` elements. Verified by `hybrid_verify_tests` in `exact-android-tool`.
 **Systems:** android/tool (`src/hybrid_verify.rs`, `src/verify.rs`), android/hybrid (`build.sh`)
 **Author:** audit
 **Date:** 2026-12-11

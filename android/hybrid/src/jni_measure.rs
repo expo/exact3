@@ -93,6 +93,50 @@ pub(crate) fn guarded_measure<O: MeasureOps>(
     }
 }
 
+/// Minimal operations required to invoke `AuthFenceWaker.onAuthFenceWake()` safely across JNI.
+pub(crate) trait WakeOps {
+    fn invoke_wake(&mut self);
+    fn exception_pending(&mut self) -> bool;
+    fn clear_exception(&mut self);
+}
+
+/// Invoke `onAuthFenceWake()` and clear any pending Java exception before returning to the
+/// enclosing JNI call (`press`, `text`, `open`, etc.) so CheckJNI never aborts on subsequent
+/// JNI calls in the same native frame.
+pub(crate) fn guarded_wake<O: WakeOps>(ops: &mut O) -> bool {
+    ops.invoke_wake();
+    if ops.exception_pending() {
+        ops.clear_exception();
+        return false;
+    }
+    true
+}
+
+/// Host-testable model of scoped JNI thread attachment (`ScopedEnv::attach` / `Drop`).
+pub(crate) trait VmAttachOps {
+    type Env: Copy;
+    fn get_env(&mut self) -> Option<Self::Env>;
+    fn attach_current_thread(&mut self) -> Option<Self::Env>;
+    fn detach_current_thread(&mut self);
+}
+
+/// Run `f` with a live JNI env, attaching transiently if the current thread was not already
+/// attached and detaching before returning so Rust worker threads never leak attachments.
+pub(crate) fn with_scoped_env<V: VmAttachOps, R>(
+    vm: &mut V,
+    f: impl FnOnce(&mut V, V::Env) -> R,
+) -> Option<R> {
+    let (env, attached) = match vm.get_env() {
+        Some(env) => (env, false),
+        None => (vm.attach_current_thread()?, true),
+    };
+    let out = f(vm, env);
+    if attached {
+        vm.detach_current_thread();
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +297,130 @@ mod tests {
                 Some(sample)
             );
         }
+    }
+
+    #[test]
+    fn jni_wake_box_clears_pending_exception_and_scoped_env_detaches_transient_threads() {
+        // 1. Throwing onAuthFenceWake() must clear the pending JNI exception before returning.
+        struct FakeWake {
+            throws: bool,
+            pending: bool,
+            cleared: usize,
+            invoked: usize,
+        }
+        impl WakeOps for FakeWake {
+            fn invoke_wake(&mut self) {
+                self.invoked += 1;
+                if self.throws {
+                    self.pending = true;
+                }
+            }
+            fn exception_pending(&mut self) -> bool {
+                self.pending
+            }
+            fn clear_exception(&mut self) {
+                self.cleared += 1;
+                self.pending = false;
+            }
+        }
+        let mut throwing = FakeWake {
+            throws: true,
+            pending: false,
+            cleared: 0,
+            invoked: 0,
+        };
+        assert!(!guarded_wake(&mut throwing));
+        assert_eq!(throwing.invoked, 1);
+        assert_eq!(throwing.cleared, 1);
+        assert!(!throwing.pending);
+
+        let mut clean = FakeWake {
+            throws: false,
+            pending: false,
+            cleared: 0,
+            invoked: 0,
+        };
+        assert!(guarded_wake(&mut clean));
+        assert_eq!(clean.invoked, 1);
+        assert_eq!(clean.cleared, 0);
+        assert!(!clean.pending);
+
+        // 2. ScopedEnv attaches transiently on unattached threads and always detaches on drop,
+        //    while leaving already-attached threads attached.
+        struct FakeVm {
+            already_attached: bool,
+            attaches: usize,
+            detaches: usize,
+            active_attached: bool,
+        }
+        impl VmAttachOps for FakeVm {
+            type Env = usize;
+            fn get_env(&mut self) -> Option<Self::Env> {
+                if self.already_attached {
+                    Some(0x1000)
+                } else {
+                    None
+                }
+            }
+            fn attach_current_thread(&mut self) -> Option<Self::Env> {
+                self.attaches += 1;
+                self.active_attached = true;
+                Some(0x2000)
+            }
+            fn detach_current_thread(&mut self) {
+                assert!(self.active_attached, "detach called without active attach");
+                self.detaches += 1;
+                self.active_attached = false;
+            }
+        }
+
+        // Already-attached thread: no attach, no detach.
+        let mut attached_vm = FakeVm {
+            already_attached: true,
+            attaches: 0,
+            detaches: 0,
+            active_attached: false,
+        };
+        let env_ptr = with_scoped_env(&mut attached_vm, |_, env| env).unwrap();
+        assert_eq!(env_ptr, 0x1000);
+        assert_eq!(attached_vm.attaches, 0);
+        assert_eq!(attached_vm.detaches, 0);
+
+        // Unattached Rust worker thread: attaches once, executes body, then detaches once.
+        let mut worker_vm = FakeVm {
+            already_attached: false,
+            attaches: 0,
+            detaches: 0,
+            active_attached: false,
+        };
+        let mut saw_attached_inside = false;
+        let worker_env = with_scoped_env(&mut worker_vm, |vm, env| {
+            saw_attached_inside = vm.active_attached;
+            env
+        })
+        .unwrap();
+        assert_eq!(worker_env, 0x2000);
+        assert!(saw_attached_inside);
+        assert_eq!(worker_vm.attaches, 1);
+        assert_eq!(worker_vm.detaches, 1);
+        assert!(!worker_vm.active_attached);
+
+        // 3. Source contracts: jni.rs uses ScopedEnv with VM_DETACH_CURRENT_THREAD (index 5)
+        //    instead of leaking current_env, and jni/window.rs uses guarded_wake + ScopedEnv::attach
+        //    in both wake() and Drop.
+        let jni_src = include_str!("jni.rs");
+        let win_src = include_str!("jni/window.rs");
+        assert!(jni_src.contains("const VM_DETACH_CURRENT_THREAD: usize = 5;"));
+        assert!(jni_src.contains("pub(super) struct ScopedEnv"));
+        assert!(!jni_src.contains("unsafe fn current_env("));
+        assert!(win_src.contains("guarded_wake(&mut ops)"));
+        let drop_start = win_src.find("impl Drop for JniWakeBox").expect("Drop impl");
+        let drop_end = drop_start + win_src[drop_start..].find("#[no_mangle]").unwrap();
+        let drop_body = &win_src[drop_start..drop_end];
+        assert!(
+            drop_body.contains("ScopedEnv::attach(self.vm)")
+                && drop_body.contains("delete_global_ref(guard.raw(), self.global_ref)"),
+            "JniWakeBox::drop must transiently attach via ScopedEnv to release global_ref: {drop_body}"
+        );
     }
 }

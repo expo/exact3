@@ -422,7 +422,7 @@ class ExactActivity : Activity() {
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
         scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        scene.videoClearHook = { videoHost.clear() }
+        scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
         dialogHost = ExactDialogHost(
             activity = this,
             scene = scene,
@@ -1103,11 +1103,13 @@ class ExactActivity : Activity() {
         if (pendingWorldPosts.isNotEmpty() && !worldRetryScheduled) {
             worldRetryScheduled = true
             runOnUiThread {
-                canvasView.postOnAnimation {
-                    owner.execute {
-                        worldRetryScheduled = false
-                        if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
-                            drainOwner()
+                if (activityDestroyed || !::canvasView.isInitialized) {
+                    owner.execute { worldRetryScheduled = false }
+                } else {
+                    canvasView.postOnAnimation {
+                        owner.execute {
+                            worldRetryScheduled = false
+                            if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) drainOwner()
                         }
                     }
                 }

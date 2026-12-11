@@ -52,6 +52,48 @@ const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
 
+struct BuiltInWorld {
+    stem: &'static str,
+    crate_package: &'static str,
+    symbol_prefix: &'static str,
+    uses_world_bake_example: bool,
+}
+
+/// Single authoritative table of all in-tree embedded Android worlds (`P11`, `P15`), shared
+/// between shader-bundle verification and cross-world symbol-isolation checks.
+const BUILT_IN_WORLDS: [BuiltInWorld; 5] = [
+    BuiltInWorld {
+        stem: "plant-life",
+        crate_package: "exact-game-plant-life",
+        symbol_prefix: "exact_game_plant_life::",
+        uses_world_bake_example: true,
+    },
+    BuiltInWorld {
+        stem: "vector-swarm",
+        crate_package: "exact-game-vector-swarm",
+        symbol_prefix: "exact_game_vector_swarm::",
+        uses_world_bake_example: true,
+    },
+    BuiltInWorld {
+        stem: "chronobounce",
+        crate_package: "chronobounce",
+        symbol_prefix: "chronobounce::",
+        uses_world_bake_example: true,
+    },
+    BuiltInWorld {
+        stem: "drift",
+        crate_package: "exact-game-drift",
+        symbol_prefix: "exact_game_drift::",
+        uses_world_bake_example: false,
+    },
+    BuiltInWorld {
+        stem: "greybox",
+        crate_package: "exact-game-greybox",
+        symbol_prefix: "exact_game_greybox::",
+        uses_world_bake_example: false,
+    },
+];
+
 /// Options for [`verify_hybrid_apk`].
 #[derive(Clone, Debug, Default)]
 pub struct HybridVerifyOptions {
@@ -152,13 +194,11 @@ impl HybridTools for LiveTools<'_> {
         assets: Option<(&str, &[u8])>,
     ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
-        if matches!(world, "plant-life" | "vector-swarm" | "chronobounce") {
-            let pkg = match world {
-                "plant-life" => "exact-game-plant-life",
-                "vector-swarm" => "exact-game-vector-swarm",
-                "chronobounce" => "chronobounce",
-                _ => unreachable!(),
-            };
+        if let Some(spec) = BUILT_IN_WORLDS
+            .iter()
+            .find(|spec| spec.stem == world && spec.uses_world_bake_example)
+        {
+            let pkg = spec.crate_package;
             let assets_path = match assets {
                 Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
                 None => None,
@@ -276,7 +316,7 @@ const SURFACE_DEV_GUARDS: [&str; 5] = [
 ];
 
 /// Verify that an app-specific `libexact_surface.so` does not leak unrelated in-tree
-/// worlds (`drift`/`greybox`/`plant-life`) or `exact_apple_world` (LLP 1225.001 D1/D2).
+/// worlds or `exact_apple_world` (LLP 1225.001 D1/D2).
 pub(crate) fn check_surface_world_isolation(expected_world: &str, symbols: &str) -> Result<()> {
     if symbols.contains("exact_apple_world::") {
         return Err(
@@ -284,15 +324,11 @@ pub(crate) fn check_surface_world_isolation(expected_world: &str, symbols: &str)
                 .into(),
         );
     }
-    let built_in_worlds = [
-        ("plant-life", "exact_game_plant_life::"),
-        ("drift", "exact_game_drift::"),
-        ("greybox", "exact_game_greybox::"),
-    ];
-    for (stem, prefix) in built_in_worlds {
-        if stem != expected_world && symbols.contains(prefix) {
+    for spec in &BUILT_IN_WORLDS {
+        if spec.stem != expected_world && symbols.contains(spec.symbol_prefix) {
             return Err(format!(
-                "libexact_surface.so for world {expected_world:?} leaked unrelated world symbol prefix {prefix} (violates P9 per-app world table isolation, LLP 1225.001 D2)"
+                "libexact_surface.so for world {expected_world:?} leaked unrelated world symbol prefix {} (violates P9 per-app world table isolation, LLP 1225.001 D2)",
+                spec.symbol_prefix
             ));
         }
     }
@@ -390,26 +426,21 @@ pub(crate) fn check_platform_needed(entry_name: &str, dynamic: &str) -> Result<(
     Ok(())
 }
 
-/// Refuse `android:usesCleartextTraffic="true"` on `<application>` unless explicitly opted in.
+/// Refuse any non-allowlisted `android:usesCleartextTraffic` value on `<application>` unless
+/// explicitly opted in. Uses `verify::attribute` so duplicate `<application>` elements, resource
+/// references (`@bool/...`), and raw `aapt2` boolean encodings (`(type 0x12)0xffffffff`) all fail
+/// closed (`P13`).
 pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
-    let mut lines = tree.lines();
-    let application = lines.find(|line| line.starts_with("      E: application "));
-    let cleartext: Vec<_> = lines
-        .by_ref()
-        .take_while(|line| line.starts_with("        A: "))
-        .filter_map(|line| {
-            line.strip_prefix(
-                "        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=",
-            )
-        })
-        .collect();
-    if application.is_none() {
-        return Err("AndroidManifest.xml is missing <application>; rebuild the manifest".into());
-    }
-    if !allow_cleartext && cleartext.iter().any(|v| *v == "true") {
-        return Err(
-            "release hybrid APK enables android:usesCleartextTraffic=true; omit cleartext traffic or pass --allow-cleartext for local dev".into(),
-        );
+    let values = verify::attribute(
+        tree,
+        "      E: application ",
+        "usesCleartextTraffic(0x010104ec)",
+    )
+    .ok_or("AndroidManifest.xml must declare exactly one <application>; rebuild the manifest")?;
+    if !allow_cleartext && !matches!(values.as_slice(), [] | ["false"]) {
+        return Err(format!(
+            "release hybrid APK declares non-false android:usesCleartextTraffic ({values:?}); omit cleartext traffic or pass --allow-cleartext for local dev"
+        ));
     }
     Ok(())
 }

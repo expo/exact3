@@ -255,10 +255,10 @@ fn android_piece_ceilings_are_independent() {
         // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
         // and bundled .mp4/.m4v verification (+38, LLP 1042) and bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019) grow android/tool;
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
-        ("android", 2879, false),
-        ("android/tool", 3550, false),
+        ("android", 2892, false),
+        ("android/tool", 3574, false),
         ("android/hello", 85, true),
-        ("android/shell", 5119, false),
+        ("android/shell", 5208, false),
     ] {
         let row = pieces
             .iter()

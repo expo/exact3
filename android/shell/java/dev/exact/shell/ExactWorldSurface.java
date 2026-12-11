@@ -85,6 +85,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private long nextHolder = 0;
     private long handle = 0;
     private volatile boolean ready = false;
+    private volatile boolean destroyed = false;
     private boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
@@ -108,8 +109,11 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
         view = new SurfaceView(activity);
         view.getHolder().addCallback(this);
         view.setOnTouchListener((surface, event) -> {
+            if (destroyed || activity.isDestroyed() || activity.isFinishing()) {
+                return false;
+            }
             synchronized (handleLock) {
-                return ready && handle != 0 && nativeTouch(handle, event);
+                return !destroyed && ready && handle != 0 && nativeTouch(handle, event);
             }
         });
         if (Build.VERSION.SDK_INT >= 30) {
@@ -160,8 +164,11 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private void onNativeStatus(String failure) {
         activity.getMainExecutor().execute(() -> {
             if (failure == null) {
-                if (activity.isDestroyed() || activity.isFinishing()) return;
-                ready = true;
+                if (destroyed || activity.isDestroyed() || activity.isFinishing()) return;
+                synchronized (handleLock) {
+                    if (destroyed || handle == 0) return;
+                    ready = true;
+                }
                 listener.onReady();
             } else {
                 ready = false;
@@ -206,12 +213,13 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     }
 
     private void drainHaptics() {
+        if (destroyed || activity.isDestroyed() || activity.isFinishing()) return;
         int count;
         synchronized (handleLock) {
-            if (handle == 0 || !ready) return;
+            if (destroyed || handle == 0 || !ready) return;
             count = nativeTakeHaptics(handle, hapticKinds, hapticIntensities, hapticSharpnesses);
         }
-        if (count <= 0) return;
+        if (count <= 0 || destroyed || activity.isDestroyed() || activity.isFinishing()) return;
         SurfaceView target = view;
         for (int i = 0; i < count; i++) {
             dispatchHaptic(target, hapticKinds[i], hapticIntensities[i]);
@@ -313,11 +321,14 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     }
 
     public void onDestroy() {
+        destroyed = true;
+        ready = false;
         if (view != null) {
             view.setOnApplyWindowInsetsListener(null);
             view.setOnTouchListener(null);
         }
         synchronized (handleLock) {
+            ready = false;
             if (handle != 0) handle = nativeDestroy(handle);
         }
     }
@@ -335,14 +346,20 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     }
 
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (destroyed || activity.isDestroyed() || activity.isFinishing()) {
+            return false;
+        }
         synchronized (handleLock) {
-            return ready && handle != 0 && nativeKey(handle, event);
+            return !destroyed && ready && handle != 0 && nativeKey(handle, event);
         }
     }
 
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (destroyed || activity.isDestroyed() || activity.isFinishing()) {
+            return false;
+        }
         synchronized (handleLock) {
-            return ready && handle != 0 && nativeGenericMotion(handle, event);
+            return !destroyed && ready && handle != 0 && nativeGenericMotion(handle, event);
         }
     }
 }

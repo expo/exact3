@@ -308,6 +308,39 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     assert!(real.contains("planPreparedPlayback"));
     assert!(real.contains("collectVideoPaintOrder"));
     assert!(real.contains("VideoPositionStore"));
+    assert!(real.contains("computeVideoStackZ"));
+    assert!(real.contains("formatVideoErrorLog"));
+    assert!(real.contains("formatVideoSetupErrorLog"));
+    assert!(
+        !real.contains("rootLayout.removeViewAt("),
+        "ExactVideoHost.syncStackOrder must not detach live TextureViews via removeViewAt"
+    );
+    assert!(
+        !real.contains("src=${spec.src}") && !real.contains("${e.message}"),
+        "ExactVideoHost must never log raw video URLs or raw exception messages"
+    );
+    // Error listener must call releasePlayer(binding) to avoid leaking MediaCodec instances.
+    let err_start = real
+        .find("mp.setOnErrorListener")
+        .expect("MediaPlayer onErrorListener");
+    let err_end = err_start
+        + real[err_start..]
+            .find("binding.player = mp")
+            .expect("onErrorListener end");
+    assert!(
+        real[err_start..err_end].contains("releasePlayer(binding)"),
+        "MediaPlayer onErrorListener must call releasePlayer(binding) to release codecs"
+    );
+    // clear() on whole deltas must preserve savedPositions (only resetAll()/onDestroy() wipe them).
+    let clear_start = real.find("fun clear()").expect("clear()");
+    let clear_end = clear_start
+        + real[clear_start..]
+            .find("fun resetAll()")
+            .expect("resetAll()");
+    assert!(
+        !real[clear_start..clear_end].contains("savedPositions.clear()"),
+        "ExactVideoHost.clear() must preserve savedPositions across whole deltas"
+    );
     assert!(build_sh.contains("--has-video"));
     assert!(build_sh.contains("--cfg exact_video"));
     assert!(build_sh.contains("-0 .mp4"));

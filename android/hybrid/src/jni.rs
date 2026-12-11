@@ -79,6 +79,7 @@ const FN_GET_STRING_REGION: usize = 220;
 
 // JNIInvokeInterface function table indices.
 const VM_ATTACH_CURRENT_THREAD: usize = 4;
+const VM_DETACH_CURRENT_THREAD: usize = 5;
 const VM_GET_ENV: usize = 6;
 
 #[inline]
@@ -223,19 +224,58 @@ unsafe fn new_string_array(env: JNIEnv, items: &[String]) -> JObjectArray {
     arr
 }
 
-unsafe fn current_env(vm: JavaVM) -> Option<JNIEnv> {
-    let mut env: *mut c_void = ptr::null_mut();
-    let get: extern "C" fn(JavaVM, *mut *mut c_void, JInt) -> JInt =
-        std::mem::transmute(vm_fn(vm, VM_GET_ENV));
-    if get(vm, &mut env, JNI_VERSION_1_6) == JNI_OK && !env.is_null() {
-        return Some(env.cast());
+/// Scoped JNI attachment guard: attaches the current thread transiently when it is not
+/// already attached to `vm`, and detaches it on drop so Rust worker threads never leak
+/// JVM thread attachments.
+pub(super) struct ScopedEnv {
+    vm: JavaVM,
+    env: JNIEnv,
+    attached_by_guard: bool,
+}
+
+impl ScopedEnv {
+    pub(super) unsafe fn attach(vm: JavaVM) -> Option<Self> {
+        if vm.is_null() {
+            return None;
+        }
+        let mut env: *mut c_void = ptr::null_mut();
+        let get: extern "C" fn(JavaVM, *mut *mut c_void, JInt) -> JInt =
+            std::mem::transmute(vm_fn(vm, VM_GET_ENV));
+        if get(vm, &mut env, JNI_VERSION_1_6) == JNI_OK && !env.is_null() {
+            return Some(Self {
+                vm,
+                env: env.cast(),
+                attached_by_guard: false,
+            });
+        }
+        let attach: extern "C" fn(JavaVM, *mut *mut c_void, *mut c_void) -> JInt =
+            std::mem::transmute(vm_fn(vm, VM_ATTACH_CURRENT_THREAD));
+        if attach(vm, &mut env, ptr::null_mut()) == JNI_OK && !env.is_null() {
+            return Some(Self {
+                vm,
+                env: env.cast(),
+                attached_by_guard: true,
+            });
+        }
+        None
     }
-    let attach: extern "C" fn(JavaVM, *mut *mut c_void, *mut c_void) -> JInt =
-        std::mem::transmute(vm_fn(vm, VM_ATTACH_CURRENT_THREAD));
-    if attach(vm, &mut env, ptr::null_mut()) == JNI_OK && !env.is_null() {
-        return Some(env.cast());
+
+    #[inline]
+    pub(super) fn raw(&self) -> JNIEnv {
+        self.env
     }
-    None
+}
+
+impl Drop for ScopedEnv {
+    fn drop(&mut self) {
+        if self.attached_by_guard {
+            unsafe {
+                let detach: extern "C" fn(JavaVM) -> JInt =
+                    std::mem::transmute(vm_fn(self.vm, VM_DETACH_CURRENT_THREAD));
+                let _ = detach(self.vm);
+            }
+        }
+    }
 }
 
 struct JniMeasure {
@@ -386,10 +426,13 @@ impl AndroidMeasure for JniMeasure {
             }
         }
         unsafe {
-            let Some(env) = current_env(self.vm) else {
+            let Some(guard) = ScopedEnv::attach(self.vm) else {
                 return crate::jni_measure::fallback_metrics(font_size);
             };
-            let mut ops = LiveJniMeasureOps { env, owner: self };
+            let mut ops = LiveJniMeasureOps {
+                env: guard.raw(),
+                owner: self,
+            };
             crate::jni_measure::guarded_measure(
                 &mut ops,
                 text,
@@ -408,9 +451,9 @@ impl AndroidMeasure for JniMeasure {
 impl Drop for JniMeasure {
     fn drop(&mut self) {
         unsafe {
-            if let Some(env) = current_env(self.vm) {
-                delete_global_ref(env, self.measurer);
-                delete_global_ref(env, self.out_arr);
+            if let Some(guard) = ScopedEnv::attach(self.vm) {
+                delete_global_ref(guard.raw(), self.measurer);
+                delete_global_ref(guard.raw(), self.out_arr);
             }
         }
     }

@@ -669,10 +669,82 @@ fn seeded_hybrid_verify_refuses_non_world_key_and_cross_world_symbol_leaks() {
     let err = check_surface_world_isolation("plant-life", &leaked_greybox).unwrap_err();
     assert!(err.contains("exact_game_greybox::"), "{err}");
 
+    let leaked_vector_swarm =
+        format!("{clean}0000000000003150 t exact_game_vector_swarm::hosted_world\n");
+    let err = check_surface_world_isolation("plant-life", &leaked_vector_swarm).unwrap_err();
+    assert!(err.contains("exact_game_vector_swarm::"), "{err}");
+
+    let leaked_chronobounce = format!("{clean}0000000000003180 t chronobounce::hosted_world\n");
+    let err = check_surface_world_isolation("plant-life", &leaked_chronobounce).unwrap_err();
+    assert!(err.contains("chronobounce::"), "{err}");
+
+    // Each of the 5 worlds admits its own symbols while refusing any of the other 4 worlds.
+    let all_five = [
+        ("plant-life", "exact_game_plant_life::hosted_world"),
+        ("vector-swarm", "exact_game_vector_swarm::hosted_world"),
+        ("chronobounce", "chronobounce::hosted_world"),
+        ("drift", "exact_game_drift::hosted_from_args"),
+        ("greybox", "exact_game_greybox::hosted_from_args"),
+    ];
+    for (stem, own_sym) in all_five {
+        let ok_syms = format!("0000 T JNI_OnLoad\n0001 t {own_sym}\n");
+        assert!(
+            check_surface_world_isolation(stem, &ok_syms).is_ok(),
+            "world {stem} must accept its own symbol {own_sym}"
+        );
+        for (other_stem, other_sym) in all_five {
+            if other_stem == stem {
+                continue;
+            }
+            let mixed = format!("{ok_syms}0002 t {other_sym}\n");
+            assert!(
+                check_surface_world_isolation(stem, &mixed).is_err(),
+                "world {stem} must refuse leaked symbol {other_sym} from {other_stem}"
+            );
+        }
+    }
+
     let leaked_apple =
         format!("{clean}0000000000003200 t exact_apple_world::ffi::exact_world_mount\n");
     let err = check_surface_world_isolation("plant-life", &leaked_apple).unwrap_err();
     assert!(err.contains("exact_apple_world"), "{err}");
+}
+
+#[test]
+fn seeded_check_cleartext_fails_closed_on_bool_ref_raw_aapt2_and_duplicate_application() {
+    let base = "N: android=http://schemas.android.com/apk/res/android (line=1)\n  E: manifest (line=1)\n      E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=false\n";
+    let explicit_false = format!(
+        "{base}        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=false\n"
+    );
+    assert!(check_cleartext(base, false).is_ok());
+    assert!(check_cleartext(&explicit_false, false).is_ok());
+
+    // Fail closed on literal true, @bool resource reference, raw aapt2 boolean encodings,
+    // and duplicate <application> elements when allow_cleartext is false.
+    let bool_ref = format!(
+        "{base}        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=@0x7f030001\n"
+    );
+    let raw_true = format!(
+        "{base}        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=(type 0x12)0xffffffff\n"
+    );
+    let dup_app = format!(
+        "{base}      E: application (line=9)\n        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=true\n"
+    );
+    for (label, tree) in [
+        ("@bool resource ref", &bool_ref),
+        ("raw aapt2 boolean true", &raw_true),
+        ("duplicate application", &dup_app),
+    ] {
+        assert!(
+            check_cleartext(tree, false).is_err(),
+            "{label} must fail closed when allow_cleartext=false"
+        );
+    }
+    // Duplicate <application> fails closed even when allow_cleartext=true (malformed manifest).
+    assert!(check_cleartext(&dup_app, true).is_err());
+    // Explicit allow_cleartext=true admits @bool and raw true on a single <application>.
+    assert!(check_cleartext(&bool_ref, true).is_ok());
+    assert!(check_cleartext(&raw_true, true).is_ok());
 }
 
 #[test]

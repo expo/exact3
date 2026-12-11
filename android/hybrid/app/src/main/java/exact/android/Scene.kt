@@ -284,7 +284,7 @@ class SceneState {
     var gesturesVersion: Int = 0
     var entriesChanged: Boolean = true
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
-    var videoClearHook: (() -> Unit)? = null
+    var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
     var dialogClearHook: (() -> Unit)? = null
 
@@ -326,7 +326,7 @@ class SceneState {
         dirtyVisual.clear()
         dirtyPos.clear()
         tier2.clear()
-        videoClearHook?.invoke()
+        videoClearHook?.invoke(true)
         dialogClearHook?.invoke()
         editableChanged = true
         gesturesChanged = true
@@ -365,7 +365,7 @@ class SceneState {
             reorderLists.clear()
             reorderHandles.clear()
             tier2.clear()
-            videoClearHook?.invoke()
+            videoClearHook?.invoke(false)
             dialogClearHook?.invoke()
         } else {
             for (id in removedIds) {

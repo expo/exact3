@@ -42,7 +42,8 @@ object AndroidHybridRegressionTest {
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
-        println("AndroidHybridRegressionTest: all 4 suites passed")
+        testWorldHostDistinguishesUnattachedFromClosed()
+        println("AndroidHybridRegressionTest: all 5 suites passed")
     }
 
     private fun buildMinimalSceneDeltaPrefix(whole: Boolean = true): ByteBuffer {
@@ -233,5 +234,53 @@ object AndroidHybridRegressionTest {
         requireEquals(false, backoff422.permanent, "422 decode failure must not permanently suppress retries")
         val backoff404 = ImageStore.nextHttpFailureBackoff(null, 404, nowMs = 1_000L)
         requireEquals(true, backoff404.permanent, "404 remains permanent")
+    }
+
+    private fun testWorldHostDistinguishesUnattachedFromClosed() {
+        // Before attach(), postMessage("world", ...) must return POST_FULL (queued for retry),
+        // NEVER POST_CLOSED (which would drop initial boot messages permanently).
+        val host = ExactWorldHost()
+        requireEquals(
+            ExactWorldHost.POST_FULL,
+            host.postMessage("world", "boot-ping"),
+            "unattached ExactWorldHost queues world posts via POST_FULL",
+        )
+        requireEquals(
+            ExactWorldHost.POST_ACCEPTED,
+            host.postMessage("other", "ignored"),
+            "non-world target accepted without blocking",
+        )
+
+        // Pure state-machine checks across all lifecycle states.
+        requireEquals(
+            ExactWorldHost.POST_FULL,
+            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_UNATTACHED, null),
+            "STATE_UNATTACHED returns POST_FULL",
+        )
+        var forwarded = 0
+        requireEquals(
+            ExactWorldHost.POST_ACCEPTED,
+            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_ATTACHED) {
+                forwarded++
+                ExactWorldHost.POST_ACCEPTED
+            },
+            "STATE_ATTACHED forwards to surface",
+        )
+        requireEquals(1, forwarded, "attached surface postMessage invoked once")
+        requireEquals(
+            ExactWorldHost.POST_CLOSED,
+            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_CLOSED) {
+                throw AssertionError("closed host must not call surface")
+            },
+            "STATE_CLOSED returns POST_CLOSED without calling surface",
+        )
+
+        // After onDestroy(), host transitions to permanently closed and returns POST_CLOSED.
+        host.onDestroy()
+        requireEquals(
+            ExactWorldHost.POST_CLOSED,
+            host.postMessage("world", "late-ping"),
+            "destroyed ExactWorldHost returns POST_CLOSED",
+        )
     }
 }

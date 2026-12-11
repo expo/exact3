@@ -1,6 +1,7 @@
 # `android/hybrid` `JniWakeBox::wake` misses JNI exception check/clear and `current_env` leaks attached threads
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced `current_env` in `android/hybrid/src/jni.rs` with RAII `ScopedEnv` (calling `DetachCurrentThread` at `VM_DETACH_CURRENT_THREAD = 5` on drop whenever a thread was attached transiently), routed `JniWakeBox::wake()` through `jni_measure::guarded_wake` so any pending Java exception from `onAuthFenceWake()` is checked and cleared immediately, and updated `JniWakeBox::drop` to attach transiently via `ScopedEnv::attach` before calling `delete_global_ref`. Verified by `exact_android::jni_measure::tests::jni_wake_box_clears_pending_exception_and_scoped_env_detaches_transient_threads` and `cargo check --target aarch64-linux-android` under `--cfg exact_core_product`.
 **Systems:** android/hybrid (`src/jni/window.rs`, `src/jni.rs`)
 **Author:** audit
 **Date:** 2026-12-11

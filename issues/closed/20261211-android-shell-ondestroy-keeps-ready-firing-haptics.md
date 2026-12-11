@@ -1,6 +1,7 @@
 # `android/shell` `ExactWorldSurface.onDestroy()` leaves `ready = true` while `handle` is retained, firing haptics on destroyed Activity
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added a `volatile boolean destroyed` flag to `ExactWorldSurface.java`, cleared `ready = false` (both before and inside `synchronized (handleLock)`) in `onDestroy()` even when `nativeDestroy` retains the native handle for a late `surfaceDestroyed()`, and guarded `drainHaptics()`, `onNativeStatus()`, touch, key, and generic-motion callbacks with `destroyed || activity.isDestroyed() || activity.isFinishing()`. Verified by `android/shell/tests/boundary.rs::world_surface_ondestroy_clears_ready_and_guards_haptics_and_input`.
 **Systems:** android/shell (`java/dev/exact/shell/ExactWorldSurface.java`, `src/android.rs`)
 **Author:** audit
 **Date:** 2026-12-11

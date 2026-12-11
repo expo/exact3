@@ -1,6 +1,7 @@
 # `android/hybrid` boot-order race drops initial `postMessage(..., "world")` before `worldHost.attach()`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Tracked explicit `STATE_UNATTACHED` / `STATE_ATTACHED` / `STATE_CLOSED` lifecycle states in `ExactWorldHost` under `stateLock` so `postMessage("world", ...)` returns `POST_FULL` before `attach()` completes (queueing boot messages in `ExactActivity.pendingWorldPosts`) and `POST_CLOSED` only after permanent close or missing `world.name`, published `surface` before `host.attachTo(rootLayout)` with an immediate `onWake()`, and guarded `ExactActivity`'s retry callback against uninitialized `canvasView` or destroyed state. Verified by `AndroidHybridRegressionTest::testWorldHostDistinguishesUnattachedFromClosed`.
 **Systems:** android/hybrid (`world/ExactWorldHost.kt`, `ExactActivity.kt`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1,6 +1,7 @@
 # `android/hybrid` `ExactVideoHost` clears saved positions on `whole` deltas, recreates players on Z-reorder, leaks codecs on error, and logs raw URLs
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `ExactVideoHost.clear()` to preserve `savedPositions` across `whole` deltas while adding `ExactVideoHost.resetAll()` for decode-failure hard resets (`Scene.kt` / `ExactActivity.kt`), replaced `removeViewAt`/`addView` Z-reordering in `syncStackOrder` with strictly negative `View.z` ordering (`computeVideoStackZ`) so live `TextureView` surfaces never detach, called `releasePlayer(binding)` in `MediaPlayer.setOnErrorListener` and setup error cleanup to prevent `MediaCodec` leaks, and redacted URLs and raw exception messages from error logs (`formatVideoErrorLog` / `formatVideoSetupErrorLog`). Verified by `VideoCanvasTest` and `android/hybrid/tests/video.rs`.
 **Systems:** android/hybrid (`video/ExactVideoHost.kt`, `Scene.kt`)
 **Author:** audit
 **Date:** 2026-12-11

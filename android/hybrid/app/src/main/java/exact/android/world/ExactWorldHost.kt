@@ -18,8 +18,34 @@ internal class ExactWorldHost {
         const val POST_FULL: Int = ExactWorldSurface.POST_FULL
         const val POST_OVERSIZED: Int = ExactWorldSurface.POST_OVERSIZED
         const val POST_CLOSED: Int = ExactWorldSurface.POST_CLOSED
+
+        internal const val STATE_UNATTACHED = 0
+        internal const val STATE_ATTACHED = 1
+        internal const val STATE_CLOSED = 2
+
+        /**
+         * Map lifecycle state + optional surface post result into the wire outcome:
+         * - While unattached (before `attach()` finishes), return `POST_FULL` so callers
+         *   queue initial messages in `pendingWorldPosts` until `attach()` / `onReady()` wakes them.
+         * - Once permanently closed (no world asset, attach failure, or `onDestroy()`), return
+         *   `POST_CLOSED`.
+         */
+        internal fun resolvePostStatus(
+            target: String,
+            state: Int,
+            surfacePost: (() -> Int)?,
+        ): Int {
+            if (target != "world") return POST_ACCEPTED
+            return when (state) {
+                STATE_ATTACHED -> surfacePost?.invoke() ?: POST_CLOSED
+                STATE_UNATTACHED -> POST_FULL
+                else -> POST_CLOSED
+            }
+        }
     }
 
+    private val stateLock = Any()
+    @Volatile private var state: Int = STATE_UNATTACHED
     @Volatile private var surface: ExactWorldSurface? = null
     @Volatile private var latestJson: String? = null
 
@@ -33,9 +59,13 @@ internal class ExactWorldHost {
         val game = try {
             activity.assets.open("world.name").bufferedReader().use { it.readText().trim() }
         } catch (_: Throwable) {
+            markClosedAndWake(onWake)
             return
         }
-        if (game.isEmpty()) return
+        if (game.isEmpty()) {
+            markClosedAndWake(onWake)
+            return
+        }
         canvasView.passThroughUnclaimedTouches = true
         val host = ExactWorldSurface(
             activity,
@@ -57,15 +87,43 @@ internal class ExactWorldHost {
                 }
             },
         )
+        val destroyedDuringAttach = synchronized(stateLock) {
+            if (state == STATE_CLOSED) {
+                true
+            } else {
+                surface = host
+                state = STATE_ATTACHED
+                false
+            }
+        }
+        if (destroyedDuringAttach) {
+            host.onDestroy()
+            return
+        }
         host.attachTo(rootLayout)
-        surface = host
+        // Wake the owner thread so any boot messages queued while unattached flush immediately.
+        onWake()
+    }
+
+    private fun markClosedAndWake(onWake: () -> Unit) {
+        synchronized(stateLock) {
+            state = STATE_CLOSED
+            surface = null
+        }
+        onWake()
     }
 
     fun latestRecord(): String? = latestJson
 
     fun postMessage(target: String, text: String): Int {
         if (target != "world") return POST_ACCEPTED
-        return surface?.postMessage(text) ?: POST_CLOSED
+        val currentState: Int
+        val currentSurface: ExactWorldSurface?
+        synchronized(stateLock) {
+            currentState = state
+            currentSurface = surface
+        }
+        return resolvePostStatus(target, currentState, currentSurface?.let { s -> { s.postMessage(text) } })
     }
 
     fun onStart() {
@@ -85,8 +143,12 @@ internal class ExactWorldHost {
     }
 
     fun onDestroy() {
-        val old = surface
-        surface = null
+        val old = synchronized(stateLock) {
+            state = STATE_CLOSED
+            val prev = surface
+            surface = null
+            prev
+        }
         old?.onDestroy()
     }
 

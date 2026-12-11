@@ -94,6 +94,11 @@ internal class ExactVideoHost(
         }
         specs.clear()
         ancestors.clear()
+    }
+
+    /** Full reset used on decode failure before requesting a fresh snapshot. */
+    fun resetAll() {
+        clear()
         savedPositions.clear()
     }
 
@@ -281,20 +286,21 @@ internal class ExactVideoHost(
     }
 
     private fun syncStackOrder(live: Set<Int>) {
-        if (bindings.size <= 1) return
-        var targetIndex = 0
+        if (bindings.isEmpty()) return
+        val desiredOrder = ArrayList<Int>(bindings.size)
         for (id in paintOrder) {
-            if (!live.contains(id)) continue
-            val view = bindings[id]?.view ?: continue
-            val currentIndex = rootLayout.indexOfChild(view)
-            val canvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
-            val desired = targetIndex.coerceAtMost((canvasIndex - 1).coerceAtLeast(0))
-            if (currentIndex >= 0 && currentIndex != desired) {
-                rootLayout.removeViewAt(currentIndex)
-                val nextCanvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
-                rootLayout.addView(view, desired.coerceAtMost(nextCanvasIndex))
+            if (live.contains(id) && bindings.containsKey(id)) {
+                desiredOrder.add(id)
             }
-            targetIndex++
+        }
+        if (desiredOrder.isEmpty()) return
+        val zPlan = computeVideoStackZ(desiredOrder)
+        for (id in desiredOrder) {
+            val view = bindings[id]?.view ?: continue
+            val z = zPlan[id] ?: continue
+            if (view.z != z) {
+                view.z = z
+            }
         }
     }
 
@@ -637,19 +643,23 @@ internal class ExactVideoHost(
                 }
             }
             mp.setOnErrorListener { player, what, extra ->
-                android.util.Log.w("Exact", "video playback error what=$what extra=$extra src=${spec.src}")
+                android.util.Log.w("Exact", formatVideoErrorLog(binding.nodeId, what, extra, spec.bundled))
                 if (binding.player === player) {
-                    binding.prepared = false
+                    releasePlayer(binding)
                 }
                 true
             }
             binding.player = mp
             mp.prepareAsync()
         } catch (e: Throwable) {
-            android.util.Log.w("Exact", "video setup failed src=${spec.src}: ${e.message}")
-            try {
-                mp.release()
-            } catch (_: Throwable) {
+            android.util.Log.w("Exact", formatVideoSetupErrorLog(binding.nodeId, spec.bundled, e))
+            if (binding.player === mp) {
+                releasePlayer(binding)
+            } else {
+                try {
+                    mp.release()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -866,6 +876,34 @@ internal class ExactVideoHost(
 
     internal companion object {
         const val VIDEO_TAIL_MAGIC: Int = 0x45585644
+
+        /**
+         * Assign strictly increasing negative `View.z` values in paint order so visible video
+         * `TextureView`s reorder without `removeViewAt`/`addView` detaching surfaces while
+         * staying behind `ExactCanvasView` (`z = 0f`).
+         */
+        fun computeVideoStackZ(orderedLiveIds: List<Int>): Map<Int, Float> {
+            val count = orderedLiveIds.size
+            if (count == 0) return emptyMap()
+            val out = LinkedHashMap<Int, Float>(count)
+            for (i in 0 until count) {
+                out[orderedLiveIds[i]] = -(count - i).toFloat()
+            }
+            return out
+        }
+
+        /** Privacy-safe log formatter for playback errors: omits raw URLs and query tokens. */
+        fun formatVideoErrorLog(nodeId: Int, what: Int, extra: Int, bundled: Boolean): String {
+            val sourceKind = if (bundled) "bundled" else "remote"
+            return "video playback error node=$nodeId source=$sourceKind what=$what extra=$extra"
+        }
+
+        /** Privacy-safe log formatter for player setup failures: omits raw URLs and exception messages. */
+        fun formatVideoSetupErrorLog(nodeId: Int, bundled: Boolean, err: Throwable): String {
+            val sourceKind = if (bundled) "bundled" else "remote"
+            val kind = err.javaClass.simpleName.ifEmpty { "Throwable" }
+            return "video setup failed node=$nodeId source=$sourceKind error=$kind"
+        }
 
         /**
          * Punch `PorterDuff.Mode.CLEAR` holes for visible descendant videos into the enclosing

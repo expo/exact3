@@ -4,12 +4,12 @@
 
 #![cfg(exact_core_product)]
 
-use super::raw::{new_byte_array, read_byte_array, throw_refusal};
+use super::raw::{exception_pending, new_byte_array, read_byte_array, throw_refusal};
 use super::{
-    call_void_method_a, current_env, delete_global_ref, delete_local_ref, env_fn, get_method_id,
-    get_object_class, new_global_ref, new_string_array, read_jstring, try_read_jstring, vm_fn,
-    JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv, JObject, JObjectArray,
-    JString, JavaVM, JniMeasure, FN_GET_JAVA_VM, JNI_OK, JNI_VERSION_1_6, VM_GET_ENV,
+    call_void_method_a, clear_exception, delete_global_ref, delete_local_ref, env_fn,
+    get_method_id, get_object_class, new_global_ref, new_string_array, read_jstring,
+    try_read_jstring, JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv,
+    JObject, JObjectArray, JString, JavaVM, JniMeasure, ScopedEnv, FN_GET_JAVA_VM, JNI_OK,
 };
 use crate::Session;
 use exact_engine_api::{SafeAreaInsets, Viewport};
@@ -36,13 +36,26 @@ impl JniWakeBox {
             return None;
         }
         let cls = get_object_class(env, wake_obj);
+        if cls.is_null() || exception_pending(env) {
+            if exception_pending(env) {
+                clear_exception(env);
+            }
+            delete_local_ref(env, cls);
+            return None;
+        }
         let method = get_method_id(env, cls, b"onAuthFenceWake\0", b"()V\0");
         delete_local_ref(env, cls);
-        if method.is_null() {
+        if method.is_null() || exception_pending(env) {
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             return None;
         }
         let global_ref = new_global_ref(env, wake_obj);
-        if global_ref.is_null() {
+        if global_ref.is_null() || exception_pending(env) {
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             return None;
         }
         Some(Self {
@@ -53,9 +66,35 @@ impl JniWakeBox {
     }
 
     fn wake(&self) {
+        struct LiveWakeOps<'a> {
+            env: JNIEnv,
+            owner: &'a JniWakeBox,
+        }
+        impl crate::jni_measure::WakeOps for LiveWakeOps<'_> {
+            fn invoke_wake(&mut self) {
+                unsafe {
+                    call_void_method_a(
+                        self.env,
+                        self.owner.global_ref,
+                        self.owner.method,
+                        ptr::null(),
+                    );
+                }
+            }
+            fn exception_pending(&mut self) -> bool {
+                unsafe { exception_pending(self.env) }
+            }
+            fn clear_exception(&mut self) {
+                unsafe { clear_exception(self.env) };
+            }
+        }
         unsafe {
-            if let Some(env) = current_env(self.vm) {
-                call_void_method_a(env, self.global_ref, self.method, ptr::null());
+            if let Some(guard) = ScopedEnv::attach(self.vm) {
+                let mut ops = LiveWakeOps {
+                    env: guard.raw(),
+                    owner: self,
+                };
+                crate::jni_measure::guarded_wake(&mut ops);
             }
         }
     }
@@ -64,11 +103,8 @@ impl JniWakeBox {
 impl Drop for JniWakeBox {
     fn drop(&mut self) {
         unsafe {
-            let mut env: JNIEnv = ptr::null();
-            let get_env: extern "C" fn(JavaVM, *mut JNIEnv, JInt) -> JInt =
-                std::mem::transmute(vm_fn(self.vm, VM_GET_ENV));
-            if get_env(self.vm, &mut env, JNI_VERSION_1_6) == JNI_OK && !env.is_null() {
-                delete_global_ref(env, self.global_ref);
+            if let Some(guard) = ScopedEnv::attach(self.vm) {
+                delete_global_ref(guard.raw(), self.global_ref);
             }
         }
     }

@@ -5,6 +5,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Session-owned Android shell wrapper for opt-in signed OTA delivery and crash rollback
@@ -70,18 +71,18 @@ public final class ExactDelivery implements AutoCloseable {
 
     private static native void nativeDestroy(long handle);
 
-    private volatile long handle;
+    private final AtomicLong handle;
 
     public ExactDelivery(long appHandle, byte[] configJson) {
         this(appHandle, configJson, 0L);
     }
 
     public ExactDelivery(long appHandle, byte[] configJson, long priorOsBootId) {
-        this.handle = nativeOpen(appHandle, configJson, priorOsBootId);
+        this.handle = new AtomicLong(nativeOpen(appHandle, configJson, priorOsBootId));
     }
 
     private ExactDelivery(long handle) {
-        this.handle = handle;
+        this.handle = new AtomicLong(handle);
     }
 
     public static ExactDelivery fromBootstrap(
@@ -169,26 +170,34 @@ public final class ExactDelivery implements AutoCloseable {
             throws IOException {
         File download = File.createTempFile("exact-blob-", ".part", directory);
         try {
-            OutputStream out = new FileOutputStream(download);
-            try {
-                byte[] chunk = new byte[CHUNK_BYTES];
-                long total = 0;
-                for (int read = body.read(chunk); read != -1; read = body.read(chunk)) {
-                    total += read;
-                    if (total > declaredBytes) {
-                        throw new IOException(
-                                "blob " + digestSha256 + " exceeds its signed " + declaredBytes
-                                        + " bytes");
-                    }
-                    out.write(chunk, 0, read);
-                }
-            } finally {
-                out.close();
-            }
+            copyBoundedBlob(digestSha256, declaredBytes, body, new FileOutputStream(download));
             stageBlobFile(sequence, manifestSha256, digestSha256, download);
         } finally {
             // A file that cannot be deleted stays in the caller's cache directory.
             download.delete();
+        }
+    }
+
+    /**
+     * Copy {@code body} into {@code sink} using try-with-resources so any {@link IOException}
+     * raised by {@code sink.close()} is attached as suppressed rather than masking the primary
+     * read or oversize {@link IOException}.
+     */
+    static void copyBoundedBlob(
+            String digestSha256, long declaredBytes, InputStream body, OutputStream sink)
+            throws IOException {
+        try (OutputStream out = sink) {
+            byte[] chunk = new byte[CHUNK_BYTES];
+            long total = 0;
+            for (int read = body.read(chunk); read != -1; read = body.read(chunk)) {
+                total += read;
+                if (total > declaredBytes) {
+                    throw new IOException(
+                            "blob " + digestSha256 + " exceeds its signed " + declaredBytes
+                                    + " bytes");
+                }
+                out.write(chunk, 0, read);
+            }
         }
     }
 
@@ -202,16 +211,20 @@ public final class ExactDelivery implements AutoCloseable {
     }
 
     private long requireOpen() {
-        if (handle == 0L) {
+        long raw = handle.get();
+        if (raw == 0L) {
             throw new IllegalStateException("ExactDelivery is closed");
         }
-        return handle;
+        return raw;
+    }
+
+    static boolean claimClose(AtomicLong slot) {
+        return slot.getAndSet(0L) != 0L;
     }
 
     @Override
     public void close() {
-        long raw = handle;
-        handle = 0L;
+        long raw = handle.getAndSet(0L);
         if (raw != 0L) {
             nativeDestroy(raw);
         }

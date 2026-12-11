@@ -2,6 +2,7 @@ use exact_android_shell::boundary::{BOUNDARY_ENTRIES, BOUNDARY_FINGERPRINT};
 
 const JAVA: &str = include_str!("../java/dev/exact/shell/ExactSurfaceActivity.java");
 const WORLD_SURFACE_JAVA: &str = include_str!("../java/dev/exact/shell/ExactWorldSurface.java");
+const WORLD_GLYPHS_JAVA: &str = include_str!("../java/dev/exact/shell/ExactWorldGlyphs.java");
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod jvm;
@@ -123,5 +124,77 @@ fn world_surface_haptics_stay_zero_permission_and_ensure_glyphs_avoids_handle_lo
     assert!(
         eg_body.contains("synchronized (glyphsLock)"),
         "ensureGlyphs must synchronize on dedicated glyphsLock"
+    );
+}
+
+#[test]
+fn world_surface_ondestroy_clears_ready_and_guards_haptics_and_input() {
+    // onDestroy() must mark destroyed=true and clear ready=false even when nativeDestroy retains
+    // the native handle (waiting for a late surfaceDestroyed callback).
+    let destroy_start = WORLD_SURFACE_JAVA
+        .find("public void onDestroy()")
+        .expect("onDestroy method");
+    let destroy_end = destroy_start
+        + WORLD_SURFACE_JAVA[destroy_start..]
+            .find("public void onWindowFocusChanged")
+            .expect("onDestroy end");
+    let destroy_body = &WORLD_SURFACE_JAVA[destroy_start..destroy_end];
+    assert!(
+        destroy_body.contains("destroyed = true;") && destroy_body.contains("ready = false;"),
+        "ExactWorldSurface.onDestroy must set destroyed=true and ready=false: {destroy_body}"
+    );
+
+    // drainHaptics must guard activity.isDestroyed() || activity.isFinishing() and destroyed.
+    let haptics_start = WORLD_SURFACE_JAVA
+        .find("private void drainHaptics()")
+        .expect("drainHaptics method");
+    let haptics_end = haptics_start
+        + WORLD_SURFACE_JAVA[haptics_start..]
+            .find("private void dispatchHaptic")
+            .expect("drainHaptics end");
+    let haptics_body = &WORLD_SURFACE_JAVA[haptics_start..haptics_end];
+    assert!(
+        haptics_body.contains("activity.isDestroyed() || activity.isFinishing()")
+            && haptics_body.contains("destroyed"),
+        "drainHaptics must guard destroyed/finishing Activity: {haptics_body}"
+    );
+
+    // Input dispatch callbacks must also guard activity.isDestroyed() || activity.isFinishing().
+    for method in ["dispatchKeyEvent(", "dispatchGenericMotionEvent("] {
+        let start = WORLD_SURFACE_JAVA
+            .find(method)
+            .unwrap_or_else(|| panic!("missing {method}"));
+        let snippet = &WORLD_SURFACE_JAVA[start..(start + 260).min(WORLD_SURFACE_JAVA.len())];
+        assert!(
+            snippet.contains("activity.isDestroyed() || activity.isFinishing()"),
+            "{method} must guard destroyed/finishing Activity: {snippet}"
+        );
+    }
+
+    // ExactWorldGlyphs must fail closed past MAX_INTERNED_FACES (no aliasing onto face 0),
+    // cap shapeLine glyph count at MAX_LINE_GLYPHS, and use double-precision planGlyphBounds.
+    assert!(
+        WORLD_GLYPHS_JAVA.contains("MAX_LINE_GLYPHS = 4096"),
+        "ExactWorldGlyphs must declare MAX_LINE_GLYPHS = 4096"
+    );
+    assert!(
+        WORLD_GLYPHS_JAVA.contains("clampLineGlyphCount("),
+        "ExactWorldGlyphs.shapeLine must cap count via clampLineGlyphCount"
+    );
+    assert!(
+        WORLD_GLYPHS_JAVA.contains("planGlyphBounds("),
+        "ExactWorldGlyphs.rasterizeGlyph must validate/plan bounds via planGlyphBounds"
+    );
+    let intern_start = WORLD_GLYPHS_JAVA
+        .find("static int internKeyIndex(")
+        .expect("internKeyIndex");
+    let intern_end = intern_start
+        + WORLD_GLYPHS_JAVA[intern_start..]
+            .find("return idx;\n    }")
+            .expect("internKeyIndex end");
+    let intern_body = &WORLD_GLYPHS_JAVA[intern_start..intern_end];
+    assert!(
+        intern_body.contains("return -1;") && !intern_body.contains("return 0;"),
+        "internKeyIndex must fail closed with -1 when full instead of aliasing face 0: {intern_body}"
     );
 }

@@ -283,6 +283,16 @@ fn delivery_shell_enforces_kind_and_close_isolation() {
         .collect();
     assert_eq!(java.len(), 19);
     assert_eq!(java, exported, "every Java native has its JNI export");
+    let delivery_java = include_str!("../../java/dev/exact/core/ExactDelivery.java");
+    assert!(
+        delivery_java.contains("private final AtomicLong handle;")
+            && delivery_java.contains("handle.getAndSet(0L)"),
+        "ExactDelivery.close() must atomically claim handle via AtomicLong.getAndSet(0L)"
+    );
+    assert!(
+        delivery_java.contains("try (OutputStream out = sink)"),
+        "ExactDelivery.stageBlobStream must use try-with-resources so close IOExceptions are suppressed"
+    );
     assert!(parse_nonneg_u64(-1, "nowMs").is_err());
     assert_eq!(parse_nonneg_u64(0, "nowMs").unwrap(), 0);
     assert!(parse_positive_u64(0, "nowSecs").is_err());

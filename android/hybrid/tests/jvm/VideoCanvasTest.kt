@@ -76,7 +76,9 @@ object VideoCanvasTest {
         testDeepVideoDiscoveryGeometryAndClipping()
         testScrollOutPlaybackPositionRetention()
         testPrunedPaintOrderTraversalConstantInUnrelatedSubtreeSize()
-        println("VideoCanvasTest: all 6 suites passed")
+        testWholeDeltaPreservesSavedPositionsAndHardResetClears()
+        testVideoStackZOrderAndPrivacySafeErrorLogs()
+        println("VideoCanvasTest: all 8 suites passed")
     }
 
     // Authored inert=true must NOT hide video or canvas paint, whereas FLAG_COVERED must.
@@ -470,5 +472,82 @@ object VideoCanvasTest {
         requireEquals(3, v50, "visited nodes with 50 unrelated leaves")
         requireEquals(3, v500, "visited nodes with 500 unrelated leaves")
         requireEquals(3, v2000, "visited nodes with 2000 unrelated leaves")
+    }
+
+    // Whole deltas (e.g., Dark Mode toggle) must NOT clear saved playback positions of
+    // scrolled-out live videos, while decode-failure hard resets MUST clear them.
+    private fun testWholeDeltaPreservesSavedPositionsAndHardResetClears() {
+        val scene = SceneState()
+        val store = ExactVideoHost.VideoPositionStore()
+        var clearCalls = 0
+        var resetCalls = 0
+        scene.videoClearHook = { hardReset ->
+            if (hardReset) {
+                resetCalls++
+                store.clear()
+            } else {
+                clearCalls++
+            }
+        }
+        store.save(10, generation = 2, src = "https://cdn.example/clip.mp4?token=secret", bundled = false, positionMs = 42_500, completed = false)
+
+        // Apply a whole delta: videoClearHook receives hardReset=false and saved positions survive.
+        val buf = java.nio.ByteBuffer.allocate(128).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(2L) // revision
+        buf.putInt(1) // generation
+        buf.put(1.toByte()) // whole = true
+        buf.putInt(0) // rootCount
+        buf.putInt(0) // removedCount
+        buf.putInt(0) // renewedCount
+        buf.putInt(0) // nodeCount
+        buf.putInt(0) // gestureCount
+        buf.putInt(0) // removedGestureCount
+        buf.putInt(0) // styleCount
+        buf.putInt(0) // reorderCount
+        val bytes = ByteArray(buf.position())
+        buf.flip()
+        buf.get(bytes)
+
+        scene.applyDelta(bytes)
+        requireEquals(1, clearCalls, "whole delta invokes non-destructive video clear")
+        requireEquals(0, resetCalls, "whole delta must not invoke hard reset")
+        requireEquals(1, store.size(), "saved playback position survives whole delta")
+
+        // Decode failure hard reset invokes hardReset=true and wipes saved positions.
+        scene.resetOnDecodeFailure()
+        requireEquals(1, resetCalls, "decode failure triggers hard reset")
+        requireEquals(0, store.size(), "hard reset clears saved playback positions")
+    }
+
+    // Z-order assignment keeps all videos strictly behind ExactCanvasView (z < 0) in paint
+    // order without detaching TextureViews, and error logs redact URLs and exception messages.
+    private fun testVideoStackZOrderAndPrivacySafeErrorLogs() {
+        val zPlan = ExactVideoHost.computeVideoStackZ(listOf(10, 20, 30))
+        requireEquals(3, zPlan.size, "z-plan covers all 3 videos")
+        val z10 = zPlan.getValue(10)
+        val z20 = zPlan.getValue(20)
+        val z30 = zPlan.getValue(30)
+        requireTrue(z10 < z20 && z20 < z30 && z30 < 0f) {
+            "expected z10 < z20 < z30 < 0f (behind canvasView z=0f), got $zPlan"
+        }
+        val reordered = ExactVideoHost.computeVideoStackZ(listOf(30, 10, 20))
+        requireTrue(reordered.getValue(30) < reordered.getValue(10) && reordered.getValue(10) < reordered.getValue(20) && reordered.getValue(20) < 0f) {
+            "reordered z-plan preserves paint order behind canvasView: $reordered"
+        }
+
+        val secretToken = "sig_video_secret_987654"
+        val secretUrl = "https://media.example.test/private/clip.mp4?token=$secretToken"
+        val playErrLog = ExactVideoHost.formatVideoErrorLog(nodeId = 7, what = 1, extra = -1004, bundled = false)
+        requireTrue(!playErrLog.contains(secretToken) && !playErrLog.contains("media.example.test")) {
+            "playback error log must never contain URL/query: $playErrLog"
+        }
+        requireEquals("video playback error node=7 source=remote what=1 extra=-1004", playErrLog, "bounded playback error log")
+
+        val setupErr = IllegalStateException("failed opening $secretUrl (auth=$secretToken)")
+        val setupErrLog = ExactVideoHost.formatVideoSetupErrorLog(nodeId = 7, bundled = false, err = setupErr)
+        requireTrue(!setupErrLog.contains(secretToken) && !setupErrLog.contains(secretUrl)) {
+            "setup error log must never contain raw URL or exception message: $setupErrLog"
+        }
+        requireEquals("video setup failed node=7 source=remote error=IllegalStateException", setupErrLog, "bounded setup error log")
     }
 }

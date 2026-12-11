@@ -1,6 +1,7 @@
 # `android/session` `ExactDelivery.close()` is non-atomic on a thread-safe handle and `stageBlobStream()` masks primary `IOException`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced `volatile long handle` in `ExactDelivery.java` with `AtomicLong` and atomic `handle.getAndSet(0L)` in `close()` so concurrent close calls invoke `nativeDestroy` at most once, and refactored `stageBlobStream()` via `copyBoundedBlob()` to use Java try-with-resources (`try (OutputStream out = sink)`) so close `IOException`s are attached as suppressed exceptions instead of masking primary oversize or stream-read failures. Verified by `ExactDeliveryTest` and `exact_android_session::jni::tests::delivery_shell_enforces_kind_and_close_isolation`.
 **Systems:** android/session (`java/dev/exact/core/ExactDelivery.java`)
 **Author:** audit
 **Date:** 2026-12-11

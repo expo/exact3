@@ -1,6 +1,7 @@
 # `android/shell` `ExactWorldGlyphs` aliases 257th+ interned `Font` onto face `0` and silently clips/wraps large glyphs
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `ExactWorldGlyphs.java` so `internKeyIndex` / `internFontLocked` return `-1` (failing closed instead of aliasing onto face `0`) past `MAX_INTERNED_FACES` (256), capped `shapeLine` glyph counts via `clampLineGlyphCount` to `MAX_LINE_GLYPHS` (4096) before allocating `ByteBuffer`, and replaced unchecked `int` narrowing/clamping in `rasterizeGlyph` with double-precision `planGlyphBounds` that fails closed on non-finite, empty, `> MAX_GLYPH_DIM` (254 px), or 16-bit bearing overflow bounds. Verified by `ExactWorldGlyphsTest` and `android/shell/tests/boundary.rs`.
 **Systems:** android/shell (`java/dev/exact/shell/ExactWorldGlyphs.java`)
 **Author:** audit
 **Date:** 2026-12-11

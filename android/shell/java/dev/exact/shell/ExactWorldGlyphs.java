@@ -28,9 +28,92 @@ import java.util.Locale;
  * {@code "EXOG"} buffers decoded by {@code exact-game-os-text}.
  */
 final class ExactWorldGlyphs {
-    private static final int MAX_GLYPH_DIM = 254;
-    private static final int MAX_INTERNED_FACES = 256;
+    static final int MAX_GLYPH_DIM = 254;
+    static final int MAX_INTERNED_FACES = 256;
+    static final int MAX_LINE_GLYPHS = 4096;
     private static final int FLAG_COLOR_FONT = 1;
+
+    static final class GlyphCanvasPlan {
+        final int x0;
+        final int y0;
+        final int width;
+        final int height;
+        final float drawX;
+        final float drawY;
+
+        GlyphCanvasPlan(int x0, int y0, int width, int height, float drawX, float drawY) {
+            this.x0 = x0;
+            this.y0 = y0;
+            this.width = width;
+            this.height = height;
+            this.drawX = drawX;
+            this.drawY = drawY;
+        }
+    }
+
+    static int clampLineGlyphCount(int shapedCount) {
+        if (shapedCount <= 0) {
+            return 0;
+        }
+        return Math.min(shapedCount, MAX_LINE_GLYPHS);
+    }
+
+    /**
+     * Validate and plan the rasterization bitmap bounds for a glyph in double precision before
+     * narrowing to {@code int}. Fails closed (returns {@code null}) when bounds are non-finite,
+     * empty, exceed {@link #MAX_GLYPH_DIM}, or would overflow signed 16-bit bearings.
+     */
+    static GlyphCanvasPlan planGlyphBounds(double left, double top, double right, double bottom) {
+        if (!Double.isFinite(left)
+                || !Double.isFinite(top)
+                || !Double.isFinite(right)
+                || !Double.isFinite(bottom)) {
+            return null;
+        }
+        double fx0 = Math.floor(left) - 1.0;
+        double fy0 = Math.floor(top) - 1.0;
+        double fx1 = Math.ceil(right) + 1.0;
+        double fy1 = Math.ceil(bottom) + 1.0;
+        if (!Double.isFinite(fx0)
+                || !Double.isFinite(fy0)
+                || !Double.isFinite(fx1)
+                || !Double.isFinite(fy1)) {
+            return null;
+        }
+        double spanW = fx1 - fx0;
+        double spanH = fy1 - fy0;
+        if (spanW < 1.0 || spanH < 1.0 || spanW > MAX_GLYPH_DIM || spanH > MAX_GLYPH_DIM) {
+            return null;
+        }
+        if (fx0 < Short.MIN_VALUE
+                || fx1 > Short.MAX_VALUE
+                || fy0 < Short.MIN_VALUE
+                || fy1 > Short.MAX_VALUE) {
+            return null;
+        }
+        int x0 = (int) fx0;
+        int y0 = (int) fy0;
+        int w = (int) spanW;
+        int h = (int) spanH;
+        return new GlyphCanvasPlan(x0, y0, w, h, -x0, -y0);
+    }
+
+    /**
+     * Intern a font key into a bounded {@code [0, MAX_INTERNED_FACES)} face table.
+     * Returns {@code -1} (fail closed) once the table is full instead of aliasing onto face {@code 0}.
+     */
+    static int internKeyIndex(HashMap<String, Integer> table, String key) {
+        Integer existing = table.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        if (table.size() >= MAX_INTERNED_FACES) {
+            return -1;
+        }
+        int idx = table.size();
+        table.put(key, idx);
+        return idx;
+    }
 
     private final Object lock = new Object();
     private final ArrayList<Font> faces = new ArrayList<>();
@@ -61,7 +144,7 @@ final class ExactWorldGlyphs {
 
             PositionedGlyphs shaped = TextRunShaper.shapeTextRun(
                     text, 0, text.length(), 0, text.length(), 0.0f, 0.0f, false, paint);
-            int count = shaped.glyphCount();
+            int count = clampLineGlyphCount(shaped.glyphCount());
             float totalAdvance = Math.max(0.0f, shaped.getAdvance());
             float shapedAscent = Math.abs(shaped.getAscent());
             float shapedDescent = Math.max(0.0f, shaped.getDescent());
@@ -84,7 +167,10 @@ final class ExactWorldGlyphs {
                 for (int i = 0; i < count; i++) {
                     Font font = shaped.getFont(i);
                     int faceIdx = internFontLocked(font);
-                    boolean isColor = faceIdx >= 0 && faceIdx < faceIsColor.size() && faceIsColor.get(faceIdx);
+                    if (faceIdx < 0) {
+                        return null;
+                    }
+                    boolean isColor = faceIdx < faceIsColor.size() && faceIsColor.get(faceIdx);
                     int gid = shaped.getGlyphId(i);
                     if (gid < 0 || gid > 0xFFFF) {
                         gid = 0;
@@ -145,38 +231,36 @@ final class ExactWorldGlyphs {
             }
 
             boolean usedScratchFallback = false;
-            int x0;
-            int y0;
-            int x1;
-            int y1;
+            GlyphCanvasPlan plan;
             if (!rect.isEmpty()
                     && Float.isFinite(rect.left)
                     && Float.isFinite(rect.top)
                     && Float.isFinite(rect.right)
                     && Float.isFinite(rect.bottom)) {
-                x0 = (int) Math.floor(rect.left) - 1;
-                y0 = (int) Math.floor(rect.top) - 1;
-                x1 = (int) Math.ceil(rect.right) + 1;
-                y1 = (int) Math.ceil(rect.bottom) + 1;
+                plan = planGlyphBounds(rect.left, rect.top, rect.right, rect.bottom);
             } else if (knownColorFont || adv > 0.0f) {
                 usedScratchFallback = true;
-                float boxRight = Math.max(adv > 0.0f ? adv : sizePx * 1.25f, sizePx * 1.25f);
-                x0 = -2;
-                y0 = (int) Math.floor(Math.min(fm.ascent, -sizePx) - 2.0f);
-                x1 = (int) Math.ceil(boxRight + 2.0f);
-                y1 = (int) Math.ceil(Math.max(fm.descent, sizePx * 0.35f) + 2.0f);
+                double boxRight = Math.max(adv > 0.0f ? (double) adv : (double) sizePx * 1.25, (double) sizePx * 1.25);
+                double top = Math.min((double) fm.ascent, -(double) sizePx) - 1.0;
+                double bottom = Math.max((double) fm.descent, (double) sizePx * 0.35) + 1.0;
+                plan = planGlyphBounds(-1.0, top, boxRight + 1.0, bottom);
             } else {
                 return null;
             }
+            if (plan == null) {
+                return null;
+            }
 
-            int rawW = Math.max(1, Math.min(MAX_GLYPH_DIM, x1 - x0));
-            int rawH = Math.max(1, Math.min(MAX_GLYPH_DIM, y1 - y0));
+            int x0 = plan.x0;
+            int y0 = plan.y0;
+            int rawW = plan.width;
+            int rawH = plan.height;
 
             Bitmap bitmap = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888);
             try {
                 Canvas canvas = new Canvas(bitmap);
                 int[] glyphIds = new int[] { gid };
-                float[] positions = new float[] { -x0, -y0 };
+                float[] positions = new float[] { plan.drawX, plan.drawY };
                 canvas.drawGlyphs(glyphIds, 0, positions, 0, 1, font, paint);
 
                 byte[] rgba = new byte[rawW * rawH * 4];
@@ -273,18 +357,18 @@ final class ExactWorldGlyphs {
     }
 
     private int internFontLocked(Font font) {
+        if (font == null) {
+            return -1;
+        }
         String key = fontKey(font);
-        Integer existing = faceIndexByKey.get(key);
-        if (existing != null) {
-            return existing;
+        int idx = internKeyIndex(faceIndexByKey, key);
+        if (idx < 0) {
+            return -1;
         }
-        if (faces.size() >= MAX_INTERNED_FACES) {
-            return 0;
+        if (idx == faces.size()) {
+            faces.add(font);
+            faceIsColor.add(isLikelyColorEmojiFont(font, key));
         }
-        int idx = faces.size();
-        faces.add(font);
-        faceIsColor.add(isLikelyColorEmojiFont(font, key));
-        faceIndexByKey.put(key, idx);
         return idx;
     }
 
