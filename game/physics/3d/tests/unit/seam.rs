@@ -378,35 +378,70 @@ fn a_translated_corner_keeps_a_short_crossing() {
     }
 }
 
-/// The first end finishes at (1, 1, 1)/16, directly above the crease.
-/// Only travel beyond that point enters the receiving face.
+/// The normal's X and Z terms nearly cancel. Rotating the triangle's
+/// indices changes the projection origin, but cannot change which end lands.
 #[test]
-fn stopping_on_an_oblique_crease_does_not_enter_the_face() {
-    let mesh = surface(
-        vec![
-            V::new(9., -9., 0.),
-            V::new(-3., 3., 0.),
-            V::new(-3., -3., 6.),
-            V::new(3., 3., -5.875),
-        ],
-        vec![[0, 1, 2], [1, 0, 3]],
-    );
-    let stop = 0.15625_f32;
-    for (dz, enters) in [
-        (stop.next_down(), false),
-        (stop, false),
-        (stop.next_up(), true),
-    ] {
+fn cancelling_projections_keep_the_same_crossing_at_every_origin() {
+    let shift = V::new(1440., 0., -540.);
+    let vertices = [
+        V::new(0., -2., 0.),
+        V::new(0., 2., 0.),
+        V::new(-4000., 0., 1500.),
+        V::X,
+    ]
+    .map(|p| p + shift);
+    for face in [[2, 0, 1], [0, 1, 2], [1, 2, 0]] {
+        let mesh = surface(vertices.into(), vec![face, [1, 0, 3]]);
         let (p, _) = approach(
             &mesh,
-            V::new(0.25, 0.140625, -0.09375),
-            V::new(0.8, -0.6, 0.),
-            (0.109375, 0.078125),
-            V::new(-0.125, -0.125, dz),
+            V::new(0.5, 0., 0.1875) + shift,
+            V::X,
+            (0.1328125, 0.25),
+            V::new(-0.203135, 0., -0.0625),
             false,
         );
-        let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
-        assert_eq!(face, enters, "travel {dz}");
+        assert!(
+            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
+            "{face:?}"
+        );
+    }
+}
+
+/// Equal endpoint coordinates put the first end directly over the crease.
+/// A single binary32 step beyond it must still count as crossing.
+#[test]
+fn stopping_on_an_oblique_crease_does_not_enter_the_face() {
+    let x = -0.125_f32;
+    let z = 0.15625_f32;
+    for (a, b, dx, stop) in [
+        (V::new(9., -9., 0.), V::new(-3., 3., 0.), x, z),
+        (
+            V::new(3., -1.875, -1.125),
+            V::new(-1., 0.625, 0.375),
+            x.next_down(),
+            z.next_down(),
+        ),
+    ] {
+        let mesh = surface(
+            vec![a, b, V::new(-3., -3., 6.), V::new(3., 3., -5.875)],
+            vec![[0, 1, 2], [1, 0, 3]],
+        );
+        for (dz, enters) in [
+            (stop.next_down(), false),
+            (stop, false),
+            (stop.next_up(), true),
+        ] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0.25, 0.140625, -0.09375),
+                V::new(0.8, -0.6, 0.),
+                (0.109375, 0.078125),
+                V::new(dx, dx, dz),
+                false,
+            );
+            let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+            assert_eq!(face, enters, "crease {a:?} to {b:?}, travel {dz}");
+        }
     }
 }
 

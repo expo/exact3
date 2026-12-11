@@ -1193,6 +1193,7 @@ ceiling = 27500
 grow = [
     [100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"],
     [65, "LLP 1188/contact-owner W1 fault-seed hooks in core state.rs and 3d commit.rs/lib.rs"],
+    [30, "Bound mesh projection error and resolve nearly cancelling edge areas so a capsule can distinguish crossing a crease from stopping on it (LLP 1188 D4)."],
 ]
 
 [[piece]]

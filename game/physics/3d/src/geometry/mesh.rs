@@ -47,32 +47,37 @@ impl Data for TriMesh3D {
         })
     }
 }
-/// The six products of stored vertex coordinates are exact in binary64.
-/// TwoSum retains each rounding residual, including after cancellation.
-fn oriented_area(vertices: [[f32; 3]; 3], j: usize, k: usize) -> f64 {
-    let product = |a: usize, b: usize| f64::from(vertices[a][j]) * f64::from(vertices[b][k]);
-    let mut expansion = [0.; 6];
+/// TwoSum retains the rounding residuals of up to N terms, even after cancellation.
+fn expanded_sum<const N: usize>(terms: impl Iterator<Item = f64>) -> f64 {
+    let mut expansion = [0.; N];
     let mut used = 0;
-    for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-        for term in [product(a, b), -product(b, a)] {
-            let mut sum = term;
-            let mut write = 0;
-            for read in 0..used {
-                let part = expansion[read];
-                let next = part + sum;
-                let v = next - part;
-                let residual = (part - (next - v)) + (sum - v);
-                if residual != 0. {
-                    expansion[write] = residual;
-                    write += 1;
-                }
-                sum = next;
+    for mut sum in terms {
+        let mut write = 0;
+        for read in 0..used {
+            let part = expansion[read];
+            let next = part + sum;
+            let v = next - part;
+            let residual = (part - (next - v)) + (sum - v);
+            if residual != 0. {
+                expansion[write] = residual;
+                write += 1;
             }
-            expansion[write] = sum;
-            used = write + 1;
+            sum = next;
         }
+        expansion[write] = sum;
+        used = write + 1;
     }
     expansion[..used].iter().sum()
+}
+
+/// The six products of stored vertex coordinates are exact in binary64.
+fn oriented_area(vertices: [[f32; 3]; 3], j: usize, k: usize) -> f64 {
+    let product = |a: usize, b: usize| f64::from(vertices[a][j]) * f64::from(vertices[b][k]);
+    expanded_sum::<6>(
+        [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .flat_map(|(a, b)| [product(a, b), -product(b, a)]),
+    )
 }
 
 pub(super) fn unit_normal(points: [[f32; 3]; 3]) -> Result<V, StepError> {
@@ -579,11 +584,42 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
     }
 }
 
+/// Signed area at p + d. Each input is a stored binary32 vector. Near
+/// cancellation, expand (a - p - d) × (b - p - d) before rounding any sums.
+fn edge_area(a: Point, b: Point, n: Point, p: Point, d: Point) -> f64 {
+    let q = p + d;
+    let area = n.dot((a - q).cross(b - q));
+    // For a unit normal, the six products and their rounding errors are
+    // bounded by the squared input scale. This filter never snaps a hit to zero.
+    let scale = a.length_squared() + b.length_squared() + p.length_squared() + d.length_squared();
+    if area.abs() > 64. * f64::EPSILON * scale {
+        return area;
+    }
+    // Each product of two coordinates has at most 48 significant bits.
+    // Split it so multiplication by a 24-bit normal component is exact.
+    let split = |product: f64, normal: f64| {
+        let c = 134_217_729. * product;
+        let hi = c - (c - product);
+        [hi * normal, (product - hi) * normal]
+    };
+    let crosses = [(a, b), (b, p), (p, a), (b, d), (d, a)];
+    expanded_sum::<60>(crosses.into_iter().flat_map(|(Point(u), Point(v))| {
+        [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+            .into_iter()
+            .flat_map(move |(i, j, k)| {
+                [split(u[j] * v[k], n.0[i]), split(-u[k] * v[j], n.0[i])]
+                    .into_iter()
+                    .flatten()
+            })
+    }))
+}
+
 /// The core end, its projection, and the part of its tick within one slop
 /// of the plane. The mesh walk can visit the landing before the crease.
 #[derive(Default)]
 struct Crossing {
-    core: [Point; 2],
+    start: Point,
+    travel: Point,
     path: [Point; 2],
     band: [f64; 2],
     entry: f64,
@@ -609,7 +645,8 @@ impl Crossing {
         let start = p - n * height;
         let tangent = delta + n * closing;
         Some(Self {
-            core: [p, p + delta],
+            start: p,
+            travel: delta,
             path: [start, start + tangent],
             band,
             ..Self::default()
@@ -646,8 +683,7 @@ impl Crossing {
                 if m.interior[face] & (8 << j) == 0 {
                     let a = Point::from(m.vertices[ids[j] as usize]);
                     let b = Point::from(m.vertices[ids[(j + 1) % 3] as usize]);
-                    return n.cross(b - a).dot(self.core[1] - self.core[0]) > 0.
-                        && m.concave(face, j);
+                    return edge_area(a, b, n, a, self.travel) > 0. && m.concave(face, j);
                 }
                 face = m.neighbors[face][j] as usize;
             }
@@ -665,7 +701,7 @@ impl Crossing {
         let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
         for j in 0..3 {
             let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
-            let [from, to] = self.core.map(|p| n.dot((a - p).cross(b - p)));
+            let [from, to] = [Point::ZERO, self.travel].map(|d| edge_area(a, b, n, self.start, d));
             if from < 0. && to < 0. {
                 return;
             }
@@ -780,10 +816,15 @@ pub(super) fn contact<const SOURCE: bool>(
     // The solver holds its anchors through all substeps. Include the
     // projected ends that can enter the contact band during this tick.
     let mut crossings = [None, None];
-    let [lo, hi] = m.spans[cluster];
-    let pad = f64::from(hi - lo + (f32::EPSILON * hi.abs().max(lo.abs())).max(1e-5));
+    let mut pad = 0.;
     if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
         if m.clusters.len() > 1 && rounded::spans_face(seg[1] - seg[0], normal) {
+            // Bound the rounding of both binary32 dot products before
+            // cancellation, using only the receiving cluster's coordinates.
+            let root = &m.nodes[at];
+            let magnitude = maxv(-root.lo, root.hi).dot(maxv(normal, -normal));
+            let [lo, hi] = m.spans[cluster].map(f64::from);
+            pad = hi - lo + f64::from((4. * f32::EPSILON * magnitude).max(1e-5));
             for end in 0..2 {
                 let delta = g.inverse_rotate(travel[end]);
                 crossings[end] = Crossing::new(seg[end], delta, (origin, normal), r, slop);
