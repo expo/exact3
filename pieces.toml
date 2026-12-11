@@ -1241,6 +1241,7 @@ grow = [
   [2, "LLP 1239 D1: admit optional Capabilities::INDIRECT_FIRST_INSTANCE in game/android/src/vulkan.rs select_capabilities."],
   [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
   [26, "Reserve a controller removal in the Android adapter and deliver it as Pad::Left through the pump (LLP 1226.002 D3)."],
+  [3, "Retire admitted pads before focus loss and reserve their releases in the game adapter (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1666,6 +1667,7 @@ grow = [
   [89, "Fail closed on ExactWorldGlyphs >256 faces and >254px/overflowing glyphs, and clear ExactWorldSurface.ready/destroyed on onDestroy()."],
   [29, "Keep one removal slot per active controller and order replacement samples after removal (LLP 1226.002 D3)."],
   [28, "Forward Android device removals from the embedded world surface over JNI (LLP 1226.002 D3)."],
+  [30, "Protect button releases and axis returns from other controller traffic in both Android queues (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

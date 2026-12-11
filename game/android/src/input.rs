@@ -242,9 +242,8 @@ impl AndroidInputAdapter {
         usize::from(self.active_pointer.is_some()) + self.held_keys.len() + self.pads.count()
     }
 
-    fn reserve_controller_removal(&mut self, device: i32) -> bool {
-        let spare = MAX_INPUTS.saturating_sub(self.pending.len() + self.active_holds());
-        self.focused && self.pads.admit(device, spare)
+    fn spare(&self) -> usize {
+        MAX_INPUTS.saturating_sub(self.pending.len() + self.active_holds())
     }
 
     pub fn derived_focused(&self) -> bool {
@@ -278,7 +277,7 @@ impl AndroidInputAdapter {
 
     fn has_room_for_new_hold(&self) -> bool {
         // Reserve 1 slot for this Down + 1 slot for its future Up/Cancel + 1 per existing hold.
-        self.pending.len() + self.active_holds() + 2 <= MAX_INPUTS
+        self.spare() >= 2
     }
 
     /// Applies one input the shell's crossing admitted (`FrameHandle::drain`).
@@ -334,7 +333,8 @@ impl AndroidInputAdapter {
             }
             ShellInput::PadButton(sample) => {
                 if (self.resumed && self.window_focused)
-                    && self.reserve_controller_removal(sample.device)
+                    && self.focused
+                    && self.pads.admit(input, self.spare())
                 {
                     self.pending.push(AndroidEvent::PadButton {
                         at: HostTime(sample.at_ns),
@@ -347,8 +347,8 @@ impl AndroidInputAdapter {
             }
             ShellInput::PadAxis(sample) => {
                 if (self.resumed && self.window_focused)
-                    && sample.value.is_finite()
-                    && self.reserve_controller_removal(sample.device)
+                    && self.focused
+                    && self.pads.admit(input, self.spare())
                 {
                     self.pending.push(AndroidEvent::PadAxis {
                         at: HostTime(sample.at_ns),
@@ -386,7 +386,7 @@ impl AndroidInputAdapter {
         };
         if phase == PointerPhase::Move {
             let mut visits = 0;
-            let full = self.pending.len() + self.active_holds() >= MAX_INPUTS;
+            let full = self.spare() == 0;
             let replaced = tail(&self.pending, anchor, points, full, &mut visits);
             self.visited(visits);
             let Some(replaced) = replaced.filter(|_| points.into_iter().all(f32::is_finite)) else {
@@ -589,6 +589,11 @@ impl AndroidInputAdapter {
         if !focused {
             self.active_pointer = None;
             self.held_keys.clear();
+            // Session focus loss keeps connections. Android may unplug a
+            // controller while this adapter is refusing physical samples.
+            for device in self.pads.devices() {
+                self.pending.push(AndroidEvent::PadRemoved { at, device });
+            }
             self.pads = PadReservations::default();
         }
         self.pending.push(AndroidEvent::Focus { at, wall, focused });

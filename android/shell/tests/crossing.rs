@@ -828,7 +828,7 @@ fn only_controllers_with_admitted_samples_can_spend_a_removal_slot() {
     assert!(main.input(button(0)));
     assert!(main.input(axis));
     frame.drain();
-    for _ in 0..INPUT_CAPACITY - 2 {
+    for _ in 0..INPUT_CAPACITY - 4 {
         assert!(main.input(axis));
     }
     assert!(!main.input(axis));
@@ -837,7 +837,7 @@ fn only_controllers_with_admitted_samples_can_spend_a_removal_slot() {
     assert!(!main.input(removed(7)));
     assert!(main.input(removed(0)));
     let mut batch = frame.drain().inputs;
-    assert_eq!(batch.len(), INPUT_CAPACITY);
+    assert_eq!(batch.len(), INPUT_CAPACITY - 2);
     assert_eq!(batch.pop_back(), Some(removed(0)));
     assert_eq!(batch.pop_back(), Some(removed(7)));
 }
