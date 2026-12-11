@@ -10,7 +10,49 @@ import { Steps, limits } from './steps.mjs';
 
 const steps = new Steps(''), root = await mkdtemp(join(tmpdir(), 'exact-manifest-mount-'));
 let server, child;
+async function buildPage(name, dir, args) {
+  await steps.step(`${name}.build`, 'asset-backed embedding delivery', limits.build, async () => {
+    child = Bun.spawn([process.execPath, ...args], {
+      env: { ...process.env, GAME_WEB_DIST: dir }, stdout: 'inherit', stderr: 'inherit',
+    });
+    assert.equal(await child.exited, 0);
+    child = undefined;
+  });
+}
+
+// A sibling page adds HUD messages to the game that owns the look rows.
+// Its session rejects a bake stamped with the sibling's description.
+async function gardenHud(dir) {
+  await buildPage('garden', dir, ['game/web/build.mjs', '--game', 'plant-life-contract-web', '--development']);
+  const schema = await import(join(dir, 'schema.mjs'));
+  const { encode, decode } = await import(join(dir, 'wire.mjs'));
+  const { instance: { exports: wasm } } = await WebAssembly.instantiate(await readFile(join(dir, 'fixture.wasm')), {});
+  const session = wasm.session_new(0, 1n);
+  const put = bytes => {
+    const at = wasm.allocate(session, bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+  };
+  try {
+    const facts = await readFile(join(dir, 'assets/facts')), header = Buffer.alloc(16);
+    header.writeUInt32LE(1);
+    header.writeBigUInt64LE(wasm.pictures_facts(session), 4);
+    header.writeUInt32LE(facts.length, 12);
+    const args = { paused: false, placement: { name: 'World' }, seeded: { name: 'None' } };
+    put(Buffer.concat([header, facts, encode(args, schema.argumentsShape), encode(schema.seed, 'U64')]));
+    assert.equal(wasm.make(session), 0, 'the session accepts the baked description');
+    put(await readFile(join(dir, 'looks')));
+    assert.equal(wasm.looks(session), 0, 'the development look rows match the session');
+    assert.equal(wasm.bridge_take(session, wasm.bridge_new(session, true)), 0);
+    const bytes = new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session));
+    const hud = decode(bytes, schema.bridgeWire).find(row => row.name === 'hud_json');
+    assert.equal(JSON.parse(decode(Uint8Array.from(hud.payload), schema.publications.hud_json)).coins, 20);
+  } finally {
+    wasm.session_free(session);
+  }
+}
+
 try {
+  await gardenHud(join(root, 'garden'));
   const results = {};
   for (const [profile, flags] of Object.entries({ development: ['--development'], nightly: [], stable: ['--toolchain', 'stable'] })) {
     const built = join(root, 'built'), served = join(root, 'served');
@@ -22,10 +64,7 @@ try {
       const { build } = await import(${JSON.stringify(resolve('game/web/build.mjs'))});
       await build(['--game', 'easel', ...${JSON.stringify(flags)}]);
     `;
-    await steps.step(`${profile}.build`, 'asset-backed embedding delivery', limits.build, async () => {
-      child = Bun.spawn([process.execPath, '-e', script], { env: { ...process.env, GAME_WEB_DIST: built }, stdout: 'inherit', stderr: 'inherit' });
-      assert.equal(await child.exited, 0); child = undefined;
-    });
+    await buildPage(profile, built, ['-e', script]);
     const manifest = JSON.parse(await readFile(join(built, 'bridge.json')));
     assert.equal(manifest.command, undefined, 'the asset-only mount has no message bridge');
     assert(manifest.files.includes('assets/facts') && manifest.files.includes('assets/catalogue'));
