@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import exact.runtime.CallContext
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
@@ -55,9 +56,13 @@ class ExactAuthSessionSlice internal constructor(
     private val allowedCallbacks: Set<String>,
     private val launcher: (Context, Uri, Boolean) -> Unit,
     private val atLaunchBoundary: () -> Unit,
+    private val sessionId: Long? = null,
 ) : ExactAuthSessionCoreSlice, AutoCloseable {
     constructor(context: Context, allowedCallbacks: Set<String>) :
-        this(context, allowedCallbacks, ::launchCustomTab, {})
+        this(context, allowedCallbacks, ::launchCustomTab, {}, null)
+
+    constructor(context: Context, allowedCallbacks: Set<String>, sessionId: Long) :
+        this(context, allowedCallbacks, ::launchCustomTab, {}, sessionId)
 
     companion object {
         const val PACKAGE_ID: String = "@exact/auth-session"
@@ -119,8 +124,21 @@ class ExactAuthSessionSlice internal constructor(
                 "CallbackMismatch: expected $expectedCallback, got $base"
             }
             val parsed = Uri.parse(redirectUrl)
-            val actualState = parsed.getQueryParameter("state").orEmpty()
-            require(actualState == expectedState) {
+            val states = parsed.getQueryParameters("state")
+            val codes = parsed.getQueryParameters("code")
+            val errors = parsed.getQueryParameters("error")
+            require(states.size <= 1 && codes.size <= 1 && errors.size <= 1) {
+                "InvalidUrl: OAuth callback contains duplicate state, code, or error parameter"
+            }
+            val actualState = states.firstOrNull().orEmpty()
+            require(
+                expectedState.isNotBlank() &&
+                    actualState.isNotBlank() &&
+                    MessageDigest.isEqual(
+                        actualState.toByteArray(Charsets.UTF_8),
+                        expectedState.toByteArray(Charsets.UTF_8),
+                    ),
+            ) {
                 "StateMismatch: returned OAuth state does not match request state"
             }
             return redirectUrl
@@ -248,13 +266,16 @@ class ExactAuthSessionSlice internal constructor(
     }
 
     override fun destroy(sessionId: Long) {
+        if (this.sessionId != null && sessionId != this.sessionId) {
+            return
+        }
         if (!destroyed.compareAndSet(false, true)) {
             return
         }
         cancelActive()
     }
 
-    override fun close() = destroy(0L)
+    override fun close() = destroy(this.sessionId ?: 0L)
 
     private fun ensureAlive() {
         check(!destroyed.get()) { "$PACKAGE_ID session is destroyed" }

@@ -92,6 +92,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
   private struct State: Sendable {
     var destroyed: Bool = false
     var recording: Bool = false
+    var recordingToken: UInt64 = 0
     var holdsAudioSession: Bool = false
     var startedAtNs: UInt64 = 0
     var tempFiles: [URL] = []
@@ -131,7 +132,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
       )
     #elseif canImport(AVFoundation)
       let fileUrl = tempDirectory.appendingPathComponent("exact-media-\(UUID().uuidString).m4a")
-      try lock.withLock { st in
+      let token: UInt64 = try lock.withLock { st in
         if st.destroyed {
           throw ModuleCallError.custom(
             code: "SESSION_DESTROYED",
@@ -145,8 +146,10 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
           )
         }
         st.recording = true
+        st.recordingToken &+= 1
         st.startedAtNs = DispatchTime.now().uptimeNanoseconds
         st.tempFiles.append(fileUrl)
+        return st.recordingToken
       }
 
       let holderId = ObjectIdentifier(self)
@@ -154,13 +157,20 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
       do {
         try audioSessions.acquire(holder: holderId)
         acquiredAudioSession = true
-        // Activation can wait; hold `lock` across the destroyed check, recorder creation,
-        // start, and publication so `destroy()` cannot slip between activation and publication.
+        // Activation can wait; hold `lock` across the destroyed check, recording token fence,
+        // recorder creation, start, and publication so `destroy()` or `stopAudioRecording()`
+        // cannot slip between activation and publication.
         try lock.withLock { st in
           guard !st.destroyed else {
             throw ModuleCallError.custom(
               code: "SESSION_DESTROYED",
               message: "@exact/media session is destroyed"
+            )
+          }
+          guard st.recording && st.recordingToken == token else {
+            throw ModuleCallError.custom(
+              code: "Cancelled",
+              message: "audio recording was stopped while activating audio session"
             )
           }
           st.holdsAudioSession = true
@@ -176,14 +186,19 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
         }
       } catch {
         let shouldRelease = lock.withLock { st -> Bool in
-          st.recording = false
-          st.audioRecorder = nil
-          let held = st.holdsAudioSession
-          st.holdsAudioSession = false
+          let owned = st.recordingToken == token
+          if owned {
+            st.recording = false
+            st.audioRecorder = nil
+            let held = st.holdsAudioSession
+            st.holdsAudioSession = false
+            st.tempFiles.removeAll { $0 == fileUrl }
+            return held
+          }
           st.tempFiles.removeAll { $0 == fileUrl }
-          return held
+          return false
         }
-        if acquiredAudioSession || shouldRelease {
+        if (acquiredAudioSession && !lock.withLock({ $0.holdsAudioSession })) || shouldRelease {
           audioSessions.release(holder: holderId)
         }
         try? FileManager.default.removeItem(at: fileUrl)
@@ -212,6 +227,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
           )
         }
         st.recording = false
+        st.recordingToken &+= 1
         let rec = st.audioRecorder
         st.audioRecorder = nil
         let held = st.holdsAudioSession
@@ -293,6 +309,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
       let snapshot = lock.withLock { st -> (RecorderBox?, [URL], Bool) in
         st.destroyed = true
         st.recording = false
+        st.recordingToken &+= 1
         let rec = st.audioRecorder
         let files = st.tempFiles
         let held = st.holdsAudioSession

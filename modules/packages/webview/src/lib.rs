@@ -121,6 +121,8 @@ pub enum WebViewError {
 fn validate_segment(label: &str, value: &str) -> Result<(), WebViewError> {
     if value.is_empty()
         || value.len() > 128
+        || value.starts_with('.')
+        || value.ends_with('.')
         || value.contains("..")
         || !value
             .bytes()
@@ -230,7 +232,10 @@ impl PartitionStore {
             for entry in fs::read_dir(&dir).map_err(|e| WebViewError::Io(e.to_string()))? {
                 let entry = entry.map_err(|e| WebViewError::Io(e.to_string()))?;
                 let p = entry.path();
-                if p.is_dir() {
+                let file_type = entry
+                    .file_type()
+                    .map_err(|e| WebViewError::Io(e.to_string()))?;
+                if file_type.is_dir() {
                     fs::remove_dir_all(&p).map_err(|e| WebViewError::Io(e.to_string()))?;
                 } else {
                     fs::remove_file(&p).map_err(|e| WebViewError::Io(e.to_string()))?;
@@ -358,6 +363,20 @@ impl WebViewSession {
             },
         );
         Ok((handle, partition))
+    }
+
+    /// Updates the current frame origin after an allowed navigation commits.
+    pub fn set_current_origin(
+        &mut self,
+        handle: WebViewHandle,
+        origin: &str,
+    ) -> Result<(), WebViewError> {
+        let view = self
+            .views
+            .get_mut(&handle)
+            .ok_or(WebViewError::UnknownHandle(handle))?;
+        view.current_origin = origin.into();
+        Ok(())
     }
 
     /// Delivers an isolated-world `postMessage` only when the frame origin matches `expected_origin`.

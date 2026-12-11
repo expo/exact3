@@ -325,6 +325,14 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
       {
         typeId = UTType.movie.identifier
       } else {
+        resultsLock.withLock {
+          collected.firstError =
+            collected.firstError
+            ?? ModuleCallError.invalidArgument(
+              field: "mimeType",
+              detail: "selected attachment is not an allowed image or video type"
+            )
+        }
         continue
       }
 
@@ -423,6 +431,9 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     }
     if !kept {
       try? FileManager.default.removeItem(at: destUrl)
+      if state.lock.withLock({ state.destroyed }) {
+        try? FileManager.default.removeItem(atPath: stagingDir.path)
+      }
       throw cancelled
     }
     return ExactPickedPhoto(

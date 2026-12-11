@@ -15,13 +15,15 @@ internal fun validatePartitionSegment(label: String, value: String) {
     require(
         value.isNotEmpty() &&
             value.length <= 128 &&
+            !value.startsWith('.') &&
+            !value.endsWith('.') &&
             !value.contains("..") &&
             value.all {
                 it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' ||
                     it == '-' || it == '_' || it == '.'
             },
     ) {
-        "invalid $label: identifier must be 1..=128 safe ASCII characters without `..`"
+        "invalid $label: identifier must be 1..=128 safe ASCII characters without leading/trailing `.` or `..`"
     }
 }
 

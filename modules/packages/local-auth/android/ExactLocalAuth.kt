@@ -14,13 +14,47 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+
+/**
+ * One in-flight biometric prompt slot binding its [BiometricPrompt] and continuation together so
+ * cancelling or completing caller 1 can never clear caller 2's prompt and `destroy()` always
+ * settles a hung continuation.
+ */
+private class ActivePromptSlot(
+    val continuation: CancellableContinuation<Boolean>,
+) {
+    private val promptRef = AtomicReference<BiometricPrompt?>(null)
+    private val settled = AtomicBoolean(false)
+
+    fun attachPrompt(prompt: BiometricPrompt) {
+        promptRef.set(prompt)
+    }
+
+    fun settleSuccess() {
+        if (settled.compareAndSet(false, true) && continuation.isActive) {
+            continuation.resume(true)
+        }
+    }
+
+    fun settleFailure(error: Throwable) {
+        if (settled.compareAndSet(false, true) && continuation.isActive) {
+            continuation.resumeWithException(error)
+        }
+    }
+
+    fun cancelPrompt() {
+        runCatching { promptRef.getAndSet(null)?.cancelAuthentication() }
+    }
+}
 
 /**
  * Session-scoped Android BiometricPrompt adapter conforming to [ExactLocalAuthCoreSlice] (P12).
  */
 class ExactLocalAuthSession(
     private val activity: FragmentActivity,
+    private val sessionId: Long? = null,
 ) : ExactLocalAuthCoreSlice, AutoCloseable {
     companion object {
         const val PACKAGE_ID: String = "@exact/local-auth"
@@ -28,7 +62,7 @@ class ExactLocalAuthSession(
     }
 
     private val destroyed = AtomicBoolean(false)
-    private val activePrompt = AtomicReference<BiometricPrompt?>(null)
+    private val activeSlot = AtomicReference<ActivePromptSlot?>(null)
     private val inFlight = AtomicBoolean(false)
 
     override suspend fun canAuthenticate(
@@ -73,37 +107,54 @@ class ExactLocalAuthSession(
         }
 
         val executor = ContextCompat.getMainExecutor(activity)
+        var slotRef: ActivePromptSlot? = null
         try {
             return suspendCancellableCoroutine { continuation ->
+                val slot = ActivePromptSlot(continuation)
+                slotRef = slot
+                activeSlot.set(slot)
                 continuation.invokeOnCancellation {
-                    activePrompt.getAndSet(null)?.cancelAuthentication()
+                    if (activeSlot.compareAndSet(slot, null)) {
+                        executor.execute { slot.cancelPrompt() }
+                    }
+                }
+                if (destroyed.get()) {
+                    activeSlot.compareAndSet(slot, null)
+                    slot.settleFailure(IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"))
+                    return@suspendCancellableCoroutine
                 }
                 executor.execute {
                     if (destroyed.get()) {
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                IllegalStateException("$PACKAGE_ID session is destroyed"),
-                            )
-                        }
+                        activeSlot.compareAndSet(slot, null)
+                        slot.settleFailure(
+                            IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"),
+                        )
+                        return@execute
+                    }
+                    if (!continuation.isActive || activeSlot.get() !== slot) {
                         return@execute
                     }
                     try {
                         val callback = object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                                activePrompt.set(null)
-                                if (!continuation.isActive) return
-                                if (!destroyed.get()) {
-                                    continuation.resume(true)
-                                } else {
-                                    continuation.resumeWithException(
-                                        IllegalStateException("$PACKAGE_ID session is destroyed"),
+                                activeSlot.compareAndSet(slot, null)
+                                if (destroyed.get()) {
+                                    slot.settleFailure(
+                                        IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"),
                                     )
+                                } else {
+                                    slot.settleSuccess()
                                 }
                             }
 
                             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                                activePrompt.set(null)
-                                if (!continuation.isActive) return
+                                activeSlot.compareAndSet(slot, null)
+                                if (destroyed.get()) {
+                                    slot.settleFailure(
+                                        IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"),
+                                    )
+                                    return
+                                }
                                 val code = when (errorCode) {
                                     BiometricPrompt.ERROR_USER_CANCELED,
                                     BiometricPrompt.ERROR_CANCELED,
@@ -114,18 +165,18 @@ class ExactLocalAuthSession(
                                     -> "BiometryLockedOut"
                                     else -> "LocalAuthFailed"
                                 }
-                                continuation.resumeWithException(IllegalStateException("$code: $errString"))
+                                slot.settleFailure(IllegalStateException("$code: $errString"))
                             }
                         }
 
                         val prompt = BiometricPrompt(activity, executor, callback)
-                        activePrompt.set(prompt)
-                        if (destroyed.get() || !continuation.isActive) {
-                            activePrompt.compareAndSet(prompt, null)
-                            prompt.cancelAuthentication()
-                            if (continuation.isActive) {
-                                continuation.resumeWithException(
-                                    IllegalStateException("$PACKAGE_ID session is destroyed"),
+                        slot.attachPrompt(prompt)
+                        if (destroyed.get() || !continuation.isActive || activeSlot.get() !== slot) {
+                            activeSlot.compareAndSet(slot, null)
+                            slot.cancelPrompt()
+                            if (destroyed.get()) {
+                                slot.settleFailure(
+                                    IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"),
                                 )
                             }
                             return@execute
@@ -145,34 +196,36 @@ class ExactLocalAuthSession(
                         }
                         prompt.authenticate(builder.build())
                     } catch (t: Throwable) {
-                        activePrompt.set(null)
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(t)
-                        }
+                        activeSlot.compareAndSet(slot, null)
+                        slot.settleFailure(t)
                     }
                 }
             }
         } finally {
-            activePrompt.set(null)
+            slotRef?.let { activeSlot.compareAndSet(it, null) }
             inFlight.set(false)
         }
     }
 
     override fun destroy(sessionId: Long) {
+        if (this.sessionId != null && sessionId != this.sessionId) {
+            return
+        }
         if (!destroyed.compareAndSet(false, true)) {
             return
         }
-        val prompt = activePrompt.getAndSet(null)
-        if (prompt != null) {
+        val slot = activeSlot.getAndSet(null)
+        if (slot != null) {
+            slot.settleFailure(IllegalStateException("SESSION_DESTROYED: $PACKAGE_ID session is destroyed"))
             ContextCompat.getMainExecutor(activity).execute {
-                runCatching { prompt.cancelAuthentication() }
+                slot.cancelPrompt()
             }
         }
     }
 
-    override fun close() = destroy(0L)
+    override fun close() = destroy(this.sessionId ?: 0L)
 
     private fun ensureAlive() {
-        check(!destroyed.get()) { "$PACKAGE_ID session is destroyed" }
+        check(!destroyed.get()) { "SESSION_DESTROYED: $PACKAGE_ID session is destroyed" }
     }
 }

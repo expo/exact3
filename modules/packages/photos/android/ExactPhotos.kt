@@ -202,7 +202,12 @@ class ExactPhotosSession(
     fun validateMediaUri(uri: Uri): String {
         val raw = uri.toString()
         require(
-            !raw.contains("..") && !raw.contains('?') && !raw.contains('#') && !raw.contains('\\'),
+            !raw.contains("..") &&
+                !raw.contains('?') &&
+                !raw.contains('#') &&
+                !raw.contains('\\') &&
+                !raw.contains('%') &&
+                raw.none { it.code < 0x20 || it.code == 0x7f || it.isWhitespace() },
         ) {
             "unsafe media URI: $raw"
         }
@@ -220,12 +225,14 @@ class ExactPhotosSession(
 
     private fun isDigits(s: String): Boolean = s.isNotEmpty() && s.all { it in '0'..'9' }
 
-    // `<user>/com.android.providers.media.photopicker/.../<digits>`: authority second, numeric id last.
+    // `<user-digits>/com.android.providers.media.photopicker/media/<id-digits>`.
     private fun isPickerPath(rest: String): Boolean {
         val segs = rest.split('/')
-        return segs.size >= 3 &&
+        return segs.size == 4 &&
+            isDigits(segs[0]) &&
             segs[1] == "com.android.providers.media.photopicker" &&
-            isDigits(segs.last())
+            segs[2] == "media" &&
+            isDigits(segs[3])
     }
 
     private fun validateMime(mime: String): String {
@@ -422,7 +429,7 @@ class ExactPhotosSession(
                 multiLauncher = null
                 Quad(f, p, s, m)
             }
-            stagingExecutor.shutdown()
+            stagingExecutor.shutdownNow()
             unregisterOnMain(single, multi)
             pick?.callback?.invoke(Result.failure(IllegalStateException("Destroyed")))
             for (file in files) {

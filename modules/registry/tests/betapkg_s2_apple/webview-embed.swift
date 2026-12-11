@@ -24,6 +24,8 @@ func refusal(_ body: () throws -> Void) -> String? {
     return "cancelled"
   } catch ModuleCallError.invalidArgument(let field, _) {
     return "invalid:\(field)"
+  } catch ModuleCallError.declaredRefusal {
+    return "declaredRefusal"
   } catch ModuleCallError.custom(let code, _) {
     return code
   } catch {
@@ -126,7 +128,8 @@ struct Probe {
       refusal { try instance.apply(command: command("evaluate")) } == "invalid:commandName",
       "an unsupported command was applied")
     checks.that(
-      refusal { try instance.apply(command: command("navigate")) } == nil, "navigate was refused")
+      refusal { try instance.apply(command: command("navigate")) } == "declaredRefusal",
+      "navigate without typed payload was silently accepted as a no-op")
 
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
     if let view { host.addSubview(view) }

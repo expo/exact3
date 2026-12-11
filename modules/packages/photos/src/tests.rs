@@ -63,6 +63,10 @@ fn seeded_refuses_arbitrary_content_authorities_traversal_and_file_uris() {
         "content://settings/secure/android_id",
         "content://media/external/images/media/../secret",
         "content://media/external/images/media/42?projection=*",
+        "content://media/picker/notdigits/com.android.providers.media.photopicker/media/42",
+        "content://media/picker/0/com.android.providers.media.photopicker/evil/42",
+        "content://media/picker/0/com.android.providers.media.photopicker/%2e%2e/42",
+        "content://media/picker/0/com.android.providers.media.photopicker/media/extra/42",
         "file:///data/data/com.example/databases/app.db",
     ] {
         assert!(

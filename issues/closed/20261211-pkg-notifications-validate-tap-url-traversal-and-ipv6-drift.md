@@ -1,9 +1,10 @@
 # `@exact/notifications` Web `validateTapUrl` dot-segment traversal check is dead code, and Rust/Swift/Android drift on `%2e%2e` and IPv6 authorities
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/notifications/web/notifications.mjs`, `modules/packages/notifications/src/native.rs`, `modules/packages/notifications/swift/ExactNotifications.swift`, `modules/packages/background/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Inspected raw and percent-decoded path segments for `.`/`..` traversal before URL normalization across Web `notifications.mjs`, Rust `notifications/src/native.rs`, Swift `ExactNotifications.swift`, and Android `ExactNotifications.kt`, and added strict bracketed IPv6 and numeric port parsing to `notifications/src/native.rs` and `background/src/lib.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, cross-host drift), P13
 

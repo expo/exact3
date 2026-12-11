@@ -682,13 +682,26 @@ impl<E: OAuthEdge> OAuthNativeHost<E> {
                 .or_else(|| Some(t.access_token.clone()))
         });
         let mut revoked = false;
+        let mut revoke_err: Option<OAuthError> = None;
         if let (Some(ep), Some(tok)) = (self.config.revocation_endpoint.as_deref(), token) {
-            validate_endpoint_origin(ep, &self.granted_origins, self.config.allow_lan_dev_http)?;
-            self.edge.revoke_token(ep, &tok)?;
-            revoked = true;
+            if let Err(err) =
+                validate_endpoint_origin(ep, &self.granted_origins, self.config.allow_lan_dev_http)
+            {
+                let _ = self.client.complete_revocation(true);
+                self.last_refreshed_epoch = None;
+                return Err(err);
+            }
+            match self.edge.revoke_token(ep, &tok) {
+                Ok(()) => revoked = true,
+                Err(err) => revoke_err = Some(err),
+            }
         }
+        // Always clear local tokens even when remote revocation fails so credentials never remain live.
         self.client.complete_revocation(true)?;
         self.last_refreshed_epoch = None;
+        if let Some(err) = revoke_err {
+            return Err(err);
+        }
         if !options.end_session {
             return Ok(SignOutOutcome {
                 revoked,

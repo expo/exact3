@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Keyboard geometry in density-independent pixels, as a session receives it. */
 fun interface KeyboardInsetsListener {
@@ -114,8 +114,15 @@ class ExactKeyboardSession(
         require(context.foreground) {
             "FOREGROUND_REQUIRED: dismiss requires foreground session state"
         }
-        suspendCoroutine { cont ->
-            val posted = rootView.post {
+        suspendCancellableCoroutine { cont ->
+            val settled = AtomicBoolean(false)
+            val action = Runnable {
+                if (!settled.compareAndSet(false, true)) return@Runnable
+                if (!cont.isActive) return@Runnable
+                if (destroyed.get()) {
+                    cont.resumeWithException(IllegalStateException("$PACKAGE_ID session is destroyed"))
+                    return@Runnable
+                }
                 try {
                     // Focus may move between the call and this frame, and sessions can
                     // share a window: hide the keyboard only for a view this session owns.
@@ -129,10 +136,38 @@ class ExactKeyboardSession(
                     cont.resumeWithException(e)
                 }
             }
+            var detachListener: View.OnAttachStateChangeListener? = null
+            val wrappedAction = Runnable {
+                detachListener?.let { rootView.removeOnAttachStateChangeListener(it) }
+                action.run()
+            }
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) {
+                    rootView.removeOnAttachStateChangeListener(this)
+                    rootView.removeCallbacks(wrappedAction)
+                    if (settled.compareAndSet(false, true) && cont.isActive) {
+                        cont.resumeWithException(
+                            IllegalStateException("$PACKAGE_ID root view detached before dismiss ran"),
+                        )
+                    }
+                }
+            }
+            detachListener = listener
+            cont.invokeOnCancellation {
+                settled.set(true)
+                rootView.removeOnAttachStateChangeListener(listener)
+                rootView.removeCallbacks(wrappedAction)
+            }
+            rootView.addOnAttachStateChangeListener(listener)
+            val posted = rootView.post(wrappedAction)
             if (!posted) {
-                cont.resumeWithException(
-                    IllegalStateException("$PACKAGE_ID root view is detached"),
-                )
+                rootView.removeOnAttachStateChangeListener(listener)
+                if (settled.compareAndSet(false, true) && cont.isActive) {
+                    cont.resumeWithException(
+                        IllegalStateException("$PACKAGE_ID root view is detached"),
+                    )
+                }
             }
         }
     }

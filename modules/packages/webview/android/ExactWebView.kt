@@ -22,11 +22,25 @@ data class ExactWebViewPolicy(
 
     fun allows(uri: Uri?): Boolean {
         if (uri == null) return false
+        val raw = uri.toString()
+        if (raw.isEmpty() || raw.length > 4096) return false
+        if (raw.any { it.code < 0x20 || it.code == 0x7f || it == '\\' || it.isWhitespace() }) {
+            return false
+        }
         val scheme = uri.scheme?.lowercase() ?: return false
         if (allowHttpsOnly && scheme != "https") return false
         if (scheme != "https" && scheme != "http") return false
-        if (!uri.userInfo.isNullOrEmpty()) return false
+        val authority = uri.encodedAuthority.orEmpty()
+        if (
+            authority.isEmpty() ||
+            !uri.userInfo.isNullOrEmpty() ||
+            !uri.encodedUserInfo.isNullOrEmpty() ||
+            authority.contains('@')
+        ) {
+            return false
+        }
         val host = uri.host?.lowercase() ?: return false
+        if (host.isEmpty()) return false
         val origin = if (uri.port != -1) "$scheme://$host:${uri.port}" else "$scheme://$host"
         return origin in normalizedOrigins
     }
@@ -157,6 +171,13 @@ class ExactWebViewSession(
     override fun destroy(sessionId: Long) {
         if (sessionId != this.sessionId) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
+            val pendingEphemeral = liveViews.values.any { it.ephemeralProfile != null } ||
+                (destroyed && !teardownFinished)
+            check(!pendingEphemeral) {
+                "ExactWebViewSession($sessionId): destroy(sessionId) cannot synchronously await " +
+                    "async ephemeral profile erasure on the main thread; call destroy(sessionId) " +
+                    "from a background thread or use destroy(onDone)"
+            }
             destroyOnMain(null)
             return
         }

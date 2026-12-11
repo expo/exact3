@@ -1224,3 +1224,156 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     ctl.dismiss_sheet();
     assert!(ctl.active_sheet_artifact_id.is_none());
 }
+
+#[test]
+fn regression_segment_dot_rejection_symlink_clear_stale_origin_and_hardened_jail() {
+    use crate::artifact_jail::*;
+    use crate::native::{NativeWebViewHost, NavigationPolicy};
+
+    let dir = temp_dir("dot-and-jail");
+    let store = PartitionStore::new(&dir);
+    let mut grants = SessionGrants::default();
+    grants.capabilities.insert(GRANT_ATTACH.into());
+    grants.capabilities.insert(GRANT_ADMIN.into());
+
+    // Create a legitimate partition to prove dot segments cannot delete it or its app dir.
+    let legit = PartitionKey {
+        app_id: "com.example.app".into(),
+        partition_id: "main".into(),
+    };
+    let legit_dir = store
+        .ensure_persistent_for_attach("com.example.app", &grants, &legit)
+        .unwrap();
+    fs::write(legit_dir.join("keep.dat"), b"keep").unwrap();
+
+    for bad_seg in [".", "..", ".hidden", "trail."] {
+        let key = PartitionKey {
+            app_id: "com.example.app".into(),
+            partition_id: bad_seg.into(),
+        };
+        assert!(
+            matches!(
+                store.delete_partition(
+                    "com.example.app",
+                    &grants,
+                    &PartitionKind::Persistent(key.clone())
+                ),
+                Err(WebViewError::InvalidIdentifier(_))
+            ),
+            "delete_partition must reject {bad_seg:?}"
+        );
+        assert!(
+            matches!(
+                store.clear_partition_data(
+                    "com.example.app",
+                    &grants,
+                    &PartitionKind::Persistent(key)
+                ),
+                Err(WebViewError::InvalidIdentifier(_))
+            ),
+            "clear_partition_data must reject {bad_seg:?}"
+        );
+    }
+    assert!(
+        matches!(
+            store.delete_partition(
+                ".",
+                &grants,
+                &PartitionKind::Persistent(PartitionKey {
+                    app_id: ".".into(),
+                    partition_id: ".".into(),
+                })
+            ),
+            Err(WebViewError::InvalidIdentifier(_))
+        ),
+        "root dot segments must be refused"
+    );
+    assert!(legit_dir.join("keep.dat").exists());
+
+    // Symlink inside a partition directory must be unlinked, never followed into an outside dir.
+    #[cfg(unix)]
+    {
+        let outside = temp_dir("outside-target");
+        let outside_file = outside.join("secret.txt");
+        fs::write(&outside_file, b"untouched").unwrap();
+        let link = legit_dir.join("dir-link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        store
+            .clear_partition_data(
+                "com.example.app",
+                &grants,
+                &PartitionKind::Persistent(legit),
+            )
+            .unwrap();
+        assert!(!link.exists() && fs::symlink_metadata(&link).is_err());
+        assert!(
+            outside_file.exists(),
+            "clear_partition_data followed symlink"
+        );
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    // NativeWebViewHost::navigate must update current_origin for post_isolated_message.
+    let mut host = NativeWebViewHost::new("com.example.app", 1, 1, Target::Ios, &dir);
+    let policy = NavigationPolicy::origins(["https://a.example", "https://b.example"]);
+    let (h, _) = host
+        .mount_ephemeral("https://a.example/start", policy)
+        .unwrap();
+    host.navigate(h, "https://b.example/next").unwrap();
+    assert!(matches!(
+        host.post_isolated_message(h, "https://a.example", "ch", json!({})),
+        Err(WebViewError::MessageOriginRefused { .. })
+    ));
+    assert!(host
+        .post_isolated_message(h, "https://b.example", "ch", json!({"ok": 1}))
+        .is_ok());
+
+    // Hardened artifact jail origin canonicalization, case-insensitive SVG+XML, directive parsing,
+    // and CSS escape / image-set / </style> refusal.
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example", "https://app.example:443"),
+        Err(ArtifactJailError::SameOriginRefused)
+    );
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example/", "https://APP.example"),
+        Err(ArtifactJailError::SameOriginRefused)
+    );
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example", "https://u@sandbox.example"),
+        Err(ArtifactJailError::InvalidSandboxOrigin)
+    );
+    assert_eq!(
+        WebIframeJailConfig::hardened("https://app.example", "https://sandbox.example/path"),
+        Err(ArtifactJailError::InvalidSandboxOrigin)
+    );
+    let mut jail =
+        WebIframeJailConfig::hardened("https://app.example", "https://sandbox.example").unwrap();
+    jail.csp = format!("{}; img-src data:image/SVG+XML", ARTIFACT_SANDBOX_CSP);
+    assert!(matches!(
+        jail.validate(),
+        Err(ArtifactJailError::NetworkEgressBlocked(_))
+    ));
+    jail.csp = "default-src *; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'".into();
+    assert!(matches!(
+        jail.validate(),
+        Err(ArtifactJailError::NetworkEgressBlocked(_))
+    ));
+
+    let mut ctl = ArtifactSessionController::new(1000.0, ["ok".to_string()]);
+    for bad_css in [
+        r"u\72 l(https://evil.example/x)",
+        "image-set(url(x) 1x)",
+        "1px</style><script>alert(1)</script>",
+        "red /* comment */",
+    ] {
+        assert!(
+            matches!(
+                ctl.inject_forma_css_var("--forma-x", bad_css),
+                Err(ArtifactJailError::UnsafeFormaCssVar(_))
+            ),
+            "CSS value must be refused: {bad_css}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

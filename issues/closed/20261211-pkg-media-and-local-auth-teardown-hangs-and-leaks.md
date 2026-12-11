@@ -1,9 +1,10 @@
 # `@exact/media` and `@exact/local-auth` hang or leak active hardware sessions on mid-flight stop, cancel, or `destroy()`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/media/web/audio.mjs`, `modules/packages/media/swift/ExactMedia.swift`, `modules/packages/media/swift/ExactMediaCamera.swift`, `modules/packages/local-auth/android/ExactLocalAuth.kt`, `modules/packages/local-auth/swift/ExactLocalAuth.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Settled Web `audio.mjs` `stopped` waits on `destroy()`, synchronous `recorder.stop()` throws, and `onerror`; fenced Swift `ExactMedia.swift` `startAudioRecording` with a monotonic recording token; added post-`startRunning` liveness checks and `withTaskCancellationHandler` in Swift `ExactMediaCamera.swift`; bound Android `ExactLocalAuth.kt` prompts and continuations per request so `destroy()` settles hung calls and concurrent cancels never clear a newer prompt; and checked `ensureAlive()` in Swift `ExactLocalAuth.swift`'s `LAError` catch.
 **Severity:** P1
 **Related:** LLP 1184 (mid-flight cancellation and teardown, resource leaks), LLP 1172.008 E2/E9
 

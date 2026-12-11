@@ -338,7 +338,10 @@ class ExactNotificationsSession(
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                     if (activity.javaClass.name != tapActivityClass.name) return
                     attachNewIntentListener(activity)
-                    activity.intent?.let { onNotificationTapped(context, it) }
+                    rwLock.read {
+                        if (destroyed) return
+                        activity.intent?.let { onNotificationTapped(context, it) }
+                    }
                 }
                 override fun onActivityStarted(activity: Activity) {
                     attachNewIntentListener(activity)
@@ -385,6 +388,17 @@ class ExactNotificationsSession(
         require(trimmed.none { it.code < 0x20 || it.code == 0x7f || it == '\\' || it.isWhitespace() }) {
             "tapUrl contains whitespace, backslashes, or control characters"
         }
+        val schemeSep = trimmed.indexOf("://")
+        if (schemeSep >= 0) {
+            val afterScheme = trimmed.substring(schemeSep + 3)
+            val pathStart = afterScheme.indexOfFirst { it == '/' || it == '?' || it == '#' }
+            if (pathStart >= 0 && afterScheme[pathStart] == '/') {
+                val rawPath = afterScheme.substring(pathStart).substringBefore('?').substringBefore('#')
+                require(!hasDotSegmentTraversal(rawPath)) {
+                    "tapUrl must not contain traversal segments"
+                }
+            }
+        }
         val uri = Uri.parse(trimmed)
         val scheme = uri.scheme?.lowercase()
             ?: throw IllegalArgumentException("tapUrl requires an explicit scheme")
@@ -406,10 +420,29 @@ class ExactNotificationsSession(
         require(hosts.isEmpty() || host in hosts) {
             "tapUrl host $host is outside session allowlist"
         }
-        require(!uri.pathSegments.contains("..")) {
+        require(
+            !uri.pathSegments.contains("..") &&
+                !uri.pathSegments.contains(".") &&
+                !hasDotSegmentTraversal(uri.encodedPath.orEmpty()),
+        ) {
             "tapUrl must not contain traversal segments"
         }
         return uri
+    }
+
+    private fun hasDotSegmentTraversal(path: String): Boolean {
+        for (rawSeg in path.split('/')) {
+            if (rawSeg == "." || rawSeg == "..") return true
+            val decoded = try {
+                Uri.decode(rawSeg)
+            } catch (_: Throwable) {
+                return true
+            }
+            if (decoded == "." || decoded == ".." || decoded.contains('/') || decoded.contains('\\')) {
+                return true
+            }
+        }
+        return false
     }
 
     fun ensureChannel(channelId: String, name: String, importance: Int) {
@@ -438,7 +471,13 @@ class ExactNotificationsSession(
         require(reminder.id.isNotBlank() && reminder.id.length <= 128) {
             "reminder id must be 1..=128 characters"
         }
-        if (reminder.repeats && (reminder.delayMs ?: 0L) < 60_000L) {
+        val delayMsArg = reminder.delayMs
+        if (delayMsArg != null) {
+            require(delayMsArg >= 0L) {
+                "delayMs must be non-negative"
+            }
+        }
+        if (reminder.repeats && (delayMsArg ?: 0L) < 60_000L) {
             throw IllegalArgumentException("repeating triggers require delayMs >= 60000")
         }
         val tapUri = reminder.tapUrl?.let { validateTapUrl(it) }
@@ -456,6 +495,10 @@ class ExactNotificationsSession(
 
             val delayMs = reminder.delayMs
             if (delayMs != null && delayMs > 0L) {
+                val nowMs = System.currentTimeMillis()
+                require(delayMs <= Long.MAX_VALUE - nowMs) {
+                    "delayMs overflows trigger timestamp"
+                }
                 val token = UUID.randomUUID().toString()
                 liveAlarms(context).edit().putString(tag, token).commit()
                 val alarmIntent = Intent(context, alarmReceiverClass).apply {
@@ -480,7 +523,7 @@ class ExactNotificationsSession(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val triggerAt = System.currentTimeMillis() + delayMs
+                val triggerAt = nowMs + delayMs
                 if (reminder.repeats) {
                     alarmManager.setInexactRepeating(
                         AlarmManager.RTC_WAKEUP,
@@ -495,6 +538,7 @@ class ExactNotificationsSession(
                     scheduledAlarms[tag] = alarmPending
                 }
             } else {
+                val priorAlarm = synchronized(stateMonitor) { scheduledAlarms.remove(tag) }
                 val notification = NotificationCompat.Builder(context, reminder.channelId)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle(reminder.title)
@@ -507,6 +551,12 @@ class ExactNotificationsSession(
                         tapUrl = tapUri?.toString(),
                         notificationId = reminder.id,
                     )
+                    liveAlarms(context).edit().remove(tag).commit()
+                }
+                if (priorAlarm != null) {
+                    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                    alarmManager.cancel(priorAlarm)
+                    priorAlarm.cancel()
                 }
             }
         }

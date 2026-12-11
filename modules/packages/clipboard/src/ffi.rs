@@ -116,7 +116,14 @@ unsafe fn run(
     out: *mut ExactClipboardBuffer,
     sanitize: fn(&[u8]) -> Result<Vec<u8>, ExactClipboardStatus>,
 ) -> i32 {
-    if out.is_null() || (input.is_null() && len != 0) {
+    if out.is_null() {
+        return ExactClipboardStatus::NullArgument as i32;
+    }
+    // Always initialize `*out` immediately so callers cleaning up via
+    // `exact_clipboard_buffer_free(&out)` never observe uninitialized memory on any error path.
+    // SAFETY: `out` is non-null and writable by the caller's contract.
+    unsafe { out.write(ExactClipboardBuffer::EMPTY) };
+    if input.is_null() && len != 0 {
         return ExactClipboardStatus::NullArgument as i32;
     }
     let bytes = if len == 0 {

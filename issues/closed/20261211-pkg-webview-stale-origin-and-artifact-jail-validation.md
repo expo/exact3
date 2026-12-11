@@ -1,9 +1,10 @@
 # `@exact/webview` `NativeWebViewHost::navigate` never updates `current_origin`, and `artifact_jail.rs` / Android URL guards are bypassable
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/webview/src/native.rs`, `modules/packages/webview/src/lib.rs`, `modules/packages/webview/src/artifact_jail.rs`, `modules/packages/webview/android/ExactWebView.kt`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `WebViewSession::set_current_origin` from `NativeWebViewHost::navigate` so `post_isolated_message` checks the navigated origin, added canonical origin parsing, directive-level zero-egress CSP validation, case-insensitive `svg+xml` refusal, and CSS escape/`image-set(`/tag-break rejection in `artifact_jail.rs`, and hardened Android `ExactWebViewPolicy.allows` against empty-userinfo `@`, backslashes, whitespace, and control characters.
 **Severity:** P1
 **Related:** LLP 1184 (two sources of truth, trust boundaries, escaping), LLP 1020 §2, LLP 1172.008.000 §3.1, LLP 1210.000 D7.2
 

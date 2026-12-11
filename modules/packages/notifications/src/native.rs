@@ -12,7 +12,7 @@ use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, Wait
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +39,92 @@ pub struct LocalReminder {
     pub trigger: LocalTrigger,
     pub tap_url: Option<String>,
     pub data: Json,
+}
+
+fn parse_authority_host(authority: &str) -> Result<String, NotificationError> {
+    if authority.is_empty() || authority.contains('@') {
+        return Err(NotificationError::InvalidTapUrl(
+            "tap URL authority must be a bare host without credentials".into(),
+        ));
+    }
+    if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = after_bracket.split_once(']') else {
+            return Err(NotificationError::InvalidTapUrl(
+                "tap URL IPv6 authority is missing closing `]`".into(),
+            ));
+        };
+        if ipv6.is_empty() {
+            return Err(NotificationError::InvalidTapUrl(
+                "tap URL IPv6 authority must be non-empty".into(),
+            ));
+        }
+        if !tail.is_empty() {
+            let Some(port) = tail.strip_prefix(':') else {
+                return Err(NotificationError::InvalidTapUrl(
+                    "tap URL IPv6 authority contains invalid trailing characters".into(),
+                ));
+            };
+            if port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return Err(NotificationError::InvalidTapUrl(
+                    "tap URL port must be a valid 16-bit integer".into(),
+                ));
+            }
+        }
+        return Ok(format!("[{}]", ipv6.to_ascii_lowercase()));
+    }
+    if let Some((h, port)) = authority.rsplit_once(':') {
+        if h.is_empty()
+            || h.contains(':')
+            || port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err()
+        {
+            return Err(NotificationError::InvalidTapUrl(
+                "tap URL port must be a valid 16-bit integer".into(),
+            ));
+        }
+        return Ok(h.to_ascii_lowercase());
+    }
+    Ok(authority.to_ascii_lowercase())
+}
+
+fn percent_decode_segment(seg: &str) -> Option<String> {
+    let bytes = seg.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            let val = u8::from_str_radix(hex, 16).ok()?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn has_dot_segment_traversal(path: &str) -> bool {
+    for seg in path.split('/') {
+        if seg == "." || seg == ".." {
+            return true;
+        }
+        let Some(decoded) = percent_decode_segment(seg) else {
+            return true;
+        };
+        if decoded == "." || decoded == ".." || decoded.contains(['/', '\\']) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Validates a notification tap-to-URL target before storing or routing it.
@@ -86,16 +172,16 @@ pub fn validate_tap_url(
         )));
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err(NotificationError::InvalidTapUrl(
-            "tap URL authority must be a bare host without credentials".into(),
-        ));
-    }
-    let host = authority
-        .rsplit_once(':')
-        .map_or(authority, |(h, _)| h)
-        .to_ascii_lowercase();
-    if !allowed_hosts.is_empty() && !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)) {
+    let host = parse_authority_host(authority)?;
+    let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+    if !allowed_hosts.is_empty()
+        && !allowed_hosts.iter().any(|h| {
+            h.eq_ignore_ascii_case(&host)
+                || h.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .eq_ignore_ascii_case(bare_host)
+        })
+    {
         return Err(NotificationError::InvalidTapUrl(format!(
             "tap URL host `{host}` is outside the session allowlist; add `{host}` to allowed_hosts"
         )));
@@ -106,9 +192,10 @@ pub fn validate_tap_url(
         .split(['?', '#'])
         .next()
         .unwrap_or("");
-    if path_part.split('/').any(|seg| seg == "..") {
+    if has_dot_segment_traversal(path_part) {
         return Err(NotificationError::InvalidTapUrl(
-            "tap URL path must not contain `..` traversal segments; normalize the route".into(),
+            "tap URL path must not contain `.` or `..` traversal segments; normalize the route"
+                .into(),
         ));
     }
     Ok(trimmed.to_string())
@@ -307,8 +394,8 @@ impl NativeNotificationsHost {
         woken: Woken,
     ) -> Woken {
         let mut elsewhere = Vec::new();
-        let mut pending = woken;
-        while let Some((request_id, lease)) = pending.pop() {
+        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
+        while let Some((request_id, lease)) = pending.pop_front() {
             let Some((operation, args)) = self.queued.remove(&request_id) else {
                 if door.holds_grant(request_id, lease) {
                     elsewhere.push((request_id, lease));

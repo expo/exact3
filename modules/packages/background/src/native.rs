@@ -13,7 +13,7 @@ use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, Wait
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
 #[derive(Clone, Debug, PartialEq)]
@@ -317,8 +317,8 @@ impl NativeBackgroundHost {
         woken: Woken,
     ) -> Woken {
         let mut elsewhere = Vec::new();
-        let mut pending = woken;
-        while let Some((request_id, lease)) = pending.pop() {
+        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
+        while let Some((request_id, lease)) = pending.pop_front() {
             let Some((account_id, operation, args)) = self.queued.remove(&request_id) else {
                 if door.holds_grant(request_id, lease) {
                     elsewhere.push((request_id, lease));

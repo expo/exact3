@@ -75,15 +75,41 @@ fn parse_http_origin(url: &str) -> Option<Origin> {
     if scheme_lc != "https" && scheme_lc != "http" {
         return None;
     }
+    let default_port = if scheme_lc == "https" { 443 } else { 80 };
     let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty() || authority.contains('@') {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b == b'\\' || b.is_ascii_whitespace())
+    {
         return None;
     }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().ok()?),
-        None => (authority, if scheme_lc == "https" { 443 } else { 80 }),
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let (ipv6, tail) = after_bracket.split_once(']')?;
+        if ipv6.is_empty() {
+            return None;
+        }
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            let digits = tail.strip_prefix(':')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse::<u16>().ok()?
+        };
+        (format!("[{ipv6}]"), port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        if h.is_empty() || h.contains(':') || p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        (h.to_string(), p.parse::<u16>().ok()?)
+    } else {
+        (authority.to_string(), default_port)
     };
-    Some(Origin::new(&scheme_lc, host, port))
+    Some(Origin::new(&scheme_lc, &host, port))
 }
 
 pub fn schema() -> ModuleSchema {
@@ -455,10 +481,11 @@ pub fn validate_sync_registration(reg: &SyncRegistration) -> Result<(), Backgrou
             "task_id must be non-empty".into(),
         ));
     }
-    if (reg.min_interval_ms as i64) < MIN_SYNC_INTERVAL_MS {
+    if reg.min_interval_ms < MIN_SYNC_INTERVAL_MS as u64 || reg.min_interval_ms > i64::MAX as u64 {
         return Err(BackgroundError::InvalidConstraint(format!(
-            "min_interval_ms ({}) below floor ({MIN_SYNC_INTERVAL_MS})",
-            reg.min_interval_ms
+            "min_interval_ms ({}) outside valid range {MIN_SYNC_INTERVAL_MS}..={}",
+            reg.min_interval_ms,
+            i64::MAX
         )));
     }
     Ok(())

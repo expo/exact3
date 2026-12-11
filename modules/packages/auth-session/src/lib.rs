@@ -202,9 +202,12 @@ pub fn verify_callback_redirect(
         .split_once('?')
         .map(|(_, q)| q.split('#').next().unwrap_or(q))
         .unwrap_or("");
-    let params = parse_query(query);
+    let params = parse_query(query)?;
     let actual_state = params.get("state").cloned().unwrap_or_default();
-    if actual_state != expected_state {
+    if expected_state.trim().is_empty()
+        || actual_state.trim().is_empty()
+        || !constant_time_eq(actual_state.as_bytes(), expected_state.as_bytes())
+    {
         return Err(AuthSessionError::StateMismatch {
             expected: expected_state.into(),
             actual: actual_state,
@@ -218,16 +221,34 @@ pub fn verify_callback_redirect(
     })
 }
 
-fn parse_query(query: &str) -> BTreeMap<String, String> {
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn parse_query(query: &str) -> Result<BTreeMap<String, String>, AuthSessionError> {
     let mut map = BTreeMap::new();
     for pair in query.split('&') {
         if pair.is_empty() {
             continue;
         }
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        map.insert(percent_decode(k), percent_decode(v));
+        let key = percent_decode(k);
+        let val = percent_decode(v);
+        if matches!(key.as_str(), "state" | "code" | "error") && map.contains_key(&key) {
+            return Err(AuthSessionError::InvalidUrl(format!(
+                "duplicate OAuth callback query parameter `{key}`"
+            )));
+        }
+        map.insert(key, val);
     }
-    map
+    Ok(map)
 }
 
 fn percent_decode(s: &str) -> String {

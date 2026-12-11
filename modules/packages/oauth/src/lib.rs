@@ -206,6 +206,31 @@ pub fn validate_endpoint_origin(
     Ok(origin)
 }
 
+fn append_query_before_fragment(base_url: &str, encoded_query: &str) -> Result<String, OAuthError> {
+    if encoded_query.is_empty() {
+        return Ok(base_url.to_string());
+    }
+    let (without_frag, frag) = match base_url.split_once('#') {
+        Some((before, after)) => (before, Some(after)),
+        None => (base_url, None),
+    };
+    let sep = if without_frag.contains('?') { '&' } else { '?' };
+    match frag {
+        Some(f) => Ok(format!("{without_frag}{sep}{encoded_query}#{f}")),
+        None => Ok(format!("{without_frag}{sep}{encoded_query}")),
+    }
+}
+
+const RESERVED_OAUTH_AUTHORIZE_PARAMS: &[&str] = &[
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "nonce",
+];
+
 fn percent_encode_query_component(input: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
@@ -320,24 +345,35 @@ impl OAuthClient {
             query.push(("nonce".to_string(), n.to_string()));
         }
         for (k, v) in extra_params {
+            if RESERVED_OAUTH_AUTHORIZE_PARAMS
+                .iter()
+                .any(|reserved| reserved.eq_ignore_ascii_case(k))
+            {
+                return Err(OAuthError::InvalidPkce(format!(
+                    "extra_params may not override reserved OAuth parameter `{k}`"
+                )));
+            }
             query.push((k.clone(), v.clone()));
         }
         let encoded_q = query
             .into_iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| {
+                format!(
+                    "{}={}",
+                    percent_encode_query_component(&k),
+                    percent_encode_query_component(&v)
+                )
+            })
             .collect::<Vec<_>>()
             .join("&");
-        let sep = if self.config.authorization_endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
+        let authorize_url =
+            append_query_before_fragment(&self.config.authorization_endpoint, &encoded_q)?;
         let auth = PendingAuthorization {
             state: state.into(),
             code_verifier: code_verifier.into(),
             code_challenge: challenge,
             nonce: nonce.map(str::to_string),
-            authorize_url: format!("{}{sep}{encoded_q}", self.config.authorization_endpoint),
+            authorize_url,
         };
         self.pending.insert(state.into(), auth.clone());
         Ok(auth)
@@ -466,8 +502,7 @@ impl OAuthClient {
         if !state.is_empty() {
             query.push(format!("state={}", percent_encode_query_component(state)));
         }
-        let sep = if ep.contains('?') { '&' } else { '?' };
-        Ok(Some(format!("{ep}{sep}{}", query.join("&"))))
+        Ok(Some(append_query_before_fragment(ep, &query.join("&"))?))
     }
 
     pub fn tokens(&self) -> Option<&TokenSet> {

@@ -77,17 +77,11 @@ impl WebIframeJailConfig {
     }
 
     pub fn validate(&self) -> Result<(), ArtifactJailError> {
-        if !self.sandbox_origin.starts_with("https://")
-            || self.sandbox_origin.starts_with("blob:")
-            || self.sandbox_origin.starts_with("about:")
-            || self.sandbox_origin.starts_with("data:")
-        {
-            return Err(ArtifactJailError::InvalidSandboxOrigin);
-        }
-        if self
-            .sandbox_origin
-            .eq_ignore_ascii_case(&self.parent_origin)
-        {
+        let sandbox = parse_canonical_https_origin(&self.sandbox_origin)
+            .ok_or(ArtifactJailError::InvalidSandboxOrigin)?;
+        let parent = parse_canonical_origin(&self.parent_origin)
+            .ok_or(ArtifactJailError::InvalidSandboxOrigin)?;
+        if sandbox == parent {
             return Err(ArtifactJailError::SameOriginRefused);
         }
         let tokens: Vec<&str> = self.sandbox_attr.split_whitespace().collect();
@@ -101,9 +95,7 @@ impl WebIframeJailConfig {
                 "referrerpolicy/allow".into(),
             ));
         }
-        if self.csp.contains("svg+xml") || !self.csp.contains("connect-src 'none'") {
-            return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
-        }
+        validate_zero_egress_csp(&self.csp)?;
         Ok(())
     }
 
@@ -362,7 +354,8 @@ impl ArtifactSessionController {
         self.active_detent = None;
     }
 
-    /// Inject a resolved Forma CSS custom property (`--forma-*` only; refuses `url(...)`, `@import`, etc.).
+    /// Inject a resolved Forma CSS custom property (`--forma-*` only; refuses `url(...)`,
+    /// `image-set(...)`, CSS escapes, `@import`, HTML tag breaks, etc.).
     pub fn inject_forma_css_var(
         &mut self,
         name: &str,
@@ -374,9 +367,18 @@ impl ArtifactSessionController {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
         let lower = value.to_ascii_lowercase();
+        let has_control = value.bytes().any(|b| b < 0x20 || b == 0x7f);
         let valid_val = !value.is_empty()
             && value.len() <= 128
+            && !has_control
+            && !value.contains('\\')
+            && !value.contains('<')
+            && !value.contains('>')
+            && !value.contains("/*")
+            && !value.contains("*/")
             && !lower.contains("url(")
+            && !lower.contains("image-set(")
+            && !lower.contains("cross-fade(")
             && !lower.contains("@import")
             && !lower.contains("expression(")
             && !value.contains([';', '{', '}', '\n', '\r']);
@@ -434,9 +436,96 @@ impl ArtifactSessionController {
     }
 }
 
+fn parse_canonical_origin(raw: &str) -> Option<(String, String, u16)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b == b'\\' || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let scheme_lc = scheme.to_ascii_lowercase();
+    let default_port = match scheme_lc.as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+        return None;
+    }
+    let (host, port) = if let Some(after_bracket) = rest.strip_prefix('[') {
+        let (ipv6, tail) = after_bracket.split_once(']')?;
+        if ipv6.is_empty() {
+            return None;
+        }
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            let digits = tail.strip_prefix(':')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse::<u16>().ok()?
+        };
+        (format!("[{}]", ipv6.to_ascii_lowercase()), port)
+    } else if let Some((h, p)) = rest.rsplit_once(':') {
+        if h.is_empty() || h.contains(':') || p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        (h.to_ascii_lowercase(), p.parse::<u16>().ok()?)
+    } else {
+        (rest.to_ascii_lowercase(), default_port)
+    };
+    Some((scheme_lc, host, port))
+}
+
+fn parse_canonical_https_origin(raw: &str) -> Option<(String, String, u16)> {
+    let parsed = parse_canonical_origin(raw)?;
+    (parsed.0 == "https").then_some(parsed)
+}
+
+fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
+    let lower = csp.to_ascii_lowercase();
+    if lower.contains("svg+xml") {
+        return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
+    }
+    let mut directives: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for raw_dir in csp.split(';') {
+        let mut parts = raw_dir.split_whitespace();
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let key = name.to_ascii_lowercase();
+        // CSP ignores duplicate directive names (first wins); keep first to match browsers.
+        directives
+            .entry(key)
+            .or_insert_with(|| parts.map(|p| p.to_ascii_lowercase()).collect());
+    }
+    let is_none = |name: &str| {
+        directives
+            .get(name)
+            .is_some_and(|vals| vals.len() == 1 && vals[0] == "'none'")
+    };
+    if !is_none("default-src")
+        || !is_none("connect-src")
+        || !is_none("frame-src")
+        || !is_none("object-src")
+        || !is_none("base-uri")
+        || !is_none("form-action")
+    {
+        return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
+    }
+    Ok(())
+}
+
 fn is_allowed_raster_data_uri(url: &str) -> bool {
-    url.starts_with("data:image/png;base64,")
-        || url.starts_with("data:image/jpeg;base64,")
-        || url.starts_with("data:image/webp;base64,")
-        || url.starts_with("data:image/gif;base64,")
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("data:image/png;base64,")
+        || lower.starts_with("data:image/jpeg;base64,")
+        || lower.starts_with("data:image/webp;base64,")
+        || lower.starts_with("data:image/gif;base64,")
 }

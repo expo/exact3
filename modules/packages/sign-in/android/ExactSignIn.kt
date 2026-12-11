@@ -16,6 +16,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import exact.runtime.CallContext
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,6 +25,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
 
 /** `CredentialManager.getCredentialAsync`'s shape, so tests can stand in for the provider. */
 internal typealias GetCredential = (
@@ -69,8 +71,11 @@ class ExactSignInSession internal constructor(
     private val context: Context,
     private val googleServerClientId: String,
     getCredential: GetCredential?,
+    private val sessionId: Long? = null,
 ) : ExactSignInGoogleSlice, AutoCloseable {
-    constructor(context: Context, googleServerClientId: String) : this(context, googleServerClientId, null)
+    constructor(context: Context, googleServerClientId: String) : this(context, googleServerClientId, null, null)
+    constructor(context: Context, googleServerClientId: String, sessionId: Long) :
+        this(context, googleServerClientId, null, sessionId)
 
     companion object {
         const val PACKAGE_ID: String = "@exact/sign-in"
@@ -81,6 +86,31 @@ class ExactSignInSession internal constructor(
             require(bytes.size in 16..256) { "InvalidNonce: nonce must be 16..256 bytes" }
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        /** Decodes a three-segment compact JWT payload and verifies its `nonce` claim and immutable `sub`. */
+        fun verifyJwtAndExtractSub(identityToken: String, expectedHashedNonce: String): String {
+            val parts = identityToken.split('.')
+            if (parts.size != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+                throw IllegalStateException("InvalidCredential: Google identity token is not a compact JWT")
+            }
+            val payload = try {
+                val decoded = Base64.getUrlDecoder().decode(parts[1])
+                JSONObject(String(decoded, Charsets.UTF_8))
+            } catch (_: Throwable) {
+                throw IllegalStateException("InvalidCredential: failed to decode Google identity token payload")
+            }
+            val tokenNonce = payload.optString("nonce", "")
+            val expectedBytes = expectedHashedNonce.toByteArray(Charsets.UTF_8)
+            val actualBytes = tokenNonce.toByteArray(Charsets.UTF_8)
+            if (tokenNonce.isEmpty() || !MessageDigest.isEqual(actualBytes, expectedBytes)) {
+                throw IllegalStateException("NonceMismatch: Google identity token nonce claim mismatch")
+            }
+            val sub = payload.optString("sub", "")
+            if (sub.isEmpty()) {
+                throw IllegalStateException("InvalidCredential: Google identity token carries no sub claim")
+            }
+            return sub
         }
     }
 
@@ -156,11 +186,12 @@ class ExactSignInSession internal constructor(
             }
             ensureAlive()
             val googleCred = GoogleIdTokenCredential.createFrom(response.credential.data)
-            revokedUsers.remove(googleCred.id)
+            val sub = verifyJwtAndExtractSub(googleCred.idToken, hashedNonce)
+            revokedUsers.remove(sub)
             return SignInCredential(
                 provider = SignInProvider.GOOGLE,
                 identityToken = googleCred.idToken,
-                userId = googleCred.id,
+                userId = sub,
             )
         } finally {
             activeRequest.compareAndSet(active, null)
@@ -174,6 +205,9 @@ class ExactSignInSession internal constructor(
     }
 
     override fun destroy(sessionId: Long) {
+        if (this.sessionId != null && sessionId != this.sessionId) {
+            return
+        }
         if (!destroyed.compareAndSet(false, true)) {
             return
         }
@@ -183,7 +217,7 @@ class ExactSignInSession internal constructor(
         revokedUsers.clear()
     }
 
-    override fun close() = destroy(0L)
+    override fun close() = destroy(this.sessionId ?: 0L)
 
     private fun ensureAlive() {
         check(!destroyed.get()) { "$PACKAGE_ID session is destroyed" }

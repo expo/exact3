@@ -51,6 +51,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   )
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
   private let googleClientId: String
   private let bridge: Result<any ExactGoogleSignInBridge, ModuleCallError>
 
@@ -59,12 +60,14 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   /// presents through `defaultBridge(iosClientId:serverClientId:anchorProvider:)`, and a
   /// missing or server-only iOS client id is refused at the call.
   public init(
+    sessionId: UInt64? = nil,
     googleClientId: String,
     iosClientId: String? = nil,
     bridge: (any ExactGoogleSignInBridge)? = nil,
     anchorProvider: (@MainActor @Sendable () -> AnyObject?)? = nil
   ) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.googleClientId = googleClientId
     if let bridge {
       self.bridge = .success(bridge)
@@ -124,7 +127,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   /// Verifies that the decoded JWT payload `nonce` claim matches `expectedHashedNonce`.
   public static func verifyJwtNonce(identityToken: String, expectedHashedNonce: String) throws {
     let parts = identityToken.split(separator: ".", omittingEmptySubsequences: false)
-    guard parts.count == 3, !parts[1].isEmpty else {
+    guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty else {
       throw ModuleCallError.custom(
         code: "InvalidCredential",
         message: "Google identity token is not a valid compact JWT"
@@ -218,32 +221,53 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     }
 
     // The presenter may never answer, even when cancelled: the wait ends at whichever comes
-    // first, its answer or `destroy`.
-    let credential: SignInCredential = try await withCheckedThrowingContinuation {
-      (continuation: CheckedContinuation<SignInCredential, Error>) in
-      let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
-        initialState: continuation
-      )
-      let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-        let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
-          let taken = current
-          current = nil
-          return taken
+    // first, its answer, task cancellation or `destroy`.
+    let requestId = context.requestId
+    let cancelWait = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    let credential: SignInCredential = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<SignInCredential, Error>) in
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
+          initialState: continuation
+        )
+        let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
+          let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
+            let taken = current
+            current = nil
+            return taken
+          }
+          pending?.resume(with: result)
         }
-        pending?.resume(with: result)
+        let waiting = lock.withLock { st -> Bool in
+          guard !st.destroyed else { return false }
+          st.endWait = { resumeOnce(.failure(Self.destroyedError)) }
+          return true
+        }
+        guard waiting else {
+          resumeOnce(.failure(Self.destroyedError))
+          return
+        }
+        cancelWait.withLock {
+          $0 = {
+            task.cancel()
+            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+          }
+        }
+        if Task.isCancelled {
+          task.cancel()
+          resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+          return
+        }
+        Task { resumeOnce(await task.result) }
       }
-      let waiting = lock.withLock { st -> Bool in
-        guard !st.destroyed else { return false }
-        st.endWait = { resumeOnce(.failure(Self.destroyedError)) }
-        return true
-      }
-      guard waiting else {
-        resumeOnce(.failure(Self.destroyedError))
-        return
-      }
-      Task { resumeOnce(await task.result) }
+    } onCancel: {
+      task.cancel()
+      cancelWait.withLock { $0 }?()
     }
     try ensureAlive()
+    if Task.isCancelled {
+      throw ModuleCallError.cancelled(requestId: requestId)
+    }
     try Self.verifyJwtNonce(
       identityToken: credential.identityToken,
       expectedHashedNonce: hashedNonce
@@ -255,7 +279,10 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     )
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     teardownInternal()
   }
 
@@ -407,18 +434,27 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         )
       }
       let items = got.queryItems ?? []
-      func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-      if let error = value("error") {
+      func singleValue(_ name: String) throws -> String? {
+        let matches = items.filter { $0.name == name }
+        if matches.count > 1 {
+          throw ModuleCallError.custom(
+            code: "CallbackMismatch",
+            message: "Google callback carries duplicate `\(name)` parameter"
+          )
+        }
+        return matches.first?.value
+      }
+      if let error = try singleValue("error") {
         if error == "access_denied" {
           throw ModuleCallError.cancelled(requestId: requestId)
         }
         throw ModuleCallError.custom(code: "ProviderError", message: "Google returned \(error)")
       }
-      guard let state = value("state"), constantTimeEqual(state, expectedState) else {
+      guard let state = try singleValue("state"), constantTimeEqual(state, expectedState) else {
         throw ModuleCallError.custom(
           code: "StateMismatch", message: "Google callback state mismatch")
       }
-      guard let code = value("code"), !code.isEmpty else {
+      guard let code = try singleValue("code"), !code.isEmpty else {
         throw ModuleCallError.custom(
           code: "InvalidCredential",
           message: "Google callback carries no authorization code"
@@ -444,7 +480,9 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
 
     private static func jwtClaims(_ token: String) -> [String: Any]? {
       let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-      guard parts.count == 3 else { return nil }
+      guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty else {
+        return nil
+      }
       var base64 = String(parts[1])
         .replacingOccurrences(of: "-", with: "+")
         .replacingOccurrences(of: "_", with: "/")
@@ -526,7 +564,19 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         ("grant_type", "authorization_code"),
         ("redirect_uri", redirectUri),
       ])
-      let (data, response) = try await URLSession.shared.data(for: request)
+      let config = URLSessionConfiguration.ephemeral
+      config.httpShouldSetCookies = false
+      config.httpCookieAcceptPolicy = .never
+      config.urlCache = nil
+      config.requestCachePolicy = .reloadIgnoringLocalCacheData
+      let redirectRefuser = GoogleTokenRedirectRefuser()
+      let tokenSession = URLSession(
+        configuration: config,
+        delegate: redirectRefuser,
+        delegateQueue: nil
+      )
+      defer { tokenSession.finishTasksAndInvalidate() }
+      let (data, response) = try await tokenSession.data(for: request)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else {
         throw ModuleCallError.custom(
           code: "TokenExchangeFailed",
@@ -648,6 +698,20 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       #else
         return nil
       #endif
+    }
+  }
+
+  /// Refuses 3xx redirects on the OAuth token POST so the authorization code and PKCE verifier
+  /// are never forwarded to another origin.
+  private final class GoogleTokenRedirectRefuser: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+      completionHandler(nil)
     }
   }
 

@@ -132,10 +132,12 @@ pub fn sanitize_png(bytes: &[u8]) -> Result<Vec<u8>, SanitizeError> {
         }
         let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
         let chunk_type: [u8; 4] = bytes[pos + 4..pos + 8].try_into().unwrap();
-        let data_end = pos + 8 + len;
         if len > bytes.len() - pos - 12 {
             return Err(SanitizeError::TruncatedChunk);
         }
+        let Some(data_end) = pos.checked_add(8).and_then(|v| v.checked_add(len)) else {
+            return Err(SanitizeError::TruncatedChunk);
+        };
         if !chunk_type.iter().all(u8::is_ascii_alphabetic) {
             return Err(SanitizeError::InvalidChunkType { chunk_type });
         }

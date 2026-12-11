@@ -37,7 +37,15 @@ pub enum PhotosError {
 /// Strictly validates Android `MediaStore` and Photo Picker URIs, closing exact2's
 /// arbitrary `content://` read bug (LLP 1172.008.000 §3.5).
 pub fn validate_android_media_uri(uri: &str) -> Result<MediaKind, PhotosError> {
-    if uri.contains("..") || uri.contains('?') || uri.contains('#') || uri.contains('\\') {
+    if uri.contains("..")
+        || uri.contains('?')
+        || uri.contains('#')
+        || uri.contains('\\')
+        || uri.contains('%')
+        || uri
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b.is_ascii_whitespace())
+    {
         return Err(PhotosError::UnsafeMediaUri(uri.into()));
     }
     if let Some(id) = uri.strip_prefix("content://media/external/images/media/") {
@@ -51,12 +59,14 @@ pub fn validate_android_media_uri(uri: &str) -> Result<MediaKind, PhotosError> {
         }
     }
     if let Some(rest) = uri.strip_prefix("content://media/picker/") {
-        let mut segs = rest.split('/');
-        let _user = segs.next();
-        let authority = segs.next();
-        let kind_or_id = segs.next_back();
-        if authority == Some("com.android.providers.media.photopicker")
-            && kind_or_id.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        let segs: Vec<&str> = rest.split('/').collect();
+        if segs.len() == 4
+            && !segs[0].is_empty()
+            && segs[0].bytes().all(|b| b.is_ascii_digit())
+            && segs[1] == "com.android.providers.media.photopicker"
+            && segs[2] == "media"
+            && !segs[3].is_empty()
+            && segs[3].bytes().all(|b| b.is_ascii_digit())
         {
             return Ok(MediaKind::Image);
         }

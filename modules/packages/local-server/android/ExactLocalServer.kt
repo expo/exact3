@@ -86,6 +86,7 @@ class ExactLocalServerSession(
         context: CallContext,
         args: ExactLocalServer_BindLoopbackArgs,
     ): ListenerInfo {
+        ensureOwnSession(context)
         args.validate()
         val host = LoopbackHost.parse(args.host)
         return lock.read {
@@ -102,6 +103,7 @@ class ExactLocalServerSession(
         context: CallContext,
         args: ExactLocalServer_CloseListenerArgs,
     ): Boolean {
+        ensureOwnSession(context)
         args.validate()
         return lock.read {
             when (val status = bridge.closeListener(liveHandle(), args.listenerId)) {
@@ -123,6 +125,12 @@ class ExactLocalServerSession(
     }
 
     override fun close() = destroy(sessionId)
+
+    private fun ensureOwnSession(context: CallContext) {
+        check(context.sessionId == sessionId) {
+            "FOREIGN_SESSION: a call for session ${context.sessionId} reached session $sessionId"
+        }
+    }
 
     private fun liveHandle(): Long {
         val live = handle

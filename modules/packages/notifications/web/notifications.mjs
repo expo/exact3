@@ -23,6 +23,22 @@ export function actionStreamItem({ notificationId, actionId, foreground = true, 
   return JSON.stringify({ notificationId, actionId, foreground, navigate, data });
 }
 
+function hasDotSegmentTraversal(rawPath) {
+  for (const rawSeg of rawPath.split("/")) {
+    if (rawSeg === "." || rawSeg === "..") return true;
+    let decoded = rawSeg;
+    try {
+      decoded = decodeURIComponent(rawSeg);
+    } catch {
+      return true;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function validateTapUrl(raw, { allowedSchemes = ["https", "exact-notes"], allowedOrigins = [] } = {}) {
   if (typeof raw !== "string") {
     throw new Error("invalid tapUrl: expected a URL string");
@@ -33,6 +49,17 @@ export function validateTapUrl(raw, { allowedSchemes = ["https", "exact-notes"],
   }
   if (/[\x00-\x1f\x7f\\\s]/.test(trimmed)) {
     throw new Error("invalid tapUrl: URL must not contain whitespace, backslashes, or control chars");
+  }
+  const schemeSep = trimmed.indexOf("://");
+  if (schemeSep !== -1) {
+    const afterScheme = trimmed.slice(schemeSep + 3);
+    const pathStart = afterScheme.search(/[/?#]/);
+    if (pathStart !== -1 && afterScheme[pathStart] === "/") {
+      const rawPath = afterScheme.slice(pathStart).split(/[?#]/)[0];
+      if (hasDotSegmentTraversal(rawPath)) {
+        throw new Error("invalid tapUrl: path traversal segments are forbidden");
+      }
+    }
   }
   let parsed;
   try {
@@ -65,7 +92,7 @@ export function validateTapUrl(raw, { allowedSchemes = ["https", "exact-notes"],
       throw new Error(`invalid tapUrl: ${web ? `origin ${parsed.origin}` : `host ${parsed.host}`} is outside session allowlist`);
     }
   }
-  if (parsed.pathname.split("/").includes("..")) {
+  if (hasDotSegmentTraversal(parsed.pathname)) {
     throw new Error("invalid tapUrl: path traversal segments are forbidden");
   }
   return parsed.toString();
@@ -202,7 +229,7 @@ export function createNotificationsSession({
       } else {
         timers.delete(reminder.id);
       }
-      void deliverNow(reminder, op);
+      deliverNow(reminder, op).catch(() => {});
     }, wait);
     timers.set(reminder.id, { handle, repeating: false });
   };
@@ -236,6 +263,12 @@ export function createNotificationsSession({
     const op = ++nextOp;
     ops.set(reminder.id, op);
     if (reminder.delayMs && reminder.delayMs > 0) {
+      if (prev?.via === "service-worker") {
+        await closeServiceWorkerNotifications((t) => t === scopedTag(reminder.id));
+      }
+      if (!isCurrentOp(reminder.id, op)) {
+        return scopedTag(reminder.id);
+      }
       // A repeating reminder fires every `delayMs` until cancelled or destroyed.
       // Browser timers take signed 32-bit delays (<= 2,147,483,647 ms), so longer waits
       // sleep in bounded chunks against an absolute due time.
@@ -246,7 +279,7 @@ export function createNotificationsSession({
         const fire = () => {
           if (!isCurrentOp(reminder.id, op)) return;
           if (!repeating) timers.delete(reminder.id);
-          void deliverNow(normalized, op);
+          deliverNow(normalized, op).catch(() => {});
         };
         const handle = repeating
           ? globalThis.setInterval(fire, reminder.delayMs)
@@ -256,7 +289,17 @@ export function createNotificationsSession({
       active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-timer", op });
     } else {
       active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-delivery", op });
-      await deliverNow(normalized, op);
+      try {
+        await deliverNow(normalized, op);
+      } catch (err) {
+        if (active.get(reminder.id)?.op === op) {
+          active.delete(reminder.id);
+        }
+        if (ops.get(reminder.id) === op) {
+          ops.delete(reminder.id);
+        }
+        throw err;
+      }
     }
     return scopedTag(reminder.id);
   };

@@ -188,4 +188,47 @@ describe("@exact/photos web adapter (file input picker Beta slice)", () => {
     expect(items[0].objectUrl.startsWith("blob:")).toBe(true);
     impl.destroy();
   });
+
+  test("regression: NaN/non-finite bounds are rejected and synchronous input.click() throw does not wedge session", async () => {
+    expect(() => validatePickedFile({ type: "image/jpeg", size: Number.NaN })).toThrow(/file size/);
+    expect(() => validatePickedFile({ type: "image/jpeg", size: Number.POSITIVE_INFINITY })).toThrow(
+      /file size/,
+    );
+    expect(() => validatePickedFile({ type: "image/jpeg", size: 10 }, { maxBytesPerItem: Number.NaN })).toThrow(
+      /maxBytesPerItem/,
+    );
+    expect(() => createPhotosSession({ sessionId: 50, maxCount: Number.NaN })).toThrow(/maxCount/);
+    expect(() => createPhotosSession({ sessionId: 50, maxBytesPerItem: Number.NaN })).toThrow(
+      /maxBytesPerItem/,
+    );
+
+    let throwFirst = true;
+    const inputs = [];
+    const session = createPhotosSession({
+      sessionId: 51,
+      maxCount: 2,
+      createInput: () => {
+        const input = fakeInput();
+        const origClick = input.click.bind(input);
+        input.click = () => {
+          if (throwFirst) {
+            throwFirst = false;
+            throw new Error("picker click blocked");
+          }
+          origClick();
+        };
+        inputs.push(input);
+        return input;
+      },
+    });
+    await expect(session.pickMedia()).rejects.toThrow(/picker click blocked/);
+    expect(inputs[0].listenerCount()).toBe(0);
+
+    // Subsequent pick succeeds without wedging with "picker-sheet busy".
+    const nextPick = session.pickMedia();
+    inputs[1].choose([{ name: "ok.png", type: "image/png", size: 12 }]);
+    const items = await nextPick;
+    expect(items.length).toBe(1);
+    session.destroy();
+  });
 });

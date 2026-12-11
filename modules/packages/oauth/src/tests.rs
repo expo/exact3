@@ -1072,3 +1072,140 @@ fn seeded_account_switch_401_retry_rejects_session_changed_and_signed_out() {
         tok_b["accessToken"].as_str().unwrap()
     );
 }
+
+#[test]
+fn regression_authorize_encodes_query_blocks_reserved_overrides_handles_fragments_and_clears_tokens_on_revoke_err(
+) {
+    use crate::native::OAuthNativeHost;
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{Binding, ModuleDoor, PermissionState, SessionGrants};
+
+    let mut cfg = sample_config();
+    cfg.authorization_endpoint = "https://idp.example/authorize#frag".into();
+    cfg.end_session_endpoint = Some("https://idp.example/logout#end".into());
+    cfg.redirect_uri = "https://app.example/cb?a=1&b=2".into();
+    let origins = BTreeSet::from([Origin::new("https", "idp.example", 443)]);
+    let mut client = OAuthClient::new(cfg.clone());
+
+    let mut extra = BTreeMap::new();
+    extra.insert(
+        "login_hint".into(),
+        "user@example.com&redirect_uri=https://evil.example/steal".into(),
+    );
+    let pending = client
+        .begin_authorize(
+            "state-1",
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            Some("nonce-1"),
+            &extra,
+            &origins,
+        )
+        .unwrap();
+    // Query must be placed BEFORE `#frag` and percent-encoded so `&` / `=` cannot inject params.
+    let (before_frag, frag) = pending.authorize_url.split_once('#').unwrap();
+    assert_eq!(frag, "frag");
+    assert!(before_frag.contains("redirect_uri=https%3A%2F%2Fapp.example%2Fcb%3Fa%3D1%26b%3D2"));
+    assert!(before_frag.contains(
+        "login_hint=user%40example.com%26redirect_uri%3Dhttps%3A%2F%2Fevil.example%2Fsteal"
+    ));
+    assert!(!before_frag.contains("&redirect_uri=https://evil.example"));
+
+    // Reserved parameter override via extra_params must be refused.
+    for reserved in [
+        "redirect_uri",
+        "client_id",
+        "state",
+        "code_challenge",
+        "code_challenge_method",
+        "response_type",
+        "nonce",
+    ] {
+        let bad = BTreeMap::from([(reserved.into(), "evil".into())]);
+        assert!(
+            matches!(
+                client.begin_authorize(
+                    "state-2",
+                    "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                    None,
+                    &bad,
+                    &origins,
+                ),
+                Err(OAuthError::InvalidPkce(_))
+            ),
+            "reserved extra_param `{reserved}` must be rejected"
+        );
+    }
+
+    // build_logout_url must insert query parameters before `#end`.
+    client.complete_revocation(true).unwrap();
+    let logout = client
+        .build_logout_url("https://app.example/done?x=1", None, "st-log", &origins)
+        .unwrap()
+        .unwrap();
+    let (logout_before, logout_frag) = logout.split_once('#').unwrap();
+    assert_eq!(logout_frag, "end");
+    assert!(logout_before.contains("state=st-log"));
+
+    // Native sign_out_with must clear local tokens even when remote revoke_token fails.
+    struct FailingRevokeEdge(TestOAuthEdge);
+    impl OAuthEdge for FailingRevokeEdge {
+        fn exchange_code(
+            &mut self,
+            a: &str,
+            v: &str,
+            s: &str,
+            now: i64,
+        ) -> Result<(BTreeMap<String, String>, TokenSet), OAuthError> {
+            self.0.exchange_code(a, v, s, now)
+        }
+        fn exchange_refresh(
+            &mut self,
+            ep: &str,
+            rt: &str,
+            now: i64,
+        ) -> Result<TokenSet, OAuthError> {
+            self.0.exchange_refresh(ep, rt, now)
+        }
+        fn revoke_token(&mut self, _ep: &str, _tok: &str) -> Result<(), OAuthError> {
+            Err(OAuthError::RevocationFailed("network down".into()))
+        }
+        fn destroy(&mut self) {
+            self.0.destroy();
+        }
+    }
+
+    let origin = Origin::new("https", "idp.example", 443);
+    let mut grants = SessionGrants::default();
+    grants
+        .url_origins
+        .insert("net.fetch".into(), vec![origin.clone()]);
+    let mut door = ModuleDoor::new(91, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["protocol".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut host = OAuthNativeHost::new(
+        cfg.clone(),
+        FailingRevokeEdge(TestOAuthEdge::new(&cfg.issuer)),
+        BTreeSet::from([origin]),
+        1_700_000_000,
+    );
+    host.sign_in(&mut door, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    assert!(host.has_tokens());
+    assert!(matches!(
+        host.sign_out(),
+        Err(OAuthError::RevocationFailed(_))
+    ));
+    assert!(
+        !host.has_tokens(),
+        "local tokens must be cleared even when remote revocation fails"
+    );
+    assert_eq!(host.login_id(), None);
+}

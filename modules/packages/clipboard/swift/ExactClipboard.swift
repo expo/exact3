@@ -109,11 +109,13 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
   /// The named pasteboard the session reads and writes instead of the general one, if any.
   private let pasteboardName: String?
 
-  public init(pasteboardName: String? = nil) {
+  public init(sessionId: UInt64? = nil, pasteboardName: String? = nil) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.pasteboardName = pasteboardName
   }
 
@@ -282,7 +284,10 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     return expired.count
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     let urls = lock.withLock { state -> [URL] in
       state.destroyed = true
       let all = Array(state.tempFiles.keys)

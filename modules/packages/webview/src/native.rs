@@ -14,7 +14,7 @@ use exact_module_door::{CallOrigin, DoorError, ModuleDoor, SessionGrants};
 use exact_module_schema::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 /// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
@@ -214,8 +214,28 @@ impl NativeWebViewHost {
             .ok_or(WebViewError::UnknownHandle(handle))?
             .clone();
         let origin = policy.validate_url(url)?;
+        self.session.set_current_origin(handle, &origin)?;
         self.current_urls.insert(handle, url.into());
         Ok(origin)
+    }
+
+    /// Delivers an isolated-world `postMessage` checked against the view's current origin.
+    pub fn post_isolated_message(
+        &mut self,
+        handle: WebViewHandle,
+        expected_origin: &str,
+        channel: &str,
+        payload: Json,
+    ) -> Result<(), WebViewError> {
+        if self.destroyed {
+            return Err(WebViewError::Destroyed);
+        }
+        self.session
+            .post_isolated_message(handle, expected_origin, channel, payload)
+    }
+
+    pub fn messages(&self, handle: WebViewHandle) -> Option<&[crate::IsolatedMessage]> {
+        self.session.messages(handle)
     }
 
     /// Clears a persistent partition's site data on sign-out (`webview.partition.admin`).
@@ -349,10 +369,11 @@ impl NativeWebViewHost {
         door: &mut ModuleDoor,
         coords: &mut HostCoordinatorRegistry,
         grants: &SessionGrants,
-        mut woken: Woken,
+        woken: Woken,
     ) -> Woken {
         let mut elsewhere = Vec::new();
-        while let Some((request_id, lease)) = woken.pop() {
+        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
+        while let Some((request_id, lease)) = pending.pop_front() {
             let Some((operation, args)) = self.queued.remove(&request_id) else {
                 if door.holds_grant(request_id, lease) {
                     elsewhere.push((request_id, lease));
@@ -368,7 +389,7 @@ impl NativeWebViewHost {
             };
             match door.deliver_reply(coords, request_id, &settled(&outcome)) {
                 Ok(more) => {
-                    woken.extend(more);
+                    pending.extend(more);
                     self.resumed.push((request_id, outcome));
                 }
                 Err(err) => self.resumed.push((request_id, Err(err))),

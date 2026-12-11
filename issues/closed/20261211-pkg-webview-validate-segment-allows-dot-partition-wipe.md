@@ -1,9 +1,10 @@
 # `@exact/webview` `validate_segment` accepts `"."`, letting `delete_partition` / `clear_partition_data` wipe all app partitions or the store root
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/webview/src/lib.rs`, `modules/packages/webview/swift/ExactWebViewProfileHelpers.swift`, `modules/packages/webview/android/ExactWebViewProfileHelpers.kt`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected leading/trailing dots (including `.` and `..`) in Rust `validate_segment`, Swift `exactPartitionUUID`, and Kotlin `validatePartitionSegment`, and updated `PartitionStore::clear_partition_data` to inspect `entry.file_type()` instead of following symlinks via `Path::is_dir()`.
 **Severity:** P0
 **Related:** LLP 1184 (trust boundaries, path traversal, copy-paste drift), LLP 1172.008.000 §3.1
 

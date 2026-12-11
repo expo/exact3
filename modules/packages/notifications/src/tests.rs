@@ -1162,3 +1162,97 @@ fn ios_router_join_leave_and_delegate_install_run_on_the_main_actor() {
     assert!(position(destroy, "proxy?.detach()") < leave);
     assert!(swift.contains("await destroy().value"));
 }
+
+#[test]
+fn regression_tap_url_encoded_traversal_ipv6_ports_and_fifo_wake_order() {
+    use crate::native::{validate_tap_url, DoorCallOutcome, NativeNotificationsHost};
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{Binding, CallOrigin, ModuleDoor, PermissionState, SessionGrants};
+
+    let schemes = vec!["https".into()];
+    let hosts = vec!["notes.example".into(), "[::1]".into()];
+
+    for bad in [
+        "https://notes.example/notes/%2e%2e/admin",
+        "https://notes.example/notes/%2E%2E/admin",
+        "https://notes.example/notes/%2e/admin",
+        "https://notes.example/./admin",
+        "https://notes.example:notaport/ok",
+        "https://[::1/bad",
+        "https://[::1]:notaport/ok",
+    ] {
+        assert!(
+            matches!(
+                validate_tap_url(bad, &schemes, &hosts),
+                Err(NotificationError::InvalidTapUrl(_))
+            ),
+            "must reject hostile/malformed URL: {bad}"
+        );
+    }
+    assert!(validate_tap_url("https://[::1]:8443/notes/1", &schemes, &hosts).is_ok());
+    assert!(validate_tap_url("https://[::1]/notes/1", &schemes, &hosts).is_ok());
+
+    // FIFO wake order in drain_woken: two waiters woken in order [w1, w2] must run w1 then w2.
+    let mut grants = SessionGrants::default();
+    grants.allow_capability("notifications.deliver");
+    let mut door = ModuleDoor::new(9, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["local".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut host = NativeNotificationsHost::new(9, 1, schemes, vec![]);
+    let args = |id: &str| BTreeMap::from([("id".into(), json!(id)), ("title".into(), json!(id))]);
+    let (h, _) = door
+        .admit_call(
+            &mut coords,
+            PACKAGE_ID,
+            "scheduleLocal",
+            &args("hold"),
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    let DoorCallOutcome::Queued { request_id: w1, .. } = host
+        .call_through_door(
+            &mut door,
+            &mut coords,
+            "scheduleLocal",
+            args("first"),
+            2,
+            CallOrigin::App,
+        )
+        .unwrap()
+    else {
+        panic!("expected queued w1");
+    };
+    let DoorCallOutcome::Queued { request_id: w2, .. } = host
+        .call_through_door(
+            &mut door,
+            &mut coords,
+            "scheduleLocal",
+            args("second"),
+            3,
+            CallOrigin::App,
+        )
+        .unwrap()
+    else {
+        panic!("expected queued w2");
+    };
+    let woken = door
+        .deliver_reply(&mut coords, h.request_id, &Ok(Json::Null))
+        .unwrap();
+    let _ = host.drain_woken(&mut door, &mut coords, woken);
+    let order: Vec<u64> = host.take_resumed().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(order, vec![w1, w2]);
+}

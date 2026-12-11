@@ -369,4 +369,45 @@ describe("@exact/sign-in web adapters (P9 slices + combined)", () => {
     expect(attempts).toBe(12);
     expect(lateSheets).toBe(0);
   });
+
+  test("regression: getAppleCredentialState fails closed to not-found and Apple sign-in supports cancel/timeout without unhandled rejections", async () => {
+    const rawNonce = "fresh-web-nonce-apple-9876543210";
+    let rejectLateProvider;
+    const session = createAppleSignInSession({
+      appleClientId: "com.exact.notes",
+      allowedOrigin: "https://app.exact.example",
+      signInTimeoutMs: 5000,
+      providerBridge: {
+        authenticate() {
+          return new Promise((_resolve, reject) => {
+            rejectLateProvider = reject;
+          });
+        },
+      },
+    });
+    // Unknown user MUST fail closed to "not-found", never "authorized".
+    expect(await session.getAppleCredentialState({ userId: "never-signed-in" })).toBe("not-found");
+
+    // cancel() settles a hung Apple attempt and frees the single-flight lock.
+    const pending = session.signInWithApple({ nonce: rawNonce });
+    await new Promise((r) => setTimeout(r, 0));
+    session.cancel();
+    await expect(pending).rejects.toMatchObject({ code: "Cancelled" });
+    // Late rejection from provider must not trigger unhandled rejection.
+    rejectLateProvider?.(new Error("late failure"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Timeout also settles and releases the lock.
+    const timed = createAppleSignInSession({
+      appleClientId: "com.exact.notes",
+      allowedOrigin: "https://app.exact.example",
+      signInTimeoutMs: 10,
+      providerBridge: { authenticate: () => new Promise(() => {}) },
+    });
+    await expect(timed.signInWithApple({ nonce: rawNonce })).rejects.toMatchObject({
+      code: "Timeout",
+    });
+    session.destroy();
+    timed.destroy();
+  });
 });

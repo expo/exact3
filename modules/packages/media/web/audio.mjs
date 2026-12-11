@@ -28,12 +28,14 @@ function stopStreamTracks(stream) {
 }
 
 function safeStopRecorder(rec) {
-  if (!rec || typeof rec.stop !== "function") return;
-  if (rec.state === "inactive") return;
+  if (!rec || typeof rec.stop !== "function") return false;
+  if (rec.state === "inactive") return false;
   try {
     rec.stop();
+    return true;
   } catch {
     // Recorder already transitioned to inactive or errored; tracks are still stopped in finally.
+    return false;
   }
 }
 
@@ -103,6 +105,7 @@ export function createAudioMediaSession(context = {}) {
   let activeBytes = null;
   let activeChunks = [];
   let activeStopped = null;
+  let activeSettleStopped = null;
   const activeStreams = new Set();
 
   function ensureAlive() {
@@ -157,9 +160,19 @@ export function createAudioMediaSession(context = {}) {
           const recorder = new MediaRecorderCtor(stream);
           let recBytes = 0;
           const chunks = [];
-          const stopped = new Promise((resolve) => {
-            recorder.onstop = () => resolve();
+          let settledStop = false;
+          let settleStopped = () => {};
+          const stopped = new Promise((resolve, reject) => {
+            settleStopped = (err = null) => {
+              if (settledStop) return;
+              settledStop = true;
+              if (err) reject(err);
+              else resolve();
+            };
+            recorder.onstop = () => settleStopped(null);
+            recorder.onerror = () => settleStopped(null);
           });
+          stopped.catch(() => {});
           recorder.ondataavailable = (ev) => {
             const size = Number(ev?.data?.size ?? 0);
             recBytes += size;
@@ -175,6 +188,7 @@ export function createAudioMediaSession(context = {}) {
           activeBytes = () => recBytes;
           activeChunks = chunks;
           activeStopped = stopped;
+          activeSettleStopped = settleStopped;
         }
       } catch (err) {
         if (token === startToken) {
@@ -184,6 +198,7 @@ export function createAudioMediaSession(context = {}) {
           activeBytes = null;
           activeChunks = [];
           activeStopped = null;
+          activeSettleStopped = null;
         }
         if (stream) {
           activeStreams.delete(stream);
@@ -210,18 +225,26 @@ export function createAudioMediaSession(context = {}) {
       const getBytes = activeBytes;
       const chunks = activeChunks;
       const stopped = activeStopped;
+      const settleStopped = activeSettleStopped;
       activeRecorder = null;
       activeBytes = null;
       activeChunks = [];
       activeStopped = null;
+      let stoppedByCall = false;
       try {
-        safeStopRecorder(rec);
+        const wasInactive = !rec || rec.state === "inactive";
+        stoppedByCall = safeStopRecorder(rec);
+        if (!stoppedByCall && !wasInactive) {
+          // `recorder.stop()` threw synchronously: settle so awaiting `stopped` cannot hang.
+          settleStopped?.(null);
+        }
       } finally {
         stopAllStreams();
       }
 
       const elapsed = Math.max(0, nowFn() - startedAtMs);
       if (elapsed > maxDurationMs) {
+        if (activeSettleStopped === settleStopped) activeSettleStopped = null;
         throw makeError(
           "DurationExceeded",
           `recording duration ${elapsed} ms exceeded ${maxDurationMs} ms cap`
@@ -231,7 +254,14 @@ export function createAudioMediaSession(context = {}) {
       // total and read the framing from the bytes it wrote, whatever type it names.
       let fragmentedMp4 = false;
       if (rec && stopped) {
-        await stopped;
+        try {
+          await stopped;
+        } finally {
+          if (activeSettleStopped === settleStopped) activeSettleStopped = null;
+        }
+        ensureAlive();
+      } else if (activeSettleStopped === settleStopped) {
+        activeSettleStopped = null;
       }
       const recordedBytes = getBytes ? getBytes() : 0;
       if (recordedBytes > maxBytes) {
@@ -253,14 +283,17 @@ export function createAudioMediaSession(context = {}) {
       starting = false;
       startToken += 1;
       const rec = activeRecorder;
+      const settleStopped = activeSettleStopped;
       activeRecorder = null;
       activeBytes = null;
       activeChunks = [];
       activeStopped = null;
+      activeSettleStopped = null;
       try {
         safeStopRecorder(rec);
       } finally {
         stopAllStreams();
+        settleStopped?.(makeError("SESSION_DESTROYED", `${PACKAGE_ID} audio session is destroyed`));
       }
     },
 

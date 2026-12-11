@@ -80,8 +80,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "media",
         file: "ExactMedia.swift",
         edits: &[(
-            "        let shouldRelease = lock.withLock { st -> Bool in\n          st.recording = false\n",
-            "        let shouldRelease = lock.withLock { st -> Bool in\n",
+            "          if owned {\n            st.recording = false\n",
+            "          if owned {\n",
         )],
         message: "a failed start left the session recording",
     },

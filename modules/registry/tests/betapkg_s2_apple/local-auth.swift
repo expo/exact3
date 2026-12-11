@@ -109,7 +109,7 @@ struct Probe {
     await session.destroy(sessionId: 1)
     let ended = await prompt.value
     guardWait.cancel()
-    checks.that(ended == "UserCancelled", "a prompt ended by destroy() gave \(ended)")
+    checks.that(ended == "SESSION_DESTROYED", "a prompt ended by destroy() gave \(ended)")
 
     await session.destroy(sessionId: 1)
     await session.destroy(sessionId: 1)

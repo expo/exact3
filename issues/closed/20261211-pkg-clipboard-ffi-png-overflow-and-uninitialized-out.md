@@ -1,9 +1,10 @@
 # `@exact/clipboard` Rust FFI overflows `usize` across C ABI/JNI on 32-bit targets in `sanitize_png` and leaves `*out` uninitialized on `NullArgument`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/clipboard/src/sanitize.rs`, `modules/packages/clipboard/src/ffi.rs`, `modules/packages/clipboard/swift/include/exact_clipboard.h`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Checked remaining chunk bytes and used checked addition before computing `data_end` in `clipboard/src/sanitize.rs`, and initialized non-null `*out = ExactClipboardBuffer::EMPTY` immediately on entry in `clipboard/src/ffi.rs` before validating `input`/`len`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, numeric narrowing, FFI contract), LLP 1172.008.000 §3.7
 

@@ -38,6 +38,7 @@ class ExactClipboardSession(
     private val context: Context,
     private val publishSpill: ((File) -> Uri)? = null,
     private val spillTtlMs: Long = 60_000L,
+    private val sessionId: Long? = null,
 ) : ExactClipboardCoreSlice, AutoCloseable {
     companion object {
         const val PACKAGE_ID: String = "@exact/clipboard"
@@ -133,8 +134,12 @@ class ExactClipboardSession(
         val manager = requireManager()
         val file = writeSpill(clean, System.currentTimeMillis() + spillTtlMs)
         try {
-            val clip = ClipData.newUri(this.context.contentResolver, "exact-clipboard-png", publish(file))
-            manager.setPrimaryClip(clip)
+            val uri = publish(file)
+            synchronized(lock) {
+                ensureAlive()
+                val clip = ClipData.newUri(this.context.contentResolver, "exact-clipboard-png", uri)
+                manager.setPrimaryClip(clip)
+            }
         } catch (e: RuntimeException) {
             // The image never reached the clipboard, so its spill is not kept.
             discardSpill(file)
@@ -188,6 +193,9 @@ class ExactClipboardSession(
 
     /** Unlinks every session spill file; later calls refuse. */
     override fun destroy(sessionId: Long) {
+        if (this.sessionId != null && sessionId != this.sessionId) {
+            return
+        }
         val files = synchronized(lock) {
             if (destroyed) return
             destroyed = true
@@ -199,7 +207,7 @@ class ExactClipboardSession(
         spillDir.delete()
     }
 
-    override fun close() = destroy(0L)
+    override fun close() = destroy(this.sessionId ?: 0L)
 
     /** The door's order: a destroyed session, user activation, then foreground. */
     private fun admit(operation: String, context: CallContext, needsActivation: Boolean) {

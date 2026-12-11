@@ -30,10 +30,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener};
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const PACKAGE_ID: &str = "@exact/local-server";
 
@@ -403,6 +404,9 @@ impl LocalServerSession {
     }
 
     /// Accepts one HTTP/1.1 request on a bound loopback listener and writes a response.
+    /// Enforces a bounded connection deadline, reads fragmented headers completely up to
+    /// `MAX_HTTP_REQUEST_BYTES`, verifies a loopback `Host` header, and rejects CRLF injection
+    /// in response headers.
     pub fn serve_one_http<F>(
         &self,
         id: u64,
@@ -411,22 +415,35 @@ impl LocalServerSession {
     where
         F: FnOnce(&LoopbackHttpRequest) -> (u16, Vec<(String, String)>, Vec<u8>),
     {
+        self.serve_one_http_with_timeout(id, callback::CONNECTION_DEADLINE, responder)
+    }
+
+    /// Accepts one HTTP/1.1 request on a bound loopback listener with an explicit per-connection
+    /// timeout (`timeout` bounds both waiting for the request head and writing the response).
+    pub fn serve_one_http_with_timeout<F>(
+        &self,
+        id: u64,
+        timeout: Duration,
+        responder: F,
+    ) -> Result<LoopbackHttpRequest, LocalServerError>
+    where
+        F: FnOnce(&LoopbackHttpRequest) -> (u16, Vec<(String, String)>, Vec<u8>),
+    {
         if self.destroyed {
             return Err(LocalServerError::Destroyed);
         }
-        let (listener, _) = self
+        let (listener, addr) = self
             .tcp_listeners
             .get(&id)
             .ok_or_else(|| LocalServerError::Io("unknown listener id".into()))?;
-        let (mut stream, _) = listener
-            .accept()
-            .map_err(|e| LocalServerError::Io(e.to_string()))?;
-        let mut buf = [0u8; 8192];
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| LocalServerError::Io(e.to_string()))?;
-        let raw = String::from_utf8_lossy(&buf[..n]);
-        let req = parse_http_head(&raw)?;
+        let accept_deadline = Instant::now() + timeout;
+        let (mut stream, _) = accept_with_deadline(listener, accept_deadline)?;
+        let deadline = Instant::now() + timeout;
+        let _ = stream.set_nonblocking(false);
+        let head = read_http_head_bounded(&mut stream, deadline)?;
+        let raw = std::str::from_utf8(&head)
+            .map_err(|_| LocalServerError::Io("invalid UTF-8 HTTP request".into()))?;
+        let req = parse_http_head(raw, addr.port())?;
         let (status, headers, body) = responder(&req);
         let reason = match status {
             101 => "Switching Protocols",
@@ -437,12 +454,26 @@ impl LocalServerSession {
         };
         let mut resp = format!("HTTP/1.1 {status} {reason}\r\n");
         for (k, v) in headers {
+            if k.is_empty()
+                || k.bytes()
+                    .any(|b| b == b'\r' || b == b'\n' || b == b':' || b < 0x20 || b == 0x7f)
+                || v.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+            {
+                return Err(LocalServerError::InvalidArgument(
+                    "HTTP response header contains forbidden CR/LF or control characters".into(),
+                ));
+            }
             resp.push_str(&format!("{k}: {v}\r\n"));
         }
         resp.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         ));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LocalServerError::Io("HTTP response write timed out".into()));
+        }
+        let _ = stream.set_write_timeout(Some(remaining));
         stream
             .write_all(resp.as_bytes())
             .and_then(|()| stream.write_all(&body))
@@ -452,7 +483,7 @@ impl LocalServerSession {
 
     #[cfg(unix)]
     pub fn bind_unix_socket(&mut self, path: &Path) -> Result<u64, LocalServerError> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         if self.destroyed {
             return Err(LocalServerError::Destroyed);
         }
@@ -462,6 +493,16 @@ impl LocalServerSession {
                 "Unix socket path must be absolute without '..'".into(),
             ));
         }
+        let Some(parent) = path.parent() else {
+            return Err(LocalServerError::InvalidSocketPath(
+                "Unix socket path must have a parent directory".into(),
+            ));
+        };
+        let Some(file_name) = path.file_name() else {
+            return Err(LocalServerError::InvalidSocketPath(
+                "Unix socket path must name a file".into(),
+            ));
+        };
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
                 return Err(LocalServerError::InvalidSocketPath(
@@ -470,10 +511,37 @@ impl LocalServerSession {
             }
             let _ = std::fs::remove_file(path);
         }
-        let listener = std::os::unix::net::UnixListener::bind(path)
+        // Bind inside a freshly created `0700` staging directory, set `0600` on the socket while
+        // it is still unreachable to other users, then atomically rename into place without
+        // following symlinks (eliminates both the pre-chmod window and symlink TOCTOU).
+        let stage_dir = parent.join(format!(
+            ".exact-sock-stage-{}-{}",
+            std::process::id(),
+            self.next_id + 1
+        ));
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&stage_dir)
             .map_err(|e| LocalServerError::Io(e.to_string()))?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| LocalServerError::Io(e.to_string()))?;
+        let staged_path = stage_dir.join(file_name);
+        let bind_res = (|| -> Result<std::os::unix::net::UnixListener, LocalServerError> {
+            let listener = std::os::unix::net::UnixListener::bind(&staged_path)
+                .map_err(|e| LocalServerError::Io(e.to_string()))?;
+            std::fs::set_permissions(&staged_path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| LocalServerError::Io(e.to_string()))?;
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.file_type().is_symlink() {
+                    return Err(LocalServerError::InvalidSocketPath(
+                        "refusing symlinked Unix socket path".into(),
+                    ));
+                }
+            }
+            std::fs::rename(&staged_path, path).map_err(|e| LocalServerError::Io(e.to_string()))?;
+            Ok(listener)
+        })();
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        let listener = bind_res?;
         self.next_id += 1;
         let id = self.next_id;
         self.unix_listeners
@@ -607,28 +675,113 @@ impl L1Reducer for LocalServerReducer {
     }
 }
 
-fn parse_http_head(raw: &str) -> Result<LoopbackHttpRequest, LocalServerError> {
+fn accept_with_deadline(
+    listener: &TcpListener,
+    deadline: Instant,
+) -> Result<(std::net::TcpStream, SocketAddr), LocalServerError> {
+    let _ = listener.set_nonblocking(true);
+    let res = loop {
+        match listener.accept() {
+            Ok(pair) => break Ok(pair),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    break Err(LocalServerError::Io("HTTP accept timed out".into()));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => break Err(LocalServerError::Io(e.to_string())),
+        }
+    };
+    let _ = listener.set_nonblocking(false);
+    res
+}
+
+fn read_http_head_bounded(
+    stream: &mut std::net::TcpStream,
+    deadline: Instant,
+) -> Result<Vec<u8>, LocalServerError> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LocalServerError::Io("HTTP request read timed out".into()));
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|e| LocalServerError::Io(e.to_string()))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                if buf.is_empty() {
+                    return Err(LocalServerError::Io("empty HTTP request".into()));
+                }
+                return Err(LocalServerError::Io("truncated HTTP request head".into()));
+            }
+            Ok(n) => {
+                if buf.len() + n > callback::MAX_HTTP_REQUEST_BYTES {
+                    return Err(LocalServerError::Io("HTTP request head too large".into()));
+                }
+                let from = buf.len().saturating_sub(3);
+                buf.extend_from_slice(&chunk[..n]);
+                if buf[from..].windows(4).any(|w| w == b"\r\n\r\n") {
+                    return Ok(buf);
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err(LocalServerError::Io("HTTP request read timed out".into()));
+            }
+            Err(e) => return Err(LocalServerError::Io(e.to_string())),
+        }
+    }
+}
+
+fn parse_http_head(raw: &str, expected_port: u16) -> Result<LoopbackHttpRequest, LocalServerError> {
     let mut lines = raw.split("\r\n");
     let first = lines
         .next()
         .ok_or_else(|| LocalServerError::Io("empty HTTP request".into()))?;
-    let mut parts = first.split_whitespace();
+    let mut parts = first.split(' ');
     let method = parts
         .next()
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| LocalServerError::Io("missing HTTP method".into()))?
         .to_string();
     let target = parts
         .next()
+        .filter(|s| s.starts_with('/'))
         .ok_or_else(|| LocalServerError::Io("missing HTTP target".into()))?
         .to_string();
+    let version = parts.next().unwrap_or("");
+    if (version != "HTTP/1.1" && version != "HTTP/1.0") || parts.next().is_some() {
+        return Err(LocalServerError::Io("invalid HTTP request line".into()));
+    }
     let mut headers = BTreeMap::new();
+    let mut hosts = Vec::new();
     for line in lines {
         if line.is_empty() {
             break;
         }
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        let Some((k, v)) = line.split_once(':') else {
+            return Err(LocalServerError::Io("malformed HTTP header line".into()));
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim().to_string();
+        if key == "host" {
+            hosts.push(val.clone());
         }
+        headers.insert(key, val);
+    }
+    match hosts.as_slice() {
+        [host] if callback::host_is_loopback(host, expected_port) => {}
+        [] => return Err(LocalServerError::Io("missing Host header".into())),
+        [_] => {
+            return Err(LocalServerError::Io(
+                "Host header is not this loopback listener".into(),
+            ))
+        }
+        _ => return Err(LocalServerError::Io("duplicate Host header".into())),
     }
     Ok(LoopbackHttpRequest {
         method,

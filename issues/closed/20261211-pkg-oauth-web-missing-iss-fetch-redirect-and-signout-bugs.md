@@ -1,9 +1,10 @@
 # `@exact/oauth` Web skips `iss` and `authorizationEndpoint` checks, allows `authorizedFetch` redirects, drops `Headers`, and native `sign_out_with` leaves tokens live on revoke error
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/oauth/web/oauth.mjs`, `modules/packages/oauth/src/native.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced HTTPS/loopback and `net.fetch` grant checks on Web `authorizationEndpoint`, verified RFC 9207 callback `iss` and `id_token` `iss`/`aud`/`exp` claims, enforced `redirect: "error"` and `Headers`/tuple normalization in `authorizedFetch`, hardened `endSession` callback/state checks and abort-signal teardown, and ensured native `OAuthNativeHost::sign_out_with` always clears local tokens even when remote revocation fails.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, halfway failure, mid-flight teardown), LLP 1172.008.000 §3.3, LLP 1209.003 D1
 

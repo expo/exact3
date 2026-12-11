@@ -1305,3 +1305,112 @@ fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rel: &str, ta
         String::from_utf8_lossy(&check.stderr)
     );
 }
+
+#[test]
+fn regression_ipv6_redirect_validation_u64_interval_bounds_and_fifo_wake_order() {
+    use crate::native::{DoorCallOutcome, HeadlessWakeBudget, NativeBackgroundHost};
+
+    // Bracketed IPv6 origin and non-numeric port handling in validate_redirect_chain.
+    let mut grants = SessionGrants::default();
+    grants.allow_url_origin("net.fetch", Origin::new("https", "[::1]", 8443));
+    grants.allow_url_origin("net.fetch", Origin::new("https", "[::1]", 443));
+    assert!(validate_redirect_chain(
+        &grants,
+        &["https://[::1]:8443/upload", "https://[::1]/done"]
+    )
+    .is_ok());
+    assert!(matches!(
+        validate_redirect_chain(&grants, &["https://[::1]:notaport/x"]),
+        Err(BackgroundError::InvalidRedirectUrl { .. })
+    ));
+    assert!(matches!(
+        validate_redirect_chain(&grants, &["https://api.example:bad/x"]),
+        Err(BackgroundError::InvalidRedirectUrl { .. })
+    ));
+
+    // min_interval_ms > i64::MAX must be rejected rather than wrapping negative.
+    let overflow_reg = SyncRegistration {
+        task_id: "overflow".into(),
+        min_interval_ms: (i64::MAX as u64) + 1,
+        constraints: TaskConstraints {
+            unmetered: false,
+            charging: false,
+            discretionary: false,
+        },
+    };
+    assert!(matches!(
+        validate_sync_registration(&overflow_reg),
+        Err(BackgroundError::InvalidConstraint(_))
+    ));
+
+    // drain_woken must preserve FIFO order when draining multiple woken calls.
+    let mut bg_grants = SessionGrants::default();
+    bg_grants.allow_capability("background.sync");
+    let mut door = ModuleDoor::new(19, 1, Target::Ios, vec![schema()], bg_grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["sync".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let mut host = NativeBackgroundHost::new(19, 1, HeadlessWakeBudget::default());
+    let mk = |id: &str| {
+        BTreeMap::from([
+            ("taskId".into(), json!(id)),
+            ("minIntervalMs".into(), json!(60_000)),
+        ])
+    };
+    let (h, _) = door
+        .admit_call(
+            &mut coords,
+            PACKAGE_ID,
+            "registerSync",
+            &mk("hold"),
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    let DoorCallOutcome::Queued { request_id: w1, .. } = host
+        .call_through_door(
+            &mut door,
+            &mut coords,
+            "a",
+            "registerSync",
+            mk("first"),
+            2,
+            CallOrigin::App,
+        )
+        .unwrap()
+    else {
+        panic!("expected queued w1");
+    };
+    let DoorCallOutcome::Queued { request_id: w2, .. } = host
+        .call_through_door(
+            &mut door,
+            &mut coords,
+            "a",
+            "registerSync",
+            mk("second"),
+            3,
+            CallOrigin::App,
+        )
+        .unwrap()
+    else {
+        panic!("expected queued w2");
+    };
+    let woken = door
+        .deliver_reply(&mut coords, h.request_id, &Ok(json!(true)))
+        .unwrap();
+    let _ = host.drain_woken(&mut door, &mut coords, woken);
+    let order: Vec<u64> = host.take_resumed().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(order, vec![w1, w2]);
+}

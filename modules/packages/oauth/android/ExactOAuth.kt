@@ -57,6 +57,7 @@ interface OAuthTransport {
  */
 class ExactOAuthSession(
     private val transport: OAuthTransport,
+    private val sessionId: Long? = null,
 ) : ExactOauthProtocolSlice, AutoCloseable {
     companion object {
         const val PACKAGE_ID: String = "@exact/oauth"
@@ -145,8 +146,11 @@ class ExactOAuthSession(
                 pairs.add("state=${encodeQueryComponent(state)}")
             }
             if (pairs.isEmpty()) return endSessionEndpoint
-            val sep = if (endSessionEndpoint.contains('?')) '&' else '?'
-            return "$endSessionEndpoint$sep${pairs.joinToString("&")}"
+            val hashIdx = endSessionEndpoint.indexOf('#')
+            val base = if (hashIdx >= 0) endSessionEndpoint.substring(0, hashIdx) else endSessionEndpoint
+            val fragment = if (hashIdx >= 0) endSessionEndpoint.substring(hashIdx) else ""
+            val sep = if (base.contains('?')) '&' else '?'
+            return "$base$sep${pairs.joinToString("&")}$fragment"
         }
     }
 
@@ -335,6 +339,9 @@ class ExactOAuthSession(
     }
 
     override fun destroy(sessionId: Long) {
+        if (this.sessionId != null && sessionId != this.sessionId) {
+            return
+        }
         if (!destroyed.compareAndSet(false, true)) {
             return
         }
@@ -351,7 +358,7 @@ class ExactOAuthSession(
         pending?.cancel()
     }
 
-    override fun close() = destroy(0L)
+    override fun close() = destroy(this.sessionId ?: 0L)
 
     private fun ensureAlive() {
         check(!destroyed.get()) { "$PACKAGE_ID session is destroyed" }

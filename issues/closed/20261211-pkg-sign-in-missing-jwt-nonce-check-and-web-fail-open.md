@@ -1,9 +1,10 @@
 # `@exact/sign-in` skips JWT `nonce` verification on Apple Swift and Android, returns mutable email on Android, and fails open in Web Apple credential state
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/sign-in/swift/ExactSignIn.swift`, `modules/packages/sign-in/android/ExactSignIn.kt`, `modules/packages/sign-in/web/apple.mjs`, `modules/packages/sign-in/swift/ExactSignInGoogle.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added compact-JWS decoding and constant-time JWT `nonce` claim verification to Apple Swift `ExactSignIn.swift` and Android `ExactSignIn.kt`, returned immutable JWT `sub` as `userId` on Android, changed Web `apple.mjs` `getAppleCredentialState` to track authorized users and fail closed to `not-found`, and hardened iOS `ExactSignInGoogle.swift` with an ephemeral non-redirecting `URLSession`, duplicate query rejection, and non-empty JWS segment validation.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, cross-host drift, fail-open defaults), LLP 1172.008.000 §3.3
 

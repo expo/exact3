@@ -26,10 +26,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 data class BatterySnapshot(
     val level: Double,
@@ -63,7 +63,8 @@ class ExactDeviceSession(
     private val settled = AtomicBoolean(false)
     private val currentNetwork = AtomicReference(UNSETTLED)
     private val listeners = CopyOnWriteArrayList<(NetworkState) -> Unit>()
-    private val waiters = ConcurrentHashMap<Long, Continuation<NetworkState>>()
+    private val waiters = ConcurrentHashMap<Long, CancellableContinuation<NetworkState>>()
+    private val waiterTimers = ConcurrentHashMap<Long, Runnable>()
     private val nextWaiter = AtomicLong(0)
 
     /** This session's own timer queue; [destroy] clears only its callbacks. */
@@ -109,16 +110,37 @@ class ExactDeviceSession(
     ): NetworkState {
         ensureAlive()
         settledNetwork()?.let { return it }
-        return suspendCoroutine { cont ->
+        return suspendCancellableCoroutine { cont ->
             val id = nextWaiter.incrementAndGet()
             waiters[id] = cont
+            cont.invokeOnCancellation {
+                waiters.remove(id)
+                waiterTimers.remove(id)?.let { timer.removeCallbacks(it) }
+            }
+            if (destroyed.get()) {
+                waiters.remove(id)?.let {
+                    if (it.isActive) {
+                        it.resumeWithException(IllegalStateException("$PACKAGE_ID session is destroyed"))
+                    }
+                }
+                return@suspendCancellableCoroutine
+            }
             // An observation may have settled the session before the waiter was registered.
             val answer = settledNetwork()
             if (answer != null) {
-                waiters.remove(id)?.resume(answer)
+                waiters.remove(id)?.let { if (it.isActive) it.resume(answer) }
             } else {
                 val remaining = startedAtMs + NETWORK_SETTLE_BOUND_MS - SystemClock.elapsedRealtime()
-                timer.postDelayed({ waiters.remove(id)?.resume(UNSETTLED) }, remaining.coerceAtLeast(0L))
+                val expireTask = Runnable {
+                    waiterTimers.remove(id)
+                    waiters.remove(id)?.let { if (it.isActive) it.resume(UNSETTLED) }
+                }
+                waiterTimers[id] = expireTask
+                if (destroyed.get() || !cont.isActive || !waiters.containsKey(id)) {
+                    waiterTimers.remove(id)
+                } else {
+                    timer.postDelayed(expireTask, remaining.coerceAtLeast(0L))
+                }
             }
         }
     }
@@ -158,10 +180,15 @@ class ExactDeviceSession(
             connectivityManager?.unregisterNetworkCallback(networkCallback)
         }
         timer.removeCallbacksAndMessages(null)
+        waiterTimers.clear()
         for (id in waiters.keys.toList()) {
-            waiters.remove(id)?.resumeWithException(
-                IllegalStateException("$PACKAGE_ID session is destroyed"),
-            )
+            waiters.remove(id)?.let {
+                if (it.isActive) {
+                    it.resumeWithException(
+                        IllegalStateException("$PACKAGE_ID session is destroyed"),
+                    )
+                }
+            }
         }
     }
 
@@ -178,7 +205,8 @@ class ExactDeviceSession(
         currentNetwork.set(snapshot)
         settled.set(true)
         for (id in waiters.keys.toList()) {
-            waiters.remove(id)?.resume(snapshot)
+            waiterTimers.remove(id)?.let { timer.removeCallbacks(it) }
+            waiters.remove(id)?.let { if (it.isActive) it.resume(snapshot) }
         }
         for (listener in listeners) {
             listener(snapshot)

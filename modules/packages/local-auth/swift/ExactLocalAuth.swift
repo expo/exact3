@@ -37,9 +37,11 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
 
-  public init() {
+  public init(sessionId: UInt64? = nil) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     #if canImport(LocalAuthentication) && !os(tvOS)
       self.evaluation = { context, reason in
         try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
@@ -49,8 +51,9 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
 
   #if canImport(LocalAuthentication) && !os(tvOS)
     /// A session whose prompts run `evaluation` in place of LocalAuthentication's.
-    init(evaluation: @escaping Evaluation) {
+    init(sessionId: UInt64? = nil, evaluation: @escaping Evaluation) {
       self.lock = OSAllocatedUnfairLock(initialState: State())
+      self.sessionId = sessionId
       self.evaluation = evaluation
     }
   #endif
@@ -168,6 +171,9 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
         }
         return passed
       } catch let error as LAError {
+        // Check session liveness first so `destroy()` reports SESSION_DESTROYED rather than
+        // misreporting an invalidated context as UserCancelled or LocalAuthFailed.
+        try ensureAlive()
         // A context invalidated before its evaluation began ends as `invalidContext`.
         if Task.isCancelled {
           throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
@@ -194,7 +200,10 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
     #endif
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     invalidateAllInternal()
   }
 

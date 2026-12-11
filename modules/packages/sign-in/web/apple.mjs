@@ -59,6 +59,10 @@ export function decodeJwtPayload(identityToken) {
   }
 }
 
+// Bounds every attempt so the single-flight lock always releases, even when the provider
+// never reports an outcome.
+const DEFAULT_SIGN_IN_TIMEOUT_MS = 300000;
+
 function createDefaultAppleBridge(context) {
   const win = context?.window ?? globalThis.window ?? globalThis;
   return {
@@ -94,11 +98,38 @@ export function createAppleSignInSession(context = {}) {
     "";
   const subtle = context?.subtle ?? context?.crypto?.subtle ?? globalThis.crypto?.subtle;
   const providerBridge = context?.providerBridge ?? createDefaultAppleBridge(context);
+  const timeoutMs = context?.signInTimeoutMs ?? DEFAULT_SIGN_IN_TIMEOUT_MS;
 
   let destroyed = false;
   let active = false;
   let endActive = null;
+  let attempt = null;
+  const authorizedUsers = new Set();
   const revokedUsers = new Set();
+
+  function armAttempt() {
+    const controller = new AbortController();
+    attempt = controller;
+    let onAbort = null;
+    const stop = new Promise((_, reject) => {
+      onAbort = () => reject(controller.signal.reason);
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    stop.catch(() => {});
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(
+            () => controller.abort(makeError("Timeout", "Apple sign-in timed out")),
+            timeoutMs
+          )
+        : null;
+    const release = () => {
+      if (timer !== null) clearTimeout(timer);
+      controller.signal.removeEventListener("abort", onAbort);
+      if (attempt === controller) attempt = null;
+    };
+    return { controller, stop, release };
+  }
 
   function ensureAlive() {
     if (destroyed) {
@@ -129,25 +160,35 @@ export function createAppleSignInSession(context = {}) {
       }
       // Acquire single-flight lock synchronously BEFORE the first await.
       active = true;
+      const { controller, stop, release } = armAttempt();
       // `destroy()` ends the attempt even when the provider never answers.
-      const ended = new Promise((_, reject) => {
-        endActive = () =>
-          reject(makeError("SESSION_DESTROYED", `${PACKAGE_ID} apple session is destroyed`));
-      });
-      ended.catch(() => {});
+      endActive = () =>
+        controller.abort(makeError("SESSION_DESTROYED", `${PACKAGE_ID} apple session is destroyed`));
       try {
-        const hashedNonce = await Promise.race([hashNonceSha256Hex(nonce, subtle), ended]);
+        const digestPromise = Promise.resolve().then(() => hashNonceSha256Hex(nonce, subtle));
+        digestPromise.catch(() => {});
+        const hashedNonce = await Promise.race([digestPromise, stop]);
+        if (controller.signal.aborted) throw controller.signal.reason;
         // A `destroy()` after the digest settled but before this line opens no sheet.
         ensureAlive();
-        const response = await Promise.race([
-          providerBridge.authenticate({
-            provider: "apple",
-            clientId: appleClientId,
-            hashedNonce,
-          }),
-          ended,
-        ]);
+        const provider = new Promise((resolve, reject) => {
+          try {
+            Promise.resolve(
+              providerBridge.authenticate({
+                provider: "apple",
+                clientId: appleClientId,
+                hashedNonce,
+                signal: controller.signal,
+              })
+            ).then(resolve, reject);
+          } catch (err) {
+            reject(err);
+          }
+        });
+        provider.catch(() => {});
+        const response = await Promise.race([provider, stop]);
         ensureAlive();
+        if (controller.signal.aborted) throw controller.signal.reason;
         if (response?.origin !== resolvedAllowedOrigin) {
           throw makeError("OriginMismatch", `unexpected sign-in origin ${response?.origin}`);
         }
@@ -165,12 +206,14 @@ export function createAppleSignInSession(context = {}) {
           throw makeError("InvalidCredential", "Apple identityToken carries no sub claim");
         }
         revokedUsers.delete(userId);
+        authorizedUsers.add(userId);
         return {
           provider: "apple",
           identityToken: response.identityToken,
           userId,
         };
       } finally {
+        release();
         active = false;
         endActive = null;
       }
@@ -181,18 +224,27 @@ export function createAppleSignInSession(context = {}) {
       if (!args || typeof args !== "object" || typeof args.userId !== "string" || !args.userId) {
         throw makeError("InvalidArgument", "getAppleCredentialState requires { userId }");
       }
-      return revokedUsers.has(args.userId) ? "revoked" : "authorized";
+      if (revokedUsers.has(args.userId)) return "revoked";
+      if (authorizedUsers.has(args.userId)) return "authorized";
+      return "not-found";
     },
 
     revokeCredential(userId) {
       ensureAlive();
-      revokedUsers.add(String(userId));
+      const id = String(userId);
+      authorizedUsers.delete(id);
+      revokedUsers.add(id);
+    },
+
+    cancel() {
+      attempt?.abort(makeError("Cancelled", "Apple sign-in was cancelled"));
     },
 
     destroy() {
       destroyed = true;
       endActive?.();
       active = false;
+      authorizedUsers.clear();
       revokedUsers.clear();
     },
 

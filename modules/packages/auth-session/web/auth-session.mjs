@@ -67,6 +67,17 @@ export function callbackMatchesGrant(callback, grant) {
   return false;
 }
 
+function constantTimeEqual(a, b) {
+  const ab = new TextEncoder().encode(String(a));
+  const bb = new TextEncoder().encode(String(b));
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i += 1) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
 export function verifyCallbackRedirect(expectedCallback, expectedState, redirectUrl) {
   const base = String(redirectUrl).split(/[?#]/)[0];
   if (!callbackMatchesGrant(base, expectedCallback)) {
@@ -76,8 +87,19 @@ export function verifyCallbackRedirect(expectedCallback, expectedState, redirect
     );
   }
   const parsed = new URL(redirectUrl);
-  const actualState = parsed.searchParams.get("state") ?? "";
-  if (actualState !== expectedState) {
+  const states = parsed.searchParams.getAll("state");
+  const codes = parsed.searchParams.getAll("code");
+  const errors = parsed.searchParams.getAll("error");
+  if (states.length > 1 || codes.length > 1 || errors.length > 1) {
+    throw makeError("InvalidUrl", "OAuth callback contains duplicate state, code, or error parameter");
+  }
+  const actualState = states.length === 1 ? states[0] : "";
+  if (
+    typeof expectedState !== "string" ||
+    expectedState.trim().length === 0 ||
+    actualState.trim().length === 0 ||
+    !constantTimeEqual(actualState, expectedState)
+  ) {
     throw makeError("StateMismatch", "returned OAuth state did not match request state");
   }
   return redirectUrl;
@@ -120,8 +142,15 @@ export function callbackUrlFromMessage(data) {
 /** True when `url` carries exactly one `state` and it is `expectedState`. */
 export function callbackCarriesState(url, expectedState) {
   try {
-    const states = new URL(String(url)).searchParams.getAll("state");
-    return states.length === 1 && states[0] === expectedState;
+    const params = new URL(String(url)).searchParams;
+    const states = params.getAll("state");
+    return (
+      states.length === 1 &&
+      params.getAll("code").length <= 1 &&
+      params.getAll("error").length <= 1 &&
+      states[0].trim().length > 0 &&
+      constantTimeEqual(states[0], expectedState)
+    );
   } catch {
     return false;
   }
@@ -186,6 +215,7 @@ export function createAuthSession(context = {}) {
           if (
             !state ||
             typeof state !== "string" ||
+            state.trim().length === 0 ||
             new TextEncoder().encode(state).byteLength > 512
           ) {
             throw makeError("InvalidUrl", "state must be non-empty and <= 512 bytes");

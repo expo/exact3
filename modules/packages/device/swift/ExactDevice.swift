@@ -36,10 +36,12 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
     var listeners: [UInt64: @Sendable (NetworkState) -> Void] = [:]
     var nextListenerId: UInt64 = 0
     var waiters: [UInt64: CheckedContinuation<NetworkState, any Error>] = [:]
+    var waiterTimers: [UInt64: Task<Void, Never>] = [:]
     var nextWaiterId: UInt64 = 0
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64
   private let startedAtNs: UInt64
   #if canImport(Network)
     private let monitorQueue: DispatchQueue
@@ -48,6 +50,7 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
 
   public init(sessionId: UInt64, startMonitor: Bool = true) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.startedAtNs = DispatchTime.now().uptimeNanoseconds
     #if canImport(Network)
       self.monitorQueue = DispatchQueue(
@@ -95,35 +98,64 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
   }
 
   /// Answers the settled network, or waits for the monitor's first callback up to the bound.
-  public func getNetwork(context _: CallContext, args _: ExactDevice_GetNetworkArgs)
+  public func getNetwork(context: CallContext, args _: ExactDevice_GetNetworkArgs)
     async throws -> NetworkState
   {
     try ensureAlive()
+    if Task.isCancelled {
+      throw ModuleCallError.cancelled(requestId: context.requestId)
+    }
     let elapsedMs = (DispatchTime.now().uptimeNanoseconds - startedAtNs) / 1_000_000
     let remainingMs = Self.networkSettleBoundMs - min(elapsedMs, Self.networkSettleBoundMs)
-    return try await withCheckedThrowingContinuation { continuation in
-      let waiterId: UInt64? = lock.withLock { state in
-        if state.destroyed {
-          continuation.resume(throwing: Self.destroyedError)
-          return nil
+    let requestId = context.requestId
+    let activeWaiterId = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let waiterId: UInt64? = lock.withLock { state in
+          if state.destroyed {
+            continuation.resume(throwing: Self.destroyedError)
+            return nil
+          }
+          if Task.isCancelled {
+            continuation.resume(throwing: ModuleCallError.cancelled(requestId: requestId))
+            return nil
+          }
+          if state.settled {
+            continuation.resume(returning: state.currentNetwork)
+            return nil
+          }
+          if remainingMs == 0 {
+            continuation.resume(returning: Self.unsettled)
+            return nil
+          }
+          state.nextWaiterId += 1
+          let id = state.nextWaiterId
+          state.waiters[id] = continuation
+          return id
         }
-        if state.settled {
-          continuation.resume(returning: state.currentNetwork)
-          return nil
-        }
-        if remainingMs == 0 {
-          continuation.resume(returning: Self.unsettled)
-          return nil
-        }
-        state.nextWaiterId += 1
-        state.waiters[state.nextWaiterId] = continuation
-        return state.nextWaiterId
-      }
-      if let waiterId {
-        Task { [weak self] in
-          try? await Task.sleep(nanoseconds: remainingMs * 1_000_000)
+        if let waiterId {
+          activeWaiterId.withLock { $0 = waiterId }
+          let timerTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: remainingMs * 1_000_000)
+            guard !Task.isCancelled else { return }
           self?.expireWaiter(waiterId)
+          }
+          let keepTimer = lock.withLock { state -> Bool in
+            guard state.waiters[waiterId] != nil else { return false }
+            state.waiterTimers[waiterId] = timerTask
+            return true
+          }
+          if !keepTimer {
+            timerTask.cancel()
+          }
+          if Task.isCancelled {
+            self.cancelWaiter(waiterId, requestId: requestId)
+          }
         }
+      }
+    } onCancel: {
+      if let id = activeWaiterId.withLock({ $0 }) {
+        self.cancelWaiter(id, requestId: requestId)
       }
     }
   }
@@ -151,15 +183,24 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
 
   /// One monitor callback: settles the session, answers waiting reads, and notifies observers.
   public func recordNetworkUpdate(_ snapshot: NetworkState) {
-    let (callbacks, waiters) = lock.withLock {
-      state -> ([@Sendable (NetworkState) -> Void], [CheckedContinuation<NetworkState, any Error>])
+    let (callbacks, waiters, timers) = lock.withLock {
+      state -> (
+        [@Sendable (NetworkState) -> Void],
+        [CheckedContinuation<NetworkState, any Error>],
+        [Task<Void, Never>]
+      )
       in
-      guard !state.destroyed else { return ([], []) }
+      guard !state.destroyed else { return ([], [], []) }
       state.settled = true
       state.currentNetwork = snapshot
       let waiting = Array(state.waiters.values)
+      let timerTasks = Array(state.waiterTimers.values)
       state.waiters.removeAll()
-      return (Array(state.listeners.values), waiting)
+      state.waiterTimers.removeAll()
+      return (Array(state.listeners.values), waiting, timerTasks)
+    }
+    for timer in timers {
+      timer.cancel()
     }
     for waiter in waiters {
       waiter.resume(returning: snapshot)
@@ -169,17 +210,24 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
     }
   }
 
-  public func destroy(sessionId _: UInt64) async {
-    let waiters = lock.withLock { state -> [CheckedContinuation<NetworkState, any Error>] in
+  public func destroy(sessionId: UInt64) async {
+    guard sessionId == self.sessionId else { return }
+    let (waiters, timers) = lock.withLock {
+      state -> ([CheckedContinuation<NetworkState, any Error>], [Task<Void, Never>]) in
       state.destroyed = true
       state.listeners.removeAll()
       let waiting = Array(state.waiters.values)
+      let timerTasks = Array(state.waiterTimers.values)
       state.waiters.removeAll()
-      return waiting
+      state.waiterTimers.removeAll()
+      return (waiting, timerTasks)
     }
     #if canImport(Network)
       pathMonitor.cancel()
     #endif
+    for timer in timers {
+      timer.cancel()
+    }
     for waiter in waiters {
       waiter.resume(throwing: Self.destroyedError)
     }
@@ -192,8 +240,20 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
 
   /// The bound passed without a callback: the read answers `unknown`, reachability `nil`.
   private func expireWaiter(_ waiterId: UInt64) {
-    let waiter = lock.withLock { $0.waiters.removeValue(forKey: waiterId) }
+    let waiter = lock.withLock { state -> CheckedContinuation<NetworkState, any Error>? in
+      _ = state.waiterTimers.removeValue(forKey: waiterId)
+      return state.waiters.removeValue(forKey: waiterId)
+    }
     waiter?.resume(returning: Self.unsettled)
+  }
+
+  private func cancelWaiter(_ waiterId: UInt64, requestId: UInt64) {
+    let (waiter, timer) = lock.withLock {
+      state -> (CheckedContinuation<NetworkState, any Error>?, Task<Void, Never>?) in
+      (state.waiters.removeValue(forKey: waiterId), state.waiterTimers.removeValue(forKey: waiterId))
+    }
+    timer?.cancel()
+    waiter?.resume(throwing: ModuleCallError.cancelled(requestId: requestId))
   }
 
   private func ensureAlive() throws {

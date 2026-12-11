@@ -1,9 +1,10 @@
 # Cross-package native lifecycle gaps: ignored `sessionId` in `destroy`, missing Task/Coroutine cancellation, and teardown/order drift
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`auth-session`, `oauth`, `sign-in`, `clipboard`, `local-auth`, `local-server`, `device`, `keyboard`, `photos`, `background`, `webview`, `notifications`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced `sessionId` checks in `destroy(sessionId)` and Android `ExactLocalServer` calls; wired `withTaskCancellationHandler` / `suspendCancellableCoroutine` and detach/destroy guards across auth-session, sign-in, device, and keyboard; tightened Android photo picker URI validation, Swift unsupported-item/staging-dir handling, `stagingExecutor.shutdownNow()`, and Rust `in_flight_requests` cleanup on IO error; fixed Android background cancel-before-record-removal, Swift `unmetered` constraint mapping, and Rust `u64` interval bounds; re-checked `destroyed` before Android `setPrimaryClip`, refused no-op Swift WebView commands explicitly, guarded main-thread Android WebView ephemeral `destroy`, fixed FIFO `drain_woken` order in notifications/background/webview, and added timeout/`cancel()`/unhandled-rejection guards to Web Apple sign-in.
 **Severity:** P2
 **Related:** LLP 1184 (mid-flight cancellation and teardown, cross-host drift), P12, LLP 1172.008 E7/E9
 

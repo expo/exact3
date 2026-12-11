@@ -256,12 +256,33 @@ fn c_abi_runs_the_same_sanitizer_on_every_vector() {
 #[allow(unsafe_code)]
 fn c_abi_refuses_null_arguments_and_names_every_status() {
     let mut out = ExactClipboardBuffer {
-        ptr: std::ptr::null_mut(),
-        len: 0,
+        ptr: 0xdead_beefusize as *mut u8,
+        len: 42,
     };
-    // SAFETY: null arguments are refused before any access.
+    // SAFETY: null input with non-zero len must zero `*out` before returning NullArgument.
     let status = unsafe { exact_clipboard_sanitize_png(std::ptr::null(), 4, &mut out) };
     assert_eq!(status, ExactClipboardStatus::NullArgument as i32);
+    assert!(out.ptr.is_null() && out.len == 0);
+    let mut out_html = ExactClipboardBuffer {
+        ptr: 0xdead_beefusize as *mut u8,
+        len: 7,
+    };
+    // SAFETY: same contract for sanitize_html.
+    let status = unsafe { exact_clipboard_sanitize_html(std::ptr::null(), 4, &mut out_html) };
+    assert_eq!(status, ExactClipboardStatus::NullArgument as i32);
+    assert!(out_html.ptr.is_null() && out_html.len == 0);
+    // 20-byte PNG with chunk length 0xFFFF_FFFF must return TruncatedChunk without overflowing.
+    let mut overflow_png = PNG_SIGNATURE.to_vec();
+    overflow_png.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
+    overflow_png.extend_from_slice(b"IHDR");
+    overflow_png.extend_from_slice(&[0u8; 4]);
+    assert_eq!(
+        sanitize_png(&overflow_png),
+        Err(SanitizeError::TruncatedChunk)
+    );
+    let (overflow_status, overflow_bytes) = call_ffi(exact_clipboard_sanitize_png, &overflow_png);
+    assert_eq!(overflow_status, ExactClipboardStatus::TruncatedChunk as i32);
+    assert!(overflow_bytes.is_empty());
     // SAFETY: as above.
     let status = unsafe { exact_clipboard_sanitize_html(b"x".as_ptr(), 1, std::ptr::null_mut()) };
     assert_eq!(status, ExactClipboardStatus::NullArgument as i32);

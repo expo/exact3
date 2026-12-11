@@ -139,6 +139,62 @@ export function fetchGrantAdmits(grant, url) {
   return parsedGrant.origin === url.origin;
 }
 
+function isLoopbackHost(hostname) {
+  const h = String(hostname ?? "").toLowerCase();
+  return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+}
+
+function decodeJwtPayload(jwt) {
+  if (typeof jwt !== "string") {
+    throw makeError("InvalidIdToken", "ID token must be a compact JWS string");
+  }
+  const parts = jwt.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw makeError("InvalidIdToken", "ID token must be a three-segment compact JWS");
+  }
+  const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const claims = JSON.parse(new TextDecoder().decode(bytes));
+    if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
+      throw new Error("not an object");
+    }
+    return claims;
+  } catch {
+    throw makeError("InvalidIdToken", "failed to decode ID token payload");
+  }
+}
+
+export function validateIdTokenClaims(
+  idToken,
+  { expectedIssuer, expectedClientId, nowSecs = Math.floor(Date.now() / 1000), leewaySecs = 60 } = {}
+) {
+  const claims = decodeJwtPayload(idToken);
+  if (expectedIssuer && claims.iss !== expectedIssuer) {
+    throw makeError("IssuerMismatch", "ID token iss claim did not match expected issuer");
+  }
+  if (expectedClientId) {
+    const audOk =
+      claims.aud === expectedClientId ||
+      (Array.isArray(claims.aud) && claims.aud.includes(expectedClientId));
+    if (!audOk) {
+      throw makeError("InvalidIdToken", "ID token aud claim did not match clientId");
+    }
+  }
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) {
+    throw makeError("InvalidIdToken", "ID token missing numeric exp claim");
+  }
+  if (nowSecs > claims.exp + leewaySecs) {
+    throw makeError("TokenExpired", "ID token is expired");
+  }
+  return claims;
+}
+
 /**
  * Refuses any destination whose origin no `net.fetch` grant admits; no request is made. Returns
  * the validated URL as an immutable string: the caller posts to it, never to an object a caller
@@ -146,13 +202,29 @@ export function fetchGrantAdmits(grant, url) {
  */
 export function assertFetchGranted(rawUrl, fetchGrants, what) {
   const url = parseUrl(rawUrl, what);
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw makeError("UngrantedOrigin", `${what} must be http(s)`);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname))) {
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      throw makeError("UngrantedOrigin", `${what} must be http(s)`);
+    }
   }
   if (!fetchGrants.some((grant) => fetchGrantAdmits(grant, url))) {
     throw makeError("UngrantedOrigin", `${what} origin ${url.origin} is not granted net.fetch`);
   }
   return url.href;
+}
+
+function assertAuthEndpointAllowed(rawUrl, fetchGrants, allowLanDevHttp) {
+  const url = parseUrl(rawUrl, "authorization endpoint");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && (allowLanDevHttp || isLoopbackHost(url.hostname)))) {
+    throw makeError("UngrantedOrigin", "authorization endpoint must use https or loopback http");
+  }
+  if (!fetchGrants.some((grant) => fetchGrantAdmits(grant, url))) {
+    throw makeError(
+      "UngrantedOrigin",
+      `authorization endpoint origin ${url.origin} is not granted net.fetch`
+    );
+  }
+  return url;
 }
 
 /** True when `url` carries exactly one `state` and it is `expectedState`. */
@@ -225,7 +297,10 @@ function createDefaultBrowserTransport(context, grants) {
   const revocationEndpoint = config.revocationEndpoint ?? "";
   const endSessionEndpoint = config.endSessionEndpoint ?? "";
   const logoutRedirectParam = config.logoutRedirectParam ?? "post_logout_redirect_uri";
+  const requireRfc9207Iss = config.requireRfc9207Iss === true;
+  const allowLanDevHttp = config.allowLanDevHttp === true;
   let cancelPending = null;
+  let cancelPendingEndSession = null;
 
   // Every POST carries a secret: refuse redirects so a 3xx cannot forward the body elsewhere,
   // and send no ambient credentials. `url` is a string validated by `assertFetchGranted`.
@@ -298,10 +373,7 @@ function createDefaultBrowserTransport(context, grants) {
     // Every destination is checked before the popup opens and before any secret is sent.
     const validatedTokenUrl = assertFetchGranted(tokenEndpoint, grants.fetch, "token endpoint");
     const redirectUriText = String(redirectUri);
-    const authUrl = parseUrl(authorizationEndpoint, "authorization endpoint");
-    if (authUrl.protocol !== "https:" && authUrl.protocol !== "http:") {
-      throw makeError("InvalidUrl", "authorization endpoint must be http(s)");
-    }
+    const authUrl = assertAuthEndpointAllowed(authorizationEndpoint, grants.fetch, allowLanDevHttp);
     const redirect = parseUrl(redirectUriText, "redirectUri");
     if (!grants.callbacks.some((grant) => callbackMatchesGrant(redirectUriText, grant))) {
       throw makeError("GrantDenied", `auth.callback grant missing for ${redirectUriText}`);
@@ -327,14 +399,25 @@ function createDefaultBrowserTransport(context, grants) {
     if (!callbackMatchesGrant(base, redirectUriText)) {
       throw makeError("CallbackMismatch", "OAuth callback did not match redirectUri");
     }
-    const returnedState = parsed.searchParams.get("state") ?? "";
+    const returnedStates = parsed.searchParams.getAll("state");
+    const returnedState = returnedStates.length === 1 ? returnedStates[0] : "";
     if (!constantTimeEqual(returnedState, state)) {
       throw makeError("StateMismatch", "returned OAuth state did not match request state");
+    }
+    const returnedIssList = parsed.searchParams.getAll("iss");
+    if (returnedIssList.length > 1) {
+      throw makeError("IssuerMismatch", "OAuth callback contained duplicate iss parameters");
+    }
+    if (returnedIssList.length === 1 || requireRfc9207Iss) {
+      if (!issuer || returnedIssList[0] !== issuer) {
+        throw makeError("IssuerMismatch", "OAuth callback iss did not match expected issuer");
+      }
     }
     if (parsed.searchParams.get("error")) {
       throw makeError("AuthorizationDenied", "authorization server returned an error");
     }
-    const code = parsed.searchParams.get("code");
+    const codes = parsed.searchParams.getAll("code");
+    const code = codes.length === 1 ? codes[0] : "";
     if (!code) {
       throw makeError("MissingCode", "OAuth callback missing authorization code");
     }
@@ -352,6 +435,13 @@ function createDefaultBrowserTransport(context, grants) {
     );
     const data = await untilAborted(resp.json(), signal);
     const nowSecs = Math.floor(Date.now() / 1000);
+    if (data.id_token != null) {
+      validateIdTokenClaims(data.id_token, {
+        expectedIssuer: issuer,
+        expectedClientId: clientId,
+        nowSecs,
+      });
+    }
     return {
       accessToken: data.access_token,
       refreshToken: data.refresh_token ?? null,
@@ -444,7 +534,10 @@ function createDefaultBrowserTransport(context, grants) {
       if (state) logoutUrl.searchParams.set("state", String(state));
 
       const controller = new AbortController();
-      const onOuterAbort = () => controller.abort(signal.reason);
+      const cancelLogout = (err) =>
+        controller.abort(err ?? makeError("Cancelled", "OAuth endSession cancelled"));
+      const onOuterAbort = () => cancelLogout(signal.reason);
+      cancelPendingEndSession = cancelLogout;
       signal?.addEventListener?.("abort", onOuterAbort, { once: true });
       if (signal?.aborted) onOuterAbort();
       try {
@@ -455,12 +548,15 @@ function createDefaultBrowserTransport(context, grants) {
         const redirectOrigin = parseUrl(targetRedirect, "postLogoutRedirectUri").origin;
         const callbackUrl = await awaitCallback(popup, redirectOrigin, state, controller.signal);
         const parsed = parseUrl(callbackUrl, "logout callback URL");
+        const base = String(callbackUrl).split(/[?#]/)[0];
+        if (!callbackMatchesGrant(base, targetRedirect)) {
+          return { completed: false, code: "end_session" };
+        }
         if (parsed.searchParams.get("code") || parsed.searchParams.get("error")) {
           return { completed: false, code: "end_session" };
         }
         const returnedStates = parsed.searchParams.getAll("state");
-        if (returnedStates.length > 1) return { completed: false, code: "end_session" };
-        if (returnedStates.length === 1 && !constantTimeEqual(returnedStates[0], state)) {
+        if (returnedStates.length !== 1 || !constantTimeEqual(returnedStates[0], state)) {
           return { completed: false, code: "end_session" };
         }
         return { completed: true, code: "" };
@@ -471,13 +567,21 @@ function createDefaultBrowserTransport(context, grants) {
         return { completed: false, code: "end_session" };
       } finally {
         signal?.removeEventListener?.("abort", onOuterAbort);
+        if (cancelPendingEndSession === cancelLogout) cancelPendingEndSession = null;
       }
     },
 
     cancel(err) {
-      if (cancelPending === null) return false;
-      cancelPending(err);
-      return true;
+      let cancelled = false;
+      if (cancelPending !== null) {
+        cancelPending(err);
+        cancelled = true;
+      }
+      if (cancelPendingEndSession !== null) {
+        cancelPendingEndSession(err);
+        cancelled = true;
+      }
+      return cancelled;
     },
   };
 }
@@ -507,6 +611,7 @@ export function createOAuthSession(context = {}) {
   let activeRefreshFlightId = null;
   let inFlightRefresh = null;
   let activeSignIn = null;
+  let activeEndSession = null;
   // The attempt whose `transport.signIn` is pending, so `cancelActive` can tell the transport.
   let transportAttempt = null;
 
@@ -684,12 +789,28 @@ export function createOAuthSession(context = {}) {
           return { ok: true, endSession: false, code: "end_session" };
         }
         const logoutState = generateRandomToken(cryptoObj);
-        const outcome = await transport.endSession({
-          issuer: currentIssuer,
-          idTokenHint: currentIdToken,
-          state: logoutState,
-          postLogoutRedirectUri: options.postLogoutRedirectUri,
-        });
+        const endSessionAttempt = new AbortController();
+        activeEndSession = endSessionAttempt;
+        let endTimerId = null;
+        if (typeof setTimer === "function" && timeoutMs > 0) {
+          endTimerId = setTimer(
+            () => endSessionAttempt.abort(makeError("Cancelled", "OAuth endSession timed out")),
+            timeoutMs
+          );
+        }
+        let outcome;
+        try {
+          outcome = await transport.endSession({
+            issuer: currentIssuer,
+            idTokenHint: currentIdToken,
+            state: logoutState,
+            postLogoutRedirectUri: options.postLogoutRedirectUri,
+            signal: endSessionAttempt.signal,
+          });
+        } finally {
+          if (endTimerId !== null) clearTimer?.(endTimerId);
+          if (activeEndSession === endSessionAttempt) activeEndSession = null;
+        }
         const completed = outcome?.completed !== false;
         return {
           ok: true,
@@ -717,8 +838,33 @@ export function createOAuthSession(context = {}) {
       const capturedLogin = loginId;
       const capturedToken = accessToken;
       const withAuth = (token) => {
-        const headers = { ...(init?.headers ?? {}), Authorization: `Bearer ${token}` };
-        return fetchFn(validatedUrl, { ...init, headers });
+        const headers = {};
+        if (init?.headers) {
+          if (typeof Headers === "function" && init.headers instanceof Headers) {
+            for (const [k, v] of init.headers.entries()) {
+              headers[k] = v;
+            }
+          } else if (Array.isArray(init.headers)) {
+            for (const entry of init.headers) {
+              if (Array.isArray(entry) && entry.length >= 2) {
+                headers[String(entry[0])] = String(entry[1]);
+              }
+            }
+          } else if (typeof init.headers.forEach === "function") {
+            init.headers.forEach((v, k) => {
+              headers[String(k)] = String(v);
+            });
+          } else {
+            Object.assign(headers, init.headers);
+          }
+        }
+        for (const key of Object.keys(headers)) {
+          if (key.toLowerCase() === "authorization") {
+            delete headers[key];
+          }
+        }
+        headers.Authorization = `Bearer ${token}`;
+        return fetchFn(validatedUrl, { ...init, headers, redirect: "error" });
       };
       const first = await withAuth(capturedToken);
       if (first?.status !== 401) {
@@ -779,6 +925,7 @@ export function createOAuthSession(context = {}) {
       authEpoch += 1;
       const gone = makeError("SESSION_DESTROYED", `${PACKAGE_ID} session is destroyed`);
       activeSignIn?.abort(gone);
+      activeEndSession?.abort(gone);
       transport.cancel?.(gone);
       issuer = null;
       accessToken = null;

@@ -576,6 +576,34 @@ fn seeded_host_refuses_bad_url_and_ungranted_callback_before_launching_the_sheet
     host.destroy(&mut door, &mut coords);
 }
 
+#[test]
+fn regression_duplicate_state_code_and_whitespace_state_are_refused() {
+    assert!(matches!(
+        verify_callback_redirect(
+            "http://127.0.0.1/cb",
+            "s1",
+            "http://127.0.0.1:5000/cb?state=evil&state=s1&code=c1",
+        ),
+        Err(AuthSessionError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        verify_callback_redirect(
+            "http://127.0.0.1/cb",
+            "s1",
+            "http://127.0.0.1:5000/cb?state=s1&code=c1&code=c2",
+        ),
+        Err(AuthSessionError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        verify_callback_redirect(
+            "http://127.0.0.1/cb",
+            "   ",
+            "http://127.0.0.1:5000/cb?state=%20%20%20&code=c1",
+        ),
+        Err(AuthSessionError::StateMismatch { .. })
+    ));
+}
+
 /// Builds the Apple adapter for macOS with a small driver and runs it: URL userinfo spoofing
 /// a loopback host is refused, and plain HTTPS and strict loopback are accepted.
 #[cfg(target_os = "macos")]

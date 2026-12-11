@@ -244,4 +244,28 @@ describe("@exact/auth-session web adapter", () => {
     expect(channels[2].closed).toBe(true);
     session.destroy();
   });
+
+  test("regression: rejects duplicate state/code callback params and whitespace-only state", async () => {
+    const win = makeWindow();
+    const cb = "https://app.exact.example/cb";
+    const session = createAuthSession({ window: win, allowedCallbacks: [cb], BroadcastChannel: null });
+
+    await expect(
+      session.openAuthSession({ url: "https://idp.exact.example/a", callback: cb, state: "   " })
+    ).rejects.toMatchObject({ code: "InvalidUrl" });
+
+    const p1 = session.openAuthSession({ url: "https://idp.exact.example/a", callback: cb, state: "s1" });
+    win.dispatchMessage("https://app.exact.example", {
+      callbackUrl: `${cb}?state=s1&state=evil&code=c1`,
+    });
+    await expect(p1).rejects.toMatchObject({ code: "InvalidUrl" });
+
+    const p2 = session.openAuthSession({ url: "https://idp.exact.example/a", callback: cb, state: "s1" });
+    win.dispatchMessage("https://app.exact.example", {
+      callbackUrl: `${cb}?state=s1&code=c1&code=c2`,
+    });
+    await expect(p2).rejects.toMatchObject({ code: "InvalidUrl" });
+
+    session.destroy();
+  });
 });

@@ -662,6 +662,18 @@ describe("@exact/oauth signOut({ endSession: true }) RP-initiated logout", () =>
   test("revokes tokens first then launches end_session_endpoint with id_token_hint, client_id, post_logout_redirect_uri, and state", async () => {
     const events = [];
     const b = fakeBrowser();
+    const idTokenPayload = btoa(
+      JSON.stringify({
+        iss: "https://idp.test",
+        aud: "client-123",
+        sub: "alice",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    const validIdToken = `hdr.${idTokenPayload}.sig`;
     const fetchWithIdToken = (url, init) => {
       events.push(`fetch:${url}`);
       b.calls.push({ url: String(url), init });
@@ -672,7 +684,7 @@ describe("@exact/oauth signOut({ endSession: true }) RP-initiated logout", () =>
           return {
             access_token: "acc-1",
             refresh_token: "rt-1",
-            id_token: "hdr.eyJzdWIiOiJhbGljZSJ9.sig",
+            id_token: validIdToken,
             expires_in: 60,
           };
         },
@@ -718,7 +730,7 @@ describe("@exact/oauth signOut({ endSession: true }) RP-initiated logout", () =>
     expect(events[0]).toBe("fetch:https://idp.test/revoke");
     expect(events[1].startsWith("open:https://idp.test/logout")).toBe(true);
     const logoutUrl = new URL(b.opened.at(-1));
-    expect(logoutUrl.searchParams.get("id_token_hint")).toBe("hdr.eyJzdWIiOiJhbGljZSJ9.sig");
+    expect(logoutUrl.searchParams.get("id_token_hint")).toBe(validIdToken);
     expect(logoutUrl.searchParams.get("client_id")).toBe("client-123");
     expect(logoutUrl.searchParams.get("post_logout_redirect_uri")).toBe("https://app.test/cb");
     expect(logoutUrl.searchParams.get("state")?.length).toBe(43);
@@ -885,5 +897,102 @@ describe("@exact/oauth account-switch 401 retry isolation", () => {
     await expect(held).rejects.toMatchObject({ code: "signed_out" });
     expect(sentAuthHeaders.length).toBe(3);
     s.destroy();
+  });
+
+  test("regression: enforces authorizationEndpoint grant/HTTPS, callback iss, id_token claims, authorizedFetch redirect/Headers, and endSession validation/teardown", async () => {
+    // 1. Plain HTTP / ungranted authorizationEndpoint refused before opening popup.
+    const b1 = fakeBrowser();
+    const s1 = defaultSession(b1, { authorizationEndpoint: "http://ungranted.example/auth" });
+    await expect(s1.signIn({ issuer: "https://idp.test" })).rejects.toMatchObject({
+      code: "UngrantedOrigin",
+    });
+    expect(b1.opened.length).toBe(0);
+    s1.destroy();
+
+    // 2. Callback `iss` mismatch refused before token exchange.
+    const b2 = fakeBrowser({ reply: "none" });
+    const s2 = defaultSession(b2);
+    const p2 = s2.signIn({ issuer: "https://idp.test" });
+    while (b2.opened.length === 0) await tick();
+    b2.win.deliver(`https://app.test/cb?code=c-1&state=${b2.win.lastState()}&iss=https://attacker.example`);
+    await expect(p2).rejects.toMatchObject({ code: "IssuerMismatch" });
+    expect(b2.calls.length).toBe(0);
+    s2.destroy();
+
+    // 3. Invalid id_token aud / exp refused.
+    const b3 = fakeBrowser();
+    const badIdToken = `hdr.${btoa(JSON.stringify({ iss: "https://idp.test", aud: "wrong", exp: 10 })).replace(/=+$/, "")}.sig`;
+    const s3 = defaultSession(
+      {
+        ...b3,
+        fetch: (url, init) => {
+          b3.calls.push({ url: String(url), init });
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            async json() {
+              return { access_token: "a", id_token: badIdToken, expires_in: 60 };
+            },
+          });
+        },
+      },
+    );
+    await expect(s3.signIn({ issuer: "https://idp.test" })).rejects.toMatchObject({
+      code: "InvalidIdToken",
+    });
+    s3.destroy();
+
+    // 4. authorizedFetch sets redirect: "error" and preserves Headers instances and tuple arrays.
+    const seenInits = [];
+    const s4 = createOAuthSession({
+      fetch: (_url, init) => {
+        seenInits.push(init);
+        return Promise.resolve({ ok: true, status: 200 });
+      },
+      grants: "net.fetch https://api.test",
+      transport: {
+        async signIn({ state }) {
+          return { accessToken: "tok-h", refreshToken: "rt-h", expiresAtSecs: 1_900_000_000, returnedState: state };
+        },
+      },
+    });
+    await s4.signIn({ issuer: "https://idp.test" });
+    await s4.authorizedFetch("https://api.test/x", { headers: new Headers({ "X-Custom": "1" }) });
+    await s4.authorizedFetch("https://api.test/y", { headers: [["X-Tuple", "2"]] });
+    expect(seenInits[0].redirect).toBe("error");
+    expect(seenInits[0].headers["x-custom"] ?? seenInits[0].headers["X-Custom"]).toBe("1");
+    expect(seenInits[0].headers.Authorization).toBe("Bearer tok-h");
+    expect(seenInits[1].redirect).toBe("error");
+    expect(seenInits[1].headers["X-Tuple"]).toBe("2");
+    expect(seenInits[1].headers.Authorization).toBe("Bearer tok-h");
+    s4.destroy();
+
+    // 5. endSession rejects missing state & foreign callback path, and destroy() aborts it without leaking listeners/channels.
+    const b5 = fakeBrowser({ reply: "none" });
+    const s5 = defaultSession(b5, { endSessionEndpoint: "https://idp.test/logout" }, GRANTED, {
+      BroadcastChannel: b5.Channel,
+    });
+    const signIn5 = s5.signIn({ issuer: "https://idp.test" });
+    while (b5.opened.length === 0) await tick();
+    b5.win.deliver(`https://app.test/cb?code=c-1&state=${b5.win.lastState()}`);
+    await signIn5;
+
+    const logoutMissingState = s5.signOut({ endSession: true });
+    while (b5.opened.length < 2) await tick();
+    b5.win.deliver("https://app.test/cb");
+    expect(await logoutMissingState).toEqual({ ok: true, endSession: false, code: "end_session" });
+
+    // Re-sign-in and destroy() mid-endSession: must settle and close listener + BroadcastChannel.
+    const signIn5b = s5.signIn({ issuer: "https://idp.test" });
+    while (b5.opened.length < 3) await tick();
+    b5.win.deliver(`https://app.test/cb?code=c-2&state=${b5.win.lastState()}`);
+    await signIn5b;
+    const hungLogout = s5.signOut({ endSession: true });
+    while (b5.opened.length < 4) await tick();
+    expect(b5.win.listenerCount()).toBe(1);
+    s5.destroy();
+    expect(await within(hungLogout)).toEqual({ ok: true, endSession: false, code: "end_session" });
+    expect(b5.win.listenerCount()).toBe(0);
+    expect(b5.channels.every((c) => c.closed)).toBe(true);
   });
 });

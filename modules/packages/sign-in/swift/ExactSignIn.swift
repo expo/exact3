@@ -22,6 +22,7 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     private struct CoordinatorBox: @unchecked Sendable {
       let coordinator: AppleAuthCoordinator
       let cancelOnDestroy: @Sendable () -> Void
+      let cancelForTask: @Sendable () -> Void
     }
   #endif
 
@@ -35,14 +36,17 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
   private let appleClientId: String
   private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
 
   public init(
+    sessionId: UInt64? = nil,
     appleClientId: String,
     anchorProvider: (@MainActor @Sendable () -> AnyObject?)? = nil
   ) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.appleClientId = appleClientId
     self.anchorProvider = anchorProvider
   }
@@ -62,6 +66,45 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     }
     let digest = SHA256.hash(data: Data(bytes))
     return digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Verifies that the decoded JWT payload `nonce` claim matches `expectedHashedNonce`.
+  public static func verifyJwtNonce(identityToken: String, expectedHashedNonce: String) throws {
+    let parts = identityToken.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty else {
+      throw ModuleCallError.custom(
+        code: "InvalidCredential",
+        message: "Apple identity token is not a valid compact JWT"
+      )
+    }
+    var base64 = String(parts[1])
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    let rem = base64.count % 4
+    if rem > 0 {
+      base64 += String(repeating: "=", count: 4 - rem)
+    }
+    guard let payloadData = Data(base64Encoded: base64),
+      let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+      let tokenNonce = json["nonce"] as? String,
+      constantTimeEqual(tokenNonce, expectedHashedNonce)
+    else {
+      throw ModuleCallError.custom(
+        code: "NonceMismatch",
+        message: "Apple identity token nonce claim mismatch"
+      )
+    }
+  }
+
+  private static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+    let a = Array(lhs.utf8)
+    let b = Array(rhs.utf8)
+    guard a.count == b.count else { return false }
+    var diff: UInt8 = 0
+    for i in 0..<a.count {
+      diff |= a[i] ^ b[i]
+    }
+    return diff == 0
   }
 
   @MainActor
@@ -118,73 +161,103 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
         let presentationAnchor = anchorProvider?() as? ASPresentationAnchor
       #endif
 
-      let credential: SignInCredential = try await withCheckedThrowingContinuation { continuation in
-        let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
-          initialState: continuation
-        )
-        let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-          let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
-            let taken = current
-            current = nil
-            return taken
-          }
-          guard let pending else { return }
-          switch result {
-          case .success(let value):
-            pending.resume(returning: value)
-          case .failure(let error):
-            pending.resume(throwing: error)
-          }
+      let requestId = context.requestId
+      let cancelOnTaskCancel: @Sendable () -> Void = { [weak self] in
+        guard let self else { return }
+        let active = self.lock.withLock { st -> CoordinatorBox? in
+          guard st.activeCoordinator?.coordinator.requestId == requestId else { return nil }
+          let current = st.activeCoordinator
+          st.activeCoordinator = nil
+          return current
         }
-
-        let coordinator = AppleAuthCoordinator(
-          requestId: context.requestId,
-          resumeOnce: resumeOnce,
-          onComplete: { [weak self] in
-            self?.lock.withLock { st in
-              st.activeCoordinator = nil
+        active?.cancelForTask()
+      }
+      let credential: SignInCredential = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
+            initialState: continuation
+          )
+          let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
+            let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
+              let taken = current
+              current = nil
+              return taken
+            }
+            guard let pending else { return }
+            switch result {
+            case .success(let value):
+              pending.resume(returning: value)
+            case .failure(let error):
+              pending.resume(throwing: error)
             }
           }
-        )
-        #if os(iOS) || os(macOS)
-          coordinator.presentationAnchor = presentationAnchor
-        #endif
 
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        controller.delegate = coordinator
-        #if os(iOS) || os(macOS)
-          if presentationAnchor != nil {
-            controller.presentationContextProvider = coordinator
-          }
-        #endif
-        coordinator.retainController(controller)
+          let coordinator = AppleAuthCoordinator(
+            requestId: requestId,
+            resumeOnce: resumeOnce,
+            onComplete: { [weak self] in
+              self?.lock.withLock { st in
+                st.activeCoordinator = nil
+              }
+            }
+          )
+          #if os(iOS) || os(macOS)
+            coordinator.presentationAnchor = presentationAnchor
+          #endif
 
-        let box = CoordinatorBox(
-          coordinator: coordinator,
-          cancelOnDestroy: {
-            resumeOnce(
-              .failure(
-                ModuleCallError.custom(
-                  code: "SESSION_DESTROYED",
-                  message: "@exact/sign-in session is destroyed"
+          let controller = ASAuthorizationController(authorizationRequests: [request])
+          controller.delegate = coordinator
+          #if os(iOS) || os(macOS)
+            if presentationAnchor != nil {
+              controller.presentationContextProvider = coordinator
+            }
+          #endif
+          coordinator.retainController(controller)
+
+          let box = CoordinatorBox(
+            coordinator: coordinator,
+            cancelOnDestroy: {
+              resumeOnce(
+                .failure(
+                  ModuleCallError.custom(
+                    code: "SESSION_DESTROYED",
+                    message: "@exact/sign-in session is destroyed"
+                  )
                 )
               )
-            )
+            },
+            cancelForTask: {
+              resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+            }
+          )
+          let shouldStart = lock.withLock { st -> Bool in
+            guard !st.destroyed else { return false }
+            st.activeCoordinator = box
+            return true
           }
-        )
-        let shouldStart = lock.withLock { st -> Bool in
-          guard !st.destroyed else { return false }
-          st.activeCoordinator = box
-          return true
+          guard shouldStart else {
+            coordinator.releaseController()
+            box.cancelOnDestroy()
+            return
+          }
+          if Task.isCancelled {
+            cancelOnTaskCancel()
+            return
+          }
+          controller.performRequests()
         }
-        guard shouldStart else {
-          coordinator.releaseController()
-          box.cancelOnDestroy()
-          return
-        }
-        controller.performRequests()
+      } onCancel: {
+        cancelOnTaskCancel()
       }
 
+      try ensureAlive()
+      if Task.isCancelled {
+        throw ModuleCallError.cancelled(requestId: requestId)
+      }
+      try Self.verifyJwtNonce(
+        identityToken: credential.identityToken,
+        expectedHashedNonce: hashedNonce
+      )
       lock.withLock { st in
         _ = st.revokedUsers.remove(credential.userId)
       }
@@ -233,7 +306,10 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     }
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     teardownInternal()
   }
 
@@ -271,7 +347,7 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
 #if canImport(AuthenticationServices)
   @MainActor
   private final class AppleAuthCoordinator: NSObject, ASAuthorizationControllerDelegate {
-    private let requestId: UInt64
+    nonisolated let requestId: UInt64
     private let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void
     private let onComplete: @Sendable () -> Void
     private var retainedController: ASAuthorizationController?

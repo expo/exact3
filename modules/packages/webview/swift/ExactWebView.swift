@@ -184,7 +184,13 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
     }
     switch command.commandName {
     case "navigate", "postMessage":
-      break
+      // ViewCommandEnvelope carries no typed command payload on Swift yet; refuse rather than
+      // silently succeeding as a no-op (LLP 1172.008 E7). Callers must invoke `navigate(to:)`
+      // directly until typed command payloads are carried in ViewCommandEnvelope.
+      throw ModuleCallError.declaredRefusal(
+        reason:
+          "WebView command `\(command.commandName)` requires typed arguments; use `navigate(to:)` directly"
+      )
     default:
       throw ModuleCallError.invalidArgument(
         field: "commandName",

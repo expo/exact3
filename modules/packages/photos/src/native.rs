@@ -222,12 +222,18 @@ impl NativePhotosHost {
                 ));
             }
         }
-        fs::create_dir_all(&self.staging_dir).map_err(|e| PhotosError::Io(e.to_string()))?;
+        if let Err(e) = fs::create_dir_all(&self.staging_dir) {
+            self.session.cancel_load(request_id);
+            return Err(PhotosError::Io(e.to_string()));
+        }
         self.next_stage += 1;
         let staged_path = self
             .staging_dir
             .join(format!("{}-{asset_id}.bin", self.next_stage));
-        fs::write(&staged_path, bytes).map_err(|e| PhotosError::Io(e.to_string()))?;
+        if let Err(e) = fs::write(&staged_path, bytes) {
+            self.session.cancel_load(request_id);
+            return Err(PhotosError::Io(e.to_string()));
+        }
         self.session.cancel_load(request_id);
 
         let attachment = PickedAttachment {

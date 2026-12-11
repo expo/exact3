@@ -525,7 +525,9 @@ public final class ExactBackgroundSession: ExactBackgroundSyncSlice, @unchecked 
 
   private static func osRequest(for request: ExactBackgroundSyncRequest) -> BGTaskRequest {
     let bgRequest: BGTaskRequest
-    if request.constraints.requiresProcessing || request.constraints.charging {
+    if request.constraints.requiresProcessing || request.constraints.charging
+      || request.constraints.unmetered
+    {
       let processing = BGProcessingTaskRequest(identifier: request.taskId)
       processing.requiresExternalPower = request.constraints.charging
       processing.requiresNetworkConnectivity = true

@@ -341,22 +341,22 @@ class ExactBackgroundSession(
         }
     }
 
-    /** Clears the owner record and cancels the unique work, whichever session owns it. */
+    /** Cancels the unique work and clears the owner record, whichever session owns it. */
     fun unregisterSync(taskId: String): Boolean = rwLock.read {
         check(!destroyed) { "ExactBackgroundSession($sessionId) is destroyed" }
         synchronized(owners) {
             restorePendingLocked()
             val existed = owners.contains(ownerKey(taskId))
+            scheduler.cancelUniqueWork(uniqueWorkName(taskId))
             commitOrThrow(owners.edit().remove(ownerKey(taskId)).remove(accountKey(taskId)))
             synchronized(stateMonitor) { activeTasks.remove(taskId) }
-            scheduler.cancelUniqueWork(uniqueWorkName(taskId))
             existed
         }
     }
 
     /**
-     * Sign-out fencing (LLP 1209.003 D2): clears every recorded schedule of `accountId`,
-     * including ones registered before a relaunch, and cancels work tagged with it.
+     * Sign-out fencing (LLP 1209.003 D2): cancels work tagged with `accountId` and clears every
+     * recorded schedule of `accountId`, including ones registered before a relaunch.
      */
     fun cancelAccountSchedules(accountId: String): Int = rwLock.read {
         if (destroyed) return 0
@@ -367,13 +367,13 @@ class ExactBackgroundSession(
                 .filter { (key, value) -> key.startsWith(prefix) && value == accountId }
                 .keys
                 .map { it.removePrefix(prefix) }
+            scheduler.cancelAllWorkByTag(accountTag(accountId))
             val editor = owners.edit()
             for (taskId in taskIds) {
                 editor.remove(ownerKey(taskId)).remove(accountKey(taskId))
             }
             commitOrThrow(editor)
             synchronized(stateMonitor) { activeTasks.removeAll(taskIds.toSet()) }
-            scheduler.cancelAllWorkByTag(accountTag(accountId))
             taskIds.size
         }
     }

@@ -38,7 +38,10 @@ export function validatePickedFile(
   } else {
     throw new Error(`unsupported MIME type refused: ${mime || "<empty>"}`);
   }
-  if (file.size <= 0 || file.size > maxBytesPerItem) {
+  if (!Number.isFinite(maxBytesPerItem) || maxBytesPerItem <= 0) {
+    throw new Error(`invalid maxBytesPerItem: ${maxBytesPerItem}`);
+  }
+  if (!Number.isFinite(file.size) || !Number.isInteger(file.size) || file.size <= 0 || file.size > maxBytesPerItem) {
     throw new Error(`file size ${file.size} outside allowed 1..=${maxBytesPerItem} bytes`);
   }
   return { kind, mimeType: mime };
@@ -62,7 +65,13 @@ export function createPhotosSession({
   createObjectURL = (file) => `blob:exact-${sessionId}-${generation}/${file.name ?? "item"}`,
   revokeObjectURL = () => {},
 } = {}) {
-  const boundedMax = Math.min(Math.max(maxCount, 1), MAX_SCHEMA_SELECTION);
+  if (!Number.isFinite(maxCount) || !Number.isInteger(maxCount) || maxCount < 1) {
+    throw new Error(`invalid maxCount: expected integer >= 1, got ${maxCount}`);
+  }
+  if (!Number.isFinite(maxBytesPerItem) || !Number.isInteger(maxBytesPerItem) || maxBytesPerItem < 1) {
+    throw new Error(`invalid maxBytesPerItem: expected integer >= 1, got ${maxBytesPerItem}`);
+  }
+  const boundedMax = Math.min(maxCount, MAX_SCHEMA_SELECTION);
   let destroyed = false;
   let activeInput = null;
   const objectUrls = new Set();
@@ -97,7 +106,12 @@ export function createPhotosSession({
       pending = { settle, reject };
       input.addEventListener("change", onChange);
       input.addEventListener("cancel", onCancel);
-      input.click();
+      try {
+        input.click();
+      } catch (err) {
+        settle();
+        reject(err);
+      }
     });
 
   const pickMedia = async ({ userActivation = true, foreground = true } = {}) => {

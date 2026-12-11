@@ -1,9 +1,10 @@
 # `@exact/auth-session` loopback callback uses unhardened `serve_one_http`, `bind_unix_socket` has umask/symlink TOCTOU, and hosts drift on duplicate query params
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/auth-session/src/lib.rs`, `modules/packages/local-server/src/lib.rs`, `modules/packages/auth-session/web/auth-session.mjs`, `modules/packages/auth-session/swift/ExactAuthSession.swift`, `modules/packages/auth-session/android/ExactAuthSession.kt`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Hardened `local-server` `serve_one_http` with bounded accept/read/write deadlines, complete header reads up to `MAX_HTTP_REQUEST_BYTES`, loopback `Host` validation, and CRLF header refusal; eliminated the Unix socket pre-`chmod` / symlink TOCTOU window via a `0700` staging directory and atomic rename; added constant-time state comparison and uniform rejection of duplicate `state`/`code`/`error` parameters and whitespace-only `state` across Rust, Web, Swift, and Kotlin `@exact/auth-session` adapters.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, cross-host drift, TOCTOU), LLP 1172.008 E9, LLP 1172.008.000 §3.3-3.4
 

@@ -1,9 +1,10 @@
 # `@exact/photos` Web lets `NaN` bypass the 64-file cap and `file.size` bounds, and wedges permanently if `input.click()` throws
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/photos/web/photos.mjs`, `modules/packages/photos/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Guarded `file.size`, `maxBytesPerItem`, and `maxCount` with `Number.isFinite` and `Number.isInteger` checks in Web `photos.mjs`, and wrapped `input.click()` in `try/catch` to detach listeners and clear `pending` on throw.
 **Severity:** P1
 **Related:** LLP 1184 (boundaries, NaN comparisons, halfway failure), LLP 1172.008 E2/E3, P13
 

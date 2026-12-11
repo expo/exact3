@@ -314,4 +314,69 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     });
     session.destroy();
   });
+
+  test("regression: destroy mid-stop, synchronous recorder.stop() throw, and onerror settle without hanging", async () => {
+    const clock = { now: 0 };
+    const { env } = makeMediaEnv(clock);
+
+    // 1. destroy() while stopAudioRecording() is awaiting onstop rejects with SESSION_DESTROYED.
+    class HungStopRecorder {
+      constructor() {
+        this.state = "inactive";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        // Never calls onstop.
+      }
+    }
+    const s1 = createAudioMediaSession({ ...env, MediaRecorder: HungStopRecorder });
+    await s1.startAudioRecording();
+    const stopPromise = s1.stopAudioRecording();
+    s1.destroy();
+    await expect(stopPromise).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
+
+    // 2. Synchronous throw from recorder.stop() settles without hanging.
+    class ThrowingStopRecorder {
+      constructor() {
+        this.state = "inactive";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        throw new Error("boom on stop");
+      }
+    }
+    const s2 = createAudioMediaSession({ ...env, MediaRecorder: ThrowingStopRecorder });
+    await s2.startAudioRecording();
+    clock.now = 50;
+    const out2 = await s2.stopAudioRecording();
+    expect(out2.durationMs).toBe(50);
+    s2.destroy();
+
+    // 3. Recorder firing onerror instead of onstop settles without hanging.
+    let errRec = null;
+    class ErrorRecorder {
+      constructor() {
+        this.state = "inactive";
+        errRec = this;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => this.onerror?.(new Error("codec error")));
+      }
+    }
+    const s3 = createAudioMediaSession({ ...env, MediaRecorder: ErrorRecorder });
+    await s3.startAudioRecording();
+    const out3 = await s3.stopAudioRecording();
+    expect(errRec).not.toBeNull();
+    expect(out3.fragmentedMp4).toBe(false);
+    s3.destroy();
+  });
 });

@@ -20,9 +20,11 @@ public final class ExactMediaCameraSession: ExactMediaCameraSlice, Sendable {
 
   #if canImport(AVFoundation) && !os(tvOS)
     private struct ActiveCaptureBox: @unchecked Sendable {
+      let requestId: UInt64
       let session: AVCaptureSession
       let delegate: PhotoCaptureDelegate
       let cancelOnDestroy: @Sendable () -> Void
+      let cancelForTask: @Sendable () -> Void
     }
   #endif
 
@@ -121,57 +123,103 @@ public final class ExactMediaCameraSession: ExactMediaCameraSlice, Sendable {
       captureSession.addOutput(photoOutput)
       captureSession.commitConfiguration()
 
-      let photoData: Data = try await withCheckedThrowingContinuation { continuation in
-        let gate = OSAllocatedUnfairLock<CheckedContinuation<Data, Error>?>(
-          initialState: continuation
-        )
-        let resumeOnce: @Sendable (Result<Data, Error>) -> Void = { result in
-          let pending = gate.withLock { current -> CheckedContinuation<Data, Error>? in
-            let taken = current
-            current = nil
-            return taken
-          }
-          guard let pending else { return }
-          switch result {
-          case .success(let data):
-            pending.resume(returning: data)
-          case .failure(let error):
-            pending.resume(throwing: error)
-          }
+      let requestId = context.requestId
+      let cancelOnTaskCancel: @Sendable () -> Void = { [weak self] in
+        guard let self else { return }
+        let active = self.lock.withLock { st -> ActiveCaptureBox? in
+          guard st.activeCapture?.requestId == requestId else { return nil }
+          let cap = st.activeCapture
+          st.activeCapture = nil
+          return cap
         }
+        if active?.session.isRunning == true {
+          active?.session.stopRunning()
+        }
+        active?.cancelForTask()
+      }
 
-        let delegate = PhotoCaptureDelegate(resumeOnce: resumeOnce)
-        let box = ActiveCaptureBox(
-          session: captureSession,
-          delegate: delegate,
-          cancelOnDestroy: {
-            resumeOnce(
-              .failure(
-                ModuleCallError.custom(
-                  code: "SESSION_DESTROYED",
-                  message: "@exact/media camera session is destroyed"
+      let photoData: Data = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          let gate = OSAllocatedUnfairLock<CheckedContinuation<Data, Error>?>(
+            initialState: continuation
+          )
+          let resumeOnce: @Sendable (Result<Data, Error>) -> Void = { result in
+            let pending = gate.withLock { current -> CheckedContinuation<Data, Error>? in
+              let taken = current
+              current = nil
+              return taken
+            }
+            guard let pending else { return }
+            switch result {
+            case .success(let data):
+              pending.resume(returning: data)
+            case .failure(let error):
+              pending.resume(throwing: error)
+            }
+          }
+
+          let delegate = PhotoCaptureDelegate(resumeOnce: resumeOnce)
+          let box = ActiveCaptureBox(
+            requestId: requestId,
+            session: captureSession,
+            delegate: delegate,
+            cancelOnDestroy: {
+              resumeOnce(
+                .failure(
+                  ModuleCallError.custom(
+                    code: "SESSION_DESTROYED",
+                    message: "@exact/media camera session is destroyed"
+                  )
                 )
               )
-            )
+            },
+            cancelForTask: {
+              resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+            }
+          )
+
+          let shouldStart = lock.withLock { st -> Bool in
+            guard !st.destroyed else { return false }
+            st.activeCapture = box
+            return true
           }
-        )
+          guard shouldStart else {
+            box.cancelOnDestroy()
+            return
+          }
+          if Task.isCancelled {
+            cancelOnTaskCancel()
+            return
+          }
 
-        let shouldStart = lock.withLock { st -> Bool in
-          guard !st.destroyed else { return false }
-          st.activeCapture = box
-          return true
+          captureSession.startRunning()
+          // Re-check liveness after startRunning(): if destroy() or cancellation raced
+          // between publishing `activeCapture` and `startRunning()`, stop hardware immediately.
+          let stillActive = lock.withLock { st in
+            !st.destroyed && st.activeCapture?.requestId == requestId
+          }
+          guard stillActive && !Task.isCancelled else {
+            if captureSession.isRunning {
+              captureSession.stopRunning()
+            }
+            if lock.withLock({ $0.destroyed }) {
+              box.cancelOnDestroy()
+            } else {
+              box.cancelForTask()
+            }
+            return
+          }
+          let settings = AVCapturePhotoSettings()
+          photoOutput.capturePhoto(with: settings, delegate: delegate)
         }
-        guard shouldStart else {
-          box.cancelOnDestroy()
-          return
-        }
-
-        captureSession.startRunning()
-        let settings = AVCapturePhotoSettings()
-        photoOutput.capturePhoto(with: settings, delegate: delegate)
+      } onCancel: {
+        cancelOnTaskCancel()
       }
 
       try ensureAlive()
+      if Task.isCancelled {
+        throw ModuleCallError.cancelled(requestId: requestId)
+      }
       let photoUrl = tempDirectory.appendingPathComponent("exact-photo-\(UUID().uuidString).jpg")
       try FileManager.default.createDirectory(
         at: tempDirectory,

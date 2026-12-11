@@ -1,9 +1,10 @@
 # `@exact/oauth` Rust `OAuthClient::begin_authorize` omits query encoding, allowing OAuth parameter injection and `#fragment` corruption
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/oauth/src/lib.rs`, `modules/packages/oauth/android/ExactOAuth.kt`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Percent-encoded all `OAuthClient::begin_authorize` query keys and values via `percent_encode_query_component`, refused reserved OAuth parameter overrides in `extra_params`, and inserted query parameters before `#fragment` in Rust `begin_authorize`/`build_logout_url` and Android `ExactOAuth.buildLogoutUrl`.
 **Severity:** P1
 **Related:** LLP 1184 (trust boundaries, escaping and injection), LLP 1172.008.000 §3.3
 

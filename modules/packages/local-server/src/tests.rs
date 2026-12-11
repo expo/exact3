@@ -365,3 +365,82 @@ fn loopback_on_android_contributes_the_internet_permission() {
         "{refused}"
     );
 }
+
+#[test]
+fn regression_serve_one_http_timeouts_fragmented_reads_host_and_crlf_refusal() {
+    use std::time::Duration;
+
+    let mut srv = LocalServerSession::default();
+    let (id, addr) = srv.bind_loopback("127.0.0.1", 0).unwrap();
+
+    // 1. Idle connection without sending bytes times out promptly instead of hanging forever.
+    let idle_client = std::thread::spawn(move || {
+        let _s = TcpStream::connect(addr).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let err = srv
+        .serve_one_http_with_timeout(id, Duration::from_millis(80), |_| (200, vec![], vec![]))
+        .unwrap_err();
+    assert!(matches!(err, LocalServerError::Io(_)), "{err:?}");
+    idle_client.join().unwrap();
+
+    // 2. Non-loopback Host header (DNS rebinding) is refused.
+    let rebind_client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET /cb HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+            .unwrap();
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    });
+    let err = srv
+        .serve_one_http_with_timeout(id, Duration::from_millis(500), |_| (200, vec![], vec![]))
+        .unwrap_err();
+    assert!(
+        matches!(err, LocalServerError::Io(ref m) if m.contains("Host")),
+        "{err:?}"
+    );
+    rebind_client.join().unwrap();
+
+    // 3. Fragmented TCP request split across multiple writes is read completely.
+    let frag_client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET /cb?code=ok&state=s1 ").unwrap();
+        s.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        s.write_all(b"HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let _ = s.shutdown(std::net::Shutdown::Write);
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        resp
+    });
+    let req = srv
+        .serve_one_http_with_timeout(id, Duration::from_millis(500), |_| {
+            (200, vec![], b"done".to_vec())
+        })
+        .unwrap();
+    assert_eq!(req.target, "/cb?code=ok&state=s1");
+    assert!(frag_client.join().unwrap().ends_with("done"));
+
+    // 4. Response header containing CR/LF is refused.
+    let crlf_client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET /cb HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    });
+    let err = srv
+        .serve_one_http_with_timeout(id, Duration::from_millis(500), |_| {
+            (
+                200,
+                vec![("X-Test".into(), "ok\r\nInjected: bad".into())],
+                vec![],
+            )
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, LocalServerError::InvalidArgument(_)),
+        "{err:?}"
+    );
+    crlf_client.join().unwrap();
+
+    srv.destroy();
+}

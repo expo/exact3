@@ -281,8 +281,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "  public func destroy(sessionId _: UInt64) async {\n    let urls = lock.withLock { state -> [URL] in\n      state.destroyed = true\n",
-            "  public func destroy(sessionId _: UInt64) async {\n    let urls = lock.withLock { state -> [URL] in\n",
+            "  public func destroy(sessionId: UInt64) async {\n    if let ownId = self.sessionId, ownId != sessionId {\n      return\n    }\n    let urls = lock.withLock { state -> [URL] in\n      state.destroyed = true\n",
+            "  public func destroy(sessionId: UInt64) async {\n    if let ownId = self.sessionId, ownId != sessionId {\n      return\n    }\n    let urls = lock.withLock { state -> [URL] in\n",
         )],
         message: "a write after destroy was not refused",
     },

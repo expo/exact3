@@ -69,6 +69,22 @@ public func exactValidateNotificationTapUrl(
       detail: "tap URL contains whitespace, backslashes, or control characters"
     )
   }
+  if let Some(sepRange) = trimmed.range(of: "://") {
+    let afterScheme = trimmed[sepRange.upperBound...]
+    if let pathStart = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }),
+      afterScheme[pathStart] == "/"
+    {
+      let pathTail = afterScheme[pathStart...]
+      let rawPath =
+        pathTail.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? ""
+      if exactHasDotSegmentTraversal(rawPath) {
+        throw ModuleCallError.invalidArgument(
+          field: "tapUrl",
+          detail: "tap URL path must not contain traversal segments"
+        )
+      }
+    }
+  }
   guard let url = URL(string: trimmed, encodingInvalidCharacters: false),
     let scheme = url.scheme?.lowercased()
   else {
@@ -107,13 +123,31 @@ public func exactValidateNotificationTapUrl(
       detail: "host \(host) is outside the session allowlist"
     )
   }
-  if url.pathComponents.contains("..") {
+  if url.pathComponents.contains("..") || url.pathComponents.contains(".")
+    || exactHasDotSegmentTraversal(url.path)
+  {
     throw ModuleCallError.invalidArgument(
       field: "tapUrl",
       detail: "tap URL path must not contain traversal segments"
     )
   }
   return url
+}
+
+private func exactHasDotSegmentTraversal(_ path: String) -> Bool {
+  for rawSeg in path.split(separator: "/", omittingEmptySubsequences: false) {
+    let seg = String(rawSeg)
+    if seg == "." || seg == ".." {
+      return true
+    }
+    guard let decoded = seg.removingPercentEncoding else {
+      return true
+    }
+    if decoded == "." || decoded == ".." || decoded.contains("/") || decoded.contains("\\") {
+      return true
+    }
+  }
+  return false
 }
 
 /// The notification center calls a session and its router make.
@@ -296,6 +330,8 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   /// sessions joined to a router keep it alive.
   private var router: ExactNotificationsCenterRouter?
   private var scheduledIdentifiers: Set<String> = []
+  private var opGenerations: [String: UInt64] = [:]
+  private var nextOpGeneration: UInt64 = 0
   private var destroyed = false
   /// Posts that passed the destroyed check and have not yet been recorded or swept, and the
   /// teardowns waiting for them.
@@ -349,11 +385,21 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
         detail: "reminder id must be 1..=128 bytes"
       )
     }
-    if reminder.repeats, (reminder.delaySeconds ?? 0) < 60.0 {
-      throw ModuleCallError.invalidArgument(
-        field: "delaySeconds",
-        detail: "repeating triggers require at least 60 seconds"
-      )
+    if let delay = reminder.delaySeconds {
+      guard delay.isFinite, delay >= 0, delay <= 365.0 * 10.0 * 86_400.0 else {
+        throw ModuleCallError.invalidArgument(
+          field: "delaySeconds",
+          detail: "delaySeconds must be a finite non-negative number within bounds"
+        )
+      }
+    }
+    if reminder.repeats {
+      guard let delay = reminder.delaySeconds, delay.isFinite, delay >= 60.0 else {
+        throw ModuleCallError.invalidArgument(
+          field: "delaySeconds",
+          detail: "repeating triggers require at least 60 seconds"
+        )
+      }
     }
     var validatedTapUrl: String?
     if let tapUrl = reminder.tapUrl {
@@ -364,12 +410,16 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       ).absoluteString
     }
 
-    let targetCenter: (any ExactNotificationCenter)? = try lock.withLock {
+    let scopedId = scopedIdentifier(for: reminder.id)
+    let (targetCenter, opGen): ((any ExactNotificationCenter)?, UInt64) = try lock.withLock {
       if destroyed {
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
       postsInFlight += 1
-      return center
+      nextOpGeneration &+= 1
+      let gen = nextOpGeneration
+      opGenerations[scopedId] = gen
+      return (center, gen)
     }
     defer { postSettled() }
 
@@ -391,19 +441,30 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       trigger = nil
     }
 
-    let scopedId = scopedIdentifier(for: reminder.id)
     let request = UNNotificationRequest(identifier: scopedId, content: content, trigger: trigger)
     guard let targetCenter else { return }
     try await targetCenter.add(request)
-    let destroyedMeanwhile = lock.withLock {
-      if !destroyed {
-        scheduledIdentifiers.insert(scopedId)
+    let (destroyedMeanwhile, cancelledMeanwhile): (Bool, Bool) = lock.withLock {
+      if destroyed {
+        return (true, false)
       }
-      return destroyed
+      if opGenerations[scopedId] != opGen {
+        return (false, true)
+      }
+      scheduledIdentifiers.insert(scopedId)
+      return (false, false)
     }
     if destroyedMeanwhile {
       targetCenter.removePendingNotificationRequests(withIdentifiers: [scopedId])
       targetCenter.removeDeliveredNotifications(withIdentifiers: [scopedId])
+      throw ModuleCallError.cancelled(requestId: context.requestId)
+    }
+    if cancelledMeanwhile {
+      let shouldSweep = lock.withLock { opGenerations[scopedId] == nil }
+      if shouldSweep {
+        targetCenter.removePendingNotificationRequests(withIdentifiers: [scopedId])
+        targetCenter.removeDeliveredNotifications(withIdentifiers: [scopedId])
+      }
       throw ModuleCallError.cancelled(requestId: context.requestId)
     }
   }
@@ -441,6 +502,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
       scheduledIdentifiers.remove(scopedId)
+      opGenerations.removeValue(forKey: scopedId)
       return center
     }
     targetCenter?.removePendingNotificationRequests(withIdentifiers: [scopedId])
@@ -476,6 +538,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
         destroyed = true
         let currentIds = Array(scheduledIdentifiers)
         scheduledIdentifiers.removeAll()
+        opGenerations.removeAll()
         defer {
           center = nil
           delegateProxy = nil

@@ -13,12 +13,13 @@ public func exactPartitionUUID(appId: String, partitionId: String) throws -> UUI
     charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
   )
   for (label, value) in [("appId", appId), ("partitionId", partitionId)] {
-    guard !value.isEmpty, value.utf8.count <= 128, !value.contains(".."),
+    guard !value.isEmpty, value.utf8.count <= 128,
+      !value.hasPrefix("."), !value.hasSuffix("."), !value.contains(".."),
       value.unicodeScalars.allSatisfy({ valid.contains($0) })
     else {
       throw ModuleCallError.invalidArgument(
         field: label,
-        detail: "identifier must be 1..=128 safe ASCII characters without `..`"
+        detail: "identifier must be 1..=128 safe ASCII characters without leading/trailing `.` or `..`"
       )
     }
   }

@@ -102,10 +102,12 @@ public final class ExactOAuthSession:
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
   private let transport: any ExactOAuthTransport
 
-  public init(transport: any ExactOAuthTransport) {
+  public init(sessionId: UInt64? = nil, transport: any ExactOAuthTransport) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.transport = transport
   }
 
@@ -468,7 +470,10 @@ public final class ExactOAuthSession:
     }
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     clearInternal()
   }
 

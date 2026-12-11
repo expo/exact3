@@ -479,4 +479,51 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
 
     await session.destroy();
   });
+
+  test("regression: validateTapUrl rejects dot/encoded traversal, replacement closes shown SW notification, and rejected showNotification leaves no phantom ID", async () => {
+    const opts = { allowedSchemes: ["https"], allowedOrigins: ["https://notes.example"] };
+    for (const bad of [
+      "https://notes.example/notes/../admin",
+      "https://notes.example/notes/%2e%2e/admin",
+      "https://notes.example/notes/%2E/admin",
+      "https://notes.example/./admin",
+    ]) {
+      expect(() => validateTapUrl(bad, opts)).toThrow(/traversal/);
+    }
+
+    // Replacing a displayed SW notification with a delayed reminder closes the shown SW notification.
+    const open = [];
+    let shouldFail = false;
+    const serviceWorker = {
+      async showNotification(title, options) {
+        if (shouldFail) throw new Error("sw show failed");
+        const entry = {
+          title,
+          tag: options.tag,
+          close() {
+            const i = open.indexOf(entry);
+            if (i >= 0) open.splice(i, 1);
+          },
+        };
+        open.push(entry);
+      },
+      async getNotifications() {
+        return [...open];
+      },
+    };
+    const session = createNotificationsSession({ sessionId: 22, serviceWorker });
+    await session.scheduleLocal({ id: "r1", title: "Immediate" });
+    expect(open.length).toBe(1);
+    await session.scheduleLocal({ id: "r1", title: "Delayed", delayMs: 60_000 });
+    expect(open.length).toBe(0);
+    expect(session.cancelLocal("r1")).toBe(true);
+    expect(open.length).toBe(0);
+
+    // Rejected immediate showNotification leaves no phantom entry in scheduledIds().
+    shouldFail = true;
+    await expect(session.scheduleLocal({ id: "boom", title: "Fail" })).rejects.toThrow(/sw show failed/);
+    expect(session.scheduledIds()).toEqual([]);
+
+    await session.destroy();
+  });
 });

@@ -20,8 +20,10 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
 
   #if canImport(AuthenticationServices) && !os(tvOS)
     private struct ActiveSessionBox: @unchecked Sendable {
+      let requestId: UInt64
       let session: ASWebAuthenticationSession
       let cancelContinuation: @Sendable () -> Void
+      let cancelForTask: @Sendable () -> Void
     }
   #endif
 
@@ -34,14 +36,17 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  private let sessionId: UInt64?
   private let allowedCallbacks: Set<String>
   private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
 
   public init(
+    sessionId: UInt64? = nil,
     allowedCallbacks: Set<String>,
     anchorProvider: (@MainActor @Sendable () -> AnyObject?)? = nil
   ) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.sessionId = sessionId
     self.allowedCallbacks = allowedCallbacks
     self.anchorProvider = anchorProvider
   }
@@ -120,8 +125,26 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
         message: "callback URL did not match expected redirect"
       )
     }
-    guard let components = URLComponents(string: redirectUrl),
-      let actualState = components.queryItems?.first(where: { $0.name == "state" })?.value,
+    guard let components = URLComponents(string: redirectUrl) else {
+      throw ModuleCallError.custom(
+        code: "StateMismatch",
+        message: "returned OAuth state did not match request state"
+      )
+    }
+    let items = components.queryItems ?? []
+    let states = items.filter { $0.name == "state" }
+    let codes = items.filter { $0.name == "code" }
+    let errors = items.filter { $0.name == "error" }
+    guard states.count <= 1, codes.count <= 1, errors.count <= 1 else {
+      throw ModuleCallError.invalidArgument(
+        field: "callback",
+        detail: "OAuth callback contains duplicate state, code, or error parameter"
+      )
+    }
+    guard
+      let actualState = states.first?.value,
+      !expectedState.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !actualState.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       actualState == expectedState
     else {
       throw ModuleCallError.custom(
@@ -170,6 +193,12 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
         reason: "tvOS has no interactive system authentication browser."
       )
     #elseif canImport(AuthenticationServices)
+      guard let callbackScheme = URL(string: args.callback)?.scheme, !callbackScheme.isEmpty else {
+        throw ModuleCallError.invalidArgument(
+          field: "callback",
+          detail: "callback URL must include a non-empty scheme"
+        )
+      }
       try lock.withLock { st in
         if st.destroyed {
           throw ModuleCallError.custom(
@@ -183,31 +212,44 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
         st.inFlight = true
       }
 
-      let callbackScheme = URL(string: args.callback)?.scheme
+      let requestId = context.requestId
       let providerAnchor = anchorProvider
-      let returnedUrl: String = try await withCheckedThrowingContinuation { continuation in
-        let gate = OSAllocatedUnfairLock<CheckedContinuation<String, Error>?>(
-          initialState: continuation
-        )
-        let resumeOnce: @Sendable (Result<String, Error>) -> Void = { result in
-          let pending = gate.withLock { current -> CheckedContinuation<String, Error>? in
-            let taken = current
-            current = nil
-            return taken
-          }
-          guard let pending else { return }
-          switch result {
-          case .success(let value):
-            pending.resume(returning: value)
-          case .failure(let error):
-            pending.resume(throwing: error)
-          }
+      let cancelOnTaskCancel: @Sendable () -> Void = { [weak self] in
+        guard let self else { return }
+        let active = self.lock.withLock { st -> ActiveSessionBox? in
+          guard st.activeSession?.requestId == requestId else { return nil }
+          let current = st.activeSession
+          st.activeSession = nil
+          st.inFlight = false
+          return current
         }
+        active?.session.cancel()
+        active?.cancelForTask()
+      }
+      let returnedUrl: String = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          let gate = OSAllocatedUnfairLock<CheckedContinuation<String, Error>?>(
+            initialState: continuation
+          )
+          let resumeOnce: @Sendable (Result<String, Error>) -> Void = { result in
+            let pending = gate.withLock { current -> CheckedContinuation<String, Error>? in
+              let taken = current
+              current = nil
+              return taken
+            }
+            guard let pending else { return }
+            switch result {
+            case .success(let value):
+              pending.resume(returning: value)
+            case .failure(let error):
+              pending.resume(throwing: error)
+            }
+          }
 
-        let webSession = ASWebAuthenticationSession(
-          url: authUrl,
-          callbackURLScheme: callbackScheme
-        ) { [weak self] returned, error in
+          let webSession = ASWebAuthenticationSession(
+            url: authUrl,
+            callbackURLScheme: callbackScheme
+          ) { [weak self] returned, error in
           self?.clearInFlight()
           if let returned {
             resumeOnce(.success(returned.absoluteString))
@@ -215,7 +257,7 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
             nsErr.domain == ASWebAuthenticationSessionErrorDomain,
             nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue
           {
-            resumeOnce(.failure(ModuleCallError.cancelled(requestId: context.requestId)))
+            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
           } else {
             resumeOnce(
               .failure(
@@ -234,6 +276,7 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
           }
         #endif
         let sessionBox = ActiveSessionBox(
+          requestId: requestId,
           session: webSession,
           cancelContinuation: {
             resumeOnce(
@@ -244,6 +287,9 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
                 )
               )
             )
+          },
+          cancelForTask: {
+            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
           }
         )
         let shouldStart = lock.withLock { st -> Bool in
@@ -257,6 +303,10 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
           sessionBox.cancelContinuation()
           return
         }
+        if Task.isCancelled {
+          cancelOnTaskCancel()
+          return
+        }
         if !webSession.start() {
           clearInFlight()
           resumeOnce(
@@ -268,6 +318,14 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
             )
           )
         }
+        }
+      } onCancel: {
+        cancelOnTaskCancel()
+      }
+
+      try ensureAlive()
+      if Task.isCancelled {
+        throw ModuleCallError.cancelled(requestId: requestId)
       }
 
       let verified = try Self.verifyCallbackRedirect(
@@ -284,7 +342,10 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
     #endif
   }
 
-  public func destroy(sessionId _: UInt64) async {
+  public func destroy(sessionId: UInt64) async {
+    if let ownId = self.sessionId, ownId != sessionId {
+      return
+    }
     cancelAllInternal()
   }
 

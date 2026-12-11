@@ -1,9 +1,10 @@
 # `@exact/notifications` leaks replaced notifications, loses mid-flight Swift cancellations, and mishandles non-finite or overflowed delays across all three hosts
 
-**Status:** Open
+**Status:** Closed
 **Systems:** modules/packages (`modules/packages/notifications/web/notifications.mjs`, `modules/packages/notifications/swift/ExactNotifications.swift`, `modules/packages/notifications/android/ExactNotifications.kt`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Closed replaced service-worker notifications on delayed replacement, cleaned up rejected immediate deliveries, and handled delayed `deliverNow` rejections in Web `notifications.mjs`; added generation fencing against concurrent `cancelLocal` and finite/non-negative delay bounds in Swift `ExactNotifications.swift`; cancelled prior alarms on immediate replacement, validated non-negative and non-overflowing `delayMs`, and added `rwLock.read`/`destroyed` guards to `onActivityCreated` in Android `ExactNotifications.kt`.
 **Severity:** P2
 **Related:** LLP 1184 (mid-flight cancellation, boundaries, cross-host drift)
 
