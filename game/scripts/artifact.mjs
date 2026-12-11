@@ -53,6 +53,28 @@ export async function pageWasm(args, pkg, example, env, keep, cwd) {
   return path;
 }
 
+/** Keep the proof's compiler bytes before another build can replace its inputs or output. */
+export async function proofWasm(dir, pkg, output) {
+  const { cargoEnv, readGame } = await import('../dev/line.mjs');
+  const project = readGame(dir);
+  assert(project.own && project.name === pkg, `${dir} must be the standalone workspace for ${pkg}`);
+  const args = ['build', '--quiet', '--release', '--locked', '--manifest-path', project.file, '-p', pkg, '--lib', '--target', 'wasm32-unknown-unknown'];
+  const compile = async looks => {
+    const env = { ...cargoEnv(project, ['--cfg', 'exact_architecture']), ...looks };
+    await copyFile(await pageWasm(args, pkg, null, env, false, project.dir), output);
+  };
+  const page = join(project.dir, 'page.mjs');
+  if (!await Bun.file(page).exists() || (await import(page)).default?.looks === undefined) return compile();
+  const { readPage } = await import('../web/pages.mjs');
+  const { placeOf, withPageContent } = await import('../dev/place.mjs');
+  const { checkContent } = await import('../dev/content.mjs');
+  const game = await readPage(project.dir), place = placeOf(game);
+  await withPageContent(game, place, async () => {
+    const { looks } = await checkContent(game, place, place.target(), cargoEnv(project));
+    await compile(looks);
+  });
+}
+
 function cli(argv) {
   const options = { cargo: [] };
   for (let at = 0; at < argv.length; at++) {
@@ -67,7 +89,10 @@ function cli(argv) {
   return options;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === '--proof') {
+  const [, , , dir, pkg, output] = process.argv;
+  await proofWasm(dir, pkg, output);
+} else if (import.meta.main) {
   const { cargo, cwd, ...selection } = cli(process.argv.slice(2));
   console.log(await cargoArtifact(cargo, selection, { cwd }));
 }

@@ -8,6 +8,7 @@ import { afterAll, describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { proofWasm } from '../scripts/artifact.mjs';
 import { BODIES, main } from '../dev/tool.mjs';
 import { ownManifest, scaffold, seedLock } from '../dev/new.mjs';
 import { ship, stableAllowance } from '../dev/ship.mjs';
@@ -212,6 +213,15 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   writeFileSync(page, normal.replace("assets: 'artwork',", ''));
   assert.throws(() => build('--development'), /picture\.scene:9:.*absent\.png.*requires an asset directory/);
   writeFileSync(page, normal);
+  writeFileSync(scene, text);
+  // The portable drive takes arguments alone. Compile its real module here without
+  // starting the pictured world, which also needs the facts supplied by the page.
+  const proof = join(dir, 'target/proof.wasm'), compile = () => proofWasm(dir, 'painted-game', proof);
+  await compile();
+  const exports = WebAssembly.Module.exports(await WebAssembly.compile(readFileSync(proof)));
+  assert(exports.some(e => e.name === 'exact_scenario_drive_run'));
+  writeFileSync(scene, text.replace('art/keeper.png', 'art/absent.png'));
+  await assert.rejects(compile(), /picture\.scene:9:.*A-missing.*absent\.png/);
   writeFileSync(scene, text);
   const picture = join(dir, 'artwork/art/keeper.png'), png = readFileSync(picture);
   rmSync(picture);
