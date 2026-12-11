@@ -152,6 +152,7 @@ grow = [
   [2353, "Add exact feedback verb (start, note, audit, diff-check, stage, status, send, clear) with secret redaction, identifier-free Contract surface summaries, CLI exit telemetry hook, and conformance tests."],
   [106, "Fix exact feedback PEM redaction after public certs, atomic locked sent.json and telemetry writes, outbox error propagation, monotonic receipt IDs past 500 records, and NUL-delimited git status parsing."],
   [77, "Wire exact build macos and macOS setup probe into cli/src/ops/release.rs delegating to exact-macos (LLP 1252)."],
+  [30, "Support exact --version flag alongside exact version in cli/src/parse.rs with regression test."],
 ]
 
 [[piece]]

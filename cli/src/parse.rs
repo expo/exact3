@@ -344,6 +344,29 @@ pub fn parse(
                 request(grammar, help_op, &line, (None, None), &flags, args, cwd),
             ));
         }
+        let asked_version = flags.iter().any(|&(_, f)| f == "version");
+        if asked_version {
+            if let Some(version_op) = grammar.ops.iter().find(|o| o.verb == "version") {
+                let rest: Vec<(usize, &str)> = flags
+                    .iter()
+                    .copied()
+                    .filter(|&(_, name)| name != "version")
+                    .collect();
+                let errors: Vec<Diagnostic> = rest
+                    .iter()
+                    .filter(|&&(_, name)| !takes_flag(grammar, version_op, name))
+                    .map(|&(at, _)| unknown_flag(grammar, version_op, &line, at))
+                    .collect();
+                if !errors.is_empty() {
+                    return Err(errors);
+                }
+                let args = Args::new();
+                return Ok((
+                    version_op,
+                    request(grammar, version_op, &line, (None, None), &rest, args, cwd),
+                ));
+            }
+        }
         let d = refusal(
             ids::CLI_MISSING_VERB,
             "no verb was given".into(),
@@ -620,6 +643,7 @@ mod tests {
     static GRAMMAR: std::sync::LazyLock<Grammar> = std::sync::LazyLock::new(|| {
         let ops: &'static [OpSpec] = Box::leak(Box::new([
             op("help", &[], None),
+            op("version", &[], None),
             op(
                 "run",
                 &["web", "ios"],
@@ -692,6 +716,12 @@ mod tests {
     fn help_flag_runs_help_for_the_verb() {
         let r = parse_line("exact run --help").unwrap();
         assert_eq!((r.verb, r.target.as_deref()), ("help", Some("run")));
+    }
+
+    #[test]
+    fn version_flag_runs_version_verb() {
+        let r = parse_line("exact --version").unwrap();
+        assert_eq!((r.verb, r.target.as_deref()), ("version", None));
     }
 
     #[test]
