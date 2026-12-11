@@ -1,6 +1,7 @@
 # Inline `<script>` and `<style>` HTML breakout via unescaped JSON and CSS interpolation
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Sanitized all five inline `<script>` / `<style>` JSON and CSS sinks through `crate::sanitize::escape_inline_script` (`crate::resource::quote`) and `crate::sanitize::escape_inline_style`: `web/src/props.rs` (`image_runtime`), `web/src/tx_opt.rs` (`cold_visit_params`), `web/src/css_sheet.rs` (`fold_js_style_parts`), `web/src/sdui/stream.rs` (`emit_streaming_document_head`, hashing the escaped style/importmap bytes for CSP), and `web/src/route_window.rs` (`runtime`). Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p0_inline_script_and_style_sinks_escape_html_breakout`.
 **Systems:** web (`web/src/props.rs`, `web/src/tx_opt.rs`, `web/src/css_sheet.rs`, `web/src/sdui/stream.rs`, `web/src/route_window.rs`)
 **Author:** audit
 **Date:** 2026-12-11

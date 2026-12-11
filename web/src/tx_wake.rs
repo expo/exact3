@@ -77,7 +77,8 @@ return verifiedRegion(path,i);}};"
         .replacen("document.currentScript.remove();", "", 1)
         .replacen(&verify_js, "", 1)
         .replacen(LOAD_REGION_ORIG, &load_region_merkle, 1)
-        .replacen("routeAddress()", "initUrl", 1)
+        .replacen("routeURL(routeAddress(),true)", "routeURL(initUrl,true)", 1)
+        .replacen(",routeAddress(),", ",initUrl,", 1)
         .replacen("===routeAddress()", "===initUrl", 1);
 
     // Ensure no leftover currentScript references remain inside the ES module body.

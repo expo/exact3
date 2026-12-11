@@ -62,16 +62,20 @@ pub fn emit_streaming_document_head(
     let mut map_root = serde_json::Map::new();
     map_root.insert("imports".into(), serde_json::Value::Object(imports_obj));
     map_root.insert("integrity".into(), serde_json::Value::Object(integrity_obj));
-    let import_map_json = serde_json::Value::Object(map_root).to_string();
+    let import_map_json =
+        crate::sanitize::escape_inline_script(&serde_json::Value::Object(map_root).to_string());
     let import_map_sha256 = sha256_b64(import_map_json.as_bytes());
 
     let emitted_stream = emit_module_js(EXACT_STREAM_MJS);
     let stream_digest = sha256_b64(emitted_stream.as_bytes());
     let stream_script_sri = format!("sha256-{stream_digest}");
 
-    let style_hash = cfg
+    let safe_inline_css = cfg
         .inline_css
-        .as_ref()
+        .as_deref()
+        .map(crate::sanitize::escape_inline_style);
+    let style_hash = safe_inline_css
+        .as_deref()
         .map(|css| sha256_b64(css.as_bytes()));
     let style_digests: Vec<&str> = style_hash.iter().map(String::as_str).collect();
     let frame_refs: Vec<&str> = cfg.frame_origins.iter().map(String::as_str).collect();
@@ -85,7 +89,7 @@ pub fn emit_streaming_document_head(
     })?;
 
     let mut head_html = String::new();
-    if let Some(css) = &cfg.inline_css {
+    if let Some(css) = &safe_inline_css {
         head_html.push_str("<style>");
         head_html.push_str(css);
         head_html.push_str("</style>");

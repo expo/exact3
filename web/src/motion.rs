@@ -101,6 +101,10 @@ fn locate_motion_wasm() -> Option<Vec<u8>> {
     std::fs::read(candidate).ok()
 }
 
+/// Runtime helper guarding dynamic motion CSS values against declaration/URL/escape injection
+/// (`LLP 1191` D2.4, `LLP 1241` D4).
+pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
+
 /// Inline bootstrap injected only when `plan.facts.motion.enabled()`.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !plan.facts.motion.enabled() {
@@ -134,9 +138,9 @@ pub(crate) fn dynamic_style(
     };
     let value = census.expression(plan, b.expr, scope, site);
     let expr = if unit.is_empty() {
-        format!("((v)=>v==null||v===''?'':'{prop}:'+String(v)+';')({value})")
+        format!("$mcss('{prop}',{value})")
     } else {
-        format!("((v)=>v==null||v===''?'':'{prop}:'+(typeof v==='number'?v+'{unit}':String(v))+';')({value})")
+        format!("$mcss('{prop}',{value},'{unit}')")
     };
     let expr = if shaped {
         expr

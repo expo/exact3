@@ -91,16 +91,192 @@ pub(crate) fn prepare(
         std::str::from_utf8(source_bytes).map_err(|_| "app.ts must be valid UTF-8".to_owned())?;
     let js = transpile_and_admit(source, required_exports)?;
     let js_bytes = js.into_bytes();
-    let mut hasher = Sha256::new();
-    hasher.update(b"exact-web-app-esm-v1\0");
-    hasher.update(&js_bytes);
-    let hash = format!("{:x}", hasher.finalize());
+    let hash = format!("{:x}", Sha256::digest(&js_bytes));
     let asset_path = format!("assets/app.{}.mjs", &hash[..12]);
     Ok(AppModule {
         asset_path,
         exports: required_exports.iter().cloned().collect(),
         js_bytes,
     })
+}
+
+fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
+    let expr = expr.get_inner_expression();
+    match expr {
+        ast::Expression::BooleanLiteral(_)
+        | ast::Expression::NullLiteral(_)
+        | ast::Expression::NumericLiteral(_)
+        | ast::Expression::BigIntLiteral(_)
+        | ast::Expression::StringLiteral(_)
+        | ast::Expression::RegExpLiteral(_)
+        | ast::Expression::ArrowFunctionExpression(_)
+        | ast::Expression::FunctionExpression(_) => Ok(()),
+        ast::Expression::Identifier(id) if id.name == "undefined" => Ok(()),
+        ast::Expression::TemplateLiteral(tpl) => {
+            for e in &tpl.expressions {
+                check_pure_top_const_init(e)?;
+            }
+            Ok(())
+        }
+        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument),
+        ast::Expression::BinaryExpression(b) => {
+            check_pure_top_const_init(&b.left)?;
+            check_pure_top_const_init(&b.right)
+        }
+        ast::Expression::ConditionalExpression(c) => {
+            check_pure_top_const_init(&c.test)?;
+            check_pure_top_const_init(&c.consequent)?;
+            check_pure_top_const_init(&c.alternate)
+        }
+        ast::Expression::CallExpression(call) => {
+            if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
+                if matches!(m.object.get_inner_expression(), ast::Expression::Identifier(id) if id.name == "Object")
+                    && m.property.name == "freeze"
+                    && call.arguments.len() == 1
+                {
+                    if let Some(arg) = call.arguments[0].as_expression() {
+                        return check_frozen_literal(arg);
+                    }
+                }
+            }
+            Err("top-level mutable or stateful initializer is forbidden in app.ts; use primitives, pure functions, or Object.freeze(...) literals".into())
+        }
+        _ => Err("top-level mutable collection/object is forbidden in app.ts; wrap constant literals in Object.freeze(...) or construct them inside functions".into()),
+    }
+}
+
+fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
+    let expr = expr.get_inner_expression();
+    match expr {
+        ast::Expression::ArrayExpression(arr) => {
+            for elem in &arr.elements {
+                match elem {
+                    ast::ArrayExpressionElement::Elision(_) => {}
+                    ast::ArrayExpressionElement::SpreadElement(_) => {
+                        return Err(
+                            "spread inside top-level Object.freeze literal is forbidden in app.ts"
+                                .into(),
+                        );
+                    }
+                    other => {
+                        if let Some(e) = other.as_expression() {
+                            check_pure_top_const_init(e)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        ast::Expression::ObjectExpression(obj) => {
+            for prop in &obj.properties {
+                match prop {
+                    ast::ObjectPropertyKind::ObjectProperty(p) => {
+                        if p.computed {
+                            return Err("computed key inside top-level Object.freeze literal is forbidden in app.ts".into());
+                        }
+                        if matches!(p.kind, ast::PropertyKind::Get | ast::PropertyKind::Set) {
+                            return Err("accessors inside top-level Object.freeze literal are forbidden in app.ts".into());
+                        }
+                        check_pure_top_const_init(&p.value)?;
+                    }
+                    ast::ObjectPropertyKind::SpreadProperty(_) => {
+                        return Err(
+                            "spread inside top-level Object.freeze literal is forbidden in app.ts"
+                                .into(),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        other => check_pure_top_const_init(other),
+    }
+}
+
+fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String> {
+    if v.kind != ast::VariableDeclarationKind::Const {
+        return Err("top-level mutable state (`let`/`var`) is forbidden in app.ts".into());
+    }
+    for d in &v.declarations {
+        let init = d
+            .init
+            .as_ref()
+            .ok_or_else(|| "top-level const in app.ts needs an initializer".to_owned())?;
+        check_pure_top_const_init(init)?;
+    }
+    Ok(())
+}
+
+fn static_string_expr(expr: &ast::Expression<'_>) -> Option<String> {
+    match expr.get_inner_expression() {
+        ast::Expression::StringLiteral(s) => s.value.as_str().map(ToOwned::to_owned),
+        ast::Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
+            tpl.quasis.first().and_then(|q| {
+                q.value
+                    .cooked
+                    .as_ref()
+                    .and_then(|c| c.as_str())
+                    .map(ToOwned::to_owned)
+            })
+        }
+        ast::Expression::BinaryExpression(b) if b.operator == ast::BinaryOperator::Addition => {
+            Some(format!(
+                "{}{}",
+                static_string_expr(&b.left)?,
+                static_string_expr(&b.right)?
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn is_forbidden_prop_name(name: &str) -> bool {
+    matches!(
+        name,
+        "constructor"
+            | "__proto__"
+            | "prototype"
+            | "__defineGetter__"
+            | "__defineSetter__"
+            | "__lookupGetter__"
+            | "__lookupSetter__"
+    )
+}
+
+fn is_math_ident(expr: &ast::Expression<'_>) -> bool {
+    matches!(expr.get_inner_expression(), ast::Expression::Identifier(id) if id.name == "Math")
+}
+
+fn is_object_or_reflect_ident(expr: &ast::Expression<'_>) -> bool {
+    matches!(
+        expr.get_inner_expression(),
+        ast::Expression::Identifier(id) if matches!(id.name.as_str(), "Object" | "Reflect")
+    )
+}
+
+fn check_object_pattern_purity(
+    pat: &ast::ObjectPattern<'_>,
+    rhs_is_math: bool,
+) -> Result<(), String> {
+    for prop in &pat.properties {
+        if prop.computed {
+            return Err("computed destructuring key is forbidden in app.ts".into());
+        }
+        let key_name = match &prop.key {
+            ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+            ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
+            _ => None,
+        };
+        if let Some(name) = key_name {
+            if is_forbidden_prop_name(name) {
+                return Err(format!("app.ts cannot destructure property `{name}`"));
+            }
+            if rhs_is_math && name == "random" {
+                return Err("app.ts cannot access `Math.random`".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<String, String> {
@@ -131,11 +307,7 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
                 return Err("app.ts must use named exports matching Contract resources".into());
             }
             ast::Statement::VariableDeclaration(decl) => {
-                if decl.kind != ast::VariableDeclarationKind::Const {
-                    return Err(
-                        "top-level mutable state (`let`/`var`) is forbidden in app.ts".into(),
-                    );
-                }
+                check_top_const_decls(decl)?;
             }
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
@@ -149,11 +321,7 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
                     }
                 }
                 ast::Declaration::VariableDeclaration(v) => {
-                    if v.kind != ast::VariableDeclarationKind::Const {
-                        return Err(
-                            "top-level mutable state (`let`/`var`) is forbidden in app.ts".into(),
-                        );
-                    }
+                    check_top_const_decls(v)?;
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
                             exports.insert(id.name.as_str().to_owned());
@@ -185,6 +353,9 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
                 let sp = d.span();
                 remove.push((sp.start as usize, sp.end as usize));
             }
+            ast::Statement::FunctionDeclaration(_)
+            | ast::Statement::ClassDeclaration(_)
+            | ast::Statement::EmptyStatement(_) => {}
             ast::Statement::TSEnumDeclaration(_)
             | ast::Statement::TSNamespaceDeclaration(_)
             | ast::Statement::TSGlobalDeclaration(_)
@@ -193,7 +364,11 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
             | ast::Statement::TSNamespaceExportDeclaration(_) => {
                 return Err("unsupported TypeScript declaration in app.ts".into());
             }
-            _ => {}
+            _ => {
+                return Err(
+                    "top-level executable statements are forbidden in pure app.ts modules".into(),
+                );
+            }
         }
     }
 
@@ -220,17 +395,130 @@ fn transpile_and_admit(source: &str, required_exports: &[String]) -> Result<Stri
     for node in semantic.nodes().iter() {
         match node.kind() {
             AstKind::StaticMemberExpression(m) => {
-                if let ast::Expression::Identifier(obj) = &m.object {
-                    if obj.name == "Math" && m.property.name == "random" {
-                        return Err("app.ts cannot call `Math.random`".into());
-                    }
+                if is_math_ident(&m.object) && m.property.name == "random" {
+                    return Err("app.ts cannot call `Math.random`".into());
                 }
-                if matches!(m.property.name.as_str(), "constructor" | "__proto__") {
+                if is_object_or_reflect_ident(&m.object)
+                    && matches!(
+                        m.property.name.as_str(),
+                        "getPrototypeOf"
+                            | "setPrototypeOf"
+                            | "getOwnPropertyDescriptor"
+                            | "getOwnPropertyDescriptors"
+                            | "defineProperty"
+                            | "defineProperties"
+                    )
+                {
+                    return Err(format!(
+                        "app.ts cannot access prototype/descriptor helper `{}`",
+                        m.property.name
+                    ));
+                }
+                if is_forbidden_prop_name(m.property.name.as_str()) {
                     return Err(format!(
                         "app.ts cannot access property `{}`",
                         m.property.name
                     ));
                 }
+            }
+            AstKind::ComputedMemberExpression(m) => {
+                if is_math_ident(&m.object) || is_object_or_reflect_ident(&m.object) {
+                    return Err("computed member access on `Math`/`Object`/`Reflect` is forbidden in app.ts".into());
+                }
+                if let Some(prop) = static_string_expr(&m.expression) {
+                    if is_forbidden_prop_name(&prop) || prop == "random" {
+                        return Err(format!("app.ts cannot access property `{prop}`"));
+                    }
+                } else {
+                    // Reject chained computed member access (e.g. `obj[k][k]`) and non-numeric
+                    // bracket access on object/function literals that could reach `constructor`.
+                    if matches!(
+                        m.object.get_inner_expression(),
+                        ast::Expression::ObjectExpression(_)
+                            | ast::Expression::FunctionExpression(_)
+                            | ast::Expression::ArrowFunctionExpression(_)
+                            | ast::Expression::ComputedMemberExpression(_)
+                    ) {
+                        return Err("dynamic computed property access on non-array values is forbidden in app.ts".into());
+                    }
+                }
+            }
+            AstKind::VariableDeclarator(d) => {
+                if let ast::BindingPattern::ObjectPattern(pat) = &d.id {
+                    let rhs_is_math = d.init.as_ref().is_some_and(is_math_ident);
+                    check_object_pattern_purity(pat, rhs_is_math)?;
+                }
+                if let Some(init) = &d.init {
+                    if is_math_ident(init) || is_object_or_reflect_ident(init) {
+                        if !matches!(d.id, ast::BindingPattern::ObjectPattern(_)) {
+                            return Err(
+                                "aliasing `Math`, `Object`, or `Reflect` is forbidden in app.ts"
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+            }
+            AstKind::ObjectPattern(pat) => {
+                check_object_pattern_purity(pat, false)?;
+            }
+            AstKind::AssignmentExpression(assign) => {
+                if let ast::AssignmentTarget::ObjectAssignmentTarget(pat) = &assign.left {
+                    let rhs_is_math = is_math_ident(&assign.right);
+                    for prop in &pat.properties {
+                        if let ast::AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) = prop {
+                            if p.computed {
+                                return Err("computed destructuring assignment is forbidden in app.ts".into());
+                            }
+                            let key_name = match &p.name {
+                                ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+                                ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
+                                _ => None,
+                            };
+                            if let Some(name) = key_name {
+                                if is_forbidden_prop_name(name) || (rhs_is_math && name == "random") {
+                                    return Err(format!("app.ts cannot destructure property `{name}`"));
+                                }
+                            }
+                        } else if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) = prop {
+                            let name = p.binding.name.as_str();
+                            if is_forbidden_prop_name(name) || (rhs_is_math && name == "random") {
+                                return Err(format!("app.ts cannot destructure property `{name}`"));
+                            }
+                        }
+                    }
+                }
+            }
+            AstKind::CallExpression(call) => {
+                if matches!(
+                    call.callee.get_inner_expression(),
+                    ast::Expression::ComputedMemberExpression(_)
+                ) {
+                    return Err(
+                        "calling a computed member expression is forbidden in app.ts".into(),
+                    );
+                }
+                for arg in &call.arguments {
+                    if let Some(e) = arg.as_expression() {
+                        if is_math_ident(e) || is_object_or_reflect_ident(e) {
+                            return Err("passing `Math`, `Object`, or `Reflect` as an argument is forbidden in app.ts".into());
+                        }
+                    }
+                }
+            }
+            AstKind::NewExpression(ne) => {
+                if matches!(
+                    ne.callee.get_inner_expression(),
+                    ast::Expression::ComputedMemberExpression(_)
+                ) {
+                    return Err(
+                        "constructing via a computed member expression is forbidden in app.ts"
+                            .into(),
+                    );
+                }
+            }
+            AstKind::WithStatement(_) => {
+                return Err("`with` statement is forbidden in app.ts".into());
             }
             AstKind::ImportExpression(_) => {
                 return Err("dynamic import is forbidden in app.ts".into());
@@ -448,64 +736,98 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     let url = quote(&format!("/{}", plan.facts.app_module.asset_path));
     format!(
-        "let $appMod=null,$appModP=null;\
-         function $appLoad(){{return $appMod?Promise.resolve($appMod):($appModP??=import({url}).then(m=>($appMod=m)));}}\
-         function appEsmSync(){{\
+        "let $appMod=null,$appModP=null,$appSeq=0,$appPending=[];\
+         function $appLoad(){{return $appMod?Promise.resolve($appMod):($appModP??=import({url}).then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}\
+         function appEsmSync(clear=true){{\
+           if(clear)$appPending=[];\
+           let esmChanged=false;\
            for(let i=0;i<resources.length;i++){{\
              const row=resources[i];\
              if(!row.appEsm)continue;\
              const enabled=row.gate();\
-             if(!enabled){{row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;row.seq++;continue;}}\
+             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;row.seq=++$appSeq;continue;}}\
              const args=row.args(),key=JSON.stringify(args);\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
-             row.enabled=true;row.lastKey=key;\
-             const seq=++row.seq,fnName=row.appEsm;\
-             const settle=(ok,val)=>{{if(hidden||row.seq!==seq)return;turn(()=>{{if(row.seq!==seq)return;row.pending=false;if(ok){{try{{row.value=row.decode(val);row.failed=false;row.failure=null;}}catch(e){{row.failed=true;row.failure=['shape',fnName+': '+e.message,''];}}}}else{{row.failed=true;row.failure=['error',fnName+': '+String(val?.message??val),''];}}}});}};\
+             esmChanged=true;row.enabled=true;row.lastKey=key;\
+             const seq=row.seq=++$appSeq,fnName=row.appEsm;\
              if($appMod){{\
                try{{\
                  const fn=$appMod[fnName];\
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\
                  const out=fn(...args);\
-                 if(out&&typeof out.then==='function'){{row.pending=true;row.failed=false;row.failure=null;out.then(v=>settle(true,v),e=>settle(false,e));}}\
+                 if(out&&typeof out.then==='function'){{row.pending=true;row.failed=false;row.failure=null;$appPending.push([i,seq,fnName,null,out]);}}\
                  else{{try{{row.value=row.decode(out);row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': '+de.message,''];}}}}\
                }}catch(e){{row.pending=false;row.failed=true;row.failure=['error',fnName+': '+String(e?.message??e),''];}}\
              }}else{{\
                row.pending=true;row.failed=false;row.failure=null;\
-               $appLoad().then(m=>{{\
-                 const fn=m[fnName];\
-                 if(typeof fn!=='function')throw Error('missing export '+fnName);\
-                 return fn(...args);\
-               }}).then(v=>settle(true,v),e=>settle(false,e));\
+               $appPending.push([i,seq,fnName,args,null]);\
              }}\
+           }}\
+           return esmChanged;\
+         }}\
+         function appEsmRelease(){{\
+           const jobs=$appPending;$appPending=[];\
+           for(const [i,seq,fnName,args,prom]of jobs){{\
+             const settle=(ok,val)=>{{const cur=resources[i];if(hidden||!cur||cur.seq!==seq)return;turn(()=>{{const r0=resources[i];if(!r0||r0.seq!==seq)return;r0.pending=false;if(ok){{try{{r0.value=r0.decode(val);r0.failed=false;r0.failure=null;}}catch(e){{r0.failed=true;r0.failure=['shape',fnName+': '+e.message,''];}}}}else{{r0.failed=true;r0.failure=['error',fnName+': '+String(val?.message??val),''];}}}});}};\
+             (prom||$appLoad().then(m=>{{const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return fn(...args);}})).then(v=>settle(true,v),e=>settle(false,e));\
            }}\
          }}"
     )
 }
 
-/// Wire `appEsmSync()` into `mutation.js` gates so ESM resources evaluate on boot, state changes,
-/// and forced refreshes while fetch gates skip `row.appEsm` rows.
+/// Wire `appEsmSync()` and post-commit `appEsmRelease()` into `mutation.js` gates so ESM resources
+/// evaluate on boot, state changes, and forced refreshes across plain, routed, and keyed-resource
+/// builds while async loads launch only after `prepared = view()` validates the turn (`P13`).
 pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<String, String> {
     if !enabled(plan) {
         return Ok(runtime);
     }
     let replace = crate::active::events::replace_once;
-    if delivery && !crate::resource::sources::keyed(plan) {
-        if runtime.contains("r.enabled=enabled;r.pending=enabled;") {
+    if delivery {
+        if crate::resource::sources::keyed(plan) {
             runtime = replace(
                 &runtime,
-                "r.enabled=enabled;r.pending=enabled;",
-                "if(r.appEsm)continue;r.enabled=enabled;r.pending=enabled;",
+                "function gates(){",
+                "function gates(){$appPending=[];",
             )?;
+            runtime = runtime.replacen(
+                "forced.clear();",
+                "if(appEsmSync(false))changed=true;forced.clear();",
+                1,
+            );
+            if runtime.contains("r.entries||r.platform") {
+                runtime = replace(
+                    &runtime,
+                    "r.entries||r.platform",
+                    "r.entries||r.platform||r.appEsm",
+                )?;
+            }
+        } else {
+            if runtime.contains("r.enabled=enabled;r.pending=enabled;") {
+                runtime = replace(
+                    &runtime,
+                    "r.enabled=enabled;r.pending=enabled;",
+                    "if(r.appEsm)continue;r.enabled=enabled;r.pending=enabled;",
+                )?;
+            }
+            if runtime.contains("resources.forEach((r,index)=>{if(!r.enabled)") {
+                runtime = replace(
+                    &runtime,
+                    "resources.forEach((r,index)=>{if(!r.enabled)",
+                    "resources.forEach((r,index)=>{if(r.appEsm)return;if(!r.enabled)",
+                )?;
+            }
+            if runtime.contains("forced.clear();}") {
+                runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
+            }
         }
-        if runtime.contains("resources.forEach((r,index)=>{if(!r.enabled)") {
-            runtime = replace(
-                &runtime,
-                "resources.forEach((r,index)=>{if(!r.enabled)",
-                "resources.forEach((r,index)=>{if(r.appEsm)return;if(!r.enabled)",
-            )?;
-        }
-        if runtime.contains("forced.clear();}") {
-            runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
+        runtime = replace(
+            &runtime,
+            "function release(){",
+            "function release(){appEsmRelease();",
+        )?;
+        if runtime.contains("putBack(saved);") {
+            runtime = runtime.replace("putBack(saved);", "$appPending=[];putBack(saved);");
         }
     }
     Ok(runtime)

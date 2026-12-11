@@ -1245,3 +1245,21 @@ test('web delivery cross-language Rust-signed vectors, persistent trust floors, 
   const storedAfter = JSON.parse(storage.getItem(builtKey(vectors.bootstrap.domain, vectors.bootstrap.channel)));
   expect(Object.keys(storedAfter.blobs).length).toBe(0);
 });
+
+test('openAsset refuses inherited Object.prototype names in both embedded and staged modes', async () => {
+  const storage = memoryStorage();
+  const embedded = tab(storage, 'tab-proto-emb');
+  await embedded.launch();
+  for (const name of ['toString', 'constructor', 'valueOf']) {
+    await expect(embedded.openAsset(name, {})).rejects.toThrow(`missing embedded asset ${name}`);
+  }
+  await tab(storage, 'tab-proto-stage').applySignedBundle(
+    makeRelease({ seq: 2, payloads: { 'app.html': '<h1>ok</h1>' } }),
+  );
+  const staged = tab(storage, 'tab-proto-read');
+  expect((await staged.launch()).kind).toBe('staged');
+  for (const name of ['toString', 'constructor', 'valueOf']) {
+    await expect(staged.openAsset(name)).rejects.toThrow(`missing staged asset ${name}`);
+  }
+  expect(dec.decode(await staged.openAsset('app.html'))).toBe('<h1>ok</h1>');
+});

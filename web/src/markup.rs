@@ -211,10 +211,13 @@ fn parse(source: &str) -> Result<Content, String> {
         ) {
             style.push_str("opacity:0.62;");
         }
-        let link = !href.is_empty()
+        let trimmed_href = href.trim();
+        let link = !trimmed_href.is_empty()
             && role == exact_markdown::Role::Link
+            && crate::sanitize::admit_url_scheme(&href, crate::sanitize::UrlSink::Href, &[])
+                .is_ok()
             && url::Url::parse("https://markup.invalid/")
-                .and_then(|base| base.join(&href))
+                .and_then(|base| base.join(trimmed_href))
                 .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto" | "tel"));
         let make = || {
             let mut node = Node::new(if link { "a" } else { "span" });
@@ -222,11 +225,9 @@ fn parse(source: &str) -> Result<Content, String> {
                 node.attrs.insert("style".into(), style.clone());
             }
             if link {
-                node.attrs.insert("href".into(), href.trim().into());
-                if href.trim().starts_with("//")
-                    || href.trim().to_ascii_lowercase().starts_with("http:")
-                    || href.trim().to_ascii_lowercase().starts_with("https:")
-                {
+                node.attrs.insert("href".into(), trimmed_href.into());
+                let lower = trimmed_href.to_ascii_lowercase();
+                if lower.starts_with("http:") || lower.starts_with("https:") {
                     node.attrs.insert("target".into(), "_blank".into());
                     node.attrs.insert("rel".into(), "external noopener".into());
                 }

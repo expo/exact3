@@ -30,7 +30,7 @@ pub(crate) fn fold_js_style_parts(parts: Vec<String>) -> Vec<String> {
             has_pending = true;
         } else {
             if has_pending {
-                out.push(serde_json::to_string(&pending).unwrap());
+                out.push(crate::resource::quote(&pending));
                 pending.clear();
                 has_pending = false;
             }
@@ -38,7 +38,7 @@ pub(crate) fn fold_js_style_parts(parts: Vec<String>) -> Vec<String> {
         }
     }
     if has_pending {
-        out.push(serde_json::to_string(&pending).unwrap());
+        out.push(crate::resource::quote(&pending));
     }
     out
 }

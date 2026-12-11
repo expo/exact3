@@ -1,6 +1,7 @@
 # `web/src/motion.rs` `dynamic_style` interpolates dynamic strings into CSS `style` without sanitization
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Routed dynamic motion CSS declarations in `web/src/motion.rs` (`dynamic_style`) through the opt-in `$mcss(p, v, u)` sanitizer (injected via `web/src/nodes.rs` only when `$mcss(` is emitted, keeping 0 B cost on non-motion builds) that rejects values > 256 chars or containing `\`, `;`, `{`, `}`, `<`, `>`, ASCII control chars, `url(`, `image-set(`, `@import`, `expression(`, `javascript:`, `data:`, or `/*`. Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p1_motion_dynamic_style_sanitizes_css_injection`.
 **Systems:** web (`web/src/motion.rs`, `web/src/binding-styles.rs`)
 **Author:** audit
 **Date:** 2026-12-11

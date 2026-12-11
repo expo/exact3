@@ -1,6 +1,7 @@
 # `markup.rs` bypasses `admit_url_scheme` for Markdown links, admitting scheme-relative backslash/double-slash URLs and control characters
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Routed Markdown link target validation in `web/src/markup.rs` through the shared `crate::sanitize::admit_url_scheme(&href, UrlSink::Href, &[])` policy before WHATWG URL scheme verification, rejecting control characters and scheme-relative/backslash authority overrides (`//`, `/\`, `\/`, `\\`), and applying `target="_blank"` + `rel="external noopener"` consistently to external `http:`/`https:` links. Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p1_markdown_links_use_admit_url_scheme_and_block_scheme_relative_backslashes`.
 **Systems:** web (`web/src/markup.rs`), contract (`contract/types/src/url.rs`)
 **Author:** audit
 **Date:** 2026-12-11

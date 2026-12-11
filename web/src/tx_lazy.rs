@@ -289,8 +289,13 @@ fn build_wrap_payload(
     let mut boot_body = raw_body
         .replacen("const r=document.currentScript.parentElement;", "", 1)
         .replacen("document.currentScript.remove();", "", 1)
-        .replacen("routeAddress()", "initUrl", 1)
+        .replacen("routeURL(routeAddress(),true)", "routeURL(initUrl,true)", 1)
         .replacen("===routeAddress()", "===initUrl", 1);
+    if let Some(span) = find_nav_init_span(&boot_body) {
+        let replaced =
+            boot_body[span.expr_start..span.expr_end].replace("routeAddress()", "initUrl");
+        boot_body.replace_range(span.expr_start..span.expr_end, &replaced);
+    }
     if boot_body.contains("document.currentScript") {
         return None;
     }

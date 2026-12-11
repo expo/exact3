@@ -404,6 +404,9 @@ pub(crate) fn runtime(
     if href_values && html.contains("$href(") {
         helpers.push_str(&super::props::href_runtime());
     }
+    if html.contains("$mcss(") && !html.contains("function $mcss(") {
+        helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
+    }
     if !helpers.is_empty() {
         let anchor = "<script>(()=>{";
         if html
@@ -439,12 +442,14 @@ pub(crate) fn runtime(
     }
     let presence = plan.view_bindings().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && PropId::from_wire(b.id).is_some_and(super::props::is_presence)
-            && (!exact_plan::bytecode::instructions(plan.code(b.expr)).all(|i| {
-                i.is_ok_and(|i| {
-                    matches!(i.op, exact_plan::Opcode::Bool | exact_plan::Opcode::Return)
-                })
-            }) || b.id == PropId::Inert as u16 && crate::routes::joined(plan))
+            && (PropId::from_wire(b.id).is_some_and(super::props::is_presence)
+                && (!exact_plan::bytecode::instructions(plan.code(b.expr)).all(|i| {
+                    i.is_ok_and(|i| {
+                        matches!(i.op, exact_plan::Opcode::Bool | exact_plan::Opcode::Return)
+                    })
+                }) || b.id == PropId::Inert as u16 && crate::routes::joined(plan))
+                || b.id == PropId::NavigationPresentation as u16
+                    && crate::routes::split::has_route_modal(plan))
     });
     if presence {
         let fresh_from =

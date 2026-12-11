@@ -1,6 +1,7 @@
 # `tx_lazy` replaces the wrong `routeAddress()` call in `route-session.js`, breaking `stamp()` and unpinning `routeOpen()`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `web/src/tx_lazy.rs` (`build_wrap_payload`) and `web/src/tx_wake.rs` to pin `routeURL(routeAddress(),true)` -> `routeURL(initUrl,true)` and `find_nav_init_span`'s `nav` initializer specifically instead of blindly replacing the first `routeAddress()` occurrence in `stamp()`. Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p1_tx_lazy_pins_route_open_without_corrupting_stamp`.
 **Systems:** web (`web/src/tx_lazy.rs`, `web/src/route-session.js`)
 **Author:** audit
 **Date:** 2026-12-11

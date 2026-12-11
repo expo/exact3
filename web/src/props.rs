@@ -1288,7 +1288,7 @@ pub(crate) fn image_runtime(plan: &Plan) -> String {
         .iter()
         .map(|(k, v)| (k.clone(), format!("/{v}")))
         .collect();
-    let table = serde_json::to_string(&map).unwrap();
+    let table = crate::sanitize::escape_inline_script(&serde_json::to_string(&map).unwrap());
     base.replacen(
         "return s;}",
         &format!(

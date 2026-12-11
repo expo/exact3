@@ -7,6 +7,7 @@ function windowReuse(node,row){
     if(name!=='data-k'&&!Object.hasOwn(attrs,name))node.removeAttribute(name);
   }
   for(const [name,value]of Object.entries(attrs)){
+    if(value===null){node.removeAttribute(name);continue;}
     const s=String(value);
     if(node.getAttribute(name)!==s)node.setAttribute(name,s);
   }

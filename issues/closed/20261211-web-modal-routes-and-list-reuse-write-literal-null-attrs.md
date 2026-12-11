@@ -1,6 +1,7 @@
 # Non-split modal routes and virtualized list row reuse write literal `"null"` attributes instead of removing them
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Linked `if(value===null)node.removeAttribute(name);` in `web/src/nodes.rs` whenever `PropId::NavigationPresentation` is bound on a route modal pane (`crate::routes::split::has_route_modal`), and added `if(value===null){node.removeAttribute(name);continue;}` to `windowReuse` in `web/src/list-window-reuse.js`. Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p1_modal_routes_and_list_window_reuse_remove_null_attributes`.
 **Systems:** web (`web/src/resource.rs`, `web/src/nodes.rs`, `web/src/route_split.rs`, `web/src/list-window-reuse.js`)
 **Author:** audit
 **Date:** 2026-12-11

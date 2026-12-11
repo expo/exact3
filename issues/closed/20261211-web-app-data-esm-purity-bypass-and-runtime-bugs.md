@@ -1,6 +1,7 @@
 # `app_data_esm.rs` purity sandbox bypasses, keyed-resource dead wiring, hash mismatch, sticky load rejection, and rollback `seq` reuse
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Hardened `web/src/app_data_esm.rs` static purity admission (refusing computed member bypasses, `ObjectPattern`/assignment destructuring of forbidden properties or `Math.random`, aliasing/passing `Math`/`Object`/`Reflect`, top-level mutable collections/objects and executable statements while admitting primitives, pure functions, and `Object.freeze(...)` literals), wired `appEsmSync(false)` into keyed-resource `gates()`, aligned `assets/app.<hash12>.mjs` hashing with raw `Sha256::digest(&js_bytes)` matching `web/serve/serve.mjs`, cleared `$appModP` on `.catch(...)` rejection in `$appLoad()`, and deferred async ESM launches to post-commit `appEsmRelease()` (with `$appPending` cleared on `putBack(saved)` and a monotonic unrolled-back `$appSeq` counter). Verified by `cargo test -p exact-static-web --test llp1184_web_p1 p1_app_data_esm_purity_keyed_wiring_hash_retry_and_rollback_seq`.
 **Systems:** web (`web/src/app_data_esm.rs`, `web/serve/serve.mjs`)
 **Author:** audit
 **Date:** 2026-12-11

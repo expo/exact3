@@ -1,6 +1,7 @@
 # SDUI Web security boundary bypasses in `webview-bridge`, `chart`, `host-core`, and `publish.rs` CSP/CSS hoisting
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Canonicalized `mountBridge` origins with `new URL` (rejecting non-HTTPS, userinfo `@`, and same-origin variants), bounded UTF-8 payload bytes with `new Blob([s]).size <= 4096` inside `try/catch`, and attached `f.destroy` teardown in `web/src/sdui/webview-bridge.mjs` (`<= 410 B Br`); hardened `createSafeSvg` in `web/src/sdui/chart.mjs` to trim, reject control chars/backslashes, and case-insensitively check `url(`/`image-set(` (`<= 2560 B Br`); gated `patchRemoteDom` island lookup with `Object.hasOwn(is, r.cid) && typeof is[r.cid] === "function"` in `web/src/sdui/host-core.mjs` (`<= 4608 B Br`); and updated `web/src/sdui/publish.rs` to parse quoted HTML tags, unescape HTML character entities when hoisting inline styles, and rewrite both plain and `coldPatch` (`fresh||`) dynamic style sinks across documents and externalized `regions/*.js` chunks (re-hashing and updating SRI references). Verified by `cargo test -p exact-static-web --lib sdui::` and `cargo test -p exact-static-web --test llp1184_web_p1 p1_sdui_security_boundaries_and_csp_publish_rewrites`.
 **Systems:** web (`web/src/sdui/webview-bridge.mjs`, `web/src/sdui/chart.mjs`, `web/src/sdui/host-core.mjs`, `web/src/sdui/publish.rs`)
 **Author:** audit
 **Date:** 2026-12-11

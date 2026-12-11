@@ -56,6 +56,126 @@ pub(crate) fn plan_uses_sdui(plan: &crate::plan::Plan<'_>) -> bool {
         })
 }
 
+/// Find the closing `>` of an HTML tag starting at `s[0] == '<'`, respecting quoted attributes.
+fn find_tag_end(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Unescape HTML character references inside an attribute value before emitting into raw-text `<style>`.
+fn unescape_html_attr(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.find(';') {
+            let ent = &after[..semi];
+            let decoded = match ent {
+                "quot" => Some('"'),
+                "apos" | "#39" | "#x27" | "#X27" => Some('\''),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Locate a top-level attribute `name="..."` in `tag_str`, skipping quoted values of other attributes.
+/// Returns `(attr_start_including_leading_ws, value_start, value_end, quote_end_inclusive)`.
+fn find_tag_attr(tag_str: &str, name: &str) -> Option<(usize, usize, usize, usize)> {
+    let bytes = tag_str.as_bytes();
+    let mut i = 1usize;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
+    {
+        i += 1;
+    }
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' || bytes[i] == b'/' {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let attr_name = &tag_str[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                let val_start = i + 1;
+                i += 1;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    let val_end = i;
+                    let q_end = i;
+                    i += 1;
+                    if attr_name.eq_ignore_ascii_case(name) {
+                        return Some((ws_start, val_start, val_end, q_end));
+                    }
+                }
+            } else {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Hoist static HTML `style="..."` attributes into deduplicated `.x3s-N{...}` rules inside
 /// `<head><style>` so SDUI documents pass strict hash-only `style-src` CSP v2 with zero
 /// `'unsafe-inline'` and zero `'unsafe-hashes'` (`LLP 1210.000` D5.2).
@@ -82,38 +202,40 @@ fn hoist_inline_styles(html: &str) -> String {
                     continue;
                 }
             }
-            let Some(rel_end) = rest.find('>') else {
+            let Some(rel_end) = find_tag_end(rest) else {
                 out.push_str(rest);
                 break;
             };
             let tag_str = &html[i..=i + rel_end];
             if !tag_str.starts_with("</") && !tag_str.starts_with("<!") {
-                if let Some(st_pos) = tag_str.find(" style=\"") {
-                    let after = &tag_str[st_pos + 8..];
-                    if let Some(q_end) = after.find('"') {
-                        let decl = after[..q_end].trim();
-                        let cls_id = if let Some(&id) = rules.get(decl) {
-                            id
+                if let Some((st_start, val_start, val_end, q_end)) = find_tag_attr(tag_str, "style")
+                {
+                    let decl = unescape_html_attr(tag_str[val_start..val_end].trim());
+                    let cls_id = if let Some(&id) = rules.get(&decl) {
+                        id
+                    } else {
+                        let id = ordered.len();
+                        rules.insert(decl.clone(), id);
+                        ordered.push(decl);
+                        id
+                    };
+                    let cls = format!("x3s-{cls_id}");
+                    let mut rewritten = String::with_capacity(tag_str.len());
+                    rewritten.push_str(&tag_str[..st_start]);
+                    rewritten.push_str(&tag_str[q_end + 1..]);
+                    if let Some((_, c_val_start, _, _)) = find_tag_attr(&rewritten, "class") {
+                        rewritten.insert_str(c_val_start, &format!("{cls} "));
+                    } else {
+                        let insert_at = if rewritten.ends_with("/>") {
+                            rewritten.len() - 2
                         } else {
-                            let id = ordered.len();
-                            rules.insert(decl.to_owned(), id);
-                            ordered.push(decl.to_owned());
-                            id
+                            rewritten.len() - 1
                         };
-                        let cls = format!("x3s-{cls_id}");
-                        let mut rewritten = String::with_capacity(tag_str.len());
-                        rewritten.push_str(&tag_str[..st_pos]);
-                        rewritten.push_str(&after[q_end + 1..]);
-                        if let Some(cpos) = rewritten.find(" class=\"") {
-                            rewritten.insert_str(cpos + 8, &format!("{cls} "));
-                        } else {
-                            let insert_at = rewritten.len() - 1;
-                            rewritten.insert_str(insert_at, &format!(" class=\"{cls}\""));
-                        }
-                        out.push_str(&rewritten);
-                        i += rel_end + 1;
-                        continue;
+                        rewritten.insert_str(insert_at, &format!(" class=\"{cls}\""));
                     }
+                    out.push_str(&rewritten);
+                    i += rel_end + 1;
+                    continue;
                 }
             }
             out.push_str(tag_str);
@@ -152,13 +274,101 @@ fn hoist_inline_styles(html: &str) -> String {
 }
 
 /// Upgrade `mutation-dom.js` / `resource.js` `node.setAttribute(name,value)` calls on SDUI
-/// documents so `name==="style"` writes via CSP3-exempt CSSOM `node.style.setProperty(...)`
-/// instead of `setAttribute("style", ...)` (`LLP 1210.000` D5.2, `P9`: 0 B on non-SDUI apps).
-pub(crate) fn rewrite_dynamic_styles_to_cssom(html: &str) -> String {
-    const NEEDLE: &str =
+/// documents and externalized region scripts so `name==="style"` writes via CSP3-exempt CSSOM
+/// `node.style.setProperty(...)` instead of `setAttribute("style", ...)` (`LLP 1210.000` D5.2,
+/// `P9`: 0 B on non-SDUI apps).
+pub(crate) fn rewrite_dynamic_styles_to_cssom(source: &str) -> String {
+    const CSSOM_BODY: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else ";
+    const FRESH_NEEDLE: &str =
+        "if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
+    const PLAIN_NEEDLE: &str =
         "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
-    const CSSOM: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
-    html.replace(NEEDLE, CSSOM)
+    if source.contains(CSSOM_BODY) {
+        return source.to_owned();
+    }
+    source
+        .replace(FRESH_NEEDLE, &format!("{CSSOM_BODY}{FRESH_NEEDLE}"))
+        .replace(PLAIN_NEEDLE, &format!("{CSSOM_BODY}{PLAIN_NEEDLE}"))
+}
+
+fn rehash_region(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    path: String,
+    old_src: &str,
+    new_src: String,
+) -> (String, String, String, String) {
+    let old_sri = format!("sha256-{}", sha256_b64(old_src.as_bytes()));
+    let new_path = format!(
+        "regions/{}.js",
+        crate::chunk_api::digest(new_src.as_bytes())
+    );
+    let new_sri = format!("sha256-{}", sha256_b64(new_src.as_bytes()));
+    files.remove(&path);
+    files.insert(new_path.clone(), new_src.into_bytes());
+    (path, new_path, old_sri, new_sri)
+}
+
+fn rewrite_region_scripts_to_cssom(
+    document_files: &BTreeSet<String>,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) {
+    let region_keys = |fs: &BTreeMap<String, Vec<u8>>| -> Vec<String> {
+        fs.keys()
+            .filter(|k| k.starts_with("regions/") && k.ends_with(".js"))
+            .cloned()
+            .collect()
+    };
+    let mut renames: Vec<(String, String, String, String)> = Vec::new();
+    for path in region_keys(files) {
+        let Some(src) = files
+            .get(&path)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let rewritten = rewrite_dynamic_styles_to_cssom(&src);
+        if rewritten != src {
+            renames.push(rehash_region(files, path, &src, rewritten));
+        }
+    }
+    for _ in 0..4 {
+        if renames.is_empty() {
+            break;
+        }
+        let apply = |text: &str| {
+            renames
+                .iter()
+                .fold(text.to_owned(), |acc, (op, np, os, ns)| {
+                    acc.replace(op, np).replace(os, ns)
+                })
+        };
+        let mut next = Vec::new();
+        for path in region_keys(files) {
+            let Some(src) = files
+                .get(&path)
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let updated = apply(&src);
+            if updated != src {
+                next.push(rehash_region(files, path, &src, updated));
+            }
+        }
+        for doc in document_files {
+            if let Some(raw) = files.get_mut(doc) {
+                if let Ok(text) = std::str::from_utf8(raw) {
+                    let updated = apply(text);
+                    if updated != text {
+                        *raw = updated.into_bytes();
+                    }
+                }
+            }
+        }
+        renames = next;
+    }
 }
 
 /// Extract the text contents of every `<tag ...>...</tag>` occurrence in `html`
@@ -179,7 +389,7 @@ fn extract_inline_blocks<'a>(
             rest = after_prefix;
             continue;
         }
-        let Some(gt) = after_prefix.find('>') else {
+        let Some(gt) = find_tag_end(&rest[pos..]).map(|e| e - open_prefix.len()) else {
             break;
         };
         let attrs = &after_prefix[..gt];
@@ -264,6 +474,8 @@ pub(crate) fn attach_if_used(
     );
     head_inject.push_str(&stream_sri);
     head_inject.push_str("\"></script>");
+
+    rewrite_region_scripts_to_cssom(document_files, files);
 
     let mut policies = serde_json::Map::new();
     for doc_file in document_files {

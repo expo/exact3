@@ -24,8 +24,9 @@ export function createSafeSvg(doc, tag, attrs = {}) {
   for (const [k, v] of Object.entries(attrs)) {
     if (!ALLOWED_ATTRS.has(k)) err(`DisallowedSvgAttr:${k}`);
     const s = S(v);
-    if ((k === "fill" || k === "stroke" || k === "clip-path") && s.startsWith("url(")) {
-      if (!/^url\(#x3a-[0-9]+-[A-Za-z0-9_-]+\)$/.test(s)) err("UnsafeSvgRef");
+    if (k === "fill" || k === "stroke" || k === "clip-path") {
+      const t = s.trim();
+      if (/[\x00-\x1f\x7f\\]/.test(s) || (/url\s*\(|image-set\s*\(/i.test(t) && !/^url\(#x3a-[0-9]+-[A-Za-z0-9_-]+\)$/.test(t))) err("UnsafeSvgRef");
     }
     el.setAttribute(k, s);
   }
@@ -60,29 +61,20 @@ export function mountChart(doc, host, spec) {
   const svg = cs("svg", { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "xMidYMid meet", "aria-hidden": "true" });
   const defs = cs("defs");
   const clip = cs("clipPath", { id: svgDefId(arenaId, "plot") });
-  for (const r of [cs("rect", { x: 0, y: 0, width: w, height: h })].slice(0, 4)) ac(clip, r);
+  ac(clip, cs("rect", { x: 0, y: 0, width: w, height: h }));
   ac(defs, clip);
 
   if (mark === 2) {
     const grad = cs("linearGradient", { id: svgDefId(arenaId, "area"), x1: "0", y1: "0", x2: "0", y2: "1" });
-    for (const s of [
-      { offset: "0%", "stop-color": PALETTE[0], "stop-opacity": "0.35" },
-      { offset: "100%", "stop-color": PALETTE[0], "stop-opacity": "0.02" },
-    ].slice(0, 8)) ac(grad, cs("stop", s));
+    for (const s of [{ offset: "0%", "stop-color": PALETTE[0], "stop-opacity": "0.35" }, { offset: "100%", "stop-color": PALETTE[0], "stop-opacity": "0.02" }]) ac(grad, cs("stop", s));
     ac(defs, grad);
   }
   ac(svg, defs);
 
   const g = cs("g", { "clip-path": svgLocalRef(arenaId, "plot") });
   const plot = cs("g");
-  const reticle = cs("line", {
-    x1: "0", y1: S(pad), x2: "0", y2: S(h - pad),
-    stroke: PALETTE[0], "stroke-width": "1", opacity: "0",
-  });
-  ac(g, plot);
-  ac(g, reticle);
-  ac(svg, g);
-  ac(root, svg);
+  const reticle = cs("line", { x1: "0", y1: S(pad), x2: "0", y2: S(h - pad), stroke: PALETTE[0], "stroke-width": "1", opacity: "0" });
+  ac(g, plot); ac(g, reticle); ac(svg, g); ac(root, svg);
 
   // Native HTML text nodes for axis ticks, legend, and scrub callout (zero SVG <text>).
   const callout = ce("div");
@@ -113,12 +105,7 @@ export function mountChart(doc, host, spec) {
     }
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-    }
+    for (const p of pts) { minX = M.min(minX, p.x); maxX = M.max(maxX, p.x); minY = M.min(minY, p.y); maxY = M.max(maxY, p.y); }
     if (mark === 1 || mark === 2) minY = M.min(minY, 0);
     const dx = M.abs(maxX - minX) < 1e-12 ? 1 : maxX - minX;
     const dy = M.abs(maxY - minY) < 1e-12 ? 1 : maxY - minY;
@@ -137,18 +124,12 @@ export function mountChart(doc, host, spec) {
         const areaD = `M${f2(targets[0].x)} ${by}L${d.slice(1)}L${f2(targets[targets.length - 1].x)} ${by}Z`;
         ac(plot, cs("path", { d: areaD, fill: svgLocalRef(arenaId, "area"), stroke: "none" }));
       }
-      ac(plot, cs("path", {
-        d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2",
-        "stroke-linecap": "round", "stroke-linejoin": "round",
-      }));
+      ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
     } else if (mark === 1) {
       const sw = pw / pts.length, bw = M.max(sw * 0.72, 1), by = py(minY);
       for (let i = 0; i < pts.length; i++) {
         const cx = pad + (i + 0.5) * sw, y = py(pts[i].y);
-        ac(plot, cs("rect", {
-          x: f2(cx - bw / 2), y: f2(M.min(y, by)),
-          width: f2(bw), height: f2(M.max(M.abs(by - y), 1)), rx: "2", fill: PALETTE[0],
-        }));
+        ac(plot, cs("rect", { x: f2(cx - bw / 2), y: f2(M.min(y, by)), width: f2(bw), height: f2(M.max(M.abs(by - y), 1)), rx: "2", fill: PALETTE[0] }));
         targets.push({ x: cx, y, i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
       }
     } else if (mark === 3) {

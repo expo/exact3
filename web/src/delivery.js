@@ -989,13 +989,16 @@ export function createDeliveryClient({
     async openAsset(name, embeddedAssets = {}) {
       checkAssetPath(name);
       if (!currentLaunch || currentLaunch.kind === 'embedded') {
-        if (!(name in embeddedAssets)) throw new Error(`missing embedded asset ${name}`);
+        if (!embeddedAssets || typeof embeddedAssets !== 'object' || !Object.hasOwn(embeddedAssets, name)) {
+          throw new Error(`missing embedded asset ${name}`);
+        }
         return embeddedAssets[name];
       }
       const launched = currentLaunch;
       const stored = await locked(async () => {
         const st = await loadState();
-        const blobDecl = manifestOf(st, launched)?.assets?.[name];
+        const assets = manifestOf(st, launched)?.assets;
+        const blobDecl = assets && Object.hasOwn(assets, name) ? assets[name] : null;
         if (!blobDecl) throw new Error(`missing staged asset ${name}`);
         if (st.pins[tabId]?.manifest_sha256 !== launched.manifest_sha256) {
           pinTab(st, launched);

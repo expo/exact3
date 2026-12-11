@@ -814,7 +814,7 @@ fn cold_visit_params(plan: &Plan, url: &str, param_names: &[String]) -> String {
                 .unwrap_or("")
         })
         .collect();
-    serde_json::to_string(&values).unwrap()
+    crate::sanitize::escape_inline_script(&serde_json::to_string(&values).unwrap())
 }
 
 /// Emit the compile-time-baked initial `nav` expression for a specific cold route document.

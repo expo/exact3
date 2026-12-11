@@ -1,6 +1,7 @@
 # `web/src/delivery.js` `openAsset` uses prototype-chain lookup, returning `Object.prototype` properties
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Gated both embedded and staged manifest asset lookups in `web/src/delivery.js` (`openAsset`) with `Object.hasOwn` so inherited `Object.prototype` names (`toString`, `constructor`, `valueOf`) fail closed as missing assets. Verified by `bun test web/tests/delivery.test.mjs` and `cargo test -p exact-static-web --test delivery`.
 **Systems:** web (`web/src/delivery.js`)
 **Author:** audit
 **Date:** 2026-12-11

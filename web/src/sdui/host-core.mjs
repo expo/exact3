@@ -7,7 +7,7 @@ export const MAGIC_X3WD = 0x44573358;
 export const WIRE_VERSION = 1;
 export const MAX_EVENT_BYTES = 4096;
 
-const E = (m) => { throw new Error(m); };
+const E = (m) => { throw Error(m); };
 const TD = new TextDecoder("utf-8", { fatal: 1 });
 const CSS_BAD = /[\\;{}<>]|[\x00-\x1f\x7f]|url\(|image-set\(|@import|expression\(|javascript:|data:|\/\*/i;
 const SP = "display,flex-direction,gap,padding,margin,background-color,color,border-radius,border-width,font-size,font-weight,text-align,width,max-height,overflow".split(",");
@@ -243,12 +243,7 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
     if (n.kind === 14 && cs && lv?.mountChart) {
       const pt = (g.seriesVals[cs.series] || []).map(([x, y]) => ({ x, y }));
       if (el._ch?.update) el._ch.update(pt);
-      else el._ch = lv.mountChart(doc, el, {
-        arenaId: (rt._x3arena || 1) + i,
-        mark: cs.mark,
-        points: pt,
-        format: lv.formatNumber ? (x) => lv.formatNumber(x, fmt) : String,
-      });
+      else el._ch = lv.mountChart(doc, el, { arenaId: (rt._x3arena || 1) + i, mark: cs.mark, points: pt, format: lv.formatNumber ? (x) => lv.formatNumber(x, fmt) : String });
     }
     if (n.action?.kind === 1 && !el._ac) {
       el._ac = 1;
@@ -282,7 +277,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
   const ir = (n) => n.kind === 128 && n.attrs.find((a) => a.at === 7);
   for (const n of sk.nodes) {
     const r = ir(n);
-    if (r && r.fb !== 0xffff && is[r.cid]) hf.add(r.fb);
+    if (r && r.fb !== 0xffff && Object.hasOwn(is, r.cid) && typeof is[r.cid] === "function") hf.add(r.fb);
   }
   for (let i = 0; i < sk.nodes.length; i++) {
     const n = sk.nodes[i];
@@ -293,7 +288,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
     }
     const r = ir(n);
     let el = null;
-    if (r && is[r.cid]) {
+    if (r && Object.hasOwn(is, r.cid) && typeof is[r.cid] === "function") {
       const k = `${r.cid}:${r.slot}`;
       if (!(el = pl.get(k))) {
         el = doc.createElement("div");
@@ -314,15 +309,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
     (p?.querySelector?.(ISL) || p || fg).appendChild(el);
   }
   rt._x3islands = nx;
-  rt._x3state = {
-    hasSkeleton: true,
-    skeletonId: sid,
-    version: sk.version,
-    lastSeq: 0n,
-    pushEpoch: pv?.pushEpoch ?? 0n,
-    digest: op?.envelopeDigest ?? pv?.digest ?? null,
-    nodes: nm,
-  };
+  rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm };
   rt.replaceChildren(fg);
 }
 
