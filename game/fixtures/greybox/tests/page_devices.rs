@@ -131,6 +131,24 @@ fn a_held_east_button_does_not_light_the_beacon_again_on_load() {
 }
 
 #[test]
+fn a_refused_east_press_on_load_still_releases_every_saved_action() {
+    let mut game = settled();
+    for i in 0..exact_game_core::PlayerInput::MAX_ACTIONS {
+        control(&mut game, &format!("z{i}"), true);
+    }
+    run(&mut game, 1);
+    assert_eq!(game.save(), 0);
+    game.bytes = game.output.clone();
+    assert_eq!(game.load(), 0);
+    game.bytes = data::encode(&vec![[3_u32, 1 << 1]]);
+    assert_eq!(devices::pad_resume(&mut game), 1);
+    assert!(game.message.contains("act"), "{}", game.message);
+    run(&mut game, 1);
+    assert!(game.shared().read(|sim| sim.holding().is_empty()).unwrap());
+    assert_eq!(game.shared().held().len(), 2, "bindings and pad only");
+}
+
+#[test]
 fn loading_between_a_pad_change_and_its_frame_keeps_the_physical_pad_usable() {
     let mut game = page();
     assert_eq!(game.save(), 0);

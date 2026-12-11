@@ -105,6 +105,12 @@ impl Devices {
         }
     }
 
+    fn let_go(&mut self, player: Player, name: &str) {
+        self.hub.let_go(player, name);
+        self.held
+            .retain(|held| player != Player(0) || held.action().map(String::as_str) != Some(name));
+    }
+
     /// Admits at `at`, once, what takes the world (`Sim::holding`) to what the hub
     /// and the host's controls hold: a release, an axis's value, a contact's cancel
     /// where the pointer was last read in its view. Only a current physical
@@ -128,9 +134,7 @@ impl Devices {
                 K::Pressed(n) | K::Released(n) if to[0] == 0.0 => K::Released(n.clone()),
                 K::Pressed(n) | K::Released(n) if physical || presses => K::Pressed(n.clone()),
                 K::Pressed(n) | K::Released(n) => {
-                    self.hub.let_go(player, n);
-                    let ours = |held: &Held| player == Player(0) && held.action() == Some(n);
-                    self.held.retain(|held| !ours(held));
+                    self.let_go(player, n);
                     continue;
                 }
                 K::Axis(n, _) if !axes => K::Axis(n.clone(), to),
@@ -493,16 +497,29 @@ impl<V: crate::ViewStorage> Session<V> {
             self.rules()?.out.clear();
             return Ok(());
         }
+        let mut refused = None;
         loop {
             let mut out = std::mem::take(&mut self.rules()?.out);
             for event in out.drain(..) {
-                self.queue(event)?;
+                // A saved world can have a full press buffer. Drop each refused
+                // physical press without discarding the releases still owed.
+                if let (true, K::Pressed(name)) = (physical, &event.kind) {
+                    if let Err(error) = self.queue(event.clone()) {
+                        let rules = self.rules()?;
+                        rules.let_go(event.player, name);
+                        rules.held.retain(|h| h.kept(&rules.hub));
+                        refused.get_or_insert(error);
+                        continue;
+                    }
+                } else {
+                    self.queue(event)?;
+                }
                 self.nudged = true;
             }
             let (at, rules) = (self.stamp(), self.rules()?);
             rules.out = out;
             if !std::mem::take(&mut rules.due) {
-                return Ok(());
+                return refused.map_or(Ok(()), Err);
             }
             let world = self.sim.as_ref().expect("checked ready").holding();
             self.rules()?.reconcile(world, at, physical);

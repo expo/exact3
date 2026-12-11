@@ -72,7 +72,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
 
 async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
   let next, epoch = 0;
-  const calls = [], resumed = [];
+  const calls = [], resumed = [], replacements = [];
   const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
   const pads = [null, null, null, pad];
   const page = await devicePage({
@@ -87,14 +87,15 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
       env: {decode: () => [{player: 0, kind: {name: 'Pressed', 0: 'jump'}}]},
       receive(data) {
         // Keep the old generation on the page until the releases have crossed.
-        if (data.type !== 'pointerWanted') receive(data);
+        if (data.type === 'pointerWanted') replacements.push(data.world);
+        else receive(data);
       },
       wasm: memory => ({
         input() { calls.push(['synthetic action']); return 0; },
         devices_pad_resume() {
           const count = new DataView(memory.buffer).getUint32(8192, true);
           resumed.push([...new Uint32Array(memory.buffer, 8196, count * 2)]);
-          return 0;
+          return refuseRestored === 'button' && epoch ? 1 : 0;
         },
         devices_epoch: () => epoch,
         devices_wants: () => 1,
@@ -105,7 +106,7 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
         devices_pad_button(_, i, button, down) { calls.push(['button', i, button, down]); return 0; },
         devices_pad_axis(_, i, axis, value) {
           calls.push(['axis', i, axis, value]);
-          return refuseRestored && epoch ? 1 : 0;
+          return refuseRestored === 'stick' && epoch ? 1 : 0;
         },
         devices_pad_leave(_, i) { calls.push(['leave', i]); return 0; },
       }),
@@ -117,19 +118,22 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
     next();
     await turns();
   };
-  return { ...page, calls, resumed, pad, pads, sample, polling: () => !!next };
+  return { ...page, calls, resumed, replacements, pad, pads, sample, polling: () => !!next };
 }
 
 const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
 
-test('a refused stick level cannot undo a completed load', async () => {
-  const p = await controllerPage({ refuseRestored: true });
-  await p.sample();
-  p.calls.length = 0;
-  await p.game.load([]);
-  assert.deepEqual(p.calls, [['load'], down[1]]);
-  await p.game.close();
-});
+for (const refuseRestored of ['stick', 'button']) {
+  test(`a refused ${refuseRestored} cannot undo a completed load`, async () => {
+    const p = await controllerPage({ refuseRestored });
+    await p.sample();
+    p.calls.length = 0;
+    await p.game.load([]);
+    assert.deepEqual(p.calls, [['load'], down[1]]);
+    assert.equal(p.replacements.at(-1), 1);
+    await p.game.close();
+  });
+}
 
 test('a replacement at the same index releases the old pad even if its mapping changes', async () => {
   const p = await controllerPage();

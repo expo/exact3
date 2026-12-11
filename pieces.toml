@@ -1135,6 +1135,7 @@ grow = [
   [9, "Share the conversion from standard stick directions to game axes across three hosts (LLP 1226.002 D3)."],
   [13, "Use session connections for host samples that arrive without a join (LLP 1226.002 D3)."],
   [9, "Reconcile a live sample against saved actions without pressing an action twice (LLP 1226.002 D3)."],
+  [14, "Keep releases after a refused physical press on load (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

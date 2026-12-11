@@ -178,7 +178,7 @@ export function deviceSeams(sources, game) {
   ${bridgeRestore}
   if (replaced) {
     ${game.gamepad ? `put(encode([...pads].map(([id, pad]) => [id, pad.buttons]), {seq: {array: [2, 'U32']}}));
-    invoke('devices_pad_resume');
+    try { invoke('devices_pad_resume'); } catch (error) { if (wasm.panicked(pointer)) throw error; }
     ` : ''}// The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }
     ${game.gamepad ? 'for (const [id, pad] of pads) for (const [axis, value] of pad.axes) try { invoke("devices_pad_axis", id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }\n    ' : ''}${game.pointerLock ? 'pointerWanted(true);' : ''}
