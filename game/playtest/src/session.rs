@@ -31,11 +31,37 @@ struct GestureLease {
     held_views: BTreeSet<u32>,
 }
 
+/// A checkpoint shares the log through the last admitted batch. The next
+/// write starts a new segment only if a checkpoint still holds the tail.
+#[derive(Default)]
+pub(crate) struct InputLog {
+    previous: Option<Rc<Self>>,
+    inputs: Vec<RecordedInput>,
+}
+
+impl InputLog {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &RecordedInput> {
+        let segments: Vec<_> =
+            std::iter::successors(Some(self), |log| log.previous.as_deref()).collect();
+        segments.into_iter().rev().flat_map(|log| &log.inputs)
+    }
+}
+
+impl Drop for InputLog {
+    fn drop(&mut self) {
+        // Replacing a checkpoint every tick can leave a long chain. Release
+        // its unshared segments without recursing through the whole history.
+        while let Some(mut log) = self.previous.take().and_then(Rc::into_inner) {
+            self.previous = log.previous.take();
+        }
+    }
+}
+
 struct CheckpointSlot<A> {
     checkpoint: Checkpoint,
     pub(crate) adapter: A,
     settings: Settings,
-    input_log: Rc<Vec<RecordedInput>>,
+    input_log: Rc<InputLog>,
     total_ticks_run: u64,
     active_pointers: BTreeMap<(u8, u32), ActivePointer>,
     active_gestures: BTreeMap<u8, GestureLease>,
@@ -54,7 +80,7 @@ pub struct PlaytestSession<G: Game, A: PlaytestAdapter<G>> {
     pub(crate) adapter: A,
     pub(crate) max_step_budget: u64,
     max_checkpoints: usize,
-    pub(crate) input_log: Rc<Vec<RecordedInput>>,
+    pub(crate) input_log: Rc<InputLog>,
     pub(crate) total_ticks_run: u64,
     events_ring: Vec<(Tick, String)>,
     dropped_events: u64,
@@ -361,11 +387,17 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 return Err(PlaytestError::InputRefused(format!("{e:?}")));
             }
         }
-        Rc::make_mut(&mut self.input_log).extend(
-            events
-                .into_iter()
-                .map(|event| RecordedInput { enqueue, event }),
-        );
+        let inputs = events
+            .into_iter()
+            .map(|event| RecordedInput { enqueue, event });
+        if let Some(log) = Rc::get_mut(&mut self.input_log) {
+            log.inputs.extend(inputs);
+        } else {
+            self.input_log = Rc::new(InputLog {
+                previous: Some(self.input_log.clone()),
+                inputs: inputs.collect(),
+            });
+        }
         Ok(())
     }
 
@@ -436,15 +468,16 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 tick: self.sim.tick(),
             });
         }
+        let inputs: Vec<_> = self.input_log.iter().cloned().collect();
         let drive = RecordedDrive {
             arguments: self.args_bytes.clone(),
             seed: self.seed,
             identity: self.identity,
-            inputs: self.input_log.to_vec(),
             pins: vec![RecordedPin {
                 tick: self.sim.tick(),
-                input_cursor: self.input_log.len() as u64,
+                input_cursor: inputs.len() as u64,
             }],
+            inputs,
         };
         Ok(data::encode(&drive))
     }

@@ -1261,6 +1261,7 @@ grow = [
     [2, "Restore the recorded inputs of each playtest checkpoint across sibling branches (LLP 1183.027)."],
     [-1, "Propagate recording refusals during capsule export without restamping inputs (LLP 1226.003 D1)."],
     [1, "Show the changed event alongside a saved input difference when both fit (LLP 1226.003 D1)."],
+    [23, "Share immutable input history across playtest checkpoints and append new batches without copying recorded payloads (LLP 1183.027)."],
 ]
 
 [[piece]]

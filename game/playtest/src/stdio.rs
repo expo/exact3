@@ -196,15 +196,12 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             PlaytestError::InitFailed(format!("recorder start failed: {:?}", e.refusal()))
         })?;
         let target_tick = self.sim.tick().0;
-        let mut next_input = 0usize;
+        let mut inputs = self.input_log.iter().peekable();
         for step in 0..target_tick {
-            while next_input < self.input_log.len() && self.input_log[next_input].enqueue.0 <= step
-            {
-                sim.input(self.input_log[next_input].event.clone())
-                    .map_err(|e| {
-                        PlaytestError::InputRefused(format!("recording tick {step}: {e}"))
-                    })?;
-                next_input += 1;
+            while let Some(input) = inputs.next_if(|input| input.enqueue.0 <= step) {
+                sim.input(input.event.clone()).map_err(|e| {
+                    PlaytestError::InputRefused(format!("recording tick {step}: {e}"))
+                })?;
             }
             sim.step(1);
             recorder.observe(&sim).map_err(|e| {
