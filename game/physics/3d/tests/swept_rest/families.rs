@@ -796,13 +796,25 @@ fn capsules_cross_a_concave_crease_without_sinking() {
                 let normals = run.normals();
                 for capsule_first in [false, true] {
                     let mut w = run.ordered_world(capsule_first);
+                    let tangent = plane(f64::from(slope)).1;
+                    let mut previous = D3::of(w.pose().translation);
                     let mut depth = Worst::default();
                     for tick in 1..=LANDING_TICKS {
                         w.sim.step(1);
                         let sep = separation(w.kind, w.pose(), &normals);
                         depth.see(-sep, tick);
+                        let now = D3::of(w.pose().translation);
+                        let downhill = previous.sub(now).dot(tangent) * 60.;
+                        previous = now;
+                        // Allow 15% speed loss at the fold and full dry friction
+                        // throughout the slide, ignoring downhill gravity.
+                        let minimum = 0.85 * f64::from(speed) - MU * G * tick as f64 / 60.;
                         assert!(
-                            sep >= -0.008,
+                            downhill >= minimum,
+                            "{run:?}, tick {tick}, downhill speed {downhill}, minimum {minimum}"
+                        );
+                        assert!(
+                            (-0.008..=3. * SLOP).contains(&sep),
                             "{run:?}, capsule first {capsule_first}, tick {tick}, gap {sep}"
                         );
                     }
