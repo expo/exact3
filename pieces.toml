@@ -138,6 +138,7 @@ grow = [
   [478, "Harden static-web inline script/style escaping, app_data_esm AST purity and post-commit dispatch, null-attribute removal on modal/recycled rows, SDUI CSP/CSSOM publishing, markdown URL admission, delivery Object.hasOwn, and motion CSS sanitization."],
   [236, "Fix Web P2 SDUI cancellation/cold-log/IME/BigInt/frame parity, route guard rollback cloning, lazy-click disabled/radio replay, embed AbortSignal/byId escaping, bytecode-scoped dynamic asset reachability, auth tab-fence TTL and refusal retry cap, and BroadcastChannel/template hardening."],
   [7, "Skip Opcode::Concat template fragments and trailing-slash prefixes in web/src/assets.rs::dynamic_asset_sources so remote URL templates like ${base}/assets/product/${id}/main.bmp are not misclassified as local files."],
+  [2, "Skip click event metadata for routed range inputs in web/src/resource.rs so keyboard slider events attach oninput cleanly."],
 ]
 
 [[piece]]
@@ -410,6 +411,7 @@ grow = [
     [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
     [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
+    [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
 ]
 
 [[piece]]

@@ -30,8 +30,35 @@ const IRREGULAR: &[(&str, &str)] = &[
 /// Words ending in `s` that are not a plural noun after a number, and the
 /// abbreviations a unit keeps for one (`1 lbs` is how it is written).
 const NOT_PLURAL: &[&str] = &[
-    "was", "has", "does", "yes", "its", "always", "perhaps", "whereas", "thus", "lbs", "hrs",
-    "mins", "secs", "yrs", "pts", "fps", "kbps", "mbps", "gbps", "ozs", "kgs", "pcs",
+    "was",
+    "has",
+    "does",
+    "yes",
+    "its",
+    "always",
+    "perhaps",
+    "whereas",
+    "thus",
+    "lbs",
+    "hrs",
+    "mins",
+    "secs",
+    "yrs",
+    "pts",
+    "fps",
+    "kbps",
+    "mbps",
+    "gbps",
+    "ozs",
+    "kgs",
+    "pcs",
+    "species",
+    "series",
+    "means",
+    "news",
+    "headquarters",
+    "crossroads",
+    "aircraft",
 ];
 
 /// The plural noun a template's text opens with after a space, and its

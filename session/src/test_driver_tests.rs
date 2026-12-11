@@ -707,3 +707,66 @@ component App:
     );
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }
+
+#[test]
+fn hostless_test_suggests_near_match_testid_and_explains_missing_request_body() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.r8-hints","name":"Hints"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Item = {
+  id: string,
+}
+
+source save(id: string) -> Item:
+  url "http://127.0.0.1:43210/items/{id}"
+  method "PATCH"
+  body json
+
+component App:
+  mutation saved as shape Item
+  action go:
+    send saved = save("1")
+  view:
+    main:
+      text "Hello" testId="Detail-name"
+      button press=go testId="save-btn":
+        text "Save"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "case typo suggests real testId":
+  at "/"
+  expect text "detail-name" == "Hello"
+
+test "missing request body explains JSON body":
+  at "/"
+  tap "save-btn"
+  expect request PATCH "http://127.0.0.1:43210/items/1"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "2 tests, 2 failed");
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .any(|f| f.message.contains(r#"(did you mean "Detail-name"?)"#)),
+        "expected near-match testId hint: {:?}",
+        outcome.findings
+    );
+    assert!(
+        outcome.findings.iter().any(|f| f
+            .message
+            .contains("request carried a JSON body; include the expected body after the URL")),
+        "expected request body hint: {:?}",
+        outcome.findings
+    );
+}

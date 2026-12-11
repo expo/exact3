@@ -45,6 +45,7 @@ impl Handles {
             Op::Host { host, .. }
             | Op::ReopenHost { host, .. }
             | Op::UndoHost { host, .. }
+            | Op::EditHostToken { host, .. }
             | Op::StartOpen { host, .. } => host,
             Op::Wait {
                 host: Some(host), ..
@@ -334,5 +335,52 @@ impl Drop for Handles {
                 .tell
                 .send(crate::refused(wait.seq, Code::Closed, crate::CLOSED));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_rejects_edit_host_token_while_start_open_is_running() {
+        let mut handles = Handles::default();
+        handles.work.insert(
+            "open-1".into(),
+            Work {
+                info: WorkHandle {
+                    handle: "open-1".into(),
+                    kind: "open".into(),
+                    host: "ios".into(),
+                    url: "/".into(),
+                    started_at_ms: 0,
+                    state: "running".into(),
+                    stage: "launching".into(),
+                    stage_elapsed_ms: 0,
+                    verdict: None,
+                },
+                dir: PathBuf::from("/tmp/nonexistent-exact-handle-test"),
+                finished: None,
+            },
+        );
+        let op = Op::EditHostToken {
+            host: "ios".into(),
+            name: "accent".into(),
+            value: "#112233".into(),
+            range: None,
+        };
+        let blocked = handles
+            .blocked(&op)
+            .expect("Op::EditHostToken must be blocked while StartOpen is running");
+        assert_eq!(blocked.code, Code::Busy);
+        assert!(blocked.message.contains("ios"), "{blocked:?}");
+
+        let other = Op::EditHostToken {
+            host: "web".into(),
+            name: "accent".into(),
+            value: "#112233".into(),
+            range: None,
+        };
+        assert!(handles.blocked(&other).is_none());
     }
 }

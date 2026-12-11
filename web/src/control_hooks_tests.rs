@@ -979,3 +979,56 @@ fn single_line_controlled_input_links_caret_preserving_writer() {
         "writeTextarea must guard selection APIs to selectable input types"
     );
 }
+
+#[test]
+fn routed_range_input_does_not_emit_click_event_metadata() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  state level = 50
+  action setLevel(v: number):
+    level = v
+  action go:
+    nav = push(nav, path("detail"))
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          if entry.name == "home":
+            input type="range" min=0 max=100 value=level input=setLevel aria-label="Level" testId="level-slider"
+            button press=go:
+              text `${level}`
+          if entry.name == "detail":
+            button id="back" press=goBack:
+              text "Back"
+"#;
+    let out = tempfile::tempdir().unwrap();
+    let app = out.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.routed-range","name":"Routed Range"}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let result = crate::build(&crate::Build {
+        app: app.clone(),
+        out: out.path().join("site"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(out.path().join("site/index.html")).unwrap();
+    let slider = html
+        .find("level-slider\",value:")
+        .expect("routed range vnode must be emitted");
+    let slice = &html[slider..html.len().min(slider + 300)];
+    assert!(
+        !slice.contains(r#"event:["click","Listener"]"#),
+        "routed range input must not emit click event metadata: {slice}"
+    );
+}

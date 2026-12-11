@@ -137,7 +137,8 @@ pub fn run<T>(
     };
     let result = (|| {
         let mut client = Client::connect(&dir.0).map_err(|error| error.to_string())?;
-        let result = drive(&mut client, test, faults);
+        let known_ids = authored_test_ids(app);
+        let result = drive(&mut client, test, faults, &known_ids);
         read(&mut client, result)
     })();
     let closing = crate::close(&dir.0).map_err(|refusal| refusal.message);
@@ -147,9 +148,66 @@ pub fn run<T>(
     crate::after_close(result, closing)
 }
 
-fn drive(client: &mut Client, test: &TestDecl, faults: Faults) -> TestResult {
+fn authored_test_ids(app: &Path) -> Vec<String> {
+    let Ok(sources) = crate::authored::Sources::read(app) else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for (_, _, text) in sources.contracts() {
+        let Some(text) = text else { continue };
+        if let Ok(parsed) = contract_syntax::parse(text) {
+            for (_, attr) in crate::authored::test_ids(&parsed) {
+                if let contract_syntax::Expr::Str(s, _) = &attr.value {
+                    if !ids.contains(s) {
+                        ids.push(s.clone());
+                    }
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn did_you_mean(target: &str, known: &[String]) -> String {
+    let lower = target.to_ascii_lowercase();
+    if let Some(exact_ci) = known
+        .iter()
+        .find(|id| id.to_ascii_lowercase() == lower && id.as_str() != target)
+    {
+        return format!(" (did you mean {exact_ci:?}?)");
+    }
+    let limit = (target.chars().count() / 3).max(2);
+    known
+        .iter()
+        .filter_map(|id| {
+            let d = edit_distance(&lower, &id.to_ascii_lowercase());
+            (d <= limit).then_some((d, id))
+        })
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, id)| format!(" (did you mean {id:?}?)"))
+        .unwrap_or_default()
+}
+
+fn drive(client: &mut Client, test: &TestDecl, faults: Faults, known_ids: &[String]) -> TestResult {
     let mut assertions = Vec::new();
-    let refused = run_lines(client, test, &faults, &mut assertions).err();
+    let refused = run_lines(client, test, &faults, known_ids, &mut assertions).err();
     let mut table = faults.lock();
     let mut failures = table.unmet();
     failures.append(&mut table.errors);
@@ -190,6 +248,7 @@ fn run_lines(
     client: &mut Client,
     test: &TestDecl,
     faults: &Faults,
+    known_ids: &[String],
     assertions: &mut Vec<String>,
 ) -> Result<(), String> {
     let (launch, steps) = test.steps.split_at(
@@ -251,9 +310,12 @@ fn run_lines(
                         ));
                     }
                 }
-                None => assertions.push(format!(
-                    "expected text {target:?} to be {value:?}, but no node has testId {target:?}"
-                )),
+                None => {
+                    let hint = did_you_mean(target, known_ids);
+                    assertions.push(format!(
+                        "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
+                    ));
+                }
             },
             Step::ExpectNoRequests { .. } => {
                 let issued = take_work_requests(client)?;
@@ -274,8 +336,14 @@ fn run_lines(
                         Some(b) => format!("exactly one {method} {url} {b}"),
                         None => format!("exactly one {method} {url}"),
                     };
+                    let body_hint = match (body, issued.as_slice()) {
+                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
+                            " (request carried a JSON body; include the expected body after the URL)"
+                        }
+                        _ => "",
+                    };
                     assertions.push(format!(
-                        "expected {wanted}, released {}",
+                        "expected {wanted}, released {}{body_hint}",
                         format_requests(&issued)
                     ));
                 }
@@ -289,7 +357,21 @@ fn run_lines(
                 {
                     let _ = take_work_requests(client)?;
                 }
-                run_step(client, step)?;
+                if let Err(err) = run_step(client, step) {
+                    let target = match step {
+                        Step::Tap { target, .. } | Step::Type { target, .. } => {
+                            Some(target.as_str())
+                        }
+                        _ => None,
+                    };
+                    let hint = target
+                        .filter(|_| {
+                            err.contains("found no control") || err.contains("found no field")
+                        })
+                        .map(|t| did_you_mean(t, known_ids))
+                        .unwrap_or_default();
+                    return Err(format!("{err}{hint}"));
+                }
             }
         }
     }

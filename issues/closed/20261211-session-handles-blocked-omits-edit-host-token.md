@@ -1,6 +1,7 @@
 # `Handles::blocked` omits `Op::EditHostToken`, allowing a concurrent host carrier during `StartOpen`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Matched `Op::EditHostToken { host, .. }` in `Handles::blocked` (`session/src/handles.rs`) so concurrent host token edits return `Code::Busy` while `StartOpen` is running for that host, verified by `handles::tests::blocked_rejects_edit_host_token_while_start_open_is_running`.
 **Systems:** Session server handle serialization (`session/src/handles.rs`, `session/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11

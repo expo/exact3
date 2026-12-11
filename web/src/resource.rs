@@ -933,15 +933,17 @@ fn nested(
             .handlers
             .iter()
             .next()
+            .filter(|id| {
+                node.handlers.len == 1 && !plan.facts.route_inputs.contains(&(id.0 as usize))
+            })
             .map(|id| plan.handler(id).event)
             .filter(|kind| {
-                node.handlers.len == 1
-                    && (crate::active::events::extended(*kind)
-                        || (*kind == exact_plan::EventKind::Press
-                            && node.node_type == NodeType::Control as u8
-                            && matches!(tag, "input" | "select"))
-                        || (*kind == exact_plan::EventKind::Input
-                            && !(census.development || transactional(plan))))
+                crate::active::events::extended(*kind)
+                    || (*kind == exact_plan::EventKind::Press
+                        && node.node_type == NodeType::Control as u8
+                        && matches!(tag, "input" | "select"))
+                    || (*kind == exact_plan::EventKind::Input
+                        && !(census.development || transactional(plan)))
             })
             .map(crate::active::events::event_field)
             .unwrap_or_default();
