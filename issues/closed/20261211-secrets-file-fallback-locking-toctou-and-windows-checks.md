@@ -1,6 +1,7 @@
 # `secrets`: `JournaledFileFallback` lacks cross-process locking and atomic writes, `OAuthFileStore::try_flight` skips pinning/cleanup, and Windows store truncates lengths and misclassifies UTF-8 errors
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Hardened `JournaledFileFallback` (`secrets/src/desktop.rs`) with cross-process `flock`, fd-anchored `openat`/`O_NOFOLLOW` operations, atomic `0600` temp+`fsync`+rename slot writes, and `0700` directory creation; hardened `OAuthFileStore::try_flight` (`secrets/src/file/oauth.rs`) with pinned `Directory` parent/leaf verification and cleanup of unlocked superseded `.flight-*.r<rev>~` files; validated Windows credential blob length bounds (`CRED_MAX_CREDENTIAL_BLOB_SIZE` and `u32::try_from`) and mapped non-UTF-8 reads to `SecretError::InvalidData` in `secrets/src/windows.rs`, with regression tests in `secrets/src/desktop_tests.rs` and `secrets/src/file/tests.rs`.
 **Systems:** secrets (`secrets/src/desktop.rs`, `secrets/src/file/oauth.rs`, `secrets/src/windows.rs`)
 **Author:** audit
 **Date:** 2026-12-11

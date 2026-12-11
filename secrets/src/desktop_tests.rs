@@ -195,3 +195,120 @@ fn seeded_symlink_fallback_target_is_refused() {
         "{err:?}"
     );
 }
+
+#[test]
+fn canonical_target_name_prevents_delimiter_and_prefix_injection() {
+    let bare = SecretScope {
+        app_id: "app1".into(),
+        drive_scope: None,
+        app_group: None,
+    };
+    let with_drive = SecretScope {
+        app_id: "app1".into(),
+        drive_scope: Some("d1".into()),
+        app_group: None,
+    };
+    let with_group = SecretScope {
+        app_id: "app1".into(),
+        drive_scope: None,
+        app_group: Some("g1".into()),
+    };
+    let other_app = SecretScope {
+        app_id: "app1/drive:d1".into(),
+        drive_scope: None,
+        app_group: None,
+    };
+
+    assert_ne!(
+        bare.canonical_target_name("drive:d1/token").unwrap(),
+        with_drive.canonical_target_name("token").unwrap()
+    );
+    assert_ne!(
+        bare.canonical_target_name("group:g1/secret").unwrap(),
+        with_group.canonical_target_name("secret").unwrap()
+    );
+    assert_ne!(
+        other_app.canonical_target_name("token").unwrap(),
+        with_drive.canonical_target_name("token").unwrap()
+    );
+    assert_ne!(
+        bare.canonical_target_name("group:g1/drive:d1/token")
+            .unwrap(),
+        SecretScope {
+            app_id: "app1".into(),
+            drive_scope: Some("d1".into()),
+            app_group: Some("g1".into()),
+        }
+        .canonical_target_name("token")
+        .unwrap()
+    );
+    // Keys containing `/` (such as module-scoped `local/audio-fx:apiKey`) remain valid and isolated.
+    assert!(with_drive
+        .canonical_target_name("local/audio-fx:apiKey")
+        .is_ok());
+    // Control characters in scope fields are rejected.
+    let bad_drive = SecretScope {
+        app_id: "app1".into(),
+        drive_scope: Some("d1\n".into()),
+        app_group: None,
+    };
+    assert!(matches!(
+        bad_drive.canonical_target_name("token"),
+        Err(SecretStoreError::InvalidKey { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn journaled_fallback_hardens_modes_refuses_journal_symlink_and_locks_across_handles() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new();
+    let fb_dir = tmp.0.join("fb");
+    let fb1 = JournaledFileFallback::open(fb_dir.clone()).unwrap();
+    let fb2 = JournaledFileFallback::open(fb_dir.clone()).unwrap();
+
+    // Pre-existing permissive slot file gets tightened to 0600 via atomic temp+rename.
+    fb1.write("k0", Some("v0")).unwrap();
+    let slot0 = fb_dir.join("secrets.slot0.json");
+    let slot1 = fb_dir.join("secrets.slot1.json");
+    fs::set_permissions(&slot1, fs::Permissions::from_mode(0o644)).unwrap();
+
+    fb1.write("k1", Some("v1")).unwrap();
+    fb1.write("k2", Some("v2")).unwrap();
+    let mode0 = fs::metadata(&slot0).unwrap().permissions().mode() & 0o777;
+    let mode1 = fs::metadata(&slot1).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode0, 0o600);
+    assert_eq!(mode1, 0o600);
+
+    // Independent handles serialize cleanly via flock without losing updates or corrupting slots.
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            for i in 0..10 {
+                fb1.write(&format!("a-{i}"), Some("va")).unwrap();
+            }
+        });
+        let b = scope.spawn(|| {
+            for i in 0..10 {
+                fb2.write(&format!("b-{i}"), Some("vb")).unwrap();
+            }
+        });
+        a.join().unwrap();
+        b.join().unwrap();
+    });
+    for i in 0..10 {
+        assert_eq!(fb1.read(&format!("a-{i}")).unwrap().as_deref(), Some("va"));
+        assert_eq!(fb2.read(&format!("b-{i}")).unwrap().as_deref(), Some("vb"));
+    }
+
+    // Symlinked journal file is refused directly by openat(O_NOFOLLOW).
+    let journal = fb_dir.join("fallback.journal.jsonl");
+    let decoy = tmp.0.join("decoy.jsonl");
+    fs::write(&decoy, b"").unwrap();
+    fs::remove_file(&journal).unwrap();
+    std::os::unix::fs::symlink(&decoy, &journal).unwrap();
+    assert!(matches!(
+        fb1.read_journal(),
+        Err(SecretStoreError::SymlinkRefused { .. })
+    ));
+}

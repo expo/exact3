@@ -87,3 +87,101 @@ fn safe_mode_refusal_triggers_only_on_e4_invariant_violation() {
         .remediation
         .contains("without fetching an online hotfix"));
 }
+
+#[test]
+fn beta_and_ga_evolution_refuse_removed_or_added_game_save_and_outbox_ops() {
+    let base = notes_manifest(0x1111, 1, 1, 2);
+
+    // 1. Removing game_save fails closed in both Beta and GA.
+    let mut removed_save = base.clone();
+    removed_save.game_save = None;
+    assert_eq!(
+        check_beta_ota_evolution(&base, &removed_save),
+        Err(EvolutionRefusal::RemovedPersistedSurface {
+            surface: "game_save".into(),
+        })
+    );
+    assert_eq!(
+        check_ga_ota_evolution(None, &base, &removed_save),
+        Err(EvolutionRefusal::RemovedPersistedSurface {
+            surface: "game_save".into(),
+        })
+    );
+
+    // 2. Adding a new game_save absent from recovery fails closed in both Beta and GA.
+    let mut no_save = base.clone();
+    no_save.game_save = None;
+    assert_eq!(
+        check_beta_ota_evolution(&no_save, &base),
+        Err(EvolutionRefusal::RequiresStagedRecovery {
+            surface: "game_save".into(),
+            recovery_max_reader: 0,
+            candidate_written: 3,
+        })
+    );
+    assert_eq!(
+        check_ga_ota_evolution(None, &no_save, &base),
+        Err(EvolutionRefusal::RequiresStagedRecovery {
+            surface: "game_save".into(),
+            recovery_max_reader: 0,
+            candidate_written: 3,
+        })
+    );
+
+    // 3. Non-sourced collections check outbox_ops evolution (add, remove, and version bump).
+    let mut local_base = EvolutionManifest {
+        collections: BTreeMap::new(),
+        byte_store: VersionRange::new(1, 1),
+        game_save: None,
+    };
+    local_base.collections.insert(
+        "drafts".into(),
+        CollectionEvolutionEntry {
+            sourced: false,
+            shape_digest: 0xAAAA,
+            shape: VersionRange::new(1, 1),
+            outbox_ops: Some(VersionRange::new(1, 1)),
+        },
+    );
+    let mut bumped_ops = local_base.clone();
+    bumped_ops.collections.get_mut("drafts").unwrap().outbox_ops = Some(VersionRange::new(1, 2));
+    assert_eq!(
+        check_beta_ota_evolution(&local_base, &bumped_ops),
+        Err(EvolutionRefusal::RequiresStagedRecovery {
+            surface: "collection.drafts.outbox_ops".into(),
+            recovery_max_reader: 1,
+            candidate_written: 2,
+        })
+    );
+
+    let mut no_ops = local_base.clone();
+    no_ops.collections.get_mut("drafts").unwrap().outbox_ops = None;
+    assert_eq!(
+        check_beta_ota_evolution(&no_ops, &local_base),
+        Err(EvolutionRefusal::RequiresStagedRecovery {
+            surface: "collection.drafts.outbox_ops".into(),
+            recovery_max_reader: 0,
+            candidate_written: 1,
+        })
+    );
+    assert_eq!(
+        check_ga_ota_evolution(None, &no_ops, &local_base),
+        Err(EvolutionRefusal::RequiresStagedRecovery {
+            surface: "collection.drafts.outbox_ops".into(),
+            recovery_max_reader: 0,
+            candidate_written: 1,
+        })
+    );
+    assert_eq!(
+        check_beta_ota_evolution(&local_base, &no_ops),
+        Err(EvolutionRefusal::RemovedPersistedSurface {
+            surface: "collection.drafts.outbox_ops".into(),
+        })
+    );
+    assert_eq!(
+        check_ga_ota_evolution(None, &local_base, &no_ops),
+        Err(EvolutionRefusal::RemovedPersistedSurface {
+            surface: "collection.drafts.outbox_ops".into(),
+        })
+    );
+}

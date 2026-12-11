@@ -6,13 +6,24 @@
 
 use crate::{is_local_network, FetchTarget, Grant, GrantSet, HttpMethod, Origin};
 
+pub(crate) fn host_has_empty_label(host: &str) -> bool {
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    trimmed.is_empty() || trimmed.split('.').any(str::is_empty)
+}
+
 /// True when `host` is a strict subdomain of `suffix` (at least one label before `.suffix`).
 pub(crate) fn host_strictly_under(host: &str, suffix: &str) -> bool {
+    if host_has_empty_label(host) || host_has_empty_label(suffix) {
+        return false;
+    }
     host.strip_suffix(suffix)
         .is_some_and(|head| head.len() > 1 && head.ends_with('.'))
 }
 
 fn is_local_domain_suffix(host: &str) -> bool {
+    if host_has_empty_label(host) {
+        return false;
+    }
     let trimmed = host.strip_suffix('.').unwrap_or(host);
     trimmed == "local" || trimmed.ends_with(".local")
 }
@@ -150,7 +161,9 @@ pub fn grant_subsumes(wider: &Grant, narrower: &Grant) -> bool {
         return match (wm, nm) {
             (None, _) => true,
             (Some(w_methods), Some(n_methods)) => n_methods.is_subset(w_methods),
-            (Some(w_methods), None) => w_methods.len() == HttpMethod::ALL.len(),
+            // `Grant::FetchMethods` fails closed for methodless `Operation::Fetch`,
+            // so even all 7 HTTP methods never subsume unconstrained `Grant::Fetch*`.
+            (Some(_), None) => false,
         };
     }
     if let (Some(wt), Some(nt)) = (ws_target_of(wider), ws_target_of(narrower)) {
@@ -204,9 +217,20 @@ pub fn set_subsumes_grant(wider: &GrantSet, narrower: &Grant) -> bool {
             Some(methods) => methods
                 .iter()
                 .all(|&m| set_covers_fetch_method(wider, &nt, m)),
-            None => HttpMethod::ALL
-                .iter()
-                .all(|&m| set_covers_fetch_method(wider, &nt, m)),
+            // Unconstrained `Grant::Fetch*` admits methodless `Operation::Fetch`, which
+            // method-restricted grants refuse; only unconstrained `Grant::Fetch*` (or a
+            // scheme pair covering `LocalNetwork`) can subsume it.
+            None => {
+                matches!(nt, FetchTarget::LocalNetwork { .. }) && {
+                    let covers_http = wider
+                        .iter()
+                        .any(|g| matches!(g, Grant::FetchScheme(s) if s == "http"));
+                    let covers_https = wider
+                        .iter()
+                        .any(|g| matches!(g, Grant::FetchScheme(s) if s == "https"));
+                    covers_http && covers_https
+                }
+            }
         };
     }
     if matches!(narrower, Grant::WebSocketLocalNetwork { .. }) {
@@ -370,5 +394,78 @@ mod tests {
         ));
         assert!(!app.subsumes(&write));
         assert!(!app.subsumes(&sqlite));
+    }
+
+    #[test]
+    fn all_seven_fetch_methods_never_subsume_unconstrained_fetch() {
+        let origin = o("https", "api.example.com", 443);
+        let all_methods = Grant::FetchMethods {
+            target: FetchTarget::Origin(origin.clone()),
+            methods: methods(&HttpMethod::ALL),
+        };
+        let unconstrained = Grant::Fetch(origin.clone());
+
+        assert!(!grant_subsumes(&all_methods, &unconstrained));
+        assert!(!set_subsumes_grant(
+            &GrantSet::none().with(all_methods.clone()),
+            &unconstrained,
+        ));
+        assert!(!GrantSet::none()
+            .with(all_methods)
+            .subsumes(&GrantSet::none().with(unconstrained.clone())));
+
+        // Even splitting all 7 HTTP methods across separate FetchMethods grants
+        // cannot subsume unconstrained Fetch, because FetchMethods fails closed
+        // for methodless Operation::Fetch.
+        let split_all = HttpMethod::ALL
+            .into_iter()
+            .fold(GrantSet::none(), |set, m| {
+                set.with(Grant::FetchMethods {
+                    target: FetchTarget::Origin(origin.clone()),
+                    methods: methods(&[m]),
+                })
+            });
+        assert!(!split_all.subsumes(&GrantSet::none().with(unconstrained)));
+        assert!(
+            split_all.subsumes(&GrantSet::none().with(Grant::FetchMethods {
+                target: FetchTarget::Origin(origin.clone()),
+                methods: methods(&HttpMethod::ALL),
+            }))
+        );
+
+        // Unconstrained scheme pair http: + https: still subsumes unconstrained LocalNetwork.
+        let both_schemes = GrantSet::none()
+            .with(Grant::FetchScheme("http".into()))
+            .with(Grant::FetchScheme("https".into()));
+        assert!(both_schemes
+            .subsumes(&GrantSet::none().with(Grant::FetchLocalNetwork { loopback: false })));
+        // But method-restricted http: + https: with all 7 methods does NOT.
+        let both_schemes_methods = GrantSet::none()
+            .with(Grant::FetchMethods {
+                target: FetchTarget::Scheme("http".into()),
+                methods: methods(&HttpMethod::ALL),
+            })
+            .with(Grant::FetchMethods {
+                target: FetchTarget::Scheme("https".into()),
+                methods: methods(&HttpMethod::ALL),
+            });
+        assert!(!both_schemes_methods
+            .subsumes(&GrantSet::none().with(Grant::FetchLocalNetwork { loopback: false })));
+    }
+
+    #[test]
+    fn empty_label_hosts_are_rejected_in_subdomain_and_local_matching() {
+        assert!(!host_strictly_under("..site.example", "site.example"));
+        assert!(!host_strictly_under("a..site.example", "site.example"));
+        assert!(!host_strictly_under(".site.example", "site.example"));
+        assert!(!host_strictly_under("a.site.example", "..site.example"));
+
+        let local_tld = ["", "", "local"].join(".");
+        assert!(!is_local_network(&local_tld, false));
+        assert!(!is_local_network(&local_tld, true));
+        let inner_empty = ["a", "", "local"].join(".");
+        assert!(!is_local_network(&inner_empty, false));
+        let leading_empty = ["", "host", "local"].join(".");
+        assert!(!is_local_network(&leading_empty, false));
     }
 }

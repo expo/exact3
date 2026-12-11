@@ -161,10 +161,13 @@ mod host_session {
     fn origin_urls_are_https_or_literal_loopback_http() {
         for good in [
             "https://updates.example",
+            "https://updates.example:8443/app/v1",
             "https://updates.example/app/v1",
+            "https://[2001:db8::1]:443/app",
             "http://127.0.0.1:8080/app",
             "http://[::1]:9000/app",
             "http://127.0.0.1/app",
+            "http://[::1]/app",
         ] {
             assert!(validate_origin_url(good), "{good}");
         }
@@ -173,7 +176,15 @@ mod host_session {
             "updates.example",
             "http://updates.example/app",
             "http://localhost/app",
+            "http://127.0.0.1:0/app",
+            "http://127.0.0.2:8080/app",
+            "http://[::1]:0/app",
             "ftp://updates.example",
+            "https://:443",
+            "https://host.example:99999",
+            "https://host.example:0",
+            "https://[invalid",
+            "https://evil.example\"onclick=",
             "https://user@updates.example",
             "https://updates.example/app?x=1",
             "https://updates.example/app#top",
@@ -183,6 +194,49 @@ mod host_session {
         ] {
             assert!(!validate_origin_url(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn bundle_json_enforces_size_limit_and_lowercase_hex_before_verification() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        let over = vec![b' '; exact_delivery::host::BUNDLE_JSON_LIMIT + 1];
+        assert!(matches!(
+            session.stage_and_activate_json(&over, NOW, || Some(NOW)),
+            Err(Error::OversizedMetadata { bytes, limit })
+                if bytes == exact_delivery::host::BUNDLE_JSON_LIMIT + 1
+                    && limit == exact_delivery::host::BUNDLE_JSON_LIMIT
+        ));
+
+        // Uppercase hex digests are rejected by decode_hex and by stage_and_activate_json.
+        let lower = "0123456789abcdef".repeat(4);
+        let upper = "0123456789ABCDEF".repeat(4);
+        assert!(exact_delivery::decode_hex(&lower).is_some());
+        assert!(exact_delivery::decode_hex(&upper).is_none());
+
+        let signed = fixture.signed(1, &fixture.manifest(&[("main.plan", b"v1")]));
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let digest = exact_trust::sha256_bytes(b"v1");
+        let hex_lower = exact_delivery::encode_hex(digest);
+        let hex_upper = hex_lower.to_ascii_uppercase();
+        let bundle_upper = serde_json::json!({
+            "root_chain": [],
+            "timestamp": text(&signed.timestamp),
+            "targets": text(&signed.targets),
+            "manifest": text(&signed.manifest),
+            "blobs": {
+                hex_lower: b"v1".to_vec(),
+                hex_upper: b"v2".to_vec(),
+            },
+        });
+        assert!(matches!(
+            session.stage_and_activate_json(
+                &serde_json::to_vec(&bundle_upper).unwrap(),
+                NOW,
+                || { Some(NOW) }
+            ),
+            Err(Error::BlobDigest)
+        ));
     }
 
     #[test]

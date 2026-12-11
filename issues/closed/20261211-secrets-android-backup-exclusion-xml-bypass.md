@@ -1,6 +1,7 @@
 # `secrets`: `verify_android_backup_exclusion` is bypassed by XML comments, mismatched tags, or single-section rules
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced substring matching in `verify_android_backup_exclusion` (`secrets/src/lib.rs`) with XML comment stripping and structured tag/attribute inspection requiring active `<exclude domain="file|sharedpref" path="exact_secrets"/>` elements inside `<full-backup-content>` or inside both `<cloud-backup>` and `<device-transfer>` for `<data-extraction-rules>`, with regression tests in `secrets/tests/seeded.rs`.
 **Systems:** secrets (`secrets/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1,6 +1,7 @@
 # `grants`: `AppGrantPolicy::resolve` ignores `limits` ceilings and `diff_resolved` omits `app_secret_presence`, new `allowImporters`, and removed `limits`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Enforced `CarrierBudgetSpec::is_within_ceiling` for package limits in `AppGrantPolicy::resolve` and for app and package limits in `validate_ota_ceiling` via `StoreCeiling::limits`, and extended `diff_resolved` in `grants/src/policy.rs` to report `app_secret_presence` changes, newly added or removed package `allowImporters`, and removed package `limits` with accurate `requires_human_approval()`, backed by regression tests in `grants/src/policy_tests.rs`.
 **Systems:** grants (`grants/src/policy.rs`)
 **Author:** audit
 **Date:** 2026-12-11

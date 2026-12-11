@@ -676,6 +676,42 @@ mod platform {
                 Err(error) => Err(error.into()),
             }
         }
+
+        /// Open or create a verified `0600` flight lock file inside this pinned directory
+        /// with `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`, checking owner, link count, mode, and ACLs.
+        pub(in crate::file) fn open_flight_marker(&self, name: &str) -> io::Result<File> {
+            self.open_marker(name)
+        }
+
+        /// List regular filenames matching prefix and suffix in this pinned directory.
+        pub(in crate::file) fn list_prefixed_entries(
+            &self,
+            prefix: &str,
+            suffix: &str,
+        ) -> io::Result<Vec<String>> {
+            let mut names = Vec::new();
+            let dir = self.pin()?;
+            for entry in fs::Dir::read_from(&dir)? {
+                let entry = entry?;
+                if let Ok(name) = std::str::from_utf8(entry.file_name().to_bytes()) {
+                    if name.starts_with(prefix) && name.ends_with(suffix) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            Ok(names)
+        }
+
+        /// Remove `name` only if it still refers to the same inode as `held` (avoiding unlinking
+        /// a replaced file if another holder raced), and ignore `ENOENT`.
+        pub(in crate::file) fn remove_if_same(&self, name: &str, held: &File) -> io::Result<()> {
+            let expected = unix_identity(&held.metadata()?);
+            match fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(entry) if stat_identity(&entry) == expected => self.remove(name),
+                Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        }
     }
 
     fn make_private(
@@ -1172,6 +1208,39 @@ mod platform {
 
         pub(in crate::file) fn remove(&self, name: &str) -> io::Result<()> {
             remove_file(&self.entry(name)?)
+        }
+
+        pub(in crate::file) fn open_flight_marker(&self, name: &str) -> io::Result<File> {
+            self.open_marker(name)
+        }
+
+        pub(in crate::file) fn list_prefixed_entries(
+            &self,
+            prefix: &str,
+            suffix: &str,
+        ) -> io::Result<Vec<String>> {
+            let mut names = Vec::new();
+            for entry in fs::read_dir(&self.path)? {
+                let entry = entry?;
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with(prefix) && name.ends_with(suffix) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            Ok(names)
+        }
+
+        pub(in crate::file) fn remove_if_same(&self, name: &str, held: &File) -> io::Result<()> {
+            let path = self.entry(name)?;
+            match fs::OpenOptions::new().read(true).open(&path) {
+                Ok(current) if file_identity(&current)? == file_identity(held)? => {
+                    remove_file(&path)
+                }
+                Ok(_) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
         }
     }
 

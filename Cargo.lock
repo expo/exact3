@@ -1248,6 +1248,7 @@ dependencies = [
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
  "tempfile",
  "ureq",

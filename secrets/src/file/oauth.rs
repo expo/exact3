@@ -242,22 +242,69 @@ impl LeasedBackend for OAuthFileStore {
         self.lease_until(Instant::now(), lock_file, Directory::open, File::sync_all)
     }
 
-    /// An exclusive lock on the flight's own file, taken once: the platform lets it go with
-    /// the file, or with its process. The file stays, so every holder locks one file.
+    /// An exclusive lock on the flight's own verified file inside the pinned store root,
+    /// taken once: the platform lets it go with the file, or with its process. Superseded
+    /// revision flight files (`*.r<rev>~`) for the same binding are pruned while unlocked.
     fn try_flight(&self, name: &str) -> Result<Flight, SecretError> {
         check_name(name)?;
+        let root = &self.backend.dir;
+        if !check_entry(root, true)? {
+            create_private_dir(root, &mut File::sync_all)?;
+        }
+        let parent = Directory::open(root)?;
+        #[cfg(unix)]
+        parent.check_credential_parent(OAUTH_DIR.as_ref())?;
         let [prefix, suffix] = FLIGHT_FILE;
-        let path = self.backend.dir.join(format!("{prefix}{name}{suffix}"));
-        let mut options = File::options();
-        options.read(true).write(true).create(true).truncate(false);
+        let file_name = format!("{prefix}{name}{suffix}");
+        let file = parent.open_flight_marker(&file_name)?;
+        lock_file(&file, Instant::now())?;
+        // Re-verify the opened inode is still linked at `file_name` inside the pinned root
+        // so concurrent cleanup of another holder cannot split the lock across two inodes.
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            let reopened = parent.open_flight_marker(&file_name)?;
+            if file_identity(&reopened)? != file_identity(&file)? {
+                return Err(SecretError::Busy);
+            }
         }
-        let file = options.open(path)?;
-        lock_file(&file, Instant::now())?;
+        prune_superseded_flights(&parent, name);
         Ok(Flight::new(file))
+    }
+}
+
+/// Remove unlocked superseded revision flight files (`.flight-<binding>.r<older>~`)
+/// so repeated sign-ins do not accumulate stale `.flight-*` entries unboundedly.
+fn prune_superseded_flights(parent: &Directory, current_name: &str) {
+    let Some((binding_prefix, rev_str)) = current_name.rsplit_once(".r") else {
+        return;
+    };
+    let Ok(current_rev) = rev_str.parse::<u64>() else {
+        return;
+    };
+    let [prefix, suffix] = FLIGHT_FILE;
+    let family_prefix = format!("{prefix}{binding_prefix}.r");
+    let Ok(entries) = parent.list_prefixed_entries(&family_prefix, suffix) else {
+        return;
+    };
+    for entry in entries {
+        let Some(middle) = entry
+            .strip_prefix(&family_prefix)
+            .and_then(|s| s.strip_suffix(suffix))
+        else {
+            continue;
+        };
+        let Ok(rev) = middle.parse::<u64>() else {
+            continue;
+        };
+        if rev >= current_rev {
+            continue;
+        }
+        // Only delete an older flight file if nobody holds its lock right now.
+        if let Ok(candidate) = parent.open_flight_marker(&entry) {
+            if lock_file(&candidate, Instant::now()).is_ok() {
+                let _ = parent.remove_if_same(&entry, &candidate);
+            }
+        }
     }
 }
 

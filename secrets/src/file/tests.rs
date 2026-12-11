@@ -1393,3 +1393,65 @@ fn a_file_flight_excludes_every_handle_apart_from_the_lease_until_it_drops() {
         Some("secret EINVAL: ")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn try_flight_checks_parent_and_leaf_hardening_and_prunes_superseded_revisions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = private_tempdir();
+    let root = temp.path().join("secrets");
+    let store = open(&root);
+    store
+        .lease()
+        .unwrap()
+        .write_credential("auth.session", Some("x"))
+        .unwrap();
+
+    // Superseded revision flight files for the same binding are pruned when a newer revision runs.
+    drop(store.try_flight("auth.flight.0123456789abcdef.r1").unwrap());
+    drop(store.try_flight("auth.flight.0123456789abcdef.r2").unwrap());
+    assert!(root
+        .join(".flight-auth.flight.0123456789abcdef.r2~")
+        .exists());
+    assert!(!root
+        .join(".flight-auth.flight.0123456789abcdef.r1~")
+        .exists());
+
+    // An actively held older revision flight is NOT deleted while held.
+    let held_r2 = store.try_flight("auth.flight.0123456789abcdef.r2").unwrap();
+    drop(store.try_flight("auth.flight.0123456789abcdef.r3").unwrap());
+    assert!(root
+        .join(".flight-auth.flight.0123456789abcdef.r2~")
+        .exists());
+    drop(held_r2);
+    drop(store.try_flight("auth.flight.0123456789abcdef.r4").unwrap());
+    assert!(!root
+        .join(".flight-auth.flight.0123456789abcdef.r2~")
+        .exists());
+    assert!(!root
+        .join(".flight-auth.flight.0123456789abcdef.r3~")
+        .exists());
+    assert!(root
+        .join(".flight-auth.flight.0123456789abcdef.r4~")
+        .exists());
+
+    // Pre-existing permissive flight leaf (mode 0644) is refused.
+    let bad_leaf = root.join(".flight-auth.flight.badmode~");
+    fs::write(&bad_leaf, b"").unwrap();
+    fs::set_permissions(&bad_leaf, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store.try_flight("auth.flight.badmode").is_err());
+
+    // Hard-linked flight leaf (nlink > 1) is refused.
+    let linked_a = root.join(".flight-auth.flight.linked~");
+    let linked_b = root.join("other-link");
+    fs::write(&linked_a, b"").unwrap();
+    fs::set_permissions(&linked_a, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&linked_a, &linked_b).unwrap();
+    assert!(store.try_flight("auth.flight.linked").is_err());
+
+    // Group-writable root directory fails parent hardening check.
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o720)).unwrap();
+    assert!(store.try_flight("auth.flight.parentcheck").is_err());
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+}

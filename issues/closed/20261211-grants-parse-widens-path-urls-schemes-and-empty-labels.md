@@ -1,6 +1,7 @@
 # `grants`: `GrantSet::parse` and `policy_parse` silently widen path-scoped URLs, admit non-HTTP `net.fetch` schemes, and accept empty-label hosts
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added strict origin-grant parsing (`origin_grant`) refusing non-empty paths, queries, and fragments in `GrantSet::parse` and `policy_parse`, restricted `net.fetch` origin and subdomain grants to `http`/`https`, and rejected hostnames with empty DNS labels in `origin`, `host_strictly_under`, `is_local_domain_suffix`, and `is_local_network`, with regression tests in `grants/src/lib.rs`, `grants/src/subsumes.rs`, and `grants/src/policy_tests.rs`.
 **Systems:** grants (`grants/src/lib.rs`, `grants/src/policy_parse.rs`, `grants/src/subsumes.rs`, `grants/src/local.rs`)
 **Author:** audit
 **Date:** 2026-12-11

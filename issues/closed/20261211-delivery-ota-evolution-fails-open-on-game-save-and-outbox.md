@@ -1,6 +1,7 @@
 # `delivery`: `check_beta_ota_evolution` and `check_ga_ota_evolution` fail open on removed/added `game_save` and `outbox_ops`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `check_optional_range` in `delivery/src/evolution.rs` and used it across `check_beta_ota_evolution` and `check_pair_readable` (`check_ga_ota_evolution`) so removing `game_save` or `outbox_ops` returns `RemovedPersistedSurface`, adding a new `game_save` or `outbox_ops` absent from recovery returns `RequiresStagedRecovery`, and non-sourced collections validate `outbox_ops` evolution in Beta, with regression tests in `delivery/tests/evolution.rs`.
 **Systems:** delivery (`delivery/src/evolution.rs`), cli (`cli/src/ops/release.rs`)
 **Author:** audit
 **Date:** 2026-12-11

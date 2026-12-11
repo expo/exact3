@@ -1,6 +1,7 @@
 # `auth/oauth`: Halfway failure in `commit_login` after writing tombstone wedges `AuthSessionController`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `AuthSessionController::commit_login` and `retry_unlock` in `auth/oauth/src/session.rs` to arm `self.fence = Some(Fence::Record)` whenever staging `access_key`, `refresh_key`, or the final `SESSION` commit fails after writing a first-login tombstone, and to reconcile pending tombstone cleanup in `retry_unlock()`, preventing controller wedging while preserving durable recovery semantics; added regression tests in `auth/oauth/tests/session/storage_regressions.rs`.
 **Systems:** auth (`auth/oauth/src/session.rs`)
 **Author:** audit
 **Date:** 2026-12-11

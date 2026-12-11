@@ -19,9 +19,12 @@ mod tests;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+#[cfg(not(unix))]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,24 +75,54 @@ pub struct SecretScope {
 
 impl SecretScope {
     pub fn canonical_target_name(&self, key: &str) -> Result<String, SecretStoreError> {
-        if self.app_id.trim().is_empty()
-            || key.trim().is_empty()
-            || key.contains(['\0', '\n', '\r'])
-        {
-            return Err(SecretStoreError::InvalidKey {
-                reason: "app_id and secret key must be non-empty without control characters".into(),
-            });
-        }
-        let mut parts = vec!["exact".to_string(), self.app_id.clone()];
+        validate_scope_component("app_id", &self.app_id)?;
         if let Some(group) = &self.app_group {
-            parts.push(format!("group:{group}"));
+            validate_scope_component("app_group", group)?;
         }
         if let Some(drive) = &self.drive_scope {
-            parts.push(format!("drive:{drive}"));
+            validate_scope_component("drive_scope", drive)?;
         }
-        parts.push(key.to_string());
-        Ok(parts.join("/"))
+        validate_scope_component("secret key", key)?;
+        // Unambiguously encode every tuple field in fixed positions so no two distinct
+        // `(app_id, app_group, drive_scope, key)` tuples can ever collide.
+        let app = encode_target_segment(&self.app_id);
+        let group = self
+            .app_group
+            .as_deref()
+            .map(|g| format!("some:{}", encode_target_segment(g)))
+            .unwrap_or_else(|| "none".to_string());
+        let drive = self
+            .drive_scope
+            .as_deref()
+            .map(|d| format!("some:{}", encode_target_segment(d)))
+            .unwrap_or_else(|| "none".to_string());
+        let key_enc = encode_target_segment(key);
+        Ok(format!(
+            "exact/v2/app:{app}/group:{group}/drive:{drive}/key:{key_enc}"
+        ))
     }
+}
+
+fn validate_scope_component(label: &str, value: &str) -> Result<(), SecretStoreError> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        return Err(SecretStoreError::InvalidKey {
+            reason: format!("{label} must be non-empty without control characters"),
+        });
+    }
+    Ok(())
+}
+
+fn encode_target_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Probe result describing the host OS protected credential store (LLP 1172.009 E5).
@@ -162,6 +195,7 @@ impl ChecksummedSlot {
 pub struct JournaledFileFallback {
     dir: PathBuf,
     lock: Mutex<()>,
+    next_tmp: AtomicU64,
 }
 
 impl JournaledFileFallback {
@@ -170,40 +204,57 @@ impl JournaledFileFallback {
         Ok(Self {
             dir,
             lock: Mutex::new(()),
+            next_tmp: AtomicU64::new(0),
         })
     }
 
-    fn slot_path(&self, index: u8) -> PathBuf {
-        self.dir.join(format!("secrets.slot{index}.json"))
-    }
-
-    fn journal_path(&self) -> PathBuf {
-        self.dir.join("fallback.journal.jsonl")
-    }
-
-    fn read_slot(&self, index: u8) -> Result<Option<ChecksummedSlot>, SecretStoreError> {
-        let path = self.slot_path(index);
-        if !path.exists() {
-            return Ok(None);
+    fn slot_name(index: u8) -> &'static str {
+        match index {
+            0 => "secrets.slot0.json",
+            _ => "secrets.slot1.json",
         }
-        refuse_symlink(&path)?;
-        let mut file = open_nofollow_read(&path)?;
+    }
+
+    fn journal_name() -> &'static str {
+        "fallback.journal.jsonl"
+    }
+
+    fn lock_file_name() -> &'static str {
+        ".fallback.lock"
+    }
+
+    fn open_dir_locked(&self) -> Result<(File, File), SecretStoreError> {
+        let dir_file = open_private_dir_fd(&self.dir)?;
+        let lock_file = open_dir_lock(&dir_file, &self.dir, Self::lock_file_name())?;
+        Ok((dir_file, lock_file))
+    }
+
+    fn read_slot_in(
+        &self,
+        dir_fd: &File,
+        index: u8,
+    ) -> Result<(bool, Option<ChecksummedSlot>), SecretStoreError> {
+        let name = Self::slot_name(index);
+        let Some(mut file) = open_nofollow_read_in(dir_fd, &self.dir, name)? else {
+            return Ok((false, None));
+        };
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(io_err)?;
         if bytes.is_empty() {
-            return Ok(None);
+            return Ok((true, None));
         }
         match serde_json::from_slice::<ChecksummedSlot>(&bytes) {
-            Ok(slot) if slot.verify() => Ok(Some(slot)),
-            _ => Ok(None),
+            Ok(slot) if slot.verify() => Ok((true, Some(slot))),
+            _ => Ok((true, None)),
         }
     }
 
-    fn load_latest_locked(&self) -> Result<(u64, BTreeMap<String, String>), SecretStoreError> {
-        let s0 = self.read_slot(0)?;
-        let s1 = self.read_slot(1)?;
-        let raw0 = self.slot_path(0).exists();
-        let raw1 = self.slot_path(1).exists();
+    fn load_latest_locked(
+        &self,
+        dir_fd: &File,
+    ) -> Result<(u64, BTreeMap<String, String>), SecretStoreError> {
+        let (raw0, s0) = self.read_slot_in(dir_fd, 0)?;
+        let (raw1, s1) = self.read_slot_in(dir_fd, 1)?;
         match (s0, s1) {
             (Some(a), Some(b)) => {
                 if b.seq >= a.seq {
@@ -222,14 +273,16 @@ impl JournaledFileFallback {
     }
 
     pub fn read(&self, target_name: &str) -> Result<Option<String>, SecretStoreError> {
-        let _guard = self.lock.lock().unwrap();
-        let (_, entries) = self.load_latest_locked()?;
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir_fd, _flock) = self.open_dir_locked()?;
+        let (_, entries) = self.load_latest_locked(&dir_fd)?;
         Ok(entries.get(target_name).cloned())
     }
 
     pub fn write(&self, target_name: &str, value: Option<&str>) -> Result<(), SecretStoreError> {
-        let _guard = self.lock.lock().unwrap();
-        let (seq, mut entries) = self.load_latest_locked()?;
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir_fd, _flock) = self.open_dir_locked()?;
+        let (seq, mut entries) = self.load_latest_locked(&dir_fd)?;
         let next_seq = seq.checked_add(1).ok_or_else(|| SecretStoreError::Io {
             message: "secret sequence overflow".into(),
         })?;
@@ -243,12 +296,13 @@ impl JournaledFileFallback {
         }
         let slot = ChecksummedSlot::new(next_seq, entries);
         let slot_index = (next_seq % 2) as u8;
-        let path = self.slot_path(slot_index);
-        refuse_symlink(&path)?;
+        let slot_name = Self::slot_name(slot_index);
+        refuse_symlink_in(&dir_fd, &self.dir, slot_name)?;
         let bytes = serde_json::to_vec(&slot).map_err(|e| SecretStoreError::Io {
             message: e.to_string(),
         })?;
-        write_private_synced(&path, &bytes, false)?;
+        let tmp_seq = self.next_tmp.fetch_add(1, Ordering::Relaxed);
+        write_atomic_private_in(&dir_fd, &self.dir, slot_name, &bytes, tmp_seq)?;
 
         // Append fallback audit record to journal (never logs secret value!).
         let target_hash = hex_lower(&Sha256::digest(target_name.as_bytes()));
@@ -265,19 +319,20 @@ impl JournaledFileFallback {
             message: e.to_string(),
         })?;
         line.push('\n');
-        write_private_synced(&self.journal_path(), line.as_bytes(), true)?;
-        sync_dir(&self.dir)?;
+        append_private_synced_in(&dir_fd, &self.dir, Self::journal_name(), line.as_bytes())?;
+        sync_dir_fd(&dir_fd)?;
         Ok(())
     }
 
     pub fn read_journal(&self) -> Result<Vec<FallbackJournalEvent>, SecretStoreError> {
-        let _guard = self.lock.lock().unwrap();
-        let path = self.journal_path();
-        if !path.exists() {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir_fd, _flock) = self.open_dir_locked()?;
+        let Some(mut file) = open_nofollow_read_in(&dir_fd, &self.dir, Self::journal_name())?
+        else {
             return Ok(vec![]);
-        }
-        refuse_symlink(&path)?;
-        let text = fs::read_to_string(&path).map_err(io_err)?;
+        };
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(io_err)?;
         text.lines()
             .filter(|l| !l.trim().is_empty())
             .map(|l| {
@@ -370,24 +425,139 @@ impl<B: OsCredentialBackend> DesktopSecretStore<B> {
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<(), SecretStoreError> {
-    if dir.exists() {
-        refuse_symlink(dir)?;
-        if !dir.is_dir() {
-            return Err(SecretStoreError::Io {
-                message: format!("{} is not a directory", dir.display()),
-            });
-        }
-    } else {
-        fs::create_dir_all(dir).map_err(io_err)?;
-    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io_err)?;
+        use std::os::unix::fs::DirBuilderExt;
+        match fs::symlink_metadata(dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(SecretStoreError::SymlinkRefused {
+                    path: dir.to_path_buf(),
+                });
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(SecretStoreError::Io {
+                    message: format!("{} is not a directory", dir.display()),
+                });
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut builder = fs::DirBuilder::new();
+                builder.recursive(true).mode(0o700);
+                builder.create(dir).map_err(io_err)?;
+            }
+            Err(e) => return Err(io_err(e)),
+        }
+        let dir_fd = open_private_dir_fd(dir)?;
+        rustix::fs::fchmod(
+            &dir_fd,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR | rustix::fs::Mode::XUSR,
+        )
+        .map_err(|e| io_err(std::io::Error::from(e)))?;
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        if dir.exists() {
+            refuse_symlink(dir)?;
+            if !dir.is_dir() {
+                return Err(SecretStoreError::Io {
+                    message: format!("{} is not a directory", dir.display()),
+                });
+            }
+        } else {
+            fs::create_dir_all(dir).map_err(io_err)?;
+        }
+        Ok(())
+    }
 }
 
+#[cfg(unix)]
+fn open_private_dir_fd(dir: &Path) -> Result<File, SecretStoreError> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::open(dir, flags, Mode::empty()) {
+        Ok(fd) => Ok(File::from(fd)),
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => {
+            if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+                Err(SecretStoreError::SymlinkRefused {
+                    path: dir.to_path_buf(),
+                })
+            } else {
+                Err(SecretStoreError::Io {
+                    message: format!("{} is not a directory", dir.display()),
+                })
+            }
+        }
+        Err(e) => Err(io_err(std::io::Error::from(e))),
+    }
+}
+
+#[cfg(not(unix))]
+fn open_private_dir_fd(dir: &Path) -> Result<File, SecretStoreError> {
+    refuse_symlink(dir)?;
+    File::open(dir).map_err(io_err)
+}
+
+#[cfg(unix)]
+fn open_dir_lock(dir_fd: &File, dir: &Path, name: &str) -> Result<File, SecretStoreError> {
+    use rustix::fs::{flock, FlockOperation, Mode, OFlags};
+    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mode = Mode::RUSR | Mode::WUSR;
+    let file = match rustix::fs::openat(dir_fd, name, flags, mode) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::LOOP) => {
+            return Err(SecretStoreError::SymlinkRefused {
+                path: dir.join(name),
+            });
+        }
+        Err(e) => return Err(io_err(std::io::Error::from(e))),
+    };
+    let meta = file.metadata().map_err(io_err)?;
+    if !meta.is_file() {
+        return Err(SecretStoreError::Io {
+            message: format!("{} is not a regular file", dir.join(name).display()),
+        });
+    }
+    rustix::fs::fchmod(&file, mode).map_err(|e| io_err(std::io::Error::from(e)))?;
+    flock(&file, FlockOperation::LockExclusive).map_err(|e| io_err(std::io::Error::from(e)))?;
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_dir_lock(_dir_fd: &File, dir: &Path, name: &str) -> Result<File, SecretStoreError> {
+    let path = dir.join(name);
+    refuse_symlink(&path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(io_err)?;
+    file.lock().map_err(io_err)?;
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn refuse_symlink_in(dir_fd: &File, dir: &Path, name: &str) -> Result<(), SecretStoreError> {
+    use rustix::fs::{AtFlags, FileType};
+    match rustix::fs::statat(dir_fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+            Err(SecretStoreError::SymlinkRefused {
+                path: dir.join(name),
+            })
+        }
+        Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(e) => Err(io_err(std::io::Error::from(e))),
+    }
+}
+
+#[cfg(not(unix))]
+fn refuse_symlink_in(_dir_fd: &File, dir: &Path, name: &str) -> Result<(), SecretStoreError> {
+    refuse_symlink(&dir.join(name))
+}
+
+#[cfg(not(unix))]
 fn refuse_symlink(path: &Path) -> Result<(), SecretStoreError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(SecretStoreError::SymlinkRefused {
@@ -399,44 +569,180 @@ fn refuse_symlink(path: &Path) -> Result<(), SecretStoreError> {
     }
 }
 
-fn open_nofollow_read(path: &Path) -> Result<File, SecretStoreError> {
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+#[cfg(unix)]
+fn open_nofollow_read_in(
+    dir_fd: &File,
+    dir: &Path,
+    name: &str,
+) -> Result<Option<File>, SecretStoreError> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    match rustix::fs::openat(dir_fd, name, flags, Mode::empty()) {
+        Ok(fd) => {
+            let file = File::from(fd);
+            if !file.metadata().map_err(io_err)?.is_file() {
+                return Err(SecretStoreError::Io {
+                    message: format!("{} is not a regular file", dir.join(name).display()),
+                });
+            }
+            Ok(Some(file))
+        }
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(rustix::io::Errno::LOOP) => Err(SecretStoreError::SymlinkRefused {
+            path: dir.join(name),
+        }),
+        Err(e) => Err(io_err(std::io::Error::from(e))),
     }
-    opts.open(path).map_err(io_err)
 }
 
-fn write_private_synced(path: &Path, bytes: &[u8], append: bool) -> Result<(), SecretStoreError> {
-    let mut opts = OpenOptions::new();
-    opts.create(true);
-    if append {
-        opts.append(true);
-    } else {
-        opts.write(true).truncate(true);
+#[cfg(not(unix))]
+fn open_nofollow_read_in(
+    _dir_fd: &File,
+    dir: &Path,
+    name: &str,
+) -> Result<Option<File>, SecretStoreError> {
+    let path = dir.join(name);
+    refuse_symlink(&path)?;
+    match OpenOptions::new().read(true).open(&path) {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_err(e)),
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+}
+
+#[cfg(unix)]
+fn write_atomic_private_in(
+    dir_fd: &File,
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    seq: u64,
+) -> Result<(), SecretStoreError> {
+    use rustix::fs::{AtFlags, Mode, OFlags};
+    let mode = Mode::RUSR | Mode::WUSR;
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let pid = std::process::id();
+    let mut opened = None;
+    for attempt in 0..64u32 {
+        let tmp_name = format!(".{name}.{pid}.{seq}.{attempt}.tmp");
+        match rustix::fs::openat(dir_fd, &tmp_name, flags, mode) {
+            Ok(fd) => {
+                opened = Some((tmp_name, File::from(fd)));
+                break;
+            }
+            Err(rustix::io::Errno::EXIST) => continue,
+            Err(e) => return Err(io_err(std::io::Error::from(e))),
+        }
     }
-    let mut file = opts.open(path).map_err(io_err)?;
+    let (tmp_name, mut file) = opened.ok_or_else(|| SecretStoreError::Io {
+        message: "unable to allocate unique temporary slot file".into(),
+    })?;
+    let write_res = (|| -> Result<(), SecretStoreError> {
+        rustix::fs::fchmod(&file, mode).map_err(|e| io_err(std::io::Error::from(e)))?;
+        file.write_all(bytes).map_err(io_err)?;
+        file.sync_all().map_err(io_err)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = rustix::fs::unlinkat(dir_fd, &tmp_name, AtFlags::empty());
+        return Err(err);
+    }
+    drop(file);
+    refuse_symlink_in(dir_fd, dir, name)?;
+    if let Err(err) = rustix::fs::renameat(dir_fd, &tmp_name, dir_fd, name) {
+        let _ = rustix::fs::unlinkat(dir_fd, &tmp_name, AtFlags::empty());
+        return Err(io_err(std::io::Error::from(err)));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn write_atomic_private_in(
+    _dir_fd: &File,
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    seq: u64,
+) -> Result<(), SecretStoreError> {
+    let pid = std::process::id();
+    let tmp_path = dir.join(format!(".{name}.{pid}.{seq}.tmp"));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .map_err(io_err)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(err));
+    }
+    drop(file);
+    let dest = dir.join(name);
+    refuse_symlink(&dest)?;
+    if let Err(err) = fs::rename(&tmp_path, &dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(err));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn append_private_synced_in(
+    dir_fd: &File,
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), SecretStoreError> {
+    use rustix::fs::{Mode, OFlags};
+    let mode = Mode::RUSR | Mode::WUSR;
+    let flags =
+        OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut file = match rustix::fs::openat(dir_fd, name, flags, mode) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::LOOP) => {
+            return Err(SecretStoreError::SymlinkRefused {
+                path: dir.join(name),
+            });
+        }
+        Err(e) => return Err(io_err(std::io::Error::from(e))),
+    };
+    if !file.metadata().map_err(io_err)?.is_file() {
+        return Err(SecretStoreError::Io {
+            message: format!("{} is not a regular file", dir.join(name).display()),
+        });
+    }
+    rustix::fs::fchmod(&file, mode).map_err(|e| io_err(std::io::Error::from(e)))?;
     file.write_all(bytes).map_err(io_err)?;
     file.sync_all().map_err(io_err)?;
     Ok(())
 }
 
-fn sync_dir(dir: &Path) -> Result<(), SecretStoreError> {
+#[cfg(not(unix))]
+fn append_private_synced_in(
+    _dir_fd: &File,
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), SecretStoreError> {
+    let path = dir.join(name);
+    refuse_symlink(&path)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(io_err)?;
+    file.write_all(bytes).map_err(io_err)?;
+    file.sync_all().map_err(io_err)?;
+    Ok(())
+}
+
+fn sync_dir_fd(dir_fd: &File) -> Result<(), SecretStoreError> {
     #[cfg(unix)]
     {
-        File::open(dir).and_then(|f| f.sync_all()).map_err(io_err)?;
+        dir_fd.sync_all().map_err(io_err)?;
     }
     #[cfg(not(unix))]
     {
-        let _ = dir;
+        let _ = dir_fd;
     }
     Ok(())
 }

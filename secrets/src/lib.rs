@@ -429,14 +429,170 @@ pub const ANDROID_SECRETS_STORE_PATH: &str = "exact_secrets";
 /// Verify that an Android backup-rules XML (`fullBackupContent` / `dataExtractionRules`)
 /// explicitly excludes `exact_secrets` from cloud backup and device transfer.
 pub fn verify_android_backup_exclusion(xml: &str) -> Result<(), SecretError> {
-    let has_exclude = xml.contains("<exclude")
-        && xml.contains(ANDROID_SECRETS_STORE_PATH)
-        && (xml.contains("domain=\"file\"") || xml.contains("domain=\"sharedpref\""));
-    if has_exclude {
+    let cleaned = strip_xml_comments(xml)?;
+    let has_data_extraction_rules = has_open_tag(&cleaned, "data-extraction-rules")
+        || has_open_tag(&cleaned, "cloud-backup")
+        || has_open_tag(&cleaned, "device-transfer");
+    let valid = if has_data_extraction_rules {
+        section_excludes_secrets(&cleaned, "cloud-backup")
+            && section_excludes_secrets(&cleaned, "device-transfer")
+    } else if has_open_tag(&cleaned, "full-backup-content") {
+        section_excludes_secrets(&cleaned, "full-backup-content")
+    } else {
+        false
+    };
+    if valid {
         Ok(())
     } else {
         Err(SecretError::Unavailable(format!(
-            "Android backup configuration omits <exclude ... path=\"{ANDROID_SECRETS_STORE_PATH}\"/>"
+            "Android backup configuration omits active <exclude domain=\"file|sharedpref\" path=\"{ANDROID_SECRETS_STORE_PATH}\"/> rules"
         )))
     }
+}
+
+fn strip_xml_comments(xml: &str) -> Result<String, SecretError> {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        let Some(end) = after.find("-->") else {
+            return Err(SecretError::Unavailable(
+                "Android backup configuration contains an unterminated XML comment".into(),
+            ));
+        };
+        rest = &after[end + 3..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn has_open_tag(xml: &str, name: &str) -> bool {
+    parse_xml_tags(xml)
+        .into_iter()
+        .any(|tag| !tag.closing && tag.name == name)
+}
+
+fn section_excludes_secrets(xml: &str, section: &str) -> bool {
+    let mut depth = 0usize;
+    for tag in parse_xml_tags(xml) {
+        if tag.name == section {
+            if tag.closing {
+                depth = depth.saturating_sub(1);
+            } else if !tag.self_closing {
+                depth += 1;
+            }
+            continue;
+        }
+        if depth > 0
+            && !tag.closing
+            && tag.name == "exclude"
+            && tag
+                .attr("domain")
+                .is_some_and(|d| matches!(d, "file" | "sharedpref"))
+            && tag.attr("path").is_some_and(|p| {
+                p == ANDROID_SECRETS_STORE_PATH
+                    || p == format!("./{ANDROID_SECRETS_STORE_PATH}")
+                    || p == format!("{ANDROID_SECRETS_STORE_PATH}/")
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+struct XmlTag<'a> {
+    name: &'a str,
+    closing: bool,
+    self_closing: bool,
+    attrs: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> XmlTag<'a> {
+    fn attr(&self, key: &str) -> Option<&'a str> {
+        self.attrs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+}
+
+fn parse_xml_tags(xml: &str) -> Vec<XmlTag<'_>> {
+    let mut tags = Vec::new();
+    let bytes = xml.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let Some(rel_start) = xml[i..].find('<') else {
+            break;
+        };
+        let start = i + rel_start + 1;
+        // Skip processing instructions (`<?...?>`) and declarations (`<!...>`).
+        if matches!(bytes.get(start), Some(b'?' | b'!')) {
+            i = start + 1;
+            continue;
+        }
+        // Locate closing `>` outside quoted attribute values.
+        let mut j = start;
+        let mut quote: Option<u8> = None;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            break;
+        }
+        let raw = xml[start..j].trim();
+        i = j + 1;
+        if raw.is_empty() {
+            continue;
+        }
+        let closing = raw.starts_with('/');
+        let self_closing = !closing && raw.ends_with('/');
+        let inner = raw.strip_prefix('/').unwrap_or(raw);
+        let inner = inner.strip_suffix('/').unwrap_or(inner).trim();
+        let name_end = inner
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(inner.len());
+        let name = &inner[..name_end];
+        if name.is_empty() {
+            continue;
+        }
+        let mut attrs = Vec::new();
+        if !closing {
+            let mut rest = inner[name_end..].trim_start();
+            while !rest.is_empty() {
+                let Some(eq) = rest.find('=') else {
+                    break;
+                };
+                let key = rest[..eq].trim();
+                let after_eq = rest[eq + 1..].trim_start();
+                let Some(q) = after_eq.chars().next().filter(|&c| c == '"' || c == '\'') else {
+                    break;
+                };
+                let val_rest = &after_eq[q.len_utf8()..];
+                let Some(val_end) = val_rest.find(q) else {
+                    break;
+                };
+                let val = &val_rest[..val_end];
+                if !key.is_empty() {
+                    attrs.push((key, val));
+                }
+                rest = val_rest[val_end + q.len_utf8()..].trim_start();
+            }
+        }
+        tags.push(XmlTag {
+            name,
+            closing,
+            self_closing,
+            attrs,
+        });
+    }
+    tags
 }

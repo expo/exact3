@@ -844,6 +844,7 @@ grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust fl
   [1331, "Add immutable per-head hash-chained signed release catalog, publish/withdraw derivation, exact-bootstrap --releases, cohort resolution, and W1 seeded tests (LLP 1242 D5)."],
   [2, "Migrate toolchain/web-bake contract overlay compilation onto explicit contract::CompileSession (P12, LLP 1243.003 D1)."],
   [238, "Extract PreparedOriginTrust::install into toolchain/src/trust_publish_install.rs (bringing trust_publish_origin.rs under 1,500 lines) with a test-only durable-operation observer and two-axis crash-image/error-return cut matrix (LLP 1247.003)."],
+  [75, "Harden origin URL host, port, and literal loopback validation in toolchain/src/http.rs."],
 ]
 
 [[piece]]
@@ -1361,7 +1362,7 @@ check = "cargo test -p exact-secrets --features desktop"
 seeded = "cargo test -p exact-secrets --features desktop seeded_"
 interface = "secrets/src/lib.rs"
 ceiling = 1500
-grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"], [414, "Consolidate modules/desktop-secrets into feature-gated secrets::desktop (moved from modules, zero net source growth)"], [-222, "Retire unused secrets/broker feature (decoupling exact-secrets from retired exact-data and exact-data-seam)"]]
+grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"], [414, "Consolidate modules/desktop-secrets into feature-gated secrets::desktop (moved from modules, zero net source growth)"], [-222, "Retire unused secrets/broker feature (decoupling exact-secrets from retired exact-data and exact-data-seam)"], [503, "Percent-encode SecretScope canonical names, parse Android backup-exclusion XML cleanly, harden JournaledFileFallback locking/atomic writes and OAuthFileStore::try_flight pinning/cleanup, and validate Windows blob bounds/UTF-8."]]
 
 [[piece]]
 path = "fs"
@@ -1529,6 +1530,7 @@ grow = [
   [19, "Bound quarantine-*.json reads with read_bounded and reuse unchanged embedded assets during OTA blob staging (LLP 1245 Wave 1)."],
   [76, "Add Format-7 PlanFormatContract / PlanTableRequirements fail-closed OTA table-set and optional-table-digest admission in delivery/src/{evolution,lib}.rs (LLP 1248 Wave 4)."],
   [30, "Preserve closed boot stage across HostSession suspend/resume without mutating state before crash-marker checks."],
+  [108, "Fail closed on removed/added game_save and outbox_ops in OTA evolution checks, cap bundle JSON size, enforce lowercase unique hex digests, and harden origin URL validation."],
 ]
 
 [[piece]]
@@ -1553,6 +1555,7 @@ grow = [
   [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
   [6, "Name the scheme a system sign-in sheet waits on by the callback rule the configuration applies, for the Apple sheet's launch check (LLP 1172.009 E5)."],
   [11, "Reject control characters including CR/LF/NUL in OAuth clientId and scopes during AuthConfig validation."],
+  [15, "Arm Fence::Record on halfway commit_login failure after tombstone write and reconcile pending cleanup in retry_unlock."],
 ]
 
 [[piece]]
@@ -1567,6 +1570,7 @@ grow = [
   [6, "Tell a host whether the shown partition's writer answered its first read, whatever a refresh waits on, and which sign-in attempt is open, so it shows the account's rows behind an expired login and stops a retired attempt's token exchange (LLP 1172.026.006 §8)."],
   [29, "Persist and isolate per-account EXKP v2 kept answers under <base>/Accounts/<account_key>/kept.exkp in AccountDoor::inside and AccountDoor::hand_reply (LLP 1172.009 step 3)."],
   [7, "Forward opt-in RowPairConfig through auth_door::Product into Collecting::set_row_pairs (LLP 1251.000)."],
+  [91, "Write account kept files via unique O_CREAT|O_EXCL|O_NOFOLLOW 0600 temp files with file and parent-dir fsync."],
 ]
 
 [[piece]]

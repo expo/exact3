@@ -406,7 +406,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
     }
 
     pub fn retry_unlock(&mut self) -> Result<&AccountSnapshot, AuthError> {
-        if self.load_error.is_some() || self.fence.is_some() {
+        if self.load_error.is_some() || self.fence.is_some() || self.pending_cleanup().is_some() {
             return self.load_initial();
         }
         Ok(&self.snapshot)
@@ -700,8 +700,18 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         };
         let staged = write_confirmed(lease, &access_key, Some(&access));
         *write_attempted |= matches!(staged, Ok(()) | Err(AuthError::StorageIndeterminate));
-        staged?;
-        write_confirmed(lease, &refresh_key, tokens.refresh_token.as_deref())?;
+        if let Err(error) = staged {
+            if rollback.is_some() {
+                self.fence = Some(Fence::Record);
+            }
+            return Err(error);
+        }
+        if let Err(error) = write_confirmed(lease, &refresh_key, tokens.refresh_token.as_deref()) {
+            if rollback.is_some() {
+                self.fence = Some(Fence::Record);
+            }
+            return Err(error);
+        }
         let mut expiry = Ok(());
         let installed = lease.write_credential_if(SESSION, Some(&raw), &mut || {
             expiry = self.check_expiry(expires_at);
@@ -716,7 +726,12 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             }
             return Err(expiry.err().unwrap_or(AuthError::Storage));
         }
-        self.confirm_record(lease, installed.map(|_| ()), Fence::Record)?;
+        if let Err(error) = self.confirm_record(lease, installed.map(|_| ()), Fence::Record) {
+            if rollback.is_some() {
+                self.fence = Some(Fence::Record);
+            }
+            return Err(error);
+        }
         self.snapshot = snapshot;
         self.stored = Some(Stored::Login(login));
         if replacing {

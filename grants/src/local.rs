@@ -36,6 +36,9 @@ pub fn is_local_network(host: &str, loopback: bool) -> bool {
         return local_v4(address, loopback);
     }
     let name = host.strip_suffix('.').unwrap_or(&host);
+    if crate::subsumes::host_has_empty_label(name) {
+        return false;
+    }
     name.ends_with(".local") && name.len() > ".local".len() || loopback && name == "localhost"
 }
 

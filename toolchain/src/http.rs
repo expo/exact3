@@ -4,7 +4,6 @@ use rustix::fs::{Mode, OFlags};
 use std::{
     fs::File,
     io::{ErrorKind, Read},
-    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -119,26 +118,106 @@ pub fn validate_origin_url(base: &str, allow_loopback_http: bool) -> Result<()> 
         )
     };
     let (scheme, rest) = base.split_once("://").ok_or_else(invalid)?;
-    let authority = rest.split('/').next().unwrap_or_default();
+    let (authority, path_rest) = match rest.split_once('/') {
+        Some((a, p)) => (a, Some(p)),
+        None => (rest, None),
+    };
     if authority.is_empty()
         || authority.contains('@')
         || base.contains(['?', '#', '\\'])
         || base.chars().any(|c| c.is_control() || c.is_whitespace())
+        || path_rest.is_some_and(|p| p.bytes().any(|b| !valid_origin_path_byte(b)))
     {
         return Err(invalid());
     }
+    let (host, port) = split_origin_authority(authority).ok_or_else(invalid)?;
+    if port == Some(0) {
+        return Err(invalid());
+    }
     match scheme {
-        "https" => Ok(()),
-        "http"
-            if allow_loopback_http
-                && authority
-                    .parse::<SocketAddr>()
-                    .is_ok_and(|addr| addr.ip().is_loopback()) =>
-        {
-            Ok(())
-        }
+        "https" if is_valid_https_host(host) => Ok(()),
+        "http" if allow_loopback_http && (host == "127.0.0.1" || host == "[::1]") => Ok(()),
         _ => Err(invalid()),
     }
+}
+
+fn split_origin_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let (inside, tail) = after_open.split_once(']')?;
+        let host = &authority[..inside.len() + 2];
+        if inside.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        let port = match tail {
+            "" => None,
+            _ => Some(parse_origin_port(tail.strip_prefix(':')?)?),
+        };
+        Some((host, port))
+    } else if let Some((host, port_str)) = authority.split_once(':') {
+        if host.is_empty() || port_str.contains(':') {
+            return None;
+        }
+        Some((host, Some(parse_origin_port(port_str)?)))
+    } else {
+        Some((authority, None))
+    }
+}
+
+fn parse_origin_port(raw: &str) -> Option<u16> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u16>().ok()
+}
+
+fn is_valid_https_host(host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    if host.starts_with('[') && host.ends_with(']') {
+        return host[1..host.len() - 1]
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok();
+    }
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    !trimmed.is_empty()
+        && trimmed.len() <= 253
+        && trimmed.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+fn valid_origin_path_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'/' | b'-'
+                | b'.'
+                | b'_'
+                | b'~'
+                | b'%'
+                | b'!'
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'('
+                | b')'
+                | b'*'
+                | b'+'
+                | b','
+                | b';'
+                | b'='
+                | b':'
+                | b'@'
+        )
 }
 
 /// Fetches an optional resource at `url`, returning `Ok(None)` ONLY on confirmed

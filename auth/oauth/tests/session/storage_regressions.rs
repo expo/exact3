@@ -512,3 +512,52 @@ fn seeded_retryable_exchange_preserves_the_pending_verifier() {
         }
     }
 }
+
+#[test]
+fn halfway_failure_after_commit_login_tombstone_recovers_without_wedging() {
+    let idp = fixture(FaultConfig::default());
+
+    // Case 1: Transient Locked while writing access_key immediately after SESSION tombstone.
+    // The rollback cannot run while locked, so retry_unlock() must reconcile cleanup cleanly.
+    {
+        let store = Store::new();
+        let mut live = controller(&idp, &store);
+        let pending = live.begin_sign_in().unwrap();
+        let reply = callback(&pending, "alice");
+        *store.lock_on_write.lock().unwrap() = Some(Call::Write(ACCESS_0.into()));
+        assert_eq!(
+            live.complete_callback(pending.nonce_generation, reply.as_str()),
+            Err(AuthError::Locked)
+        );
+        // Unlock the vault: retry_unlock() reconciles the tombstone cleanup and un-wedges begin_sign_in.
+        store.memory.set_locked(false);
+        assert_eq!(live.retry_unlock().unwrap().state, AccountState::SignedOut);
+        assert!(store.records()[1..].iter().all(Option::is_none));
+        let signed = sign_in(&mut live, "alice");
+        assert_eq!(signed.state, AccountState::SignedIn);
+        assert_eq!(signed.subject, "alice");
+    }
+
+    // Case 2: Transient failure while writing refresh_key immediately after access_key.
+    // The tombstone cleanup fence is armed so retry_unlock() cleans slot 0 and un-wedges begin_sign_in().
+    {
+        let store = Store::new();
+        let mut live = controller(&idp, &store);
+        let pending = live.begin_sign_in().unwrap();
+        let reply = callback(&pending, "bob");
+        store
+            .fail
+            .lock()
+            .unwrap()
+            .push(Call::Write(REFRESH_0.into()));
+        assert_eq!(
+            live.complete_callback(pending.nonce_generation, reply.as_str()),
+            Err(AuthError::Storage)
+        );
+        assert_eq!(live.retry_unlock().unwrap().state, AccountState::SignedOut);
+        assert!(store.records()[1..].iter().all(Option::is_none));
+        let signed = sign_in(&mut live, "bob");
+        assert_eq!(signed.state, AccountState::SignedIn);
+        assert_eq!(signed.subject, "bob");
+    }
+}

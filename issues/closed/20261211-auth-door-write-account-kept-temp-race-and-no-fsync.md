@@ -1,6 +1,7 @@
 # `auth/door`: `write_account_kept` uses predictable PID-only temp file, skips `fsync`, and follows symlinks
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `write_account_kept` in `auth/door/src/door.rs` to create unique random per-call temp files with `create_new(true)` (`O_CREAT | O_EXCL`), `O_NOFOLLOW`, and `0600` mode on Unix, `sync_all()` the temp file before atomic rename, and `sync_all()` the parent directory afterward, with regression tests in `auth/door/src/door.rs`.
 **Systems:** auth (`auth/door/src/door.rs`)
 **Author:** audit
 **Date:** 2026-12-11

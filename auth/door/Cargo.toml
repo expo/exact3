@@ -26,6 +26,9 @@ exact-store-file-host = { path = "../../store/file-host" }
 getrandom = "0.4"
 url = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-auth-test-idp = { path = "../test-idp" }

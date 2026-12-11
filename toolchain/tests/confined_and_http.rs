@@ -119,11 +119,21 @@ fn seeded_confined_read_refuses_intermediate_and_leaf_symlinks_and_parent_traver
 #[test]
 fn seeded_origin_url_refuses_plaintext_non_loopback_and_dns_localhost() {
     assert!(validate_origin_url("https://updates.example.org/stream", false).is_ok());
+    assert!(validate_origin_url("https://updates.example.org:8443/stream", false).is_ok());
     assert!(validate_origin_url("http://updates.example.org/stream", true).is_err());
     assert!(validate_origin_url("http://localhost:8080/stream", true).is_err());
     assert!(validate_origin_url("http://127.0.0.1:8080/stream", false).is_err());
     assert!(validate_origin_url("http://127.0.0.1:8080/stream", true).is_ok());
     assert!(validate_origin_url("http://[::1]:8080/stream", true).is_ok());
+    assert!(validate_origin_url("http://127.0.0.1/stream", true).is_ok());
+    assert!(validate_origin_url("http://[::1]/stream", true).is_ok());
+    assert!(validate_origin_url("http://127.0.0.1:0/stream", true).is_err());
+    assert!(validate_origin_url("http://127.0.0.2:8080/stream", true).is_err());
+    assert!(validate_origin_url("https://:443/stream", false).is_err());
+    assert!(validate_origin_url("https://host.example:99999/stream", false).is_err());
+    assert!(validate_origin_url("https://host.example:0/stream", false).is_err());
+    assert!(validate_origin_url("https://[invalid/stream", false).is_err());
+    assert!(validate_origin_url("https://evil.example\"onclick=", false).is_err());
     assert!(validate_origin_url("https://user@updates.example.org/stream", false).is_err());
     assert!(validate_origin_url("https://updates.example.org/stream?x=1", false).is_err());
     // get_bounded enforces validate_origin_url at the public entry itself.

@@ -8,6 +8,8 @@ use std::os::windows::ffi::OsStrExt;
 const CRED_TYPE_GENERIC: u32 = 1;
 const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
 const ERROR_NOT_FOUND: u32 = 1168;
+/// Win32 `CRED_MAX_CREDENTIAL_BLOB_SIZE` (5 * 512 bytes = 2560 bytes).
+const CRED_MAX_CREDENTIAL_BLOB_SIZE: usize = 5 * 512;
 
 #[repr(C)]
 struct CredentialW {
@@ -89,7 +91,7 @@ impl TypedBackend for WindowsCredentialBackend {
         };
         String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| SecretError::Io(format!("credential `{name}` is not UTF-8")))
+            .map_err(|_| SecretError::InvalidData(format!("credential `{name}` is not UTF-8")))
     }
 
     fn write_typed(&self, name: &str, value: Option<&str>) -> Result<(), SecretError> {
@@ -105,6 +107,14 @@ impl TypedBackend for WindowsCredentialBackend {
             return Ok(());
         };
         let mut blob = value.as_bytes().to_vec();
+        if blob.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE {
+            return Err(SecretError::InvalidData(format!(
+                "credential `{name}` exceeds Windows Credential Manager maximum size ({CRED_MAX_CREDENTIAL_BLOB_SIZE} bytes)"
+            )));
+        }
+        let credential_blob_size = u32::try_from(blob.len()).map_err(|_| {
+            SecretError::InvalidData(format!("credential `{name}` size overflows u32"))
+        })?;
         let mut user: Vec<u16> = OsStr::new(name)
             .encode_wide()
             .chain(std::iter::once(0))
@@ -115,7 +125,7 @@ impl TypedBackend for WindowsCredentialBackend {
             target_name: target.as_mut_ptr(),
             comment: std::ptr::null_mut(),
             last_written: 0,
-            credential_blob_size: blob.len() as u32,
+            credential_blob_size,
             credential_blob: blob.as_mut_ptr(),
             persist: CRED_PERSIST_LOCAL_MACHINE,
             attribute_count: 0,

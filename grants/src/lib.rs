@@ -655,6 +655,12 @@ impl GrantSet {
                         format!("line {}: bad origin pattern `{target}`: {e}", index + 1)
                     })?;
                     if capability == "net.fetch" {
+                        if !matches!(suffix.scheme.as_str(), "http" | "https") {
+                            return Err(format!(
+                                "line {}: `{target}`: a subdomain `net.fetch` line needs `http` or `https`",
+                                index + 1
+                            ));
+                        }
                         Grant::FetchSubdomains(suffix)
                     } else if matches!(suffix.scheme.as_str(), "ws" | "wss") {
                         Grant::WebSocketSubdomains(suffix)
@@ -672,8 +678,16 @@ impl GrantSet {
                             index + 1
                         ));
                     }
-                    let origin = origin(target, false)
+                    let origin = origin_grant(target)
                         .map_err(|e| format!("line {}: bad origin `{target}`: {e}", index + 1))?;
+                    if capability == "net.fetch"
+                        && !matches!(origin.scheme.as_str(), "http" | "https")
+                    {
+                        return Err(format!(
+                            "line {}: `{target}`: a `net.fetch` line needs `http` or `https`",
+                            index + 1
+                        ));
+                    }
                     // A socket's origin is `ws` or `wss`: a line with another scheme would admit none.
                     if capability == "net.websocket"
                         && !matches!(origin.scheme.as_str(), "ws" | "wss")
@@ -783,7 +797,13 @@ pub(crate) fn is_scheme_source(target: &str) -> bool {
 /// The origin of a request's `url`, as a grant compares it: its scheme and
 /// host lowercased, its port or the scheme's default.
 pub fn origin_of(url: &str) -> Result<Origin, String> {
-    origin(url, false)
+    origin(url, false, false)
+}
+
+/// An origin target as declared in a grant line or policy object: no path
+/// (beyond an optional trailing `/`), no query, no fragment, and no empty DNS labels.
+pub(crate) fn origin_grant(target: &str) -> Result<Origin, String> {
+    origin(target, false, true)
 }
 
 /// The suffix origin of `scheme://*.suffix[:port]` (Exact patch 1): `*` is
@@ -797,19 +817,24 @@ pub(crate) fn subdomains(target: &str) -> Result<Origin, String> {
     if rest.contains('*') || scheme.contains('*') {
         return Err("`*` is allowed only as the whole leftmost label".into());
     }
-    origin(&format!("{scheme}://{rest}"), true)
+    origin(&format!("{scheme}://{rest}"), true, true)
 }
 
 // Native uses url's WHATWG parser; wasm asks its browser executor for the
 // same normalization. ICU tables belong to that executor, not each app.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
+pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result<Origin, String> {
     let url = url::Url::parse(target).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("origin has no host")?;
-    if wildcard {
+    if matches!(url.host(), Some(url::Host::Domain(_))) && subsumes::host_has_empty_label(host) {
+        return Err("host contains an empty DNS label".into());
+    }
+    if wildcard || strict_grant {
         if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
             return Err("an origin has no path, query or fragment".into());
         }
+    }
+    if wildcard {
         if !matches!(url.host(), Some(url::Host::Domain(_))) {
             return Err("the suffix must be a domain, not an address".into());
         }
@@ -826,7 +851,7 @@ pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
+pub(crate) fn origin(target: &str, wildcard: bool, strict_grant: bool) -> Result<Origin, String> {
     #[link(wasm_import_module = "exact_grants")]
     unsafe extern "C" {
         fn origin(
@@ -836,6 +861,14 @@ pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
             output: *mut u8,
             capacity: usize,
         ) -> i32;
+    }
+    if strict_grant && !wildcard {
+        if let Some((_, rest)) = target.split_once("://") {
+            let after_auth = rest.split_once('/').map(|(_, p)| p);
+            if rest.contains(['?', '#']) || after_auth.is_some_and(|p| !p.is_empty()) {
+                return Err("an origin has no path, query or fragment".into());
+            }
+        }
     }
     // The executor writes scheme, host and port separated by NUL. A negative
     // length refuses; a length-only call never borrows memory across growth.
@@ -868,6 +901,9 @@ pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     let mut parts = text.split('\0');
     let scheme = parts.next().ok_or("invalid URL origin")?;
     let host = parts.next().ok_or("invalid URL origin")?;
+    if !host.starts_with('[') && subsumes::host_has_empty_label(host) {
+        return Err("host contains an empty DNS label".into());
+    }
     let port = parts
         .next()
         .ok_or("invalid URL origin")?
@@ -1313,5 +1349,33 @@ mod tests {
         assert!(!set.permits(&Operation::EnvRead {
             name: "AWS_SECRET_ACCESS_KEY".into()
         }));
+    }
+
+    #[test]
+    fn origin_grants_refuse_paths_queries_fragments_non_http_schemes_and_empty_labels() {
+        for bad in [
+            "net.fetch https://api.example/only-v1",
+            "net.fetch https://api.example?a=1",
+            "net.fetch https://api.example#frag",
+            "net.fetch ftp://files.example",
+            "net.fetch ws://socket.example",
+            "net.fetch wss://socket.example",
+            "net.fetch ftp://*.files.example",
+            "net.fetch ws://*.socket.example",
+            "net.fetch https://..site.example",
+            "net.fetch https://a..site.example",
+            "net.websocket wss://api.example/stream",
+            "net.websocket wss://api.example?token=1",
+            "net.websocket wss://..site.example",
+        ] {
+            assert!(GrantSet::parse(bad).is_err(), "{bad} unexpectedly parsed");
+        }
+        // Trailing slash on bare origin remains accepted; request URLs with paths still parse via origin_of.
+        assert!(GrantSet::parse("net.fetch https://api.example/").is_ok());
+        assert_eq!(
+            origin_of("https://api.example/only-v1?x=1").unwrap(),
+            Origin::new("https", "api.example", 443)
+        );
+        assert!(origin_of("https://..site.example").is_err());
     }
 }

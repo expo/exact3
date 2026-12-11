@@ -1,6 +1,7 @@
 # `secrets`: `SecretScope::canonical_target_name` allows `/` delimiter injection across app, drive, and group scopes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced naive `/`-delimited concatenation in `SecretScope::canonical_target_name` (`secrets/src/desktop.rs`) with fixed-position, percent-encoded tuple segments (`exact/v2/app:.../group:.../drive:.../key:...`) and control-character validation across all scope fields so distinct `(app_id, app_group, drive_scope, key)` tuples cannot collide, with regression tests in `secrets/src/desktop_tests.rs`.
 **Systems:** secrets (`secrets/src/desktop.rs`), modules/packages (`modules/packages/local-auth/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11

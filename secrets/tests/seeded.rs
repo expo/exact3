@@ -35,8 +35,38 @@ fn seeded_android_backup_config_must_exclude_secrets() {
     let bad_xml = r#"<full-backup-content><include domain="file" path="."/></full-backup-content>"#;
     assert!(verify_android_backup_exclusion(bad_xml).is_err());
 
-    let good_xml = r#"<full-backup-content><exclude domain="file" path="exact_secrets"/></full-backup-content>"#;
-    assert!(verify_android_backup_exclusion(good_xml).is_ok());
+    // Commented-out exclude must be rejected.
+    let commented_xml = r#"<full-backup-content><!-- <exclude domain="file" path="exact_secrets"/> --></full-backup-content>"#;
+    assert!(verify_android_backup_exclusion(commented_xml).is_err());
+
+    // Mismatched tags (include on exact_secrets, exclude on unrelated database) must be rejected.
+    let mismatched_xml = r#"<full-backup-content><include domain="file" path="exact_secrets"/><exclude domain="database" path="other"/></full-backup-content>"#;
+    assert!(verify_android_backup_exclusion(mismatched_xml).is_err());
+
+    // data-extraction-rules excluding only cloud-backup (missing device-transfer) must be rejected.
+    let cloud_only_xml = r#"<data-extraction-rules><cloud-backup><exclude domain="file" path="exact_secrets"/></cloud-backup><device-transfer/></data-extraction-rules>"#;
+    assert!(verify_android_backup_exclusion(cloud_only_xml).is_err());
+
+    // data-extraction-rules excluding only device-transfer (missing cloud-backup) must be rejected.
+    let transfer_only_xml = r#"<data-extraction-rules><cloud-backup/><device-transfer><exclude domain="file" path="exact_secrets"/></device-transfer></data-extraction-rules>"#;
+    assert!(verify_android_backup_exclusion(transfer_only_xml).is_err());
+
+    // Unterminated XML comment must be rejected.
+    let unterminated = r#"<full-backup-content><!-- <exclude domain="file" path="exact_secrets"/></full-backup-content>"#;
+    assert!(verify_android_backup_exclusion(unterminated).is_err());
+
+    // Bare exclude outside any backup root section must be rejected.
+    let bare = r#"<exclude domain="file" path="exact_secrets"/>"#;
+    assert!(verify_android_backup_exclusion(bare).is_err());
+
+    let good_full = r#"<full-backup-content><exclude domain="file" path="exact_secrets"/></full-backup-content>"#;
+    assert!(verify_android_backup_exclusion(good_full).is_ok());
+
+    let good_extraction = r#"<data-extraction-rules>
+        <cloud-backup><exclude domain="file" path="exact_secrets"/></cloud-backup>
+        <device-transfer><exclude domain="sharedpref" path="exact_secrets"/></device-transfer>
+    </data-extraction-rules>"#;
+    assert!(verify_android_backup_exclusion(good_extraction).is_ok());
 }
 
 /// W1: Linux fallback `0600` file backend logs its fallback explicitly and rejects symlinks.

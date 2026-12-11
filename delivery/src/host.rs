@@ -25,6 +25,8 @@ pub fn prior_from_boot_id(prior_os_boot_id: u64) -> PriorTermination {
 
 /// Hard upper bound on serialized signed metadata JSON before parsing (16 roots + targets + timestamp + manifest + framing).
 pub const METADATA_JSON_LIMIT: usize = 256 * 1024;
+/// Hard upper bound on a single-document JSON [`SignedUpdateBundle`] before pre-signature parsing.
+pub const BUNDLE_JSON_LIMIT: usize = 64 * 1024 * 1024;
 
 /// JSON-serializable bootstrap root configuration carried in an opt-in app's `delivery.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -502,12 +504,20 @@ impl HostSession {
         activate_now_secs: impl FnOnce() -> Option<u64>,
     ) -> Result<ReleaseId> {
         let stage_now = require_clock(Some(stage_now_secs))?;
+        if bundle_json.len() > BUNDLE_JSON_LIMIT {
+            return Err(Error::OversizedMetadata {
+                bytes: bundle_json.len(),
+                limit: BUNDLE_JSON_LIMIT,
+            });
+        }
         let bundle: SignedUpdateBundle = serde_json::from_slice(bundle_json)?;
         let root_chain: Vec<&[u8]> = bundle.root_chain.iter().map(String::as_bytes).collect();
         let mut blobs = BTreeMap::new();
         for (digest_hex, bytes) in bundle.blobs {
             let digest = decode_hex(&digest_hex).ok_or(Error::BlobDigest)?;
-            blobs.insert(digest, bytes);
+            if blobs.insert(digest, bytes).is_some() {
+                return Err(Error::BlobDigest);
+            }
         }
         let update = SignedUpdate {
             now: Some(stage_now),

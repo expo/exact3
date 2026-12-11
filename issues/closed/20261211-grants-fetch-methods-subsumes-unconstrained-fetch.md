@@ -1,6 +1,7 @@
 # `grants`: `FetchMethods` with all 7 HTTP methods falsely subsumes unconstrained `Grant::Fetch`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `grant_subsumes` and `set_subsumes_grant` in `grants/src/subsumes.rs` so method-restricted `Grant::FetchMethods` (even with all 7 HTTP methods) never subsumes unconstrained `Grant::Fetch*`, matching runtime fail-closed evaluation for methodless `Operation::Fetch`, and added regression tests in `grants/src/subsumes.rs` and `grants/src/policy_tests.rs`.
 **Systems:** grants (`grants/src/subsumes.rs`, `grants/src/lib.rs`, `grants/src/policy.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -167,12 +167,21 @@ impl AppGrantPolicy {
             }
         }
 
-        // 2. Ceiling check: every package grant must be subsumed by `app`.
+        // 2. Ceiling check: every package grant and carrier limit must stay within `app`.
         for (pkg_id, cfg) in &self.packages {
             if !self.app.subsumes(&cfg.grants) {
                 errors.push(format!(
                     "package `{pkg_id}` grants exceed `app` authority ceiling"
                 ));
+            }
+            for (family, app_limit) in &self.limits {
+                if let Some(pkg_limit) = cfg.limits.get(family) {
+                    if !pkg_limit.is_within_ceiling(app_limit) {
+                        errors.push(format!(
+                            "package `{pkg_id}` limits.{family} exceed `app` limits ceiling"
+                        ));
+                    }
+                }
             }
         }
 
@@ -415,6 +424,7 @@ fn empty_grant_set() -> &'static GrantSet {
 pub struct StoreCeiling {
     pub app: GrantSet,
     pub runner_entitlements: BTreeSet<RunnerEntitlement>,
+    pub limits: BTreeMap<String, CarrierBudgetSpec>,
 }
 
 /// Validate that an OTA `ResolvedPolicy` stays strictly within `store_ceiling`.
@@ -447,6 +457,28 @@ pub fn validate_ota_ceiling(
                 "OTA runner entitlement `{} {}` exceeds store binary ceiling",
                 ent.cap, ent.target
             ));
+        }
+    }
+    for (family, ceiling) in &store_ceiling.limits {
+        let app_limit = ota_policy
+            .policy
+            .limits
+            .get(family)
+            .cloned()
+            .unwrap_or_default();
+        if !app_limit.is_within_ceiling(ceiling) {
+            violations.push(format!(
+                "OTA app limits.{family} exceeds store binary ceiling"
+            ));
+        }
+        for (pkg_id, cfg) in &ota_policy.policy.packages {
+            if let Some(pkg_limit) = cfg.limits.get(family) {
+                if !pkg_limit.is_within_ceiling(ceiling) {
+                    violations.push(format!(
+                        "OTA package `{pkg_id}` limits.{family} exceeds store binary ceiling"
+                    ));
+                }
+            }
         }
     }
     if violations.is_empty() {
@@ -537,11 +569,16 @@ impl PolicyDiff {
 pub fn diff_resolved(before: &ResolvedPolicy, after: &ResolvedPolicy) -> PolicyDiff {
     let mut diff = PolicyDiff::default();
 
-    // 1. App runtime grants
+    // 1. App runtime grants and secret presence requirements
     diff_grant_sets(
         APP_PRINCIPAL,
         &before.policy.app,
         &after.policy.app,
+        &mut diff,
+    );
+    diff_secret_presence(
+        &before.policy.app_secret_presence,
+        &after.policy.app_secret_presence,
         &mut diff,
     );
 
@@ -592,6 +629,20 @@ pub fn diff_resolved(before: &ResolvedPolicy, after: &ResolvedPolicy) -> PolicyD
                         detail: format!("injectGlobals:{glob}"),
                     });
                 }
+                let default_importers: BTreeSet<String> =
+                    [APP_PRINCIPAL.to_string()].into_iter().collect();
+                for imp in after_cfg.allow_importers.difference(&default_importers) {
+                    diff.widened.push(DiffEntry {
+                        scope: pkg.clone(),
+                        detail: format!("allowImporters:+{imp}"),
+                    });
+                }
+                for imp in default_importers.difference(&after_cfg.allow_importers) {
+                    diff.narrowed.push(DiffEntry {
+                        scope: pkg.clone(),
+                        detail: format!("allowImporters:-{imp}"),
+                    });
+                }
                 diff_limit_maps(pkg, &BTreeMap::new(), &after_cfg.limits, &mut diff);
             }
             (Some(before_cfg), None) => {
@@ -607,6 +658,21 @@ pub fn diff_resolved(before: &ResolvedPolicy, after: &ResolvedPolicy) -> PolicyD
                         detail: format!("injectGlobals:{glob}"),
                     });
                 }
+                let default_importers: BTreeSet<String> =
+                    [APP_PRINCIPAL.to_string()].into_iter().collect();
+                for imp in default_importers.difference(&before_cfg.allow_importers) {
+                    diff.widened.push(DiffEntry {
+                        scope: pkg.clone(),
+                        detail: format!("allowImporters:+{imp}"),
+                    });
+                }
+                for imp in before_cfg.allow_importers.difference(&default_importers) {
+                    diff.narrowed.push(DiffEntry {
+                        scope: pkg.clone(),
+                        detail: format!("allowImporters:-{imp}"),
+                    });
+                }
+                diff_limit_maps(pkg, &before_cfg.limits, &BTreeMap::new(), &mut diff);
             }
             (Some(b_cfg), Some(a_cfg)) => {
                 diff_grant_sets(pkg, &b_cfg.grants, &a_cfg.grants, &mut diff);
@@ -682,6 +748,59 @@ pub fn diff_resolved(before: &ResolvedPolicy, after: &ResolvedPolicy) -> PolicyD
     }
 
     diff
+}
+
+fn diff_secret_presence(
+    before: &BTreeMap<String, Presence>,
+    after: &BTreeMap<String, Presence>,
+    diff: &mut PolicyDiff,
+) {
+    let all_names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    for name in all_names {
+        match (before.get(name), after.get(name)) {
+            (None, None) => {}
+            (Some(b), Some(a)) if b == a => {}
+            (Some(b), None) => {
+                diff.widened.push(DiffEntry {
+                    scope: APP_PRINCIPAL.into(),
+                    detail: format!("secret.presence:{name}:{}->none", b.line_words()),
+                });
+            }
+            (None, Some(a)) => {
+                diff.narrowed.push(DiffEntry {
+                    scope: APP_PRINCIPAL.into(),
+                    detail: format!("secret.presence:{name}:none->{}", a.line_words()),
+                });
+            }
+            (Some(b), Some(a)) => {
+                let entry = DiffEntry {
+                    scope: APP_PRINCIPAL.into(),
+                    detail: format!(
+                        "secret.presence:{name}:{}->{}",
+                        b.line_words(),
+                        a.line_words()
+                    ),
+                };
+                if presence_strictly_narrowed(b, a) {
+                    diff.narrowed.push(entry);
+                } else {
+                    diff.widened.push(entry);
+                }
+            }
+        }
+    }
+}
+
+fn presence_strictly_narrowed(before: &Presence, after: &Presence) -> bool {
+    let policy_at_least_as_strict = match (before.policy, after.policy) {
+        (b, a) if b == a => true,
+        (crate::Policy::UserPresence, _) => true,
+        (crate::Policy::BiometryAny, crate::Policy::BiometryCurrentSet) => true,
+        _ => false,
+    };
+    let optional_at_least_as_strict = before.optional || !after.optional;
+    let words_unchanged = before.words == after.words;
+    policy_at_least_as_strict && optional_at_least_as_strict && words_unchanged
 }
 
 fn diff_grant_sets(scope: &str, before: &GrantSet, after: &GrantSet, diff: &mut PolicyDiff) {
