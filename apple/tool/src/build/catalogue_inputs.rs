@@ -23,6 +23,10 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/snapshot.rs",
         ],
         "exact-image-api" => &["engine/api/src/images.rs"],
+        "exact-schema" => &[
+            "kernel/tables/schema.json",
+            "kernel/tables/scale-measured.md",
+        ],
         "contract-lower" | "exact-scene" | "exact-scene-images" => &["kernel/tables/schema.json"],
         "contract" => &[
             "canvas/types.d.ts",

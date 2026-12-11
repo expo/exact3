@@ -59,6 +59,19 @@ fn tier1_apps_stay_on_tier1_and_balance_promotes_with_node_and_property() {
 }
 
 #[test]
+fn textarea_fixed_overflow_wrap_is_admitted_on_uikit() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    textarea value=\"Hello\" aria-label=\"Body\"\n",
+    )
+    .unwrap();
+    let refused = style_refusals(&plan);
+    assert!(
+        !refused.iter().any(|r| r.1 == "overflow_wrap"),
+        "textarea fixed overflow_wrap should be admitted: {refused:?}"
+    );
+}
+
+#[test]
 fn tier2_predicate_covers_justify_and_inline_box_edges() {
     let justify =
         contract::compile("component App\n  view\n    text \"Prose\" text-align=\"justify\"\n")

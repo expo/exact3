@@ -363,6 +363,10 @@ fn build_at(
         if !refusals.is_empty() {
             return Err(format!("UIKit cannot present {}", refusals.join(". ")).into());
         }
+        if resident.is_none() && !reference {
+            exact_core_link::admit(&compiled.0)
+                .map_err(|e| format!("iOS core engine cannot admit plan: {e}"))?;
+        }
         let vector_data = (!has_canvas
             && (resident.is_some() || crate::selection::native(&compiled.0, "Svg")))
         .then(|| exact_vector::bake(&compiled.0))

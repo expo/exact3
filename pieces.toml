@@ -348,6 +348,7 @@ grow = [
   [264, "Project Table::ChromeItem leading/trailing header buttons into cached UINavigationItem bar buttons with exact_snapshot_accepts_target eligibility gating, scoped route invalidation, modal retry sync, length-prefixed wire decoding, and TestIdentifiers propagation across apple/{swift,src}."],
   [48, "Use sRGB color space in RowRasterPainter, size RowRasterShelf dynamically to 4.5x screen bytes, and keep refusedPinnedBudget offscreen rows off-main so 3k-6k flings lock at 119.9 fps / 8.3 ms max dt (LLP 1250.002)."],
   [61, "Skip popoverPresentationController anchoring for .alert UIAlertController and anchor .actionSheet and .popover in owner-container coordinates with generation-checked ancestor-clipped invoker bounds or centered 1x1 fallback in apple/swift/Dialogs.swift."],
+  [18, "Key exact-schema kernel/tables/scale-measured.md in apple/tool/src/build/catalogue_inputs.rs, admit TextInput fixed overflow_wrap in apple/tool/src/selection.rs, and fail closed on unadmitted plans in apple/tool/src/build.rs (P13)."],
 ]
 
 [[piece]]

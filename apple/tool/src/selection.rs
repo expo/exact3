@@ -1030,8 +1030,7 @@ pub use exact_core_plan::{format_tier2_promotion_diagnostic, tier2_carried_style
 /// build from Tier 1 (`0 B` `exact-text`) to Tier 2 (`exact-text` + `CoreTextShaper` +
 /// `GlyphTextView`).
 pub fn tier2_text_promotions(plan: &exact_plan::Plan) -> Vec<Tier2Promotion> {
-    let vectors = vector_sites(plan);
-    exact_core_plan::tier2_text_promotions(plan, &vectors)
+    exact_core_plan::tier2_text_promotions(plan, &vector_sites(plan))
 }
 
 /// Whether the authored plan promotes to Tier-2 inline text outside SVG vector sites
@@ -1047,6 +1046,7 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
 
 /// Unsupported authored style refusals for Tier 1 (`tier2 = false`) or Tier 2 (`tier2 = true`).
 pub fn style_refusals_for_tier(plan: &exact_plan::Plan, tier2: bool) -> Vec<(u32, &'static str)> {
+    use exact_schema::{NodeType, StyleId};
     let vectors = vector_sites(plan);
     plan.nodes
         .iter()
@@ -1055,20 +1055,21 @@ pub fn style_refusals_for_tier(plan: &exact_plan::Plan, tier2: bool) -> Vec<(u32
         .flat_map(|(i, n)| {
             let gesture = has_gesture(plan, &n);
             let reorder_handle = has_reorder_handle(plan, &n);
+            let is_input = n.node_type == NodeType::TextInput as u8;
             n.bindings
                 .iter()
                 .map(|id| plan.binding(id))
                 .filter(|b| b.kind == exact_plan::BindingKind::Style)
                 .filter_map(move |b| {
+                    let id = b.id as u32;
                     let (name, carried, heading_only, _) =
-                        exact_scene_images::uikit_style(b.id.into())
-                            .expect("a plan style has a kernel row");
+                        exact_scene_images::uikit_style(id).expect("a plan style has a kernel row");
                     let carried = carried
-                        || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1)
-                        || (tier2 && tier2_carried_style(b.id.into()))
-                        || (gesture && gesture_carried_style(b.id.into()))
-                        || (reorder_handle
-                            && b.id as u32 == exact_schema::StyleId::TouchAction as u32);
+                        || exact_scene::uikit_style(id).is_some_and(|r| r.1)
+                        || (tier2 && tier2_carried_style(id))
+                        || (gesture && gesture_carried_style(id))
+                        || (reorder_handle && id == StyleId::TouchAction as u32)
+                        || (is_input && id == StyleId::OverflowWrap as u32);
                     (!carried && !(heading_only && has_heading(plan, &n)))
                         .then_some((i as u32, name))
                 })
