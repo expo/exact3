@@ -1186,6 +1186,7 @@ grow = [
     [-1, "Reconcile standard controllers by occupied browser slot (LLP 1226.002 D3)."],
     [1, "Order controller samples and delayed releases on the live page clock (LLP 1226.002 D3)."],
     [-3, "Share the timestamp-ordered input iterator and clear pending input only after a successful load (LLP 1226.002 D3)."],
+    [-7, "Queue each device operation with its captured controls without storing a second function pointer (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

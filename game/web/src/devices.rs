@@ -24,20 +24,21 @@ pub fn install_with_wheel<const WHEEL: bool>(s: &mut Session, bindings: Bindings
     s.done(done)
 }
 
-type Apply<T> = fn(&mut exact_game_session::Session<()>, T) -> Result<(), Refusal>;
-
 #[inline(always)]
-fn admit<T: 'static>(s: &mut Session, value: T, apply: Apply<T>) -> Result<(), Refusal> {
+fn admit<F>(s: &mut Session, apply: F) -> Result<(), Refusal>
+where
+    F: FnOnce(&mut exact_game_session::Session<()>) -> Result<(), Refusal> + 'static,
+{
     s.shared().healthy()?;
     match s.take_stamp() {
         Some(at_ms) if s.world().is_some() => {
-            s.enqueue_deferred(at_ms, (value, apply), |session, data| {
-                let (v, f) = *data.downcast::<(T, Apply<T>)>().expect("device payload");
-                f(session, v)
+            s.enqueue_deferred(at_ms, apply, |session, data| {
+                let apply = *data.downcast::<F>().expect("device operation");
+                apply(session)
             });
             Ok(())
         }
-        _ => apply(s.shared(), value),
+        _ => apply(s.shared()),
     }
 }
 
@@ -52,11 +53,8 @@ fn text(s: &mut Session, what: &'static str) -> Result<String, Refusal> {
 
 /// A key, by the W3C `code` the input bytes hold, went down or up.
 pub fn key(s: &mut Session, down: bool) -> u32 {
-    let done = text(s, "a key's code").and_then(|code| {
-        admit(s, (code, down), |sh, (c, d)| {
-            sh.device(DeviceEvent::Key(c, d))
-        })
-    });
+    let done = text(s, "a key's code")
+        .and_then(|code| admit(s, move |sh| sh.device(DeviceEvent::Key(code, down))));
     s.done(done)
 }
 
@@ -70,11 +68,8 @@ fn pointer_button(s: &mut Session, code: u32) -> Result<PointerButton, Refusal> 
 
 /// A pointer button by its DOM number, down or up.
 pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
-    let done = pointer_button(s, button).and_then(|button| {
-        admit(s, (button, down), |sh, (b, d)| {
-            sh.device(DeviceEvent::Button(b, d))
-        })
-    });
+    let done = pointer_button(s, button)
+        .and_then(|button| admit(s, move |sh| sh.device(DeviceEvent::Button(button, down))));
     s.done(done)
 }
 
@@ -91,7 +86,7 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
                 ratio: 1.0,
                 phase,
             };
-            admit(s, at, |sh, at| sh.device(DeviceEvent::Pointer(at)))
+            admit(s, move |sh| sh.device(DeviceEvent::Pointer(at)))
         }
         None => Err(invalid_control(s, "a pointer's phase")),
     };
@@ -102,17 +97,14 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
 /// the action the input bytes hold, held or let go: the world holds the action
 /// while the control or a key bound to it does.
 pub fn action(s: &mut Session, down: bool) -> u32 {
-    let done = text(s, "an action's name").and_then(|name| {
-        admit(s, (name, down), |sh, (n, d)| {
-            sh.device(DeviceEvent::Action(n, d))
-        })
-    });
+    let done = text(s, "an action's name")
+        .and_then(|name| admit(s, move |sh| sh.device(DeviceEvent::Action(name, down))));
     s.done(done)
 }
 
 /// The page gained or lost focus: a loss releases everything held.
 pub fn focus(s: &mut Session, focused: bool) -> u32 {
-    let done = admit(s, focused, |sh, f| sh.device(DeviceEvent::Focus(f)));
+    let done = admit(s, move |sh| sh.device(DeviceEvent::Focus(focused)));
     s.done(done)
 }
 
@@ -220,23 +212,23 @@ macro_rules! export_devices {
 
 /// Confirms the host grant, or releases the pointer and its pending travel.
 pub fn lock(s: &mut Session, on: bool) -> u32 {
-    let done = admit(s, on, |sh, on| sh.device(DeviceEvent::PointerLock(on)));
+    let done = admit(s, move |sh| sh.device(DeviceEvent::PointerLock(on)));
     s.done(done)
 }
 /// Admits relative motion in device units while the session owns capture.
 pub fn motion(s: &mut Session, delta: [f64; 2]) -> u32 {
-    let done = admit(s, delta, |sh, d| sh.device(DeviceEvent::Motion(d)));
+    let done = admit(s, move |sh| sh.device(DeviceEvent::Motion(delta)));
     s.done(done)
 }
 /// Admits rightward and downward wheel travel in lines.
 pub fn wheel(s: &mut Session, delta: [f64; 2]) -> u32 {
-    let done = admit(s, delta, |sh, d| sh.device(DeviceEvent::Wheel(d)));
+    let done = admit(s, move |sh| sh.device(DeviceEvent::Wheel(delta)));
     s.done(done)
 }
 
 /// Accumulates a wheel callback in its source units against each axis’s CSS extent.
 pub fn wheel_scaled(s: &mut Session, delta: [f64; 2], factors: [f64; 2]) -> u32 {
-    let done = admit(s, (delta, factors), |sh, (d, f)| sh.wheel_scaled(d, f));
+    let done = admit(s, move |sh| sh.wheel_scaled(delta, factors));
     s.done(done)
 }
 
@@ -266,7 +258,7 @@ pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
 
 fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
     let sample = sample.ok_or_else(|| invalid_control(s, "a standard gamepad sample"));
-    let done = sample.and_then(|pad| admit(s, (index, pad), |sh, (i, pad)| sh.host_pad(i, pad)));
+    let done = sample.and_then(|pad| admit(s, move |sh| sh.host_pad(index, pad)));
     s.done(done)
 }
 
