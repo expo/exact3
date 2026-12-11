@@ -323,3 +323,118 @@ fn seeded_android_soak_faults_are_refused() {
         assert!(!err.is_empty(), "{name}: {err}");
     }
 }
+
+fn controller_removal(
+    remove: impl Fn(&exact_android_shell::MainHandle<()>, i32, u64),
+) -> Result<(), String> {
+    use exact_android_shell::{Lifecycle, ShellCrossing};
+    use exact_game_core::InputKind;
+    use exact_game_session::Held;
+
+    let (main, mut frame) = ShellCrossing::new().split();
+    assert!(main.lifecycle(Lifecycle::Resume, 0, 0));
+    assert!(main.lifecycle(Lifecycle::WindowFocus(true), 0, 0));
+    let (mut driver, ..) = AndroidSoakDriver::new();
+    driver.bind_shaders(Format::Rgba8Unorm, 0)?;
+    driver.set_view(ViewFacts {
+        points: [390.0, 844.0],
+        scale: 2.0,
+        safe: [0.0; 4],
+    })?;
+    let mut tick = |driver: &mut AndroidSoakDriver, step: u64| {
+        for event in frame.drain().inputs {
+            driver.input.on_shell_input(event);
+        }
+        let events = driver.input.drain();
+        driver.forward_events(events)?;
+        // A resting world starts its clock on the first frame and ticks on the next.
+        for instant in [step * 2, step * 2 + 1] {
+            let at = HostTime(instant * soak::PERIOD_NS);
+            driver.step_frame(
+                FrameClock {
+                    began: at,
+                    target: at,
+                    period: soak::PERIOD_NS,
+                },
+                &mut Frame {
+                    commands: Vec::new(),
+                    bytes: Vec::new(),
+                },
+            )?;
+        }
+        let holding = driver.world.session().sim().unwrap().holding();
+        Ok::<_, String>(
+            holding
+                .into_iter()
+                .map(|event| event.kind)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let press = |device, at_ns| {
+        ShellInput::PadButton(PadButtonSample {
+            device,
+            button: 0,
+            down: true,
+            at_ns,
+        })
+    };
+    let jump = InputKind::Pressed("jump".into());
+    let key = InputKind::Pressed("act".into());
+    let centered = InputKind::Axis("move".into(), [0.0; 2]);
+    tick(&mut driver, 0)?;
+    driver.send_key(HostTime(1), "KeyE", true)?;
+    assert!(main.input(press(7, 2)));
+    assert!(main.input(press(8, 3)));
+    assert!(main.input(ShellInput::PadAxis(PadAxisSample {
+        device: 7,
+        axis: 0,
+        value: 1.0,
+        at_ns: 4,
+    })));
+    let both = tick(&mut driver, 1)?;
+    assert!(both.contains(&jump) && both.contains(&key));
+    assert!(both.contains(&InputKind::Axis("move".into(), [1.0, 0.0])));
+
+    remove(&main, 7, 3 * soak::PERIOD_NS + 1);
+    let one = tick(&mut driver, 2)?;
+    if !one.contains(&jump)
+        || !one.contains(&key)
+        || !one.contains(&centered)
+        || driver
+            .world
+            .session()
+            .held()
+            .iter()
+            .any(|h| matches!(h, Held::Pad(7, _)))
+    {
+        return Err(format!(
+            "expected only the other pad and keyboard after removal, held {one:?}"
+        ));
+    }
+    remove(&main, 8, 5 * soak::PERIOD_NS + 1);
+    let none = tick(&mut driver, 3)?;
+    assert!(none.contains(&key) && !none.contains(&jump) && none.contains(&centered));
+
+    // A replacement may have sampled its first press before the removal callback ran.
+    let now = 7 * soak::PERIOD_NS;
+    assert!(main.input(press(7, now + 1)));
+    remove(&main, 7, now + 3);
+    assert!(main.input(press(7, now + 2)));
+    let replaced = tick(&mut driver, 4)?;
+    assert!(replaced.contains(&jump) && replaced.contains(&key));
+    Ok(())
+}
+
+#[test]
+fn controller_removal_releases_only_its_controls_and_allows_id_reuse() {
+    controller_removal(|main, device, at_ns| {
+        assert!(main.input(ShellInput::PadRemoved { device, at_ns }));
+    })
+    .unwrap();
+}
+
+#[test]
+fn seeded_missing_removal_leaves_the_stick_held() {
+    let error = controller_removal(|_, _, _| {}).unwrap_err();
+    assert!(error.contains("Axis"), "{error}");
+}

@@ -1364,3 +1364,40 @@ fn seeded_a_cancel_without_its_sample_reaches_the_game_at_the_old_points() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "jvm/activity.rs"]
 mod activity;
+
+#[test]
+fn controller_removal_survives_a_full_adapter_and_does_not_spend_a_key_release() {
+    use exact_android_shell::PadAxisSample;
+    let mut input = adapter(1.0);
+    input.on_key_event(33, AndroidKeyAction::Down, 3);
+    for _ in 0..MAX_INPUTS {
+        input.on_shell_input(Input::PadAxis(PadAxisSample {
+            device: 7,
+            axis: 0,
+            value: 1.0,
+            at_ns: 4,
+        }));
+    }
+    for device in [9, 7, 7] {
+        input.on_shell_input(Input::PadRemoved { device, at_ns: 5 });
+    }
+    input.on_key_event(33, AndroidKeyAction::Up, 6);
+    let events = input.drain();
+    assert_eq!(events.len(), MAX_INPUTS);
+    assert_eq!(
+        events[MAX_INPUTS - 2],
+        AndroidEvent::PadRemoved {
+            device: 7,
+            at: HostTime(5)
+        }
+    );
+    assert_eq!(
+        events[MAX_INPUTS - 1],
+        AndroidEvent::Key {
+            at: HostTime(6),
+            code: "KeyE",
+            down: false
+        }
+    );
+    assert_eq!(input.active_holds(), 0);
+}

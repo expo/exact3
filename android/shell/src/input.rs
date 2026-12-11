@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 pub const INPUT_CAPACITY: usize = 64;
@@ -108,6 +108,10 @@ pub enum Input {
     Key(KeySample),
     PadButton(PadButtonSample),
     PadAxis(PadAxisSample),
+    PadRemoved {
+        device: i32,
+        at_ns: u64,
+    },
     Cancel {
         at_ns: u64,
     },
@@ -296,6 +300,30 @@ impl Moves {
     }
 }
 
+/// Each queue reserves one removal per controller it admits. Only the
+/// session knows which buttons and axes that controller holds.
+#[derive(Clone, Debug, Default)]
+pub struct PadReservations(Arc<HashSet<i32>>);
+
+impl PadReservations {
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `spare` excludes existing reservations. A virtual key event (device
+    /// -1) cannot claim the built-in controller's index zero.
+    pub fn admit(&mut self, device: i32, spare: usize) -> bool {
+        if device < 0 || spare == 0 {
+            return false;
+        }
+        self.0.contains(&device) || (spare >= 2 && Arc::make_mut(&mut self.0).insert(device))
+    }
+
+    pub fn remove(&mut self, device: i32) -> bool {
+        self.0.contains(&device) && Arc::make_mut(&mut self.0).remove(&device)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Inputs {
     queue: InputQueue,
@@ -307,6 +335,8 @@ pub(crate) struct Inputs {
     anchors: [[f64; 2]; POINTER_IDS],
     held_pointers: usize,
     keys: Arc<HashMap<KeyContact, i32>>,
+    pads: PadReservations,
+    last_removal_ns: u64,
     focused: bool,
     #[cfg(test)]
     pub(crate) focus_visits: usize,
@@ -386,7 +416,8 @@ impl Inputs {
     }
 
     fn spare(&self) -> usize {
-        INPUT_CAPACITY.saturating_sub(self.len() + self.held_pointers + self.keys.len())
+        INPUT_CAPACITY
+            .saturating_sub(self.len() + self.held_pointers + self.keys.len() + self.pads.count())
     }
 
     /// Fits a move that would take a slot into `spare`. A move that would keep
@@ -443,6 +474,7 @@ impl Inputs {
                 self.pointers = [None; POINTER_IDS];
                 self.held_pointers = 0;
                 self.keys = Arc::default();
+                self.pads = PadReservations::default();
             }
         }
         true
@@ -462,21 +494,28 @@ impl Inputs {
         match input {
             Input::Pointer(sample) => self.post_pointer(sample, Self::held_pointer),
             Input::Key(sample) => self.post_key(sample),
-            Input::PadButton(sample) => {
-                if self.room(1) {
-                    self.push(Input::PadButton(sample));
-                    Queued
-                } else {
-                    Refused
+            Input::PadButton(mut sample) => {
+                if !self.pads.admit(sample.device, self.spare()) {
+                    return Refused;
                 }
+                // The world sorts by stamp. A replacement's first samples
+                // may predate the callback that freed its device ID.
+                sample.at_ns = sample.at_ns.max(self.last_removal_ns);
+                self.push(Input::PadButton(sample));
+                Queued
             }
-            Input::PadAxis(sample) => {
-                if sample.value.is_finite() && self.room(1) {
-                    self.push(Input::PadAxis(sample));
-                    Queued
-                } else {
-                    Refused
+            Input::PadAxis(mut sample) => {
+                if !sample.value.is_finite() || !self.pads.admit(sample.device, self.spare()) {
+                    return Refused;
                 }
+                sample.at_ns = sample.at_ns.max(self.last_removal_ns);
+                self.push(Input::PadAxis(sample));
+                Queued
+            }
+            Input::PadRemoved { device, at_ns } if self.pads.remove(device) => {
+                self.last_removal_ns = at_ns;
+                self.push(input);
+                Queued
             }
             Input::Cancel { at_ns } if self.held_pointers != 0 => {
                 self.cancel_pointers(at_ns);

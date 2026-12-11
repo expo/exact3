@@ -34,8 +34,8 @@ pub use clock::LaunchClock;
 pub use clock::{boottime_ns, monotonic_ns};
 pub use crossing::*;
 pub use input::{
-    strays_farther, Input, KeySample, PadAxisSample, PadButtonSample, Phase, PointerSample,
-    INPUT_CAPACITY,
+    strays_farther, Input, KeySample, PadAxisSample, PadButtonSample, PadReservations, Phase,
+    PointerSample, INPUT_CAPACITY,
 };
 pub use post::{
     HapticCue, HapticInbox, OsTextCallbacks, PostInbox, RasterizeGlyphFn, RecordSink, ShapeLineFn,
