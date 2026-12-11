@@ -566,6 +566,23 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
         _ => true,
     }
 }
+/// An endpoint may move onto the face before its normal gap closes. Only a
+/// concave neighbour excludes the face normal at the crossed edge. A rim or
+/// a convex fold still answers with its own closest feature.
+fn enters(m: &TriMesh3D, i: usize, tri: [V; 3], normal: V, start: V, hit: V) -> bool {
+    holds(tri, normal, hit)
+        && (0..3).any(|j| {
+            let inward = normal.cross(tri[(j + 1) % 3] - tri[j]);
+            let from = inward.dot(start - tri[j]);
+            let to = inward.dot(hit - tri[j]);
+            from < 0.
+                && to >= 0.
+                && m.interior[i] & (8 << j) == 0
+                && !admits(m, i, 3 + j, tri[j], normal)
+                && holds(tri, normal, start + (hit - start) * (from / (from - to)))
+        })
+}
+
 fn shadow_axes(other: &Geometry, tri: [V; 3], n: V, mut visit: impl FnMut(V)) {
     for j in 0..3 {
         let edge = [tri[j], tri[(j + 1) % 3]];
@@ -616,16 +633,51 @@ pub(super) fn contact<const SOURCE: bool>(
     let mut selected = n;
     let mut nearest = f32::INFINITY;
     let mut span: [Option<(f32, Witness)>; 2] = [None, None];
+    let core = matches!(other.kind, Kind::Round { .. }).then(|| {
+        let (seg, r) = rounded::core(other);
+        (seg.map(|v| g.inverse_rotate(v - g.centre)), r)
+    });
+    // The solver holds its anchors through all substeps. Include the
+    // projected ends that can enter the contact band during this tick.
+    let mut arrivals = [None; 2];
+    let mut incoming = [None; 2];
+    if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
+        if rounded::spans_face(seg[1] - seg[0], normal) {
+            for end in 0..2 {
+                let p = seg[end];
+                let gap = (p - origin).dot(normal) - r;
+                let delta = g.inverse_rotate(travel[end]);
+                let closing = -delta.dot(normal);
+                if gap >= -slop && gap - closing <= slop {
+                    // Stop at the back of the contact band. Crossing an edge
+                    // later cannot turn a miss into a face contact.
+                    let next = if closing > gap + slop {
+                        p + delta * ((gap + slop) / closing)
+                    } else {
+                        p + delta
+                    };
+                    arrivals[end] = Some(next - normal * (next - origin).dot(normal));
+                }
+            }
+        }
+    }
     while at < end {
         let node = &m.nodes[at];
         #[cfg(test)]
         {
             s.node_visits += 1;
         }
-        if !query.intersects(&Aabb {
+        let area = Aabb {
             min: node.lo,
             max: node.hi,
-        }) {
+        };
+        let current = query.intersects(&area);
+        if !current
+            && !arrivals
+                .iter()
+                .flatten()
+                .any(|&p| area.contains(&Aabb { min: p, max: p }))
+        {
             at = node.end as usize;
             continue;
         }
@@ -640,9 +692,22 @@ pub(super) fn contact<const SOURCE: bool>(
         let i = node.triangle as usize;
         let ids = m.triangles[i];
         let tri = ids.map(|v| m.vertices[v as usize]);
-        if matches!(other.kind, Kind::Round { .. }) {
-            let (seg, r) = rounded::core(other);
-            let seg = seg.map(|v| g.inverse_rotate(v - g.centre));
+        if let Some((seg, r)) = core {
+            for end in 0..2 {
+                if let Some(hit) = arrivals[end] {
+                    if enters(m, i, tri, normal, seg[end], hit) {
+                        incoming[end] = Some(Witness {
+                            a: g.vertex(hit),
+                            b: g.vertex(seg[end]) - n * r,
+                            feature: [m.ordinal(cluster, i, 6), 0],
+                        });
+                    }
+                }
+            }
+            // An extended search only admits the crossing point.
+            if !current {
+                continue;
+            }
             let mut test = |p: V, q: V, feature: usize| {
                 // A feature shared only within the cluster is met as the
                 // faces around it are: at the point under the core, by the
@@ -819,6 +884,22 @@ pub(super) fn contact<const SOURCE: bool>(
                     s.cluster.push(witness);
                 }
             }
+        }
+    }
+    for (end, point) in incoming.into_iter().enumerate() {
+        let Some(point) = point else { continue };
+        let gap = (point.b - point.a).dot(n);
+        // A projected end may extend existing support, but it cannot
+        // turn an open pair into a tick-start overlap.
+        if gap <= 0. && nearest > 0. {
+            continue;
+        }
+        span[end] = Some((end as f32, point));
+        if gap < nearest {
+            nearest = gap;
+            selected = n;
+            s.cluster.clear();
+            s.cluster.push(point);
         }
     }
     if let [Some((_, mut a)), Some((_, mut b))] = span {

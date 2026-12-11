@@ -721,11 +721,18 @@ fn attempt(
                 "prior lookup and sweep admission",
                 1
             );
+            let named = [a.placed.part(i), b.placed.part(j)];
+            let mesh = named[0].is_mesh() || named[1].is_mesh();
+            if mesh && !swept && active && mechanical && ground.surface_end(k).is_none() {
+                let other = usize::from(named[0].is_mesh());
+                scratch.geometry.capsule_travel =
+                    named[other].capsule_travel(&[a, b][other].body, c.dt);
+            }
             let mut test = || {
                 ground.narrow(
                     k,
-                    &a.placed.part(i),
-                    &b.placed.part(j),
+                    &named[0],
+                    &named[1],
                     (approach, c.slop),
                     &mut scratch.geometry,
                 )
@@ -741,6 +748,7 @@ fn attempt(
             }
             profile_start!(narrow);
             let mut p = test();
+            scratch.geometry.capsule_travel = None;
             ground.name(k, &mut p);
             if !ground.merge(d, k, approach, V::ZERO, &mut p) {
                 continue;
@@ -836,8 +844,6 @@ fn attempt(
                 }
             });
             // A save names a feature as the build that wrote it did.
-            let named = [a.placed.part(i), b.placed.part(j)];
-            let mesh = named[0].is_mesh() || named[1].is_mesh();
             let (inv_a, inv_b) = (a.body.rot.inverse(), b.body.rot.inverse());
             let (pa, pb) = (a.body.p, b.body.p);
             let full = p.count == 4 && !(swept && mesh);

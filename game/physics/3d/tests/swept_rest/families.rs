@@ -666,13 +666,17 @@ impl Landing {
         }
     }
     fn world(&self) -> World3 {
+        self.ordered_world(false)
+    }
+    fn ordered_world(&self, capsule_first: bool) -> World3 {
         let mut sim = scene();
         let s = f64::from(self.slope);
         let crease = (self.ground == Ground::Crease).then_some((s, s + 0.15));
         let (body, other) = sim.edit(|w| {
             gravity(w, true);
             shapes(w, ground_mesh(crease));
-            let g = ground(w, self.ground, self.slope, MU as f32);
+            let surface = |w: &mut World| ground(w, self.ground, self.slope, MU as f32);
+            let g = (!capsule_first).then(|| surface(w));
             // On a crease the capsule starts on the steep part.
             let face = if crease.is_some() { s + 0.15 } else { s };
             let (n, rise) = plane(face);
@@ -699,7 +703,7 @@ impl Landing {
                 MU as f32,
                 (Vec3::new(v.0 as f32, v.1 as f32, 0.), Vec3::ZERO),
             );
-            (e, g)
+            (e, g.unwrap_or_else(|| surface(w)))
         });
         World3 {
             sim,
@@ -751,8 +755,8 @@ pub fn judge_landings(runs: &[Landing], seeds: Seeds, failures: &mut Failures) -
 }
 
 #[test]
-#[ignore = "hourly: trace the first loss of sliding and landing support"]
-fn first_departure_at_a_clamp_or_crease() {
+#[ignore = "hourly: trace sliding travel at a clamp"]
+fn sliding_at_a_clamp_keeps_tangent_travel() {
     for index in [270, 282] {
         let run = slides(true)[index];
         let mut w = run.world();
@@ -775,51 +779,47 @@ fn first_departure_at_a_clamp_or_crease() {
             previous = now;
         }
     }
-    let run = landings(false, false)[43];
-    let normals = run.normals();
-    let mut w = run.world();
-    let mut first = None;
-    for tick in 1..=LANDING_TICKS {
-        let before = w.pose();
-        w.sim.step(1);
-        let pose = w.pose();
-        let shallow = separation(w.kind, pose, &normals[..1]);
-        if shallow < -SLOP {
-            let rows = w.sim.world().resource::<ManifoldMetas3D>();
-            let impulses = w.sim.world().resource::<ManifoldImpulses3D>();
-            let mut shallow_push = 0.;
-            for (key, row) in rows.0.iter() {
-                if (f64::from(row.normal[1]) - normals[0].1).abs() < 1e-5 {
-                    shallow_push += impulses.0.get(key).unwrap().jn.iter().sum::<f32>();
+}
+
+#[test]
+fn capsules_cross_a_concave_crease_without_sinking() {
+    for seated in [false, true] {
+        for slope in [0.1, 0.2, 0.3] {
+            for speed in [6., 12., 13., 14., 15., 16., 17., 18.] {
+                let run = Landing {
+                    ground: Ground::Crease,
+                    slope,
+                    speed,
+                    swept: false,
+                    seated,
+                };
+                let normals = run.normals();
+                for capsule_first in [false, true] {
+                    let mut w = run.ordered_world(capsule_first);
+                    let mut depth = Worst::default();
+                    for tick in 1..=LANDING_TICKS {
+                        w.sim.step(1);
+                        let sep = separation(w.kind, w.pose(), &normals);
+                        depth.see(-sep, tick);
+                        assert!(
+                            sep >= -0.008,
+                            "{run:?}, capsule first {capsule_first}, tick {tick}, gap {sep}"
+                        );
+                    }
+                    let pos = w.pose().translation;
+                    let gap = separation(w.kind, w.pose(), &normals[..1]);
+                    assert!(
+                        pos.x < -1. && gap <= SLOP,
+                        "{run:?}, ended at {pos:?}, gap {gap}"
+                    );
+                    println!(
+                        "{} capsule first {capsule_first}: depth {:.7} at tick {}",
+                        run.name(),
+                        depth.0,
+                        depth.1
+                    );
                 }
             }
-            first = Some((
-                tick,
-                separation(w.kind, before, &normals[..1]),
-                shallow,
-                shallow_push,
-            ));
-            break;
         }
     }
-    println!("capsule first shallow facet beyond slop {first:?}");
-    let (tick, before, after, impulse) = first.expect("remove the recovered crease pin");
-    assert_eq!(tick, 7);
-    assert!(before > 0.022 && after < -0.014 && impulse > 1.7);
-    let mut seated = Landing {
-        seated: true,
-        ..run
-    }
-    .world();
-    let mut deepest = (0, 0.);
-    for tick in 1..=LANDING_TICKS {
-        seated.sim.step(1);
-        let gap = separation(seated.kind, seated.pose(), &normals[..1]);
-        if gap < deepest.1 {
-            deepest = (tick, gap);
-        }
-    }
-    println!("seated crease minimum {deepest:?}");
-    assert_eq!(deepest.0, 5);
-    assert!((deepest.1 + 0.01080444).abs() < 1e-6);
 }

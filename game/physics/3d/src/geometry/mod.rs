@@ -319,6 +319,13 @@ impl Geometry {
 #[derive(Clone, Copy)]
 pub(crate) struct Part<'a>(&'a Geometry, usize);
 impl Part<'_> {
+    pub(crate) fn capsule_travel(&self, body: &Body, dt: f32) -> Option<[V; 2]> {
+        matches!(self.0.kind, Kind::Round { half, .. } if half > 0.).then(|| {
+            rounded::core(self.0)
+                .0
+                .map(|p| (body.v + body.spin.cross(p - body.p)) * dt)
+        })
+    }
     pub(crate) fn is_mesh(&self) -> bool {
         matches!(self.0.kind, Kind::Mesh(_))
     }
@@ -564,6 +571,8 @@ pub(crate) struct GeoScratch {
     /// meets the triangle it approached from the front (LLP 1188 D4). None
     /// outside a sweep.
     pub(crate) side: Option<V>,
+    /// Linearized travel of the two core ends for unswept mesh contacts.
+    pub(crate) capsule_travel: Option<[V; 2]>,
     #[cfg(test)]
     pub(crate) iteration_limit: Option<usize>,
     /// Seed: hold a separating edge axis to the face preference too.
