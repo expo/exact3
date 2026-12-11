@@ -23,10 +23,10 @@ export const LINKED = {
   whole: ['exact-game-clips', 'exact-game-tiles', 'exact-game-scene', 'exact-game-input'],
 };
 const FIELDS = { name: 'a short name for --game', package: 'its Cargo package', title: 'what the page is called', tier: Object.keys(TIERS).join(' | '), start: 'options => ({ ...its arguments })', keys: "{ KeyCode: 'action', ... }" };
-/** The workspace's members, each with its package and the page it describes (`page.mjs`), if any; and so the games in the tree by name. */
-const members = await Promise.all(Bun.TOML.parse(await readFile('game/Cargo.toml', 'utf8')).workspace.members.map(async member => {
-  const dir = `game/${member}`, page = await Bun.file(`${dir}/page.mjs`).exists() && (await import(resolve(dir, 'page.mjs'))).default;
-  return { dir, pkg: Bun.TOML.parse(await readFile(`${dir}/Cargo.toml`, 'utf8')).package?.name, page };
+const engine = resolve(import.meta.dir, '..');
+const members = await Promise.all(Bun.TOML.parse(await readFile(join(engine, 'Cargo.toml'), 'utf8')).workspace.members.map(async member => {
+  const file = join(engine, member, 'page.mjs'), page = await Bun.file(file).exists() && (await import(file)).default;
+  return { dir: `game/${member}`, pkg: Bun.TOML.parse(await readFile(join(engine, member, 'Cargo.toml'), 'utf8')).package?.name, page };
 }));
 /** The games by their pages' names. Two pages of one name are refused: `--game NAME` would build one and say nothing of the other. */
 export function gamesOf(members) {

@@ -17,6 +17,15 @@ export function gamesNamed(source) {
 }
 
 describe('the build reads every game from its description', () => {
+  test('an app packaging its HUD outside the repository root sees the same workspace pages', () => {
+    const pages = JSON.stringify(join(import.meta.dir, '../pages.mjs'));
+    const result = Bun.spawnSync([process.execPath, '-e',
+      `import { games } from ${pages}; console.log(JSON.stringify(Object.keys(games)))`,
+    ], { cwd: tmpdir() });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    assert.deepEqual(JSON.parse(result.stdout), Object.keys(games));
+  });
+
   test('build.mjs names no game, and a seeded branch for one is refused', async () => {
     const source = await readFile('game/web/build.mjs', 'utf8');
     assert.deepEqual(gamesNamed(source), []);
