@@ -41,18 +41,19 @@ pub(super) fn viewport_record(
         return None;
     }
     let mut fields = Vec::with_capacity(row.fields.len as usize);
-    for field_id in row.fields.iter() {
-        let name = plan.str(plan.field(field_id).name);
-        let val = match name {
+    for field in row.fields.iter().map(|id| plan.field(id)) {
+        fields.push(match plan.str(field.name) {
             "safeAreaTop" | "safeAreaRight" | "safeAreaBottom" | "safeAreaLeft" => {
                 Value::Number(0.0)
             }
             "segments" => Value::list(Vec::new()),
             "gpuTier" => Value::str("none"),
+            "accessibilityTextSize" if plan.type_(field.ty).kind == TypeKind::Bool => {
+                Value::Bool(false)
+            }
             "accessibilityTextSize" => Value::Number(1.0),
             other => viewport.field(other)?,
-        };
-        fields.push(val);
+        });
     }
     Some(Value::record(fields))
 }
