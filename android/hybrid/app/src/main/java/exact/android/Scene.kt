@@ -295,15 +295,13 @@ class SceneState {
 
     private fun obtainNode(id: Int): SceneNode {
         val last = nodePool.size - 1
-        return if (last >= 0) nodePool.removeAt(last).also { it.reset(id) } else SceneNode(id)
+        return if (last >= 0) nodePool.removeAt(last).also { it.id = id } else SceneNode(id)
     }
 
     private fun recycleNode(node: SceneNode) {
         if (nodePool.size < 512) {
-            node.cachedLayout = null
-            node.cachedShader = null
-            node.cachedShaderBmp = null
-            node.children = SceneNode.EMPTY_INTS
+            node.reset(0)
+            node.renderNode = null
             nodePool.add(node)
         }
     }

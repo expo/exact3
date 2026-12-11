@@ -30,7 +30,7 @@ private fun requireThrows(label: String, block: () -> Unit) {
 
 /**
  * JVM regression suite covering:
- * 1. `SceneState.applyDelta` failing closed on truncated `ENTR` tails instead of breaking mid-loop.
+ * 1. `SceneState` dropping removed text and rejecting truncated `ENTR` tails.
  * 2. `Tier2Host.applyTail` failing closed on truncated/negative `EXGL` tails without mutating state.
  * 3. `ImageStore.Flight` cancellation-before-handle-install, late demand arrival after flight
  *    completion, and non-permanent `422` backoff classification.
@@ -38,33 +38,38 @@ private fun requireThrows(label: String, block: () -> Unit) {
 object AndroidHybridRegressionTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
-        println("AndroidHybridRegressionTest: all 5 suites passed")
+        println("AndroidHybridRegressionTest: all 6 suites passed")
     }
 
-    private fun buildMinimalSceneDeltaPrefix(whole: Boolean = true): ByteBuffer {
+    private fun emptyScene(): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(1L) // revision
         buf.putInt(1) // generation
-        buf.put(if (whole) 1.toByte() else 0.toByte())
-        buf.putInt(0) // rootCount
-        buf.putInt(0) // removedCount
-        buf.putInt(0) // renewedCount
-        buf.putInt(0) // nodeCount
-        buf.putInt(0) // gestureCount
-        buf.putInt(0) // removedGestureCount
-        buf.putInt(0) // styleCount
-        buf.putInt(0) // reorderCount
+        buf.put(1.toByte()) // whole
+        // Counts for roots, removals, renewals, nodes, gestures, removed gestures, styles and reorders.
+        repeat(8) { buf.putInt(0) }
         return buf
+    }
+
+    private fun ByteBuffer.bytes() = array().copyOf(position())
+
+    private fun testRecycledNodeDropsText() {
+        val scene = SceneState()
+        val old = SceneNode(1).apply { text = "Note" }
+        scene.nodes[old.id] = old
+        scene.applyDelta(emptyScene().bytes())
+        requireTrue(old.text.isEmpty()) { "Pooled node kept removed text" }
     }
 
     private fun testTruncatedEntriesTailThrowsFailClosed() {
         // Construct a delta whose ENTR tail claims count=2 entries (72 bytes) but provides only 36 bytes.
-        val buf = buildMinimalSceneDeltaPrefix()
+        val buf = emptyScene()
         buf.putInt(ENTRIES_TAIL_MAGIC)
         buf.putInt(2) // count = 2
         // Write only 1 entry (36 bytes), truncating entry 2.
@@ -79,23 +84,11 @@ object AndroidHybridRegressionTest {
         buf.put(0.toByte()) // presentation
         buf.put(1.toByte()) // flags
         buf.put(0.toByte()) // pad
-        val bytes = ByteArray(buf.position())
-        buf.flip()
-        buf.get(bytes)
-
-        val scene = SceneState()
         requireThrows("truncated ENTR tail") {
-            scene.applyDelta(bytes)
+            SceneState().applyDelta(buf.bytes())
         }
-
-        // Also test ENTR magic followed by missing count (4 bytes only -> truncated count).
-        val shortBuf = buildMinimalSceneDeltaPrefix()
-        shortBuf.putInt(ENTRIES_TAIL_MAGIC)
-        val shortBytes = ByteArray(shortBuf.position())
-        shortBuf.flip()
-        shortBuf.get(shortBytes)
         requireThrows("ENTR magic with missing count") {
-            SceneState().applyDelta(shortBytes)
+            SceneState().applyDelta(emptyScene().putInt(ENTRIES_TAIL_MAGIC).bytes())
         }
     }
 
