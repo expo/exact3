@@ -540,7 +540,7 @@ pub(crate) fn encode_gesture_tail(
     // Trailing Table::Reorder snapshot section (`LLP 1215.004` D5).
     #[cfg(exact_native)]
     {
-        let reorders = &snapshot.tables().sides.reorders;
+        let reorders = snapshot.rows::<exact_scene::Reorder>();
         push_u32(buf, reorders.len() as u32);
         for (row, text) in reorders.values() {
             push_u32(buf, row.node);

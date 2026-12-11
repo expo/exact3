@@ -74,7 +74,12 @@ impl Snapshot {
 
     /// A node's row in a side table.
     pub fn row<R: Side>(&self, node: u32) -> Option<&(R, String)> {
-        R::of(&self.sides).get(&u64::from(node))
+        self.rows::<R>().get(&u64::from(node))
+    }
+
+    /// Every row of a side table, borrowed: [`Self::tables`] clones the whole scene.
+    pub fn rows<R: Side>(&self) -> &Rows<R> {
+        R::of(&self.sides)
     }
 
     /// The navigation entries, each with its URL, in the router's order. Out of line: each

@@ -390,10 +390,8 @@ where
             producer.walked(tables).ok()?;
             let scene = producer.snapshot();
             let entries = scene.entries().into_iter().map(|(entry, _)| entry.node);
-            let whole = <exact_scene::Covered as exact_scene::Side>::of(&scene.tables().sides)
-                .values()
-                .map(|(row, _)| row.node)
-                .collect::<Vec<_>>();
+            let whole = scene.rows::<exact_scene::Covered>().values();
+            let whole = whole.map(|(row, _)| row.node);
             let nodes = entries.chain(whole).filter(|node| *node != 0);
             nodes.filter(|node| scene.inert(*node)).collect::<Vec<_>>()
         };

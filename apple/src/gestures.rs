@@ -632,7 +632,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
         }
         let session = &mut *raw.cast::<AppleGestureSession>();
         let held = &*snapshot_raw.cast::<crate::snapshot::Held>();
-        let reorders = &held.scene.tables().sides.reorders;
+        let reorders = held.scene.rows::<exact_scene::Reorder>();
         if reorders.is_empty() && !session.runtime.reorder().has_lists() {
             return false;
         }

@@ -465,6 +465,9 @@ where
     pub fn viewport_cover(&self) -> bool {
         if self.view.scene.snapshot().header.revision > 0 {
             let snapshot = self.view.scene.snapshot();
+            if snapshot.rows::<exact_scene::ViewportFit>().is_empty() {
+                return false;
+            }
             for node in snapshot.all_reading_order() {
                 if let Some((row, _)) = snapshot.row::<exact_scene::ViewportFit>(node) {
                     return row.cover != 0;
