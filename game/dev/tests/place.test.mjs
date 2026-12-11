@@ -15,8 +15,9 @@ afterAll(root.remove);
 writeFileSync(ENGINE_RECORD, '{"drift-nightly":{"total":1,"grow":[]}}');
 
 test('a member builds in the engine\'s place, against the engine\'s records', () => {
-  const place = placeOf({ own: false, dir: 'game/fixtures/bridge', looks: {} }, ENGINE_RECORD);
+  const place = placeOf({ own: false, dir: 'game/fixtures/bridge', looks: 'content' }, ENGINE_RECORD);
   assert.deepEqual([place.manifest, place.scratch, place.target('game/web/target'), place.target('game/target/web-nightly-x', 'nightly-x'), place.record, place.remap, place.command], ['game/Cargo.toml', 'game/target', 'game/web/target', 'game/target/web-nightly-x', ENGINE_RECORD, [], null]);
+  assert.equal(place.checker, place.manifest);
   assert.deepEqual(place.records(), { 'drift-nightly': { total: 1, grow: [] } });
 });
 
@@ -24,7 +25,19 @@ test('a game of its own builds in its directory, against the records beside its 
   const dir = join(root.dir, 'skiff'), place = placeOf({ own: true, dir }, ENGINE_RECORD);
   assert.deepEqual([place.manifest, place.scratch, place.target('game/web/target'), place.target('game/target/web-nightly-x', 'nightly-x'), place.record, place.remap, place.command], [join(dir, 'Cargo.toml'), join(dir, 'target'), join(dir, 'target/web'), join(dir, 'target/web-nightly-x'), join(dir, 'page-records.json'), [`--remap-path-prefix=${dir}=/game`], './game ship']);
   assert.deepEqual(place.records(), {}, 'a game that has shipped nothing has no record yet');
-  for (const field of ['looks', 'assets']) assert.throws(() => placeOf({ own: true, dir, [field]: {} }, ENGINE_RECORD), new RegExp(`page\\.mjs states ${field}, and a game that is its own workspace does not build the engine's checker yet; fix: make the game a member`));
+});
+
+test('a standalone description comes from the game and the checker comes through its engine link', () => {
+  const dir = join(root.dir, 'paint');
+  for (const fields of [{ assets: 'art' }, { looks: 'styles' }, { assets: 'art', looks: 'styles' }]) {
+    const place = placeOf({ dir, own: true, ...fields }, ENGINE_RECORD);
+    assert.equal(place.manifest, join(dir, 'Cargo.toml'));
+    assert.equal(place.checker, join(dir, 'engine/game/Cargo.toml'));
+    assert.equal(place.scratch, join(dir, 'target'));
+  }
+  for (const field of ['looks', 'assets']) for (const invalid of [{}, '', '  ', null, '/absolute']) {
+    assert.throws(() => placeOf({ own: true, dir, [field]: invalid }, ENGINE_RECORD), new RegExp(`page.mjs.*${field}.*relative.*fix:`));
+  }
 });
 
 test('a description\'s seed is the schema\'s, and a game of its own states one', () => {

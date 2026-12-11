@@ -6,10 +6,10 @@
 // copy is made in a directory this check makes, and no other directory is removed.
 import { afterAll, describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { BODIES, main } from '../dev/tool.mjs';
-import { scaffold } from '../dev/new.mjs';
+import { ownManifest, scaffold, seedLock } from '../dev/new.mjs';
 import { ship, stableAllowance } from '../dev/ship.mjs';
 import { ENGINE, git, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
 
@@ -57,3 +57,135 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
     }, 3_600_000);
   }
 });
+
+// Give the twelve authored rows of Look Rows a real sprite sheet from Easel. The package
+// name exists only in this game, so a description built in the engine cannot pass.
+function paintedGame(dir) {
+  const fixture = join(ENGINE, 'game/fixtures/look-rows');
+  mkdirSync(join(dir, 'examples'), { recursive: true });
+  symlinkSync(ENGINE, join(dir, 'engine'), 'dir');
+  cpSync(join(ENGINE, 'rust-toolchain.toml'), join(dir, 'rust-toolchain.toml'));
+  const manifest = `[package]
+name = "painted-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-2d.workspace = true
+exact-game-web.workspace = true
+exact-game-asset.workspace = true
+exact-game-web-pictures = { path = "engine/game/web/pictures" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }
+`;
+  writeFileSync(join(dir, 'Cargo.toml'), ownManifest(manifest, Bun.TOML.parse(read(ENGINE, 'game/Cargo.toml')), commit));
+  cpSync(join(fixture, 'content'), join(dir, 'styles'), { recursive: true });
+  cpSync(join(fixture, 'web/index.html'), join(dir, 'web/index.html'));
+  for (const file of ['manifest', 'art/keeper.png', 'art/keeper.png.import']) {
+    cpSync(join(ENGINE, 'game/fixtures/easel/assets', file), join(dir, 'artwork', file));
+  }
+  const source = read(fixture, 'src/lib.rs').split('impl WebGame for Picture')[0]
+    .replace('let _ = description;', 'description.declare(ASSETS);')
+    .replace('Registration::new().list(list()).list(exact_game_2d::list())', 'exact_game_asset::register($&)')
+    .replace('Sprite::cell(0, ', 'Sprite::of(KEEPER).frame(_body.0 % 4).size(')
+    + `exact_game_asset::assets! { KEEPER: exact_game_asset::Picture = "art/keeper.png", facts(frames); }
+exact_game_web::export!(Picture, supplied);
+exact_game_web::export_looks!(Listed);
+exact_game_web_pictures::export!(Picture);
+impl WebGame for Picture {
+    fn producers(_: &mut Renderer) {}
+    fn identity() -> Identity { Identity::default() }
+}
+impl exact_game_web_pictures::Pictured for Picture {
+    fn pictures(renderer: &mut Renderer, shelf: &exact_game_asset::Shelf) {
+        renderer.add(Sprites::new(Atlas::flat(1, 1, &[[255; 4]])).pictures(shelf));
+    }
+}
+`;
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'src/lib.rs'), source);
+  writeFileSync(join(dir, 'examples/description.rs'), read(fixture, 'examples/description.rs').replace('exact_game_look_rows_fixture', 'painted_game'));
+  writeFileSync(join(dir, 'examples/schema.rs'), 'fn main() { exact_game_web::schema::print::<painted_game::Picture>(0); }');
+  writeFileSync(join(dir, 'page.mjs'), read(fixture, 'page.mjs')
+    .replace("name: 'look-rows'", "name: 'painted-game'").replace('exact-game-look-rows-fixture', 'painted-game')
+    .replace("tier: 'simple'", "tier: 'whole'").replace("entry: 'drawn'", "seed: 0, assets: 'artwork'")
+    .replace("looks: 'content'", "looks: 'styles'").replace(/  record: .*\n/, ''));
+  seedLock(dir, ENGINE);
+}
+
+// Drive the same supplied-content ABI as the page worker, through the first frame.
+async function frame(dist, development) {
+  const bytes = file => readFileSync(join(dist, file));
+  const { instance: { exports: w } } = await WebAssembly.instantiate(bytes('fixture.wasm'));
+  const session = w.session_new(0, 1n);
+  const put = data => {
+    const at = w.allocate(session, data.length);
+    new Uint8Array(w.memory.buffer, at, data.length).set(data);
+  };
+  const output = () => Buffer.from(new Uint8Array(w.memory.buffer, w.output(session), w.output_len(session)));
+  const call = (name, ...args) => assert.equal(w[name](session, ...args), 0, name);
+  try {
+    const facts = bytes('assets/facts'), header = Buffer.alloc(16);
+    header.writeUInt32LE(1);
+    header.writeBigUInt64LE(w.pictures_facts(session), 4);
+    header.writeUInt32LE(facts.length, 12);
+    put(Buffer.concat([header, facts, Buffer.alloc(8)]));
+    call('make');
+    put(bytes('assets/catalogue'));
+    call('shelve');
+    const wanted = output();
+    assert.equal(wanted.length, 8);
+    const digest = wanted.readBigUInt64LE();
+    put(bytes('assets/records/' + digest.toString(16).padStart(16, '0')));
+    call('record', digest);
+    assert.equal(!!w.looks, development);
+    if (development) {
+      put(bytes('looks'));
+      call('looks');
+    }
+    call('attach', 0, 640, 360, 1);
+    for (let i = 0; i < 8 && !w.arrived(session); i++) {
+      call('advance', 0n);
+      call('upload');
+    }
+    assert(w.arrived(session));
+    call('frame', 0, 1);
+    return output();
+  } finally { w.session_free(session); }
+}
+
+test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets and authored looks against its own description', async () => {
+  const dir = join(root.dir, 'painted game'), dist = join(dir, 'web/dist');
+  paintedGame(dir);
+  const build = (...flags) => {
+    const result = Bun.spawnSync([process.execPath, 'game/web/build.mjs', '--game', dir, ...flags], {
+      cwd: ENGINE, stdout: 'pipe', stderr: 'pipe',
+      env: { ...process.env, GAME_WEB_DIST: dist, CARGO_TARGET_DIR: join(dir, 'outside') },
+    });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    return JSON.parse(read(dist, 'bytes.json'));
+  };
+  const scene = join(dir, 'styles/picture.scene'), text = read(scene);
+  writeFileSync(scene, text.replace('width: 1.0', 'width: broken'));
+  assert.throws(() => build('--development'), /picture\.scene:9:/);
+  writeFileSync(scene, text);
+  const picture = join(dir, 'artwork/art/keeper.png'), png = readFileSync(picture);
+  rmSync(picture);
+  assert.throws(() => build('--development'), /names `art\/keeper\.png`, and there is no such file/);
+  writeFileSync(picture, png);
+  const dev = build('--development');
+  assert(dev.files.some(row => row.file === 'looks'));
+  assert(!existsSync(join(dir, 'outside')));
+  const first = await frame(dist, true);
+  assert(first.includes(Buffer.from([80, 180, 240, 255])));
+  const release = build('--toolchain', 'stable', '--record', '--check');
+  assert(!existsSync(join(dist, 'looks')));
+  assert.deepEqual(await frame(dist, false), first);
+  assert.equal(JSON.parse(read(dir, 'page-records.json'))['painted-game-stable'].total, release.total.brotli);
+}, 1_200_000);
