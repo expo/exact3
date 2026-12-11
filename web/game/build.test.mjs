@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contractWebApp } from './build.mjs';
+import { devicePage, element } from '../../game/web/tests/device-harness.mjs';
 import { extractHudJson as gardenHud } from '../../apps/plant-life/web/world-bridge.mjs';
 import { extractHudJson as swarmHud } from '../../apps/vector-swarm/web/world-bridge.mjs';
 import * as garden from '../../apps/plant-life/web/build.mjs';
@@ -41,6 +42,31 @@ test('the app adapters preserve their command topics and flat HUD input', async 
     expect(await handle.ready).toBe(true);
     expect(handle.post('jump')).toBe(true);
     expect(sent).toEqual([[topic, 'jump']]);
+    handle.close();
+  }
+});
+
+test('a keyed game keeps held actions across HUD controls and releases them on focus loss', async () => {
+  const body = element('body');
+  let keyTarget;
+  const mount = garden.createLazyMount(() => ({
+    mount(canvas, options) {
+      keyTarget = options.keyTarget;
+      return { ready: true, close() {} };
+    },
+  }));
+  const handle = mount({ ownerDocument: { body } });
+  expect(await handle.ready).toBe(true);
+  const page = await devicePage({ devices: false, bridge: true, keyTarget: () => keyTarget });
+  const actions = () => page.sent.filter(m => m.type === 'input').map(m => m.kind.name);
+  try {
+    await page.game.press('act');
+    body.dispatch('focusout', { relatedTarget: element('button', body) });
+    expect(actions()).toEqual(['Pressed']);
+    body.dispatch('focusout', { relatedTarget: null });
+    expect(actions()).toEqual(['Pressed', 'Released']);
+  } finally {
+    await page.game.close();
     handle.close();
   }
 });

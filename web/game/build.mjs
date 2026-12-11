@@ -47,10 +47,9 @@ export function contractWebApp(appDir, { pages = games, port = 8088 } = {}) {
   if (typeof command !== 'string' || !command.trim()) {
     throw new Error(`${pkg}: declare the HUD message topic in page.mjs embed.command`);
   }
-  const windowKeys = Object.keys(page.keys ?? {}).length > 0;
-  const target = { dir, surface, page, command, windowKeys, port, title: app?.name ?? basename(dir) };
+  const target = { dir, surface, page, command, port, title: app?.name ?? basename(dir) };
   return {
-    ...mountAdapters(command, windowKeys),
+    ...mountAdapters(command),
     parseBuildArgs: (argv, opts) => parseBuildArgs(target, argv, opts),
     buildPlan: (config, opts) => buildPlan(target, config, opts),
     verifyWorldDist: (dir, opts) => verifyWorldDist(target, dir, opts),
@@ -158,10 +157,10 @@ function verifyWorldDist({ page, command }, worldDir, { development = false } = 
   return { bridge, meta };
 }
 
-function renderWorldBoot({ surface, command, windowKeys }) {
+function renderWorldBoot({ surface, command }) {
   return `import { attachWorldBridge, mountAdapters } from './world-bridge.mjs';
 
-export const { createHostMount, createLazyMount } = mountAdapters(${JSON.stringify(command)}, ${windowKeys});
+export const { createHostMount, createLazyMount } = mountAdapters(${JSON.stringify(command)});
 
 if (typeof globalThis.document === 'object') {
   attachWorldBridge({

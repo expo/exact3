@@ -112,6 +112,7 @@ grow = [
   [925, "Relocate static publication server (`web/serve/`) out of `host/web/` and `host/web-js/` onto `web/` (LLP 1241 D1)."],
   [460, "Admit opt-in embedded game world surfaces (`worlds`, `canvas surface=world()`, `exactSurface`, `postMessage`) in `exact-static-web` at 0 B default cost and migrate `apps/plant-life/web/` off `host/web-js/build.mjs` (LLP 1241 D2)."],
   [671, "Move both Contract HUD builds and their mount lifecycle from the apps into web/game (LLP 1225.003 D2 and D3)."],
+  [-1, "Use the canvas document for focus handling on every embedded page (LLP 1225.003 D3)."],
   [480, "Add pay-for-use Beta native-module web host binding (`web/src/modules.{rs,js}`) at 0 B default cost and migrate keyboard web-host suite off `host/web-js/` (LLP 1241 D3)."],
   [760, "Wire pay-for-use composable gestures, motion.wasm runtime, and drag-to-reorder into `exact-static-web` at 0 B default cost (LLP 1241 D4)."],
   [20, "Admit TransformDragFor and cover lowered gesture events in web/tests/events.rs; avoid hardcoded package-scope literals in web/src/modules.rs (LLP 1241 D5)."],

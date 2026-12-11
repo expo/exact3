@@ -251,10 +251,10 @@ export function withFlatHud(field) {
 }
 
 /** Bind both the page's mount() and the older open() adapter to the same page inputs. */
-export function mountAdapters(command, windowKeys) {
-  const keyTarget = () => windowKeys
-    ? globalThis.window
-    : globalThis.document?.body ?? globalThis.document?.documentElement;
+export function mountAdapters(command) {
+  function keyTarget({ ownerDocument = globalThis.document } = {}) {
+    return ownerDocument?.body ?? ownerDocument?.documentElement;
+  }
 
   /** Per-mount lifecycle wrapper around an async module loader (`import('./world/embed.mjs')`)
    *  ensuring close before import prevents mount/open and late handles close exactly once. */
@@ -265,7 +265,7 @@ export function mountAdapters(command, windowKeys) {
 
       const guardedOptions = {
         ...options,
-        keyTarget: options.keyTarget ?? keyTarget(),
+        keyTarget: options.keyTarget ?? keyTarget(canvas),
         onRecord(record, seq) {
           if (closed) return;
           options.onRecord?.(record, seq);
@@ -326,7 +326,7 @@ export function mountAdapters(command, windowKeys) {
       const ready = (async () => {
         try {
           game = await openFn(canvas, {
-            keyTarget: options.keyTarget ?? keyTarget(),
+            keyTarget: options.keyTarget ?? keyTarget(canvas),
             onPublish(key, value) {
               if (!closed && key === 'hud_json' && typeof value === 'string') {
                 options.onRecord?.({ hud_json: value }, ++seq);
