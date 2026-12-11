@@ -12,7 +12,8 @@ use std::{
     path::Path,
 };
 
-pub(crate) const COVERING_CSS: &str = "[data-route-pane][inert]{visibility:hidden}";
+pub(crate) const COVERING_CSS: &str =
+    "[data-route-pane][inert]{visibility:hidden}[role=tabpanel]:has(>[data-route-pane][inert]):not(:has(>[data-route-pane]:not([inert]))){pointer-events:none}";
 pub(crate) const DOCUMENT_END: &str = "</body></html>";
 
 pub(crate) fn covering_script_if(needed: bool) -> String {
