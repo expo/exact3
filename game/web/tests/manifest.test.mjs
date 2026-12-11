@@ -3,7 +3,21 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
+import { assertContentExports, currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
+
+test('content pages require the exports the worker uses at startup', () => {
+  const game = { name: 'painted', assets: 'pictures', looks: 'styles' };
+  const pictures = ['content', 'pictures_facts', 'shelve', 'record', 'absent', 'upload', 'arrived'];
+  assertContentExports(game, pictures, false);
+  assertContentExports(game, [...pictures, 'looks'], true);
+  assertContentExports({ looks: 'styles' }, ['looks'], true);
+  assertContentExports({}, [], true);
+  assert.throws(() => assertContentExports(game, pictures, true), /looks.*export_looks!/);
+  for (const missing of pictures) {
+    const macro = missing === 'content' ? 'exact_game_web::export!' : 'exact_game_web_pictures::export!';
+    assert.throws(() => assertContentExports(game, pictures.filter(name => name !== missing), false), new RegExp(`${missing}.*${macro}`));
+  }
+});
 
 test('the manifest includes the complete baked asset closure and refuses an omission', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'exact-manifest-'));

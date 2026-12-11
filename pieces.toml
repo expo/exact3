@@ -1171,6 +1171,7 @@ grow = [
     [14, "Copy only the files named by the bake and account for their bytes outside the page tier (LLP 1183 D12)."],
     [5, "Hold the page content lock through publication (LLP 1183.009 O4)."],
     [10, "Verify the bake list, separate asset byte rows and total against disk (LLP 1183.006 B6)."],
+    [10, "Refuse missing content, picture and development look exports before page startup (LLP 1183.009 O4)."],
 ]
 
 [[piece]]
