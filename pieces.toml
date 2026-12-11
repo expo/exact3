@@ -1077,6 +1077,7 @@ grow = [
   [15, "Propagate storage read refusals in autosave recovery without rolling back committed generations, and expose Sim::pages_copied in release."],
   [115, "Harden autosave baseline verification, missing-delta compaction refusal, checked span decoding, wire-size preallocation bounds, and latched BackgroundSaver write errors."],
   [12, "Clip both saved values around the first change so a long common prefix cannot hide it (LLP 1183.001 A18)."],
+  [20, "Report the first differing held pointer move or press anchor in saved input (LLP 1183.001 A18)."],
 ]
 
 [[piece]]

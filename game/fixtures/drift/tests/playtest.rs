@@ -10,6 +10,45 @@ use exact_game_playtest::{handle_json_line, NoopAdapter, PlaytestSession};
 use serde_json::{json, Value};
 
 #[test]
+fn seeded_pointer_anchor_reports_both_positions_for_an_ignored_player() {
+    use exact_game_core::{Player, PointerPhase, ViewId};
+
+    let mut session =
+        PlaytestSession::<Drift, _>::new(Args::default(), SEED, IDENTITY, NoopAdapter).unwrap();
+    session.save_checkpoint("root").unwrap();
+    let mut record = |x| {
+        session.restore_checkpoint("root").unwrap();
+        session
+            .pointer(
+                Player(1),
+                ViewId(0),
+                PointerPhase::Down,
+                x,
+                3.0,
+                [64, 64],
+                1.0,
+            )
+            .unwrap();
+        session.step(1).unwrap();
+        session.export_capsule_bytes().unwrap()
+    };
+    let (baseline, candidate) = (record(2.0), record(5.0));
+    let report = session
+        .compare_capsule_bytes(&baseline, &candidate)
+        .unwrap();
+    assert_eq!(report.first_divergence_tick, Some(0));
+    let detail = report.detail.unwrap();
+    assert!(
+        detail.contains("ContactAnchor") && detail.contains("Player(1)"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("[128, 192]") && detail.contains("[320, 192]"),
+        "{detail}"
+    );
+}
+
+#[test]
 fn seeded_sibling_checkpoint_exports_its_own_turn() {
     let mut session =
         PlaytestSession::<Drift, _>::new(Args::default(), SEED, IDENTITY, NoopAdapter).unwrap();

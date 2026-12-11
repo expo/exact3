@@ -214,6 +214,25 @@ fn generation(bytes: &[u8], index: u32) -> Result<u32, DecodeError> {
     Ok(0)
 }
 
+// Held moves and contact anchors follow Pending's shaped fields when present.
+fn pointer_difference(
+    a: &Parsed<'_>,
+    b: &Parsed<'_>,
+) -> Result<Option<(String, String)>, DecodeError> {
+    fn first<T: PartialEq + std::fmt::Debug>(a: &[T], b: &[T]) -> Option<(String, String)> {
+        let index = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let value = |items: &[T]| {
+            items
+                .get(index)
+                .map_or_else(|| "absent".into(), |v| format!("{v:?}"))
+        };
+        (index < a.len().max(b.len())).then(|| (value(a), value(b)))
+    }
+    let (_, moves_a, anchors_a) = Pending::read(a.input, a.version)?;
+    let (_, moves_b, anchors_b) = Pending::read(b.input, b.version)?;
+    Ok(first(&moves_a, &moves_b).or_else(|| first(&anchors_a, &anchors_b)))
+}
+
 fn compare(
     a: &[u8],
     b: &[u8],
@@ -261,8 +280,11 @@ fn compare(
             return Ok(Some(Difference::at(section, "differs", "differs")));
         }
         let mut path = Vec::new();
-        let found =
+        let mut found =
             resource_difference(shape, &mut Reader::new(x), &mut Reader::new(y), &mut path)?;
+        if found.is_none() && section == Section::Input {
+            found = pointer_difference(&pa, &pb)?;
+        }
         let (x, y) = found.unwrap_or(("these bytes".into(), "other bytes".into()));
         Ok::<_, LoadError>(Some(Difference {
             field: path,
