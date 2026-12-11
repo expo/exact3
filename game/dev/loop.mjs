@@ -863,67 +863,77 @@ export function createWebBuildLoop({
   env = process.env,
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
+  const inputs = { game, snapshotDir, env };
   let gen = 0;
-  let running = false;
-  let pending = false;
   let currentRun = null;
+  let pending = false;
+  let published = null;
 
-  const runOnce = async () => {
-    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
-    const built = await compileWasm({ game, snapshotDir, env });
-    if (!built?.ok) {
-      const msg = built?.stderr || built?.message || 'wasm build failed';
-      console.error(`game dev: build failed (${built?.compileMs ?? 0} ms)`);
-      webServer.broadcast('diagnostic', { message: msg });
-      return { ok: false, stage: 'build', message: msg };
-    }
-    const schema = await generateSchema({ game, snapshotDir, env });
-    if (!schema?.ok) {
-      const msg = schema?.stderr || schema?.message || 'schema generation failed';
-      console.error(`game dev: schema failed (${schema?.schemaMs ?? 0} ms)`);
-      webServer.broadcast('diagnostic', { message: msg });
-      return { ok: false, stage: 'schema', message: msg };
-    }
-    const id = ++gen;
-    const genDir = join(cacheRoot, 'gen', String(id));
-    copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
-    writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
-    const info = {
-      gen: id,
-      wasmUrl: `/gen/${id}/fixture.wasm`,
-      schemaUrl: `/gen/${id}/schema.mjs`,
-      snapshotMs: snap.snapshotMs,
-      compileMs: built.compileMs ?? 0,
-      schemaMs: schema.schemaMs ?? 0,
-    };
-    webServer.broadcast('generation', info);
-    console.log(
-      `game dev: gen ${id} ready (snapshot ${snap.snapshotMs} ms, compile ${info.compileMs} ms, schema ${info.schemaMs} ms)`,
-    );
-    return { ok: true, ...info };
-  };
+  async function runOnce() {
+    let stage = 'snapshot';
+    try {
+      const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit });
+      if (digest === published?.digest) return published.result;
 
-  const trigger = () => {
-    if (running) {
-      pending = true;
-      return currentRun;
+      stage = 'build';
+      const built = await compileWasm(inputs);
+      if (pending) return;
+      if (!built?.ok) throw new Error(built?.stderr || built?.message || 'Wasm build failed');
+
+      stage = 'schema';
+      const schema = await generateSchema(inputs);
+      if (pending) return;
+      if (!schema?.ok) throw new Error(schema?.stderr || schema?.message || 'schema generation failed');
+
+      stage = 'publish';
+      const id = gen + 1;
+      const genDir = join(cacheRoot, 'gen', String(id));
+      copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
+      writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
+      const compileMs = built.compileMs ?? 0;
+      const schemaMs = schema.schemaMs ?? 0;
+      const info = {
+        gen: id,
+        wasmUrl: `/gen/${id}/fixture.wasm`,
+        schemaUrl: `/gen/${id}/schema.mjs`,
+        snapshotMs,
+        compileMs,
+        schemaMs,
+      };
+      webServer.broadcast('generation', info);
+      gen = id;
+      published = { digest, result: { ok: true, ...info } };
+      console.log(`game dev: gen ${id} ready (snapshot ${snapshotMs} ms, compile ${compileMs} ms, schema ${schemaMs} ms)`);
+      return published.result;
+    } catch (error) {
+      if (pending) return;
+      published = null;
+      const detail = String(error?.message ?? error).trim().replaceAll(snapshotDir, game.dir);
+      const message = `${stage} failed: ${detail}\nfix: correct the error and save again to retry`;
+      console.error(`game dev: ${message}`);
+      webServer.broadcast('diagnostic', { stage, message });
+      return { ok: false, stage, message };
     }
-    running = true;
-    currentRun = (async () => {
-      let last = null;
-      try {
-        do {
-          pending = false;
-          last = await runOnce();
-        } while (pending);
-      } finally {
-        running = false;
-        currentRun = null;
-      }
-      return last;
-    })();
+  }
+
+  async function drain() {
+    let latest;
+    try {
+      do {
+        pending = false;
+        latest = await runOnce();
+      } while (pending);
+      return latest;
+    } finally {
+      currentRun = null;
+    }
+  }
+
+  function trigger() {
+    pending = true;
+    currentRun ??= Promise.resolve().then(drain);
     return currentRun;
-  };
+  }
 
   return { trigger };
 }

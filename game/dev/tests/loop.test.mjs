@@ -553,8 +553,13 @@ for await (const chunk of Bun.stdin.stream()) {
 
     let activeBuilds = 0;
     let maxConcurrentBuilds = 0;
-    let buildCount = 0;
-    let releaseFirst;
+    const compiled = [];
+    const schemas = [];
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const source = dir => readFileSync(join(dir, 'src/lib.rs'), 'utf8');
+    const original = source(game.dir);
+    const newest = original.replace('1', '3');
     const buildLoop = createWebBuildLoop({
       game,
       cacheRoot,
@@ -563,42 +568,47 @@ for await (const chunk of Bun.stdin.stream()) {
       compileWasm: async ({ snapshotDir }) => {
         activeBuilds += 1;
         maxConcurrentBuilds = Math.max(maxConcurrentBuilds, activeBuilds);
-        buildCount += 1;
-        const n = buildCount;
-        if (n === 1) {
-          await new Promise(r => {
-            releaseFirst = r;
-          });
+        if (!compiled.length) {
+          started.resolve();
+          await release.promise;
         }
-        const out = join(snapshotDir, `built-${n}.wasm`);
-        writeFileSync(out, Buffer.from([0x00, 0x61, 0x73, 0x6d, n]));
+        compiled.push(source(snapshotDir));
+        const out = join(cacheRoot, 'built.wasm');
+        writeFileSync(out, source(snapshotDir));
         activeBuilds -= 1;
         return { ok: true, compileMs: 2, artifactPath: out };
       },
-      generateSchema: async () => ({
-        ok: true,
-        schemaMs: 1,
-        schemaSource: 'export const input = {}; export const argumentsShape = {}; export const seed = 1n;\n',
-      }),
+      generateSchema: async ({ snapshotDir }) => {
+        schemas.push(source(snapshotDir));
+        return { ok: true, schemaMs: 1, schemaSource: 'export const argumentsShape = {};\n' };
+      },
     });
 
     try {
       const p1 = buildLoop.trigger();
-      await Bun.sleep(10);
-      // Two concurrent edits coalesce into one follow-up build instead of racing on snapshotDir.
+      await started.promise;
+      writeFileSync(join(game.dir, 'src/lib.rs'), original.replace('1', '2'));
       const p2 = buildLoop.trigger();
+      writeFileSync(join(game.dir, 'src/lib.rs'), newest);
       const p3 = buildLoop.trigger();
       expect(p2).toBe(p1);
       expect(p3).toBe(p1);
-      releaseFirst();
-      await p1;
+      release.resolve();
+      const result = await p1;
 
       expect(maxConcurrentBuilds).toBe(1);
-      expect(buildCount).toBe(2);
-      expect(broadcasts.map(b => b.payload.gen)).toEqual([1, 2]);
+      expect(compiled).toEqual([original, newest]);
+      expect(broadcasts.map(b => b.payload.gen)).toEqual([1]);
+      expect(schemas).toEqual([newest]);
+      expect(result.gen).toBe(1);
+      // A duplicate file notification after publication needs no compile or second swap.
+      expect(await buildLoop.trigger()).toEqual(result);
+      expect(compiled).toHaveLength(2);
+      expect(broadcasts).toHaveLength(1);
 
       const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
       expect(wasmRes.status).toBe(200);
+      expect(await wasmRes.text()).toBe(newest);
       const schemaRes = await fetch(`${server.url}/gen/1/schema.mjs`);
       expect(schemaRes.status).toBe(200);
       expect(await schemaRes.text()).toContain('export const argumentsShape');
@@ -608,6 +618,59 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(html).toContain('"stride":7');
     } finally {
       server.stop();
+    }
+  });
+
+  test('web dev keeps the last good generation on failure and drains edits made during schema generation', async () => {
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-web-recovery-');
+    const artifactPath = join(cacheRoot, 'output.wasm');
+    const broadcasts = [];
+    const save = source => {
+      writeFileSync(join(game.dir, 'src/lib.rs'), source);
+      return loop.trigger();
+    };
+    const loop = createWebBuildLoop({
+      game,
+      cacheRoot,
+      webServer: { broadcast: (name, payload) => broadcasts.push({ name, payload }) },
+      compileWasm: async ({ snapshotDir }) => {
+        const source = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+        if (source === 'broken') return { ok: false, stderr: 'src/lib.rs:1: expected item' };
+        writeFileSync(artifactPath, source);
+        return { ok: true, artifactPath };
+      },
+      generateSchema: async () => {
+        const source = readFileSync(artifactPath, 'utf8');
+        if (source === 'bad schema') throw new Error('examples/schema.rs:3: missing shape');
+        if (source === 'revert') {
+          save('original');
+          throw new Error('superseded schema error');
+        }
+        if (source === 'stale') save('newest');
+        return { ok: true, schemaSource: source };
+      },
+    });
+
+    const first = await save('original');
+    expect(await save('revert')).toEqual(first);
+    const failed = await save('broken');
+    expect(failed.stage).toBe('build');
+    expect(failed.message).toContain('src/lib.rs:1');
+    expect(failed.message).toContain('fix:');
+    const refused = await save('bad schema');
+    expect(refused.stage).toBe('schema');
+    expect(refused.message).toContain('examples/schema.rs:3');
+    expect(broadcasts.map(b => b.name)).toEqual(['generation', 'diagnostic', 'diagnostic']);
+    expect(broadcasts[2].payload.message).toBe(refused.message);
+    expect(existsSync(join(cacheRoot, 'gen/2'))).toBe(false);
+
+    const recovered = await save('stale');
+    expect(recovered.gen).toBe(2);
+    expect(broadcasts.filter(b => b.name === 'generation').map(b => b.payload.gen)).toEqual([1, 2]);
+    for (const file of ['fixture.wasm', 'schema.mjs']) {
+      expect(readFileSync(join(cacheRoot, 'gen/1', file), 'utf8')).toBe('original');
+      expect(readFileSync(join(cacheRoot, 'gen/2', file), 'utf8')).toBe('newest');
     }
   });
 

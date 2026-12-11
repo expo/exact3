@@ -104,6 +104,7 @@ export async function mountReloadShell(
   statusBar.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
   statusBar.style.fontSize = '12px';
   statusBar.style.padding = '6px 8px';
+  statusBar.style.whiteSpace = 'pre-wrap';
   statusBar.style.opacity = '0.85';
   wrapper.insertAdjacentElement('afterend', statusBar);
 
@@ -425,7 +426,7 @@ export async function mountReloadShell(
   const onDiagnostic = ev => {
     if (closed) return;
     const info = JSON.parse(ev.data);
-    setStatus(`build failed: ${info.message}`);
+    enqueue(() => setStatus(info.message));
   };
   sse.addEventListener('generation', onGeneration);
   sse.addEventListener('diagnostic', onDiagnostic);
