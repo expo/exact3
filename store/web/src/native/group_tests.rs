@@ -294,13 +294,12 @@ fn summed_once(chain: Chain) -> Result<String, String> {
     for groups in [8, 64] {
         let (log, records, stored) = groups_of(groups);
         crate::native::take_crc32_bytes();
-        let start = std::time::Instant::now();
-        let r = replay_by(&log, &ids(0), UNIT, None, chain).map_err(|e| format!("{e:?}"))?;
-        let (summed, time) = (crate::native::take_crc32_bytes(), start.elapsed());
-        assert_eq!(
-            r.records().len(),
-            groups / 8 * 20 + (groups - groups / 8) * 4
-        );
+        let (r, alloc, time) =
+            crate::measure::measured(1, || replay_by(&log, &ids(0), UNIT, None, chain));
+        let r = r.map_err(|e| format!("{e:?}"))?;
+        let summed = crate::native::take_crc32_bytes();
+        let count = r.records().len();
+        assert_eq!(count, groups / 8 * 20 + (groups - groups / 8) * 4);
         assert!(r.fresh && r.zero);
         let reading = format!(
             "{groups} groups: {records} B of records, {stored} B of frames, chain end {}, CRC-32 \
@@ -310,6 +309,8 @@ fn summed_once(chain: Chain) -> Result<String, String> {
         if summed > stored as u64 {
             return Err(format!("summed more than the stored frames: {reading}"));
         }
+        // Frame bodies and group tables, without a heap header and prefix per copy.
+        assert!(alloc.calls <= 4 * count, "{} allocations", alloc.calls);
         out.push(reading);
     }
     Ok(out.join("; "))
