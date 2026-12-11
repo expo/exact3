@@ -186,7 +186,13 @@ pub fn place_with<V: Clone>(
             }
             Placed::Update { id, node } => {
                 let (fields, bindings, children) = scalars(node, text);
-                keyed.push(KeyedEdit::Update { id, fields });
+                let unchanged = turn
+                    .collection(parent)
+                    .and_then(|c| c.row(id))
+                    .is_some_and(|r| r.fields() == fields.as_slice());
+                if !unchanged {
+                    keyed.push(KeyedEdit::Update { id, fields });
+                }
                 rendered.push((Some(id), None, bindings, children));
             }
         }
@@ -198,13 +204,15 @@ pub fn place_with<V: Clone>(
             .base();
         turn.apply_keyed(KeyedReceipt { base, edits: keyed })?;
     }
-    let order = turn
-        .collection(parent)
-        .ok_or(CoreFault::InvalidPlan)?
-        .order();
     let mut slots = Vec::with_capacity(inserted.len());
-    for at in inserted {
-        slots.push(order.select_logical(at)?);
+    if !inserted.is_empty() {
+        let order = turn
+            .collection(parent)
+            .ok_or(CoreFault::InvalidPlan)?
+            .order();
+        for at in inserted {
+            slots.push(order.select_logical(at)?);
+        }
     }
     let mut fresh = slots.iter();
     let mut pending = Vec::new();
@@ -219,11 +227,15 @@ pub fn place_with<V: Clone>(
                 continue;
             }
         }
-        pending.push((id, children));
+        if !children.is_empty() || turn.collection(id).is_some() {
+            pending.push((id, children));
+        }
     }
-    descend(
-        turn, pending, None, previous, next, text, same, publish, owned,
-    )?;
+    if !pending.is_empty() {
+        descend(
+            turn, pending, None, previous, next, text, same, publish, owned,
+        )?;
+    }
     Ok(slots)
 }
 

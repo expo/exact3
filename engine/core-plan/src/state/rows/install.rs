@@ -75,11 +75,17 @@ impl Rows {
 
     /// Stage the readers and the order `patch` leaves, its nested patches' first.
     fn prepare(&self, patch: &mut Patch) {
-        let (mut readers, mut inner) = (self.readers.clone(), self.inner.clone());
-        let change = |index: &mut readers::Readers,
+        let mut readers: Option<readers::Readers> = None;
+        let mut inner: Option<readers::Readers> = None;
+        let change = |slot: &mut Option<readers::Readers>,
+                      base: &readers::Readers,
                       id: &str,
                       before: &BTreeSet<usize>,
                       after: &BTreeSet<usize>| {
+            if before == after {
+                return;
+            }
+            let index = slot.get_or_insert_with(|| base.clone());
             for &cell in before.symmetric_difference(after) {
                 index.change(cell, id, after.contains(&cell));
             }
@@ -95,8 +101,24 @@ impl Rows {
         for (id, new) in &patch.kept {
             let old = self.get(id);
             let (before, after) = (old.map_or(&empty, |k| &k.reads), new.as_ref());
-            change(&mut readers, id, before, after.map_or(&empty, |k| &k.reads));
-            change(&mut inner, id, &nested_cells(old), &nested_cells(after));
+            change(
+                &mut readers,
+                &self.readers,
+                id,
+                before,
+                after.map_or(&empty, |k| &k.reads),
+            );
+            if old.is_some_and(|k| !k.nested.is_empty())
+                || after.is_some_and(|k| !k.nested.is_empty())
+            {
+                change(
+                    &mut inner,
+                    &self.inner,
+                    id,
+                    &nested_cells(old),
+                    &nested_cells(after),
+                );
+            }
         }
         let mut nested_edits = BTreeMap::<_, BTreeMap<_, _>>::new();
         for (id, at, nested) in &mut patch.nested {
@@ -114,15 +136,18 @@ impl Rows {
                 n.rows.cells(None, &mut before);
                 n.rows.cells(edits.get(&at).map(|p| &**p), &mut after);
             }
-            change(&mut inner, id, &before, &after);
+            change(&mut inner, &self.inner, id, &before, &after);
         }
-        patch.staged.readers = Some(readers);
-        patch.staged.inner = Some(inner);
+        patch.staged.readers = readers;
+        patch.staged.inner = inner;
         patch.staged.order = self.stage_order(patch);
     }
 
     /// The order and positions `patch` leaves, or none where it leaves the order as it is.
     fn stage_order(&self, patch: &Patch) -> Option<Order> {
+        if patch.order.is_none() && patch.runs.is_none() {
+            return None;
+        }
         let entries: BTreeMap<&str, usize> = (patch.kept.iter().enumerate())
             .filter(|(_, (_, kept))| kept.is_some())
             .map(|(j, (id, _))| (id.as_str(), j))
@@ -218,8 +243,12 @@ impl Rows {
         if let Some(staged) = staged.live {
             *live = staged;
         }
-        self.readers = staged.readers.expect("a prepared patch");
-        self.inner = staged.inner.expect("a prepared patch");
+        if let Some(readers) = staged.readers {
+            self.readers = readers;
+        }
+        if let Some(inner) = staged.inner {
+            self.inner = inner;
+        }
         let mut fresh = patch.kept;
         match staged.order {
             None => self.replace(&mut fresh, usize::MAX),

@@ -275,17 +275,17 @@ where
                     let item_refs: Vec<&exact_scene::Item> = owned_items.iter().collect();
                     let rows = core::mem::take(&mut staged.rows);
                     let removals = core::mem::take(&mut staged.removals);
+                    let removals_copy = removals.clone();
                     let last_ref = &mut self.view.last;
-                    let next = self.view.scene.publish_delta_with(
+                    let next = self.view.scene.publish_delta_in_place(
                         &roots,
                         &item_refs,
                         &rows,
                         removals,
                         |_, _| {},
-                        || {
+                        |tables| {
                             let last_mut = last_ref.as_mut().expect("the last projection");
-                            staged.install(last_mut);
-                            Ok(last_mut.tables.clone())
+                            staged.install_both(last_mut, tables, &rows, &removals_copy);
                         },
                     )?;
                     self.view.numbers = staged_numbers;
@@ -538,10 +538,13 @@ where
                     Seed::DropRow => staged.drop_last_row(),
                     _ => {}
                 }
+                let rows = core::mem::take(&mut staged.rows);
+                let removals = core::mem::take(&mut staged.removals);
+                let removals_copy = removals.clone();
                 let change = publisher::Change {
                     items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: core::mem::take(&mut staged.rows),
-                    removals: core::mem::take(&mut staged.removals),
+                    rows: rows.clone(),
+                    removals,
                     replaces: Vec::new(),
                 };
                 let next = self.view.scene.change(&last.tables.roots, change)?;
@@ -549,7 +552,7 @@ where
                 let held =
                     (self.tests.check.is_some()).then(|| (last.tables.clone(), before.clone()));
                 let last = self.view.last.as_mut().expect("the last projection");
-                staged.install(last);
+                staged.install(last, rows, &removals_copy);
                 #[cfg(test)]
                 if let Some((held, before)) = held {
                     let updated = self.view.last.as_ref().unwrap().tables.clone();

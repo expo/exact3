@@ -815,17 +815,25 @@ impl Forest {
                     if let Some(keep) = hook.as_deref_mut() {
                         keep.charge_outer(p, path.len())?;
                     }
+                    let mut last_expr: Option<(exact_plan::Code, Option<Value>)> = None;
                     let mut node =
                         self.nodes
                             .evaluate(*id, path.clone(), |field, (id, body)| {
-                                let value = if field.unsets_on_refusal() {
+                                let expr = p.binding(*id).expr;
+                                let value = if !field.unsets_on_refusal()
+                                    && last_expr.as_ref().is_some_and(|(e, _)| *e == expr)
+                                {
+                                    Ok(last_expr.as_ref().unwrap().1.clone())
+                                } else if field.unsets_on_refusal() {
                                     super::text(body, p, scope, budget)
                                 } else {
                                     // The row caches the field as it is published: its
                                     // NaNs are the one NaN (LLP 1190 C10).
                                     run(body, p, scope).and_then(|v| {
                                         budget.charge(v.text_len(), body)?;
-                                        Ok(Some(exact_core_eval::one_nan(v)))
+                                        let v = Some(exact_core_eval::one_nan(v));
+                                        last_expr = Some((expr, v.clone()));
+                                        Ok(v)
                                     })
                                 };
                                 value

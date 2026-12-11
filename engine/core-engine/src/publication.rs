@@ -670,7 +670,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             .map_err(fault)?;
         let mut staged = Staged {
             origins,
-            rebuilt: Vec::new(),
+            records: Vec::new(),
             items: Vec::new(),
             rows: exact_scene::Sides::default(),
             removals: Vec::new(),
@@ -710,18 +710,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                     },
                 ));
             }
-            let mut diff = Changed {
-                key: u64::from(node),
-                held: &last.tables.sides,
-                now: &fresh,
-                rows: &mut staged.rows,
-                removals: &mut staged.removals,
-                compared: 0,
-            };
-            exact_scene::each_side(&mut diff);
-            let compared = diff.compared;
+            let compared = crate::carried::diff_node_sides(
+                u64::from(node),
+                &last.tables.sides,
+                &fresh,
+                &mut staged.rows,
+                &mut staged.removals,
+            );
             core.table_work().count(|c| c.entries_compared += compared);
-            staged.rebuilt.push((at, node, record, fresh));
+            if record != held.node {
+                staged.records.push((at, record));
+            }
             #[cfg(test)]
             if self.refuse_after_row {
                 return Err("seeded: refused after the first rebuilt row".into());
@@ -1228,8 +1227,8 @@ impl<const SELECT: u32> Sites<SELECT> {
 /// they make is published.
 pub(super) struct Staged {
     origins: exact_core::scene_names::StagedOrigins,
-    /// Each rebuilt node: its place, number, record and side rows.
-    rebuilt: Vec<(usize, u32, Node, exact_scene::Sides)>,
+    /// Changed node records (`(at, record)`).
+    records: Vec<(usize, Node)>,
     /// The records that changed, in preorder, with their children.
     pub items: Vec<(usize, Item)>,
     pub rows: exact_scene::Sides,
@@ -1248,26 +1247,43 @@ impl Staged {
             }
         }
         exact_scene::each_side(&mut Last(&mut self.rows, false));
-        for (.., fresh) in &mut self.rebuilt {
-            exact_scene::each_side(&mut Last(fresh, false));
-        }
     }
-    /// Install the rebuilt rows in the last projection once their revision is published.
-    pub(super) fn install(self, last: &mut Projection) {
+    /// Install only the changed records, upserts, and removals into `last`.
+    pub(super) fn install(
+        self,
+        last: &mut Projection,
+        rows: exact_scene::Sides,
+        removals: &[exact_scene::Removal],
+    ) {
         last.rows.install(self.origins);
-        for (at, node, record, fresh) in self.rebuilt {
+        for (at, record) in self.records {
             last.tables.items[at].node = record;
-            remove_rows(&mut last.tables.sides, node);
-            exact_scene::each_side(&mut Merge(&mut last.tables.sides, fresh));
         }
+        for r in removals {
+            crate::carried::remove_table_key(&mut last.tables.sides, r.table, r.key);
+        }
+        crate::carried::merge_sides(&mut last.tables.sides, rows);
     }
-}
-/// Move every row of the second tables into the first.
-struct Merge<'a>(&'a mut exact_scene::Sides, exact_scene::Sides);
-impl exact_scene::Visit for Merge<'_> {
-    fn side<R: exact_scene::Side>(&mut self) {
-        let rows = core::mem::take(R::of_mut(&mut self.1));
-        R::of_mut(self.0).extend(rows);
+    #[cfg(exact_native)]
+    pub(super) fn install_both(
+        self,
+        last: &mut Projection,
+        producer_tables: &mut exact_scene::Tables,
+        rows: &exact_scene::Sides,
+        removals: &[exact_scene::Removal],
+    ) {
+        last.rows.install(self.origins);
+        for (at, record) in self.records {
+            last.tables.items[at].node = record;
+            if at < producer_tables.items.len() {
+                producer_tables.items[at].node = record;
+            }
+        }
+        for r in removals {
+            crate::carried::remove_table_key(&mut last.tables.sides, r.table, r.key);
+            crate::carried::remove_table_key(&mut producer_tables.sides, r.table, r.key);
+        }
+        crate::carried::merge_sides_both(&mut last.tables.sides, &mut producer_tables.sides, rows);
     }
 }
 /// The side tables in the order every revision builder visits them.
@@ -1275,38 +1291,6 @@ struct Order(Vec<u32>);
 impl exact_scene::Visit for Order {
     fn side<R: exact_scene::Side>(&mut self) {
         self.0.push(R::TABLE as u32);
-    }
-}
-/// A rebuilt node's side rows against the ones it held: each changed row, and a removal
-/// for each it no longer has.
-struct Changed<'a> {
-    key: u64,
-    held: &'a exact_scene::Sides,
-    now: &'a exact_scene::Sides,
-    rows: &'a mut exact_scene::Sides,
-    removals: &'a mut Vec<exact_scene::Removal>,
-    compared: u64,
-}
-impl exact_scene::Visit for Changed<'_> {
-    fn side<R: exact_scene::Side>(&mut self) {
-        if !R::BY_NODE {
-            return;
-        }
-        let (held_map, now_map) = (R::of(self.held), R::of(self.now));
-        if held_map.is_empty() && now_map.is_empty() {
-            return;
-        }
-        self.compared += 1;
-        let (held, now) = (held_map.get(&self.key), now_map.get(&self.key));
-        match (held, now) {
-            (_, Some(row)) if held != Some(row) => {
-                R::of_mut(self.rows).insert(self.key, row.clone());
-            }
-            (Some(_), None) => self
-                .removals
-                .push(exact_scene::Removal::new(self.key, R::TABLE as u32)),
-            _ => {}
-        }
     }
 }
 

@@ -119,12 +119,64 @@ impl Producer {
         if let Some((_, held)) = self.acknowledged.as_ref() {
             attach_replaces(held, &mut made);
         }
-        let mut candidate = self.walked.clone();
-        candidate.apply(&made)?;
+        self.walked.apply(&made)?;
         let next_tables = build_next_tables()?;
-        self.walked = candidate;
         self.revision = revision;
         self.out = Some((revision, next_tables, None));
+        Ok(Some(made))
+    }
+
+    /// Publish an incremental delta and mutate the acknowledged `Tables` in place without
+    /// cloning the entire `Tables` set (`O(changed)` instead of `O(total)`).
+    pub fn publish_delta_in_place<F, U>(
+        &mut self,
+        roots: &[u32],
+        items: &[&Item],
+        rows: &Sides,
+        removals: Vec<Removal>,
+        attach_replaces: F,
+        update_tables: U,
+    ) -> Refused<Option<Revision>>
+    where
+        F: FnOnce(&Tables, &mut Revision),
+        U: FnOnce(&mut Tables),
+    {
+        if !self.based() {
+            return Err("publish_delta needs an acknowledged base with nothing in flight".into());
+        }
+        let mut row_count = 0usize;
+        struct Count<'a>(&'a Sides, &'a mut usize);
+        impl Visit for Count<'_> {
+            fn side<S: Side>(&mut self) {
+                *self.1 += S::of(self.0).len();
+            }
+        }
+        each_side(&mut Count(rows, &mut row_count));
+        if items.is_empty() && row_count == 0 && removals.is_empty() {
+            return Ok(None);
+        }
+        let base = self.acknowledged.as_ref().map_or(0, |(r, _)| *r);
+        let revision = (self.revision.checked_add(1))
+            .ok_or("revision sequence exhausted; restart the session")?;
+        let header = Header {
+            session: self.session,
+            revision,
+            base,
+            schema: SCHEMA,
+            generation: self.generation,
+            whole: 0,
+            ..<_>::default()
+        };
+        let mut made = encode(header, roots, items, rows, removals)?;
+        if let Some((_, held)) = self.acknowledged.as_ref() {
+            attach_replaces(held, &mut made);
+        }
+        self.walked.apply(&made)?;
+        let mut tables =
+            self.acknowledged.as_mut().map(|(_, t)| core::mem::take(t)).unwrap_or_default();
+        update_tables(&mut tables);
+        self.revision = revision;
+        self.out = Some((revision, tables, None));
         Ok(Some(made))
     }
 

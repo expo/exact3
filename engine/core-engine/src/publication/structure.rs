@@ -216,7 +216,7 @@ impl Built {
             if self.defects.drop_fresh_side {
                 continue;
             }
-            exact_scene::each_side(&mut Merge(&mut rows, f.sides.clone()));
+            crate::carried::merge_sides(&mut rows, f.sides.clone());
         }
         let items = (keys.iter())
             .map(|&(_, held, f)| match held {
@@ -256,7 +256,7 @@ impl Built {
                 tables.items[i].children = children;
             }
             remove_rows(&mut tables.sides, node);
-            exact_scene::each_side(&mut Merge(&mut tables.sides, fresh));
+            crate::carried::merge_sides(&mut tables.sides, fresh);
         }
         for &(i, node, _) in &self.removed {
             remove_rows(&mut tables.sides, node);
@@ -300,7 +300,7 @@ impl Built {
                             },
                             false => f,
                         };
-                        exact_scene::each_side(&mut Merge(&mut tables.sides, f.sides));
+                        crate::carried::merge_sides(&mut tables.sides, f.sides);
                         placed.insert(f.row.id, (f.row, f.frame));
                         run.push(f.item);
                     }
@@ -907,16 +907,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 },
             ));
         }
-        let mut diff = Changed {
-            key: u64::from(node),
-            held: &last.tables.sides,
-            now: &fresh,
-            rows: &mut built.rows,
-            removals: &mut built.removals,
-            compared: 0,
-        };
-        exact_scene::each_side(&mut diff);
-        let compared = diff.compared;
+        let compared = crate::carried::diff_node_sides(
+            u64::from(node),
+            &last.tables.sides,
+            &fresh,
+            &mut built.rows,
+            &mut built.removals,
+        );
         core.table_work().count(|c| c.entries_compared += compared);
         built.rebuilt.push((i, node, record, children, fresh));
         Ok(())

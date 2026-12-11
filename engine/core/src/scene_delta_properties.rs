@@ -162,6 +162,11 @@ pub(crate) enum PropertyWrite {
 /// A change to an optional wire section. Only its writer links its representation.
 pub(crate) trait Change {
     fn apply(&self, record: &mut Retained) -> Result<(), CoreFault>;
+    fn apply_changed(&self, record: &mut Retained) -> Result<bool, CoreFault> {
+        let before = record.clone();
+        self.apply(record)?;
+        Ok(*record != before)
+    }
     fn refused(&self) -> Option<alloc::string::String>;
     fn column(&self) -> Option<(u16, Option<&columns::Value>)> {
         None
@@ -182,11 +187,38 @@ impl PropertyStorage {
             .0
             .as_ref()
             .map_or_else(Retained::default, |h| h.read(Clone::clone));
-        match write {
-            PropertyWrite::String(kind, text) => fields.strings[*kind as usize] = text.clone(),
-            PropertyWrite::Role(role) => fields.role = *role,
-            PropertyWrite::Heading(level) => fields.level = *level,
-            PropertyWrite::Section(change) => change.apply(&mut fields)?,
+        let unchanged = match write {
+            PropertyWrite::String(kind, text) => {
+                if fields.strings[*kind as usize] == *text {
+                    true
+                } else {
+                    fields.strings[*kind as usize] = text.clone();
+                    false
+                }
+            }
+            PropertyWrite::Role(role) => {
+                if fields.role == *role {
+                    true
+                } else {
+                    fields.role = *role;
+                    false
+                }
+            }
+            PropertyWrite::Heading(level) => {
+                if fields.level == *level {
+                    true
+                } else {
+                    fields.level = *level;
+                    false
+                }
+            }
+            PropertyWrite::Section(change) => {
+                let changed = change.apply_changed(&mut fields)?;
+                !changed
+            }
+        };
+        if unchanged {
+            return Ok(current.clone());
         }
         if fields == Retained::default() {
             return Ok(Properties::default());

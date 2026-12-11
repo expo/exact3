@@ -141,6 +141,15 @@ impl Change for Choice {
         }
         record.replace(1, Some(Rc::new(Choices(rows))))
     }
+    fn apply_changed(&self, record: &mut Retained) -> Result<bool, CoreFault> {
+        let old = record.part::<Choices>().map_or(&[][..], |v| &v.0);
+        let at = old.binary_search_by_key(&self.0, |p| p.0);
+        if at.is_ok_and(|i| old[i].1 == self.1) {
+            return Ok(false);
+        }
+        self.apply(record)?;
+        Ok(true)
+    }
     fn refused(&self) -> Option<String> {
         None
     }
@@ -161,6 +170,14 @@ impl Change for ClearChoice {
         rows.extend_from_slice(&old[..i]);
         rows.extend_from_slice(&old[i + 1..]);
         record.replace(1, Some(Rc::new(Choices(rows))))
+    }
+    fn apply_changed(&self, record: &mut Retained) -> Result<bool, CoreFault> {
+        let old = record.part::<Choices>().map_or(&[][..], |v| &v.0);
+        if old.binary_search_by_key(&self.0, |p| p.0).is_err() {
+            return Ok(false);
+        }
+        self.apply(record)?;
+        Ok(true)
     }
     fn refused(&self) -> Option<String> {
         None
@@ -207,6 +224,15 @@ impl Change for ChoicePair {
         }
         record.replace(3, Some(Rc::new(ChoicePairs(rows))))
     }
+    fn apply_changed(&self, record: &mut Retained) -> Result<bool, CoreFault> {
+        let old = record.part::<ChoicePairs>().map_or(&[][..], |v| &v.0);
+        let at = old.binary_search_by_key(&self.0, |p| p.0);
+        if at.is_ok_and(|i| old[i].1 == self.1) {
+            return Ok(false);
+        }
+        self.apply(record)?;
+        Ok(true)
+    }
     fn refused(&self) -> Option<String> {
         None
     }
@@ -227,6 +253,14 @@ impl Change for ClearChoicePair {
         rows.extend_from_slice(&old[..i]);
         rows.extend_from_slice(&old[i + 1..]);
         record.replace(3, Some(Rc::new(ChoicePairs(rows))))
+    }
+    fn apply_changed(&self, record: &mut Retained) -> Result<bool, CoreFault> {
+        let old = record.part::<ChoicePairs>().map_or(&[][..], |v| &v.0);
+        if old.binary_search_by_key(&self.0, |p| p.0).is_err() {
+            return Ok(false);
+        }
+        self.apply(record)?;
+        Ok(true)
     }
     fn refused(&self) -> Option<String> {
         None

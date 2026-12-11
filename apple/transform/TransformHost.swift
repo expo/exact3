@@ -44,42 +44,43 @@ final class TransformHost {
 
   private func applyMatrix(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {
     if let view = session.views[id] {
-      if !CATransform3DEqualToTransform(view.layer.transform, matrix) {
-        view.layer.transform = matrix
-      }
+      view.layer.transform = matrix
     }
     #if APPEARANCE
-      if let paintLayer = session.layers[id] {
-        if !CATransform3DEqualToTransform(paintLayer.transform, matrix) {
-          paintLayer.transform = matrix
-        }
+      if !session.layers.isEmpty, let paintLayer = session.layers[id] {
+        paintLayer.transform = matrix
       }
     #endif
     if let shadowLayer = boxShadowLayerHook(session, id) {
-      if !CATransform3DEqualToTransform(shadowLayer.transform, matrix) {
-        shadowLayer.transform = matrix
-      }
+      shadowLayer.transform = matrix
     }
   }
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
-    let bounds: CGSize
-    if let view = session.views[id] {
-      bounds = view.bounds.size
-    } else if let n = session.snapshot?.node(id) {
-      bounds = CGSize(width: CGFloat(n.width), height: CGFloat(n.height))
+    let dx: CGFloat
+    let dy: CGFloat
+    if row.tx_pct == 0 && row.ty_pct == 0 {
+      dx = CGFloat(row.tx)
+      dy = CGFloat(row.ty)
     } else {
-      bounds = .zero
+      let bounds: CGSize
+      if let view = session.views[id] {
+        bounds = view.bounds.size
+      } else if let n = session.snapshot?.node(id) {
+        bounds = CGSize(width: CGFloat(n.width), height: CGFloat(n.height))
+      } else {
+        bounds = .zero
+      }
+      dx = CGFloat(row.tx) + CGFloat(row.tx_pct) * 0.01 * bounds.width
+      dy = CGFloat(row.ty) + CGFloat(row.ty_pct) * 0.01 * bounds.height
     }
-    let dx = CGFloat(row.tx) + CGFloat(row.tx_pct) * 0.01 * bounds.width
-    let dy = CGFloat(row.ty) + CGFloat(row.ty_pct) * 0.01 * bounds.height
     let dz = CGFloat(row.tz)
     let matrix =
       (dx == 0 && dy == 0 && dz == 0)
       ? CATransform3DIdentity
       : CATransform3DMakeTranslation(dx, dy, dz)
-    if CATransform3DIsIdentity(matrix) {
+    if dx == 0 && dy == 0 && dz == 0 {
       active.remove(id)
     } else {
       active.insert(id)
