@@ -51,7 +51,22 @@ fn the_example_is_its_kept_picture() {
     let Some(pictures) = pictures(&frames) else {
         return eprintln!("not run: no adapter");
     };
-    assert_eq!(pictures.len(), 4);
+    assert_eq!(pictures.len(), 8);
+    assert!(
+        from_kept(&pictures[4], KEPT) <= BAND,
+        "a zero cell disables the grid"
+    );
+    // At this row the thin X = 0 line falls between the two centre samples.
+    // Filtering darkens both, leaving their neighbours unchanged.
+    for x in 30..=33 {
+        let red = (36 * scene::SIZE[0] as usize + x) * 4;
+        let (plain, grid) = (pictures[4][red], pictures[6][red]);
+        if matches!(x, 31 | 32) {
+            assert!(plain.saturating_sub(grid) > BAND, "missing line at x={x}");
+        } else {
+            assert!(plain.abs_diff(grid) <= BAND, "line too wide at x={x}");
+        }
+    }
     if std::env::var_os("LIT3D_KEEP").is_some() {
         for (n, name) in [(0, "example"), (2, "shadowed")] {
             let lines: Vec<String> = pictures[n].chunks(48).map(hex).collect();
