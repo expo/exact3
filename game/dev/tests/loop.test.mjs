@@ -690,7 +690,7 @@ for await (const chunk of Bun.stdin.stream()) {
       writeFileSync(join(game.dir, 'src/lib.rs'), source);
       return loop.trigger();
     };
-    const loop = createWebBuildLoop({
+    const start = () => createWebBuildLoop({
       game,
       cacheRoot,
       webServer: { broadcast: (name, payload) => broadcasts.push({ name, payload }) },
@@ -714,6 +714,7 @@ for await (const chunk of Bun.stdin.stream()) {
       },
     });
 
+    const loop = start();
     const first = await save('original');
     expect(await save('revert')).toEqual(first);
     const failed = await save('broken');
@@ -745,6 +746,13 @@ for await (const chunk of Bun.stdin.stream()) {
     expect(compiled).toHaveLength(attempts);
     expect(broadcasts.at(-1)).toEqual({ name: 'diagnostic', payload: { message: null } });
     expect(broadcasts.filter(b => b.name === 'generation')).toHaveLength(2);
+
+    // A tab can reconnect after restarting the server and still need its original rollback URLs.
+    const restart = await start().trigger();
+    expect(restart.gen).toBe(3);
+    expect(restart.digest).toBe(recovered.digest);
+    expect(readFileSync(join(cacheRoot, first.wasmUrl), 'utf8')).toBe('original');
+    expect(readFileSync(join(cacheRoot, first.schemaUrl), 'utf8')).toBe('original');
   });
 
   test('web dev watches a standalone starter during the first broken build, while --once refuses it', async () => {

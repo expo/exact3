@@ -897,7 +897,8 @@ export function createWebBuildLoop({
       const schema = await timed(generateSchema, 'schemaMs');
       if (pending) return;
       stage = 'publish';
-      const id = (published?.result.gen ?? 0) + 1;
+      let id = (published?.result.gen ?? 0) + 1;
+      while (existsSync(join(cacheRoot, 'gen', String(id)))) id++;
       const genDir = join(cacheRoot, 'gen', String(id));
       copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
       writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
