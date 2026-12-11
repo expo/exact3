@@ -1,0 +1,34 @@
+package exact.android
+
+import android.app.Activity
+import android.widget.FrameLayout
+import exact.android.images.ImageStore
+import java.nio.ByteBuffer
+
+/**
+ * Zero-cost dialog host stub compiled into Android APKs that declare no `<dialog>` / alertdialog
+ * nodes (`P9`). Replaced by `dialogs/ExactDialogHost.kt` when `--has-dialogs` is `1`.
+ */
+internal class ExactDialogHost(
+    @Suppress("UNUSED_PARAMETER") activity: Activity,
+    @Suppress("UNUSED_PARAMETER") scene: SceneState,
+    @Suppress("UNUSED_PARAMETER") measurer: TextMeasurer,
+    @Suppress("UNUSED_PARAMETER") images: ImageStore,
+    @Suppress("UNUSED_PARAMETER") owner: OwnerGate,
+    @Suppress("UNUSED_PARAMETER") handleProvider: () -> Long,
+    @Suppress("UNUSED_PARAMETER") nowMsProvider: () -> Long,
+    @Suppress("UNUSED_PARAMETER") onDrainOwner: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPress: (Long, Int, Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCreateSheetFieldHost: (FrameLayout, ExactCanvasView) -> ExactFieldHost,
+    @Suppress("UNUSED_PARAMETER") onSheetLocalScroll: () -> Unit,
+) {
+    fun clear() {}
+    fun isDialogOpen(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
+    fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
+    fun sync(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
+    fun invalidateCanvases() {}
+    fun onDarkModeChanged(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
+    fun onDestroy() {}
+}

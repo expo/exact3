@@ -133,20 +133,34 @@ internal class ExactFieldHost(
     fun sync(darkMode: Boolean) {
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
+        val rootOverride = canvasView.renderRootOverride
         val live = HashSet<Int>(scene.editableIds.size)
 
         for (id in scene.editableIds) {
             val node = scene.nodes[id] ?: continue
-            if (node.inert || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
+            if (node.inert || node.isCovered || (node.isDialogRoot && rootOverride != id) || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
 
-            var absX = node.x + (scene.columnOf(id)?.colX ?: 0f)
-            var absY = node.y
+            var absX = if (rootOverride != 0 && id == rootOverride) 0f else node.x + (scene.columnOf(id)?.colX ?: 0f)
+            var absY = if (rootOverride != 0 && id == rootOverride) 0f else node.y
             var hidden = false
-            var pid = node.parentId
+            var matchedOverride = rootOverride == 0 || id == rootOverride
+            var pid = if (rootOverride != 0 && id == rootOverride) 0 else node.parentId
             var depth = 1
-            while (pid != 0 && depth < 64) {
+            while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid]
-                if (p == null || p.inert || p.opacity <= 0f) {
+                if (p == null || p.inert || p.isCovered || p.opacity <= 0f) {
+                    hidden = true
+                    break
+                }
+                if (rootOverride != 0 && pid == rootOverride) {
+                    if (p.isScrollable) {
+                        absX -= p.scrollX
+                        absY -= p.scrollY
+                    }
+                    matchedOverride = true
+                    break
+                }
+                if (p.isDialogRoot) {
                     hidden = true
                     break
                 }
@@ -155,7 +169,7 @@ internal class ExactFieldHost(
                 pid = p.parentId
                 depth++
             }
-            if (hidden || scene.coveredByLaterSibling(
+            if (hidden || !matchedOverride || scene.coveredByLaterSibling(
                     id,
                     absX,
                     absY,
@@ -163,6 +177,7 @@ internal class ExactFieldHost(
                     absY + node.height,
                     canvasView::gestureTransform,
                     canvasView.height / density,
+                    rootOverride = rootOverride,
                 )
             ) continue
 
@@ -716,6 +731,13 @@ internal class ExactFieldHost(
         } finally {
             binding.suppressWatch = false
         }
+    }
+
+    fun destroy() {
+        for (binding in bindings.values) {
+            retireBinding(binding)
+        }
+        bindings.clear()
     }
 
     private fun retireBinding(binding: FieldBinding) {

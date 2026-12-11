@@ -595,6 +595,12 @@ pub fn plan_uses_color_scheme(p: &Plan) -> bool {
         .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == color_scheme)
 }
 
+/// Whether `p` declares any `<dialog>`, `role="alertdialog"`, `popover`, `commandfor`,
+/// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
+pub fn plan_uses_dialogs(p: &Plan) -> bool {
+    exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
 /// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
 pub fn plan_uses_video(p: &Plan) -> bool {
     let video_type = exact_kernel_style::generated::NodeType::Video as u8;

@@ -17,6 +17,10 @@
     public static native <methods>;
     public static <methods>;
 }
+-keep class exact.android.DialogNative {
+    public static native <methods>;
+    public static <methods>;
+}
 -keep class exact.android.TextMeasurer {
     public void measure(java.lang.String, float, int, int, boolean, float, boolean, float, float[]);
 }

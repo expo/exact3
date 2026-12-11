@@ -235,6 +235,9 @@ has_font_typography=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --pro
 has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-color-scheme "$stage/assets/app.plan")
+has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-dialogs "$stage/assets/app.plan")
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -267,13 +270,16 @@ fi
 if [ "$has_video" = "1" ]; then
     rustflags="--cfg exact_video $rustflags"
 fi
+if [ "$has_dialogs" = "1" ]; then
+    rustflags="--cfg exact_dialogs $rustflags"
+fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
     cargo_tier2_flags="--features tier2-text"
 fi
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -464,6 +470,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
         continue
     fi
+    if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
 if [ "$has_clock" = "1" ]; then
@@ -471,6 +480,9 @@ if [ "$has_clock" = "1" ]; then
 fi
 if [ "$has_video" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
+fi
+if [ "$has_dialogs" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"
 fi
 if [ "$has_fonts" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"

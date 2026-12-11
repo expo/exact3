@@ -115,6 +115,7 @@ class ExactCanvasView(
     private var deferredScrollNodeId: Int = 0
     private var deferredScrollY: Float = -1f
     private var lastReportedScrollY: Float = -1f
+    private var lastGesturesVersion: Int = -1
     private var scrollReportInFlight: Boolean = false
 
     init {
@@ -124,8 +125,8 @@ class ExactCanvasView(
     }
 
     fun onSceneUpdated() {
-        if (scene.gesturesChanged) {
-            scene.gesturesChanged = false
+        if (lastGesturesVersion != scene.gesturesVersion) {
+            lastGesturesVersion = scene.gesturesVersion
             gestures.syncFromScene()
         }
         if (rippleStartMs != 0L && !isRippleTargetLive(scene, rippleNodeId, rippleNodeGen)) {
@@ -309,6 +310,7 @@ class ExactCanvasView(
 
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
+    var renderRootOverride: Int = 0
     var videoAncestorCheck: ((Int) -> Boolean)? = null
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
     private var clearVideoPaint: Paint? = null
@@ -318,9 +320,21 @@ class ExactCanvasView(
 
     override fun onDraw(canvas: Canvas) {
         ax.stale = true
-        for (rootId in scene.roots) {
-            val root = scene.nodes[rootId] ?: continue
-            drawNode(canvas, root, canCache = true, cacheDepth = 0)
+        val onlyRoot = renderRootOverride
+        if (onlyRoot != 0) {
+            val root = scene.nodes[onlyRoot]
+            if (root != null) {
+                val save = canvas.save()
+                val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
+                canvas.translate(-(root.x + colX) * density, -root.y * density)
+                drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
+                canvas.restoreToCount(save)
+            }
+        } else {
+            for (rootId in scene.roots) {
+                val root = scene.nodes[rootId] ?: continue
+                drawNode(canvas, root, canCache = true, cacheDepth = 0)
+            }
         }
         gestures.drawReorderOverlay(canvas) { rec, row ->
             drawNodeBody(
@@ -385,7 +399,7 @@ class ExactCanvasView(
         if (parentHasRadius || node.isScrollable || node.children.isEmpty()) return false
         for (cid in node.children) {
             val child = scene.nodes[cid] ?: continue
-            if (child.isCovered || child.opacity < 0.999f) continue
+            if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f) continue
             if ((child.bgColor ushr 24) != 0xFF) continue
             if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) {
                 continue
@@ -410,8 +424,9 @@ class ExactCanvasView(
         clipRightDp: Float = Float.POSITIVE_INFINITY,
         clipTopDp: Float = Float.NEGATIVE_INFINITY,
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
+        allowDialogRoot: Boolean = false,
     ) {
-        if (node.isCovered || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
+        if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
         val gt = gestures.transformFor(node.id)
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
@@ -577,7 +592,7 @@ class ExactCanvasView(
         }
 
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-        if (node.kind == KIND_VIDEO && wPx > 0f && hPx > 0f) {
+        if (node.kind == KIND_VIDEO && renderRootOverride == 0 && wPx > 0f && hPx > 0f) {
             punchVideoShape(canvas, node, wPx, hPx)
         } else if (node.bgColor != 0 && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
             if (hasRadius) {
@@ -1252,6 +1267,16 @@ class ExactCanvasView(
 
     private fun hitTest(xDp: Float, yDp: Float): HitResult {
         val result = HitResult()
+        val onlyRoot = renderRootOverride
+        if (onlyRoot != 0) {
+            val root = scene.nodes[onlyRoot]
+            if (root != null) {
+                val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
+                val offX = root.x + colX
+                hitNode(root, xDp + offX, yDp + root.y, -offX, -root.y, result, allowDialogRoot = true)
+            }
+            return result
+        }
         for (i in scene.roots.size - 1 downTo 0) {
             val root = scene.nodes[scene.roots[i]] ?: continue
             if (hitNode(root, xDp, yDp, 0f, 0f, result)) break
@@ -1266,8 +1291,9 @@ class ExactCanvasView(
         screenOffsetX: Float,
         screenOffsetY: Float,
         out: HitResult,
+        allowDialogRoot: Boolean = false,
     ): Boolean {
-        if (node.inert || node.opacity <= 0f) return false
+        if (node.inert || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f) return false
         val gt = gestures.transformFor(node.id)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
         val column = scene.columnOf(node.id)

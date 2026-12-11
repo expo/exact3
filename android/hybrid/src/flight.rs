@@ -51,10 +51,17 @@ impl Session {
         self.flight.seq()
     }
 
-    /// True when a delta is currently in flight or a whole/theme refresh is queued behind it.
+    /// True when a delta is currently in flight or a whole/theme/dialog refresh is queued behind it.
     #[inline]
     pub fn has_pending_revision(&self) -> bool {
-        self.flight.is_in_flight() || self.pending_theme_refresh || self.need_whole_delta
+        #[cfg(all(exact_native, exact_dialogs))]
+        let dialog_pending = self.dialogs.pending_tail_sync;
+        #[cfg(not(all(exact_native, exact_dialogs)))]
+        let dialog_pending = false;
+        self.flight.is_in_flight()
+            || self.pending_theme_refresh
+            || self.need_whole_delta
+            || dialog_pending
     }
 
     /// Invalidate incremental wire-encoder caches so the next delta must start clean (`LLP 1247.000` D2).
@@ -71,6 +78,8 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
+        #[cfg(all(exact_native, exact_dialogs))]
+        self.dialogs.clear_cache();
     }
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).
@@ -89,14 +98,30 @@ impl Session {
         if (live_seq, live_rev, live_gen) != (flight_seq, revision, generation) {
             return false;
         }
+        #[cfg(all(exact_native, exact_dialogs))]
+        let mut dialog_commands = Vec::new();
         if !theme_only {
             let ack = Acknowledgement::new(session, revision, generation);
+            #[cfg(all(exact_native, exact_dialogs))]
+            if self.dialogs.dialog_commands_enabled {
+                match exact_engine_api::DialogCommands::acknowledge_dialogs(&mut self.engine, ack) {
+                    Ok(cmds) => dialog_commands = cmds,
+                    Err(_) => return false,
+                }
+            } else if self.engine.acknowledge(ack) != Verdict::Accepted {
+                return false;
+            }
+            #[cfg(not(all(exact_native, exact_dialogs)))]
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
         }
         self.flight = FlightState::Idle;
         self.need_whole_delta = false;
+        #[cfg(all(exact_native, exact_dialogs))]
+        if !dialog_commands.is_empty() {
+            let _ = self.apply_dialog_commands(&dialog_commands);
+        }
         true
     }
 
@@ -202,6 +227,21 @@ impl Session {
                 };
                 return Some(&self.delta_buf);
             }
+            #[cfg(all(exact_native, exact_dialogs))]
+            if self.dialogs.pending_tail_sync && !self.roots.is_empty() {
+                let hdr = self.snapshot.header;
+                self.encode_dialog_tail_only(hdr.revision, hdr.generation);
+                self.next_flight_seq += 1;
+                self.flight = FlightState::InFlight {
+                    flight_seq: self.next_flight_seq,
+                    session: hdr.session,
+                    revision: hdr.revision,
+                    generation: hdr.generation,
+                    whole: false,
+                    theme_only: true,
+                };
+                return Some(&self.delta_buf);
+            }
             return None;
         };
         {
@@ -217,6 +257,13 @@ impl Session {
             }
         }
         let renewed = self.engine_mut().take_renewed_views();
+        #[cfg(all(exact_native, exact_dialogs))]
+        {
+            let (_retired, changed) = self.dialogs.reconcile(&self.snapshot);
+            if changed {
+                self.sync_presented_dialogs_to_engine();
+            }
+        }
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;
         self.pending_theme_refresh = false;
         let whole = rev.header.whole != 0 || force_whole;

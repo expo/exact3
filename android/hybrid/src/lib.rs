@@ -28,6 +28,8 @@ use std::collections::{BTreeSet, HashMap};
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
+#[cfg(all(exact_native, exact_dialogs))]
+pub mod dialogs;
 pub mod entries_delta;
 pub mod fields;
 pub mod flight;
@@ -81,6 +83,11 @@ const MAX_SCENE_DEPTH: usize = 256;
 /// renderer hides covered route entries without hiding visible authored `inert=true` subtrees.
 pub const FLAG_COVERED: u32 = 1 << 25;
 
+/// Wire flag bit (`1 << 26`) marking a native `<dialog>` / `role="alertdialog"` root node so the
+/// main page canvas skips painting/hitting/exposing it inline at `(0, 0)` while `ExactDialogHost`
+/// presents open dialogs modally.
+pub const FLAG_DIALOG_ROOT: u32 = 1 << 26;
+
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
@@ -116,6 +123,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_dialogs))]
+    pub(crate) dialogs: dialogs::DialogHostState,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -145,7 +154,7 @@ impl Session {
     }
 
     /// Run queued engine work until `Idle`, returning the last non-idle verdict (`LLP 1246.000` D3).
-    fn drain_engine(&mut self) -> Verdict {
+    pub(crate) fn drain_engine(&mut self) -> Verdict {
         let mut last = Verdict::Idle;
         loop {
             let v = self.engine.run();
@@ -213,6 +222,8 @@ impl Session {
     pub(crate) fn from_engine(#[allow(unused_mut)] mut engine: core_engine::CoreEngine) -> Self {
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
+        #[cfg(all(exact_native, exact_dialogs))]
+        let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(any(not(exact_core_product), exact_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
@@ -258,6 +269,11 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_dialogs))]
+            dialogs: dialogs::DialogHostState {
+                dialog_commands_enabled,
+                ..Default::default()
+            },
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -300,7 +316,11 @@ impl Session {
         true
     }
 
-    fn pump_loader(&mut self, now_ms: u64) {
+    pub(crate) fn pump_loader(&mut self, now_ms: u64) {
+        #[cfg(all(exact_native, exact_dialogs))]
+        {
+            self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
+        }
         let _ = self
             .loader
             .pump(&mut self.engine, &mut self.transport, now_ms);
@@ -373,12 +393,18 @@ impl Session {
     }
 
     /// Post and run a press interaction against a displayed node.
+    /// Routes declarative `<dialog>` invokers (`commandfor` / `command`) and dialog action buttons
+    /// (`Table::DialogPart` `part == 4`) through native dialog semantics matching `Dialogs.swift`.
     pub fn press(&mut self, revision: u64, node: u32, generation: u32, now_ms: u64) -> bool {
         if !self
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
             return false;
+        }
+        #[cfg(all(exact_native, exact_dialogs))]
+        if let Some(handled) = self.try_press_dialog(revision, node, generation, now_ms) {
+            return handled;
         }
         if self.engine_mut().post(Event::Press { node }) != Verdict::Queued {
             return false;
@@ -648,6 +674,8 @@ impl Session {
                 }
             }
         }
+        #[cfg(all(exact_native, exact_dialogs))]
+        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
         self.encode_nodes(
             revision,
             generation,
@@ -659,6 +687,11 @@ impl Session {
             &gestures,
             &[],
         );
+    }
+
+    #[cfg(all(exact_native, exact_dialogs))]
+    pub(crate) fn encode_dialog_tail_only(&mut self, revision: u64, generation: u32) {
+        self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 
     pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
@@ -717,6 +750,10 @@ impl Session {
                 now_inert.insert(entry.node);
             }
         }
+        #[cfg(all(exact_native, exact_dialogs))]
+        let flipped_dialogs = self
+            .dialogs
+            .update_hidden_roots(&self.snapshot, Some(rev), whole);
         let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
@@ -733,6 +770,10 @@ impl Session {
 
         if !whole {
             for &id in self.prev_inert.symmetric_difference(&now_inert) {
+                add_mask(id, MASK_GEOM);
+            }
+            #[cfg(all(exact_native, exact_dialogs))]
+            for id in flipped_dialogs {
                 add_mask(id, MASK_GEOM);
             }
             for &id in renewed {
@@ -1038,6 +1079,10 @@ impl Session {
                     .snapshot
                     .row::<Authored>(id)
                     .map_or(0, |(a, _)| a.state);
+                #[cfg(all(exact_native, exact_dialogs))]
+                let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
+                #[cfg(not(all(exact_native, exact_dialogs)))]
+                let is_dialog_root = false;
                 let wire_flags = n.flags
                     | (u32::from(ax & state::SELECTED != 0) << 20)
                     | (u32::from(ax & state::CHECKED != 0) << 21)
@@ -1048,7 +1093,8 @@ impl Session {
                         FLAG_COVERED
                     } else {
                         0
-                    };
+                    }
+                    | if is_dialog_root { FLAG_DIALOG_ROOT } else { 0 };
                 let wire_kind = if n.kind == Kind::Video as u32 {
                     KIND_VIDEO
                 } else {
@@ -1355,6 +1401,19 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(all(exact_native, exact_dialogs))]
+        {
+            let force_emit = self.dialogs.pending_tail_sync;
+            self.dialogs.pending_tail_sync = false;
+            crate::dialogs::encode_dialog_tail(
+                &mut buf,
+                whole,
+                force_emit,
+                &self.snapshot,
+                &self.test_ids,
+                &mut self.dialogs,
+            );
+        }
 
         self.delta_buf = buf;
     }

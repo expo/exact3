@@ -410,27 +410,7 @@ fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
 }
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
 pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
-    plan.bindings
-        .iter()
-        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
-        .any(|b| {
-            if b.id == PropId::Commandfor as u16
-                || b.id == PropId::Popover as u16
-                || b.id == PropId::Popovertarget as u16
-            {
-                return true;
-            }
-            let word = if b.id == PropId::AccessibilityRole as u16 {
-                "alertdialog"
-            } else if b.id == PropId::SemanticTag as u16 {
-                "dialog"
-            } else {
-                return false;
-            };
-            let mut possible = false;
-            let closed = exact_core_plan::closed_words(plan, &b, |value| possible |= value == word);
-            possible || !closed
-        })
+    exact_core_plan::needs_dialogs(plan)
 }
 
 type NativeTables = exact_core_plan::native_tables::NativeTables;

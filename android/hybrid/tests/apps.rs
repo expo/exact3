@@ -1109,12 +1109,13 @@ fn android_scene_commit_image_pipeline_and_disk_cache_invariants_hold_1240_003()
     let stub = include_str!("../app/src/main/java/exact/android/ImageStoreStub.kt");
     let scene = include_str!("../app/src/main/java/exact/android/Scene.kt");
     let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
+    let demand = include_str!("../app/src/main/java/exact/android/SceneImageDemand.kt");
     let transport = include_str!("../app/src/main/java/exact/android/HttpTransport.kt");
 
     // Scene-commit trigger + pruned imageNodesByUrl + viewport visibility priority ranking.
     assert!(activity.contains("syncSceneImages()"));
     assert!(scene.contains("imageNodesByUrl.remove("));
-    assert!(activity.contains("HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL"));
+    assert!(demand.contains("HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL"));
     assert!(stub.contains("fun syncSceneNodes("));
 
     // Decoupled lookup + priority decode pools, size-bucketed LRU, onTrimMemory, safe ImageDecoder, 16 MiB ceiling.

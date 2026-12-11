@@ -97,10 +97,20 @@ internal class CanvasAccessibility(
         absRects.clear()
         childIds.clear()
         view.getLocationOnScreen(screenLoc)
-        val identity = Matrix()
-        for (rootId in scene.roots) {
-            val root = scene.nodes[rootId] ?: continue
-            collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID)
+        val onlyRoot = view.renderRootOverride
+        if (onlyRoot != 0) {
+            val root = scene.nodes[onlyRoot]
+            if (root != null) {
+                val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
+                val shifted = Matrix().apply { preTranslate(-root.x - colX, -root.y) }
+                collectAx(root, shifted, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID, allowDialogRoot = true)
+            }
+        } else {
+            val identity = Matrix()
+            for (rootId in scene.roots) {
+                val root = scene.nodes[rootId] ?: continue
+                collectAx(root, identity, 1f, 0, 0, view.width, view.height, HOST_VIEW_ID)
+            }
         }
         // A handle's move targets are read when its node is; they last while it is exposed.
         reorderTargets.keys.retainAll(absRects.keys)
@@ -124,8 +134,9 @@ internal class CanvasAccessibility(
         clipR: Int,
         clipB: Int,
         axParent: Int,
+        allowDialogRoot: Boolean = false,
     ) {
-        if (node.inert || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
+        if (node.inert || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
         val gt = gestures.transformFor(node.id)
         val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
         if (effAlpha <= 0f) return
@@ -180,6 +191,7 @@ internal class CanvasAccessibility(
                 vb / density,
                 gestures::transformFor,
                 view.height / density,
+                rootOverride = view.renderRootOverride,
             )
 
         val nextAxParent = if (expose) {
@@ -229,6 +241,7 @@ internal class CanvasAccessibility(
             viewH = view.height / density,
             transformFor = gestures::transformFor,
             hiddenReorderRowId = gestures.hiddenReorderRowId,
+            renderRootOverride = view.renderRootOverride,
         )
         return if (hit != HOST_VIEW_ID && absRects.containsKey(hit)) hit else HOST_VIEW_ID
     }
@@ -504,8 +517,30 @@ internal class CanvasAccessibility(
             viewH: Float,
             transformFor: (Int) -> GestureController.TransformState? = { null },
             hiddenReorderRowId: Int = 0,
+            renderRootOverride: Int = 0,
         ): Int {
             if (xDp < 0f || yDp < 0f || xDp > viewW || yDp > viewH) return HOST_VIEW_ID
+            if (renderRootOverride != 0) {
+                val root = scene.nodes[renderRootOverride] ?: return HOST_VIEW_ID
+                val colX = scene.columnOf(renderRootOverride)?.colX ?: 0f
+                val hit = hitVirtualNode(
+                    scene,
+                    root,
+                    xDp,
+                    yDp,
+                    -root.x - colX,
+                    -root.y,
+                    0f,
+                    0f,
+                    viewW,
+                    viewH,
+                    1f,
+                    transformFor,
+                    hiddenReorderRowId,
+                    allowDialogRoot = true,
+                )
+                return if (hit == OPAQUE_BARRIER_SENTINEL) HOST_VIEW_ID else hit
+            }
             for (i in scene.roots.size - 1 downTo 0) {
                 val root = scene.nodes[scene.roots[i]] ?: continue
                 val hit = hitVirtualNode(
@@ -543,8 +578,9 @@ internal class CanvasAccessibility(
             parentAlpha: Float,
             transformFor: (Int) -> GestureController.TransformState?,
             hiddenReorderRowId: Int,
+            allowDialogRoot: Boolean = false,
         ): Int {
-            if (node.inert || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
+            if (node.inert || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
             val gt = transformFor(node.id)
             val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
             if (effAlpha <= 0f) return HOST_VIEW_ID

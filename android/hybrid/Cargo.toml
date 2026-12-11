@@ -50,4 +50,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_video)',
+  'cfg(exact_dialogs)',
 ] }

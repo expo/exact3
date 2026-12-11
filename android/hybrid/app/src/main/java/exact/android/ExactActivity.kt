@@ -16,7 +16,6 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import exact.android.images.ImageDemandSpec
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -24,7 +23,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -65,6 +63,7 @@ class ExactActivity : Activity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
+    private lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
@@ -114,6 +113,7 @@ class ExactActivity : Activity() {
         }
         if (anyDirty) {
             canvasView.invalidate()
+            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
         }
     }
 
@@ -370,49 +370,10 @@ class ExactActivity : Activity() {
             scene = scene,
             measurer = measurer,
             images = images,
-            onPress = { rev, node, gen ->
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        Native.press(h, rev, node, gen, nowMs())
-                        drainOwner()
-                    }
-                }
-            },
-            onScrollReport = { nodeId, offsetY ->
-                owner.post {
-                    val h = sessionHandle
-                    if (h == 0L) return@post
-                    Native.scroll(h, nodeId, offsetY, nowMs())
-                    val outcome = drainOwner()
-                    val hadDelta = outcome != DrainOutcome.IDLE
-                    val lo: Float
-                    val hi: Float
-                    if (!hadDelta && Native.quietInterval(h, nodeId, quietScratch)) {
-                        lo = quietScratch[0]
-                        hi = quietScratch[1]
-                    } else {
-                        lo = Float.POSITIVE_INFINITY
-                        hi = Float.NEGATIVE_INFINITY
-                    }
-                    runOnUiThread {
-                        if (!activityDestroyed) {
-                            canvasView.onScrollReportComplete(nodeId, hadDelta, lo, hi)
-                        }
-                    }
-                }
-            },
+            onPress = ::dispatchPressOnOwner,
+            onScrollReport = { nodeId, offsetY -> dispatchScrollReportOnOwner(canvasView, nodeId, offsetY) },
             onGestureCommit = { rev, node, gen, wireKind, payload ->
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
-                        if (wireKind == 17 && !ok) {
-                            runOnUiThread { canvasView.rejectReorderHold() }
-                        }
-                        drainOwner()
-                    }
-                }
+                dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
             onLocalScroll = {
                 syncNativeFields()
@@ -421,12 +382,145 @@ class ExactActivity : Activity() {
             },
         )
         canvasView.isDarkMode = darkMode
-        fieldHost = ExactFieldHost(
+        fieldHost = createFieldHost(rootLayout, canvasView)
+        worldHost.attach(
+            this,
+            rootLayout,
+            canvasView,
+            onRecord = { target, json ->
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        var changed = false
+                        try {
+                            changed = Native.setSurfaceRecord(h, target, json)
+                        } catch (_: UnsatisfiedLinkError) {
+                        }
+                        if (changed || pendingWorldPosts.isNotEmpty()) {
+                            drainOwner()
+                        }
+                    }
+                }
+            },
+            onWake = {
+                owner.execute {
+                    if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                        drainOwner()
+                    }
+                }
+            },
+        )
+        rootLayout.addView(
+            canvasView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
+        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
+        scene.videoClearHook = { videoHost.clear() }
+        dialogHost = ExactDialogHost(
+            activity = this,
+            scene = scene,
+            measurer = measurer,
+            images = images,
+            owner = owner,
+            handleProvider = { sessionHandle },
+            nowMsProvider = ::nowMs,
+            onDrainOwner = { drainOwner() },
+            onPress = ::dispatchPressOnOwner,
+            onScrollReport = ::dispatchScrollReportOnOwner,
+            onGestureCommit = ::dispatchGestureCommitOnOwner,
+            onCreateSheetFieldHost = ::createFieldHost,
+            onSheetLocalScroll = { syncSceneImages() },
+        )
+        scene.dialogTailHook = { buf -> dialogHost.applyTail(buf) }
+        scene.dialogClearHook = { dialogHost.clear() }
+        if (videoHost.enabled) {
+            canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
+            canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
+        }
+        setContentView(rootLayout)
+        canvasView.requestFocus()
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            backCallback = OnBackInvokedCallback {
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        Native.back(h, nowMs())
+                        drainOwner()
+                    }
+                }
+            }
+        }
+        foldBridge = ExactFoldBridge(this) { geom ->
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L) {
+                    try {
+                        Native.setFoldGeometry(
+                            h,
+                            geom.dualScreen,
+                            geom.horizontal,
+                            geom.hingeXDp,
+                            geom.hingeWDp,
+                            geom.hingeYDp,
+                            geom.hingeHDp,
+                        )
+                        drainOwner()
+                    } catch (_: UnsatisfiedLinkError) {
+                    }
+                }
+            }
+        }.also { it.start() }
+
+        rootLayout.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val safe = insets.getInsets(LIVE_INSET_TYPES)
+                insetTopDp = safe.top / density
+                insetRightDp = safe.right / density
+                insetBottomDp = safe.bottom / density
+                insetLeftDp = safe.left / density
+            } else {
+                // API 29: union system window insets (bars + IME) with display cutout safe insets.
+                @Suppress("DEPRECATION")
+                val sysT = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                val sysR = insets.systemWindowInsetRight
+                @Suppress("DEPRECATION")
+                val sysB = insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION")
+                val sysL = insets.systemWindowInsetLeft
+                val cutout = insets.displayCutout
+                insetTopDp = unionInsetPx(sysT, cutout?.safeInsetTop ?: 0) / density
+                insetRightDp = unionInsetPx(sysR, cutout?.safeInsetRight ?: 0) / density
+                insetBottomDp = unionInsetPx(sysB, cutout?.safeInsetBottom ?: 0) / density
+                insetLeftDp = unionInsetPx(sysL, cutout?.safeInsetLeft ?: 0) / density
+            }
+            if (safeAreaPadded) padSafeArea()
+            if (v.width > 0 && v.height > 0) {
+                maybeResize(v.width / density, v.height / density)
+            }
+            insets
+        }
+
+        rootLayout.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && v.height > 0) {
+                maybeResize(v.width / density, v.height / density)
+            }
+        }
+        applySystemBarAppearance(darkMode)
+    }
+
+    private fun createFieldHost(container: FrameLayout, targetCanvas: ExactCanvasView): ExactFieldHost =
+        ExactFieldHost(
             context = this,
             packageName = packageName,
-            rootLayout = rootLayout,
+            rootLayout = container,
             scene = scene,
-            canvasView = canvasView,
+            canvasView = targetCanvas,
             fonts = fonts,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
                 owner.post {
@@ -512,118 +606,55 @@ class ExactActivity : Activity() {
                 }
             },
         )
-        worldHost.attach(
-            this,
-            rootLayout,
-            canvasView,
-            onRecord = { target, json ->
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        var changed = false
-                        try {
-                            changed = Native.setSurfaceRecord(h, target, json)
-                        } catch (_: UnsatisfiedLinkError) {
-                        }
-                        if (changed || pendingWorldPosts.isNotEmpty()) {
-                            drainOwner()
-                        }
-                    }
-                }
-            },
-            onWake = {
-                owner.execute {
-                    if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
-                        drainOwner()
-                    }
-                }
-            },
-        )
-        rootLayout.addView(
-            canvasView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        scene.videoClearHook = { videoHost.clear() }
-        if (videoHost.enabled) {
-            canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
-            canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
-        }
-        setContentView(rootLayout)
-        canvasView.requestFocus()
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            backCallback = OnBackInvokedCallback {
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        Native.back(h, nowMs())
-                        drainOwner()
-                    }
-                }
+    private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                Native.press(h, rev, node, gen, nowMs())
+                drainOwner()
             }
         }
-        foldBridge = ExactFoldBridge(this) { geom ->
-            owner.execute {
-                val h = sessionHandle
-                if (h != 0L) {
-                    try {
-                        Native.setFoldGeometry(
-                            h,
-                            geom.dualScreen,
-                            geom.horizontal,
-                            geom.hingeXDp,
-                            geom.hingeWDp,
-                            geom.hingeYDp,
-                            geom.hingeHDp,
-                        )
-                        drainOwner()
-                    } catch (_: UnsatisfiedLinkError) {
-                    }
-                }
-            }
-        }.also { it.start() }
+    }
 
-        rootLayout.setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val safe = insets.getInsets(LIVE_INSET_TYPES)
-                insetTopDp = safe.top / density
-                insetRightDp = safe.right / density
-                insetBottomDp = safe.bottom / density
-                insetLeftDp = safe.left / density
+    private fun dispatchScrollReportOnOwner(targetCanvas: ExactCanvasView, nodeId: Int, offsetY: Float) {
+        owner.post {
+            val h = sessionHandle
+            if (h == 0L) return@post
+            Native.scroll(h, nodeId, offsetY, nowMs())
+            val outcome = drainOwner()
+            val hadDelta = outcome != DrainOutcome.IDLE
+            val lo: Float
+            val hi: Float
+            if (!hadDelta && Native.quietInterval(h, nodeId, quietScratch)) {
+                lo = quietScratch[0]
+                hi = quietScratch[1]
             } else {
-                // API 29: union system window insets (bars + IME) with display cutout safe insets.
-                @Suppress("DEPRECATION")
-                val sysT = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val sysR = insets.systemWindowInsetRight
-                @Suppress("DEPRECATION")
-                val sysB = insets.systemWindowInsetBottom
-                @Suppress("DEPRECATION")
-                val sysL = insets.systemWindowInsetLeft
-                val cutout = insets.displayCutout
-                insetTopDp = unionInsetPx(sysT, cutout?.safeInsetTop ?: 0) / density
-                insetRightDp = unionInsetPx(sysR, cutout?.safeInsetRight ?: 0) / density
-                insetBottomDp = unionInsetPx(sysB, cutout?.safeInsetBottom ?: 0) / density
-                insetLeftDp = unionInsetPx(sysL, cutout?.safeInsetLeft ?: 0) / density
+                lo = Float.POSITIVE_INFINITY
+                hi = Float.NEGATIVE_INFINITY
             }
-            if (safeAreaPadded) padSafeArea()
-            if (v.width > 0 && v.height > 0) {
-                maybeResize(v.width / density, v.height / density)
+            runOnUiThread {
+                if (!activityDestroyed) targetCanvas.onScrollReportComplete(nodeId, hadDelta, lo, hi)
             }
-            insets
         }
+    }
 
-        rootLayout.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            if (v.width > 0 && v.height > 0) {
-                maybeResize(v.width / density, v.height / density)
+    private fun dispatchGestureCommitOnOwner(
+        targetCanvas: ExactCanvasView,
+        rev: Long,
+        node: Int,
+        gen: Int,
+        wireKind: Int,
+        payload: String,
+    ) {
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
+                if (wireKind == 17 && !ok) runOnUiThread { targetCanvas.rejectReorderHold() }
+                drainOwner()
             }
         }
-        applySystemBarAppearance(darkMode)
     }
 
     override fun onStart() {
@@ -846,6 +877,7 @@ class ExactActivity : Activity() {
         if (nextDark != darkMode) {
             darkMode = nextDark
             canvasView.isDarkMode = nextDark
+            if (::dialogHost.isInitialized) dialogHost.onDarkModeChanged(nextDark)
             applySystemBarAppearance(nextDark)
             if (safeAreaPadded) padSafeArea()
             owner.execute {
@@ -1113,6 +1145,9 @@ class ExactActivity : Activity() {
                     if (::videoHost.isInitialized) {
                         videoHost.sync()
                     }
+                    if (::dialogHost.isInitialized) {
+                        dialogHost.sync(darkMode)
+                    }
                     if (!windowBgCleared && scene.roots.isNotEmpty()) {
                         windowBgCleared = true
                         window.setBackgroundDrawable(null)
@@ -1194,52 +1229,11 @@ class ExactActivity : Activity() {
     }
 
     private fun syncSceneImages() {
-        if (scene.imageNodesByUrl.isEmpty()) {
-            images.syncSceneNodes(emptyList())
-            return
-        }
         val density = resources.displayMetrics.density
         val vpW = if (lastViewportW > 0f) lastViewportW else resources.displayMetrics.widthPixels / density
         val vpH = if (lastViewportH > 0f) lastViewportH else resources.displayMetrics.heightPixels / density
-        val specs = ArrayList<ImageDemandSpec>(scene.imageNodesByUrl.size)
-        for ((url, ids) in scene.imageNodesByUrl) {
-            if (url.isEmpty() || url.startsWith("exact-vec:")) continue
-            for (id in ids) {
-                val n = scene.nodes[id] ?: continue
-                if (n.isCovered || n.width <= 0f || n.height <= 0f) continue
-                var absX = n.x + (scene.columnOf(id)?.colX ?: 0f)
-                var absY = n.y
-                var hidden = false
-                var pid = n.parentId
-                var depth = 0
-                while (pid != 0 && depth < MAX_SCENE_DEPTH) {
-                    val p = scene.nodes[pid]
-                    if (p == null || p.isCovered || p.opacity <= 0f) {
-                        hidden = true
-                        break
-                    }
-                    absX += p.x + (scene.columnOf(pid)?.colX ?: 0f) - if (p.isScrollable) p.scrollX else 0f
-                    absY += p.y - if (p.isScrollable) p.scrollY else 0f
-                    pid = p.parentId
-                    depth++
-                }
-                if (hidden) continue
-                // Visible viewport (plus 40 dp edge margin) gets HIGH priority; mounted lookahead
-                // rows outside the viewport get NORMAL priority (`LLP 1240.003` D2/S3).
-                val visible = absX + n.width >= -40f && absX <= vpW + 40f &&
-                    absY + n.height >= -40f && absY <= vpH + 40f
-                specs.add(
-                    ImageDemandSpec(
-                        url = url,
-                        widthPx = ceil(n.width * density).toInt(),
-                        heightPx = ceil(n.height * density).toInt(),
-                        fit = n.objectFit,
-                        priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
-                    ),
-                )
-            }
-        }
-        images.syncSceneNodes(specs)
+        val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
+        syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
     private fun preloadKey(
@@ -1354,6 +1348,7 @@ class ExactActivity : Activity() {
 
     override fun onDestroy() {
         deadlineWake.onDestroy()
+        if (::dialogHost.isInitialized) dialogHost.onDestroy()
         if (::videoHost.isInitialized) videoHost.onDestroy()
         worldHost.onDestroy()
         foldBridge?.stop()

@@ -905,7 +905,7 @@ internal class ExactVideoHost(
             }
             for (cid in container.children) {
                 val child = scene.nodes[cid] ?: continue
-                if (child.isCovered || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
+                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
                 val isVideo = child.kind == KIND_VIDEO
                 val isAncestor = ancestorCheck(child.id)
                 if (!isVideo && !isAncestor) continue
@@ -999,7 +999,7 @@ internal class ExactVideoHost(
                 if (depth >= MAX_SCENE_DEPTH) continue
                 val node = scene.nodes[id] ?: continue
                 visited++
-                if (node.isCovered || node.opacity <= 0f) continue
+                if (node.isCovered || node.isDialogRoot || node.opacity <= 0f) continue
                 if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
                     out.add(id)
                 }
@@ -1028,7 +1028,7 @@ internal class ExactVideoHost(
             node: SceneNode,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): VideoProjection? {
-            if (node.kind != KIND_VIDEO || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) {
+            if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) {
                 return null
             }
             val gtSelf = transformFor(node.id)
@@ -1045,7 +1045,7 @@ internal class ExactVideoHost(
             var pid = node.parentId
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid] ?: return null
-                if (p.isCovered || p.opacity <= 0f) return null
+                if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
                 val pgt = transformFor(pid)
                 effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
                 if (effAlpha <= 0f) return null

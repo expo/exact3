@@ -44,6 +44,19 @@ fn refuse_unlinked_video(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_dialogs` compile out native dialog
+/// projection, so fail closed (P13) when a plan declares native dialogs or dialog commands.
+#[cfg(all(not(exact_core_product), not(exact_dialogs)))]
+fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_dialogs(plan) {
+        return Err(
+            "plan uses native dialogs, which requires --cfg exact_native --cfg exact_dialogs on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -59,6 +72,8 @@ pub(crate) fn boot_with_plan(
     refuse_unlinked_images(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_video)))]
     refuse_unlinked_video(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
+    refuse_unlinked_dialogs(&plan)?;
     let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
@@ -101,6 +116,8 @@ pub(crate) fn boot_in_app(
     refuse_unlinked_images(app.plan())?;
     #[cfg(all(not(exact_core_product), not(exact_video)))]
     refuse_unlinked_video(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
+    refuse_unlinked_dialogs(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,

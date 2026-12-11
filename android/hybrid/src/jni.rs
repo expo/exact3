@@ -1085,6 +1085,52 @@ pub unsafe extern "C" fn Java_exact_android_Native_setClockPaused(
     session.set_clock_paused(paused != 0);
 }
 
+#[cfg(all(exact_native, exact_dialogs))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_DialogNative_activateDialogAction(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    revision: JLong,
+    action_node: JInt,
+    generation: JInt,
+    now_ms: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.activate_dialog_action(
+        revision as u64,
+        action_node as u32,
+        generation as u32,
+        now_ms.max(0) as u64,
+    ))
+}
+
+#[cfg(all(exact_native, exact_dialogs))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_DialogNative_dismissDialog(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    dialog_node: JInt,
+    generation: JInt,
+    light_dismiss: JBoolean,
+    now_ms: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.dismiss_dialog(
+        dialog_node as u32,
+        generation as u32,
+        light_dismiss != 0,
+        now_ms.max(0) as u64,
+    ))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     _env: JNIEnv,

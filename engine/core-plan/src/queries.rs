@@ -20,6 +20,33 @@ fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
     hit
 }
 
+/// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
+/// Shared between `engine/core-engine` (dialog row projection) and `engine/core-link`
+/// (`--has-dialogs` product selection) (`P11`).
+pub fn needs_dialogs(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Prop)
+        .any(|b| {
+            if b.id == PropId::Commandfor as u16
+                || b.id == PropId::Popover as u16
+                || b.id == PropId::Popovertarget as u16
+            {
+                return true;
+            }
+            let word = if b.id == PropId::AccessibilityRole as u16 {
+                "alertdialog"
+            } else if b.id == PropId::SemanticTag as u16 {
+                "dialog"
+            } else {
+                return false;
+            };
+            let mut possible = false;
+            let closed = crate::closed_words(plan, &b, |value| possible |= value == word);
+            possible || !closed
+        })
+}
+
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, argc| {

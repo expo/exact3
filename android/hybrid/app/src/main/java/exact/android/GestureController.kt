@@ -323,12 +323,21 @@ class GestureController(
     }
 
     private fun computeRootOrigin(node: SceneNode): FloatArray {
+        val rootOverride = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
+        if (rootOverride != 0 && node.id == rootOverride) return floatArrayOf(0f, 0f)
         var x = node.x
         var y = node.y
         var pid = node.parentId
         var steps = 0
-        while (pid != 0 && steps < 64) {
+        while (pid != 0 && steps < MAX_SCENE_DEPTH) {
             val p = scene.nodes[pid] ?: break
+            if (rootOverride != 0 && pid == rootOverride) {
+                if (p.isScrollable) {
+                    x -= p.scrollX
+                    y -= p.scrollY
+                }
+                break
+            }
             x += p.x - if (p.isScrollable) p.scrollX else 0f
             y += p.y - if (p.isScrollable) p.scrollY else 0f
             pid = p.parentId
@@ -804,12 +813,25 @@ class GestureController(
             anchorCenterYDp = 0f
             return
         }
+        val rootOverride = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
+        if (rootOverride != 0 && nodeId == rootOverride) {
+            anchorCenterXDp = node.width * 0.5f
+            anchorCenterYDp = node.height * 0.5f
+            return
+        }
         var ax = node.x + node.width * 0.5f
         var ay = node.y + node.height * 0.5f
         var pid = node.parentId
         var steps = 0
-        while (pid != 0 && steps < 64) {
+        while (pid != 0 && steps < MAX_SCENE_DEPTH) {
             val p = scene.nodes[pid] ?: break
+            if (rootOverride != 0 && pid == rootOverride) {
+                if (p.isScrollable) {
+                    ax -= p.scrollX
+                    ay -= p.scrollY
+                }
+                break
+            }
             ax += p.x - if (p.isScrollable) p.scrollX else 0f
             ay += p.y - if (p.isScrollable) p.scrollY else 0f
             pid = p.parentId

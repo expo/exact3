@@ -1,0 +1,735 @@
+//! Hostless integration & contract tests for native `<dialog>` / `role="alertdialog"`
+//! closed-state hiding, declarative invokers (`commandfor` / `command`), imperative
+//! `showModal(id)` / `close(id)`, `closedby` + `cancel` negotiation, stacked modal chains,
+//! custom-sheet ordinary buttons & fields, native alert actions, P1 unchanged-edit zero-tail,
+//! P9 zero-cost opt-in isolation + fail-closed unlinked refusal, and W1 wire-boundary seed.
+
+mod wire;
+
+#[cfg(all(exact_native, exact_dialogs))]
+mod dialog_tests {
+    use super::wire::{Mirror, DIALOG_ROOT};
+    use exact_android::dialogs::DIALOG_TAIL_MAGIC;
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
+    fn viewport() -> Viewport {
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        }
+    }
+
+    fn compile_plan(source: &str) -> Vec<u8> {
+        contract::compile(source)
+            .expect("compile dialog contract")
+            .encode()
+    }
+
+    fn pump_all(session: &mut Session, mirror: &mut Mirror) -> Vec<Vec<u8>> {
+        let mut deltas = Vec::new();
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+            deltas.push(delta);
+            assert!(deltas.len() <= 16, "unexpected infinite delta loop");
+        }
+        deltas
+    }
+
+    /// Two always-mounted `<dialog id="..." closedby="any">` elements alongside invoker buttons
+    /// must remain hidden while closed (never painted inline at `(0, 0)` over page content),
+    /// open modally on `command="show-modal"`, keep ordinary buttons inside custom sheets working
+    /// without auto-closing, support stacked nested dialogs, emit 0 `EXDG` bytes on unrelated
+    /// edits (P1), and close via declarative `command="close"` or generation-fenced dismiss.
+    const TWO_DIALOGS_APP: &str = r##"
+component App
+  state closeCount = 0
+  state sheetClicks = 0
+  state pageClicks = 0
+  action onClosed
+    closeCount = closeCount + 1
+  action incSheet
+    sheetClicks = sheetClicks + 1
+  action incPage
+    pageClicks = pageClicks + 1
+  view
+    column width="100%" height="100%"
+      text `Closed: ${closeCount}` testId="closed-count"
+      text `Page: ${pageClicks}` testId="page-count"
+      button press=incPage testId="inc-page"
+        text "Page +1"
+      button commandfor="sheet-a" command="show-modal" testId="open-a"
+        text "Open A"
+      button commandfor="sheet-b" command="show-modal" testId="open-b"
+        text "Open B"
+      dialog id="sheet-a" closedby="any" close=onClosed testId="dialog-a"
+        column padding=16
+          text `Sheet A: ${sheetClicks}` testId="dialog-a-text"
+          button press=incSheet testId="sheet-a-inc"
+            text "Increment"
+          button commandfor="sheet-b" command="show-modal" testId="sheet-a-open-b"
+            text "Open Nested B"
+          button commandfor="sheet-a" command="close" testId="close-a"
+            text "Done A"
+      dialog id="sheet-b" closedby="any" close=onClosed testId="dialog-b"
+        column padding=16
+          text "Sheet B Body" testId="dialog-b-text"
+          button commandfor="sheet-b" command="close" testId="close-b"
+            text "Done B"
+"##;
+
+    #[test]
+    fn closed_dialogs_stay_hidden_ordinary_sheet_buttons_and_stacking_work_and_unrelated_edits_omit_exdg(
+    ) {
+        let plan_bytes = compile_plan(TWO_DIALOGS_APP);
+        let plan = exact_plan::Plan::decode(&plan_bytes).unwrap();
+        assert!(exact_core_link::plan_uses_dialogs(&plan));
+
+        let mut session = Session::boot(
+            &plan_bytes,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        assert!(!pump_all(&mut session, &mut mirror).is_empty());
+
+        let dlg_a = mirror.any_by_test_id("dialog-a")[0];
+        let dlg_b = mirror.any_by_test_id("dialog-b")[0];
+        let dlg_a_gen = mirror.nodes[&dlg_a].generation;
+        let text_a = mirror.any_by_test_id("dialog-a-text")[0];
+        let text_b = mirror.any_by_test_id("dialog-b-text")[0];
+        assert_ne!(mirror.nodes[&dlg_a].flags & DIALOG_ROOT, 0);
+        assert_ne!(mirror.nodes[&dlg_b].flags & DIALOG_ROOT, 0);
+
+        // Neither closed dialog paints inline or enters main-canvas reachability.
+        let painted = mirror.painted();
+        let reachable = mirror.reachable();
+        assert!(!painted.contains(&dlg_a));
+        assert!(!painted.contains(&dlg_b));
+        assert!(!painted.contains(&text_a));
+        assert!(!painted.contains(&text_b));
+        assert!(!reachable.contains(&dlg_a));
+        assert!(!reachable.contains(&dlg_b));
+
+        // Underlying page controls stay reachable and uncovered.
+        let open_a = mirror.by_test_id("open-a").expect("open-a reachable");
+        let inc_page = mirror.by_test_id("inc-page").expect("inc-page reachable");
+        assert!(!mirror.covered(open_a));
+
+        // Initial EXDG tail reports both dialogs closed.
+        let tail = mirror.dialogs.as_ref().expect("initial EXDG tail");
+        assert_eq!(tail.dialogs.len(), 2);
+        assert!(tail.open_stack.is_empty());
+        assert!(tail
+            .dialogs
+            .iter()
+            .all(|d| !d.open && d.commanded && d.closedby == 2));
+
+        // P1: An unrelated edit on the page emits zero EXDG bytes.
+        assert!(session.press(
+            mirror.revision,
+            inc_page,
+            mirror.nodes[&inc_page].generation,
+            5
+        ));
+        let edit_deltas = pump_all(&mut session, &mut mirror);
+        assert_eq!(edit_deltas.len(), 1);
+        let magic = DIALOG_TAIL_MAGIC.to_le_bytes();
+        assert!(
+            !edit_deltas[0].windows(4).any(|w| w == magic),
+            "P1: unrelated scene edit must emit zero EXDG tail bytes"
+        );
+
+        // Open dialog A via declarative invoker -> lightweight non-whole delta (not full rebuild).
+        assert!(session.press(
+            mirror.revision,
+            open_a,
+            mirror.nodes[&open_a].generation,
+            10
+        ));
+        let open_deltas = pump_all(&mut session, &mut mirror);
+        assert_eq!(open_deltas.len(), 1);
+        assert_eq!(
+            open_deltas[0][12], 0,
+            "opening a dialog should emit an incremental tail-only delta"
+        );
+        let tail = mirror.dialogs.as_ref().expect("EXDG after open A");
+        assert_eq!(tail.open_stack, vec![dlg_a]);
+        assert!(!mirror.painted().contains(&dlg_a));
+
+        // Pressing an ordinary button inside custom sheet A updates state WITHOUT closing A.
+        let sheet_inc = mirror.any_by_test_id("sheet-a-inc")[0];
+        assert!(session.press(
+            mirror.revision,
+            sheet_inc,
+            mirror.nodes[&sheet_inc].generation,
+            15
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_a],
+            "ordinary button inside custom <dialog> sheet must not auto-close the sheet"
+        );
+        assert_eq!(mirror.nodes[&text_a].text, "Sheet A: 1");
+
+        // Pressing an invoker inside sheet A opens stacked dialog B above A ([A, B]).
+        let open_nested_b = mirror.any_by_test_id("sheet-a-open-b")[0];
+        assert!(session.press(
+            mirror.revision,
+            open_nested_b,
+            mirror.nodes[&open_nested_b].generation,
+            20
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_a, dlg_b]
+        );
+
+        // Closing lower dialog A cascades B and delivers `close` to both B and A.
+        let close_a = mirror.any_by_test_id("close-a")[0];
+        assert!(session.press(
+            mirror.revision,
+            close_a,
+            mirror.nodes[&close_a].generation,
+            25
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+        let count_id = mirror.by_test_id("closed-count").unwrap();
+        assert_eq!(mirror.nodes[&count_id].text, "Closed: 2");
+
+        // Re-open A, verify stale generation dismiss is refused, then valid generation succeeds.
+        assert!(session.press(
+            mirror.revision,
+            open_a,
+            mirror.nodes[&open_a].generation,
+            30
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(mirror.dialogs.as_ref().unwrap().open_stack, vec![dlg_a]);
+
+        assert!(
+            !session.dismiss_dialog(dlg_a, dlg_a_gen.wrapping_add(99), true, 35),
+            "stale generation dismiss must be rejected (P13)"
+        );
+        assert_eq!(mirror.dialogs.as_ref().unwrap().open_stack, vec![dlg_a]);
+
+        assert!(session.dismiss_dialog(dlg_a, dlg_a_gen, true, 40));
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+        assert_eq!(mirror.nodes[&count_id].text, "Closed: 3");
+    }
+
+    /// W1 negative-control seed kept strictly at the test wire boundary (no production seed branch):
+    /// stripping `FLAG_DIALOG_ROOT` from the decoded `Mirror` causes closed `<dialog>` nodes to
+    /// leak inline onto the main canvas paint/reachable lists.
+    #[test]
+    fn wire_boundary_seed_omitting_dialog_root_flag_is_caught() {
+        let plan_bytes = compile_plan(TWO_DIALOGS_APP);
+        let mut session = Session::boot(
+            &plan_bytes,
+            2,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        let dlg_a = mirror.any_by_test_id("dialog-a")[0];
+        assert!(!mirror.painted().contains(&dlg_a));
+
+        // Seeded mutation at the wire boundary: clear FLAG_DIALOG_ROOT on all nodes.
+        let mut seeded = mirror.clone();
+        for node in seeded.nodes.values_mut() {
+            node.flags &= !DIALOG_ROOT;
+        }
+        assert!(
+            seeded.painted().contains(&dlg_a),
+            "W1 negative control: clearing FLAG_DIALOG_ROOT exposes closed dialog inline"
+        );
+    }
+
+    const CANCEL_AND_CLOSEDBY_APP: &str = r##"
+component App
+  state cancels = 0
+  state blockClose = true
+  action onCancel
+    cancels = cancels + 1
+    if blockClose
+      preventDefault()
+  action allowClose
+    blockClose = false
+  view
+    column width="100%" height="100%"
+      text `Cancels: ${cancels}` testId="cancels"
+      button press=allowClose testId="allow-close"
+        text "Allow"
+      button commandfor="locked" command="show-modal" testId="open-locked"
+        text "Open Locked"
+      button commandfor="guarded" command="show-modal" testId="open-guarded"
+        text "Open Guarded"
+      dialog id="locked" closedby="none" testId="dlg-locked"
+        text "Locked"
+      dialog id="guarded" closedby="any" cancel=onCancel testId="dlg-guarded"
+        text "Guarded"
+"##;
+
+    #[test]
+    fn closedby_none_and_cancel_prevent_default_keep_dialog_open() {
+        let plan_bytes = compile_plan(CANCEL_AND_CLOSEDBY_APP);
+        let mut session = Session::boot(
+            &plan_bytes,
+            3,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        let dlg_locked = mirror.any_by_test_id("dlg-locked")[0];
+        let dlg_guarded = mirror.any_by_test_id("dlg-guarded")[0];
+        let locked_gen = mirror.nodes[&dlg_locked].generation;
+        let guarded_gen = mirror.nodes[&dlg_guarded].generation;
+        let open_locked = mirror.by_test_id("open-locked").unwrap();
+        let open_guarded = mirror.by_test_id("open-guarded").unwrap();
+
+        assert!(session.press(
+            mirror.revision,
+            open_locked,
+            mirror.nodes[&open_locked].generation,
+            10
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_locked]
+        );
+        assert!(!session.dismiss_dialog(dlg_locked, locked_gen, true, 20));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_locked]
+        );
+
+        // Programmatic close closes closedby="none".
+        assert!(session.dismiss_dialog(dlg_locked, locked_gen, false, 25));
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+
+        // cancel + preventDefault() keeps dialog open.
+        assert!(session.press(
+            mirror.revision,
+            open_guarded,
+            mirror.nodes[&open_guarded].generation,
+            30
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_guarded]
+        );
+
+        assert!(!session.dismiss_dialog(dlg_guarded, guarded_gen, true, 40));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(
+            mirror.dialogs.as_ref().unwrap().open_stack,
+            vec![dlg_guarded]
+        );
+        let cancels_id = mirror.by_test_id("cancels").unwrap();
+        assert_eq!(mirror.nodes[&cancels_id].text, "Cancels: 1");
+
+        // Disable preventDefault() and retry light-dismiss -> closes cleanly.
+        let allow_id = mirror.by_test_id("allow-close").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            allow_id,
+            mirror.nodes[&allow_id].generation,
+            50
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert!(session.dismiss_dialog(dlg_guarded, guarded_gen, true, 60));
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+        assert_eq!(mirror.nodes[&cancels_id].text, "Cancels: 2");
+    }
+
+    const IMPERATIVE_AND_ALERT_APP: &str = r##"
+component App
+  state confirmed = 0
+  state impClosed = 0
+  state showDialogs = true
+  action openImperative
+    showModal("imp")
+  action closeImperative
+    close("imp")
+  action onImpClose
+    impClosed = impClosed + 1
+  action doConfirm
+    confirmed = confirmed + 1
+  action hideAll
+    showDialogs = false
+  view
+    column width="100%" height="100%"
+      text `Confirmed: ${confirmed}` testId="confirmed"
+      text `ImpClosed: ${impClosed}` testId="imp-closed"
+      button press=openImperative testId="btn-show-modal"
+        text "Show Modal"
+      button press=closeImperative testId="btn-close-modal"
+        text "Close Modal"
+      button press=hideAll testId="btn-unmount-dialogs"
+        text "Unmount"
+      if showDialogs
+        button commandfor="confirm-alert" command="show-modal" testId="btn-open-alert"
+          text "Delete Item"
+        dialog id="imp" closedby="any" close=onImpClose testId="dlg-imp"
+          text "Imperative Modal"
+        dialog id="confirm-alert" role="alertdialog" aria-label="Delete item?" testId="dlg-alert"
+          text "This cannot be undone."
+          button press=doConfirm commandfor="confirm-alert" command="close" testId="act-delete"
+            text "Delete"
+          button commandfor="confirm-alert" command="close" testId="act-cancel"
+            text "Cancel"
+"##;
+
+    #[test]
+    fn imperative_show_modal_close_delivers_close_event_and_unmounting_last_dialog_clears_exdg() {
+        let plan_bytes = compile_plan(IMPERATIVE_AND_ALERT_APP);
+        let mut session = Session::boot(
+            &plan_bytes,
+            4,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        let dlg_imp = mirror.any_by_test_id("dlg-imp")[0];
+        let dlg_alert = mirror.any_by_test_id("dlg-alert")[0];
+        let btn_show = mirror.by_test_id("btn-show-modal").unwrap();
+        let btn_close = mirror.by_test_id("btn-close-modal").unwrap();
+        let btn_alert = mirror.by_test_id("btn-open-alert").unwrap();
+
+        // Imperative showModal("imp") opens dlg_imp.
+        assert!(session.press(
+            mirror.revision,
+            btn_show,
+            mirror.nodes[&btn_show].generation,
+            10
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(mirror.dialogs.as_ref().unwrap().open_stack, vec![dlg_imp]);
+
+        // Imperative close("imp") closes dlg_imp AND delivers its `close=` event.
+        assert!(session.press(
+            mirror.revision,
+            btn_close,
+            mirror.nodes[&btn_close].generation,
+            20
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+        let imp_closed_id = mirror.by_test_id("imp-closed").unwrap();
+        assert_eq!(
+            mirror.nodes[&imp_closed_id].text, "ImpClosed: 1",
+            "imperative close() must deliver NativeEvent::Close"
+        );
+
+        // Open alertdialog via invoker and verify title, message, actions, and testId in EXDG.
+        assert!(session.press(
+            mirror.revision,
+            btn_alert,
+            mirror.nodes[&btn_alert].generation,
+            30
+        ));
+        pump_all(&mut session, &mut mirror);
+        let tail = mirror.dialogs.as_ref().unwrap();
+        assert_eq!(tail.open_stack, vec![dlg_alert]);
+        let alert_row = tail.dialogs.iter().find(|d| d.node == dlg_alert).unwrap();
+        assert_eq!(alert_row.kind, 0);
+        assert_eq!(alert_row.title, "Delete item?");
+        assert_eq!(alert_row.message, "This cannot be undone.");
+        assert_eq!(alert_row.actions.len(), 2);
+        let delete_act = &alert_row.actions[0];
+        let cancel_act = &alert_row.actions[1];
+        assert_eq!(delete_act.title, "Delete");
+        assert_eq!(delete_act.test_id, "act-delete");
+        assert_eq!(cancel_act.title, "Cancel");
+        assert_eq!(cancel_act.test_id, "act-cancel");
+        assert_eq!(cancel_act.style, 1);
+
+        // Activating Delete action runs `doConfirm` and closes the alert.
+        assert!(session.activate_dialog_action(
+            mirror.revision,
+            delete_act.node,
+            delete_act.generation,
+            40,
+        ));
+        // A duplicate queued tap after the alert already closed must be rejected (P12/P13).
+        assert!(
+            !session.activate_dialog_action(
+                mirror.revision,
+                delete_act.node,
+                delete_act.generation,
+                41,
+            ),
+            "duplicate action tap after alert closed must not fire a second time"
+        );
+        pump_all(&mut session, &mut mirror);
+        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
+        let confirmed_id = mirror.by_test_id("confirmed").unwrap();
+        assert_eq!(mirror.nodes[&confirmed_id].text, "Confirmed: 1");
+
+        // Re-open imp and verify refuse_delta recovery preserves EXDG open_stack & FLAG_DIALOG_ROOT.
+        assert!(session.press(
+            mirror.revision,
+            btn_show,
+            mirror.nodes[&btn_show].generation,
+            45
+        ));
+        pump_all(&mut session, &mut mirror);
+        assert_eq!(mirror.dialogs.as_ref().unwrap().open_stack, vec![dlg_imp]);
+        let btn_unmount = mirror.by_test_id("btn-unmount-dialogs").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            btn_unmount,
+            mirror.nodes[&btn_unmount].generation,
+            50
+        ));
+        // Refuse first delta, then recover whole delta: clearing EXDG tail must leave open_stack empty.
+        let refused_bytes = session.take_delta().expect("unmount delta").to_vec();
+        let seq = session.in_flight_seq();
+        let rev = u64::from_le_bytes(refused_bytes[0..8].try_into().unwrap());
+        let gen = u32::from_le_bytes(refused_bytes[8..12].try_into().unwrap());
+        assert!(session.refuse_delta(seq, rev, gen));
+        pump_all(&mut session, &mut mirror);
+        assert!(
+            mirror
+                .dialogs
+                .as_ref()
+                .map_or(true, |t| t.dialogs.is_empty() && t.open_stack.is_empty()),
+            "unmounting the last dialog must clear EXDG rows and open_stack"
+        );
+    }
+
+    #[test]
+    fn non_dialog_app_emits_zero_exdg_bytes_and_has_plan_uses_dialogs_false() {
+        let plain_bytes = compile_plan(
+            r#"component App
+  view
+    column width="100%" height="100%"
+      text "Hello"
+"#,
+        );
+        let plan = exact_plan::Plan::decode(&plain_bytes).unwrap();
+        assert!(!exact_core_link::plan_uses_dialogs(&plan));
+
+        let mut session = Session::boot(
+            &plain_bytes,
+            5,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let delta = session.take_and_acknowledge_delta().expect("initial delta");
+        let magic = DIALOG_TAIL_MAGIC.to_le_bytes();
+        assert!(
+            !delta.windows(4).any(|w| w == magic),
+            "plain plan must emit zero EXDG tail bytes (P9)"
+        );
+        let mut mirror = Mirror::default();
+        mirror.apply(&delta);
+        assert!(mirror.dialogs.is_none());
+    }
+
+    #[test]
+    fn uncommanded_role_alertdialog_stays_inline_and_alert_enabled_toggles_update_exdg() {
+        let src = r##"
+component App
+  state disabled = true
+  action enableIt
+    disabled = false
+  view
+    column width="100%" height="100%"
+      button press=enableIt testId="enable-btn"
+        text "Enable"
+      button commandfor="cmd-alert" command="show-modal" testId="open-cmd"
+        text "Open Alert"
+      column role="alertdialog" aria-label="Inline Notice" testId="inline-alert"
+        text "Inline body" testId="inline-text"
+      dialog id="cmd-alert" role="alertdialog" aria-label="Confirm" testId="cmd-alert"
+        text "Proceed?"
+        button commandfor="cmd-alert" command="close" disabled=disabled testId="ok-act"
+          text "OK"
+"##;
+        let plan_bytes = compile_plan(src);
+        let mut session = Session::boot(
+            &plan_bytes,
+            6,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        pump_all(&mut session, &mut mirror);
+
+        // Uncommanded column role="alertdialog" is NOT marked FLAG_DIALOG_ROOT and stays painted inline.
+        let inline_alert = mirror.any_by_test_id("inline-alert")[0];
+        let inline_text = mirror.any_by_test_id("inline-text")[0];
+        assert_eq!(mirror.nodes[&inline_alert].flags & DIALOG_ROOT, 0);
+        assert!(mirror.painted().contains(&inline_alert));
+        assert!(mirror.painted().contains(&inline_text));
+
+        // Commanded dialog starts closed with disabled action.
+        let cmd_alert = mirror.any_by_test_id("cmd-alert")[0];
+        assert_ne!(mirror.nodes[&cmd_alert].flags & DIALOG_ROOT, 0);
+        let row = mirror
+            .dialogs
+            .as_ref()
+            .unwrap()
+            .dialogs
+            .iter()
+            .find(|d| d.node == cmd_alert)
+            .unwrap();
+        assert!(!row.actions[0].enabled);
+
+        // Toggling `disabled` updates EXDG action `enabled` to true.
+        let enable_btn = mirror.by_test_id("enable-btn").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            enable_btn,
+            mirror.nodes[&enable_btn].generation,
+            10
+        ));
+        pump_all(&mut session, &mut mirror);
+        let row = mirror
+            .dialogs
+            .as_ref()
+            .unwrap()
+            .dialogs
+            .iter()
+            .find(|d| d.node == cmd_alert)
+            .unwrap();
+        assert!(row.actions[0].enabled);
+    }
+}
+
+#[cfg(not(exact_dialogs))]
+#[test]
+fn unlinked_dialog_plan_fails_closed_without_exact_dialogs_cfg() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    column width="100%" height="100%"
+      button commandfor="d" command="show-modal"
+        text "Open"
+      dialog id="d" closedby="any"
+        text "Sheet"
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_link::plan_uses_dialogs(&plan));
+    let err = exact_android::Session::boot(
+        &plan.encode(),
+        1,
+        exact_engine_api::Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        exact_engine_api::SafeAreaInsets::default(),
+        exact_android::FixedMeasure,
+    )
+    .err()
+    .expect("dialog plan must fail closed without --cfg exact_dialogs (P13)");
+    assert!(err.contains("exact_dialogs"), "{err}");
+}
+
+#[test]
+fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let stub = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/ExactDialogHostStub.kt"),
+    )
+    .unwrap();
+    let real = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"),
+    )
+    .unwrap();
+    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let canvas_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
+            .unwrap();
+    let ax_kt = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"),
+    )
+    .unwrap();
+    let field_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactFieldHost.kt"))
+            .unwrap();
+    let scene_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let activity_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
+            .unwrap();
+    let native_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/Native.kt")).unwrap();
+    let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+
+    // P9 zero-cost stub and core Native bridge have no dialog / AlertDialog references.
+    assert!(!stub.contains("AlertDialog"));
+    assert!(!stub.contains("android.app.Dialog"));
+    assert!(!stub.contains("DialogNative"));
+    assert!(!native_kt.contains("activateDialogAction"));
+    assert!(!native_kt.contains("dismissDialog"));
+    for needle in [
+        "object DialogNative",
+        "AlertDialog",
+        "DIALOG_TAIL_MAGIC",
+        "renderRootOverride",
+        "KEYCODE_BACK",
+        "OnBackInvokedCallback",
+        "AlertActionAdapter",
+        "onCreateSheetFieldHost",
+        "installOutsideTouchInterceptor",
+        "hasEditableDescendant",
+    ] {
+        assert!(
+            real.contains(needle),
+            "dialogs/ExactDialogHost.kt missing `{needle}`"
+        );
+    }
+    assert!(build_sh.contains("--has-dialogs"));
+    assert!(build_sh.contains("--cfg exact_dialogs"));
+    assert!(build_sh.contains("ExactDialogHostStub.kt"));
+    assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
+    assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
+    assert!(scene_kt.contains("gesturesVersion"));
+    assert!(canvas_kt.contains("renderRootOverride"));
+    assert!(ax_kt.contains("renderRootOverride"));
+    assert!(field_kt.contains("renderRootOverride"));
+
+    // 1,500-line source cap invariant across touched files.
+    for (name, src) in [
+        ("src/lib.rs", &lib_rs),
+        ("ExactActivity.kt", &activity_kt),
+        ("ExactCanvasView.kt", &canvas_kt),
+        ("dialogs/ExactDialogHost.kt", &real),
+    ] {
+        let lines = src.lines().count();
+        assert!(lines <= 1500, "{name} has {lines} lines (cap 1500)");
+    }
+}

@@ -15,12 +15,15 @@ const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
+const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
+const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
 pub const PRESSABLE: u32 = 1 << 0;
 pub const EDITABLE: u32 = 1 << 1;
 pub const SCROLLS: u32 = 1 << 3;
 pub const DISABLED: u32 = 1 << 4;
 pub const COVERED: u32 = exact_android::FLAG_COVERED;
+pub const DIALOG_ROOT: u32 = exact_android::FLAG_DIALOG_ROOT;
 
 /// One node as the Android view holds it.
 #[derive(Clone, Debug, Default)]
@@ -70,6 +73,8 @@ pub struct Mirror {
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
     pub glyph_lines: HashMap<u32, String>,
+    #[cfg(all(exact_native, exact_dialogs))]
+    pub dialogs: Option<exact_android::dialogs::DialogTail>,
 }
 
 struct Reader<'a> {
@@ -115,6 +120,10 @@ impl Mirror {
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();
+            #[cfg(all(exact_native, exact_dialogs))]
+            {
+                self.dialogs = None;
+            }
         }
         self.revision = revision;
         self.roots = r.ids();
@@ -244,6 +253,32 @@ impl Mirror {
                 self.glyph_lines.remove(&id);
             }
         }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VIDEO_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let _whole_v = r.u8();
+            let removed_videos = r.u32() as usize;
+            for _ in 0..removed_videos {
+                let _id = r.u32();
+            }
+            let upserts = r.u32() as usize;
+            for _ in 0..upserts {
+                let _id = r.u32();
+                let _flags = r.u32();
+                let _fit = r.u8();
+                let _src = r.string();
+            }
+        }
+        #[cfg(all(exact_native, exact_dialogs))]
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == DIALOG_TAIL_MAGIC
+        {
+            let tail = exact_android::dialogs::decode_dialog_tail(&bytes[r.at..])
+                .expect("valid EXDG dialog tail");
+            self.dialogs = Some(tail);
+            r.at = bytes.len();
+        }
         assert_eq!(r.at, bytes.len(), "the delta is read to its end");
         Applied {
             revision,
@@ -267,7 +302,7 @@ impl Mirror {
             let Some(node) = self.nodes.get(&id) else {
                 continue;
             };
-            if node.flags & COVERED != 0 {
+            if node.flags & (COVERED | DIALOG_ROOT) != 0 {
                 continue;
             }
             out.push(id);
@@ -276,7 +311,7 @@ impl Mirror {
         out
     }
 
-    /// Every node the view reaches from its roots without crossing an inert node.
+    /// Every node the view reaches from its roots without crossing an inert node or dialog root.
     pub fn reachable(&self) -> Vec<u32> {
         let mut out = Vec::new();
         let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
@@ -284,7 +319,7 @@ impl Mirror {
             let Some(node) = self.nodes.get(&id) else {
                 continue;
             };
-            if node.inert {
+            if node.inert || node.flags & DIALOG_ROOT != 0 {
                 continue;
             }
             out.push(id);
@@ -320,7 +355,7 @@ impl Mirror {
             let Some(node) = self.nodes.get(&at) else {
                 continue;
             };
-            if node.inert {
+            if node.inert || node.flags & DIALOG_ROOT != 0 {
                 continue;
             }
             if !node.text.is_empty() {
@@ -395,7 +430,12 @@ impl Mirror {
         };
         let opacity = n.opacity.unwrap_or(1.0);
         let [x, y, w, h] = n.frame;
-        if n.inert || opacity <= 0.0 || w <= 0.0 || h <= 0.0 {
+        if n.inert
+            || n.flags & (COVERED | DIALOG_ROOT) != 0
+            || opacity <= 0.0
+            || w <= 0.0
+            || h <= 0.0
+        {
             return false;
         }
         let (l, t) = (origin.0 + x, origin.1 + y);

@@ -37,6 +37,7 @@ const val FLAG_AX_PRESSED = 1 shl 22
 const val FLAG_AX_EXPANDED = 1 shl 23
 const val FLAG_AX_HIDDEN = 1 shl 24
 const val FLAG_COVERED = 1 shl 25
+const val FLAG_DIALOG_ROOT = 1 shl 26
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -206,6 +207,7 @@ class SceneNode(var id: Int) {
     val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
     val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
+    val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
     val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
@@ -279,9 +281,12 @@ class SceneState {
     internal val tier2 = Tier2Host()
     var editableChanged: Boolean = true
     var gesturesChanged: Boolean = true
+    var gesturesVersion: Int = 0
     var entriesChanged: Boolean = true
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: (() -> Unit)? = null
+    var dialogTailHook: ((ByteBuffer) -> Unit)? = null
+    var dialogClearHook: (() -> Unit)? = null
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -322,8 +327,10 @@ class SceneState {
         dirtyPos.clear()
         tier2.clear()
         videoClearHook?.invoke()
+        dialogClearHook?.invoke()
         editableChanged = true
         gesturesChanged = true
+        gesturesVersion++
         entriesChanged = true
     }
 
@@ -358,7 +365,8 @@ class SceneState {
             reorderLists.clear()
             reorderHandles.clear()
             tier2.clear()
-        videoClearHook?.invoke()
+            videoClearHook?.invoke()
+            dialogClearHook?.invoke()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
@@ -772,6 +780,9 @@ class SceneState {
                 gesturesChanged = true
             }
         }
+        if (gesturesChanged) {
+            gesturesVersion++
+        }
         rebuildGestureAncestors()
         entries.clear()
         entryByNode.clear()
@@ -817,6 +828,7 @@ class SceneState {
         entriesChanged = true
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
+        dialogTailHook?.invoke(buf)
     }
 
     private fun rebuildGestureAncestors() {
@@ -898,19 +910,32 @@ class SceneState {
         b: Float,
         transformFor: (Int) -> GestureController.TransformState? = { null },
         viewHeightDp: Float = 0f,
+        rootOverride: Int = 0,
     ): Boolean {
         val chain = IntArray(MAX_SCENE_DEPTH)
         var depth = 0
         var at = id
         while (at != 0 && depth < MAX_SCENE_DEPTH) {
             chain[depth++] = at
+            if (rootOverride != 0 && at == rootOverride) break
             at = nodes[at]?.parentId ?: return false
         }
         val parentMatrix = Matrix()
         var parentAlpha = 1f
-        for (i in depth - 1 downTo 0) {
+        val topIdx = depth - 1
+        if (rootOverride != 0) {
+            val rootNode = nodes[rootOverride] ?: return false
+            if (chain[topIdx] != rootOverride) return false
+            val rootColX = columnOf(rootOverride)?.colX ?: 0f
+            parentMatrix.preTranslate(-rootNode.x - rootColX, -rootNode.y)
+        }
+        for (i in topIdx downTo 0) {
             val childId = chain[i]
-            val siblings = if (i == depth - 1) roots else (nodes[chain[i + 1]]?.children ?: return false)
+            val siblings = if (i == topIdx) {
+                if (rootOverride != 0) intArrayOf(rootOverride) else roots
+            } else {
+                nodes[chain[i + 1]]?.children ?: return false
+            }
             val myEntry = entryByNode[childId]
             var seen = false
             for (sib in siblings) {
@@ -986,7 +1011,7 @@ class SceneState {
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
-        if (n.isCovered || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
+        if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
         val nodeMatrix = Matrix(parentMatrix)
         nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))

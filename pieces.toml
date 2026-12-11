@@ -556,6 +556,7 @@ grow = [
   [12, "Gate structural row-pair emission on self.view.row_pairs.is_some() in engine/core-engine/src/publish.rs, and support StyleValue::Rem and -exact-hairline in engine/core/src/style_ir/."],
   [196, "Support per-modal-group host container bounds (set_modal_container_bounds) with fit-content height preservation, reactive root style tracking, split-column restoration, input draining, and transactional pane-style rollback in engine/core-plan and engine/core-engine."],
   [172, "Admit schema-metric form control leaves, textarea rows sizing, fixed Forma length/number theme tokens, inline SVG shape nodes/attrs, implied -exact-separator Apple fallback for literal-colour targets, and exact_core_link::admit_ios across engine/{core,core-layout,core-plan,core-link}."],
+  [8, "Share exact_core_plan::needs_dialogs between core-engine and core-link and add plan_uses_dialogs / --has-dialogs CLI check so Android hybrid links dialog support only when declared (P9, P11)."],
 ]
 
 [[piece]]
@@ -1457,6 +1458,7 @@ grow = [
   [9, "Emit FLAG_COVERED separately from authored inertness and raise scene traversal depth to 256 in android/hybrid/src/lib.rs."],
   [144, "Extract android/hybrid/src/measure.rs, wire font_family and italic across Android Tier-1 measurement, scene delta, EditText, and Tier-2 shaper/renderer with P9-gated ExactFontRegistry and ExactFontRegistryStub (LLP 1019)."],
   [150, "Resolve effective color-scheme from enclosing Table::ColourScope rows in android/hybrid wire encoding (including apply_material_fallback and default field bg/placeholder colours), prune unchanged nested scopes and accent-only edits during incremental invalidation, and add hostless colour-scope tests."],
+  [887, "Implement P9-gated (--cfg exact_dialogs) native <dialog> / alertdialog closed-state hiding (FLAG_DIALOG_ROOT), incremental EXDG dialog tail with projection dirty tracking, declarative invokers, imperative showModal/close with Close events, stacked modal chains, P9 ExactDialogHost/ExactDialogHostStub with DialogNative JNI isolation, AlertDialog list+message/prompt-field/outside-touch interception, sheet ExactFieldHost, API 33+ predictive Back, and hostless dialog tests in android/hybrid."],
 ]
 
 [[piece]]
