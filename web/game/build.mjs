@@ -34,7 +34,7 @@ export function contractWebApp(appDir, { pages = games, port = 8088 } = {}) {
   const { app, worlds } = readJson(manifest);
   const entries = Object.entries(worlds ?? {});
   const [[surface, world] = []] = entries;
-  if (entries.length !== 1 || !/^[a-zA-Z_]\w*$/.test(surface) || typeof world !== 'string' || !world.trim()) {
+  if (entries.length !== 1 || !surface.trim() || typeof world !== 'string' || !world.trim()) {
     throw new Error(`${manifest}: declare exactly one surface and its game package in worlds`);
   }
   const pkg = `${world}-contract-web`;

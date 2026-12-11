@@ -82,11 +82,11 @@ test('a third app needs only a world declaration and an embedded page', async ()
       embed: { command: 'change.wind' }, check: { example: 'probes', wasm: 'probes.wasm' },
     };
     const open = (pages = { forecast: page }) => contractWebApp(app, { pages });
-    for (const worlds of [{}, { sky: 'weather-engine', sea: 'tides' }, { sky: '' }]) {
+    for (const worlds of [{}, { '': 'weather-engine' }, { 'sky-view': 'weather-engine', sea: 'tides' }, { 'sky-view': '' }]) {
       writeJson(manifest, { worlds });
       expect(() => open()).toThrow(/worlds/);
     }
-    writeJson(manifest, { app: { name: 'Weather Station' }, worlds: { sky: 'weather-engine' } });
+    writeJson(manifest, { app: { name: 'Weather Station' }, worlds: { 'sky-view': 'weather-engine' } });
     expect(() => open({})).toThrow(/weather-engine-contract-web/);
     expect(() => open({ forecast: { ...page, embed: {} } })).toThrow(/command/);
     expect(() => open({ forecast: page, other: { ...page, name: 'other' } })).toThrow(/weather-engine-contract-web/);
@@ -99,7 +99,7 @@ test('a third app needs only a world declaration and an embedded page', async ()
         expect(cmd).toContain(app);
         const ui = cmd[cmd.indexOf('--out') + 1];
         mkdirSync(ui);
-        writeFileSync(join(ui, 'index.html'), '<body><canvas data-exact-world="sky"></canvas></body>');
+        writeFileSync(join(ui, 'index.html'), '<body><canvas data-exact-world="sky-view"></canvas></body>');
       } else {
         expect(cmd.slice(-3)).toEqual(['--game', 'forecast', '--check']);
         const world = env.GAME_WEB_DIST;
@@ -144,16 +144,16 @@ test('a third app needs only a world declaration and an embedded page', async ()
       globalThis.document = { body: {} };
       const exact = globalThis.exact = {
         views: new Map([[9, sent]]),
-        pendingSurfaces: [{ name: 'sky', id: 9 }],
-        pendingPosts: [{ name: 'sky', text: 'gust' }],
+        pendingSurfaces: [{ name: 'sky-view', id: 9 }],
+        pendingPosts: [{ name: 'sky-view', text: 'gust' }],
         surfaceRecord: (name, json) => received.push([name, json]),
       };
       await import(join(out, 'world-boot.mjs'));
       await exact.gpu.settled();
-      expect(received).toEqual([['sky', '{"wind":3}']]);
+      expect(received).toEqual([['sky-view', '{"wind":3}']]);
       expect(sent).toEqual([['change.wind', 'gust']]);
       exact.gpu.destroy(9);
-      expect(received.at(-1)).toEqual(['sky', null]);
+      expect(received.at(-1)).toEqual(['sky-view', null]);
     } finally {
       Object.assign(globalThis, previous);
     }
