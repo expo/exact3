@@ -62,6 +62,8 @@ pub enum LayoutKind {
     Canvas,
     /// A replaced video box (`<video>`) with HTML default object size 300×150.
     Video,
+    /// An app-owned or package-owned native view leaf (`LLP 1024`).
+    NativeView,
     /// Native form control leaves sized from schema control metrics (`LLP 1069.001`).
     Checkbox,
     Switch,
@@ -75,7 +77,7 @@ pub enum LayoutKind {
 
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -102,6 +104,7 @@ impl LayoutKind {
         Self::WebView,
         Self::Canvas,
         Self::Video,
+        Self::NativeView,
         Self::Checkbox,
         Self::Switch,
         Self::Select,
@@ -157,7 +160,12 @@ impl LayoutKind {
             || self.is_form_control()
             || matches!(
                 self,
-                Self::Progress | Self::ProgressBar | Self::Image | Self::WebView | Self::Video
+                Self::Progress
+                    | Self::ProgressBar
+                    | Self::Image
+                    | Self::WebView
+                    | Self::Video
+                    | Self::NativeView
             )
     }
 

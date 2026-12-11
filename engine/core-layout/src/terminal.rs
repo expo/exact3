@@ -121,6 +121,7 @@ fn terminal_kind(kind: LayoutKind) -> LayoutKind {
         | LayoutKind::Popover
         | LayoutKind::WebView
         | LayoutKind::Video
+        | LayoutKind::NativeView
         | LayoutKind::Canvas
         | LayoutKind::Svg => LayoutKind::Container,
         other if other.is_form_control() => LayoutKind::Container,

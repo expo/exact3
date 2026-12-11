@@ -34,6 +34,7 @@ fn literal(kind: N) -> &'static str {
         N::SvgTSpan => "<tspan></tspan>", N::SvgMarker => "<marker></marker>",
         N::SvgMask => "<mask></mask>", N::SvgPattern => "<pattern></pattern>",
         N::SvgForeignObject => "<foreignObject></foreignObject>", N::SvgFilter => "<filter></filter>",
+        N::Video => "<video></video>",
         _ => panic!("a newly projected kind needs a literal reference"),
     }
 }
@@ -153,6 +154,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],
         Image => vec![("\"/image.svg\"", "/image.svg")],
+        Media => vec![("\"/clip.mp4\"", "/clip.mp4")],
         Tokens => vec![("\"help  next\"", "help next")],
         _ => match id {
             P::AccessibilityRole => vec![("\"button\"", "button"), ("\"checkbox\"", "checkbox")],
@@ -222,6 +224,7 @@ fn cases() -> Value {
                 | props::Target::Field
                 | props::Target::Value => (N::TextInput, "input"),
                 props::Target::Image => (N::Image, "img"),
+                props::Target::Media | props::Target::Video => (N::Video, "video"),
                 props::Target::Svg(tags) => match tags.split_ascii_whitespace().next().unwrap() {
                     "svg" => (N::SvgViewport, "svg"),
                     "polyline" => (N::SvgPolyline, "polyline"),
@@ -267,7 +270,11 @@ fn cases() -> Value {
                 } else if id == P::Loading {
                     " src=\"/image.svg\" decoding=\"async\""
                 } else if id == P::Fetchpriority {
-                    " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                    if text == "high" {
+                        " src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
+                    } else {
+                        " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                    }
                 } else if kind == N::Control {
                     " type=\"button\""
                 } else if tag == "dialog" {
@@ -307,7 +314,7 @@ fn cases() -> Value {
             refused.push(json!({"property":id.name(),"reason":reason}));
         }
     }
-    let plan = contract::compile("component Runtime\n  state on = true\n  view\n    column\n      svg\n      view inert=on\n").unwrap();
+    let plan = contract::compile("component Runtime\n  state on = true\n  view\n    column\n      svg\n      view inert=on\n      video muted=on\n").unwrap();
     let plan = crate::plan::Plan::new(&plan);
     let mut runtime = include_str!("resource.js")
         .split_once("function patch(")

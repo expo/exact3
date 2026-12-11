@@ -1094,6 +1094,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
+        #[cfg(exact_native)]
+        if kind == Kind::NativeView {
+            if let Some(payload) = crate::carried::native_view_payload(&row.properties) {
+                insert(sides, exact_scene::NativeViewData::new(node), payload);
+            }
+        }
         #[cfg(exact_vectors)]
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(

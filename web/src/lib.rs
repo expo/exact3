@@ -53,6 +53,7 @@ pub(crate) mod leaf_updates;
 mod list_maximum;
 pub(crate) mod lowering;
 pub(crate) mod markup;
+pub(crate) mod media;
 pub(crate) mod mode;
 pub(crate) mod modules;
 pub(crate) mod motion;
@@ -623,6 +624,7 @@ fn prepare_inner(
     plan.facts.app_module = app_module;
     app_data::esm::attach_asset(&plan, &mut assets);
     motion::Motion::init(&mut plan, census, &mut assets);
+    media::Media::init(&mut plan, census);
     editable_inputs.retain(|name| !external_inputs.contains_key(name.to_string_lossy().as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =
