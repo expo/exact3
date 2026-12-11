@@ -451,10 +451,12 @@ fn tool_digest(
             ),
         ));
     }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut fs::File::open(binary)?, &mut hash)?;
     Ok(ToolDigest {
         name: name.into(),
         version: version.into(),
-        sha256: sha256_hex(&fs::read(binary)?),
+        sha256: format!("{:x}", hash.finalize()),
     })
 }
 
