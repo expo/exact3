@@ -108,6 +108,10 @@ impl LayoutTree for SimpleTree {
         self.node(k).epoch
     }
     #[inline]
+    fn style_epoch(&self, k: NodeKey) -> Epoch {
+        self.node(k).style_epoch
+    }
+    #[inline]
     fn natural_gen(&self) -> Option<u64> {
         Some(self.natural_gen)
     }
@@ -139,6 +143,7 @@ impl LayoutTree for SimpleTree {
                 deps: &self.anonymous_deps,
                 hints: SubtreeHints::UNPROVEN,
                 epoch: n.epoch,
+                style_epoch: n.style_epoch,
                 has_text: n.text.is_some(),
                 has_leaf: false,
             }
@@ -149,6 +154,7 @@ impl LayoutTree for SimpleTree {
                 deps: &n.deps,
                 hints: n.hints,
                 epoch: n.epoch,
+                style_epoch: n.style_epoch,
                 has_text: n.text.is_some(),
                 has_leaf: n.has_leaf,
             }

@@ -1,9 +1,10 @@
 # `store/collection`: `Reader::patch` returns spurious `Refusal::DamagedStore` after `Engine::reclaim()` deletes a row queued in `lease.points`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** store (`store/collection/src/window/read.rs`, `store/collection/src/window/change.rs`, `store/collection/src/window/run.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Cleared `lease.points` and `lease.point_bytes` whenever coverage invalidation sets `lease.coverage = true` (and stopped queuing further points while `lease.coverage` is set) in `store/collection/src/window/change.rs`, and skipped `reader.patch(lease)` when `lease.coverage` is true in `store/collection/src/window/run.rs`; added regression test `window_patch_succeeds_after_hole_mark_and_reclaim_of_gathered_points` in `store/collection/tests/acceptance.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (two sources of truth, incomplete reset)
 

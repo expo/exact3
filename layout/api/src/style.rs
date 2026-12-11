@@ -691,6 +691,7 @@ pub struct NodeInfo<'a> {
     pub deps: &'a SubtreeDeps,
     pub hints: SubtreeHints,
     pub epoch: Epoch,
+    pub style_epoch: Epoch,
     pub has_text: bool,
     pub has_leaf: bool,
 }
@@ -724,6 +725,12 @@ pub trait LayoutTree {
     fn text_source(&self, node: NodeKey) -> (&str, Option<TextVersion>, &TextSourceId);
     fn paragraph_limit(&self, node: NodeKey) -> Option<core::num::NonZeroU32>;
     fn epoch(&self, node: NodeKey) -> Epoch;
+    /// Epoch of `node`'s own style (advances only when `node`'s own `BoxStyle`
+    /// changes, not when a child triggers a parent layout re-run).
+    #[inline]
+    fn style_epoch(&self, node: NodeKey) -> Epoch {
+        self.epoch(node)
+    }
     /// Generation bumped on any style, structure, text, or leaf-contract change.
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
@@ -744,6 +751,7 @@ pub trait LayoutTree {
             deps: self.deps(node),
             hints: self.hints(node),
             epoch: self.epoch(node),
+            style_epoch: self.style_epoch(node),
             has_text: !self.text(node).is_empty(),
             has_leaf: self.has_measured_leaf(node),
         }
@@ -870,6 +878,7 @@ struct TreeNode {
     text: Option<alloc::rc::Rc<StoredText>>,
     paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
+    style_epoch: Epoch,
     deps: SubtreeDeps,
     hints: SubtreeHints,
     has_leaf: bool,
@@ -1156,6 +1165,7 @@ impl SimpleTree {
             text: None,
             paragraph_limit: None,
             epoch: self.turn,
+            style_epoch: self.turn,
             deps,
             hints,
             has_leaf: false,
@@ -1226,7 +1236,10 @@ impl SimpleTree {
                         probe == *style
                     };
                 if placement_only {
-                    self.node_mut(k).style = style;
+                    let turn = self.turn;
+                    let node = self.node_mut(k);
+                    node.style = style;
+                    node.style_epoch = turn;
                     self.touch(p);
                     self.bump_natural_gen();
                     return;
@@ -1237,12 +1250,14 @@ impl SimpleTree {
         let new_h = Self::style_hints(&style, &self.calc, &new);
         let visible = self.unsupported_boxes(k);
         let keywords = self.node(k).keyword_uses();
+        let turn = self.turn;
         let node = self.node_mut(k);
         let refusal = style.admission(&node.text_style, node.text_class());
         let (before, after) = node.replace_refusal(refusal);
         node.unsupported_boxes = node.unsupported_boxes - before + after;
         node.anonymous = core::cell::OnceCell::new();
         node.style = style;
+        node.style_epoch = turn;
         let new_visible = self.unsupported_boxes(k);
         self.adjust_child_refusal(k, visible, new_visible);
         self.adjust_keywords(self.parent(k), keywords, self.node(k).keyword_uses());
@@ -1296,10 +1311,13 @@ impl SimpleTree {
                 table.set(k, Some(None));
             }
         }
+        let visible = self.unsupported_boxes(k);
         let n = self.node_mut(k);
         let (before, after) = n.replace_refusal(n.style.admission(&style, n.text_class()));
-        self.adjust_unsupported(Some(k), before, after);
-        self.node_mut(k).text_style = alloc::rc::Rc::new(style);
+        n.unsupported_boxes = n.unsupported_boxes - before + after;
+        n.text_style = alloc::rc::Rc::new(style);
+        let new_visible = self.unsupported_boxes(k);
+        self.adjust_child_refusal(k, visible, new_visible);
         let new_h = self.own_hints(k);
         self.adjust(Some(k), old, new, old_h, new_h);
         self.refresh_node_flags(k);

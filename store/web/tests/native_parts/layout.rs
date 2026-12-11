@@ -69,3 +69,27 @@ fn a_list_of_137_run_files_is_refused() {
     b[4092..].copy_from_slice(&sum.to_le_bytes());
     assert!(read_slot(&b, true).is_some());
 }
+
+#[test]
+fn unhydrated_overflow_head_layout_round_trips_without_panic() {
+    use super::super::super::{head_layout, parts::table::Ref, runs::list::Tree};
+
+    let mut full = layout(70);
+    full.list = Tree {
+        root: Some(Ref {
+            file: 9,
+            offset: 4096,
+            checksum: 0x1234_5678,
+        }),
+        count: 100,
+        levels: Vec::new(),
+    };
+    let encoded = layout_slot_bytes(slot(), true, &full);
+    assert!(read_slot(&encoded, true).is_some());
+    let decoded = head_layout(&encoded).expect("head layout decodes");
+    assert_eq!(decoded.files.len(), 70);
+    assert_eq!(decoded.list.count, 100);
+    assert_eq!(decoded.list.root, full.list.root);
+    let reencoded = layout_slot_bytes(slot(), true, &decoded);
+    assert_eq!(reencoded, encoded);
+}

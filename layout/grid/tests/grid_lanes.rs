@@ -739,3 +739,114 @@ fn tx_short_circuited_card_overlay_preserved_across_append_and_resize() {
         "overlay + append must match cold bit-for-bit"
     );
 }
+
+#[test]
+fn grid_lanes_container_justify_and_align_items_edits_match_fresh() {
+    let build = |justify: GridAlignment, align: AlignItems, extra_child: bool| {
+        let mut t = SimpleTree::default();
+        let mut cs = BoxStyle {
+            display: Display::GridLanes,
+            grid: GridStyle {
+                columns: vec![len(100.), len(100.)],
+                rows: vec![],
+            },
+            gap: [LengthValue::Px(10.), LengthValue::Px(10.)],
+            align_items: align,
+            ..Default::default()
+        };
+        cs.grid_container.justify_items = justify;
+        let root = t.insert(None, cs);
+        let mut kids = Vec::new();
+        for _ in 0..4 {
+            let mut item = lane_box(20.);
+            item.size[0] = LengthValue::Px(40.);
+            kids.push(t.insert(Some(root), item));
+        }
+        if extra_child {
+            let mut item = lane_box(20.);
+            item.size[0] = LengthValue::Px(40.);
+            kids.push(t.insert(Some(root), item));
+        }
+        (t, root, kids)
+    };
+
+    let sp = ConstraintSpace {
+        available: [Available::Definite(px(210)), Available::MaxContent],
+        percent_basis: [Some(px(210)), None],
+        ..Default::default()
+    };
+    let (tree, root, _kids) = build(
+        GridAlignment::Standard(AlignSelf::Start),
+        AlignItems::Start,
+        false,
+    );
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, grid_registry());
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, sp, Solver::Grid)];
+
+    job.begin_txn();
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    // 1. Container-only justify-items change: Start -> End (must not reuse stale ChildList).
+    let mut st = job.tree().style(root).clone();
+    st.grid_container.justify_items = GridAlignment::Standard(AlignSelf::End);
+    job.begin_txn();
+    job.txn_set_style(root, st);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    let (ft, fr_root, _) = build(
+        GridAlignment::Standard(AlignSelf::End),
+        AlignItems::Start,
+        false,
+    );
+    let (fresh_canon, _, _) = solve_once(ft, fr_root, 210., None, u32::MAX, grid_registry());
+    let tx_canon = strip_epochs(canonicalize_fragment_tree(
+        job.arena(),
+        job.accepted_fragment(root).unwrap(),
+    ));
+    assert_eq!(
+        tx_canon, fresh_canon,
+        "justify-items container edit must match fresh bit-for-bit"
+    );
+
+    // 2. Combined justify-items + align-items change with a tail append.
+    let mut st2 = job.tree().style(root).clone();
+    st2.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Center);
+    st2.align_items = AlignItems::Center;
+    let mut extra = lane_box(20.);
+    extra.size[0] = LengthValue::Px(40.);
+    job.begin_txn();
+    job.txn_set_style(root, st2);
+    job.txn_insert(Some(root), extra);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    let (ft2, fr_root2, _) = build(
+        GridAlignment::Standard(AlignSelf::Center),
+        AlignItems::Center,
+        true,
+    );
+    let (fresh_canon2, _, _) = solve_once(ft2, fr_root2, 210., None, u32::MAX, grid_registry());
+    let tx_canon2 = strip_epochs(canonicalize_fragment_tree(
+        job.arena(),
+        job.accepted_fragment(root).unwrap(),
+    ));
+    assert_eq!(
+        tx_canon2, fresh_canon2,
+        "justify-items + align-items + append must match fresh bit-for-bit"
+    );
+}

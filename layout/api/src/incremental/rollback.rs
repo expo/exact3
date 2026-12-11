@@ -523,4 +523,48 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn txn_text_style_and_paragraph_limit_preserve_ancestor_epochs_and_rollback_cleanly() {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let parent = tree.insert(Some(root), BoxStyle::default());
+        let child = tree.insert(Some(parent), BoxStyle::default());
+        let mut job = LayoutReleases::default().into_job(
+            1,
+            1,
+            tree,
+            SolverRegistry::new(|_, _| unreachable!("rollback needs no solver")),
+        );
+        let original = job.state_text();
+        let root_ep = job.tree().epoch(root);
+        let parent_ep = job.tree().epoch(parent);
+
+        // 1. txn_set_text_style mutates only child's epoch and rolls back bit-for-bit.
+        job.begin_txn();
+        let mut ts = job.tree().text_style(child).clone();
+        ts.font.size = 24.;
+        let mut props = TextProperties::default();
+        props.indent.amount = LengthValue::Percent(0.25);
+        ts.properties = Some(SharedTextProperties::from(props));
+        job.txn_set_text_style(child, ts);
+        assert_eq!(job.tree().epoch(root), root_ep);
+        assert_eq!(job.tree().epoch(parent), parent_ep);
+        assert_eq!(job.tree().deps(root).percentage[0], 1);
+        while job.rollback_txn(&mut Budget::new(64)).is_none() {}
+        assert_eq!(job.state_text(), original);
+        assert_eq!(job.tree().epoch(root), root_ep);
+        assert_eq!(job.tree().epoch(parent), parent_ep);
+        assert_eq!(job.tree().deps(root).percentage[0], 0);
+
+        // 2. txn_set_paragraph_limit mutates only child's epoch and rolls back bit-for-bit.
+        job.begin_txn();
+        job.txn_set_paragraph_limit(child, core::num::NonZeroU32::new(2));
+        assert_eq!(job.tree().epoch(root), root_ep);
+        assert_eq!(job.tree().epoch(parent), parent_ep);
+        while job.rollback_txn(&mut Budget::new(64)).is_none() {}
+        assert_eq!(job.state_text(), original);
+        assert_eq!(job.tree().epoch(root), root_ep);
+        assert_eq!(job.tree().epoch(parent), parent_ep);
+    }
 }

@@ -33,11 +33,6 @@ impl ViewObserver for Lease {
         let collection = schema
             .collection(id)
             .unwrap_or_else(|_| crate::invariant("open collection"));
-        if lease.demand.collection != id
-            || collection.prefix_key(&lease.demand.prefix).ok().as_ref() != Some(&lease.selection.1)
-        {
-            return;
-        }
         let (commit, mark) = match input {
             ViewNotice::Tickets => return update_tickets(lease, collection, tickets),
             ViewNotice::Mark(collection, span) if collection == id => (None, Some(span)),
@@ -57,20 +52,27 @@ impl ViewObserver for Lease {
         if spans.peek().is_some() {
             update_tickets(lease, collection, tickets);
         }
-        let cut = |cut| collection.cut_key(&lease.demand.prefix, cut);
+        let cut = |cut| collection.cut_key(&lease.selection_prefix, cut);
         let (Ok(low), Ok(high)) = (cut(&lease.view.low.cut), cut(&lease.view.high.cut)) else {
             return;
         };
-        if spans.filter(|span| span.prefix == lease.demand.prefix).any(
+        if spans.filter(|span| span.prefix == lease.selection_prefix).any(
         |span| matches!((cut(&span.lo), cut(&span.hi)), (Ok(a), Ok(b)) if a <= high && low <= b),
     ) {
         lease.coverage = true;
         lease.refresh = true;
+        lease.points.clear();
+        lease.point_bytes = 0;
     }
+        if lease.coverage {
+            return;
+        }
         let Some((_, batch)) = commit else { return };
         let order = [family_key(id, 2, true), lease.selection.1.clone()].concat();
+        let same_selection =
+            lease.demand.collection == id && lease.demand.prefix == lease.selection_prefix;
         let tracked = match &lease.demand.anchor {
-            Anchor::At(at) => primary_key(collection, &at.identity.key).ok(),
+            Anchor::At(at) if same_selection => primary_key(collection, &at.identity.key).ok(),
             _ => None,
         };
         let entering: Set<_> = batch
@@ -107,7 +109,7 @@ fn update_tickets(lease: &mut Lease, collection: &Collection<'_>, tickets: &Tick
         if !matches!(edge.state, EdgeState::Loading | EdgeState::Hole) {
             continue;
         }
-        let Ok(cut) = collection.cut_key(&lease.demand.prefix, &edge.cut) else {
+        let Ok(cut) = collection.cut_key(&lease.selection_prefix, &edge.cut) else {
             continue;
         };
         if tickets.covers(collection.id, &lease.selection.1, &cut, forward)
@@ -115,6 +117,8 @@ fn update_tickets(lease: &mut Lease, collection: &Collection<'_>, tickets: &Tick
         {
             lease.refresh = true;
             lease.coverage = true;
+            lease.points.clear();
+            lease.point_bytes = 0;
         }
     }
 }
@@ -166,7 +170,7 @@ impl Lease {
         }
         if let Some(bytes) = value {
             let record = PrimaryRecord::decode(bytes, apart).expect("staged primary");
-            if record.position.order.starts_with(&self.demand.prefix) {
+            if record.position.order.starts_with(&self.selection_prefix) {
                 position = Some(record.position);
             }
         }

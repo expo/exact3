@@ -38,6 +38,7 @@ struct Lease {
     demand: Demand,
     generation: u64,
     selection: (CollectionId, Vec<u8>),
+    selection_prefix: Vec<Value>,
     view: View,
     presented: Option<(u64, View)>,
     flight: Option<(u64, u64, Option<u64>)>,
@@ -74,12 +75,14 @@ impl<S: Store> Engine<'_, S> {
             .checked_add(1)
             .ok_or(Refusal::Exhausted)?;
         let (view, selection) = self.prepare_view(&demand, None, false, false)?;
+        let selection_prefix = demand.prefix.clone();
         let mut lease = Lease {
             grant,
             id,
             demand,
             generation: 1,
             selection,
+            selection_prefix,
             view,
             presented: None,
             flight: None,
@@ -282,6 +285,7 @@ impl Lease {
             self.head = None;
         }
         self.selection = selection;
+        self.selection_prefix.clone_from(&self.demand.prefix);
         self.points.clear();
         self.point_bytes = 0;
         self.refresh = false;

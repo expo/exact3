@@ -14,7 +14,7 @@ pub(crate) const WRITER_READ_BYTES: u64 = (2 * crate::manifest::MAX_BYTES) as u6
 #[derive(Default)]
 pub(crate) struct JobPages {
     active: bool,
-    pending: Vec<Ref>,
+    pending: Vec<(Ref, Option<u8>)>,
     pages: BTreeMap<(u32, u64), Rc<Decoded>>,
 }
 
@@ -80,7 +80,7 @@ impl Parts {
             if !job.active {
                 job.active = true;
                 job.pending
-                    .extend(self.list.iter().rev().map(|run| run.root));
+                    .extend(self.list.iter().rev().map(|run| (run.root, None)));
             }
         }
         let mut io = PageIo {
@@ -89,10 +89,11 @@ impl Parts {
             out: None,
         };
         loop {
-            let Some(at) = self.job_pages.borrow().pending.last().copied() else {
+            let Some((at, expected)) = self.job_pages.borrow().pending.last().copied() else {
                 return Ok(true);
             };
-            if self.job_pages.borrow().get(at)?.is_some() {
+            if let Some(page) = self.job_pages.borrow().get(at)? {
+                page.check_level(expected)?;
                 self.job_pages.borrow_mut().pending.pop();
                 continue;
             }
@@ -100,6 +101,7 @@ impl Parts {
                 return Ok(false);
             }
             let page = io.checked(at)?;
+            page.check_level(expected)?;
             let mut job = self.job_pages.borrow_mut();
             job.pending.pop();
             page.push_children(&mut job.pending);

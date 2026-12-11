@@ -21,6 +21,7 @@ const HEAD: usize = 60;
 const ROOM: usize = PAGE - HEAD - 4;
 const LEAF_ENTRY: usize = 80;
 const INNER_ENTRY: usize = 74;
+const MAX_LEVEL: u8 = 32;
 
 /// Where a page lies and its checksum: a root as the root slot names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +148,9 @@ impl Decoded {
         let count = u16::from_le_bytes([page[2], page[3]]) as usize;
         let mut r = Reader(&page[HEAD..PAGE - 4]);
         let level = page[0];
+        if level > MAX_LEVEL {
+            return Err(malformed());
+        }
         let node = if level == 0 {
             Node::Leaf(
                 r.entries(count, LEAF_ENTRY, Reader::part)
@@ -172,9 +176,17 @@ impl Decoded {
             .ok_or_else(bad_checksum)
     }
 
-    pub(crate) fn push_children(&self, stack: &mut Vec<Ref>) {
+    pub(crate) fn check_level(&self, expected: Option<u8>) -> Result<(), Refusal> {
+        if expected.is_some_and(|level| self.level != level) {
+            return Err(damage("a part table child has an invalid level"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn push_children(&self, stack: &mut Vec<(Ref, Option<u8>)>) {
         if let Node::Inner(children) = &self.node {
-            stack.extend(children.iter().rev().map(|child| child.at));
+            let child_level = self.level.checked_sub(1);
+            stack.extend(children.iter().rev().map(|child| (child.at, child_level)));
         }
     }
 
@@ -229,23 +241,33 @@ impl<P: Pages> Table<P> {
         Ok(self.pages.checked(root)?.sums)
     }
 
+    fn checked_level(&mut self, at: Ref, expected: Option<u8>) -> Result<Rc<Decoded>, Refusal> {
+        let page = self.pages.checked(at)?;
+        page.check_level(expected)?;
+        Ok(page)
+    }
+
     /// The part whose interval holds `key`.
     pub fn lookup(&mut self, root: Ref, key: &[u8]) -> Result<Option<Part>, Refusal> {
         let mut at = root;
+        let mut expected = None;
         loop {
-            match &self.pages.checked(at)?.node {
+            let page = self.checked_level(at, expected)?;
+            match &page.node {
                 Node::Inner(children) => {
                     let below = children.partition_point(|c| c.key.as_slice() <= key);
                     let Some(child) = below.checked_sub(1) else {
                         return Ok(None);
                     };
+                    let child_level = page.level.checked_sub(1);
                     #[cfg(any(test, feature = "observe"))]
                     if self.seed == Seed::ScanLeaves {
                         for before in &children[..child] {
-                            self.pages.checked(before.at)?;
+                            self.checked_level(before.at, child_level)?;
                         }
                     }
                     at = children[child].at;
+                    expected = child_level;
                 }
                 Node::Leaf(parts) => {
                     let at_or_below = |p: &Part| p.first.as_slice() <= key;
@@ -266,15 +288,26 @@ impl<P: Pages> Table<P> {
     pub(crate) fn groups<'k>(
         &mut self,
         at: Ref,
+        keys: &mut [(&'k [u8], usize)],
+        visit: &mut impl FnMut(&mut P, &Part, &mut [(&'k [u8], usize)]) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        self.groups_at(at, None, keys, visit)
+    }
+
+    fn groups_at<'k>(
+        &mut self,
+        at: Ref,
+        expected: Option<u8>,
         mut keys: &mut [(&'k [u8], usize)],
         visit: &mut impl FnMut(&mut P, &Part, &mut [(&'k [u8], usize)]) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
-        let page = self.pages.checked(at)?;
+        let page = self.checked_level(at, expected)?;
         match &page.node {
             Node::Leaf(parts) => groups(parts, keys, |part, group| {
                 visit(&mut self.pages, part, group)
             }),
             Node::Inner(children) => {
+                let child_level = page.level.checked_sub(1);
                 while let Some(&(key, _)) = keys.first() {
                     let next = children.partition_point(|c| c.key.as_slice() <= key);
                     let count = keys.partition_point(|(key, _)| {
@@ -283,7 +316,7 @@ impl<P: Pages> Table<P> {
                     let (group, more) = keys.split_at_mut(count);
                     keys = more;
                     if let Some(child) = next.checked_sub(1) {
-                        self.groups(children[child].at, group, visit)?;
+                        self.groups_at(children[child].at, child_level, group, visit)?;
                     }
                 }
                 Ok(())
@@ -293,11 +326,12 @@ impl<P: Pages> Table<P> {
 
     /// Every part, in key order: what a writer holds of its runs after an open.
     pub fn parts(&mut self, root: Ref) -> Result<Vec<Part>, Refusal> {
-        let (mut parts, mut stack) = (Vec::new(), vec![root]);
-        while let Some(at) = stack.pop() {
-            match &self.pages.checked(at)?.node {
+        let (mut parts, mut stack) = (Vec::new(), vec![(root, None)]);
+        while let Some((at, expected)) = stack.pop() {
+            let page = self.checked_level(at, expected)?;
+            match &page.node {
                 Node::Leaf(leaf) => parts.extend_from_slice(leaf),
-                Node::Inner(children) => stack.extend(children.iter().rev().map(|c| c.at)),
+                Node::Inner(_) => page.push_children(&mut stack),
             }
         }
         Ok(parts)
@@ -305,11 +339,13 @@ impl<P: Pages> Table<P> {
 
     /// Every page the table reaches, the root first: what its run file holds of it.
     pub fn pages(&mut self, root: Ref) -> Result<Vec<Ref>, Refusal> {
-        let (mut pages, mut stack) = (Vec::new(), vec![root]);
-        while let Some(at) = stack.pop() {
+        let (mut pages, mut stack) = (Vec::new(), vec![(root, None)]);
+        while let Some((at, expected)) = stack.pop() {
             pages.push(at);
-            if let Node::Inner(children) = &self.pages.checked(at)?.node {
-                stack.extend(children.iter().map(|c| c.at));
+            let page = self.checked_level(at, expected)?;
+            if let Node::Inner(children) = &page.node {
+                let child_level = page.level.checked_sub(1);
+                stack.extend(children.iter().map(|c| (c.at, child_level)));
             }
         }
         Ok(pages)
@@ -326,7 +362,7 @@ impl<P: Pages> Table<P> {
     ) -> Result<Option<Ref>, Refusal> {
         let (mut level, mut pages) = match root {
             None => (0, self.leaves(insert.to_vec())?),
-            Some(root) => self.edit(root, remove, insert)?,
+            Some(root) => self.edit(root, None, remove, insert)?,
         };
         while pages.len() > 1 {
             level += 1;
@@ -338,10 +374,11 @@ impl<P: Pages> Table<P> {
     fn edit(
         &mut self,
         at: Ref,
+        expected: Option<u8>,
         remove: &[Vec<u8>],
         insert: &[Part],
     ) -> Result<(u8, Vec<Child>), Refusal> {
-        let page = self.pages.checked(at)?;
+        let page = self.checked_level(at, expected)?;
         let children = match &page.node {
             Node::Leaf(parts) => {
                 let before = parts.len();
@@ -361,6 +398,7 @@ impl<P: Pages> Table<P> {
             }
             Node::Inner(children) => children,
         };
+        let child_level = page.level.checked_sub(1);
         let (mut remove, mut insert, mut out) = (remove, insert, Vec::new());
         for (at, child) in children.iter().enumerate() {
             let end = children.get(at + 1).map(|next| next.key.as_slice());
@@ -368,28 +406,30 @@ impl<P: Pages> Table<P> {
             let (mine, rest) = remove.split_at(remove.partition_point(|k| below(k)));
             let (new, more) = insert.split_at(insert.partition_point(|p| below(&p.first)));
             (remove, insert) = (rest, more);
-            let keep = mine.is_empty() && new.is_empty() && !self.reaches(child.at)?;
+            let keep = mine.is_empty() && new.is_empty() && !self.reaches(child.at, child_level)?;
             #[cfg(any(test, feature = "observe"))]
             let keep = keep && self.seed != Seed::WholeTable;
             match keep {
                 true => out.push(child.clone()),
-                false => out.append(&mut self.edit(child.at, mine, new)?.1),
+                false => out.append(&mut self.edit(child.at, child_level, mine, new)?.1),
             }
         }
         Ok((page.level, self.inner(page.level, out)?))
     }
 
     /// Whether a page of the subtree at `at` lies in the file being emptied.
-    fn reaches(&mut self, at: Ref) -> Result<bool, Refusal> {
+    fn reaches(&mut self, at: Ref, expected: Option<u8>) -> Result<bool, Refusal> {
         let Some(file) = self.moving else {
             return Ok(false);
         };
         if at.file == file {
             return Ok(true);
         }
-        if let Node::Inner(children) = &self.pages.checked(at)?.node {
+        let page = self.checked_level(at, expected)?;
+        if let Node::Inner(children) = &page.node {
+            let child_level = page.level.checked_sub(1);
             for child in children {
-                if self.reaches(child.at)? {
+                if self.reaches(child.at, child_level)? {
                     return Ok(true);
                 }
             }

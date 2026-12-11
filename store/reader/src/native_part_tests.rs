@@ -85,6 +85,13 @@ fn value_cases() -> Vec<(&'static str, Vec<(u32, u64, u64)>, Vec<(u32, u64, u64)
     damaged("referenced bytes the pointers do not sum to", &|f, _| {
         f[1].2 += 1
     });
+    damaged("a pointer past the batch limit", &|f, v| {
+        let huge = MAX_BATCH as u64 + 1;
+        f[1].1 = (4_096 + huge + 3_904) | VALUES;
+        f[1].2 = huge + 3_904;
+        v[0].2 = huge;
+        v[1].1 = 4_096 + huge;
+    });
     out
 }
 

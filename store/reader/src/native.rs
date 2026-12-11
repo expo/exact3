@@ -1280,7 +1280,12 @@ fn values_checked(files: &[(u32, u64, u64)], values: &[(u32, u64, u64)]) -> bool
         .map(|&(n, end, _)| (n, end & !VALUES))
         .collect();
     let within = |&(file, offset, length): &(u32, u64, u64)| {
-        offset >= UNIT as u64 && ends.get(&file).is_some_and(|&end| offset + length <= end)
+        length > 0
+            && length <= MAX_BATCH as u64
+            && offset >= UNIT as u64
+            && offset
+                .checked_add(length)
+                .is_some_and(|last| ends.get(&file).is_some_and(|&end| last <= end))
     };
     let mut ranges = values.to_vec();
     ranges.sort_unstable();
@@ -1405,6 +1410,9 @@ fn parted(root: &[u8], selector: &[u8], files: &Image) -> Result<Outcome, Outcom
             };
             let (file, at) = (u32_at(value, 0).unwrap(), u64_at(value, 4).unwrap());
             let (length, sum) = (u32_at(value, 12).unwrap(), u32_at(value, 16).unwrap());
+            if length == 0 || length as usize > MAX_BATCH {
+                return refuse(Rule::RunBlock);
+            }
             let held = usize::try_from(at).ok().and_then(|at| {
                 let source = image.get(&file)?;
                 source.get(at..at.checked_add(length as usize)?)

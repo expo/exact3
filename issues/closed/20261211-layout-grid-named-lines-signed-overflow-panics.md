@@ -1,9 +1,10 @@
 # `GridLineNames::resolve_nth` and `resolve_span_from` panic on `i32::MIN` / `i32::MAX` overflow instead of returning `Err("grid-line")`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** layout (`layout/grid/src/named_lines.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Replaced unchecked negation, addition, and subtraction in `GridLineNames::resolve_nth` and `GridLineNames::resolve_span_from` (`layout/grid/src/named_lines.rs`) with checked signed arithmetic returning `Err("grid-line")` on overflow; added regression test `resolve_pair_and_span_from_refuse_signed_overflow_without_panicking`.
 **Severity:** P1
 **Related:** LLP 1184 (boundaries, unchecked signed arithmetic overflow)
 

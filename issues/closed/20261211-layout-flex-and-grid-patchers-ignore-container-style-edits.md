@@ -1,9 +1,10 @@
 # `try_patch_prev_flex` and `try_patch_prev_grid` ignore container-level `gap`/`align-items`/`justify-items`/`flex-direction` changes when paired with a child edit
 
-**Status:** Open
-**Systems:** layout (`layout/flex/src/simple_inline/patch.rs`, `layout/grid/src/simple_inline/patch.rs`)
+**Status:** Closed
+**Systems:** layout (`layout/api/src/style.rs`, `layout/api/src/style/tree.rs`, `layout/api/src/style/undo.rs`, `layout/api/src/style/state.rs`, `layout/flex/src/simple_inline/patch.rs`, `layout/grid/src/simple_inline/patch.rs`, `layout/block/src/simple_inline/patch.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Tracked per-node `style_epoch` (with rollback restoration) in `SimpleTree` / `NodeInfo` (`layout/api/src/style.rs`, `style/undo.rs`, `style/tree.rs`) and gated `try_patch_prev_flex_inner`, `try_patch_prev_grid_inner`, and `try_patch_prev_block_inner` on `info.style_epoch <= f.key.1` so any container style edit invalidates incremental child-only patching; added regression tests in `layout/flex/tests/fast_path_equal.rs` and `layout/grid/tests/grid_solver/incremental_patch.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (under-keyed incremental patcher), LLP 1186
 

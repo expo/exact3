@@ -1,9 +1,10 @@
 # Native format-2 store panics in `layout_slot_bytes` on crash-recovery reopen with overflow run-file list
 
-**Status:** Open
+**Status:** Closed
 **Systems:** store (`store/file-host/src/native/volume.rs`, `store/file-host/src/native/heads.rs`, `store/file-host/src/native/open.rs`, `store/web/src/native/mod.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Hydrated `v.head_resolution.layout` in `Volume::load` (`store/file-host/src/native/volume.rs`) by reusing `v.layout.list` when the head's overflow root and count match or reading overflow pages via `list_past_slot`, and guarded unhydrated overflow layouts in `layout_slot_bytes` (`store/web/src/native/mod.rs`); added regression tests in `store/web/tests/native_parts/layout.rs` and `store/file-host/src/native/explore_tests/readers_tests/head_sync_tests/r4_tests/host_edges.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (halfway failure and crash recovery, asymmetric pairs, two sources of truth), LLP 1172.026.004.002.003 §3, LLP 1172.026.004.002.000 §2.6
 

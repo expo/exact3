@@ -1344,6 +1344,7 @@ impl SolverFrame for MeasuredBlockFrame {
     fn recycle(&mut self, _node: NodeKey, kind: &QuestionKind) -> bool {
         let mut fresh = Self::new(kind);
         fresh.justify = self.justify;
+        fresh.export_all_oof = self.export_all_oof;
         fresh.shape_bands = self.shape_bands;
         fresh.inline = self.inline;
         fresh.follows = self.follows;

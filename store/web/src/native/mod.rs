@@ -283,12 +283,20 @@ pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> 
         b.extend(root.map_or(0, |r| r.offset).to_le_bytes());
         b.extend(root.map_or(0, |r| r.checksum).to_le_bytes());
     }
+    let hydrated = !layout.list.levels.is_empty();
     let inline: Vec<&runs::RunFile> = layout
         .files
         .iter()
         .filter(|f| !layout.list.holds(f.number))
         .collect();
-    assert!(fits(layout), "the slot holds the layout's inline files");
+    assert!(
+        if layout.list.root.is_some() && !hydrated {
+            layout.list.count > 0 && inline.len() <= LISTED_FILES
+        } else {
+            fits(layout)
+        },
+        "the slot holds the layout's inline files"
+    );
     b.extend((inline.len() as u32).to_le_bytes());
     for f in inline {
         b.extend(f.number.to_le_bytes());

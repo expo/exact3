@@ -1,9 +1,10 @@
 # `store/collection`: Window `Lease::notice` drops commit/mark/ticket notices during an in-flight `move_to`, serving stale rows and `head`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** store (`store/collection/src/window/change.rs`, `store/collection/src/window/mod.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Stored `selection_prefix` on `Lease` (`store/collection/src/window/mod.rs`) and tracked notices in `Lease::notice` and `update_tickets` (`store/collection/src/window/change.rs`) against `lease.selection` / `lease.selection_prefix` rather than dropping notices whenever in-flight `lease.demand` points elsewhere; added regression test `window_lease_delivers_commits_across_in_flight_move_to_round_trip` in `store/collection/tests/acceptance.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (implicit state machines, two sources of truth, under-keyed cache), LLP 1172.026.005
 

@@ -471,6 +471,7 @@ fn try_patch_prev_grid_inner(
     let norm = sp.normalize_for(info.deps, info.hints);
     let (prev_ok, old_size, old_bl, old_proof, list) = ctx.arena.with(pf, |f| {
         let ok = f.node == node
+            && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
             && f.out_of_flow.is_empty()
             && f.padding == geom.padding

@@ -1225,6 +1225,8 @@ impl LanesFrame {
                 },
                 padding: geom.padding,
                 border: s.border,
+                justify_items: s.grid_container.justify_items,
+                align_items: s.align_items,
                 checkpoints: core::mem::take(&mut self.checkpoints),
                 overflow_contained: self.overflow_contained,
                 tail_cursor: self.cursor as u32,

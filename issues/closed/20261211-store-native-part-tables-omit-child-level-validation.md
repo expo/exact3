@@ -1,9 +1,10 @@
 # `store/web` native part-table traversals omit child-level validation, allowing infinite loop, stack overflow, or OOM on cyclic pages
 
-**Status:** Open
+**Status:** Closed
 **Systems:** store (`store/web/src/native/parts/table.rs`, `store/web/src/native/runs/budget.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced `level <= 32` in `Decoded::written` and strictly decreasing `parent.level - 1` child-level checks across `Table::lookup`, `Table::groups`, `Table::parts`, `Table::pages`, `Table::edit`, `Table::reaches` (`store/web/src/native/parts/table.rs`), and `Parts::prepare_tables` (`store/web/src/native/runs/budget.rs`), returning `Err(Refusal::CannotRecover)` on any violation; added regression tests in `store/web/tests/native_parts/tables.rs` and `store/web/tests/native_parts/advice.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (copy-paste drift, self-aliasing and cycles, unbounded recursion)
 

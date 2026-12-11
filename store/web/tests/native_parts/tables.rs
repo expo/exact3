@@ -448,3 +448,94 @@ fn checksum_instructions_and_tables_match_through_4200_bytes() {
     }
     assert_eq!(checksum_by(Some(&selected), b"123456789"), 0xe306_9283);
 }
+
+fn encode_inner_page(level: u8, child_key: &[u8], child: Ref) -> (Vec<u8>, u32) {
+    let mut page = vec![0u8; PAGE];
+    page[0] = level;
+    page[2..4].copy_from_slice(&1u16.to_le_bytes());
+    let mut at = 60usize;
+    page[at..at + 2].copy_from_slice(&(child_key.len() as u16).to_le_bytes());
+    at += 2;
+    page[at..at + child_key.len()].copy_from_slice(child_key);
+    at += child_key.len();
+    page[at..at + 4].copy_from_slice(&child.file.to_le_bytes());
+    at += 4;
+    page[at..at + 8].copy_from_slice(&child.offset.to_le_bytes());
+    at += 8;
+    page[at..at + 4].copy_from_slice(&child.checksum.to_le_bytes());
+    let sum = crate::format::checksum(&[&page[..PAGE - 4]]);
+    page[PAGE - 4..].copy_from_slice(&sum.to_le_bytes());
+    (page, sum)
+}
+
+#[test]
+fn cyclic_and_overdeep_part_tables_return_cannot_recover() {
+    use super::super::table::Decoded;
+
+    // 1. Over-deep page (level > 32) is refused at decode time.
+    let dummy = Ref {
+        file: 7,
+        offset: 4096,
+        checksum: 0,
+    };
+    let (deep_page, deep_sum) = encode_inner_page(33, b"a", dummy);
+    let deep_ref = Ref {
+        checksum: deep_sum,
+        ..dummy
+    };
+    assert!(matches!(
+        Decoded::read(deep_ref, &deep_page, |b| crate::format::checksum(&[b])),
+        Err(Refusal::CannotRecover { .. })
+    ));
+
+    // 2. Self-referential / equal-level inner page (level 1 -> level 1) is refused across all
+    //    traversals instead of looping, overflowing the stack, or exhausting memory.
+    let target_offset = 4096u64;
+    let mut mem = Memory::default();
+    let (p2_bytes, p2_sum) = encode_inner_page(
+        1,
+        b"a",
+        Ref {
+            file: 7,
+            offset: target_offset,
+            checksum: 0,
+        },
+    );
+    let p2_ref = Ref {
+        file: 7,
+        offset: target_offset * 2,
+        checksum: p2_sum,
+    };
+    let (p1_bytes, p1_sum) = encode_inner_page(1, b"a", p2_ref);
+    let p1_ref = Ref {
+        file: 7,
+        offset: target_offset,
+        checksum: p1_sum,
+    };
+    mem.pages.insert(p1_ref.offset, p1_bytes);
+    mem.pages.insert(p2_ref.offset, p2_bytes);
+
+    let mut tbl = Table::new(mem);
+    assert!(matches!(
+        tbl.lookup(p1_ref, b"a"),
+        Err(Refusal::CannotRecover { .. })
+    ));
+    let mut keys = [(b"a".as_slice(), 0usize)];
+    assert!(matches!(
+        tbl.groups(p1_ref, &mut keys, &mut |_, _, _| Ok(())),
+        Err(Refusal::CannotRecover { .. })
+    ));
+    assert!(matches!(
+        tbl.parts(p1_ref),
+        Err(Refusal::CannotRecover { .. })
+    ));
+    assert!(matches!(
+        tbl.pages(p1_ref),
+        Err(Refusal::CannotRecover { .. })
+    ));
+    tbl.moving = Some(99);
+    assert!(matches!(
+        tbl.rewrite(Some(p1_ref), &[], &[]),
+        Err(Refusal::CannotRecover { .. })
+    ));
+}

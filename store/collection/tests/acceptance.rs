@@ -452,3 +452,197 @@ mod local_points;
 
 #[path = "origin/mod.rs"]
 mod origin;
+
+#[test]
+fn window_lease_delivers_commits_across_in_flight_move_to_round_trip() {
+    use exact_collection::Engine;
+    use exact_store_api::StoreDirectory;
+    use exact_store_memory::Directories;
+
+    let dirs = Directories::default();
+    let (store, _) = dirs
+        .open_next(std::path::Path::new("move-round-trip"))
+        .unwrap();
+    let mut engine = Engine::new(&SCHEMA, store).unwrap();
+
+    let room_a = vec![Value::Text("room-a".into())];
+    let room_b = vec![Value::Text("room-b".into())];
+    let loaded = |prefix: Vec<Value>| {
+        delta(DeltaEdit::Mark(Mark {
+            span: Span {
+                prefix,
+                lo: Cut::Low,
+                hi: Cut::High,
+            },
+            coverage: Coverage::Loaded,
+        }))
+    };
+    let make_row = |thread: &str, id: &str, sent_at: f64, text: &str| {
+        delta(DeltaEdit::Put(
+            Message {
+                id: id.into(),
+                thread: thread.into(),
+                sent_at,
+                from: "sender".into(),
+                text: text.into(),
+            }
+            .row(),
+        ))
+    };
+
+    let mut deltas = vec![loaded(room_a.clone()), loaded(room_b.clone())];
+    for i in 0..10 {
+        deltas.push(make_row(
+            "room-a",
+            &format!("row{i}"),
+            i as f64,
+            &format!("v0-{i}"),
+        ));
+    }
+    deltas.push(make_row("room-b", "b0", 0.0, "b-init"));
+    let reply = engine.source_grant_for(CHAT, 1).apply(&batch(1, deltas));
+    assert!(matches!(reply, ApplyReply::Accepted(_)));
+
+    let demand_a = Demand {
+        collection: MESSAGES,
+        prefix: room_a.clone(),
+        anchor: Anchor::Start,
+        before: 0,
+        after: 10,
+        velocity_rows_per_second: 0.0,
+    };
+    let demand_b = Demand {
+        collection: MESSAGES,
+        prefix: room_b.clone(),
+        anchor: Anchor::Start,
+        before: 0,
+        after: 10,
+        velocity_rows_per_second: 0.0,
+    };
+    let r1 = engine.open(demand_a.clone()).unwrap();
+    assert_eq!(r1.head, 1);
+
+    // Move away while r1's credit is still in flight.
+    assert!(engine.move_to(r1.lease, demand_b).unwrap().is_none());
+
+    // Commit an update to room-a while demand points to room-b.
+    let reply = engine
+        .source_grant_for(CHAT, 1)
+        .apply(&batch(2, [make_row("room-a", "row5", 5.0, "UPDATED-5")]));
+    assert!(matches!(reply, ApplyReply::Accepted(_)));
+
+    // Move back to room-a (anchored at row0 so reuse() could trigger if refresh were dropped).
+    let row0 = match &r1.changes {
+        Changes::Reset(rows) => rows[0].at.clone(),
+        _ => panic!("expected reset"),
+    };
+    let demand_a2 = Demand {
+        collection: MESSAGES,
+        prefix: room_a,
+        anchor: Anchor::At(row0),
+        before: 0,
+        after: 5,
+        velocity_rows_per_second: 0.0,
+    };
+    assert!(engine.move_to(r1.lease, demand_a2).unwrap().is_none());
+
+    let r2 = engine
+        .return_credit(r1.lease, r1.next)
+        .unwrap()
+        .expect("updated receipt after round-trip move_to");
+    assert_eq!(r2.head, 2);
+    let view = engine.current(r1.lease).unwrap();
+    let row5 = view
+        .rows()
+        .find(|r| r.at.identity.key == key("row5"))
+        .expect("row5 in view");
+    assert_eq!(row5.row.fields[4], Value::Text("UPDATED-5".into()));
+}
+
+#[test]
+fn window_patch_succeeds_after_hole_mark_and_reclaim_of_gathered_points() {
+    use exact_collection::Engine;
+    use exact_store_api::StoreDirectory;
+    use exact_store_memory::Directories;
+
+    let dirs = Directories::default();
+    let (store, _) = dirs
+        .open_next(std::path::Path::new("hole-reclaim-gather"))
+        .unwrap();
+    let mut engine = Engine::new(&SCHEMA, store).unwrap();
+
+    let prefix = vec![Value::Text("room\0".into())];
+    let loaded = delta(DeltaEdit::Mark(Mark {
+        span: Span {
+            prefix: prefix.clone(),
+            lo: Cut::Low,
+            hi: Cut::High,
+        },
+        coverage: Coverage::Loaded,
+    }));
+    let make_row = |id: &str, sent_at: f64, text: String| {
+        delta(DeltaEdit::Put(
+            Message {
+                id: id.into(),
+                thread: "room\0".into(),
+                sent_at,
+                from: "sender".into(),
+                text,
+            }
+            .row(),
+        ))
+    };
+
+    let init = engine.source_grant_for(CHAT, 1).apply(&batch(
+        1,
+        [
+            loaded,
+            make_row("k0", 0.0, "init".into()),
+            make_row("k9", 100.0, "end".into()),
+        ],
+    ));
+    assert!(matches!(init, ApplyReply::Accepted(_)));
+
+    let demand = Demand {
+        collection: MESSAGES,
+        prefix: prefix.clone(),
+        anchor: Anchor::Start,
+        before: 0,
+        after: 10,
+        velocity_rows_per_second: 0.0,
+    };
+    let r1 = engine.open(demand).unwrap();
+
+    // Commit > 4 MiB of rows inside the open window so later rows enter lease.points as Body::Gather.
+    let big = "x".repeat(600 * 1024);
+    for seq in 2..=10u64 {
+        let reply = engine.source_grant_for(CHAT, 1).apply(&batch(
+            seq,
+            [make_row(&format!("big-{seq}"), seq as f64, big.clone())],
+        ));
+        assert!(matches!(reply, ApplyReply::Accepted(_)));
+    }
+
+    // Mark the whole prefix as a Hole covering the gathered rows, then reclaim them from the store.
+    let hole = delta(DeltaEdit::Mark(Mark {
+        span: Span {
+            prefix,
+            lo: Cut::Low,
+            hi: Cut::High,
+        },
+        coverage: Coverage::Hole,
+    }));
+    let reply = engine.source_grant_for(CHAT, 1).apply(&batch(11, [hole]));
+    assert!(matches!(reply, ApplyReply::Accepted(_)));
+
+    while engine.reclaim().unwrap() {}
+
+    // Returning credit must not fail with Refusal::DamagedStore; it should present the hole.
+    let r2 = engine
+        .return_credit(r1.lease, r1.next)
+        .unwrap()
+        .expect("hole receipt after reclaim");
+    assert_eq!(r2.head, 11);
+    assert_eq!(r2.low.state, EdgeState::Hole);
+    assert_eq!(r2.high.state, EdgeState::Hole);
+}

@@ -1,9 +1,10 @@
 # `try_patch_grid_lanes` and `try_append_grid_lanes` omit container `justify-items`/`align-items` from `LanesRecord` matching
 
-**Status:** Open
-**Systems:** layout (`layout/api/src/lanes.rs`, `layout/grid/src/lanes/incremental.rs`)
+**Status:** Closed
+**Systems:** layout (`layout/api/src/lanes.rs`, `layout/grid/src/lanes/incremental.rs`, `layout/grid/src/lanes.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Stored `justify_items` and `align_items` on `LanesRecord` (`layout/api/src/lanes.rs`), populated them from `finish_lanes_fragment` and `LanesFrame` (`layout/grid/src/lanes/incremental.rs`, `layout/grid/src/lanes.rs`), and compared both in `record_matches`; added regression test `grid_lanes_container_justify_and_align_items_edits_match_fresh` in `layout/grid/tests/grid_lanes.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (under-keyed cache), LLP 1186
 

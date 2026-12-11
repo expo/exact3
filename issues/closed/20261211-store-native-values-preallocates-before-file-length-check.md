@@ -1,9 +1,10 @@
 # `store/web` and `store/reader`: Native `Parts::values` allocates up to 4 GiB from untrusted pointer length before checking file length or `MAX_BATCH_BYTES`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** store (`store/web/src/native/runs/values.rs`, `store/reader/src/native.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Enforced `p.length <= MAX_BATCH_BYTES` in `check_value_range` (`store/web/src/native/runs/values.rs`) and `0 < length <= MAX_BATCH` in `store/reader/src/native.rs`, and deferred per-extent value buffer allocation in `Parts::values` until after `self.check(files, file, Some(true))` validates the backing file length and header; added regression tests in `store/web/tests/native_parts/advice.rs` and `store/reader/src/native_part_tests.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (trust boundaries, unbounded allocation before validation)
 

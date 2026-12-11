@@ -210,3 +210,126 @@ fn dense_grid_in_place_card_edit_matches_fresh_and_rolls_back() {
     let restored_id = solve_unlimited(&mut job, root, 960);
     assert_eq!(layout_snapshot(&job, restored_id), base_snap);
 }
+
+#[test]
+fn pooled_grid_frame_resets_repeated_for_intrinsic_for_sibling_auto_fill_grids() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, source(vec![length(400.)], vec![]));
+    let make_grid = |tree: &mut SimpleTree| {
+        let mut gs = source(vec![GridTrackSize::Auto], vec![]);
+        gs.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+        gs.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 1,
+            fit: false,
+            tracks: vec![length(50.)],
+        });
+        let g = tree.insert(Some(root), gs);
+        tree.insert(
+            Some(g),
+            BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(250.), LengthValue::Px(20.)],
+                ..Default::default()
+            },
+        );
+        for _ in 0..4 {
+            tree.insert(
+                Some(g),
+                BoxStyle {
+                    display: Display::Block,
+                    size: [LengthValue::Px(50.), LengthValue::Px(20.)],
+                    ..Default::default()
+                },
+            );
+        }
+        g
+    };
+    let _g1 = make_grid(&mut tree);
+    let _g2 = make_grid(&mut tree);
+
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    let root_id = solve_unlimited(&mut job, root, 400);
+    let root_f = job.arena().get(root_id);
+    assert_eq!(root_f.children.len(), 2);
+    let g1_id = root_f.children.get(0).unwrap().fragment;
+    let g2_id = root_f.children.get(1).unwrap().fragment;
+    let g1_size = job.arena().get(g1_id).size;
+    let g2_size = job.arena().get(g2_id).size;
+    assert_eq!(
+        g1_size, g2_size,
+        "second auto-fill grid reusing pooled GridFrame must match first grid"
+    );
+    assert_eq!(g1_size.height, px(20));
+}
+
+#[test]
+fn grid_patcher_rejects_container_gap_and_justify_items_edits_with_last_child_edit() {
+    use core::pin::pin;
+
+    let build = |row_gap: f32, justify: GridAlignment, last_pad: f32| {
+        let mut gs = source(vec![length(100.), length(100.)], vec![]);
+        gs.gap = [LengthValue::Px(0.), LengthValue::Px(row_gap)];
+        gs.grid_container.justify_items = justify;
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, gs);
+        let mut kids = Vec::new();
+        for i in 0..6 {
+            let mut cs = BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(40.), LengthValue::Px(30.)],
+                ..Default::default()
+            };
+            if i == 5 {
+                cs.padding = [LengthValue::Px(last_pad); 4];
+            }
+            let c = tree.insert(Some(root), cs);
+            kids.push(c);
+        }
+        (tree, root, kids)
+    };
+
+    let sp = ConstraintSpace {
+        available: [Available::Definite(px(200)), Available::MaxContent],
+        percent_basis: [Some(px(200)), None],
+        ..Default::default()
+    };
+    let (tree, root, kids) = build(10., GridAlignment::Standard(AlignSelf::Start), 0.);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, sp, Solver::Grid)];
+
+    job.begin_txn();
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    let mut new_container = job.tree().style(root).clone();
+    new_container.gap[1] = LengthValue::Px(30.);
+    new_container.grid_container.justify_items = GridAlignment::Standard(AlignSelf::End);
+    let mut new_last = job.tree().style(kids[5]).clone();
+    new_last.padding = [LengthValue::Px(4.); 4];
+
+    job.begin_txn();
+    job.txn_set_style(root, new_container);
+    job.txn_set_style(kids[5], new_last);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let patched_snap = layout_snapshot(&job, job.accepted_fragment(root).unwrap());
+
+    let (fresh_tree, fresh_root, _) = build(30., GridAlignment::Standard(AlignSelf::End), 4.);
+    let mut fresh_job = LayoutReleases::default().into_job(1, 1, fresh_tree, registry());
+    let fresh_id = solve_unlimited(&mut fresh_job, fresh_root, 200);
+    let fresh_snap = layout_snapshot(&fresh_job, fresh_id);
+
+    assert_eq!(
+        patched_snap, fresh_snap,
+        "grid container gap + justify-items edit paired with last child edit must match fresh"
+    );
+}

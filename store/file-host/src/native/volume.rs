@@ -258,6 +258,21 @@ impl Volume {
             let at = (HEADS + newest) * UNIT;
             let layout = exact_store_web::native::head_layout(&bytes[at..at + UNIT])
                 .ok_or_else(|| damage("invalid restatement layout"))?;
+            let layout = if layout.list.root.is_some()
+                && layout.list.root == v.layout.list.root
+                && layout.list.count == v.layout.list.count
+            {
+                let mut layout = layout;
+                layout.list = v.layout.list.clone();
+                layout.files.extend(layout.list.files());
+                layout.files.sort_unstable_by_key(|f| f.number);
+                if layout.files.windows(2).any(|w| w[0].number == w[1].number) {
+                    return Err(damage("the run-file list names a file twice"));
+                }
+                layout
+            } else {
+                list_past_slot(&mut v.names, &v.dir, layout)?
+            };
             v.head_resolution = Some(super::heads::Resolution {
                 newest,
                 oldest,

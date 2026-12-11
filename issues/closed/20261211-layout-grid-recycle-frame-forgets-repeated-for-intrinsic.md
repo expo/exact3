@@ -1,9 +1,10 @@
 # `recycle_grid_frame` omits resetting `repeated_for_intrinsic = false`, skipping intrinsic `auto-fill`/`auto-fit` repeat expansion on reused frames
 
-**Status:** Open
+**Status:** Closed
 **Systems:** layout (`layout/grid/src/simple_inline/support.rs`, `layout/grid/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Reset `f.repeated_for_intrinsic = false` in `recycle_grid_frame` (`layout/grid/src/simple_inline/support.rs`); added regression test `pooled_grid_frame_resets_repeated_for_intrinsic_for_sibling_auto_fill_grids` in `layout/grid/tests/grid_solver/incremental_patch.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (incomplete reset and recycled reuse)
 

@@ -152,6 +152,7 @@ pub(crate) fn recycle_grid_frame(f: &mut GridFrame, kind: &QuestionKind) -> bool
     f.row_dependent_columns = false;
     f.reviewed_columns = false;
     f.repeat_columns = false;
+    f.repeated_for_intrinsic = false;
     f.index = 0;
     f.laid_out_held_from = 0;
     f.baselines.first = None;

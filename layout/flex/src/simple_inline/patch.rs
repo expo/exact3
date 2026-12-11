@@ -487,6 +487,7 @@ fn try_patch_prev_flex_inner(
     let norm = space.normalize_for(info.deps, info.hints);
     let (prev_ok, old_h, old_bl, mut list) = ctx.arena.with(pf, |f| {
         let ok = f.node == node
+            && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
             && f.padding == outer(m.c_pad)
             && f.border == m.c_border

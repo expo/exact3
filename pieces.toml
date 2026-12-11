@@ -1215,7 +1215,7 @@ seeded = "cargo test -p exact-collection seeded_"
 interface = "store/collection-api/src/lib.rs"
 interim = "store/collection/tests/model"
 ceiling = 6750
-grow = [[291, "Paged source ownership and per-row staging with a private checkpoint"], [15, "Derive the checkpoint digest from the staged page inputs"], [52, "Prepare flat and paged opens from a read-only store view"], [58, "Check source and origin ownership and bind paged rows to the installed declaration"], [8, "Validate paged framing, fingerprint holding and preserve collection read errors"], [11, "Distinguish malformed paged heads from declarations that require migration"], [6, "Read the paged head's framing in flat admission as in paged admission"], [9, "Refuse heads that are neither flat nor paged and report oversized paged keys as wrong keys"], [480, "Stage each reload in its own load space, publish it by naming that space in a version-3 checkpoint, acknowledge repeated reload pages and late retries of staged pages from their receipts without a write, and reclaim retired spaces in bounded slices that fall back to delete-only records at a full store and, once refused as full, visit and submit only what one such record holds"]]
+grow = [[291, "Paged source ownership and per-row staging with a private checkpoint"], [15, "Derive the checkpoint digest from the staged page inputs"], [52, "Prepare flat and paged opens from a read-only store view"], [58, "Check source and origin ownership and bind paged rows to the installed declaration"], [8, "Validate paged framing, fingerprint holding and preserve collection read errors"], [11, "Distinguish malformed paged heads from declarations that require migration"], [6, "Read the paged head's framing in flat admission as in paged admission"], [9, "Refuse heads that are neither flat nor paged and report oversized paged keys as wrong keys"], [480, "Stage each reload in its own load space, publish it by naming that space in a version-3 checkpoint, acknowledge repeated reload pages and late retries of staged pages from their receipts without a write, and reclaim retired spaces in bounded slices that fall back to delete-only records at a full store and, once refused as full, visit and submit only what one such record holds"], [10, "Track window lease notices by active selection across in-flight move_to and clear queued patch points on coverage invalidation."]]
 
 [[piece]]
 path = "store/file-host"
@@ -1253,6 +1253,7 @@ grow = [
   [61, "Remove an ancestor whose sync failed, bound and version-check resumption reads, remove slots last and answer unknown outcomes once the selector is named"],
   [100, "Merge of main: this lane's native admission took 126 of the base's spare lines and main's took 125; this pass then removes 34 lines of rmdir ancestor creation and adds 9 for thread-safe instruments, the barrier and the six-unit refusal"],
   [30, "Judge each log of an unfinished incarnation unfollowed and open it without following or truncating, refusing a symlink, a non-regular file or a second link before any log is emptied"],
+  [104, "Hydrate head_resolution overflow run-file layouts during Volume::load crash recovery and add R4 overflow reopen regression."],
 ]
 
 [[piece]]
@@ -1305,6 +1306,7 @@ grow = [
   [10, "Reconcile layout ceiling after 9b2f365c2 relocated layout/parity fixtures and world_gen.rs onto exact-layout."],
   [161, "Replace append-only inline_cache recency queue with bounded O(1) doubly-linked LRU and single-pass CSS grid area validation with unit tests."],
   [16, "Add disjoint FontInstance::custom_stack sentinel range covering all u16 plan stack ordinals and italic flag in layout/api/src/shaper.rs (LLP 1019)."],
+  [196, "Fix transactional local text-style/paragraph-limit rollback, style_epoch gating on flex/grid/block patchers, GridFrame/MeasuredBlockFrame recycle resets, LanesRecord alignment, and checked GridLineNames arithmetic."],
 ]
 
 [[piece]]

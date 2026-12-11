@@ -1,9 +1,10 @@
 # `LayoutJob::txn_set_text_style` and `txn_set_paragraph_limit` call non-local `tree.touch(key)`, corrupting ancestor epochs on rollback
 
-**Status:** Open
-**Systems:** layout (`layout/api/src/incremental.rs`, `layout/api/src/style.rs`, `layout/api/src/incremental/rollback.rs`, `layout/api/src/incremental/children.rs`), engine (`engine/core-layout/src/inline.rs`)
+**Status:** Closed
+**Systems:** layout (`layout/api/src/incremental.rs`, `layout/api/src/style.rs`, `layout/api/src/style/undo.rs`, `layout/api/src/incremental/rollback.rs`, `layout/api/src/incremental/children.rs`), engine (`engine/core-layout/src/inline.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added `SimpleTree::set_text_style_local` (with `adjust_crossed` and `adjust_child_refusal` ancestor crossing marks) and `SimpleTree::set_paragraph_limit_local` in `layout/api/src/style/undo.rs`, wired `LayoutJob::txn_set_text_style` and `txn_set_paragraph_limit` (`layout/api/src/incremental.rs`) to use them without touching ancestor epochs, and fixed `set_text_style` refusal bitmap propagation in `layout/api/src/style.rs`; added regression test `txn_text_style_and_paragraph_limit_preserve_ancestor_epochs_and_rollback_cleanly` in `layout/api/src/incremental/rollback.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (incomplete rollback, incomplete dirty propagation, sibling drift), LLP 1190 C5
 

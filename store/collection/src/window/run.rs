@@ -117,7 +117,9 @@ pub(super) fn read(
     head: u64,
 ) -> Result<View, Refusal> {
     let forward = demand.velocity_rows_per_second >= 0.0;
-    let mut held = lease.map_or_else(|| Ok(Rows::new()), |lease| reader.patch(lease))?;
+    let mut held = lease
+        .filter(|lease| !lease.coverage)
+        .map_or_else(|| Ok(Rows::new()), |lease| reader.patch(lease))?;
     let cached = lease
         .filter(|lease| stationary && !lease.coverage)
         .map(|lease| &lease.view);

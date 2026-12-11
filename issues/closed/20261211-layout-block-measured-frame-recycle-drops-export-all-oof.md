@@ -1,9 +1,10 @@
 # `MeasuredBlockFrame::recycle` drops `export_all_oof`, resetting it to `false` on pooled frames
 
-**Status:** Open
+**Status:** Closed
 **Systems:** layout (`layout/block/src/lib.rs`, `layout/block/src/position.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Preserved `fresh.export_all_oof = self.export_all_oof` in `MeasuredBlockFrame::recycle` (`layout/block/src/lib.rs`); added regression test `measured_block_frame_recycle_preserves_export_all_oof` in `layout/block/tests/measured_leaves.rs`.
 **Severity:** P2
 **Related:** LLP 1184 (incomplete reset, dropped configuration field on frame reuse)
 

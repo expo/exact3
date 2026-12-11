@@ -76,6 +76,8 @@ fn record_matches(
         || rec.content_start.y != p.geom.start[1]
         || rec.padding != p.geom.padding
         || rec.border != p.info.style.border
+        || rec.justify_items != p.info.style.grid_container.justify_items
+        || rec.align_items != p.info.style.align_items
         || rec.track_starts != p.track_starts
         || rec.track_sizes != p.track_sizes
     {
@@ -476,6 +478,8 @@ fn finish_lanes_fragment(
             },
             padding: p.geom.padding,
             border: p.info.style.border,
+            justify_items: p.info.style.grid_container.justify_items,
+            align_items: p.info.style.align_items,
             checkpoints,
             overflow_contained,
             tail_cursor: cursor as u32,

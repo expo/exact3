@@ -279,6 +279,7 @@ impl SimpleTree {
             text: None,
             paragraph_limit: None,
             epoch: self.turn,
+            style_epoch: self.turn,
             deps,
             hints,
             has_leaf: false,
@@ -365,7 +366,10 @@ impl SimpleTree {
                         probe == *style
                     };
                 if placement_only {
-                    self.node_mut(k).style = style;
+                    let turn = self.turn;
+                    let node = self.node_mut(k);
+                    node.style = style;
+                    node.style_epoch = turn;
                     self.touch_local(p);
                     self.bump_natural_gen();
                     return StyleChangeKind::PlacementOnly;
@@ -388,12 +392,14 @@ impl SimpleTree {
             });
         let visible = self.unsupported_boxes(k);
         let keywords = self.node(k).keyword_uses();
+        let turn = self.turn;
         let node = self.node_mut(k);
         let refusal = style.admission(&node.text_style, node.text_class());
         let (before, after) = node.replace_refusal(refusal);
         node.unsupported_boxes = node.unsupported_boxes - before + after;
         node.anonymous = core::cell::OnceCell::new();
         node.style = style;
+        node.style_epoch = turn;
         let new_visible = self.unsupported_boxes(k);
         let new_keywords = self.node(k).keyword_uses();
         self.adjust_keywords(self.parent(k), keywords, new_keywords);
@@ -419,6 +425,56 @@ impl SimpleTree {
             StyleChangeKind::SelfOnly
         } else {
             StyleChangeKind::AffectsParent
+        }
+    }
+    /// Update `k`'s text style without walking ancestor epochs.
+    pub fn set_text_style_local(
+        &mut self,
+        k: NodeKey,
+        mut style: TextStyle,
+        crossed: &mut Vec<NodeKey>,
+    ) {
+        style.font.font = style.font.font.at_size(style.font.size);
+        let old = self.text_style(k).dependencies(&self.calc);
+        let old_h = self.own_hints(k);
+        let new = style.dependencies(&self.calc);
+        let restyled = *self.text_style(k) != style;
+        if let Some(table) = self.leaves.as_mut().filter(|_| restyled) {
+            if matches!(table.get(k), Some(Some(_))) {
+                table.set(k, Some(None));
+            }
+        }
+        let visible = self.unsupported_boxes(k);
+        let n = self.node_mut(k);
+        let (before, after) = n.replace_refusal(n.style.admission(&style, n.text_class()));
+        n.unsupported_boxes = n.unsupported_boxes - before + after;
+        n.text_style = alloc::rc::Rc::new(style);
+        let new_visible = self.unsupported_boxes(k);
+        if visible != new_visible {
+            self.adjust_child_refusal(k, visible, new_visible);
+            let mut a = self.parent(k);
+            while let Some(anc) = a {
+                crossed.push(anc);
+                a = self.parent(anc);
+            }
+        }
+        let new_h = self.own_hints(k);
+        self.adjust_crossed(Some(k), old, new, old_h, new_h, crossed);
+        self.refresh_node_flags(k);
+        self.touch_local(k);
+        self.bump_natural_gen();
+    }
+    /// Update `k`'s paragraph line-clamp limit without walking ancestor epochs.
+    pub fn set_paragraph_limit_local(
+        &mut self,
+        key: NodeKey,
+        limit: Option<core::num::NonZeroU32>,
+    ) {
+        let node = self.node_mut(key);
+        if node.paragraph_limit != limit {
+            node.paragraph_limit = limit;
+            self.touch_local(key);
+            self.bump_natural_gen();
         }
     }
     /// Update `k`'s text without walking ancestor epochs.
@@ -557,6 +613,7 @@ impl SimpleTree {
             refusal: n.refusal.as_deref().copied(),
             paragraph_limit: n.paragraph_limit,
             epoch: n.epoch,
+            style_epoch: n.style_epoch,
             has_leaf,
         }
     }
@@ -586,6 +643,7 @@ impl SimpleTree {
         node.text = snap.text;
         node.paragraph_limit = snap.paragraph_limit;
         node.epoch = snap.epoch;
+        node.style_epoch = snap.style_epoch;
         node.has_leaf = snap.has_leaf;
         self.refresh_node_flags(k);
         let new_own_deps = self.own_deps(k);
@@ -905,6 +963,7 @@ pub(crate) struct NodeFieldsSnapshot {
     refusal: Option<LayoutRefusal>,
     paragraph_limit: Option<core::num::NonZeroU32>,
     epoch: Epoch,
+    style_epoch: Epoch,
     has_leaf: bool,
 }
 

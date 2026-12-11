@@ -64,6 +64,7 @@ fn try_patch_prev_block_inner(
     let norm = sp.normalize_for(info.deps, info.hints);
     let (prev_ok, mut list) = ctx.arena.with(pf, |f| {
         let ok = f.node == node
+            && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
             && f.padding == metrics.padding
             && f.border == s.border

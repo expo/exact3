@@ -14,7 +14,7 @@
 use super::write::{Appends, Cause};
 use super::{Parts, RunFile, RunFiles};
 use crate::format::{checksum, damage, file_error, UNIT};
-use exact_store_api::Refusal;
+use exact_store_api::{Refusal, MAX_BATCH_BYTES};
 use exact_store_files::FileLayer;
 use std::collections::BTreeMap;
 
@@ -207,57 +207,53 @@ impl Parts {
         if !late {
             self.advise(files, &gather.extents, multiple);
         }
-        let mut values: Vec<Vec<u8>> = (pointers.iter().zip(&gather.places))
-            .map(|(pointer, place)| vec![0; place.map_or(0, |_| value_bytes(pointer) as usize)])
-            .collect();
         // Each extent's members in file order, and whether its read was whole.
         let mut members: Vec<(usize, u64, usize)> = (gather.places.iter().enumerate())
             .filter_map(|(at, place)| place.map(|(extent, within)| (extent, within, at)))
             .collect();
         members.sort_unstable();
+        let mut values: Vec<Vec<u8>> = vec![Vec::new(); pointers.len()];
         let mut outcomes = Vec::with_capacity(gather.extents.len());
-        {
-            let mut slots: Vec<Option<&mut [u8]>> =
-                values.iter_mut().map(|v| Some(v.as_mut_slice())).collect();
-            let mut outs = Vec::new();
-            for (extent, &(file, offset, length)) in gather.extents.iter().enumerate() {
-                outs.clear();
-                let first = members.partition_point(|m| m.0 < extent);
-                let last = members.partition_point(|m| m.0 <= extent);
-                outs.extend(
-                    members[first..last]
-                        .iter()
-                        .filter_map(|m| slots[m.2].take()),
-                );
-                let read = self.check(files, file, Some(true)).and_then(|()| {
-                    match files.read_into(file, offset, &mut outs) {
-                        Ok(()) => Ok(Outcome::Whole),
-                        // A run reads short: each of its values is read alone, so the refusal
-                        // is that value's. A value alone that reads short is refused as a get
-                        // refuses it, at its turn among the requests.
-                        Err(exact_store_files::Refusal::ShortRead) if last - first > 1 => {
-                            Ok(Outcome::Short)
-                        }
-                        Err(exact_store_files::Refusal::ShortRead) => Ok(Outcome::Refused),
-                        Err(error) => Err(file_error(error)),
-                    }
-                });
-                #[cfg(any(test, feature = "observe"))]
-                let read = match (self.seed, read) {
-                    (super::Seed::RetriesRefused, Err(_)) => Ok(Outcome::Short),
-                    (super::Seed::TrustsShort, Ok(Outcome::Short)) => Ok(Outcome::Whole),
-                    (super::Seed::ShortAtOnce, Ok(Outcome::Refused)) => {
-                        Err(file_error(exact_store_files::Refusal::ShortRead))
-                    }
-                    (_, read) => read,
-                };
-                // A refused read is answered at once: no later run is read.
-                let outcome = read?;
-                if outcome == Outcome::Whole {
-                    self.read.set(self.read.get() + length);
+        for (extent, &(file, offset, length)) in gather.extents.iter().enumerate() {
+            let first = members.partition_point(|m| m.0 < extent);
+            let last = members.partition_point(|m| m.0 <= extent);
+            let read = self.check(files, file, Some(true)).and_then(|()| {
+                for m in &members[first..last] {
+                    values[m.2] = vec![0; value_bytes(pointers[m.2]) as usize];
                 }
-                outcomes.push(outcome);
+                let mut slots: Vec<Option<&mut [u8]>> =
+                    values.iter_mut().map(|v| Some(v.as_mut_slice())).collect();
+                let mut outs: Vec<&mut [u8]> = members[first..last]
+                    .iter()
+                    .filter_map(|m| slots[m.2].take())
+                    .collect();
+                match files.read_into(file, offset, &mut outs) {
+                    Ok(()) => Ok(Outcome::Whole),
+                    // A run reads short: each of its values is read alone, so the refusal
+                    // is that value's. A value alone that reads short is refused as a get
+                    // refuses it, at its turn among the requests.
+                    Err(exact_store_files::Refusal::ShortRead) if last - first > 1 => {
+                        Ok(Outcome::Short)
+                    }
+                    Err(exact_store_files::Refusal::ShortRead) => Ok(Outcome::Refused),
+                    Err(error) => Err(file_error(error)),
+                }
+            });
+            #[cfg(any(test, feature = "observe"))]
+            let read = match (self.seed, read) {
+                (super::Seed::RetriesRefused, Err(_)) => Ok(Outcome::Short),
+                (super::Seed::TrustsShort, Ok(Outcome::Short)) => Ok(Outcome::Whole),
+                (super::Seed::ShortAtOnce, Ok(Outcome::Refused)) => {
+                    Err(file_error(exact_store_files::Refusal::ShortRead))
+                }
+                (_, read) => read,
+            };
+            // A refused read is answered at once: no later run is read.
+            let outcome = read?;
+            if outcome == Outcome::Whole {
+                self.read.set(self.read.get() + length);
             }
+            outcomes.push(outcome);
         }
         if late {
             self.advise(files, &gather.extents, multiple);
@@ -582,6 +578,9 @@ fn check_value_range(files: &BTreeMap<u32, RunFile>, p: Pointer) -> Result<(), R
     let named = named.ok_or_else(|| damage("a pointer names no listed value file"))?;
     if p.length == 0 {
         return Err(damage("a pointer names an empty value"));
+    }
+    if p.length as usize > MAX_BATCH_BYTES {
+        return Err(damage("a pointer names a value past the batch limit"));
     }
     let end = p.offset.checked_add(p.length.into());
     if p.offset < UNIT || end.is_none_or(|end| end > named.end) {

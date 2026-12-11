@@ -639,3 +639,100 @@ fn r4_failed_close_witness_keeps_its_rows_before_and_after_a_cut() {
         assert_eq!(all_rows(&writer).unwrap(), rows(2));
     }
 }
+
+#[test]
+fn r4_reopen_resolves_head_class_with_overflow_run_file_list() {
+    use exact_store_web::native::runs::{list, RunFile};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = plain_host();
+    committed(&host, root.path(), 1);
+    stalled(&host, root.path(), 2);
+
+    let dir = host.active(root.path()).unwrap();
+    let selector_bytes = fs::read(root.path().join("selector")).unwrap();
+    let selector = read_selector(&selector_bytes).unwrap();
+    let path = dir.join("0");
+    let mut bytes = fs::read(&path).unwrap();
+    let slots = read_slots(&bytes, selector.store).unwrap();
+    let (newest_idx, _) = slots.view.class.expect("stalled head class");
+
+    // Build an overflow run-file list with 100 overflow entries and 70 inline entries (K < M).
+    let list_file_no = slots.root.next;
+    let list_file_id = 0x5eed_0000_0000_0001u64;
+    let mut list_file_bytes =
+        exact_store_web::native::run_header(selector.store, list_file_id, false);
+    list_file_bytes.resize(UNIT, 0);
+    let overflow_files: Vec<RunFile> = (0..100u32)
+        .map(|i| RunFile {
+            number: list_file_no + 1 + i,
+            id: 0x5eed_1000 + u64::from(i),
+            end: (UNIT * 2) as u64,
+            referenced: 0,
+            values: false,
+        })
+        .collect();
+    let inline_files: Vec<RunFile> = (0..70u32)
+        .map(|i| RunFile {
+            number: list_file_no + 101 + i,
+            id: 0x5eed_2000 + u64::from(i),
+            end: (UNIT * 2) as u64,
+            referenced: 0,
+            values: false,
+        })
+        .collect();
+    let mut write_page = |page: &[u8]| {
+        let offset = list_file_bytes.len() as u64;
+        list_file_bytes.extend_from_slice(page);
+        Ok((list_file_no, offset))
+    };
+    let tree = list::rebuild(
+        &list::Tree::default(),
+        overflow_files.clone(),
+        selector.store,
+        &|_| false,
+        &mut write_page,
+    )
+    .unwrap();
+    fs::write(dir.join(format!("r{list_file_no}")), &list_file_bytes).unwrap();
+
+    let mut full_layout = slots.layout.clone();
+    full_layout.files.push(RunFile {
+        number: list_file_no,
+        id: list_file_id,
+        end: list_file_bytes.len() as u64,
+        referenced: 0,
+        values: false,
+    });
+    full_layout.files.extend(overflow_files);
+    full_layout.files.extend(inline_files);
+    full_layout.files.sort_unstable_by_key(|f| f.number);
+    full_layout.list = tree;
+    assert!(exact_store_web::native::fits(&full_layout));
+
+    let next_num = full_layout.files.last().unwrap().number + 1;
+    let root_idx = slots
+        .roots
+        .iter()
+        .position(|r| *r == Some(slots.root))
+        .unwrap();
+    let mut updated_root = slots.root;
+    updated_root.next = next_num;
+    bytes[root_idx * UNIT..(root_idx + 1) * UNIT].copy_from_slice(&layout_slot_bytes(
+        updated_root,
+        false,
+        &full_layout,
+    ));
+    let head_at = (HEADS + newest_idx) * UNIT;
+    let mut updated_head = slots.heads[newest_idx].unwrap();
+    updated_head.next = next_num;
+    bytes[head_at..head_at + UNIT].copy_from_slice(&layout_slot_bytes(
+        updated_head,
+        true,
+        &full_layout,
+    ));
+    fs::write(&path, &bytes).unwrap();
+
+    let writer = host.open(root.path(), 1).unwrap();
+    assert_eq!(all_rows(&writer).unwrap(), rows(2));
+}

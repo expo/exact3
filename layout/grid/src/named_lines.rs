@@ -182,7 +182,8 @@ impl GridLineNames {
             if !allow_unknown {
                 return Err("grid-line");
             }
-            let remaining = nth - (list.len() as i32);
+            let list_len = i32::try_from(list.len()).map_err(|_| "grid-line")?;
+            let remaining = nth.checked_sub(list_len).ok_or("grid-line")?;
             // Implicit lines start at explicit_tracks + 2 (line explicit_tracks + 1 is explicit end).
             let line = tracks
                 .checked_add(1)
@@ -190,14 +191,16 @@ impl GridLineNames {
                 .ok_or("grid-line")?;
             Ok(GridLine::Line(line))
         } else {
-            let from_end = (-nth) as usize;
+            let abs_nth = nth.checked_neg().ok_or("grid-line")?;
+            let from_end = abs_nth as usize;
             if from_end <= list.len() {
                 return Ok(GridLine::Line(list[list.len() - from_end]));
             }
             if !allow_unknown {
                 return Err("grid-line");
             }
-            let remaining = (-nth) - (list.len() as i32);
+            let list_len = i32::try_from(list.len()).map_err(|_| "grid-line")?;
+            let remaining = abs_nth.checked_sub(list_len).ok_or("grid-line")?;
             // Negative implicit lines count backward from explicit line 1:
             // `-1` in `GridLine::Line` is explicit end (`tracks + 1`), so explicit line 1 is
             // `-(tracks + 1)` and implicit line before it is `-(tracks + 1) - remaining`.
@@ -241,16 +244,20 @@ impl GridLineNames {
                 if line > pos_anchor {
                     rem -= 1;
                     if rem == 0 {
+                        let diff = line.checked_sub(pos_anchor).ok_or("grid-line")?;
                         return Ok(GridLine::Span(
-                            u32::try_from(line - pos_anchor).map_err(|_| "grid-line")?,
+                            u32::try_from(diff).map_err(|_| "grid-line")?,
                         ));
                     }
                 }
             }
             // Implicit lines starting at max(tracks + 2, pos_anchor + 1).
-            let first_implicit = (tracks + 2).max(pos_anchor + 1);
+            let tracks_end = tracks.checked_add(2).ok_or("grid-line")?;
+            let next_anchor = pos_anchor.checked_add(1).ok_or("grid-line")?;
+            let first_implicit = tracks_end.max(next_anchor);
             let target = first_implicit.checked_add(rem - 1).ok_or("grid-line")?;
-            let span = u32::try_from(target - pos_anchor).map_err(|_| "grid-line")?;
+            let diff = target.checked_sub(pos_anchor).ok_or("grid-line")?;
+            let span = u32::try_from(diff).map_err(|_| "grid-line")?;
             Ok(GridLine::Span(span))
         } else {
             let mut rem = span_count;
@@ -258,16 +265,19 @@ impl GridLineNames {
                 if line < pos_anchor {
                     rem -= 1;
                     if rem == 0 {
+                        let diff = pos_anchor.checked_sub(line).ok_or("grid-line")?;
                         return Ok(GridLine::Span(
-                            u32::try_from(pos_anchor - line).map_err(|_| "grid-line")?,
+                            u32::try_from(diff).map_err(|_| "grid-line")?,
                         ));
                     }
                 }
             }
             // Implicit lines below explicit line 1: 0, -1, -2, ... (or below pos_anchor).
-            let first_implicit = 0i32.min(pos_anchor - 1);
+            let prev_anchor = pos_anchor.checked_sub(1).ok_or("grid-line")?;
+            let first_implicit = 0i32.min(prev_anchor);
             let target = first_implicit.checked_sub(rem - 1).ok_or("grid-line")?;
-            let span = u32::try_from(pos_anchor - target).map_err(|_| "grid-line")?;
+            let diff = pos_anchor.checked_sub(target).ok_or("grid-line")?;
+            let span = u32::try_from(diff).map_err(|_| "grid-line")?;
             Ok(GridLine::Span(span))
         }
     }
@@ -586,5 +596,54 @@ mod tests {
         assert_eq!(mrows.resolve_edge("b499", true), Ok(GridLine::Line(3)));
         assert_eq!(mcols.resolve_edge("b499", false), Ok(GridLine::Line(999)));
         assert_eq!(mcols.resolve_edge("b499", true), Ok(GridLine::Line(1001)));
+    }
+
+    #[test]
+    fn resolve_pair_and_span_from_refuse_signed_overflow_without_panicking() {
+        let lines = GridLineNames::default();
+        for (raw, tracks) in [
+            (["-2147483648 foo", "auto"], 2usize),
+            (["2147483647", "span 1 foo"], 2usize),
+            (["span 2 foo", "2147483647"], 0usize),
+            (["1", "span 1 foo"], i32::MAX as usize),
+            (["span 1 foo", "-2147483648"], 0usize),
+        ] {
+            if raw == ["span 1 foo", "-2147483648"] {
+                assert_eq!(
+                    lines.resolve_pair(raw, tracks, true),
+                    Ok([GridLine::Span(1), GridLine::Line(i32::MIN)])
+                );
+            } else {
+                assert_eq!(
+                    lines.resolve_pair(raw, tracks, true),
+                    Err("grid-line"),
+                    "expected Err(\"grid-line\") for {raw:?} tracks={tracks}"
+                );
+            }
+        }
+        assert_eq!(
+            lines.resolve_pair(["span 2 foo", "-2147483648"], 0, true),
+            Ok([GridLine::Span(2), GridLine::Line(i32::MIN)])
+        );
+        assert_eq!(
+            lines.resolve_pair(["span 3 foo", "-2147483648"], 0, true),
+            Err("grid-line")
+        );
+        assert_eq!(
+            lines.resolve_nth("foo", i32::MIN, 2, true),
+            Err("grid-line")
+        );
+        assert_eq!(
+            lines.resolve_span_from(i32::MAX, 1, "foo", true, 2),
+            Err("grid-line")
+        );
+        assert_eq!(
+            lines.resolve_span_from(i32::MIN, 5, "foo", false, 2),
+            Err("grid-line")
+        );
+        assert_eq!(
+            lines.resolve_span_from(1, 1, "foo", true, i32::MAX),
+            Err("grid-line")
+        );
     }
 }

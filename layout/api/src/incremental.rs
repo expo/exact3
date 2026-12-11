@@ -726,8 +726,12 @@ impl LayoutJob {
                 parent_epoch: None,
             });
         }
-        self.tree.set_text_style(key, style);
+        let mut crossed = Vec::new();
+        self.tree.set_text_style_local(key, style, &mut crossed);
         self.state.txn.mark_dirty(key);
+        for anc in crossed {
+            self.state.txn.mark_dirty(anc);
+        }
     }
 
     /// Update a node's paragraph line-clamp limit inside a turn, recording undo state.
@@ -747,7 +751,7 @@ impl LayoutJob {
                 parent_epoch: None,
             });
         }
-        self.tree.set_paragraph_limit(key, limit);
+        self.tree.set_paragraph_limit_local(key, limit);
         self.state.txn.mark_dirty(key);
     }
 

@@ -1181,6 +1181,72 @@ fn memory<'a, F>(store: &'a WebStore<F>, key: &[u8]) -> Option<Option<&'a [u8]>>
 }
 
 impl Parts {
+    #[cfg(test)]
+    pub(crate) fn for_test(layout: Layout, measuring: bool) -> Self {
+        let list = layout
+            .tables
+            .into_iter()
+            .map(|root| Run {
+                held: RefCell::new(None),
+                root,
+                sums: super::parts::table::Sums::default(),
+                adjacent: Cell::new(0),
+            })
+            .collect();
+        Parts {
+            list,
+            families: Families::default(),
+            files: layout.files.iter().map(|f| (f.number, *f)).collect(),
+            lengths: RefCell::default(),
+            allocations: RefCell::default(),
+            tails: None,
+            measuring,
+            store: layout.store,
+            checked: RefCell::default(),
+            streams: Default::default(),
+            unstaged: false,
+            listed: list::Tree::default(),
+            list_bytes: BTreeMap::new(),
+            cleaning: None,
+            stalled: false,
+            relocating: None,
+            values_stalled: false,
+            summaries: BTreeMap::new(),
+            pending_summaries: RefCell::default(),
+            confirming: None,
+            serving: false,
+            marked: BTreeSet::new(),
+            frozen_last: None,
+            commit: layout.commit,
+            merging: None,
+            seal: SEAL,
+            slice: 0,
+            call: 0,
+            limits: super::parts::Limits::default(),
+            slot: 0,
+            opened: RefCell::default(),
+            wide: Rc::new(crate::format::Wide::for_reads()),
+            pages: RefCell::default(),
+            blocks: RefCell::default(),
+            counts: Cell::default(),
+            #[cfg(feature = "observe")]
+            maintenance: Maintenance::None,
+            seed: Seed::None,
+            origin: RefCell::default(),
+            writes: hold::Writes::default(),
+            prepared: None,
+            holder: None,
+            building: None,
+            read: Cell::new(0),
+            call_from: 0,
+            read_stalled: Cell::new(false),
+            job_pages: RefCell::default(),
+            whole: false,
+            left: false,
+            unsynced: BTreeSet::new(),
+        }
+    }
+
     /// Checks run file `file` before its first use in the session: its length against its
     /// published end, its header's sum, and the store's identity and its own against the
     /// root's (LLP 1172.026.004.002.001 §5). A file this session made is not read. A read

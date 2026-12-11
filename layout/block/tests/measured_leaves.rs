@@ -357,3 +357,55 @@ fn a_text_style_edit_keeps_an_inline_leaf_atomic_until_it_is_reposted() {
         assert_eq!((size.width, after.y), (px(70), before.y), "{display:?}");
     }
 }
+
+#[test]
+fn measured_block_frame_recycle_preserves_export_all_oof() {
+    let mut reg = SolverRegistry::new(
+        exact_layout_block::block_factory_with_measured_leaves_and_alignment_exporting_oof,
+    );
+    reg.register_measured_leaves();
+
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    for _ in 0..2 {
+        let rel = tree.insert(
+            Some(root),
+            BoxStyle {
+                position: Position::Relative,
+                ..sized(100., 40.)
+            },
+        );
+        tree.insert(
+            Some(rel),
+            BoxStyle {
+                position: Position::Absolute,
+                ..sized(10., 10.)
+            },
+        );
+    }
+
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, reg);
+    job.start(root, space(200), Solver::Block).unwrap();
+    let root_id = finish(&mut job, 1).root;
+    let root_f = job.arena().get(root_id);
+    assert_eq!(root_f.children.len(), 2);
+    assert_eq!(
+        root_f.out_of_flow.len(),
+        2,
+        "both sibling relative boxes must export their absolute children through pooled frames"
+    );
+    for i in 0..2 {
+        let box_id = root_f.children.get(i).unwrap().fragment;
+        let box_f = job.arena().get(box_id);
+        assert_eq!(
+            box_f.children.len(),
+            0,
+            "box {i} must not position its absolute child locally"
+        );
+        assert_eq!(
+            box_f.out_of_flow.len(),
+            1,
+            "box {i} must export its absolute child"
+        );
+    }
+}

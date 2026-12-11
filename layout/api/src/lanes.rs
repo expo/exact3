@@ -5,7 +5,10 @@ use crate::no_std_collections::HashMap;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{FragmentArena, FragmentId, LayoutPoint, LayoutSides, LayoutUnit, NodeKey, SpaceId};
+use crate::{
+    AlignItems, FragmentArena, FragmentId, GridAlignment, LayoutPoint, LayoutSides, LayoutUnit,
+    NodeKey, SpaceId,
+};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
 /// Stride (in in-flow items) between saved Grid Lanes checkpoints.
@@ -130,6 +133,8 @@ pub struct LanesRecord {
     pub content_start: LayoutPoint,
     pub padding: LayoutSides,
     pub border: LayoutSides,
+    pub justify_items: GridAlignment,
+    pub align_items: AlignItems,
     /// Sparse checkpoints every `LANE_CHECKPOINT_STRIDE` items (shared via `Rc` for O(1) clone).
     pub checkpoints: Vec<Rc<LaneCheckpoint>>,
     /// True when every placed item's overflow lies strictly inside the container border-box

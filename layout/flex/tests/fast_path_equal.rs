@@ -881,3 +881,111 @@ fn style_edit_self_only_relative_inset_and_margin_patch_parity() {
         solve_fresh(40., 40., 16., 9., 22.)
     );
 }
+
+#[test]
+fn flex_patcher_rejects_container_gap_and_align_items_edits_with_child_edit() {
+    use core::pin::pin;
+
+    let strip_epochs = |mut c: CanonicalTree| {
+        for f in &mut c.fragments {
+            f.key.1 = Epoch(0);
+        }
+        c
+    };
+    let make_reg = || {
+        let mut reg = SolverRegistry::new(exact_layout_block::block_factory_without_inline);
+        reg.flex = flex_factory;
+        reg.register_measured_leaves();
+        reg
+    };
+    let build = |row_gap: f32, align: AlignItems, first_h: f32| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(
+            None,
+            BoxStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                flex_wrap: FlexWrap::Nowrap,
+                gap: [LengthValue::Px(0.), LengthValue::Px(row_gap)],
+                align_items: align,
+                ..Default::default()
+            },
+        );
+        let mut items = Vec::new();
+        for i in 0..16 {
+            let h = if i == 0 { first_h } else { 20. };
+            let item = tree.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Block,
+                    size: [LengthValue::Px(50.), LengthValue::Px(h)],
+                    ..Default::default()
+                },
+            );
+            tree.insert(
+                Some(item),
+                BoxStyle {
+                    display: Display::Block,
+                    size: [LengthValue::Px(10.), LengthValue::Px(10.)],
+                    ..Default::default()
+                },
+            );
+            items.push(item);
+        }
+        (tree, root, items)
+    };
+
+    let sp = ConstraintSpace {
+        available: [Available::Definite(px(200.)), Available::MaxContent],
+        percent_basis: [Some(px(200.)), None],
+        ..Default::default()
+    };
+    let (tree, root, items) = build(10., AlignItems::FlexStart, 20.);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, make_reg());
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, sp, Solver::Flex)];
+
+    job.begin_txn();
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    let mut new_container = job.tree().style(root).clone();
+    new_container.gap[1] = LengthValue::Px(30.);
+    new_container.align_items = AlignItems::FlexEnd;
+    let mut new_item0 = job.tree().style(items[0]).clone();
+    new_item0.size[1] = LengthValue::Px(25.);
+
+    job.begin_txn();
+    job.txn_set_style(root, new_container);
+    job.txn_set_style(items[0], new_item0);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    let (fresh_tree, fresh_root, _) = build(30., AlignItems::FlexEnd, 25.);
+    let mut fresh_job = LayoutReleases::default().into_job(1, 1, fresh_tree, make_reg());
+    fresh_job.start(fresh_root, sp, Solver::Flex).unwrap();
+    let fresh_id = loop {
+        match fresh_job.step(&mut Budget::new(u32::MAX)) {
+            Poll::Done(res) => break res.root,
+            Poll::Yielded => (),
+            other => panic!("unexpected poll {other:?}"),
+        }
+    };
+    let tx_canon = strip_epochs(canonicalize_fragment_tree(
+        job.arena(),
+        job.accepted_fragment(root).unwrap(),
+    ));
+    let fresh_canon = strip_epochs(canonicalize_fragment_tree(fresh_job.arena(), fresh_id));
+    assert_eq!(
+        tx_canon, fresh_canon,
+        "flex container gap + align-items edit paired with child edit must match fresh"
+    );
+}
