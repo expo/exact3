@@ -569,30 +569,22 @@ fn explorer_rotation_revocation_expired_renewal_and_floors() {
 fn signed_head_static_origin_bounds_and_duplicate_key_defense() {
     let (r1, r2, r3, t1) = (kp(31), kp(32), kp(33), kp(34));
     let now = 1_700_000_000u64;
-    let dup_root = make_root(
-        1,
-        now,
-        now + 365 * 86_400,
-        FreshnessPolicy::SignedHead {
-            max_age_secs: DEFAULT_SIGNED_HEAD_MAX_AGE,
-        },
-        &[&r1, &r2, &r3],
-        &[&t1],
-        &[],
-        &[&r1, &r2],
-    );
-    let dup_root2 = make_root(
-        2,
-        now,
-        now + 365 * 86_400,
-        FreshnessPolicy::SignedHead {
-            max_age_secs: DEFAULT_SIGNED_HEAD_MAX_AGE,
-        },
-        &[&r1, &r2, &r3],
-        &[&t1],
-        &[],
-        &[&r1, &r1],
-    );
+    let signed = |version, second: &Ed25519KeyPair| {
+        make_root(
+            version,
+            now,
+            now + 365 * 86_400,
+            FreshnessPolicy::SignedHead {
+                max_age_secs: DEFAULT_SIGNED_HEAD_MAX_AGE,
+            },
+            &[&r1, &r2, &r3],
+            &[&t1],
+            &[],
+            &[&r1, second],
+        )
+    };
+    let dup_root = signed(1, &r2);
+    let dup_root2 = signed(2, &r1);
     let root = std::str::from_utf8(&dup_root).unwrap();
     let oversized = root.replace("timestamp_keys 0", "timestamp_keys 4294967296");
     assert!(parse_root(oversized.as_bytes()).is_err());
