@@ -437,3 +437,73 @@ fn swift_controller_snapshots_follow_mount_and_view_lifetimes() {
     std::fs::remove_file(exe).unwrap();
     assert!(run.success());
 }
+
+#[test]
+fn restored_bindings_decide_opt_in_and_wake_an_otherwise_silent_mount() {
+    use exact_game_core::Player;
+    use exact_game_host::{ViewFacts, World as _};
+    use exact_game_hosted::HostedWorld;
+    use exact_game_session::{Bindings, Origin, Session};
+    use std::sync::mpsc;
+
+    fn quiet_world(enabled: bool) -> HostedWorld {
+        let mut session = Session::new(0, 0);
+        session
+            .make(|| {
+                Ok(Origin::of::<OversizedCameraWorld>(
+                    SAFETY_IDENTITY,
+                    data::encode(&()),
+                    1,
+                    |_| {},
+                ))
+            })
+            .unwrap();
+        let mut bindings = Bindings::new();
+        if enabled {
+            bindings
+                .bind_action(Player(0), "jump", "GamepadSouth")
+                .unwrap();
+        }
+        session.devices(bindings).unwrap();
+        HostedWorld::new(session, None)
+            .unwrap()
+            .with_record(|_| None)
+    }
+
+    for enabled in [true, false] {
+        let kept = quiet_world(enabled).save(WallTime(0)).unwrap();
+        let (wake, signals) = mpsc::channel();
+        let sides = Sides::new(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        let given = sides.clone();
+        let mount = WorldSession::start_rendered(
+            "quiet",
+            AppleWindow::Headless,
+            ViewFacts {
+                points: [64.0; 2],
+                scale: 1.0,
+                safe: [0.0; 4],
+            },
+            sides,
+            Some(kept),
+            move |_, kept, at| {
+                (given.wake)();
+                RenderedWorld::from_hosted(quiet_world(!enabled), given, kept, at)
+            },
+        )
+        .unwrap();
+        signals
+            .recv_timeout(Duration::from_secs(3))
+            .expect("construction wake");
+        if enabled {
+            signals
+                .recv_timeout(Duration::from_secs(3))
+                .expect("ready wake");
+        }
+        until(|| mount.ready().then_some(())).expect("mount ready");
+        assert_eq!(mount.refusal(), None);
+        assert_eq!(mount.wants_gamepad(), enabled);
+        mount.close();
+    }
+}
