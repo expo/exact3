@@ -82,9 +82,9 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
-/* True once the mount accepts input and player zero binds a gamepad.
-   The mount wakes the view when this becomes true. */
-bool exact_world_wants_gamepad(ExactWorldHandle *handle);
+/* When the input queue is ready, write whether player zero binds a controller
+   and return true. A mount that requests controllers wakes the view at readiness. */
+bool exact_world_gamepad_ready(ExactWorldHandle *handle, bool *enabled);
 
 /* Gamepad calls return false when disabled, closed or full. Retry a full
    queue after a tick. Leave releases only the named pad's buttons and axes. */

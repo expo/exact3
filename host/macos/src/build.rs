@@ -444,6 +444,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     if selected.worlds {
         swift_sources.push(ws.join("apple/world/swift/WorldAudio.swift"));
+        swift_sources.push(ws.join("apple/world/swift/WorldGamepads.swift"));
         swift_sources.push(swift_dir.join("WorldView.swift"));
     }
     if selected.field {

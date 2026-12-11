@@ -479,15 +479,28 @@ pub unsafe extern "C" fn exact_world_key_usage(
     session.action(code, down, timestamp_s)
 }
 
-/// Whether the mount has opened and requested controller input.
+/// Publishes the binding decision once the input queue is ready.
 ///
 /// # Safety
 /// `handle` must be null or a live handle returned by `exact_world_mount`.
+/// `enabled` must be null or point to a writable bool.
 #[no_mangle]
-pub unsafe extern "C" fn exact_world_wants_gamepad(handle: *mut ExactWorldHandle) -> bool {
-    (unsafe { handle.as_ref() })
-        .and_then(ExactWorldHandle::live_session)
-        .is_some_and(WorldSession::wants_gamepad)
+pub unsafe extern "C" fn exact_world_gamepad_ready(
+    handle: *mut ExactWorldHandle,
+    enabled: *mut bool,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    let Some(enabled) = (unsafe { enabled.as_mut() }) else {
+        return false;
+    };
+    if !session.ready() {
+        return false;
+    }
+    *enabled = session.wants_gamepad();
+    true
 }
 
 /// Enqueues one controller's departure, in order with its samples.

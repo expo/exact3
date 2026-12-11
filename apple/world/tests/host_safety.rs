@@ -2,9 +2,9 @@
 
 use exact_apple_world::ffi::{
     exact_world_close, exact_world_frame_count, exact_world_gamepad_axis,
-    exact_world_gamepad_button, exact_world_gamepad_left, exact_world_key_usage,
-    exact_world_set_pressure, exact_world_set_safe_area, exact_world_take_record,
-    exact_world_wants_gamepad, hid_usage_to_w3c_code, ExactWorldHandle,
+    exact_world_gamepad_button, exact_world_gamepad_left, exact_world_gamepad_ready,
+    exact_world_key_usage, exact_world_set_pressure, exact_world_set_safe_area,
+    exact_world_take_record, hid_usage_to_w3c_code, ExactWorldHandle,
 };
 use exact_apple_world::{
     AppleDeviceEvent, AppleWindow, RenderedWorld, Sides, WorldSession, WorldSurface,
@@ -151,7 +151,9 @@ fn c_abi_hid_usage_pressure_validation_and_safe_area_updates() {
         assert!(exact_world_key_usage(handle, 0x08, true, 1.0));
         assert!(exact_world_key_usage(handle, 0x08, false, 1.1));
         assert!(!exact_world_key_usage(handle, 0xFFFF, true, 1.2));
-        assert!(!exact_world_wants_gamepad(handle));
+        let mut enabled = true;
+        assert!(exact_world_gamepad_ready(handle, &mut enabled));
+        assert!(!enabled);
         assert!(!exact_world_gamepad_left(handle, 0, 1.3));
         assert!(!exact_world_gamepad_button(handle, 0, 0, true, 1.3));
         assert!(!exact_world_gamepad_button(handle, 0, 0, false, 1.4));
@@ -382,7 +384,9 @@ fn greybox_controller_disconnect_releases_only_its_controls_through_the_c_abi() 
             None,
         );
         assert!(!handle.is_null());
-        until(|| exact_world_wants_gamepad(handle).then_some(())).expect("Grey Box accepts pads");
+        let mut enabled = false;
+        until(|| exact_world_gamepad_ready(handle, &mut enabled).then_some(())).expect("ready");
+        assert!(enabled, "Grey Box accepts pads");
         let expect = |wanted: &str| {
             until(|| take_record(handle).filter(|s| s == wanted))
                 .unwrap_or_else(|| panic!("expected {wanted}"));
@@ -404,4 +408,32 @@ fn greybox_controller_disconnect_releases_only_its_controls_through_the_c_abi() 
         expect(r#"{"jump":true,"act":false,"moving":false}"#);
         exact_world_close(handle);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_controller_snapshots_follow_mount_and_view_lifetimes() {
+    use std::process::Command;
+
+    let exe = std::env::temp_dir().join(format!("world-gamepads-{}", std::process::id()));
+    let build = Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "swift/WorldGamepads.swift",
+            "tests/swift/WorldGamepadsTests.swift",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .expect("compile Swift controller test");
+    assert!(build.success());
+    let run = Command::new(&exe)
+        .status()
+        .expect("run controller snapshots");
+    std::fs::remove_file(exe).unwrap();
+    assert!(run.success());
 }

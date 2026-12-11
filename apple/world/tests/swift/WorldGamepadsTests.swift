@@ -1,0 +1,129 @@
+// The framework's writable controller snapshots exercise the real profile mapping.
+import Foundation
+import GameController
+
+private final class World: WorldGamepadHost {
+  var enabled = false
+  var ready = false
+  var checks = 0
+  var full = false
+  var buttons: [UInt32: Set<UInt8>] = [:]
+  var axes: [UInt32: [UInt8: Float]] = [:]
+  var departures: [UInt32] = []
+  var calls = 0
+  var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
+}
+
+private func world(_ handle: OpaquePointer) -> World {
+  Unmanaged<World>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+}
+
+@MainActor func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: inout Bool) -> Bool {
+  let w = world(handle)
+  w.checks += 1
+  enabled = w.enabled
+  return w.ready
+}
+
+@MainActor func exact_world_gamepad_button(
+  _ handle: OpaquePointer, _ pad: UInt32, _ button: UInt8, _ down: Bool, _ time: Double
+) -> Bool {
+  let w = world(handle)
+  w.calls += 1
+  if w.full { return false }
+  if down {
+    w.buttons[pad, default: []].insert(button)
+  } else {
+    w.buttons[pad]?.remove(button)
+  }
+  return true
+}
+
+@MainActor func exact_world_gamepad_axis(
+  _ handle: OpaquePointer, _ pad: UInt32, _ axis: UInt8, _ value: Float, _ time: Double
+) -> Bool {
+  let w = world(handle)
+  w.calls += 1
+  if w.full { return false }
+  w.axes[pad, default: [:]][axis] = value
+  return true
+}
+
+@MainActor func exact_world_gamepad_left(_ handle: OpaquePointer, _ pad: UInt32, _ time: Double)
+  -> Bool
+{
+  let w = world(handle)
+  if w.full { return false }
+  w.buttons[pad] = nil
+  w.axes[pad] = nil
+  w.departures.append(pad)
+  return true
+}
+
+@main
+struct WorldGamepadsTests {
+  @MainActor static func main() {
+    let center = NotificationCenter()
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    a.playerIndex = .indexUnset
+    b.playerIndex = .indexUnset
+    a.extendedGamepad!.buttonA.setValue(1)
+    a.extendedGamepad!.leftThumbstick.yAxis.setValue(0.75)
+    b.extendedGamepad!.buttonB.setValue(1)
+    let first = World()
+    let second = World()
+    var off = WorldGamepadMount()
+    second.ready = true
+    precondition(!off.attachIfReady(second, center: center))
+    precondition(!off.attachIfReady(second, center: center))
+    precondition(off.input == nil && second.checks == 1)
+    var mount = WorldGamepadMount()
+    precondition(!mount.attachIfReady(first, center: center))
+    first.ready = true
+    first.enabled = true
+    second.enabled = true
+    precondition(mount.attachIfReady(first, center: center))
+    var observer = mount.input
+    mount = WorldGamepadMount()
+    observer!.setActive(true) { [a] }
+    center.post(name: .GCControllerDidConnect, object: a)
+    center.post(name: .GCControllerDidConnect, object: b)
+    observer!.sample()
+    precondition(first.buttons == [0: [0], 1: [1]])
+    precondition(first.axes[0]?[1] == -0.75 && first.calls == 3)
+    precondition(mount.attachIfReady(second, center: center))
+    let other = mount.input!
+    other.setActive(true) { [a, b] }
+    first.full = true
+    center.post(name: .GCControllerDidDisconnect, object: a)
+    precondition(second.departures == [0] && second.buttons == [1: [1]])
+    first.full = false
+    observer!.sample()
+    precondition(first.departures == [0] && first.axes.isEmpty && first.buttons == [1: [1]])
+    center.post(name: .GCControllerDidDisconnect, object: a)
+    a.extendedGamepad!.buttonA.setValue(0)
+    a.extendedGamepad!.leftThumbstick.yAxis.setValue(0)
+    a.extendedGamepad!.buttonX.setValue(1)
+    center.post(name: .GCControllerDidConnect, object: a)
+    precondition(first.buttons.count == 2 && first.buttons.values.contains([2]))
+    observer!.setActive(false)
+    precondition(first.buttons.isEmpty)
+    let calls = first.calls
+    b.extendedGamepad!.buttonB.setValue(0)
+    b.extendedGamepad!.buttonY.setValue(1)
+    center.post(name: .GCControllerDidConnect, object: b)
+    let deadline = Date().addingTimeInterval(2)
+    while second.buttons[1] != [3] && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(first.calls == calls && second.buttons[1] == [3])
+    observer!.setActive(true) { [b] }
+    precondition(first.buttons.count == 1 && first.buttons.values.contains([3]))
+    let released = { [weak observer] in observer == nil }
+    observer = nil
+    precondition(released())
+    center.post(name: .GCControllerDidDisconnect, object: b)
+    precondition(second.buttons.count == 1 && second.buttons.values.contains([2]))
+  }
+}

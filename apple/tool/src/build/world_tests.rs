@@ -729,6 +729,20 @@ return 0;
 
 #[test]
 fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
+    let mut sources = Vec::new();
+    let mut bridge = String::new();
+    attach(&root(), &BTreeMap::new(), false, &mut bridge, &mut sources);
+    assert!(sources.is_empty() && bridge.is_empty());
+    attach(
+        &root(),
+        &plant_life_worlds(),
+        false,
+        &mut bridge,
+        &mut sources,
+    );
+    assert!(sources.contains(&root().join("apple/world/swift/WorldGamepads.swift")));
+    assert!(bridge.contains("exact_world_gamepad_left"));
+
     let mut hello = String::new();
     emit_swift_hooks(&mut hello, false, None);
     assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
