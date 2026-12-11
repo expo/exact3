@@ -1,42 +1,19 @@
 //! Structural equality for a request body. Preserve each JSON number as a decimal.
-use serde::de::{Error as _, MapAccess, Visitor};
-use serde::Deserializer;
-use serde_json::{value::RawValue, Value};
+use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
 
 #[derive(Debug)]
 pub enum Error {
-    Invalid(serde_json::Error),
+    Invalid(String),
     Unsupported(&'static str),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(e) => e.fmt(f),
+            Self::Invalid(e) => f.write_str(e),
             Self::Unsupported(message) => f.write_str(message),
         }
-    }
-}
-
-struct Fields;
-
-impl<'de> Visitor<'de> for Fields {
-    type Value = BTreeMap<String, &'de RawValue>;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an object with distinct member names")
-    }
-
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-        let mut fields = BTreeMap::new();
-        while let Some((key, value)) = map.next_entry::<String, &RawValue>()? {
-            if fields.contains_key(&key) {
-                return Err(M::Error::custom(format!("duplicate JSON member {key:?}")));
-            }
-            fields.insert(key, value);
-        }
-        Ok(fields)
     }
 }
 
@@ -49,51 +26,196 @@ pub enum Body {
 }
 
 impl Body {
-    pub fn read(raw: &RawValue, depth: u32) -> Result<Self, Error> {
+    pub fn parse(input: &str) -> Result<Self, Error> {
+        let mut p = Parser {
+            bytes: input.as_bytes(),
+            pos: 0,
+        };
+        let value = p.value(0)?;
+        p.ws();
+        if p.pos != p.bytes.len() {
+            return Err(Error::Invalid(
+                "trailing characters after JSON value".into(),
+            ));
+        }
+        Ok(value)
+    }
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn value(&mut self, depth: u32) -> Result<Body, Error> {
         if depth > 128 {
             return Err(Error::Unsupported(
                 "the request check supports JSON nested up to 128 levels",
             ));
         }
-        let s = raw.get();
-        let next = |v| Self::read(v, depth + 1);
-        match s.as_bytes()[0] {
-            b'{' => {
-                let fields = serde_json::Deserializer::from_str(s)
-                    .deserialize_map(Fields)
-                    .map_err(Error::Invalid)?;
-                fields
-                    .into_iter()
-                    .map(|(k, v)| Ok((k, next(v)?)))
-                    .collect::<Result<_, _>>()
-                    .map(Self::Object)
+        self.ws();
+        let &b = self
+            .bytes
+            .get(self.pos)
+            .ok_or_else(|| Error::Invalid("EOF while parsing a JSON value".into()))?;
+        match b {
+            b'{' => self.object(depth),
+            b'[' => self.array(depth),
+            b'"' => self.string().map(|s| Body::Scalar(Value::String(s))),
+            b'-' | b'0'..=b'9' => self.number(),
+            b't' => self.literal(b"true", Value::Bool(true)),
+            b'f' => self.literal(b"false", Value::Bool(false)),
+            b'n' => self.literal(b"null", Value::Null),
+            _ => Err(Error::Invalid(format!(
+                "unexpected byte {:?} in JSON",
+                b as char
+            ))),
+        }
+    }
+
+    fn literal(&mut self, word: &[u8], val: Value) -> Result<Body, Error> {
+        if self.bytes.get(self.pos..self.pos + word.len()) == Some(word) {
+            self.pos += word.len();
+            Ok(Body::Scalar(val))
+        } else {
+            Err(Error::Invalid("invalid JSON literal".into()))
+        }
+    }
+
+    fn string(&mut self) -> Result<String, Error> {
+        let start = self.pos;
+        self.pos += 1;
+        let mut escaped = false;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            self.pos += 1;
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                let raw = std::str::from_utf8(&self.bytes[start..self.pos])
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                return serde_json::from_str::<String>(raw)
+                    .map_err(|e| Error::Invalid(e.to_string()));
             }
-            b'[' => {
-                let items: Vec<&RawValue> = serde_json::from_str(s).map_err(Error::Invalid)?;
-                items
-                    .into_iter()
-                    .map(next)
-                    .collect::<Result<_, _>>()
-                    .map(Self::Array)
+        }
+        Err(Error::Invalid("unterminated JSON string".into()))
+    }
+
+    fn number(&mut self) -> Result<Body, Error> {
+        let start = self.pos;
+        if self.bytes.get(self.pos) == Some(&b'-') {
+            self.pos += 1;
+        }
+        match self.bytes.get(self.pos) {
+            Some(b'0') => self.pos += 1,
+            Some(b'1'..=b'9') => {
+                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
             }
-            b'-' | b'0'..=b'9' => decimal(s),
-            _ => serde_json::from_str(s)
-                .map(Self::Scalar)
-                .map_err(Error::Invalid),
+            _ => return Err(Error::Invalid("invalid JSON number".into())),
+        }
+        if self.bytes.get(self.pos) == Some(&b'.') {
+            self.pos += 1;
+            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                return Err(Error::Invalid("invalid JSON fraction".into()));
+            }
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                return Err(Error::Invalid("invalid JSON exponent".into()));
+            }
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        decimal(raw)
+    }
+
+    fn array(&mut self, depth: u32) -> Result<Body, Error> {
+        self.pos += 1;
+        self.ws();
+        let mut items = Vec::new();
+        if self.bytes.get(self.pos) == Some(&b']') {
+            self.pos += 1;
+            return Ok(Body::Array(items));
+        }
+        loop {
+            items.push(self.value(depth + 1)?);
+            self.ws();
+            match self.bytes.get(self.pos) {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(Body::Array(items));
+                }
+                _ => return Err(Error::Invalid("expected ',' or ']' in JSON array".into())),
+            }
+        }
+    }
+
+    fn object(&mut self, depth: u32) -> Result<Body, Error> {
+        self.pos += 1;
+        self.ws();
+        let mut fields = BTreeMap::new();
+        if self.bytes.get(self.pos) == Some(&b'}') {
+            self.pos += 1;
+            return Ok(Body::Object(fields));
+        }
+        loop {
+            self.ws();
+            if self.bytes.get(self.pos) != Some(&b'"') {
+                return Err(Error::Invalid("expected string key in JSON object".into()));
+            }
+            let key = self.string()?;
+            if fields.contains_key(&key) {
+                return Err(Error::Invalid(format!("duplicate JSON member {key:?}")));
+            }
+            self.ws();
+            if self.bytes.get(self.pos) != Some(&b':') {
+                return Err(Error::Invalid("expected ':' after JSON object key".into()));
+            }
+            self.pos += 1;
+            let val = self.value(depth + 1)?;
+            fields.insert(key, val);
+            self.ws();
+            match self.bytes.get(self.pos) {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(Body::Object(fields));
+                }
+                _ => return Err(Error::Invalid("expected ',' or '}' in JSON object".into())),
+            }
         }
     }
 }
 
 /// Parse an optional expected JSON body string (`None` expects an empty HTTP body).
 pub fn parse_expected(body: Option<&str>) -> Result<Option<Body>, String> {
-    body.map(|text| {
-        Body::read(
-            serde_json::from_str(text).map_err(|e| format!("expected JSON body: {e}"))?,
-            0,
-        )
-        .map_err(|e| format!("expected JSON body: {e}"))
-    })
-    .transpose()
+    body.map(|text| Body::parse(text).map_err(|e| format!("expected JSON body: {e}")))
+        .transpose()
 }
 
 /// Compare an expected HTTP method, URL, and optional JSON body against released work.
@@ -115,10 +237,10 @@ pub fn matches_request(
             if body.is_empty() {
                 return Ok(matches!(expected, Body::Scalar(Value::Null)));
             }
-            let Ok(raw) = serde_json::from_slice::<&RawValue>(body) else {
+            let Ok(text) = std::str::from_utf8(body) else {
                 return Ok(false);
             };
-            match Body::read(raw, 0) {
+            match Body::parse(text) {
                 Ok(value) => Ok(&value == expected),
                 Err(Error::Invalid(_)) => Ok(false),
                 Err(other) => Err(other.to_string()),

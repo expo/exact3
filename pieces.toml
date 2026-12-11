@@ -392,6 +392,7 @@ grow = [
     [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
     [33, "Run a component file's own tests standalone with `exact test <file>` within its enclosing app, refusing what it cannot run for its own cause, with its end-to-end checks and refusal seeds (LLP 1191 S4b); 34 lines, one of them in main's unused line."],
     [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
+    [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
 ]
 
 [[piece]]
