@@ -26,6 +26,9 @@ extension SessionView {
     #if ALERTS
       dialogues.setTestIdentifier(id, identifier)
     #endif
+    #if NAV_CHROME
+      updateChromeBarItemTestIdentifier(id, identifier)
+    #endif
     updateTabBarTestIdentifierHook(self, id, identifier)
     guard let view = views[id] else { return }
     guard view.accessibilityIdentifier != identifier else { return }

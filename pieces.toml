@@ -344,6 +344,7 @@ grow = [
   [84, "Expose shared single-archive Core-product builder helpers (CoreArchivePlan, core_archive_recipe, build_target_core_archive) in apple/tool and unmask Core scroll_quiet in apple/inputs (LLP 1252)."],
   [12, "Share openKeyboardMinY across ScreenController.keyboardAdjustedArea and FoldHost.sampleKeyboardHeight so closed keyboardLayoutGuide frames resting on the bottom safe area never clip cover viewports or report nonzero keyboard height (P11)."],
   [121, "Propagate enclosing Table::ColourScope accent-color and color-scheme onto UITabBarController and UITabBar tintColor in apple/tabs/TabBarHost.swift without leaking tablist-local scopes into adopted routes (P1, P9)."],
+  [264, "Project Table::ChromeItem leading/trailing header buttons into cached UINavigationItem bar buttons with exact_snapshot_accepts_target eligibility gating, scoped route invalidation, modal retry sync, length-prefixed wire decoding, and TestIdentifiers propagation across apple/{swift,src}."],
 ]
 
 [[piece]]
@@ -535,6 +536,7 @@ grow = [
   [329, "Admit app.forma family tokens, custom font stacks, and declared font faces in core-plan/core-link, emit TextStyle.family, map custom stacks in core-layout, and serialize shared font-stacks.json with plan_uses_custom_fonts/plan_uses_font_typography predicates (LLP 1019)."],
   [91, "Add literal_colours threading through exact_core_link::emit_native_with_colours and exact_no_scene_colours cfg gating in engine/core-engine and engine/core-plan (LLP 1252 D2.2)."],
   [8, "Add plan_uses_color_scheme and --has-color-scheme CLI check in engine/core-link so Android hybrid enables exact_scene_admission only when a plan declares color-scheme."],
+  [146, "Emit Table::ChromeItem rows with length-prefixed specs, ancestor outlet navigationBack resolution, modal-stack pushed tracking, commandfor/popovertarget opens detection, and multi-text label joining in engine/core-engine."],
 ]
 
 [[piece]]

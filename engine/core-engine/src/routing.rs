@@ -172,6 +172,9 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         routes.splits(),
         geom,
     );
+    #[cfg(exact_native)]
+    let mut modal_group_counts: alloc::collections::BTreeMap<u32, u32> =
+        alloc::collections::BTreeMap::new();
     let visits = router.tabs.iter().flat_map(|t| t.stack.iter());
     for (order, (item, visit)) in projected.iter().zip(visits).enumerate() {
         let presentation = scene_presentation(item.presentation) as u32;
@@ -199,8 +202,16 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                     0
                 };
             }
-            if modal_group == 0 && selected.map_or(order > 0, |_| item.order > 0) {
-                entries.pushed.insert(item.visit_id);
+            if modal_group == 0 {
+                if selected.map_or(order > 0, |_| item.order > 0) {
+                    entries.pushed.insert(item.visit_id);
+                }
+            } else {
+                let count = modal_group_counts.entry(modal_group).or_insert(0);
+                if *count > 0 {
+                    entries.pushed.insert(item.visit_id);
+                }
+                *count += 1;
             }
         }
         entries.rows.insert(item.visit_id, (row, visit.url.clone()));

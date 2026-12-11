@@ -5,7 +5,8 @@
 applier_lines = 9000
 # Opt-in native drag-to-reorder in GestureBridge.swift (LLP 1215.004), multi-window/split host Swift (LLP 1212.003), and opt-in Tier-2 CoreText glyph rendering + on-device Stress Lab in GlyphTextView.swift and Tier2StressLab.swift (LLP 1186.003 D4) take total Swift lines to 12,753 while applier_lines stays under 8,000.
 # Opt-in Links.swift video hooks in Applier/ApplierApply/RowRecycle (LLP 1042, P9; implementation in apple/video/VideoView.swift) and iOS/iPadOS list-scrolling fast paths (LLP 1250.000: SceneScroll focus pruning, standalone layer action suppression, programmatic quiet-band settle, and bundled asset LRU caching) take swift_lines past 13,000, taking the documented +500 step to 13,500 while applier_lines stays under 8,500.
-swift_lines = 13500
+# Native navigation bar ChromeItem projection (UIBarButtonItem caching, modal chrome sync, and TestIdentifiers propagation in Chrome.swift/Navigation.swift/TestIdentifiers.swift) plus shared openKeyboardMinY and FontsHost hooks take swift_lines past 13,500, taking the documented +500 step to 14,000.
+swift_lines = 14000
 
 [device.hello]
 owed = 3781968

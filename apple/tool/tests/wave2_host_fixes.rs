@@ -1192,3 +1192,281 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         "W1 seeded Style.swift omitting rounded corner clipping MUST fail"
     );
 }
+
+const CHROME_BAR_ITEMS_HARNESS: &str = r##"
+import Foundation
+import UIKit
+
+enum SceneTable: UInt32 {
+  case chrome = 1
+  case chromeitem = 2
+  case covered = 3
+}
+
+struct ExactSceneEntry {
+  var visit: UInt64
+  var node: UInt32
+  var outlet: UInt32
+  var column: UInt32
+}
+
+struct ExactSceneChrome {
+  var node: UInt32
+  var bar: UInt32
+  var mode: UInt32
+  var large: UInt32
+  var scroll: UInt32
+  var header: UInt32
+}
+
+struct ExactSceneChromeItem {
+  var node: UInt32
+  var route: UInt32
+  var header: UInt32
+  var ordinal: UInt32
+  var flags: UInt32
+}
+
+struct ExactSceneCovered {
+  var node: UInt32
+  var whole: UInt32
+}
+
+struct ExactSceneNode {
+  var node: UInt32
+  var generation: UInt32
+}
+
+final class FakeSideStore {
+  var texts: [UInt64: String] = [:]
+}
+
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
+  var count = 0
+  guard let ptr = read(&count), count > 0 else { return "" }
+  return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+}
+
+func exact_snapshot_side_text(
+  _ raw: UnsafeMutableRawPointer?,
+  _ table: UInt32,
+  _ key: UInt64,
+  _ len: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? {
+  guard let raw else {
+    len.pointee = 0
+    return nil
+  }
+  let store = Unmanaged<FakeSideStore>.fromOpaque(raw).takeUnretainedValue()
+  let composite = (UInt64(table) << 32) | key
+  let s = store.texts[composite] ?? ""
+  let bytes = Array(s.utf8)
+  len.pointee = bytes.count
+  let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: max(1, bytes.count))
+  if !bytes.isEmpty { buf.initialize(from: bytes, count: bytes.count) }
+  return UnsafePointer(buf)
+}
+
+final class Snapshot {
+  let store = FakeSideStore()
+  var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(store).toOpaque() }
+  var kids: [UInt32: [UInt32]] = [:]
+  var chromes: [UInt32: ExactSceneChrome] = [:]
+  var chromeItems: [UInt32: ExactSceneChromeItem] = [:]
+  var covered: [UInt32: ExactSceneCovered] = [:]
+  var blockedTargets: Set<UInt32> = []
+
+  func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
+  func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(node: id, generation: 7) }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !blockedTargets.contains(id) }
+  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    switch table {
+    case .chrome: return chromes[id] as? T
+    case .chromeitem: return chromeItems[id] as? T
+    case .covered: return covered[id] as? T
+    }
+  }
+}
+
+final class FakeModals {
+  var navigation: [UInt32: UINavigationController] = [:]
+}
+
+final class SessionView: UIView {
+  var snapshot: Snapshot?
+  var viewportOutlet: UInt32? = 1
+  var navigation: [UInt32: UINavigationController] = [:]
+  var controllers: [UInt64: UIViewController] = [:]
+  var views: [UInt32: UIView] = [:]
+  let modals = FakeModals()
+  var entriesByOutlet: [UInt32: [ExactSceneEntry]] = [:]
+  var pressed: [(UInt32, UInt32)] = []
+
+  func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
+  func modalEntryGroups() -> [(group: UInt32, outlet: UInt32, presentation: Int, entries: [ExactSceneEntry])] { [] }
+  func splitColumnNav(_ outlet: UInt32, _ col: UInt32) -> UINavigationController? { nil }
+  func allowZeroScrollSeed() -> Bool { false }
+  func worked(_ name: String, _ id: UInt32) {}
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
+    pressed.append((node, generation))
+  }
+}
+
+@main
+@MainActor
+struct ChromeBarItemsMain {
+  static func check(_ cond: Bool, _ msg: String) {
+    if !cond {
+      fputs("FAIL: \(msg)\n", stderr)
+      exit(2)
+    }
+  }
+
+  static func main() {
+    let session = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let snap = Snapshot()
+    session.snapshot = snap
+
+    let rootVC = UIViewController()
+    let detailVC = UIViewController()
+    let nav = UINavigationController(rootViewController: rootVC)
+    nav.setViewControllers([rootVC, detailVC], animated: false)
+    session.navigation[1] = nav
+    session.controllers[1] = rootVC
+    session.controllers[2] = detailVC
+    session.entriesByOutlet[1] = [
+      ExactSceneEntry(visit: 1, node: 10, outlet: 1, column: 0),
+      ExactSceneEntry(visit: 2, node: 20, outlet: 1, column: 0),
+    ]
+
+    // Detail route (node 20) has header (node 21) -> [leading 22, trailing 23 ("Restore"), trailing 24 (gear)]
+    let headerView = UIView()
+    session.views[21] = headerView
+    snap.kids[21] = [22, 23, 24]
+    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 0, mode: 0, large: 0, scroll: 0, header: 21)
+    snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
+    snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Detail"
+    snap.chromeItems[22] = ExactSceneChromeItem(node: 22, route: 20, header: 21, ordinal: 0, flags: 0)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 22] = "4:Edit0:4:Edit"
+    snap.chromeItems[23] = ExactSceneChromeItem(node: 23, route: 20, header: 21, ordinal: 0, flags: 1)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 23] = "7:Restore0:0:"
+    snap.chromeItems[24] = ExactSceneChromeItem(node: 24, route: 20, header: 21, ordinal: 1, flags: 1)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 24] = "0:9:gearshape8:Settings"
+
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
+    check(detailVC.title == "Detail", "native title must match header heading")
+
+    // Leading item supplements Back button.
+    check(detailVC.navigationItem.leftItemsSupplementBackButton, "leading items must supplement Back button")
+    let leftItems = detailVC.navigationItem.leftBarButtonItems ?? []
+    check(leftItems.count == 1 && leftItems[0].title == "Edit", "expected 1 leading item 'Edit', got \(leftItems.count)")
+
+    // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
+    // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).
+    let rightItems = detailVC.navigationItem.rightBarButtonItems ?? []
+    check(rightItems.count == 2, "expected 2 rightBarButtonItems, got \(rightItems.count)")
+    check(rightItems[0].accessibilityLabel == "Settings", "rightmost item must be Settings, got \(String(describing: rightItems[0].accessibilityLabel))")
+    check(rightItems[0].image != nil, "SF Symbol trailing button must carry UIImage")
+    check(rightItems[1].title == "Restore", "second-from-right item must be Restore, got \(String(describing: rightItems[1].title))")
+
+    // Re-applying with unchanged spec keeps exact UIBarButtonItem instances (P1).
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(
+      detailVC.navigationItem.rightBarButtonItems?[1] === rightItems[1],
+      "unchanged ChromeItem must reuse UIBarButtonItem instance"
+    )
+
+    // Test identifier updates propagate live onto projected UIBarButtonItems after apply.
+    session.updateChromeBarItemTestIdentifier(23, "restore-btn")
+    check(
+      rightItems[1].accessibilityIdentifier == "restore-btn",
+      "updateChromeBarItemTestIdentifier must update projected UIBarButtonItem"
+    )
+
+    // Triggering the UIAction on Restore dispatches press on node 23 (gen 7).
+    rightItems[1].primaryAction?.performWithSender(nil, target: nil)
+    check(
+      session.pressed.count == 1 && session.pressed[0].0 == 23 && session.pressed[0].1 == 7,
+      "tapping Restore UIBarButtonItem must dispatch press on node 23; got \(session.pressed)"
+    )
+
+    // Ineligible (e.g. inert) target is refused before dispatchPress.
+    snap.blockedTargets.insert(23)
+    rightItems[1].primaryAction?.performWithSender(nil, target: nil)
+    check(
+      session.pressed.count == 1,
+      "ineligible target must NOT dispatch press"
+    )
+
+    // Scoped itemRoutes update updates only the affected route's buttons without changed=true.
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 23] = "9:Restoring0:0:"
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(
+      detailVC.navigationItem.rightBarButtonItems?[1].title == "Restoring",
+      "scoped itemRoutes update must update Restore title to Restoring"
+    )
+
+    // When bar is hidden (bar == 2), bar button items are cleared and header becomes visible.
+    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)
+    snap.covered.removeValue(forKey: 21)
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(!headerView.isHidden, "header view must unhide when Covered row is removed")
+    check(detailVC.navigationItem.rightBarButtonItems == nil, "hidden bar must clear rightBarButtonItems")
+    check(detailVC.navigationItem.leftBarButtonItems == nil, "hidden bar must clear leftBarButtonItems")
+
+    print("CHROME_BAR_ITEMS_PASSED")
+    exit(0)
+  }
+}
+"##;
+
+#[test]
+fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
+    let chrome_src = fs::read_to_string(repo_root().join("apple/swift/Chrome.swift")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let chrome_path = tmp.path().join("Chrome.swift");
+    let harness_path = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("chrome_bar_items");
+
+    fs::write(&chrome_path, &chrome_src).unwrap();
+    fs::write(&harness_path, CHROME_BAR_ITEMS_HARNESS).unwrap();
+    compile_swift(&[&chrome_path, &harness_path], &[], &bin);
+
+    let seeded_chrome = chrome_src.replacen(
+        "applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)",
+        "let _ = (c, entry.node, r, s)",
+        2,
+    );
+    assert_ne!(
+        seeded_chrome, chrome_src,
+        "W1 Chrome bar items seed anchor must exist"
+    );
+    let seeded_path = tmp.path().join("ChromeSeed.swift");
+    let seeded_bin = tmp.path().join("chrome_bar_items_seed");
+    fs::write(&seeded_path, &seeded_chrome).unwrap();
+    compile_swift(&[&seeded_path, &harness_path], &[], &seeded_bin);
+
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no simulator runtime; verified compilation only");
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(
+        res.status.success() && stdout.contains("CHROME_BAR_ITEMS_PASSED"),
+        "Chrome bar items test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let seeded_res = run_on_sim(&sim, &seeded_bin);
+    assert!(
+        !seeded_res.status.success(),
+        "W1 seeded Chrome.swift omitting applyChromeBarItems MUST fail"
+    );
+    let seeded_err = String::from_utf8_lossy(&seeded_res.stderr);
+    assert!(
+        seeded_err.contains("leading items must supplement Back button")
+            || seeded_err.contains("expected 1 leading item"),
+        "unexpected Chrome bar items seed stderr: {seeded_err}"
+    );
+}

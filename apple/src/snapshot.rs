@@ -179,6 +179,24 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
     (*raw.cast::<Held>()).scene.inert(node)
 }
+
+/// # Safety
+/// Consumer is live. Whether `node` at `generation` is currently an eligible interactive
+/// target under `Snapshot::accepts_target` (skipping a projected native bar's own cover while
+/// enforcing authored `inert`, open modals, disabled flags, and other covers).
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_accepts_target(
+    raw: *const c_void,
+    node: u32,
+    generation: u32,
+) -> bool {
+    let scene = &(*raw.cast::<Held>()).scene;
+    scene.accepts_target(&exact_scene::Target::new(
+        scene.header.revision,
+        node,
+        generation,
+    ))
+}
 /// # Safety
 /// Consumer and count are live; elements are borrowed until next apply.
 #[no_mangle]
@@ -435,6 +453,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(exact_scene::Table::Chrome) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Chrome>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::ChromeItem) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::ChromeItem>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
         Some(exact_scene::Table::Dialog) => (*raw.cast::<Held>())

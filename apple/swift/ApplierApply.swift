@@ -213,6 +213,16 @@ extension SessionView {
       }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
+    #if NAV_CHROME
+      var removedChromeItemRoutes = Set<UInt32>()
+      for r in revision.removals where r.table == SceneTable.chromeitem.rawValue {
+        if let oldItem: ExactSceneChromeItem = snapshot.row(
+          UInt32(truncatingIfNeeded: r.key), .chromeitem)
+        {
+          removedChromeItemRoutes.insert(oldItem.route)
+        }
+      }
+    #endif
     #if SCROLL && VIEWPORT && NAV_CHROME
       let insetBarChanges =
         revision.chrome.compactMap {
@@ -569,7 +579,9 @@ extension SessionView {
       let chromeChanged =
         navChanged || !replaced.isEmpty || !revision.chrome.isEmpty
         || revision.removals.contains { $0.table == SceneTable.chrome.rawValue }
-      applyNavigationChrome(changed: chromeChanged, coverage: coverage)
+      var itemRoutes = removedChromeItemRoutes
+      for row in revision.chrome_items { itemRoutes.insert(row.route) }
+      applyNavigationChrome(changed: chromeChanged, coverage: coverage, itemRoutes: itemRoutes)
     #endif
     #if VIEWPORT
       fitViewport(cover: cover)

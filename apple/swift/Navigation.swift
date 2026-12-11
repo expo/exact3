@@ -279,6 +279,9 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     installing = true
     defer { installing = false }
     presentModals(desired)
+    #if NAV_CHROME
+      applyModalChrome()
+    #endif
   }
   private func modalGroup(for controller: UIPresentationController) -> UInt32? {
     modals.group(of: controller.presentedViewController)

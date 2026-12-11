@@ -19,6 +19,8 @@ struct NavNode {
     children: Vec<u32>,
     name: Option<String>,
     scrolls: bool,
+    disabled: bool,
+    symbol: Option<String>,
 }
 
 #[derive(Clone)]
@@ -36,6 +38,8 @@ pub(super) struct NavUpdate {
     children: Option<Vec<u32>>,
     name: Option<String>,
     scrolls: bool,
+    disabled: bool,
+    symbol: Option<String>,
     route: Option<NavRoute>,
 }
 
@@ -81,6 +85,23 @@ impl Navigation {
         let bar = props_read
             .owned(StringProperty::NavigationBar)
             .map_err(|e| format!("{e:?}"))?;
+        let disabled = props_read
+            .carried()
+            .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
+        let symbol = props_read
+            .owned(StringProperty::ImageSource)
+            .map_err(|e| format!("{e:?}"))?
+            .and_then(|src| {
+                src.strip_prefix("symbol:")
+                    .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
+            });
+        let has_popover = props_read
+            .carried()
+            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
+        let opens = props_read.carried().is_some_and(|c| {
+            matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
+                || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
+        });
         let node_type = NodeType::from_wire(site.node_type).expect("admitted node kind");
         let facts = fact::from_attrs(fact::BarAttrs {
             node_type: Some(node_type),
@@ -89,14 +110,14 @@ impl Navigation {
             control_type: Some(control),
             semantic_tag: semantic_tag.as_deref(),
             has_href,
-            has_popover: false,
+            has_popover,
             id: None,
             navigation_bar: bar.as_deref(),
             display_none: host.row.layout.is_some_and(|l| l.display == Display::None),
             authored_appearance_none: host.row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
-            disabled: false,
+            disabled,
             press: site.press,
-            opens: false,
+            opens,
             back: None,
         });
         let name = props_read
@@ -135,6 +156,8 @@ impl Navigation {
             children,
             name,
             scrolls: matches!(node_type, NodeType::ScrollView | NodeType::List),
+            disabled,
+            symbol,
             route,
         })
     }
@@ -174,6 +197,8 @@ impl Navigation {
                 children,
                 name: update.name,
                 scrolls: update.scrolls,
+                disabled: update.disabled,
+                symbol: update.symbol,
             },
         );
         match update.route {
@@ -208,6 +233,7 @@ impl Navigation {
         pushed: &BTreeSet<u64>,
     ) -> Result<(), String> {
         sides.chrome.clear();
+        sides.chrome_items.clear();
         sides.covered.clear();
         for r in self.routes.values() {
             let mut scroll = 0;
@@ -242,13 +268,45 @@ impl Navigation {
                     }
                 }
             }
-            let tree = RouteTree(&self.nodes, r.back.as_deref());
-            let shape = header_bar(&tree, r.node, true);
+            // Resolve the nearest enclosing `navigationBack` selector along this route's own
+            // ancestor chain (e.g. its outlet `<main navigationBack="back">`) without leaking
+            // selectors across unrelated outlets.
+            let ancestor_back = if r.back.as_deref().is_some_and(|s| !s.is_empty()) {
+                None
+            } else {
+                let mut found = None;
+                let mut cur = numbers
+                    .resolve(reader, r.node)
+                    .and_then(|slot| reader.get(slot))
+                    .and_then(|row| row.layout)
+                    .and_then(|l| l.parent);
+                while let Some(slot) = cur {
+                    let Some(row) = reader.get(slot) else {
+                        break;
+                    };
+                    if let Ok(Some(back)) = row.properties.owned(StringProperty::NavigationBack) {
+                        if !back.is_empty() {
+                            found = Some(back);
+                            break;
+                        }
+                    }
+                    cur = row.layout.and_then(|l| l.parent);
+                }
+                found
+            };
+            let route_back = r
+                .back
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(ancestor_back.as_deref());
+            let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
+            let shape = header_bar(&tree, r.node, pushed);
             let bar = Bar::of(r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let title = shape
+                .as_ref()
                 .and_then(|s| s.heading)
                 .and_then(|h| sides.texts.get(&u64::from(h)))
                 .map(|(_, s)| exact_text::whitespace::collapse_normal(s))
@@ -256,6 +314,41 @@ impl Navigation {
                 .map_or_else(String::new, |collapsed| collapsed.into_owned());
             if header != 0 && bar != Bar::Hidden as u32 {
                 side(sides, exact_scene::Covered::new(header, 1));
+                if let Some(shape) = &shape {
+                    let mut emit_items = |ids: &[u32], trailing: bool| {
+                        for (ordinal, &item_id) in ids.iter().enumerate() {
+                            let Some(nav_node) = self.nodes.get(&item_id) else {
+                                continue;
+                            };
+                            if nav_node.facts & (fact::PRESS | fact::OPENS | fact::DISABLED) == 0 {
+                                continue;
+                            }
+                            let (item_title, item_symbol, item_label) =
+                                self.chrome_item_spec(item_id, sides);
+                            if item_title.is_empty()
+                                && item_symbol.is_empty()
+                                && item_label.is_empty()
+                            {
+                                continue;
+                            }
+                            let flags = u32::from(trailing) | (u32::from(nav_node.disabled) << 1);
+                            let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
+                            insert(
+                                sides,
+                                exact_scene::ChromeItem::new(
+                                    item_id,
+                                    r.node,
+                                    header,
+                                    ordinal as u32,
+                                    flags,
+                                ),
+                                spec,
+                            );
+                        }
+                    };
+                    emit_items(&shape.leading, false);
+                    emit_items(&shape.trailing, true);
+                }
             }
             insert(
                 sides,
@@ -265,6 +358,55 @@ impl Navigation {
         }
         Ok(())
     }
+
+    fn chrome_item_spec(&self, node: u32, sides: &Sides) -> (String, String, String) {
+        let label = sides
+            .labels
+            .get(&u64::from(node))
+            .map(|(_, s)| exact_text::whitespace::collapse_normal(s).into_owned())
+            .unwrap_or_default();
+        let mut texts: Vec<String> = Vec::new();
+        let mut symbol = String::new();
+        let mut stack = vec![node];
+        while let Some(cur) = stack.pop() {
+            if let Some(nav_node) = self.nodes.get(&cur) {
+                if nav_node.facts & (fact::HIDDEN | fact::LAYER) != 0 {
+                    continue;
+                }
+                if symbol.is_empty() {
+                    if let Some(sym) = &nav_node.symbol {
+                        if !sym.is_empty() {
+                            symbol = sym.clone();
+                        }
+                    }
+                }
+                if let Some((_, text)) = sides.texts.get(&u64::from(cur)) {
+                    let collapsed = exact_text::whitespace::collapse_normal(text);
+                    if !collapsed.is_empty() {
+                        texts.push(collapsed.into_owned());
+                    }
+                }
+                for &child in nav_node.children.iter().rev() {
+                    stack.push(child);
+                }
+            }
+        }
+        (texts.join(" "), symbol, label)
+    }
+}
+
+/// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><llen>:<label>`) so
+/// arbitrary authored text (including `U+0000`) round-trips unambiguously across the scene wire.
+fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
+    format!(
+        "{}:{}{}:{}{}:{}",
+        title.len(),
+        title,
+        symbol.len(),
+        symbol,
+        label.len(),
+        label
+    )
 }
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
 pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {

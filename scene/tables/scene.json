@@ -2481,6 +2481,44 @@
       ]
     },
     {
+      "name": "ChromeItem",
+      "rows": "chrome_items",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "route",
+          "u32"
+        ],
+        [
+          "header",
+          "u32"
+        ],
+        [
+          "ordinal",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "spec",
+          "str"
+        ]
+      ],
+      "rules": {
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+      }
+    },
+    {
       "name": "ViewportFit",
       "rows": "viewports",
       "feature": "native",
@@ -3363,8 +3401,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 31,
-  "admission_version": 32,
+  "native_version": 33,
+  "admission_version": 34,
   "field_traits": {
     "content": [
       [
@@ -3741,8 +3779,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 109,
-  "native_vector_version": 117,
-  "admission_vector_version": 118,
+  "native_vector_version": 119,
+  "admission_vector_version": 120,
   "vector_kinds": [
     {
       "name": "Svg",

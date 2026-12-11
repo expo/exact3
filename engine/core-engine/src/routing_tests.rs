@@ -556,3 +556,147 @@ fn links_without_the_bar_of_their_plan_are_refused() {
     let barred = contract::compile(&UNROUTED.replace("BARRED", "true")).unwrap();
     let _ = product::<NO_BAR>(&barred);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn pushed_route_header_projects_chrome_items_and_accepts_press_under_covered_header() {
+    // Note: <main> deliberately omits `navigationKey` and declares only `navigationBack="back"`
+    // to verify ancestor outlet back resolution (without needing a global route scan).
+    let source = r##"
+routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state actions = 0
+  state restored = 0
+  action openDetail:
+    nav = push(nav, path("detail"))
+  action goBack:
+    nav = back(nav)
+  action runAction:
+    actions = actions + 1
+  action runRestore:
+    restored = restored + 1
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationBar="auto":
+            header:
+              h1 "Home"
+              button press=runAction aria-label="Settings":
+                image "symbol:sf/gear" width=20 height=20
+            button press=openDetail testId="open-detail":
+              text "Open Detail"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` navigationBar="auto":
+            header:
+              button id="back" press=goBack aria-label="Back":
+                text "Back"
+              h2 "Detail"
+              button press=runRestore testId="restore":
+                text "Restore"
+                text "All"
+              button press=runAction aria-label="Settings" testId="settings":
+                image "symbol:sf/gearshape" width=20 height=20
+            text `Actions:${actions} Restored:${restored}`
+"##;
+    let plan = contract::compile(source).unwrap();
+    let (mut h, _) = host(&plan);
+    // Home route emits its trailing Settings ChromeItem (length-prefixed encoding).
+    let home_items: Vec<_> = h
+        .scene
+        .all_reading_order()
+        .into_iter()
+        .filter_map(|id| {
+            h.scene
+                .row::<exact_scene::ChromeItem>(id)
+                .map(|(row, spec)| (*row, spec.clone()))
+        })
+        .collect();
+    assert_eq!(home_items.len(), 1, "home header trailing button emitted");
+    assert_eq!(home_items[0].0.flags & 1, 1, "trailing flag set");
+    assert_eq!(home_items[0].1, "0:4:gear8:Settings");
+
+    // Push Detail route: back button (id="back") is omitted because platform Back stands for it
+    // (resolved via ancestor `<main navigationBack="back">`); both trailing buttons ("Restore All"
+    // joined across children, and Settings symbol) are emitted in order and remain pressable
+    // despite Covered(header, 1).
+    h.apply(&Op::Press("open-detail"));
+    assert!(h.apply(&Op::Take).starts_with("taken"));
+    assert!(h.apply(&Op::Present).contains("Accepted"));
+
+    let detail_chrome = h
+        .scene
+        .all_reading_order()
+        .into_iter()
+        .filter_map(|id| {
+            h.scene
+                .row::<exact_scene::Chrome>(id)
+                .map(|(row, title)| (*row, title.clone()))
+        })
+        .find(|(_, title)| title == "Detail")
+        .expect("Detail Chrome row");
+    assert_eq!(detail_chrome.0.bar, 0, "Header bar projected");
+    assert_eq!(
+        h.scene
+            .row::<exact_scene::Covered>(detail_chrome.0.header)
+            .map(|(c, _)| c.whole),
+        Some(1),
+        "Detail header is covered by native UINavigationBar"
+    );
+
+    let mut detail_items: Vec<_> = h
+        .scene
+        .all_reading_order()
+        .into_iter()
+        .filter_map(|id| {
+            h.scene
+                .row::<exact_scene::ChromeItem>(id)
+                .filter(|(r, _)| r.route == detail_chrome.0.node)
+                .map(|(r, spec)| (*r, spec.clone()))
+        })
+        .collect();
+    detail_items.sort_by_key(|(r, _)| r.ordinal);
+    assert_eq!(
+        detail_items.len(),
+        2,
+        "pushed route emits only trailing buttons (platform Back replaces id=back): {detail_items:?}"
+    );
+    assert_eq!(detail_items[0].0.flags & 1, 1);
+    assert_eq!(detail_items[0].1, "11:Restore All0:0:");
+    assert_eq!(detail_items[1].0.flags & 1, 1);
+    assert_eq!(detail_items[1].1, "0:9:gearshape8:Settings");
+
+    // Both ChromeItem buttons must pass Snapshot::accepts_target despite Covered(header, 1).
+    for (row, _) in &detail_items {
+        let gen = h.scene.item(row.node).unwrap().node.generation;
+        assert!(
+            h.scene.accepts_target(&exact_scene::Target::new(
+                h.scene.header.revision,
+                row.node,
+                gen
+            )),
+            "ChromeItem {} under Covered header must accept native press",
+            row.node
+        );
+    }
+
+    // Dispatching Press on the projected Restore ChromeItem updates state cleanly.
+    let restore_id = detail_items[0].0.node;
+    assert_eq!(
+        h.engine.post(Event::Press { node: restore_id }),
+        Verdict::Queued
+    );
+    h.engine.run();
+    assert!(h.apply(&Op::Take).starts_with("taken"));
+    assert!(
+        h.scene
+            .all_reading_order()
+            .into_iter()
+            .filter_map(|id| h.scene.row::<exact_scene::Text>(id))
+            .any(|(_, t)| t == "Actions:0 Restored:1"),
+        "pressing projected Restore ChromeItem must run its action"
+    );
+}

@@ -104,6 +104,9 @@ final class Snapshot {
   func name(_ id: UInt32) -> String { stringBytes { exact_snapshot_name(raw, id, $0) } }
   func role(_ id: UInt32) -> SceneRole { SceneRole(rawValue: exact_snapshot_role(raw, id))! }
   func inert(_ id: UInt32) -> Bool { exact_snapshot_inert(raw, id) }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    exact_snapshot_accepts_target(raw, id, generation)
+  }
   func font(_ id: UInt32) -> Float? { exact_snapshot_font(raw, id)?.pointee.size }
   #if APPEARANCE
     func tier(_ n: ExactSceneNode) -> SceneTier {

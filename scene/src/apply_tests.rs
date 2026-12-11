@@ -257,6 +257,25 @@ pub(super) fn populate_all_sides_for_node(
             (Href { node, external: 0, ..Href::default() }, format!("https://example.test/{node}")),
         );
         sides.chrome.insert(key, (Chrome { node, ..Chrome::default() }, format!("chr-{node}")));
+        sides.chrome_items.insert(
+            key,
+            (
+                ChromeItem { node, route: outlet, header: outlet, ..ChromeItem::default() },
+                format!("btn-{node}\0\0"),
+            ),
+        );
+        sides.gestures.insert(key, (Gesture { node, ..Gesture::default() }, String::new()));
+        sides.reorders.insert(key, (Reorder { node, ..Reorder::default() }, String::new()));
+        sides.videos.insert(key, (VideoMedia { node, ..VideoMedia::default() }, String::new()));
+        sides.materials.insert(key, (Material { node, ..Material::default() }, String::new()));
+        sides.tab_bars.insert(key, (TabBar { node, outlet, ..TabBar::default() }, String::new()));
+        sides
+            .tab_bar_accessories
+            .insert(key, (TabBarAccessory { node, bar: outlet }, String::new()));
+        sides.tab_bar_items.insert(
+            key,
+            (TabBarItem { node, bar: outlet, ..TabBarItem::default() }, String::new()),
+        );
         sides.viewports.insert(key, (ViewportFit { node, cover: 0 }, String::new()));
         sides.covered.insert(key, (Covered { node, whole: 0 }, String::new()));
     }

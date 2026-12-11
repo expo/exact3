@@ -259,9 +259,11 @@ impl Snapshot {
     }
 
     /// Whether `node` is an active tab control projected onto a native `UITabBarController`
-    /// item (`Table::TabBarItem` under a visible `Table::TabBar`). Skips ONLY the tablist's own
-    /// native-chrome cover while preserving authored `inert`, open modals, and any other cover.
-    fn is_native_tab_item(&self, id: u32, facts: Option<&Facts>) -> bool {
+    /// item (`Table::TabBarItem` under a visible `Table::TabBar`), or an active header bar
+    /// button projected onto a native `UINavigationBar` `UIBarButtonItem` (`Table::ChromeItem`
+    /// under a visible `Table::Chrome`). Skips ONLY the bar's own native-chrome cover while
+    /// preserving authored `inert`, open modals, and any other cover.
+    fn is_native_chrome_item(&self, id: u32, facts: Option<&Facts>) -> bool {
         #[cfg(exact_native)]
         {
             if let Some((item, _)) = input_read(facts, || self.row::<crate::TabBarItem>(id)) {
@@ -277,6 +279,26 @@ impl Snapshot {
                         facts,
                         self.authored_inert != 0,
                         Some(item.bar),
+                    );
+                }
+            }
+            if let Some((item, _)) = input_read(facts, || self.row::<crate::ChromeItem>(id)) {
+                if let Some((chrome, _)) =
+                    input_read(facts, || self.row::<crate::Chrome>(item.route))
+                {
+                    let bar_visible = chrome.bar != 2 && chrome.header == item.header;
+                    let enabled = item.flags & (1 << 1) == 0;
+                    if !bar_visible || !enabled {
+                        return false;
+                    }
+                    if !self.modals.is_empty() && !self.modals.contains(&item.route) {
+                        return false;
+                    }
+                    return !self.inert_reading_skipping(
+                        id,
+                        facts,
+                        self.authored_inert != 0,
+                        Some(item.header),
                     );
                 }
             }
@@ -531,7 +553,7 @@ impl Snapshot {
             }
             Some(_)
                 if self.inert_reading(node, facts, self.authored_inert != 0)
-                    && !self.is_native_tab_item(node, facts) =>
+                    && !self.is_native_chrome_item(node, facts) =>
             {
                 Some(TargetRefusal::Inert)
             }
