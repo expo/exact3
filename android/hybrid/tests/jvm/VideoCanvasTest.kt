@@ -434,7 +434,7 @@ object VideoCanvasTest {
 
     // Paint-order walk must NOT descend into unrelated sibling subtrees; visited count stays O(1).
     private fun testPrunedPaintOrderTraversalConstantInUnrelatedSubtreeSize() {
-        fun buildAndMeasure(unrelatedLeaves: Int): Pair<Int, Boolean> {
+        for (unrelatedLeaves in listOf(50, 500, 2000)) {
             val scene = SceneState()
             // Root (1) -> [VideoWrapper (2) -> Video (3), UnrelatedBranch (4) -> unrelatedLeaves, LaterOverlay (5)]
             addNode(scene, 1, w = 400f, h = 800f, children = intArrayOf(2, 4, 5))
@@ -445,8 +445,8 @@ object VideoCanvasTest {
             for (i in 0 until unrelatedLeaves) {
                 addNode(scene, 100 + i, parentId = 4, kind = KIND_TEXT, y = i.toFloat(), w = 200f, h = 20f)
             }
-            // Transparent later sibling by default (does not cover video).
-            addNode(scene, 5, parentId = 1, x = 0f, y = 0f, w = 200f, h = 120f, bgColor = 0)
+            addNode(scene, 5, parentId = 1, w = 200f, h = 120f, children = intArrayOf(6))
+            val panel = addNode(scene, 6, parentId = 5, w = 200f, h = 120f)
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(3)
@@ -455,23 +455,15 @@ object VideoCanvasTest {
             val visited = ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
 
-            // Verify covered-by-later-sibling occlusion still works when sibling 5 turns opaque!
-            requireTrue(!scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f)) {
-                "transparent sibling 5 must not cover video"
-            }
-            scene.nodes[5]!!.bgColor = 0xFF000000.toInt()
-            val covered = scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f)
-            return visited to covered
+            requireEquals(3, visited, "visited nodes with $unrelatedLeaves unrelated leaves")
+            fun covered() = scene.coveredByLaterSibling(3, 0f, 0f, 200f, 120f, transformFor = {
+                check(it < 100) { "Transparent leaf requested a transform" }
+                null
+            })
+            requireTrue(!covered()) { "Transparent siblings must not cover the video" }
+            panel.bgColor = 0xFF000000.toInt()
+            requireTrue(covered()) { "Overlay inherited the previous sibling's translation" }
         }
-
-        val (v50, cov50) = buildAndMeasure(50)
-        val (v500, cov500) = buildAndMeasure(500)
-        val (v2000, cov2000) = buildAndMeasure(2000)
-        requireTrue(cov50 && cov500 && cov2000) { "opaque later sibling must still occlude video" }
-        // Only root (1), wrapper (2), and video (3) are visited => exact count = 3 regardless of unrelated subtree size!
-        requireEquals(3, v50, "visited nodes with 50 unrelated leaves")
-        requireEquals(3, v500, "visited nodes with 500 unrelated leaves")
-        requireEquals(3, v2000, "visited nodes with 2000 unrelated leaves")
     }
 
     // Whole deltas (e.g., Dark Mode toggle) must NOT clear saved playback positions of
