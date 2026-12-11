@@ -126,7 +126,7 @@ pub mod account_origin;
 mod auth;
 mod canvas;
 mod delivery;
-pub(crate) mod native_views;
+pub mod native_views;
 mod sdui;
 mod world;
 mod world_target;
