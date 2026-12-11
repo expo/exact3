@@ -120,22 +120,18 @@ const forwardControl = (name, code, down) => {
   put(new TextEncoder().encode(code));
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
-const PAD_CASES = `else if (['PadJoin', 'PadLeave', 'PadButton', 'PadAxis'].includes(name)) {
+const PAD_CALLS = {PadJoin: 'devices_pad_join', PadLeave: 'devices_pad_leave', PadButton: 'devices_pad_button', PadAxis: 'devices_pad_axis'};
+export const PAD_EXPORTS = [...Object.values(PAD_CALLS), 'devices_pad_resume'];
+const PAD_CASES = `else if (Object.hasOwn(padCalls, name)) {
         const index = event[0], code = event[1], pad = pads.get(index);
         wasm.stamp?.(pointer, at);
-        if (name === 'PadJoin') {
-          pads.set(index, {buttons: 0, axes: new Map()});
-          invoke('devices_pad_join', index);
-        } else if (name === 'PadLeave') {
-          pads.delete(index);
-          invoke('devices_pad_leave', index);
-        } else if (name === 'PadButton') {
-          pad.buttons = event[2] ? pad.buttons | (1 << code) : pad.buttons & ~(1 << code);
-          invoke('devices_pad_button', index, code, +event[2]);
-        } else {
-          if (event[2]) pad.axes.set(code, event[2]); else pad.axes.delete(code);
-          invoke('devices_pad_axis', index, code, event[2]);
-        }
+        if (name === 'PadJoin') pads.set(index, {buttons: 0, axes: new Map()});
+        else if (name === 'PadLeave') pads.delete(index);
+        else if (name === 'PadButton') pad.buttons = event[2] ? pad.buttons | (1 << code) : pad.buttons & ~(1 << code);
+        else if (event[2]) pad.axes.set(code, event[2]);
+        else pad.axes.delete(code);
+        if (code === undefined) invoke(padCalls[name], index);
+        else invoke(padCalls[name], index, code, +event[2]);
       } `;
 const DEVICE_CASES = game => `case 'device': {
       const event = data.event, name = event.name, at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;
@@ -172,7 +168,7 @@ export function deviceSeams(sources, game) {
     if (game.gamepad) own.push(['./worker.mjs', 'import { input, argumentsShape', 'import { gamepadShape, input, argumentsShape']);
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
-      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? '\nconst pads = new Map();' : '') + '\nlet chain = Promise.resolve();'],
+      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? `\nconst pads = new Map(), padCalls = ${JSON.stringify(PAD_CALLS)};` : '') + '\nlet chain = Promise.resolve();'],
       ['./worker.mjs', bridgeRestore, `const epoch = world === undefined ? world : wasm.devices_epoch(pointer);
   const replaced = epoch !== world;
   world = epoch;
@@ -206,6 +202,7 @@ const ran = n => { pointerWanted();`],
       ['./worker.mjs', 'return { ...state(),', 'return { ...state(), world, wantsPointer: wanted = !!wasm.devices_wants(pointer),'],
     );
   }
+  const checkPad = game.gamepad ? `for (const name of ${JSON.stringify(PAD_EXPORTS)}) if (typeof wasm[name] !== 'function') throw Error(name + ' missing; fix: add export_gamepad!()');\n      ` : '';
   assert(!game.gamepad || game.devices, 'gamepad requires devices: true and export_gamepad!()');
   return [
     ...own,
@@ -213,7 +210,7 @@ const ran = n => { pointerWanted();`],
     () => !resting() && document.hasFocus() && target.contains(document.activeElement), report);` : ''],
     ['./host.mjs', '/* PAGE_KEYS */', ''], ['./host.mjs', '/* PAGE_KEYS_END */', ''],
     ['./host.mjs', '/* PAGE_DEVICES_API */', game.pointerLock ? "grabPointer: grab, rebind: rows => request('rebind', { rows }).then(want)," : game.devices ? "rebind: rows => request('rebind', { rows })," : ''],
-    ['./worker.mjs', '/* PAGE_DEVICES_INSTALL */', game.devices ? "invoke('devices_install'); world = wasm.devices_epoch(pointer);" : ''],
+    ['./worker.mjs', '/* PAGE_DEVICES_INSTALL */', game.devices ? checkPad + "invoke('devices_install'); world = wasm.devices_epoch(pointer);" : ''],
     ['./worker.mjs', '/* PAGE_DEVICES_CASES */', game.devices ? DEVICE_CASES(game) : ''],
   ].map(whole);
 }

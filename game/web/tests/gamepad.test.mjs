@@ -54,6 +54,19 @@ describe('compile-time gated Web Gamepad support (LLP 1226.002 D3)', () => {
     assert.deepEqual(sent, [{ name: 'PadLeave', 0: 0 }]);
     abort.abort();
   });
+
+  test('standard trigger buttons also report their analog axes, including release', () => {
+    const sent = [], abort = new AbortController(), buttons = [];
+    buttons[6] = { pressed: false, value: 0.25 };
+    buttons[7] = { pressed: true, value: 0.75 };
+    const pad = { index: 0, connected: true, mapping: 'standard', buttons, axes: [] };
+    const handle = poll(e => sent.push(e), abort.signal, { navigator: { getGamepads: () => [pad] }, addEventListener() {} });
+    handle.step();
+    buttons.length = 0;
+    handle.step();
+    abort.abort();
+    assert.deepEqual(sent.filter(e => e.name === 'PadAxis').map(e => [e[1], e[2]]), [[4, 0.25], [5, 0.75], [4, 0], [5, 0]]);
+  });
 });
 
 const refusalSource = await readFile('game/web/refusal.mjs', 'utf8');
@@ -70,7 +83,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
   }
 });
 
-async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
+async function controllerPage({ pointerLock = true, refuseRestored = false, missing, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
   const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
@@ -109,6 +122,7 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
           return refuseRestored === 'stick' && epoch ? 1 : 0;
         },
         devices_pad_leave(_, i) { calls.push(['leave', i]); return 0; },
+        ...(missing ? { [missing]: false } : {}),
       }),
     }),
   });
@@ -127,6 +141,12 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
 
 const sampleOf = (pads, keys = [], actions = [], buttons = []) => ({keys, actions, buttons, pads});
 const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
+
+test('the worker refuses missing gamepad exports before playing', async () => {
+  for (const missing of ['devices_pad_resume', 'devices_pad_axis']) {
+    await assert.rejects(controllerPage({ missing }), /export_gamepad/);
+  }
+});
 
 for (const refuseRestored of ['stick', 'button']) {
   test(`a refused ${refuseRestored} cannot undo a completed load`, async () => {
@@ -197,7 +217,7 @@ test('the first loaded tick sees only controls still held, with and without poin
   for (const lock of [true, false]) await heldAcrossLoad(lock);
 });
 
-for (const [change, mutation] of [['disconnect', 'pads.delete(index);'], ['button release', ' & ~(1 << code)']]) {
+for (const [change, mutation] of [['disconnect', 'pads.delete(index)'], ['button release', ' & ~(1 << code)']]) {
   test('seeded: the next load detects a missing ' + change, async () => {
     const remove = source => source.replace(mutation, '');
     await assert.rejects(heldAcrossLoad(true, remove), { name: 'AssertionError' });

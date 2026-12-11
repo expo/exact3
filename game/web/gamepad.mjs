@@ -1,6 +1,6 @@
 // The device seam embeds this self-contained function only on opted-in pages.
 export function poll(send, signal, env = globalThis, active = () => true, report = console.error) {
-  const BUTTONS = 17, AXES = 4;
+  const BUTTONS = 17, AXES = 6;
   const state = new Map();
   const leave = index => {
     if (state.delete(index)) send({ name: 'PadLeave', 0: index });
@@ -20,7 +20,10 @@ export function poll(send, signal, env = globalThis, active = () => true, report
       send({ name, 0: index, 1: control, 2: value });
     };
     for (let i = 0; i < BUTTONS; i++) change(i, 'PadButton', i, !!buttons[i]?.pressed);
-    for (let i = 0; i < AXES; i++) change(BUTTONS + i, 'PadAxis', i, Number.isFinite(axes[i]) ? axes[i] : 0);
+    for (let i = 0; i < AXES; i++) {
+      const value = i < 4 ? axes[i] : buttons[i + 2]?.value;
+      change(BUTTONS + i, 'PadAxis', i, Number.isFinite(value) ? value : 0);
+    }
   };
   let frame;
   const step = () => {
