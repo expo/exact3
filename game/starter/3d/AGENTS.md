@@ -31,16 +31,16 @@ Do not edit those to make a build pass: a command that refuses says which one di
 
 ## Lighting and look
 
-`src/lib.rs` uses `exact_game_3d::Lighting` (`golden_hour`, `day`, `overcast`, `twilight`,
-`night`) and `ShadowQuality::High` (12-tap Vogel PCF + RPDB + cascade cross-fading) paired
-with `exact_game_post::LookPreset` (horizon-based GTAO `AmbientOcclusion`, `ContactShadows`,
-`Grade`, `Bloom`, `ToneMap::filmic()`, `Vignette`), plus procedural PBR `SurfacePattern`s
-(`Stone`, `Cobble`, `Stucco`, `Shingles`, `Brick`, `Planks`, `Grass`, animated `Water`),
-sunlit sky clouds, and architectural `Shape` builders (`beveled_cuboid`, `arch`, `gable_roof`,
-`lathe`, `wedge`, `heightfield`, `grass_tuft`). Press `Space` in the window or page to cycle
-lighting moods, and read `game/guide/SPATIAL.md` in the engine checkout for the full lit-3D
-cookbook (shadows, contact shadows, surface patterns, atmosphere/clouds, IBL, lamps, glows,
-and 3D particles).
+For lower-power devices, build with `EXACT_3D_QUALITY=low cargo run` or
+`EXACT_3D_QUALITY=low ./game dev` for the web. Compare with the default using
+`EXACT_3D_QUALITY=low ./game inspect --out target/low` and `./game inspect`.
+Set the variable when building. Changing it requires a rebuild.
+
+The default (`high`) uses three 1024² sun maps with `ShadowQuality::High`, ambient
+occlusion, contact shadows and bloom. `low` uses two 512² maps with standard filtering
+and skips those three effects. Press `Space` to cycle the same four lighting moods.
+Both builds keep the procedural surfaces, sky, lamps, grade, filmic tone map and
+vignette. See `game/guide/SPATIAL.md` in the engine checkout for the lit-3D recipes.
 
 ## Rules
 

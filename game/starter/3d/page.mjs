@@ -7,7 +7,7 @@ export default {
   html: 'web/index.html',
   // The seed a page's world starts from: `SEED` in src/lib.rs, which the build holds this to.
   seed: 1,
-  shaders: 'lit 3D solids with shadows and GPU surface effects, plus AO, grade, bloom, tone map and vignette in fixture.wasm',
+  shaders: 'lit 3D solids with shadows and GPU surface effects, grade, filmic tone map and vignette in fixture.wasm',
   start: options => ({ paused: !!options.paused, stride: options.stride ?? 8 }),
   keys: {
     ArrowLeft: 'left', KeyA: 'left',

@@ -195,13 +195,24 @@ fn look_at(eye: Vec3, target: Vec3) -> Pose {
     }
 }
 
-pub struct TheGame;
+// A build selects one set of producers and shaders for both the window and the page.
+const LOW_POWER_BUILD: bool = match option_env!("EXACT_3D_QUALITY") {
+    None => false,
+    Some(value) => match value.as_bytes() {
+        b"high" => false,
+        b"low" => true,
+        _ => panic!("unknown EXACT_3D_QUALITY, fix: use high or low"),
+    },
+};
 
-impl Game for TheGame {
+pub type TheGame = Courtyard<LOW_POWER_BUILD>;
+pub struct Courtyard<const LOW_POWER: bool>;
+
+impl<const LOW_POWER: bool> Game for Courtyard<LOW_POWER> {
     type Args = Args;
 
     fn registration() -> Registration {
-        Registration::new()
+        let mut game = Registration::new()
             .hz(60)
             .pause("paused")
             .list(list())
@@ -210,11 +221,14 @@ impl Game for TheGame {
             .list(lamp_list())
             .list(exact_game_post::list())
             .list(exact_game_post::grade_list())
-            .list(exact_game_post::tone_map_list())
-            .list(ao_list())
-            .list(contact_shadows_list())
-            .list(bloom_list())
-            .list(exact_game_render_core::list())
+            .list(exact_game_post::tone_map_list());
+        if !LOW_POWER {
+            game = game
+                .list(ao_list())
+                .list(contact_shadows_list())
+                .list(bloom_list());
+        }
+        game.list(exact_game_render_core::list())
     }
 
     fn setup(world: &mut World, _: &Args) {
@@ -464,29 +478,39 @@ impl Game for TheGame {
             look_at(eye, target),
             Lens::perspective(0.64, 0.1),
         ));
+        let look = mood.look(lighting.exposure);
+        if LOW_POWER {
+            look.apply_builtins(view);
+            return;
+        }
         let sun_dir = lighting.sun.direction;
         let contact_strength = if mood == Mood::Night { 0.30 } else { 0.45 };
-        mood.look(lighting.exposure)
-            .contact_shadows(
-                ContactShadows::sun([sun_dir.x, sun_dir.y, sun_dir.z])
-                    .max_distance(0.38)
-                    .strength(contact_strength),
-            )
-            .apply(view);
+        look.contact_shadows(
+            ContactShadows::sun([sun_dir.x, sun_dir.y, sun_dir.z])
+                .max_distance(0.38)
+                .strength(contact_strength),
+        )
+        .apply(view);
     }
 }
 
 /// Builds the 3D solids producer with shadows, local lamps, GPU surface patterns,
 /// clouds, and backlit foliage translucency enabled.
 pub fn solids() -> Solids {
+    courtyard::<LOW_POWER_BUILD>()
+}
+
+fn courtyard<const LOW_POWER: bool>() -> Solids {
     let mut solids = Solids::new();
-    solids.shadows(
-        Shadows::new()
+    let shadows = Shadows::new().distance(38.0);
+    solids.shadows(if LOW_POWER {
+        shadows.cascades(2).size(512)
+    } else {
+        shadows
             .size(1024)
-            .distance(38.0)
             .quality(ShadowQuality::High)
-            .filter_radius(1.6),
-    );
+            .filter_radius(1.6)
+    });
     solids.effects();
     solids.translucency();
     solids.dither_discard(false);
@@ -640,15 +664,20 @@ pub fn solids() -> Solids {
     solids
 }
 
-impl WebGame for TheGame {
+impl<const LOW_POWER: bool> WebGame for Courtyard<LOW_POWER> {
     fn renderer(capabilities: Capabilities, generation: u32, lifetime: u64) -> Renderer {
         Renderer::for_post(capabilities, generation, lifetime)
     }
 
     fn producers(renderer: &mut Renderer) {
-        renderer.add(solids());
-        renderer
-            .add(exact_game_post::post!(lit; builtins, AmbientOcclusion, ContactShadows, Bloom));
+        renderer.add(courtyard::<LOW_POWER>());
+        if LOW_POWER {
+            renderer.add(exact_game_post::post!(lit; builtins));
+        } else {
+            renderer.add(
+                exact_game_post::post!(lit; builtins, AmbientOcclusion, ContactShadows, Bloom),
+            );
+        }
         renderer.light(ViewId(0));
     }
 
