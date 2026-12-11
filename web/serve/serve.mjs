@@ -70,8 +70,7 @@ export function sendStaticBody(req, res, body, headers = {}, status = 200) {
     const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
     const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) {
-      res.writeHead(416, { ...common, 'content-range': `bytes */${size}`, 'content-length': 0 });
-      res.end();
+      res.writeHead(416, { ...common, 'content-range': `bytes */${size}`, 'content-length': 0 }).end();
       return;
     }
     res.writeHead(206, { ...common, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
@@ -129,8 +128,7 @@ async function readDirectoryFile(dist, pathname, accept = '') {
 
 export async function serveStatic(dist, req, res, _listener = null, compression = null, publication = null) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { 'cache-control': 'no-store' });
-    res.end();
+    res.writeHead(405, { 'cache-control': 'no-store' }).end();
     return;
   }
   let found, index = false, status = 200;
@@ -138,8 +136,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     if (publication) {
       const document = await publication(req.url);
       if (document.redirect) {
-        res.writeHead(document.status, { location: document.redirect });
-        res.end();
+        res.writeHead(document.status, { location: document.redirect }).end();
         return;
       }
       ({ found, status } = document);
@@ -154,8 +151,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     if (target) ({ found, index } = await readDirectoryFile(dist, target.pathname, req.headers.accept));
   }
   if (!found) {
-    res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) });
-    res.end();
+    res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) }).end();
     return;
   }
   const body = Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body);
@@ -170,6 +166,8 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
   const headers = {
     'content-type': type,
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
     'cache-control': status === 200 ? webCacheControl(found, body, digest) : 'no-store',
     ...(status === 200 ? { etag: `"${digest}${encoding ? `-${encoding}` : ''}"` } : {}),
     ...(found.policy ? { 'content-security-policy': found.policy } : {}),
@@ -178,8 +176,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
   };
   if (status === 200 && matchesETag(req.headers['if-none-match'], headers.etag)) {
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
-    res.writeHead(304, validators);
-    res.end();
+    res.writeHead(304, validators).end();
     return;
   }
   sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers, status);

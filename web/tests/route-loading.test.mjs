@@ -140,11 +140,13 @@ test('the static file handler serves hashed templates as immutable', async () =>
     assert.ok(tag, 'the host sends the template validator');
     const validated = await fetch(origin + template, {headers: {'if-none-match': tag}});
     assert.equal(validated.status, 304);
+    assert.equal(validated.headers.get('x-content-type-options'), 'nosniff');
     assert.equal((await validated.arrayBuffer()).byteLength, 0);
     assert.equal((await fetch(origin + '/regions/preview.js')).status, 404);
     const document = await fetch(origin + '/index.html');
     assert.equal(document.status, 200);
     assert.equal(document.headers.get('cache-control'), 'no-cache');
+    assert.equal(document.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     await document.arrayBuffer();
     await checkRegionRepair(site, origin);
   } finally {
