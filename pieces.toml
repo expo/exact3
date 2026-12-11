@@ -612,6 +612,7 @@ grow = [
   [36, "Project carried PropId::MenuPlacement and PropId::AccessibilityKeyShortcuts into Table::MenuCommand rows in engine/core-engine/src/publication.rs (LLP 1253.001)."],
   [39, "Unwrap direct LoadDerive chains in core-plan code::domain::values, track PaintValue::Current per side in fixed_border_colours, and project PropId::Loading=lazy onto flag::IMAGELAZY / ImageNodeRow::lazy."],
   [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
+  [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
 ]
 
 [[piece]]
@@ -1689,6 +1690,7 @@ grow = [
   [138, "Select Table::MenuCommand plans in host/macos/src/build.rs and project MenuCommand rows into MacMenuHost shortcutIndex and NSApp.mainMenu in links_optional.rs and Applier.swift (LLP 1253.001 D1)."],
   [9, "Include enclosing scroll containers in incremental placementSet in Applier.swift so dynamic child growth updates SceneScrollView document extent (LLP 1253.000)."],
   [2310, "Implement LLP 1258.000-1258.003 in host/macos: MacWorldView occlusion/focus-loss lifecycle and dev snapshot still layer, opt-in FormControls.swift (Select/Checkbox/Switch/Range), BoxShadow.swift multi-layer outer + inset presenter, Dialogs/Menus/Chrome/App/SessionView/Input/ControlServer popover/contextmenu/shortcut/ExactApp multi-window/host-command wiring, APFS CoW gen reload + pre-strip Swift+Rust dSYM + DMG packaging, pure admit_plan, and select.rs/links_desktop.rs splits."],
+  [120, "Add opt-in NSView.displayLink(target:selector:) frame pacing with occlusion observation and background DispatchSourceTimer fallback in host/macos/swift/Wake.swift, SelectedPlan.frame_timers in select.rs/links.rs, and hostless P9 contract checks (LLP 1258.003 D3)."],
 ]
 
 [[piece]]

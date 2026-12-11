@@ -26,6 +26,7 @@ pub struct SelectedPlan {
     pub vectors: bool,
     pub transport: bool,
     pub clock: bool,
+    pub frame_timers: bool,
     pub heading: bool,
     pub test_identifiers: bool,
     pub router: bool,
@@ -181,6 +182,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let test_identifiers = selection::test_identifiers(plan);
     let router = plan.router.is_some();
     let clock = selection::clock(plan);
+    let frame_timers = plan.timers.iter().any(|t| t.frame);
     let captured = CapturedInputs::for_plan(
         plan,
         clock || dialog_commands,
@@ -238,6 +240,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         vectors,
         transport,
         clock,
+        frame_timers,
         heading,
         test_identifiers,
         router,
@@ -296,6 +299,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         vectors: true,
         transport: true,
         clock: true,
+        frame_timers: true,
         heading: true,
         test_identifiers: true,
         router: true,

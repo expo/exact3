@@ -424,22 +424,30 @@ mod tests {
         assert_eq!(virtual_frame(125.0, 60), 1125.0);
         assert!(virtual_frame(0.0, 1) > 16.666 && virtual_frame(0.0, 1) < 16.667);
 
-        // `every(frame)` admission remains withdrawn until live display-link pacing and full
-        // Lean difftest timer parity land (`LLP 1258.003` D3 keep-or-withdraw rule).
+        // `every(frame)` shares the exact `100.0 ms` boundary with `after(100, stop)`, ordered
+        // by declaration order (`frame` at index 0 fires its 6th tick before `stop` at index 1
+        // closes its gate; matching `semantics/corpus/timers/frame-and-after.contract`).
         let compiled = contract::compile(
             r#"component App:
+  state running = true
   state frames = 0
+  state log = ""
   action tick:
     frames = frames + 1
-  task f mount:
+  action stop:
+    running = false
+    log = `${frames}`
+  task f when running:
     every(frame, tick)
+  task cutoff mount:
+    after(100, stop)
   view:
-    text `${frames}` testId="out"
+    text `${frames}:${log}` testId="out"
 "#,
         )
         .unwrap();
         let plan = Plan::decode(&compiled.encode()).unwrap();
-        let err = boot_linked::<true, { u32::MAX }>(
+        let mut session = boot_linked::<true, { u32::MAX }>(
             &plan,
             1,
             Constraints::new(320, 240),
@@ -447,9 +455,22 @@ mod tests {
             0.0,
             DYNAMIC,
         )
-        .err()
-        .expect("every(frame) stays refused until display-link pacing lands");
-        assert!(err.contains("timers.frame"), "{err}");
+        .unwrap();
+        let target = 250.0;
+        while let Some((at, _)) = session.due().filter(|(at, _)| *at <= target) {
+            let delta = (at - session.now()).max(0.0);
+            if delta > 0.0 {
+                session.advance(delta).unwrap();
+            }
+            session.run_due().unwrap();
+        }
+        let rem = (target - session.now()).max(0.0);
+        if rem > 0.0 {
+            session.advance(rem).unwrap();
+        }
+        assert_eq!(session.slot_by_name("frames"), Some(&Value::Number(6.0)));
+        assert_eq!(session.slot_by_name("log"), Some(&Value::str("6")));
+        assert_eq!(session.due(), None);
     }
 
     #[test]

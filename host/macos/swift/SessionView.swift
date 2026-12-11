@@ -238,6 +238,13 @@ final class SessionView: NSView {
     refreshAllAppearances()
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if session != nil {
+      rearmAppClock(self)
+    }
+  }
+
   func sessionError() -> String {
     guard let session else { return "" }
     return stringBytes { exact_session_error(session, $0) }

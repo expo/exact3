@@ -180,18 +180,22 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     for (i, event) in case.events.iter().enumerate() {
         let mut scheduled = vec![];
         let mut handler = None;
+        let mut handler_ok = false;
         let mut cause = None;
         let mut argument_refusal = false;
         let result = match event {
             Event::Clock(ms) | Event::TestClock(ms) => {
-                land(plan, &mut session, &mut oracle, &mut scheduled)
-                    .and_then(|()| session.advance(*ms).map_err(|e| refusal(e, &[])))
+                advance_timed(plan, &mut session, &mut oracle, *ms, &mut scheduled)
             }
             Event::Tap(name) | Event::Type(name, _) if !seed.skip_delivery => {
                 let text = match event {
                     Event::Type(_, s) => Some(s),
                     _ => None,
                 };
+                // Resolve the target slot and check handler BEFORE firing pending `change`/due
+                // work: an inert tap leaves due tasks untouched, a renamed live node stays
+                // targeted by slot ID, and a removed node fails `is_live_slot` after due work
+                // (`semantics/Contract/Runtime.lean`).
                 session
                     .target(name)
                     .ok_or_else(|| format!("# refused: no element `{name}`"))
@@ -204,10 +208,25 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
                         } else {
                             Change
                         };
+                        if session.handler(id, kind).is_none() {
+                            return Err(format!(
+                                "# refused: `{name}` has no {} handler",
+                                kind.name()
+                            ));
+                        }
+                        let (due_err, target_removed) = drain_due_before_input(
+                            plan,
+                            &mut session,
+                            &mut oracle,
+                            id,
+                            &mut scheduled,
+                        );
+                        if target_removed || !session.is_live_slot(id) {
+                            return Err(format!("# refused: input target `{name}` was removed"));
+                        }
                         use exact_core_plan::ActionError;
                         use exact_core_regions::mounted::EventError;
                         let before = session.core().outcomes().len();
-                        // Read before the turn: a handler may remove the node it is on.
                         let bound = session.handler(id, kind);
                         let result = session.dispatch_at(
                             id,
@@ -220,12 +239,18 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
                         if argument_refusal || !matches!(result, Err(ActionError::Event(_))) {
                             handler = bound;
                         }
-                        result.map(drop).map_err(|e| match e {
+                        let dispatched = result.map(drop).map_err(|e| match e {
                             ActionError::Event(EventError::MissingHandler(missing)) => {
                                 format!("# refused: `{name}` has no {} handler", missing.name())
                             }
                             other => refusal(other, &session.core().outcomes()[before..]),
-                        })
+                        });
+                        handler_ok = dispatched.is_ok();
+                        match (dispatched, due_err) {
+                            (Err(e), _) => Err(e),
+                            (Ok(()), Some(e)) => Err(e),
+                            (Ok(()), None) => Ok(()),
+                        }
                     })
             }
             Event::Land | Event::InputLand => land(plan, &mut session, &mut oracle, &mut scheduled),
@@ -248,16 +273,21 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         }
         out.lines.extend(scheduled);
         if let Some(id) = handler {
+            // When pre-input due work refused (budget or task error) but the held handler itself
+            // succeeded, the step outcome is refused while the handler's own trace line is ok.
+            let h_verdict = if handler_ok { "ok" } else { verdict };
             out.lines.push(format!(
-                "ran handler {} {verdict}",
+                "ran handler {} {h_verdict}",
                 plan.str(plan.action(id).name)
             ));
-            if let Some(e) = &cause {
-                let reason = e.strip_prefix("# ").filter(|_| argument_refusal);
-                out.lines.push(reason.map_or_else(
-                    || e.clone(),
-                    |r| format!("# refused: arguments refused: {r}"),
-                ));
+            if h_verdict == "refused" {
+                if let Some(e) = &cause {
+                    let reason = e.strip_prefix("# ").filter(|_| argument_refusal);
+                    out.lines.push(reason.map_or_else(
+                        || e.clone(),
+                        |r| format!("# refused: arguments refused: {r}"),
+                    ));
+                }
             }
         }
         if let Err(e) = settle(&mut session, &mut oracle)
@@ -278,13 +308,140 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     out
 }
 
+fn drain_due_before_input(
+    plan: &Plan,
+    session: &mut exact_core_plan::Session,
+    oracle: &mut Option<contract_difftest::oracle::Oracle>,
+    target: exact_core::SlotId,
+    ran: &mut Vec<String>,
+) -> (Option<String>, bool) {
+    let mut remaining = exact_plan_analysis::TIMER_FIRE_LIMIT;
+    let mut first_err: Option<String> = None;
+    let mut removed = false;
+    while let Some((_, due)) = session.due().filter(|(at, _)| *at <= session.now()) {
+        if matches!(due, exact_core_plan::Due::LiveTime) {
+            let from = session.core().outcomes().len();
+            if let Err(e) = session
+                .run_due()
+                .map_err(|e| refusal(e, &session.core().outcomes()[from..]))
+            {
+                first_err.get_or_insert(e);
+            }
+            continue;
+        }
+        if remaining == 0 {
+            first_err = Some("# refused: too many timer fires".into());
+            break;
+        }
+        let (kind, name) = due_label(plan, due);
+        let from = session.core().outcomes().len();
+        let result = session
+            .run_due()
+            .map_err(|e| refusal(e, &session.core().outcomes()[from..]))
+            .and_then(|_| settle(session, oracle));
+        let outcome = if result.is_ok() { "ok" } else { "refused" };
+        if !matches!(due, exact_core_plan::Due::Poll(_)) {
+            ran.push(format!("ran {kind} {} {outcome}", plan.str(name)));
+            if let Err(e) = &result {
+                ran.push(e.clone());
+            }
+        }
+        if !session.is_live_slot(target) {
+            removed = true;
+        }
+        match result {
+            Ok(()) => remaining -= 1,
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    (first_err, removed)
+}
+
+fn due_label(plan: &Plan, due: exact_core_plan::Due) -> (&'static str, exact_plan::StrId) {
+    match due {
+        exact_core_plan::Due::Then(i) => {
+            ("then", plan.action(plan.mutations[i].then.unwrap()).name)
+        }
+        exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
+        exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
+        exact_core_plan::Due::Poll(i) => ("poll", plan.resources[i].name),
+        exact_core_plan::Due::LiveTime => unreachable!(),
+    }
+}
+
+fn advance_timed(
+    plan: &Plan,
+    session: &mut exact_core_plan::Session,
+    oracle: &mut Option<contract_difftest::oracle::Oracle>,
+    delta_ms: f64,
+    ran: &mut Vec<String>,
+) -> Result<(), String> {
+    if !delta_ms.is_finite() || delta_ms < 0.0 {
+        return Err(refusal(exact_core_plan::ActionError::ClockOutOfRange, &[]));
+    }
+    let target = session.now() + delta_ms;
+    if !target.is_finite() || target > exact_core_plan::MAX_CLOCK {
+        return Err(refusal(exact_core_plan::ActionError::ClockOutOfRange, &[]));
+    }
+    let mut fires = 0usize;
+    while let Some((at, due)) = session.due().filter(|(at, _)| *at <= target) {
+        if matches!(due, exact_core_plan::Due::LiveTime) {
+            let step_ms = (at - session.now()).max(0.0);
+            if step_ms > 0.0 {
+                session.advance(step_ms).map_err(|e| refusal(e, &[]))?;
+            }
+            let from = session.core().outcomes().len();
+            session
+                .run_due()
+                .map_err(|e| refusal(e, &session.core().outcomes()[from..]))?;
+            continue;
+        }
+        let is_change = matches!(due, exact_core_plan::Due::Timer(i) if plan.timers[i].change);
+        if is_change && fires > 0 {
+            return Ok(());
+        }
+        if fires >= exact_plan_analysis::TIMER_FIRE_LIMIT {
+            return Err("# refused: too many timer fires".into());
+        }
+        let step_ms = (at - session.now()).max(0.0);
+        if step_ms > 0.0 {
+            session.advance(step_ms).map_err(|e| refusal(e, &[]))?;
+        }
+        let (kind, name) = due_label(plan, due);
+        let from = session.core().outcomes().len();
+        let result = session
+            .run_due()
+            .map_err(|e| refusal(e, &session.core().outcomes()[from..]))
+            .and_then(|_| settle(session, oracle));
+        let outcome = if result.is_ok() { "ok" } else { "refused" };
+        if !matches!(due, exact_core_plan::Due::Poll(_)) {
+            ran.push(format!("ran {kind} {} {outcome}", plan.str(name)));
+            if let Err(e) = &result {
+                ran.push(e.clone());
+            }
+        }
+        fires += 1;
+        result?;
+        if is_change {
+            return Ok(());
+        }
+    }
+    let rem = (target - session.now()).max(0.0);
+    if rem > 0.0 {
+        session.advance(rem).map_err(|e| refusal(e, &[]))?;
+    }
+    Ok(())
+}
+
 fn land(
     plan: &Plan,
     session: &mut exact_core_plan::Session,
     oracle: &mut Option<contract_difftest::oracle::Oracle>,
     ran: &mut Vec<String>,
 ) -> Result<(), String> {
-    for _ in 0..exact_plan_analysis::TIMER_FIRE_LIMIT {
+    for fired in 0..exact_plan_analysis::TIMER_FIRE_LIMIT {
         let Some((_, due)) = session.due().filter(|(at, _)| *at <= session.now()) else {
             return Ok(());
         };
@@ -295,31 +452,42 @@ fn land(
                 .map_err(|e| refusal(e, &session.core().outcomes()[from..]))?;
             continue;
         }
-        let (kind, name) = match due {
-            exact_core_plan::Due::Then(i) => {
-                ("then", plan.action(plan.mutations[i].then.unwrap()).name)
-            }
-            exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
-            exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
-            exact_core_plan::Due::Poll(i) => ("poll", plan.resources[i].name),
-            exact_core_plan::Due::LiveTime => unreachable!(),
-        };
+        // `land` only runs `then`, `queue`, and at most one `change` timer; regular timers wait for clock.
+        match due {
+            exact_core_plan::Due::Timer(i) if !plan.timers[i].change => return Ok(()),
+            exact_core_plan::Due::Timer(_) if fired > 0 => return Ok(()),
+            _ => {}
+        }
+        let is_change = matches!(due, exact_core_plan::Due::Timer(_));
+        let (kind, name) = due_label(plan, due);
         let from = session.core().outcomes().len();
         let result = session
             .run_due()
             .map_err(|e| refusal(e, &session.core().outcomes()[from..]))
             .and_then(|_| settle(session, oracle));
         let outcome = if result.is_ok() { "ok" } else { "refused" };
-        ran.push(format!("ran {kind} {} {outcome}", plan.str(name)));
-        if let Err(e) = &result {
-            ran.push(e.clone());
+        if !matches!(due, exact_core_plan::Due::Poll(_)) {
+            ran.push(format!("ran {kind} {} {outcome}", plan.str(name)));
+            if let Err(e) = &result {
+                ran.push(e.clone());
+            }
         }
         result?;
+        if is_change {
+            return Ok(());
+        }
     }
-    if session.due().is_none_or(|(at, _)| at > session.now()) {
-        Ok(())
-    } else {
+    let pending_land = session.due().is_some_and(|(at, d)| {
+        at <= session.now()
+            && matches!(
+                d,
+                exact_core_plan::Due::Then(_) | exact_core_plan::Due::Queue(_)
+            )
+    });
+    if pending_land {
         Err("# refused: too many timer fires".into())
+    } else {
+        Ok(())
     }
 }
 

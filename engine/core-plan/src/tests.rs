@@ -271,6 +271,8 @@ component App:
     count = count + 1
   task changed key=1:
     change(tick)
+  task frameBeat mount:
+    every(frame, tick)
   view:
     column contextmenu=tick:
       text `${count}/${reading.timestamp}`

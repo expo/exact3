@@ -144,6 +144,8 @@ admission! {
         ("completion.modules.live", Metadata),
         ("completion.timers.interval_ms", Metadata),
         ("timers.interval_ms", Metadata),
+        ("completion.timers.frame", Metadata),
+        ("timers.frame", Metadata),
         ("completion.timers.change", Metadata),
         ("timers.change", Metadata),
         ("timers.once", Metadata),

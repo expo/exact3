@@ -1370,3 +1370,45 @@ fn llp_1258_000_macos_world_lifecycle_and_snapshot_links_hold() {
     assert!(session_swift.contains("\"world_snapshot_captured\""));
     assert!(session_swift.contains("cleanupMacWorldSnapshot"));
 }
+
+#[test]
+fn llp_1258_003_frame_timer_display_link_selection_and_p9_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let wake_swift = fs::read_to_string(manifest_dir.join("swift/Wake.swift")).unwrap();
+    assert!(wake_swift.contains("host.displayLink("));
+    assert!(wake_swift.contains("displayLink?.invalidate()"));
+    assert!(wake_swift.contains("didChangeOcclusionStateNotification"));
+    assert!(wake_swift.contains("window.occlusionState.contains(.visible)"));
+
+    let cfg = MacosAppConfig::defaults_for("frame-test");
+
+    // P9: an app without timers selects neither clock nor frame pacing (`+0 B`).
+    let hello = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    let sel_hello = select_for_plan(&hello, &cfg, true);
+    assert!(!sel_hello.clock);
+    assert!(!sel_hello.frame_timers);
+    let (_, swift_hello) = emit_links(&sel_hello);
+    assert!(!swift_hello.contains("MacWakeHost("));
+
+    // Ordinary interval timer selects clock without display-link frame pacing.
+    let interval = contract::compile(
+        "component App:\n  state n = 0\n  action tick:\n    n = n + 1\n  task t mount:\n    every(100, tick)\n  view:\n    text `${n}`\n",
+    )
+    .unwrap();
+    let sel_interval = select_for_plan(&interval, &cfg, true);
+    assert!(sel_interval.clock);
+    assert!(!sel_interval.frame_timers);
+    let (_, swift_interval) = emit_links(&sel_interval);
+    assert!(swift_interval.contains("MacWakeHost(framePaced: false)"));
+
+    // `every(frame)` selects clock + display-link frame pacing.
+    let framed = contract::compile(
+        "component App:\n  state n = 0\n  action tick:\n    n = n + 1\n  task f mount:\n    every(frame, tick)\n  view:\n    text `${n}`\n",
+    )
+    .unwrap();
+    let sel_framed = select_for_plan(&framed, &cfg, true);
+    assert!(sel_framed.clock);
+    assert!(sel_framed.frame_timers);
+    let (_, swift_framed) = emit_links(&sel_framed);
+    assert!(swift_framed.contains("MacWakeHost(framePaced: true)"));
+}
