@@ -369,6 +369,15 @@ fn emit_transport_and_clock_links(
   th.attach(session: session, host: host, persistKept: true)
   host.transportStorage = th
 }
+func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ startURL: String) -> Bool {
+  if let th = host.transportStorage as? MacTransportHost, th.open(location: startURL) {
+    return true
+  }
+  let urlBytes = Array(startURL.utf8)
+  return urlBytes.withUnsafeBufferPointer {
+    exact_session_open(session, $0.baseAddress, $0.count)
+  }
+}
 func closeAppTransport(_ host: SessionView) {
   (host.transportStorage as? MacTransportHost)?.close()
   host.transportStorage = nil
@@ -378,6 +387,12 @@ func closeAppTransport(_ host: SessionView) {
     } else {
         swift.push_str(
             r#"@inline(__always) func attachAppTransport(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}
+func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ startURL: String) -> Bool {
+  let urlBytes = Array(startURL.utf8)
+  return urlBytes.withUnsafeBufferPointer {
+    exact_session_open(session, $0.baseAddress, $0.count)
+  }
+}
 @inline(__always) func closeAppTransport(_ host: SessionView) {}
 "#,
         );
@@ -410,6 +425,10 @@ func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ 
 func releaseAppDeadlineArm(_ token: OpaquePointer) {
   exact_armed_deadline_release(token)
 }
+func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool {
+  guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+  return exact_armed_deadline_same(lhs, rhs)
+}
 "#,
             );
         } else {
@@ -433,6 +452,7 @@ func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ 
   exact_session_wake(session, now)
 }
 @inline(__always) func releaseAppDeadlineArm(_ token: OpaquePointer) {}
+@inline(__always) func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool { true }
 "#,
             );
         }
@@ -524,6 +544,9 @@ func macTextDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] { textDec
 func macWhitespaceIsPre(_ raw: UInt32) -> Bool {
   raw == SceneKernelWhiteSpace.prewrap.rawValue || raw == SceneKernelWhiteSpace.pre.rawValue
 }
+func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool {
+  raw == SceneKernelWhiteSpace.preline.rawValue
+}
 func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
   raw == SceneKernelWhiteSpace.nowrap.rawValue
 }
@@ -538,6 +561,7 @@ func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
 }
 @inline(__always) func macTextDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 @inline(__always) func macWhitespaceIsPre(_ raw: UInt32) -> Bool { false }
+@inline(__always) func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool { false }
 @inline(__always) func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool { false }
 "#,
         );
@@ -664,18 +688,25 @@ func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?
 ) -> Bool {
+  let hasPolicy = (node.flags & SceneFlag.fieldPolicy) != 0
+  let permitsEdit =
+    !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    && (!hasPolicy
+      || (node.flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange)) != 0)
+  let changeOnly = hasPolicy && (node.flags & SceneFlag.fieldInput) == 0 && (node.flags & SceneFlag.fieldChange) != 0
   if let field = view as? SceneTextField {
     field.host = host
     field.isEnabled = !disabled && !inert
-    field.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    field.isEditable = permitsEdit
+    field.changeOnly = changeOnly
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if field.font != font { field.font = font }
     let alignRaw = ts?.alignment ?? 0
     field.applyAlignmentSafely(alignRaw == 0 ? .natural : textAlignment(alignRaw - 1))
+    let dark = macViewIsDark(field)
     if let paint: ExactScenePaint = snapshot.row(id, .paint) {
-      let dark = host.isDarkAppearance
       let bgRgba = dark ? paint.background_dark : paint.background_light
       let hasBg = (bgRgba & 255) != 0
       let bw = CGFloat(max(paint.top, max(paint.right, max(paint.bottom, paint.left))))
@@ -690,7 +721,7 @@ func configureMacFieldView(
       field.layer?.borderWidth = bw
       let bcRgba = dark ? paint.top_dark : paint.top_light
       field.layer?.borderColor = (bw > 0 && (bcRgba & 255) != 0) ? packedNSColor(bcRgba).cgColor : nil
-    } else if (node.flags & SceneFlag.fieldPolicy) != 0 || snapshot.row(id, .textstyle) as ExactSceneTextStyle? != nil {
+    } else if hasPolicy || snapshot.row(id, .textstyle) as ExactSceneTextStyle? != nil {
       // An input with authored typography (e.g. borderless title field with `border-width=0` and
       // `background-color="transparent"` emits no `Paint` row) stays borderless rather than
       // forcing a stock AppKit rounded bezel (`B9`).
@@ -700,6 +731,7 @@ func configureMacFieldView(
       field.layer?.backgroundColor = nil
       field.layer?.cornerRadius = 0
       field.layer?.borderWidth = 0
+      field.layer?.borderColor = nil
     } else {
       field.isBezeled = true
       field.bezelStyle = .roundedBezel
@@ -707,50 +739,65 @@ func configureMacFieldView(
       field.layer?.backgroundColor = nil
       field.layer?.cornerRadius = 0
       field.layer?.borderWidth = 0
+      field.layer?.borderColor = nil
     }
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
-      field.textColor = packedNSColor(host.isDarkAppearance ? ink.dark : ink.light)
+      field.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {
       field.textColor = .labelColor
     }
     field.applyControlledValue(snapshot.text(id))
     if let hints = snapshotFieldHints(snapshot, id) {
       let phColor: NSColor? =
-        hints.coloured != 0 ? packedNSColor(host.isDarkAppearance ? hints.dark : hints.light) : nil
+        hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
       field.applyPlaceholder(hints.placeholder, colour: phColor)
+    } else {
+      field.applyPlaceholder("", colour: nil)
     }
     let name = snapshot.name(id)
     field.setAccessibilityLabel(name.isEmpty ? nil : name)
-    if let testId { field.setAccessibilityIdentifier(testId) }
+    field.setAccessibilityIdentifier(testId ?? "")
     return true
   }
   if let field = view as? SceneSecureTextField {
     field.host = host
     field.isEnabled = !disabled && !inert
-    field.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    field.isEditable = permitsEdit
+    field.changeOnly = changeOnly
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if field.font != font { field.font = font }
+    let dark = macViewIsDark(field)
+    if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
+      field.textColor = packedNSColor(dark ? ink.dark : ink.light)
+    } else {
+      field.textColor = .labelColor
+    }
     field.applyControlledValue(snapshot.text(id))
     if let hints = snapshotFieldHints(snapshot, id) {
-      field.placeholderString = hints.placeholder
+      let phColor: NSColor? =
+        hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
+      field.applyPlaceholder(hints.placeholder, colour: phColor)
+    } else {
+      field.applyPlaceholder("", colour: nil)
     }
     let name = snapshot.name(id)
     field.setAccessibilityLabel(name.isEmpty ? nil : name)
-    if let testId { field.setAccessibilityIdentifier(testId) }
+    field.setAccessibilityIdentifier(testId ?? "")
     return true
   }
   if let areaScroll = view as? SceneTextAreaScroll {
     let area = areaScroll.textArea
     area.host = host
-    area.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    area.isEditable = permitsEdit
     area.isSelectable = !disabled && !inert
+    area.changeOnly = changeOnly
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if area.font != font { area.font = font }
-    let dark = host.isDarkAppearance
+    let dark = macViewIsDark(areaScroll)
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       area.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {
@@ -778,6 +825,7 @@ func configureMacFieldView(
       areaScroll.layer?.backgroundColor = nil
       areaScroll.layer?.cornerRadius = 0
       areaScroll.layer?.borderWidth = 0
+      areaScroll.layer?.borderColor = nil
     }
     area.applyControlledValue(snapshot.text(id))
     if let hints = snapshotFieldHints(snapshot, id) {
@@ -789,7 +837,7 @@ func configureMacFieldView(
     }
     let name = snapshot.name(id)
     area.setAccessibilityLabel(name.isEmpty ? nil : name)
-    if let testId { areaScroll.setAccessibilityIdentifier(testId) }
+    areaScroll.setAccessibilityIdentifier(testId ?? "")
     return true
   }
   return false
@@ -830,9 +878,10 @@ func configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapsho
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let wire = readGlyphLinesWire(snapshot, id)
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+  glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   glyphView.apply(
     wire: wire, lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil, host: host)
-  if let testId { glyphView.setAccessibilityIdentifier(testId) }
+  glyphView.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 func resetRecycledMacGlyphText(_ view: NSView) {
@@ -879,10 +928,12 @@ func resetRecycledMacImage(_ view: NSView, newId: UInt32) {{
 func macImageLoader(_ host: SessionView) -> MacImageLoader {{
   if let existing = host.imageLoaderStorage as? MacImageLoader {{ return existing }}
   let loader = MacImageLoader()
-  let args = ProcessInfo.processInfo.arguments
-  if let idx = args.firstIndex(of: "--transport-origin"), idx + 1 < args.count {{
-    loader.originOverride = args[idx + 1]
-  }}
+  #if DEVELOPMENT
+    let args = ProcessInfo.processInfo.arguments
+    if let idx = args.firstIndex(of: "--transport-origin"), idx + 1 < args.count {{
+      loader.originOverride = args[idx + 1]
+    }}
+  #endif
   host.imageLoaderStorage = loader
   return loader
 }}
@@ -899,7 +950,7 @@ func configureMacImageView(
     exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(id), $0)
   }}
   let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)
-  let dark = host.isDarkAppearance
+  let dark = macViewIsDark(imgView)
   let tint: NSColor? =
     (style?.tint == 1) ? packedNSColor(dark ? (style?.dark ?? 0) : (style?.light ?? 0)) : nil
   let revision = snapshot.header.revision
@@ -909,6 +960,7 @@ func configureMacImageView(
   let cornerRadius = CGFloat(paint?.top_left_x ?? 0)
   let bgRgba = paint.map {{ dark ? $0.background_dark : $0.background_light }} ?? 0
   let bgColor: CGColor? = (bgRgba & 255) != 0 ? packedNSColor(bgRgba).cgColor : nil
+  imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.applyBoxChrome(cornerRadius: cornerRadius, backgroundColor: bgColor)
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, dark: dark,
@@ -925,7 +977,7 @@ func configureMacImageView(
     }}
     if ok {{ host.take() }}
   }}
-  if let testId {{ imgView.setAccessibilityIdentifier(testId) }}
+  imgView.setAccessibilityIdentifier(testId ?? "")
   return true
 }}
 "#
@@ -969,6 +1021,7 @@ func configureMacVectorView(
     uniqueKeysWithValues: snapshot.subtree([id]).compactMap { n in
       (snapshot.row(n, .vectorpaint) as ExactSceneVectorPaint?).map { ($0.site - row.site, $0) }
     })
+  vecView.axHidden = snapshot.isAccessibilityHidden(id)
   vecView.configure(
     site: row.site, store: macVectorStore(host),
     currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
@@ -981,7 +1034,7 @@ func configureMacVectorView(
     default: return val.current != 0 ? (val.light, val.dark) : nil
     }
   }
-  if let testId { vecView.setAccessibilityIdentifier(testId) }
+  vecView.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {
@@ -1074,13 +1127,17 @@ func stopMacControlServer(_ host: SessionView) {
     if selected.custom_fonts {
         swift.push_str(
             r#"func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> NSFont? {
-  guard familyIndex >= 8, let host else { return nil }
+  guard familyIndex >= 8 else { return nil }
   let reg: MacCustomFontRegistry
-  if let existing = host.fontRegistryStorage as? MacCustomFontRegistry {
-    reg = existing
+  if let host {
+    if let existing = host.fontRegistryStorage as? MacCustomFontRegistry {
+      reg = existing
+    } else {
+      reg = MacCustomFontRegistry()
+      host.fontRegistryStorage = reg
+    }
   } else {
-    reg = MacCustomFontRegistry()
-    host.fontRegistryStorage = reg
+    reg = MacCustomFontRegistry.sharedReadOnly
   }
   return reg.resolve(familyIndex: familyIndex, size: size, weight: weight, slant: slant)
 }
@@ -1108,8 +1165,9 @@ func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _
   let src = row == nil ? "" : stringBytes {
     exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
   }
+  vid.axHidden = snapshot.isAccessibilityHidden(id)
   vid.configure(source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id))
-  if let testId { vid.setAccessibilityIdentifier(testId) }
+  vid.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 "#,

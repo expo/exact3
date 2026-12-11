@@ -53,6 +53,7 @@ final class SceneVectorView: NSView {
   private var currentColorDark: UInt32 = 0xffff_ffff
   private var hasAuthoredCurrent = false
   private var lastSite: UInt32 = UInt32.max
+  var axHidden: Bool = false
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
@@ -78,6 +79,10 @@ final class SceneVectorView: NSView {
     incarnation &+= 1
     lastSite = UInt32.max
     record = nil
+    axHidden = false
+    setAccessibilityLabel(nil)
+    setAccessibilityIdentifier("")
+    appearance = nil
     for sub in rootLayer.sublayers ?? [] { sub.removeFromSuperlayer() }
     shapeLayers.removeAll(keepingCapacity: true)
     rowColors.removeAll(keepingCapacity: true)
@@ -148,8 +153,8 @@ final class SceneVectorView: NSView {
 
   func repaint() {
     guard let rec = record else { return }
-    let ap = window?.appearance ?? superview?.appearance ?? effectiveAppearance
-    let dark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = macViewIsDark(self)
+    let ap = NSAppearance(named: dark ? .darkAqua : .aqua) ?? effectiveAppearance
     var defaultCG = NSColor.labelColor.cgColor
     ap.performAsCurrentDrawingAppearance {
       defaultCG = NSColor.labelColor.cgColor
@@ -203,6 +208,6 @@ final class SceneVectorView: NSView {
   }
 
   override func isAccessibilityElement() -> Bool {
-    !(accessibilityLabel() ?? "").isEmpty
+    !axHidden && !(accessibilityLabel() ?? "").isEmpty
   }
 }

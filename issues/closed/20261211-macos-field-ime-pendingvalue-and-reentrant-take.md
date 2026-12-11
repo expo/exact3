@@ -1,9 +1,10 @@
 # macOS `Field.swift` IME `pendingValue` no-ops on blur and clobbers later text; `SessionView.take()` re-enters before `acknowledge` and never retries refusal
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`swift/Field.swift`, `swift/SessionView.swift`, `swift/Applier.swift`, `swift/Input.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Checked `isComposing`/`hasMarkedText()` before updating `lastAuthoredValue` in `applyControlledValue`, cleared stale `pendingValue` on live edits and non-composing updates, enforced `fieldPolicy` editability and `fieldChange`-only commit-on-blur semantics across single-line/secure/multiline fields, cleared `placeholderAttributedString` even when placeholder text is unchanged, moved `updatePointerTarget` out of `Applier.apply` to run after `exact_session_acknowledge` in `SessionView.take()`, and retried `take()` when `exact_session_refuse` accepts a refused incremental delta.
 **Severity:** P1
 **Related:** LLP 1184 (implicit state machines; out of order; re-entrancy), LLP 1252 D3, LLP 1172.005
 

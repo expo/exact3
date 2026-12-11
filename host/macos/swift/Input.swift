@@ -14,7 +14,8 @@ extension SessionView {
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     for id in snapshot.order {
-      guard let view = views[id], !view.isHidden, view.acceptsFirstResponder else { continue }
+      guard let view = views[id], !view.isHiddenOrHasHiddenAncestor, view.acceptsFirstResponder
+      else { continue }
       if snapshot.inert(id) { continue }
       focusables.append(view)
     }

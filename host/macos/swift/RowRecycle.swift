@@ -70,8 +70,10 @@ extension SessionView {
     var detached: MacRecycledViews = []
     detached.reserveCapacity(plan.count)
     for (old, new) in plan {
+      if hoveredNode == old { hoveredNode = nil }
+      if pendingFocusOutNode == old { pendingFocusOutNode = nil }
       guard let view = views.removeValue(forKey: old) else { continue }
-      resetRecycledMacView(view, newId: new)
+      resetRecycledMacView(view, oldId: old, newId: new)
       detached.append((new, view))
     }
     return detached
@@ -84,9 +86,11 @@ extension SessionView {
     }
   }
 
-  private func resetRecycledMacView(_ view: NSView, newId: UInt32) {
+  private func resetRecycledMacView(_ view: NSView, oldId: UInt32, newId: UInt32) {
     view.alphaValue = 1
     view.isHidden = false
+    view.appearance = nil
+    view.setAccessibilityIdentifier("")
     if let box = view as? SceneBoxView {
       box.resetForRecycle(newId: newId)
     } else if let text = view as? SceneTextView {
@@ -100,7 +104,7 @@ extension SessionView {
     } else if isMacVideoView(view) {
       resetRecycledMacVideo(view, newId: newId)
     } else if isMacScrollView(view) {
-      resetRecycledMacScroll(view, newId: newId)
+      resetRecycledMacScroll(view, oldId: oldId, newId: newId, host: self)
     }
   }
 }

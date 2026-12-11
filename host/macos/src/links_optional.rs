@@ -90,6 +90,8 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
   scroll.host = host
   if macosHasSnap, let snap = snapshotSnapPortRow(snapshot, id) {
     scroll.snapAxis = snap.axes
+  } else {
+    scroll.snapAxis = 0
   }
   if let paint: ExactScenePaint = snapshot.row(id, .paint) {
     let r = CGFloat(paint.top_left_x)
@@ -98,12 +100,14 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
       border: NSEdgeInsets(
         top: CGFloat(paint.top), left: CGFloat(paint.left),
         bottom: CGFloat(paint.bottom), right: CGFloat(paint.right)))
+  } else {
+    scroll.applyRoundedClip(radius: 0, border: NSEdgeInsets())
   }
-  if let testId { scroll.setAccessibilityIdentifier(testId) }
+  scroll.setAccessibilityIdentifier(testId ?? "")
   return true
 }
-func resetRecycledMacScroll(_ view: NSView, newId: UInt32) {
-  (view as? SceneScrollView)?.resetForRecycle(newId: newId)
+func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {
+  (view as? SceneScrollView)?.resetForRecycle(oldId: oldId, newId: newId, host: host)
 }
 func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool {
   var cur: NSView? = box.superview
@@ -158,7 +162,7 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func macScrollDocumentContainer(_ view: NSView) -> NSView? { nil }
 @inline(__always) func updateAppScrollExtent(_ view: NSView, _ extent: CGSize) {}
 @inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
-@inline(__always) func resetRecycledMacScroll(_ view: NSView, newId: UInt32) {}
+@inline(__always) func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {}
 @inline(__always) func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool { false }
 @inline(__always) func cancelAppScrollReports(_ host: SessionView) {}
 @inline(__always) func appScrollQuietHits(_ host: SessionView) -> Int { 0 }
@@ -347,25 +351,52 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
 }
 func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
   guard let win = host.window else { return }
-  var items: [MacToolbarHost.ItemSpec] = []
+  let entries = snapshot.entries
+  let tabbed = entries.contains { entryPresentedStack($0) != 0 }
+  var primaryEntries: [ExactSceneEntry] = []
+  var byOutlet: [UInt32: [ExactSceneEntry]] = [:]
+  for e in entries where e.modal_group == 0 {
+    if tabbed && entryPresentedStack(e) == 0 { continue }
+    primaryEntries.append(e)
+    byOutlet[e.outlet, default: []].append(e)
+  }
+  var activeRoutes = Set<UInt32>()
+  for (_, group) in byOutlet {
+    if let top = group.last, top.node != 0 { activeRoutes.insert(top.node) }
+  }
+  for e in entries where e.modal_group != 0 && e.node != 0 {
+    if !tabbed || entryPresentedStack(e) != 0 { activeRoutes.insert(e.node) }
+  }
+  var rawItems: [(UInt32, UInt32, MacToolbarHost.ItemSpec)] = []
   for id in snapshot.all {
     guard let row: ExactSceneChromeItem = snapshot.row(id, .chromeitem),
       let node = snapshot.node(id)
     else { continue }
+    if !activeRoutes.isEmpty && row.route != 0 && !activeRoutes.contains(row.route) {
+      continue
+    }
     let raw = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.chromeitem.rawValue, UInt64(id), $0)
     }
     let (title, symbol, label) = decodeMacChromeSpec(raw)
     let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
-    items.append(
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id) && (row.flags & (1 << 1)) == 0
+    let trailing: UInt32 = (row.flags & 1) != 0 ? 1 : 0
+    rawItems.append((
+      trailing, row.ordinal,
       MacToolbarHost.ItemSpec(
         identifier: "exact.chrome.\(id)", title: display,
-        symbolName: symbol.isEmpty ? nil : symbol, nodeId: id, enabled: enabled))
+        symbolName: symbol.isEmpty ? nil : symbol, nodeId: id, enabled: enabled)))
   }
-  let entries = snapshot.entries.filter { $0.modal_group == 0 }
-  let showBack = entries.count > 1
-  if items.isEmpty && !showBack { return }
+  rawItems.sort { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+  let items = rawItems.map(\.2)
+  let showBack = byOutlet.values.contains { $0.count > 1 }
+  if items.isEmpty && !showBack {
+    if let existing = host.toolbarHostStorage as? MacToolbarHost {
+      existing.sync(items: [], showBack: false)
+    }
+    return
+  }
   let th: MacToolbarHost
   if let existing = host.toolbarHostStorage as? MacToolbarHost {
     th = existing
@@ -386,8 +417,16 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
 
     if selected.material && selected.native_hints {
         swift.push_str(
-            r#"func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {
-  guard let row: ExactSceneMaterial = snapshot.row(id, .material), row.material != 0 else { return }
+            r#"func removeAppMaterialFromBox(_ box: SceneBoxView) {
+  for sub in box.subviews where sub is MacMaterialView {
+    sub.removeFromSuperview()
+  }
+}
+func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {
+  guard let row: ExactSceneMaterial = snapshot.row(id, .material), row.material != 0 else {
+    removeAppMaterialFromBox(box)
+    return
+  }
   let radius = CGFloat((snapshot.row(id, .paint) as ExactScenePaint?)?.top_left_x ?? 0)
   let ap = box.window?.appearance ?? box.enclosingSessionView()?.appearance
   if let existing = box.subviews.first(where: { $0 is MacMaterialView }) as? MacMaterialView {
@@ -413,7 +452,8 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
         );
     } else {
         swift.push_str(
-            "@inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n\
+            "@inline(__always) func removeAppMaterialFromBox(_ box: SceneBoxView) {}\n\
+             @inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n\
              @inline(__always) func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {}\n",
         );
     }
@@ -427,7 +467,7 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
     layer.shadowPath = nil
     return
   }
-  let color = packedNSColor(host.isDarkAppearance ? row.dark : row.light)
+  let color = packedNSColor(macViewIsDark(view) ? row.dark : row.light)
   var alpha: CGFloat = 0
   color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
   layer.shadowColor = color.withAlphaComponent(1).cgColor
@@ -452,6 +492,8 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
     if selected.scene_admission {
         swift.push_str(
             r#"func applyAppColourScopes(_ host: SessionView, _ snapshot: Snapshot) {
+  var nextScoped = Set<UInt32>()
+  var changed = false
   for id in snapshot.all {
     guard let scope: ExactSceneColourScope = snapshot.row(id, .colourscope),
       let view = host.views[id]
@@ -462,9 +504,21 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
     case 2: desired = NSAppearance(named: .darkAqua)
     default: desired = nil
     }
+    if desired != nil { nextScoped.insert(id) }
     if view.appearance?.name != desired?.name {
       view.appearance = desired
+      changed = true
     }
+  }
+  for staleId in host.installedColourScopes where !nextScoped.contains(staleId) {
+    if let view = host.views[staleId], view.appearance != nil {
+      view.appearance = nil
+      changed = true
+    }
+  }
+  host.installedColourScopes = nextScoped
+  if changed {
+    host.refreshAllAppearances()
   }
 }
 "#,

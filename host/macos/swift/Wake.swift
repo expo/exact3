@@ -24,6 +24,14 @@ final class MacWakeHost {
     }
   }
 
+  private static func clampedMicros(_ ms: Double, minimum: Int = 0) -> Int {
+    guard ms.isFinite, ms > 0 else { return minimum }
+    let maxMicros = Double(Int.max / 2)
+    let raw = (ms * 1000.0).rounded(.up)
+    if !raw.isFinite || raw >= maxMicros { return Int(maxMicros) }
+    return max(minimum, Int(raw))
+  }
+
   func rearm(_ host: SessionView) {
     guard let session = host.session else {
       cancel()
@@ -36,7 +44,9 @@ final class MacWakeHost {
       cancel()
       return
     }
-    if let prev = armedAt, abs(prev - at) < 0.01 {
+    if let prevAt = armedAt, abs(prevAt - at) < 0.01,
+      sameAppDeadlineArm(armedToken, token)
+    {
       if let tok = token { releaseAppDeadlineArm(tok) }
       return
     }
@@ -44,8 +54,10 @@ final class MacWakeHost {
     armedAt = at
     armedToken = token
     let source = DispatchSource.makeTimerSource(queue: .main)
-    source.setEventHandler { [weak self, weak host] in
-      guard let self, let host, let session = host.session else { return }
+    source.setEventHandler { [weak self, weak host, weak source] in
+      guard let self, let host, let source, self.timer === source,
+        let session = host.session
+      else { return }
       let tok = self.armedToken
       self.armedToken = nil
       self.timer?.cancel()
@@ -62,9 +74,9 @@ final class MacWakeHost {
     timer = source
     let delayMs = max(0, at - macHostNowMs())
     source.schedule(
-      deadline: .now() + .microseconds(Int((delayMs * 1000.0).rounded(.up))),
+      deadline: .now() + .microseconds(Self.clampedMicros(delayMs)),
       repeating: .never,
-      leeway: .microseconds(max(100, Int(leeway * 1000.0))))
+      leeway: .microseconds(Self.clampedMicros(leeway, minimum: 100)))
     source.resume()
   }
 }

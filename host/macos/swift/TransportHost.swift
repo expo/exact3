@@ -24,14 +24,38 @@ final class MacTransportHost {
   }
 
   static func keptURL() -> URL? {
-    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-      .appendingPathComponent("exact-macos-kept.bin")
+    let rawId = Bundle.main.bundleIdentifier ?? "exact-macos"
+    let clean = rawId.lowercased().filter {
+      ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
+    }
+    let dirName = clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
+    return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("exact-macos-kept", isDirectory: true)
+      .appendingPathComponent(dirName, isDirectory: true)
+      .appendingPathComponent("kept.bin")
+  }
+
+  static func readKeptData() -> Data? {
+    guard let url = keptURL(),
+      let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+      let size = attrs[.size] as? NSNumber, size.intValue > 0, size.intValue <= 512 * 1024
+    else { return nil }
+    return try? Data(contentsOf: url)
+  }
+
+  func open(location: String) -> Bool {
+    if persistKept, let kept = Self.readKeptData() {
+      return carrier.openKept(location: location, kept: kept)
+    }
+    return false
   }
 
   func flushKept() {
     guard let data = carrier.takeKept(), !data.isEmpty, let target = Self.keptURL() else { return }
+    let parent = target.deletingLastPathComponent()
     let tmp = target.appendingPathExtension("tmp.\(UUID().uuidString)")
     keptQueue.async {
+      try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
       try? data.write(to: tmp, options: [])
       _ = try? FileManager.default.replaceItemAt(target, withItemAt: tmp)
     }

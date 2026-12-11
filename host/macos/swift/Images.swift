@@ -106,10 +106,21 @@ final class MacImageLoader {
     let lock = NSLock()
     var task: URLSessionDataTask?
     var cancelled = false
+    var decoding = false
+    var data: Data?
     var waiters:
       [UUID: (
         pixels: CGSize, fit: UInt32, scale: CGFloat, done: (Result<MacLoadedImage, Error>) -> Void
       )] = [:]
+  }
+
+  private struct DiskMeta {
+    let url: String
+    let storedAtWallMs: Int64
+    let maxAgeMs: Int64
+    let noCache: Bool
+    let mustRevalidate: Bool
+    let immutable: Bool
   }
 
   private let session: URLSession
@@ -118,6 +129,8 @@ final class MacImageLoader {
     label: "exact.macos.image.decode", qos: .userInitiated, attributes: .concurrent)
   private let diskQueue = DispatchQueue(label: "exact.macos.image.disk", qos: .utility)
   private let cacheDir: URL
+  private let diskLimitBytes: Int64 = 128 * 1024 * 1024
+  private var diskWriteCount = 0
   private var flights: [URL: Flight] = [:]
   private var decoded: [NSString: MacLoadedImage] = [:]
   private var decodedOrder: [NSString] = []
@@ -130,7 +143,11 @@ final class MacImageLoader {
     let caches =
       FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
       ?? FileManager.default.temporaryDirectory
-    self.cacheDir = caches.appendingPathComponent("exact-macos-image-cache", isDirectory: true)
+    let bundlePart = Self.sanitizeCachePart(Bundle.main.bundleIdentifier ?? "exact-macos")
+    self.cacheDir =
+      caches
+      .appendingPathComponent("exact-macos-image-cache", isDirectory: true)
+      .appendingPathComponent(bundlePart, isDirectory: true)
     let dir = self.cacheDir
     diskQueue.async {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -150,6 +167,13 @@ final class MacImageLoader {
 
   deinit {
     session.invalidateAndCancel()
+  }
+
+  private static func sanitizeCachePart(_ raw: String) -> String {
+    let clean = raw.lowercased().filter {
+      ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
+    }
+    return clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
   }
 
   private func cacheKey(_ url: String, _ pixels: CGSize, _ fit: UInt32) -> NSString {
@@ -177,7 +201,132 @@ final class MacImageLoader {
   private func diskFile(for url: URL) -> URL {
     let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
     let hex = digest.map { String(format: "%02x", $0) }.joined()
-    return cacheDir.appendingPathComponent("\(hex).bin")
+    return cacheDir.appendingPathComponent("\(hex).exic")
+  }
+
+  private static func parseDiskMeta(
+    url: String, response: HTTPURLResponse?, nowWallMs: Int64
+  ) -> DiskMeta? {
+    var noStore = false
+    var noCache = false
+    var mustRevalidate = false
+    var immutable = false
+    var maxAgeMs: Int64 = 0
+    var ageMs: Int64 = 0
+    if let fields = response?.allHeaderFields {
+      for (rawK, rawV) in fields {
+        let k = String(describing: rawK).lowercased()
+        let v = String(describing: rawV)
+        if k == "vary" {
+          for tok in v.split(separator: ",") {
+            let t = tok.trimmingCharacters(in: .whitespaces).lowercased()
+            if t == "*" || t == "authorization" || t == "cookie" { return nil }
+          }
+        } else if k == "cache-control" {
+          for part in v.split(separator: ",") {
+            let d = part.trimmingCharacters(in: .whitespaces)
+            let dl = d.lowercased()
+            if dl == "no-store" {
+              noStore = true
+            } else if dl == "no-cache" {
+              noCache = true
+            } else if dl == "must-revalidate" {
+              mustRevalidate = true
+            } else if dl == "immutable" {
+              immutable = true
+            } else if let eq = d.firstIndex(of: "=") {
+              let dk = d[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+              let dv = d[d.index(after: eq)...].trimmingCharacters(
+                in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"")))
+              if dk == "no-cache" {
+                noCache = true
+              } else if dk == "max-age", let secs = UInt64(dv) {
+                let (ms, ov) = secs.multipliedReportingOverflow(by: 1000)
+                maxAgeMs = (ov || ms > UInt64(Int64.max)) ? Int64.max : Int64(ms)
+              }
+            }
+          }
+        } else if k == "age", let secs = UInt64(v.trimmingCharacters(in: .whitespaces)) {
+          let (ms, ov) = secs.multipliedReportingOverflow(by: 1000)
+          ageMs = (ov || ms > UInt64(Int64.max)) ? Int64.max : Int64(ms)
+        }
+      }
+    }
+    if noStore { return nil }
+    let effectiveMaxAge = maxAgeMs > ageMs ? (maxAgeMs - ageMs) : 0
+    if !immutable && (noCache || effectiveMaxAge <= 0) { return nil }
+    return DiskMeta(
+      url: url, storedAtWallMs: nowWallMs, maxAgeMs: effectiveMaxAge,
+      noCache: noCache, mustRevalidate: mustRevalidate, immutable: immutable)
+  }
+
+  private static func encodeExic(meta: DiskMeta, body: Data) -> Data {
+    let flags =
+      "\(meta.mustRevalidate ? "1" : "0")\(meta.noCache ? "1" : "0")\(meta.immutable ? "1" : "0")"
+    let metaStr = "\(meta.url)\n\(meta.storedAtWallMs)\n\(meta.maxAgeMs)\n\(flags)"
+    let metaBytes = Data(metaStr.utf8)
+    var out = Data(capacity: 10 + metaBytes.count + body.count)
+    out.append(contentsOf: [0x45, 0x58, 0x49, 0x43])
+    var ver: UInt16 = 1
+    withUnsafeBytes(of: &ver) { out.append(contentsOf: $0) }
+    var mlen = UInt32(metaBytes.count).littleEndian
+    withUnsafeBytes(of: &mlen) { out.append(contentsOf: $0) }
+    out.append(metaBytes)
+    out.append(body)
+    return out
+  }
+
+  private static func decodeFreshExic(_ raw: Data, expectedURL: String, nowWallMs: Int64) -> Data? {
+    guard raw.count >= 10,
+      raw[0] == 0x45, raw[1] == 0x58, raw[2] == 0x49, raw[3] == 0x43
+    else { return nil }
+    let ver = UInt16(raw[4]) | (UInt16(raw[5]) << 8)
+    guard ver == 1 else { return nil }
+    let metaLen =
+      Int(raw[6]) | (Int(raw[7]) << 8) | (Int(raw[8]) << 16) | (Int(raw[9]) << 24)
+    guard metaLen > 0, 10 + metaLen < raw.count else { return nil }
+    guard let metaStr = String(data: raw.subdata(in: 10..<(10 + metaLen)), encoding: .utf8) else {
+      return nil
+    }
+    let lines = metaStr.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard lines.count >= 4, lines[0] == expectedURL, lines[3].count >= 3,
+      let storedAt = Int64(lines[1]), let maxAge = Int64(lines[2])
+    else { return nil }
+    let flags = Array(lines[3])
+    let noCache = flags[1] == "1"
+    let immutable = flags[2] == "1"
+    if !immutable {
+      if noCache || maxAge <= 0 { return nil }
+      let (delta, overflow) = nowWallMs.subtractingReportingOverflow(storedAt)
+      if overflow || delta < 0 || delta >= maxAge { return nil }
+    }
+    return raw.subdata(in: (10 + metaLen)..<raw.count)
+  }
+
+  private func evictDiskCacheIfNeeded() {
+    guard
+      let urls = try? FileManager.default.contentsOfDirectory(
+        at: cacheDir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+    else { return }
+    var items: [(URL, Int64, Date)] = []
+    var total: Int64 = 0
+    for u in urls where u.pathExtension == "exic" {
+      let rv = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let sz = max(0, Int64(rv?.fileSize ?? 0))
+      let dt = rv?.contentModificationDate ?? .distantPast
+      items.append((u, sz, dt))
+      let (next, ov) = total.addingReportingOverflow(sz)
+      total = ov ? Int64.max : next
+    }
+    guard total > diskLimitBytes else { return }
+    let target = (diskLimitBytes / 5) * 4
+    items.sort { $0.2 != $1.2 ? $0.2 < $1.2 : $0.0.lastPathComponent < $1.0.lastPathComponent }
+    for (u, sz, _) in items {
+      guard total > target else { break }
+      if (try? FileManager.default.removeItem(at: u)) != nil {
+        total = max(0, total - sz)
+      }
+    }
   }
 
   private func rewriteURL(_ url: URL) -> URL {
@@ -240,7 +389,11 @@ final class MacImageLoader {
     if let existing = flights[url] {
       existing.lock.lock()
       existing.waiters[ticket] = (pixels, fit, scale, done)
+      let readyData = existing.data
       existing.lock.unlock()
+      if readyData != nil {
+        decodeNextWaiterGroup(url: url, flight: existing)
+      }
       return ticket
     }
     let flight = Flight()
@@ -249,7 +402,12 @@ final class MacImageLoader {
     let file = diskFile(for: url)
     diskQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
-      if let diskBytes = try? Data(contentsOf: file), !diskBytes.isEmpty {
+      let nowWallMs = Int64(Date().timeIntervalSince1970 * 1000)
+      if let raw = try? Data(contentsOf: file),
+        let diskBytes = Self.decodeFreshExic(
+          raw, expectedURL: url.absoluteString, nowWallMs: nowWallMs),
+        !diskBytes.isEmpty
+      {
         self.decodeAndFinish(url: url, flight: flight, data: diskBytes, fromDisk: true)
         return
       }
@@ -268,19 +426,30 @@ final class MacImageLoader {
         guard let self, let flight else { return }
         let code = resp?.statusCode ?? 0
         if err == nil, let data, !data.isEmpty, (200..<300).contains(code) {
-          let cc = (resp?.value(forHTTPHeaderField: "Cache-Control") ?? "").lowercased()
-          if !cc.contains("no-store") {
+          let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+          if let meta = Self.parseDiskMeta(
+            url: url.absoluteString, response: resp, nowWallMs: nowMs)
+          {
+            let encoded = Self.encodeExic(meta: meta, body: data)
             let tmp = file.appendingPathExtension("tmp.\(UUID().uuidString)")
             self.diskQueue.async {
-              try? data.write(to: tmp, options: [])
+              try? FileManager.default.createDirectory(
+                at: self.cacheDir, withIntermediateDirectories: true)
+              try? encoded.write(to: tmp, options: [])
               _ = try? FileManager.default.replaceItemAt(file, withItemAt: tmp)
+              self.diskWriteCount += 1
+              if self.diskWriteCount == 1 || self.diskWriteCount % 32 == 0 {
+                self.evictDiskCacheIfNeeded()
+              }
             }
           }
           self.decodeAndFinish(url: url, flight: flight, data: data, fromDisk: false)
         } else {
           let failure = err ?? NSError(domain: "image HTTP \(code)", code: code)
           DispatchQueue.main.async {
-            self.flights.removeValue(forKey: url)
+            if self.flights[url] === flight {
+              self.flights.removeValue(forKey: url)
+            }
             flight.lock.lock()
             let waiters = Array(flight.waiters.values)
             flight.waiters.removeAll()
@@ -296,10 +465,48 @@ final class MacImageLoader {
 
   private func decodeAndFinish(url: URL, flight: Flight, data: Data, fromDisk _: Bool) {
     flight.lock.lock()
-    let snapshot = Array(flight.waiters.values)
+    flight.data = data
     flight.lock.unlock()
-    guard let first = snapshot.first else {
-      DispatchQueue.main.async { self.flights.removeValue(forKey: url) }
+    DispatchQueue.main.async { [weak self, weak flight] in
+      guard let self, let flight else { return }
+      self.decodeNextWaiterGroup(url: url, flight: flight)
+    }
+  }
+
+  private func decodeNextWaiterGroup(url: URL, flight: Flight) {
+    guard flights[url] === flight else { return }
+    flight.lock.lock()
+    if flight.decoding {
+      flight.lock.unlock()
+      return
+    }
+    guard let data = flight.data else {
+      flight.lock.unlock()
+      return
+    }
+    guard let first = flight.waiters.values.first else {
+      flight.lock.unlock()
+      if flights[url] === flight { flights.removeValue(forKey: url) }
+      return
+    }
+    flight.decoding = true
+    flight.lock.unlock()
+    let targetKey = cacheKey(url.absoluteString, first.pixels, first.fit)
+    if let cached = decoded[targetKey] {
+      flight.lock.lock()
+      flight.decoding = false
+      let matchedIds = flight.waiters.compactMap { id, w in
+        self.cacheKey(url.absoluteString, w.pixels, w.fit) == targetKey ? id : nil
+      }
+      let callbacks = matchedIds.compactMap { flight.waiters.removeValue(forKey: $0) }
+      let remaining = !flight.waiters.isEmpty
+      flight.lock.unlock()
+      for w in callbacks { w.done(.success(cached)) }
+      if remaining {
+        decodeNextWaiterGroup(url: url, flight: flight)
+      } else if flights[url] === flight {
+        flights.removeValue(forKey: url)
+      }
       return
     }
     decodeQueue.async { [weak self, weak flight] in
@@ -312,15 +519,23 @@ final class MacImageLoader {
         result = .failure(error)
       }
       DispatchQueue.main.async {
-        self.flights.removeValue(forKey: url)
-        if case .success(let loaded) = result {
-          self.remember(loaded, self.cacheKey(url.absoluteString, first.pixels, first.fit))
-        }
         flight.lock.lock()
-        let waiters = Array(flight.waiters.values)
-        flight.waiters.removeAll()
+        flight.decoding = false
+        let matchedIds = flight.waiters.compactMap { id, w in
+          self.cacheKey(url.absoluteString, w.pixels, w.fit) == targetKey ? id : nil
+        }
+        let callbacks = matchedIds.compactMap { flight.waiters.removeValue(forKey: $0) }
+        let remaining = !flight.waiters.isEmpty
         flight.lock.unlock()
-        for w in waiters { w.done(result) }
+        if !callbacks.isEmpty, case .success(let loaded) = result {
+          self.remember(loaded, targetKey)
+        }
+        for w in callbacks { w.done(result) }
+        if remaining {
+          self.decodeNextWaiterGroup(url: url, flight: flight)
+        } else if self.flights[url] === flight {
+          self.flights.removeValue(forKey: url)
+        }
       }
     }
   }
@@ -410,6 +625,7 @@ final class SceneImageView: NSView {
   private var cornerRadius: CGFloat = 0
   private var bgColor: CGColor?
   private var axLabel: String = ""
+  var axHidden: Bool = false
   private var imageLayer = CALayer()
   private var onNatural: ((CGSize?) -> Void)?
 
@@ -451,8 +667,18 @@ final class SceneImageView: NSView {
     natural = .zero
     currentImage = nil
     tintColor = nil
+    cornerRadius = 0
+    bgColor = nil
+    axLabel = ""
+    axHidden = false
+    setAccessibilityLabel(nil)
+    setAccessibilityIdentifier("")
+    appearance = nil
     onNatural = nil
     imageLayer.contents = nil
+    layer?.backgroundColor = nil
+    layer?.cornerRadius = 0
+    layer?.masksToBounds = false
   }
 
   func configure(
@@ -588,7 +814,7 @@ final class SceneImageView: NSView {
     }
   }
 
-  override func isAccessibilityElement() -> Bool { !axLabel.isEmpty }
+  override func isAccessibilityElement() -> Bool { !axHidden && !axLabel.isEmpty }
   override func accessibilityRole() -> NSAccessibility.Role? { .image }
   override func accessibilityLabel() -> String? { axLabel.isEmpty ? nil : axLabel }
 }

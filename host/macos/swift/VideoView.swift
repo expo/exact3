@@ -12,6 +12,7 @@ final class SceneVideoView: NSView {
   private let playerLayer = AVPlayerLayer()
   private var player: AVQueuePlayer?
   private var looper: AVPlayerLooper?
+  private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   private var source = ""
   private var isBundled = false
@@ -19,6 +20,7 @@ final class SceneVideoView: NSView {
   private var isLooping = false
   private var isMuted = true
   private var fit: UInt32 = 0
+  var axHidden: Bool = false
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
@@ -52,9 +54,15 @@ final class SceneVideoView: NSView {
     isLooping = false
     isMuted = true
     fit = 0
+    axHidden = false
+    setAccessibilityLabel(nil)
+    setAccessibilityIdentifier("")
+    appearance = nil
   }
 
   private func teardown() {
+    currentItemObserver?.invalidate()
+    currentItemObserver = nil
     sizeObserver?.invalidate()
     sizeObserver = nil
     looper?.disableLooping()
@@ -94,14 +102,49 @@ final class SceneVideoView: NSView {
 
   private func resolveURL() -> URL? {
     guard !source.isEmpty else { return nil }
-    if isBundled || !source.contains("://") {
-      if let res = Bundle.main.resourceURL {
-        let candidate = res.appendingPathComponent(source)
-        if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-      }
-      return nil
+    if !isBundled {
+      guard let url = URL(string: source),
+        let scheme = url.scheme?.lowercased(),
+        scheme == "https" || scheme == "http",
+        let host = url.host, !host.isEmpty
+      else { return nil }
+      return url
     }
-    return URL(string: source)
+    var rel = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    while rel.hasPrefix("./") { rel.removeFirst(2) }
+    while rel.hasPrefix("/") { rel.removeFirst() }
+    guard !rel.isEmpty, !rel.contains("\\"), !rel.contains("%") else { return nil }
+    let segments = rel.split(separator: "/", omittingEmptySubsequences: false)
+    guard
+      !segments.contains(where: {
+        $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".")
+      })
+    else { return nil }
+    let lower = rel.lowercased()
+    guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
+    guard let resDir = Bundle.main.resourceURL else { return nil }
+    let path = rel.hasPrefix("assets/") ? rel : "assets/\(rel)"
+    let assetsRoot =
+      resDir
+      .appendingPathComponent("assets")
+      .resolvingSymlinksInPath()
+      .standardizedFileURL
+    let candidate =
+      resDir
+      .appendingPathComponent(path)
+      .resolvingSymlinksInPath()
+      .standardizedFileURL
+    guard candidate.path.hasPrefix(assetsRoot.path + "/") else { return nil }
+    return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+  }
+
+  private func observeItem(_ item: AVPlayerItem?) {
+    sizeObserver?.invalidate()
+    sizeObserver = nil
+    guard let item else { return }
+    sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
+      DispatchQueue.main.async { self?.updateVideoLayout() }
+    }
   }
 
   private func rebuildPlayer() {
@@ -117,8 +160,12 @@ final class SceneVideoView: NSView {
     }
     player = queuePlayer
     playerLayer.player = queuePlayer
-    sizeObserver = item.observe(\.presentationSize, options: [.new]) { [weak self] _, _ in
-      DispatchQueue.main.async { self?.updateVideoLayout() }
+    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
+      [weak self] qPlayer, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player === qPlayer else { return }
+        self.observeItem(qPlayer.currentItem)
+      }
     }
     updateVideoLayout()
     if !isPaused { queuePlayer.play() }
@@ -134,6 +181,13 @@ final class SceneVideoView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let natural = player?.currentItem?.presentationSize ?? .zero
+    let hasIntrinsic =
+      natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite
+    let centeredIntrinsicFrame = CGRect(
+      x: bounds.midX - natural.width * 0.5,
+      y: bounds.midY - natural.height * 0.5,
+      width: natural.width,
+      height: natural.height)
     switch fit {
     case 1:  // fill
       playerLayer.videoGravity = .resize
@@ -141,29 +195,13 @@ final class SceneVideoView: NSView {
     case 3:  // cover
       playerLayer.videoGravity = .resizeAspectFill
       playerLayer.frame = bounds
-    case 4:  // none (natural unscaled pixels centered and clipped to bounds)
+    case 4:  // none (natural unscaled points centered and clipped to bounds)
       playerLayer.videoGravity = .resizeAspect
-      if natural.width > 0 && natural.height > 0 {
-        let scale = window?.backingScaleFactor ?? 2.0
-        let w = natural.width / scale
-        let h = natural.height / scale
-        playerLayer.frame = CGRect(
-          x: (bounds.width - w) * 0.5, y: (bounds.height - h) * 0.5, width: w, height: h)
-      } else {
-        playerLayer.frame = bounds
-      }
+      playerLayer.frame = hasIntrinsic ? centeredIntrinsicFrame : bounds
     case 5:  // scale-down
       playerLayer.videoGravity = .resizeAspect
-      if natural.width > 0 && natural.height > 0 {
-        let scale = window?.backingScaleFactor ?? 2.0
-        let w = natural.width / scale
-        let h = natural.height / scale
-        if w <= bounds.width && h <= bounds.height {
-          playerLayer.frame = CGRect(
-            x: (bounds.width - w) * 0.5, y: (bounds.height - h) * 0.5, width: w, height: h)
-        } else {
-          playerLayer.frame = bounds
-        }
+      if hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height {
+        playerLayer.frame = centeredIntrinsicFrame
       } else {
         playerLayer.frame = bounds
       }
@@ -171,5 +209,9 @@ final class SceneVideoView: NSView {
       playerLayer.videoGravity = .resizeAspect
       playerLayer.frame = bounds
     }
+  }
+
+  override func isAccessibilityElement() -> Bool {
+    !axHidden && !(accessibilityLabel() ?? "").isEmpty
   }
 }

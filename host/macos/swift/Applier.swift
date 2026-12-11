@@ -43,11 +43,15 @@ extension SessionView {
     let detachedRecycled = detachAppRecycledViews(self, recyclePlan)
     if whole {
       for (id, view) in views where snapshot.node(id) == nil {
+        if hoveredNode == id { hoveredNode = nil }
+        if pendingFocusOutNode == id { pendingFocusOutNode = nil }
         view.removeFromSuperview()
         views.removeValue(forKey: id)
       }
     } else {
       for id in removed {
+        if hoveredNode == id { hoveredNode = nil }
+        if pendingFocusOutNode == id { pendingFocusOutNode = nil }
         if let view = views.removeValue(forKey: id) {
           view.removeFromSuperview()
         }
@@ -152,11 +156,6 @@ extension SessionView {
         window.title = title
       }
     }
-
-    // Refresh hover/cursor if content moved under a stationary pointer (`D3.2`).
-    if let window, window.isKeyWindow {
-      updatePointerTarget(windowPoint: window.mouseLocationOutsideOfEventStream)
-    }
   }
 
   private func ensureView(
@@ -214,6 +213,19 @@ extension SessionView {
     let wantedType: NSView.Type
     switch kind {
     case .text:
+      let isInteractiveText = (node.flags & SceneFlag.pressable) != 0
+      if isInteractiveText {
+        if let existing = views[id], existing is SceneLinkTextView { return existing }
+        if let old = views.removeValue(forKey: id) {
+          old.removeFromSuperview()
+          focusChanged = true
+        }
+        let created = SceneLinkTextView(nodeId: id, frame: .zero)
+        views[id] = created
+        createdViewCount += 1
+        focusChanged = true
+        return created
+      }
       let wantGlyph = snapshot.map { hasGlyphLinesRow($0, id) } ?? false
       if let existing = views[id] {
         if wantGlyph && isMacGlyphTextView(existing) { return existing }
@@ -297,6 +309,7 @@ extension SessionView {
   ) {
     let disabled = (node.flags & SceneFlag.disabled) != 0
     let inert = snapshot.inert(id)
+    let axHidden = snapshot.isAccessibilityHidden(id)
     let pressable = (node.flags & SceneFlag.pressable) != 0
     let focusable = (node.flags & SceneFlag.focusable) != 0
 
@@ -340,6 +353,65 @@ extension SessionView {
       return
     }
 
+    if let linkText = view as? SceneLinkTextView {
+      let fontSize = CGFloat(snapshot.font(id) ?? 15)
+      let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+      let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
+      let weight = ts?.weight ?? headingRow?.weight ?? 0
+      let clampInfo =
+        ts.map(snapshotTextStyleExtra)
+        ?? MacTextStyleExtra(
+          clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
+          lineHeight: 0, slant: 0, whitespace: 0, family: 0)
+      let fontSizePt = headingRow.map { CGFloat($0.size) } ?? fontSize
+      let font =
+        resolveMacCustomFont(
+          self, clampInfo.family, fontSizePt, weight, clampInfo.slant)
+        ?? resolveMacFont(
+          size: fontSizePt, weight: weight, slant: clampInfo.slant, numeric: clampInfo.numeric,
+          family: clampInfo.family)
+      let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+      let alignRaw = ts?.alignment ?? 0
+      let alignment: NSTextAlignment = alignRaw == 0 ? .natural : textAlignment(alignRaw - 1)
+      let lh: CGFloat? = clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil
+      let paint: ExactScenePaint? = snapshot.row(id, .paint)
+      let effectiveClamp = macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)
+      let defaultLinkLight: UInt32 = 0x0066_CCFF
+      let defaultLinkDark: UInt32 = 0x409C_FFFF
+      linkText.textView.axHidden = true
+      linkText.textView.configure(
+        text: snapshot.text(id), font: font,
+        lightInk: ink?.light ?? defaultLinkLight, darkInk: ink?.dark ?? defaultLinkDark,
+        hasInk: true, alignment: alignment, decoration: clampInfo.decoration,
+        spacing: clampInfo.spacing, lineHeight: lh, clamp: effectiveClamp,
+        ellipsis: clampInfo.overflow == 1, whitespace: clampInfo.whitespace, paint: paint)
+      linkText.paint = nil
+      linkText.hasAuthoredPaint = false
+      linkText.pointerEventsNone = pointerNone
+      linkText.isDisabled = disabled || inert
+      linkText.isPressable = pressable
+      linkText.isFocusableNode = focusable || pressable
+      linkText.listensHover = (node.flags & SceneFlag.nativeHover) != 0
+      linkText.listensKey = (node.flags & SceneFlag.fieldKey) != 0
+      if let slop: ExactSceneSlop = snapshot.row(id, .slop) {
+        linkText.hitSlop = NSEdgeInsets(
+          top: CGFloat(slop.top), left: CGFloat(slop.left),
+          bottom: CGFloat(slop.bottom), right: CGFloat(slop.right))
+      } else {
+        linkText.hitSlop = NSEdgeInsets()
+      }
+      linkText.applyClip(snapshot.row(id, .cliprect))
+      let role = mapAppKitRole(snapshot.role(id), pressable: true)
+      let name = snapshot.name(id).isEmpty ? snapshot.text(id) : snapshot.name(id)
+      linkText.syncAccessibility(
+        role: role, label: name, identifier: testIds[id] ?? "", enabled: !disabled && !inert,
+        hidden: axHidden)
+      linkText.onPress = { [weak self] in
+        _ = self?.performAccessiblePress(id)
+      }
+      return
+    }
+
     if let textView = view as? SceneTextView {
       let fontSize = CGFloat(snapshot.font(id) ?? 15)
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
@@ -362,13 +434,15 @@ extension SessionView {
       let alignment: NSTextAlignment = alignRaw == 0 ? .natural : textAlignment(alignRaw - 1)
       let lh: CGFloat? = clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil
       let paint: ExactScenePaint? = snapshot.row(id, .paint)
+      let effectiveClamp = macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)
+      textView.axHidden = axHidden
       textView.configure(
         text: snapshot.text(id), font: font,
         lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil,
         alignment: alignment, decoration: clampInfo.decoration, spacing: clampInfo.spacing,
-        lineHeight: lh, clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
+        lineHeight: lh, clamp: effectiveClamp, ellipsis: clampInfo.overflow == 1,
         whitespace: clampInfo.whitespace, paint: paint)
-      if let tid = testIds[id] { textView.setAccessibilityIdentifier(tid) }
+      textView.setAccessibilityIdentifier(testIds[id] ?? "")
       return
     }
 
@@ -414,7 +488,8 @@ extension SessionView {
       let role = mapAppKitRole(snapshot.role(id), pressable: pressable)
       let name = snapshot.name(id)
       let tid = testIds[id] ?? ""
-      box.syncAccessibility(role: role, label: name, identifier: tid, enabled: !disabled && !inert)
+      box.syncAccessibility(
+        role: role, label: name, identifier: tid, enabled: !disabled && !inert, hidden: axHidden)
 
       if let control = box as? SceneControlView {
         control.onPress = { [weak self] in
@@ -514,7 +589,11 @@ extension SessionView {
     guard let snapshot else { return }
     let ap = window?.appearance ?? appearance
     for (id, view) in views {
-      if let box = view as? SceneBoxView {
+      if let linkText = view as? SceneLinkTextView, let node = snapshot.node(id) {
+        configureView(linkText, id: id, node: node, snapshot: snapshot)
+        linkText.textView.needsDisplay = true
+        linkText.needsDisplay = true
+      } else if let box = view as? SceneBoxView {
         box.needsDisplay = true
         applyAppBoxShadow(box, id, snapshot, self)
         refreshAppMaterialAppearance(box, ap)
@@ -540,6 +619,7 @@ extension SessionView {
           font: font, decoration: clampInfo.decoration, spacing: clampInfo.spacing)
       } else if let node = snapshot.node(id) {
         configureView(view, id: id, node: node, snapshot: snapshot)
+        view.needsDisplay = true
       }
     }
   }

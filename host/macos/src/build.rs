@@ -771,8 +771,26 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
     let config = MacosAppConfig::load(&app_dir)?;
     let (plan, plan_bytes) = compile_app_plan(&app_dir)?;
     let plan_digest = sha256_hex(&plan_bytes);
+    let needs_tier2 = selection::needs_tier2_text(&plan);
     let host_bundle = cache_dir.join("ExactDevHost.app");
     let host_exec = host_bundle.join("Contents/MacOS/ExactDevHost");
+
+    // If the app promotes to Tier-2 inline text (which requires `--features tier2-text` not
+    // compiled into the shared dynamic archive), fall back to a full per-app dev build so
+    // `exact dev macos` never drops Tier-2 glyphs (`LLP 1252` D1.3).
+    if needs_tier2 {
+        return build_app(
+            &app_dir,
+            &MacosBuildOptions {
+                release: false,
+                unsigned: false,
+                out_dir: Some(cache_dir.to_path_buf()),
+                bundle_id_override: None,
+                version_override: None,
+                build_number_override: None,
+            },
+        );
+    }
 
     // Compile the cached dynamic-core host once per cache directory.
     if !host_exec.is_file() {
@@ -822,7 +840,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             box_shadow: true,
             hover: true,
             field_keys: true,
-            video: false,
+            video: true,
             worlds: false,
             origin: false,
             captured: Some(CapturedInputs {
@@ -904,6 +922,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             "TransportHost.swift",
             "Wake.swift",
             "Fonts.swift",
+            "VideoView.swift",
             "ControlServer.swift",
             "Input.swift",
         ]
@@ -947,6 +966,8 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             "Security",
             "-framework",
             "ImageIO",
+            "-framework",
+            "AVFoundation",
         ]);
         for s in &sources {
             args.push(s.display().to_string());
@@ -967,7 +988,8 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
         let _ = fs::remove_dir_all(&stage);
     }
 
-    // Fast stamp: overwrite only `Contents/Resources/` (`plan.bin`, `vectors.bin`, `font-stacks.json`, `assets/`).
+    // Fast stamp: overwrite `Contents/Resources/` (`plan.bin`, `vectors.bin`, `font-stacks.json`,
+    // clean `assets/`) and refresh `Contents/Info.plist` for the stamped app's metadata & fonts.
     let res_dir = host_bundle.join("Contents/Resources");
     fs::create_dir_all(&res_dir).map_err(|e| e.to_string())?;
     fs::write(res_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
@@ -982,10 +1004,20 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
     } else {
         let _ = fs::remove_file(res_dir.join("font-stacks.json"));
     }
+    let assets_dst = res_dir.join("assets");
+    if assets_dst.exists() {
+        let _ = fs::remove_dir_all(&assets_dst);
+    }
     let assets_src = app_dir.join("assets");
     if assets_src.is_dir() {
-        copy_dir_recursive(&assets_src, &res_dir.join("assets"))?;
+        copy_dir_recursive(&assets_src, &assets_dst)?;
     }
+    let mut stamped_cfg = config.clone();
+    stamped_cfg.name = "ExactDevHost".to_owned();
+    let has_bundled_fonts =
+        exact_core_link::plan_uses_custom_fonts(&plan) && assets_dst.join("fonts").is_dir();
+    let stamped_plist = render_info_plist_with_fonts(&stamped_cfg, has_bundled_fonts)?;
+    fs::write(host_bundle.join("Contents/Info.plist"), stamped_plist).map_err(|e| e.to_string())?;
     let _ = Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-"])
         .arg(&host_bundle)

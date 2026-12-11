@@ -95,6 +95,18 @@ final class Snapshot {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }
   func inert(_ id: UInt32) -> Bool { exact_snapshot_inert(raw, id) }
+  func isAccessibilityHidden(_ id: UInt32) -> Bool {
+    if inert(id) { return true }
+    var at = Int64(id)
+    while at >= 0 {
+      let cur = UInt32(at)
+      if let auth: ExactSceneAuthored = row(cur, .authored), (auth.state & (1 << 4)) != 0 {
+        return true
+      }
+      at = parent(cur)
+    }
+    return false
+  }
   func font(_ id: UInt32) -> Float? { exact_snapshot_font(raw, id)?.pointee.size }
 
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {

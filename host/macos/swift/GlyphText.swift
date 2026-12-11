@@ -21,6 +21,7 @@ final class MacGlyphTextView: NSView {
     }
   }
   private var selectionAnchor: Int?
+  var axHidden: Bool = false
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -34,7 +35,24 @@ final class MacGlyphTextView: NSView {
 
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
-  override var acceptsFirstResponder: Bool { !sourceText.isEmpty }
+  /// Static text never enters the Tab key-view loop (`LLP 1252` D3.1).
+  override var acceptsFirstResponder: Bool { false }
+
+  private var isInsidePressableControl: Bool {
+    var cur = superview
+    while let v = cur {
+      if let box = v as? SceneBoxView, box.isPressable && !box.isDisabled { return true }
+      cur = v.superview
+    }
+    return false
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Pass clicks through inside pressable controls (`apps/shop` ProductCard/MiniCard titles)
+    // and when hidden or empty.
+    guard !isHidden, !sourceText.isEmpty, !isInsidePressableControl else { return nil }
+    return super.hitTest(point)
+  }
 
   func resetForRecycle() {
     selectedRange = nil
@@ -42,6 +60,9 @@ final class MacGlyphTextView: NSView {
     wireString = ""
     decodedLines = []
     sourceText = ""
+    axHidden = false
+    setAccessibilityIdentifier("")
+    appearance = nil
   }
 
   func apply(wire: String, lightInk: UInt32, darkInk: UInt32, hasInk: Bool, host: SessionView) {
@@ -248,7 +269,7 @@ final class MacGlyphTextView: NSView {
         ctx.restoreGState()
       }
     }
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = macViewIsDark(self)
     var inkCG: CGColor = NSColor.labelColor.cgColor
     effectiveAppearance.performAsCurrentDrawingAppearance {
       inkCG =
@@ -303,7 +324,7 @@ final class MacGlyphTextView: NSView {
     ctx.restoreGState()
   }
 
-  override func isAccessibilityElement() -> Bool { true }
+  override func isAccessibilityElement() -> Bool { !axHidden }
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
   override func accessibilityValue() -> Any? { sourceText }
   override func accessibilityLabel() -> String? { sourceText }

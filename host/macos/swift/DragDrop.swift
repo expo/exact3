@@ -21,8 +21,8 @@ final class MacDragDropHost: NSObject {
 
   func performDrop(_ sender: NSDraggingInfo, in view: SessionView) -> Bool {
     let pb = sender.draggingPasteboard
-    let pt = view.convert(sender.draggingLocation, from: nil)
-    guard let snapshot = view.snapshot else { return false }
+    let local = view.convert(sender.draggingLocation, from: nil)
+    guard view.bounds.contains(local), let snapshot = view.snapshot else { return false }
     var droppedText: String?
     if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
       droppedText = urls.map(\.path).joined(separator: "\n")
@@ -31,8 +31,10 @@ final class MacDragDropHost: NSObject {
     }
     guard let payload = droppedText else { return false }
     dropCount += 1
+    // `NSView.hitTest(_:)` expects a point in the receiver's SUPERview coordinate space.
+    let inSuper = view.superview.map { $0.convert(sender.draggingLocation, from: nil) } ?? local
     // Deliver dropped text into any field under the cursor or the active pressable target.
-    if let hit = view.hitTest(pt) {
+    if let hit = view.hitTest(inSuper) {
       for (id, v) in view.views where v === hit || hit.isDescendant(of: v) {
         if let node = snapshot.node(id), node.kind == SceneKind.field.rawValue,
           let session = view.session

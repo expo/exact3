@@ -28,6 +28,7 @@ final class SessionView: NSView {
   var popoverHostStorage: AnyObject?
   var dialogHostStorage: AnyObject?
   var dragDropHostStorage: AnyObject?
+  var installedColourScopes: Set<UInt32> = []
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
@@ -150,16 +151,13 @@ final class SessionView: NSView {
       presentRefusal(sessionError())
       return
     }
-    let urlBytes = Array(startURL.utf8)
-    let opened = urlBytes.withUnsafeBufferPointer {
-      exact_session_open(raw, $0.baseAddress, $0.count)
-    }
+    attachAppTransport(self, raw)
+    let opened = openAppSession(self, raw, startURL)
     if !opened {
       presentRefusal(sessionError())
       return
     }
     installAppClock(self, raw)
-    attachAppTransport(self, raw)
     startMacControlServerIfRequested(self)
     take()
   }
@@ -225,6 +223,11 @@ final class SessionView: NSView {
       try apply(revision)
       _ = exact_session_acknowledge(session, &ack)
       rearmAppClock(self)
+      // Refresh hover/cursor AFTER `exact_session_acknowledge` so hover events never re-enter
+      // `take()` while a revision is still in flight under the one-in-flight rule.
+      if let window, window.isKeyWindow {
+        updatePointerTarget(windowPoint: window.mouseLocationOutsideOfEventStream)
+      }
       if firstFrameTime == nil {
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
         if let waitIdx = ProcessInfo.processInfo.arguments.firstIndex(of: "--exact-probe-wait-ms"),
@@ -239,7 +242,11 @@ final class SessionView: NSView {
         }
       }
     } catch {
-      _ = exact_session_refuse(session, &ack)
+      let refused = exact_session_refuse(session, &ack)
+      if revision.header.whole == 0 && refused {
+        take()
+        return
+      }
       presentRefusal(String(describing: error))
     }
   }

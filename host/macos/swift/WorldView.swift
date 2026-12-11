@@ -25,8 +25,13 @@ final class MacWorldView: NSView {
   var surfaceName: String = "world"
   var onRecord: ((String) -> Void)?
   var onRefusal: ((String) -> Void)?
+  private(set) var failure: String?
   private var handle: OpaquePointer?
   private let audio = WorldAudioController()
+  private var lifecycleObservers: [NSObjectProtocol] = []
+  private var suspended = false
+  private var lastRefusal: String?
+  private var terminalFailureReported = false
   private var recordBuffer = [UInt8](repeating: 0, count: 65_536)
   private var refusalBuffer = [UInt8](repeating: 0, count: 4_096)
   private var lastDrawableSize: CGSize = .zero
@@ -39,8 +44,9 @@ final class MacWorldView: NSView {
 
   override init(frame: NSRect) {
     super.init(frame: frame)
+    // Set `wantsLayer = true` and rely on `makeBackingLayer()` returning `CAMetalLayer()` so
+    // AppKit owns one stable `CAMetalLayer` without double-assigning `layer`.
     wantsLayer = true
-    layer = CAMetalLayer()
   }
 
   required init?(coder: NSCoder) {
@@ -48,6 +54,7 @@ final class MacWorldView: NSView {
   }
 
   deinit {
+    for tok in lifecycleObservers { NotificationCenter.default.removeObserver(tok) }
     audio.stopSync()
     if let h = handle { exact_world_close(h) }
   }
@@ -55,10 +62,11 @@ final class MacWorldView: NSView {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
   override func makeBackingLayer() -> CALayer { CAMetalLayer() }
-  private var metalLayer: CAMetalLayer { (layer as? CAMetalLayer) ?? CAMetalLayer() }
+  private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
   func mountIfNeeded() {
-    guard handle == nil, bounds.width > 1, bounds.height > 1 else { return }
+    guard handle == nil, failure == nil, bounds.width > 1, bounds.height > 1 else { return }
+    guard let metalLayer = self.metalLayer else { return }
     let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
     let wPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let hPx = max(UInt32((bounds.height * scale).rounded()), 1)
@@ -67,7 +75,8 @@ final class MacWorldView: NSView {
     lastDrawableSize = bounds.size
     lastScale = scale
 
-    let wakeCtx = UInt(bitPattern: Unmanaged.passRetained(MacWorldWake(self)).toOpaque())
+    let wakePtr = Unmanaged.passRetained(MacWorldWake(self)).toOpaque()
+    let wakeCtx = UInt(bitPattern: wakePtr)
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
     let saveDir: [UInt8]? =
@@ -92,11 +101,22 @@ final class MacWorldView: NSView {
       }
     }
     guard let mounted else {
-      onRefusal?("exact_world_mount returned null for surface \(surfaceName)")
+      // Release retained wake object if mount returned null before taking ownership.
+      Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()
+      let msg = "exact_world_mount returned null for surface \(surfaceName)"
+      failure = msg
+      if !terminalFailureReported {
+        terminalFailureReported = true
+        onRefusal?(msg)
+      }
       return
     }
     handle = mounted
-    audio.attachIfReady(worldHandle: mounted, active: true)
+    if window != nil {
+      exact_world_set_visible(mounted, true)
+      if suspended { exact_world_set_suspended(mounted, true) }
+    }
+    drainOutputs()
   }
 
   func sendCommand(_ command: String) {
@@ -107,14 +127,9 @@ final class MacWorldView: NSView {
     }
   }
 
-  override func layout() {
-    super.layout()
-    if handle == nil {
-      mountIfNeeded()
-      return
-    }
-    guard let handle, bounds.width > 1, bounds.height > 1 else { return }
-    let scale = max(window?.backingScaleFactor ?? 2.0, 1.0)
+  private func syncDrawableSize() {
+    guard let handle, let metalLayer, bounds.width > 1, bounds.height > 1 else { return }
+    let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
     guard bounds.size != lastDrawableSize || scale != lastScale else { return }
     lastDrawableSize = bounds.size
     lastScale = scale
@@ -123,6 +138,72 @@ final class MacWorldView: NSView {
     metalLayer.contentsScale = scale
     metalLayer.drawableSize = CGSize(width: CGFloat(wPx), height: CGFloat(hPx))
     exact_world_resize(handle, wPx, hPx, Float(scale))
+  }
+
+  private func setSuspended(_ next: Bool) {
+    guard suspended != next else { return }
+    suspended = next
+    if let handle {
+      exact_world_set_suspended(handle, next)
+    }
+    audio.setActive(window != nil && !next)
+  }
+
+  private func removeLifecycleObservers() {
+    for tok in lifecycleObservers { NotificationCenter.default.removeObserver(tok) }
+    lifecycleObservers.removeAll(keepingCapacity: true)
+  }
+
+  private func installLifecycleObservers(for window: NSWindow) {
+    removeLifecycleObservers()
+    let center = NotificationCenter.default
+    let entries: [(Notification.Name, Any?, Bool)] = [
+      (NSApplication.willResignActiveNotification, nil, true),
+      (NSApplication.didHideNotification, nil, true),
+      (NSWindow.didMiniaturizeNotification, window, true),
+      (NSApplication.didBecomeActiveNotification, nil, false),
+      (NSApplication.didUnhideNotification, nil, false),
+      (NSWindow.didDeminiaturizeNotification, window, false),
+    ]
+    lifecycleObservers = entries.map { name, obj, shouldSuspend in
+      center.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.setSuspended(shouldSuspend) }
+      }
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window {
+      mountIfNeeded()
+      if let handle {
+        exact_world_set_visible(handle, true)
+        if suspended { exact_world_set_suspended(handle, true) }
+      }
+      installLifecycleObservers(for: window)
+      audio.setActive(!suspended)
+      syncDrawableSize()
+    } else {
+      removeLifecycleObservers()
+      audio.setActive(false)
+      if let handle {
+        exact_world_set_visible(handle, false)
+      }
+    }
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    syncDrawableSize()
+  }
+
+  override func layout() {
+    super.layout()
+    if handle == nil {
+      mountIfNeeded()
+      return
+    }
+    syncDrawableSize()
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -170,6 +251,7 @@ final class MacWorldView: NSView {
 
   func drainOutputs() {
     guard let handle else { return }
+    audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended)
     let n = recordBuffer.withUnsafeMutableBufferPointer {
       exact_world_take_record(handle, $0.baseAddress, $0.count)
     }
@@ -177,12 +259,40 @@ final class MacWorldView: NSView {
       let json = String(decoding: recordBuffer[..<n], as: UTF8.self)
       onRecord?(json)
     }
-    let r = refusalBuffer.withUnsafeMutableBufferPointer {
-      exact_world_take_refusal(handle, $0.baseAddress, $0.count)
+    var reasons: [String] = []
+    func collectRefusals() {
+      while true {
+        let r = refusalBuffer.withUnsafeMutableBufferPointer {
+          exact_world_take_refusal(handle, $0.baseAddress, $0.count)
+        }
+        guard r > 0 else { break }
+        let msg = String(decoding: refusalBuffer[..<r], as: UTF8.self)
+        reasons.append(msg)
+        lastRefusal = msg
+      }
     }
-    if r > 0 {
-      let msg = String(decoding: refusalBuffer[..<r], as: UTF8.self)
-      onRefusal?(msg)
+    let endedBefore = exact_world_ended(handle)
+    collectRefusals()
+    if endedBefore || exact_world_ended(handle) {
+      collectRefusals()
+      audio.stop()
+      removeLifecycleObservers()
+      self.handle = nil
+      exact_world_close(handle)
+      let terminalReason = lastRefusal ?? "the world ended"
+      failure = terminalReason
+      if !terminalFailureReported {
+        terminalFailureReported = true
+        if reasons.isEmpty {
+          onRefusal?(terminalReason)
+        } else {
+          for reason in reasons { onRefusal?(reason) }
+        }
+      }
+      return
+    }
+    for reason in reasons {
+      onRefusal?(reason)
     }
   }
 }

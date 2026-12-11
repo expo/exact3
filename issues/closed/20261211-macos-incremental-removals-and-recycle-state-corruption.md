@@ -1,9 +1,10 @@
 # macOS drops non-raising side-table removals, leaks styles/recycled state, and corrupts reused `CAShapeLayer`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`swift/Applier.swift`, `swift/Controls.swift`, `swift/RowRecycle.swift`, `swift/Text.swift`, `swift/Images.swift`, `src/links.rs`, `src/links_optional.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Verified non-Node/non-Entry side-table removal dirtying in `Applier.swift`; reset `textColor`/`placeholder` on fields, removed stale `MacMaterialView` subviews via `removeAppMaterialFromBox`, cleared scroll `applyRoundedClip`, and cleared removed `ColourScope` `view.appearance` via `installedColourScopes` tracking; replaced reused `CAShapeLayer` fill layers with a fresh `CALayer` when transitioning to uniform radius in `SceneBoxView.updateLayer`; and cleared `accessibilityIdentifier`, `appearance`, `MacMaterialView`, `scrollReports`, and `hoveredNode`/`pendingFocusOutNode` on row recycle and node removal, with regression assertions in `host/macos/tests/hostless.rs`.
 **Severity:** P1
 **Related:** LLP 1184 (incomplete walks; incomplete reset; stale layer reuse), LLP 1252 D3, Slice 1b
 

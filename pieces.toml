@@ -1625,6 +1625,7 @@ grow = [
   [120, "Wave 2 macOS dogfood fixes: live scheme:dark input/textarea refresh via isDarkAppearance, centered text-pill padding, dark-mode textarea placeholder contrast/sizing, opt-in Table::BoxShadow rendering, non-zero exit on headless refusal, and script.missed reporting."],
   [78, "Fix macOS P0 video/origin/image-only links, postAppBack turn execution, and Dialogs.swift sheet dismiss deadlock and popover tracking."],
   [58, "Reconcile host/macos ceiling after Wave 3 macOS dogfood fixes (99adc0ea07) grew host/macos past 9648 lines."],
+  [1072, "Fix 4 macOS AppKit P1 suites: incremental removal/recycle resets, hit-testing/modality/nowrap/dark-mode, IME pendingValue/take recovery, and ControlServer/Images/Wake/World/Video/Scroll/Toolbar/Transport/OriginStartup hardening (LLP 1252)."],
 ]
 
 [[piece]]

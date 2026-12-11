@@ -1,9 +1,10 @@
 # macOS hit-testing, modality, `DragDrop` Y-flip, Tab loop, `white-space: nowrap`, custom fonts, and Dark Mode parity bugs
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`swift/GlyphText.swift`, `swift/Controls.swift`, `swift/Applier.swift`, `swift/Input.swift`, `swift/DragDrop.swift`, `swift/Text.swift`, `swift/Fonts.swift`, `src/links.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Set `MacGlyphTextView.acceptsFirstResponder = false` and passed `hitTest` through inside pressable controls; updated `SceneBoxView.hitTest` to keep `opacity: 0` hittable, sort hit traversal by `zPosition`, and respect `clipMaskLayer.path`; tested `expandedHitBounds` in `SceneControlView.mouseUp`; added interactive `SceneLinkTextView` for pressable/`href` text nodes; converted `DragDrop.performDrop` hits to superview coordinates; checked `!view.isHiddenOrHasHiddenAncestor` in the Tab loop and propagated `inert`/`aria-hidden` via `Snapshot.isAccessibilityHidden` onto text, glyph text, boxes, images, vectors, and video; clamped `white-space: nowrap` to 1 line, trimmed collapsed whitespace and preserved `pre-line` breaks, wired `resolveMacCustomFont` into `measureStyledTextMac`, and resolved weighted/italic custom faces via PostScript names and font descriptor traits in `MacCustomFontRegistry`; and added `macViewIsDark` plus `SceneTextView.viewDidChangeEffectiveAppearance()` and full `refreshAllAppearances()` coverage for fields, textareas, images, and link text.
 **Severity:** P1
 **Related:** LLP 1184 (UI modality disagreement; units and coordinates; incomplete walks), LLP 1252 D3, D4, LLP 1019
 

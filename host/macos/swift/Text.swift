@@ -125,9 +125,12 @@ func measureStyledTextMac(
 
   if runBuf.count == 1 && runBuf[0].style.spacing == 0 {
     let run = runBuf[0]
-    let font = resolveMacFont(
-      size: CGFloat(run.style.size), weight: run.style.weight,
-      slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
+    let font =
+      resolveMacCustomFont(
+        nil, run.style.family, CGFloat(run.style.size), run.style.weight, run.style.slant)
+      ?? resolveMacFont(
+        size: CGFloat(run.style.size), weight: run.style.weight,
+        slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
     let text = sliceUTF8(arena, run.text_offset, run.text_count, whitespace: whitespace)
     if !text.contains("\n") && !text.contains("\t") {
       // Measure with CoreText (`CTLineGetTypographicBounds`) so measurement width matches
@@ -152,9 +155,12 @@ func measureStyledTextMac(
   let composed = NSMutableAttributedString()
   var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
   for (idx, run) in runBuf.enumerated() {
-    let font = resolveMacFont(
-      size: CGFloat(run.style.size), weight: run.style.weight,
-      slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
+    let font =
+      resolveMacCustomFont(
+        nil, run.style.family, CGFloat(run.style.size), run.style.weight, run.style.slant)
+      ?? resolveMacFont(
+        size: CGFloat(run.style.size), weight: run.style.weight,
+        slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
     if idx == 0 { leadFont = font }
     let text = sliceUTF8(arena, run.text_offset, run.text_count, whitespace: whitespace)
     var attrs: [NSAttributedString.Key: Any] = [.font: font]
@@ -170,7 +176,8 @@ func measureStyledTextMac(
     composed.append(NSAttributedString(string: text, attributes: attrs))
   }
   out.pointee = measureAttributedMac(
-    composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight, clamp: clamp)
+    composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight,
+    clamp: nowrap ? 1 : clamp)
 }
 
 private func sliceUTF8(
@@ -181,18 +188,26 @@ private func sliceUTF8(
   guard len > 0, start >= 0, start + len <= arena.count else { return "" }
   let raw = String(
     decoding: UnsafeBufferPointer(rebasing: arena[start..<(start + len)]), as: UTF8.self)
+  return normalizeMacWhitespace(raw, whitespace: whitespace)
+}
+
+func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
   if macWhitespaceIsPre(whitespace) {
-    return raw
+    return input.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
   }
-  return collapseWhitespace(raw)
+  if macWhitespaceIsPreLine(whitespace) {
+    return collapsePreLineWhitespace(input)
+  }
+  return collapseWhitespace(input)
 }
 
 func collapseWhitespace(_ input: String) -> String {
   var out = String()
   out.reserveCapacity(input.count)
-  var lastSpace = false
+  var lastSpace = true
   for ch in input {
-    if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+    if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" || ch == "\u{0C}" {
       if !lastSpace {
         out.append(" ")
         lastSpace = true
@@ -202,7 +217,32 @@ func collapseWhitespace(_ input: String) -> String {
       lastSpace = false
     }
   }
+  if out.last == " " { out.removeLast() }
   return out
+}
+
+func collapsePreLineWhitespace(_ input: String) -> String {
+  let normalized = input.replacingOccurrences(of: "\r\n", with: "\n")
+    .replacingOccurrences(of: "\r", with: "\n")
+  let segments = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+  return segments.map { segment -> String in
+    var out = String()
+    out.reserveCapacity(segment.count)
+    var lastSpace = true
+    for ch in segment {
+      if ch == " " || ch == "\t" || ch == "\u{0C}" {
+        if !lastSpace {
+          out.append(" ")
+          lastSpace = true
+        }
+      } else {
+        out.append(ch)
+        lastSpace = false
+      }
+    }
+    if out.last == " " { out.removeLast() }
+    return out
+  }.joined(separator: "\n")
 }
 
 private func clampBaselineMac(_ value: CGFloat, height: Float) -> Float {
@@ -264,6 +304,11 @@ final class SceneTextView: NSView {
   private var hasAuthoredInk: Bool = false
   private var lastKey: String = ""
 
+  private var lastTextFont: NSFont = NSFont.systemFont(ofSize: 15)
+  private var lastDecoration: UInt32 = 0
+  private var lastSpacing: Float = 0
+  var axHidden: Bool = false
+
   // Optional authored box paint directly on a `<text>` node (e.g. badge/pill with
   // `background-color` + `border-radius` + `border`; Wave 1 `B10`).
   private var boxPaint: ExactScenePaint?
@@ -294,6 +339,9 @@ final class SceneTextView: NSView {
     lastKey = ""
     plainText = ""
     attributed = NSAttributedString()
+    axHidden = false
+    setAccessibilityIdentifier("")
+    appearance = nil
     boxPaint = nil
     boxBgLayer?.removeFromSuperlayer()
     boxBgLayer = nil
@@ -311,17 +359,18 @@ final class SceneTextView: NSView {
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint? = nil
   ) {
-    let displayed = macWhitespaceIsPre(whitespace) ? text : collapseWhitespace(text)
+    let displayed = normalizeMacWhitespace(text, whitespace: whitespace)
+    let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let pKey =
       paint.map {
         "\($0.background_light)|\($0.background_dark)|\($0.top_left_x)|\($0.top)|\($0.top_light)|\($0.top_dark)"
       } ?? ""
     let key =
-      "\(displayed)|\(font.fontName)|\(font.pointSize)|\(lightInk)|\(darkInk)|\(hasInk)|\(alignment.rawValue)|\(decoration)|\(spacing)|\(lineHeight ?? -1)|\(clamp)|\(ellipsis)|\(pKey)"
+      "\(displayed)|\(font.fontName)|\(font.pointSize)|\(lightInk)|\(darkInk)|\(hasInk)|\(alignment.rawValue)|\(decoration)|\(spacing)|\(lineHeight ?? -1)|\(effectiveClamp)|\(ellipsis)|\(pKey)"
     if key == lastKey { return }
     lastKey = key
     self.plainText = displayed
-    self.clamp = clamp
+    self.clamp = effectiveClamp
     self.ellipsis = ellipsis
     self.lineHeight = lineHeight
     self.alignment = alignment
@@ -329,6 +378,9 @@ final class SceneTextView: NSView {
     self.darkInk = darkInk
     self.hasAuthoredInk = hasInk
     self.boxPaint = paint
+    self.lastTextFont = font
+    self.lastDecoration = decoration
+    self.lastSpacing = spacing
     self.lastFontHeight = lineHeight ?? ceil(font.ascender - font.descender + font.leading)
     rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
     cachedImage = nil
@@ -337,6 +389,9 @@ final class SceneTextView: NSView {
   }
 
   func refreshAppearance(font: NSFont, decoration: UInt32, spacing: Float) {
+    self.lastTextFont = font
+    self.lastDecoration = decoration
+    self.lastSpacing = spacing
     rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
     cachedImage = nil
     cachedImageKey = ""
@@ -344,8 +399,15 @@ final class SceneTextView: NSView {
   }
 
   private var isDark: Bool {
-    let ap = window?.appearance ?? superview?.appearance ?? effectiveAppearance
-    return ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    macViewIsDark(self)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    rebuildAttributed(font: lastTextFont, decoration: lastDecoration, spacing: lastSpacing)
+    cachedImage = nil
+    cachedImageKey = ""
+    needsDisplay = true
   }
 
   private func rebuildAttributed(font: NSFont, decoration: UInt32, spacing: Float) {
@@ -557,10 +619,49 @@ final class SceneTextView: NSView {
     }
   }
 
-  override func isAccessibilityElement() -> Bool { true }
+  override func isAccessibilityElement() -> Bool { !axHidden }
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
   override func accessibilityValue() -> Any? { plainText }
   override func accessibilityLabel() -> String? { plainText }
+}
+
+/// Interactive pressable text control (`text href="..."` or pressable `<text>`), wrapping a
+/// `SceneTextView` so link clicks, keyboard activation, focus ring, cursor, and VoiceOver work.
+final class SceneLinkTextView: SceneControlView {
+  let textView = SceneTextView(frame: .zero)
+
+  override init(nodeId: UInt32, frame: NSRect = .zero) {
+    super.init(nodeId: nodeId, frame: frame)
+    addSubview(textView)
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneLinkTextView programmatically")
+  }
+
+  override func layout() {
+    super.layout()
+    if textView.frame != bounds { textView.frame = bounds }
+  }
+
+  override func resetForRecycle(newId: UInt32) {
+    super.resetForRecycle(newId: newId)
+    textView.resetForRecycle()
+  }
+}
+
+/// Resolves light/dark scheme for `view`, honoring any explicit `ColourScope` `appearance` on
+/// `view` or an ancestor before falling back to the window/effective appearance.
+func macViewIsDark(_ view: NSView) -> Bool {
+  var cur: NSView? = view
+  while let v = cur {
+    if let explicit = v.appearance {
+      return explicit.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+    cur = v.superview
+  }
+  let ap = view.window?.appearance ?? view.effectiveAppearance
+  return ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 }
 
 func packedNSColor(_ rgba: UInt32) -> NSColor {

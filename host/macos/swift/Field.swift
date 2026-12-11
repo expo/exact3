@@ -55,6 +55,8 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
   var leavingFocus = false
   var pendingValue: String?
   var lastAuthoredValue: String = ""
+  var changeOnly = false
+  var editingStartValue: String = ""
   private var deferredAlignment: NSTextAlignment?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -85,12 +87,13 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
   }
 
   func applyControlledValue(_ value: String) {
-    guard value != lastAuthoredValue else { return }
-    lastAuthoredValue = value
     if isComposing {
       pendingValue = value
       return
     }
+    pendingValue = nil
+    guard value != lastAuthoredValue else { return }
+    lastAuthoredValue = value
     if let editor = activeEditor {
       if editor.string == value { return }
       let prevSel = editor.selectedRange()
@@ -124,13 +127,14 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
       ]
       let next = NSAttributedString(string: text, attributes: attrs)
       if placeholderAttributedString != next { placeholderAttributedString = next }
-    } else if placeholderString != text {
-      placeholderAttributedString = nil
-      placeholderString = text
+    } else {
+      if placeholderAttributedString != nil { placeholderAttributedString = nil }
+      if placeholderString != text { placeholderString = text }
     }
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    editingStartValue = activeEditor?.string ?? stringValue
     host?.flushPendingFocusOut()
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
@@ -138,9 +142,13 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
   func controlTextDidChange(_ obj: Notification) {
     guard !writingValue else { return }
     if isComposing { return }
+    // User committed or typed live text; drop any older deferred controlled value from composition.
+    pendingValue = nil
     let current = activeEditor?.string ?? stringValue
     lastAuthoredValue = current
-    host?.deliverFieldText(nodeId: nodeId, value: current)
+    if !changeOnly {
+      host?.deliverFieldText(nodeId: nodeId, value: current)
+    }
   }
 
   func controlTextDidEndEditing(_ obj: Notification) {
@@ -157,6 +165,11 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
     if let pending = pendingValue {
       pendingValue = nil
       applyControlledValue(pending)
+    } else if changeOnly {
+      if finalText != editingStartValue {
+        lastAuthoredValue = finalText
+        host?.deliverFieldText(nodeId: nodeId, value: finalText)
+      }
     } else if finalText != lastAuthoredValue {
       lastAuthoredValue = finalText
       host?.deliverFieldText(nodeId: nodeId, value: finalText)
@@ -189,6 +202,8 @@ final class SceneTextAreaView: NSTextView {
   var writingValue = false
   var pendingValue: String?
   var lastAuthoredValue: String = ""
+  var changeOnly = false
+  var editingStartValue: String = ""
   private let placeholderField = NSTextField(labelWithString: "")
 
   /// Construct on macOS 14+ TextKit 2 (`NSTextLayoutManager` + `NSTextContentStorage`, NEVER
@@ -224,9 +239,7 @@ final class SceneTextAreaView: NSTextView {
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
     if placeholderField.stringValue != text { placeholderField.stringValue = text }
-    let dark =
-      host?.isDarkAppearance
-      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    let dark = macViewIsDark(self)
     let resolved =
       colour
       ?? (dark
@@ -267,15 +280,21 @@ final class SceneTextAreaView: NSTextView {
   @objc func undo(_ sender: Any?) {
     guard editorUndo.canUndo else { return }
     editorUndo.undo()
+    pendingValue = nil
     lastAuthoredValue = string
-    host?.deliverFieldText(nodeId: nodeId, value: string)
+    if !changeOnly {
+      host?.deliverFieldText(nodeId: nodeId, value: string)
+    }
   }
 
   @objc func redo(_ sender: Any?) {
     guard editorUndo.canRedo else { return }
     editorUndo.redo()
+    pendingValue = nil
     lastAuthoredValue = string
-    host?.deliverFieldText(nodeId: nodeId, value: string)
+    if !changeOnly {
+      host?.deliverFieldText(nodeId: nodeId, value: string)
+    }
   }
 
   override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -285,12 +304,13 @@ final class SceneTextAreaView: NSTextView {
   }
 
   func applyControlledValue(_ value: String) {
-    guard value != lastAuthoredValue else { return }
-    lastAuthoredValue = value
     if hasMarkedText() {
       pendingValue = value
       return
     }
+    pendingValue = nil
+    guard value != lastAuthoredValue else { return }
+    lastAuthoredValue = value
     if string == value {
       syncPlaceholderVisibility()
       return
@@ -309,13 +329,17 @@ final class SceneTextAreaView: NSTextView {
     super.didChangeText()
     syncPlaceholderVisibility()
     guard !writingValue, !hasMarkedText() else { return }
+    pendingValue = nil
     lastAuthoredValue = string
-    host?.deliverFieldText(nodeId: nodeId, value: string)
+    if !changeOnly {
+      host?.deliverFieldText(nodeId: nodeId, value: string)
+    }
   }
 
   override func becomeFirstResponder() -> Bool {
     let ok = super.becomeFirstResponder()
     if ok {
+      editingStartValue = string
       host?.flushPendingFocusOut()
       host?.deliverFieldFocus(nodeId: nodeId, focused: true)
     }
@@ -334,6 +358,9 @@ final class SceneTextAreaView: NSTextView {
       if let pending = pendingValue {
         pendingValue = nil
         applyControlledValue(pending)
+      } else if changeOnly && string != editingStartValue {
+        lastAuthoredValue = string
+        host?.deliverFieldText(nodeId: nodeId, value: string)
       }
       host?.noteFieldBlur(nodeId)
     }
@@ -376,6 +403,8 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate {
   weak var host: SessionView?
   var writingValue = false
   var lastAuthoredValue: String = ""
+  var changeOnly = false
+  var editingStartValue: String = ""
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
@@ -403,7 +432,22 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate {
     }
   }
 
+  func applyPlaceholder(_ text: String, colour: NSColor?) {
+    if let colour, !text.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .foregroundColor: colour,
+        .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+      ]
+      let next = NSAttributedString(string: text, attributes: attrs)
+      if placeholderAttributedString != next { placeholderAttributedString = next }
+    } else {
+      if placeholderAttributedString != nil { placeholderAttributedString = nil }
+      if placeholderString != text { placeholderString = text }
+    }
+  }
+
   func controlTextDidBeginEditing(_ obj: Notification) {
+    editingStartValue = currentEditor()?.string ?? stringValue
     host?.flushPendingFocusOut()
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
@@ -412,10 +456,17 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate {
     guard !writingValue else { return }
     let current = currentEditor()?.string ?? stringValue
     lastAuthoredValue = current
-    host?.deliverFieldText(nodeId: nodeId, value: current)
+    if !changeOnly {
+      host?.deliverFieldText(nodeId: nodeId, value: current)
+    }
   }
 
   func controlTextDidEndEditing(_ obj: Notification) {
+    let finalText = stringValue
+    if changeOnly && finalText != editingStartValue {
+      lastAuthoredValue = finalText
+      host?.deliverFieldText(nodeId: nodeId, value: finalText)
+    }
     host?.noteFieldBlur(nodeId)
   }
 

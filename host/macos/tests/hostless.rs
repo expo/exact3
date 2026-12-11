@@ -629,3 +629,203 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
     assert!(controls_swift.contains("window?.sheetParent ?? window?.parent"));
     assert!(menus_swift.contains("onClose"));
 }
+
+#[test]
+fn macos_p1_incremental_hit_testing_field_ime_and_subsystem_regressions_hold() {
+    let cfg = MacosAppConfig::defaults_for("Check");
+    let applier = include_str!("../swift/Applier.swift");
+    let controls = include_str!("../swift/Controls.swift");
+    let row_recycle = include_str!("../swift/RowRecycle.swift");
+    let text = include_str!("../swift/Text.swift");
+    let glyph = include_str!("../swift/GlyphText.swift");
+    let fonts = include_str!("../swift/Fonts.swift");
+    let input = include_str!("../swift/Input.swift");
+    let drag_drop = include_str!("../swift/DragDrop.swift");
+    let field = include_str!("../swift/Field.swift");
+    let session = include_str!("../swift/SessionView.swift");
+    let control_srv = include_str!("../swift/ControlServer.swift");
+    let images = include_str!("../swift/Images.swift");
+    let wake = include_str!("../swift/Wake.swift");
+    let world = include_str!("../swift/WorldView.swift");
+    let video = include_str!("../swift/VideoView.swift");
+    let scroll = include_str!("../swift/Scroll.swift");
+    let transport = include_str!("../swift/TransportHost.swift");
+    let origin = include_str!("../swift/OriginStartup.swift");
+    let vectors = include_str!("../swift/Vectors.swift");
+    let snapshot = include_str!("../swift/Snapshot.swift");
+    let build_rs = include_str!("../src/build.rs");
+
+    // 1. Incremental side-table removals, property resets, CAShapeLayer reuse, and recycle resets.
+    assert!(
+        applier.contains(
+            "r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue"
+        ),
+        "Applier must dirty nodes on non-Node/non-Entry side-table removals"
+    );
+    assert!(
+        controls.contains("!(fillLayer is CAShapeLayer)"),
+        "SceneBoxView.updateLayer must not reuse a CAShapeLayer for uniform-radius CALayer fills"
+    );
+    assert!(controls.contains("removeAppMaterialFromBox(self)"));
+    assert!(controls.contains("appearance = nil"));
+    assert!(row_recycle.contains("if hoveredNode == old { hoveredNode = nil }"));
+    assert!(row_recycle.contains("view.setAccessibilityIdentifier(\"\")"));
+    assert!(row_recycle.contains("view.appearance = nil"));
+    assert!(scroll.contains("host?.clearMacScrollReports(for: oldId)"));
+    assert!(text.contains("setAccessibilityIdentifier(\"\")"));
+    assert!(glyph.contains("setAccessibilityIdentifier(\"\")"));
+    assert!(images.contains("setAccessibilityIdentifier(\"\")"));
+    assert!(vectors.contains("setAccessibilityIdentifier(\"\")"));
+    assert!(video.contains("setAccessibilityIdentifier(\"\")"));
+
+    let full_plan = contract::compile(
+        r##"routes nav:
+  home "/" Home:
+    detail "/detail" Detail
+  notfound Home
+component App:
+  state query = ""
+  action edit(v: string):
+    query = v
+  action save:
+    query = ""
+  view:
+    main:
+      header:
+        button "Save" press=save
+      outlet
+      input value=query input=edit placeholder="Find" aria-label="Find"
+      scroll height=100 width=200:
+        text "Row" white-space="nowrap"
+      image "https://img.example/a.png" alt="Logo" width=40 height=40
+component Home:
+  view:
+    column color-scheme="dark" backgroundMaterial="regular":
+      text "Home"
+component Detail:
+  view:
+    text "Detail"
+"##,
+    )
+    .unwrap();
+    let mut sel_full = select_for_plan(&full_plan, &cfg, false);
+    sel_full.nav_chrome = true;
+    let (_, links_full) = emit_links(&sel_full);
+    assert!(
+        links_full.contains("field.applyPlaceholder(\"\", colour: nil)"),
+        "SceneTextField must reset placeholder when FieldHints is removed"
+    );
+    assert!(
+        links_full.contains("scroll.applyRoundedClip(radius: 0, border: NSEdgeInsets())"),
+        "configureMacScrollView must clear rounded clip when Paint is removed"
+    );
+    assert!(
+        links_full.contains("removeAppMaterialFromBox(box)"),
+        "applyAppMaterialOnBox must remove MacMaterialView when Material is removed"
+    );
+    assert!(
+        links_full.contains("for staleId in host.installedColourScopes"),
+        "applyAppColourScopes must reset view.appearance = nil when ColourScope is removed"
+    );
+
+    // 2. Hit-testing, modality, DragDrop Y-flip, Tab loop, nowrap/whitespace, custom fonts, Dark Mode.
+    assert!(glyph.contains("override var acceptsFirstResponder: Bool { false }"));
+    assert!(glyph.contains("isInsidePressableControl"));
+    assert!(
+        !controls.contains("alphaValue > 0.001"),
+        "SceneBoxView.hitTest must keep opacity: 0 nodes hittable"
+    );
+    assert!(controls.contains("zPosition"));
+    assert!(controls.contains("clipMaskLayer"));
+    assert!(controls.contains("if expandedHitBounds.contains(local)"));
+    assert!(applier.contains("SceneLinkTextView(nodeId: id, frame: .zero)"));
+    assert!(drag_drop.contains("view.superview.map"));
+    assert!(input.contains("!view.isHiddenOrHasHiddenAncestor"));
+    assert!(snapshot.contains("func isAccessibilityHidden(_ id: UInt32)"));
+    assert!(text.contains("collapsePreLineWhitespace"));
+    assert!(text.contains("resolveMacCustomFont("));
+    assert!(text.contains("override func viewDidChangeEffectiveAppearance()"));
+    assert!(text.contains("func macViewIsDark(_ view: NSView) -> Bool"));
+    assert!(
+        applier.contains("macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)")
+    );
+    assert!(fonts.contains("postScriptName"));
+    assert!(links_full.contains("let dark = macViewIsDark(field)"));
+    assert!(links_full.contains("let dark = macViewIsDark(imgView)"));
+    assert!(links_full.contains("let dark = macViewIsDark(areaScroll)"));
+    assert!(links_full.contains("macWhitespaceIsPreLine"));
+
+    // 3. Field IME pendingValue, fieldPolicy/fieldChange, placeholder clear, and re-entrant take().
+    let apply_idx = field
+        .find("func applyControlledValue(_ value: String)")
+        .unwrap();
+    let composing_idx = field[apply_idx..].find("if isComposing").unwrap();
+    let authored_idx = field[apply_idx..]
+        .find("lastAuthoredValue = value")
+        .unwrap();
+    assert!(
+        composing_idx < authored_idx,
+        "SceneTextField.applyControlledValue must check isComposing before updating lastAuthoredValue"
+    );
+    assert!(field.contains("pendingValue = nil"));
+    assert!(field.contains("var changeOnly = false"));
+    assert!(field
+        .contains("if placeholderAttributedString != nil { placeholderAttributedString = nil }"));
+    assert!(links_full.contains("SceneFlag.fieldChange"));
+    assert!(
+        !applier.contains("updatePointerTarget("),
+        "Applier.apply must not call updatePointerTarget before exact_session_acknowledge"
+    );
+    let ack_idx = session
+        .find("exact_session_acknowledge(session, &ack)")
+        .unwrap();
+    let ptr_idx = session.find("updatePointerTarget(windowPoint:").unwrap();
+    assert!(
+        ack_idx < ptr_idx,
+        "SessionView.take must run updatePointerTarget after exact_session_acknowledge"
+    );
+    assert!(
+        session.contains("if revision.header.whole == 0 && refused {\n        take()"),
+        "SessionView.take must retry take() after refusing an incremental delta"
+    );
+
+    // 4. ControlServer, Images, Wake, WorldView, VideoView, Scroll, Toolbar, Transport, Dev restamp, OriginStartup.
+    assert!(control_srv.contains("SO_NOSIGPIPE"));
+    assert!(control_srv.contains("setCancelHandler"));
+    assert!(control_srv.contains("queue: ioQueue"));
+    assert!(!control_srv.contains("makeReadSource(fileDescriptor: fd, queue: .main)"));
+    assert!(images.contains("self.flights[url] === flight"));
+    assert!(images.contains("decodeNextWaiterGroup"));
+    assert!(images.contains("evictDiskCacheIfNeeded"));
+    assert!(images.contains("parseDiskMeta"));
+    assert!(links_full.contains("#if DEVELOPMENT\n    let args = ProcessInfo.processInfo.arguments\n    if let idx = args.firstIndex(of: \"--transport-origin\")"));
+    assert!(wake.contains("self.timer === source"));
+    assert!(wake.contains("sameAppDeadlineArm(armedToken, token)"));
+    assert!(wake.contains("clampedMicros"));
+    assert!(world
+        .contains("audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended)"));
+    assert!(!world.contains("?? CAMetalLayer()"));
+    assert!(!world.contains("layer = CAMetalLayer()"));
+    assert!(world.contains("exact_world_set_visible"));
+    assert!(world.contains("exact_world_set_suspended"));
+    assert!(world.contains("exact_world_ended"));
+    assert!(world.contains("viewDidChangeBackingProperties"));
+    assert!(world.contains("Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()"));
+    assert!(video.contains("scheme == \"https\" || scheme == \"http\""));
+    assert!(video.contains("$0 == \"..\""));
+    assert!(video.contains("queuePlayer.observe(\\.currentItem"));
+    assert!(!video.contains("natural.width / scale"));
+    assert!(scroll.contains("pendingBeganDecision"));
+    assert!(scroll.contains("momentumChained"));
+    assert!(scroll.contains("m.across"));
+    assert!(links_full.contains("existing.sync(items: [], showBack: false)"));
+    assert!(links_full.contains("activeRoutes.contains(row.route)"));
+    assert!(transport.contains("Bundle.main.bundleIdentifier"));
+    assert!(transport.contains("carrier.openKept(location: location, kept: kept)"));
+    assert!(session.contains("openAppSession(self, raw, startURL)"));
+    assert!(build_rs.contains("if needs_tier2 {"));
+    assert!(build_rs.contains("video: true,"));
+    assert!(build_rs.contains("remove_dir_all(&assets_dst)"));
+    assert!(build_rs.contains("host_bundle.join(\"Contents/Info.plist\")"));
+    assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
+}

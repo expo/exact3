@@ -105,9 +105,10 @@ final class MacOriginStartup {
     switch status {
     case ExactOriginWaiting:
       let ns = exact_origin_deadline_ns(start)
+      let clampedNs = Int(min(ns, UInt64(Int.max)))
       let item = DispatchWorkItem { [weak self] in self?.pump(token) }
       deadline = item
-      DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(Int(ns)), execute: item)
+      DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(clampedNs), execute: item)
     case ExactOriginReady:
       exact_origin_drop(start)
       self.start = nil

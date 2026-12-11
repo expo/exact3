@@ -7,6 +7,7 @@ import Foundation
 final class MacControlServer {
   private weak var host: SessionView?
   private let socketPath: String
+  private let ioQueue = DispatchQueue(label: "exact.macos.control.io", qos: .userInitiated)
   private var listenFd: Int32 = -1
   private var acceptSource: DispatchSourceRead?
 
@@ -23,6 +24,11 @@ final class MacControlServer {
     unlink(socketPath)
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return }
+    var noSigPipe: Int32 = 1
+    _ = setsockopt(
+      fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    let flags = fcntl(fd, F_GETFL, 0)
+    if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
@@ -47,18 +53,23 @@ final class MacControlServer {
       return
     }
     listenFd = fd
-    let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+    let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
     src.setEventHandler { [weak self] in
       self?.acceptClient()
+    }
+    src.setCancelHandler {
+      close(fd)
     }
     src.resume()
     acceptSource = src
   }
 
   func stop() {
-    acceptSource?.cancel()
-    acceptSource = nil
-    if listenFd >= 0 {
+    if let src = acceptSource {
+      acceptSource = nil
+      listenFd = -1
+      src.cancel()
+    } else if listenFd >= 0 {
       close(listenFd)
       listenFd = -1
     }
@@ -66,24 +77,68 @@ final class MacControlServer {
   }
 
   private func acceptClient() {
-    guard listenFd >= 0 else { return }
-    let clientFd = accept(listenFd, nil, nil)
-    guard clientFd >= 0 else { return }
-    var buf = [UInt8](repeating: 0, count: 65_536)
-    let n = read(clientFd, &buf, buf.count)
-    let reply: [String: Any]
-    if n > 0, let data = Data(bytes: buf, count: n) as Data?,
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    {
-      reply = handleCommand(json)
-    } else {
-      reply = ["ok": false, "error": "invalid request"]
+    let fd = listenFd
+    guard fd >= 0 else { return }
+    while true {
+      let clientFd = accept(fd, nil, nil)
+      if clientFd < 0 { break }
+      var noSigPipe: Int32 = 1
+      _ = setsockopt(
+        clientFd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+      var timeout = timeval(tv_sec: 5, tv_usec: 0)
+      _ = setsockopt(
+        clientFd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+      _ = setsockopt(
+        clientFd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+      handleClientOffMain(clientFd)
     }
+  }
+
+  private func handleClientOffMain(_ clientFd: Int32) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      // Perform blocking socket reads off `.main` and off the accept queue so a slow client never
+      // stalls the AppKit run loop or other clients.
+      var requestBytes = Data()
+      var buf = [UInt8](repeating: 0, count: 8_192)
+      while requestBytes.count < 65_536 {
+        let n = read(clientFd, &buf, min(buf.count, 65_536 - requestBytes.count))
+        if n > 0 {
+          requestBytes.append(contentsOf: buf[0..<n])
+          if buf[0..<n].contains(0x0A) { break }
+        } else {
+          break
+        }
+      }
+      let parsed =
+        (!requestBytes.isEmpty)
+        ? (try? JSONSerialization.jsonObject(with: requestBytes) as? [String: Any])
+        : nil
+      DispatchQueue.main.async { [weak self] in
+        let reply: [String: Any]
+        if let self, let json = parsed {
+          reply = self.handleCommand(json)
+        } else if self == nil {
+          reply = ["ok": false, "error": "host closed"]
+        } else {
+          reply = ["ok": false, "error": "invalid request"]
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          Self.writeReplyAndClose(clientFd, reply: reply)
+        }
+      }
+    }
+  }
+
+  private static func writeReplyAndClose(_ clientFd: Int32, reply: [String: Any]) {
     if var out = try? JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys]) {
       out.append(0x0A)
       out.withUnsafeBytes { ptr in
-        if let base = ptr.baseAddress {
-          _ = write(clientFd, base, ptr.count)
+        guard let base = ptr.baseAddress else { return }
+        var written = 0
+        while written < ptr.count {
+          let n = write(clientFd, base.advanced(by: written), ptr.count - written)
+          if n <= 0 { break }
+          written += n
         }
       }
     }

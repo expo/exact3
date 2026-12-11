@@ -11,7 +11,9 @@ enum MacWheelRouting: Equatable {
 
 struct MacWheelState {
   var latchedToSelf = false
+  var pendingBeganDecision = false
   var unsentBegan: NSEvent?
+  var momentumChained = false
   var snapDropsMomentum = false
 }
 
@@ -92,32 +94,86 @@ final class SceneScrollView: NSScrollView {
 
   override func scrollWheel(with event: NSEvent) {
     // Pure wheel-gesture latching (`Exact2 Traps 2 & 3`):
-    // - On `.began`, latch ownership if this scroller can scroll in the wheel direction; otherwise
-    //   chain cleanly to an enclosing scroller without triggering stuck zero-delta rubber-bands.
-    // - During `.changed`, keep the latched owner; clear latch on `.ended`/`.cancelled`.
+    // - On zero-delta `.began`, defer latching until the first nonzero `.changed` delta arrives
+    //   so we latch the scroller that can actually move in the gesture's real direction.
+    // - Once chained to an enclosing scroller, keep chaining both `.changed` and subsequent
+    //   momentum events until momentum ends or a new `.began` starts.
     // - On phase-less wheel mice (`.phase == [] && .momentumPhase == []`), check per event.
     let dx = event.scrollingDeltaX
     let dy = event.scrollingDeltaY
-    let canScroll = canConsumeWheel(dx: dx, dy: dy)
+    let hasDelta = abs(dx) > 0.001 || abs(dy) > 0.001
+    let canScroll = hasDelta && canConsumeWheel(dx: dx, dy: dy)
+
     if event.phase == .began {
+      wheelState.momentumChained = false
+      if !hasDelta {
+        wheelState.latchedToSelf = false
+        wheelState.pendingBeganDecision = true
+        wheelState.unsentBegan = event
+        return
+      }
+      wheelState.pendingBeganDecision = false
+      wheelState.unsentBegan = nil
       wheelState.latchedToSelf = canScroll
       if !canScroll {
+        wheelState.momentumChained = true
+        forwardWheelToEnclosingScroller(event)
+        return
+      }
+    } else if event.phase == .changed {
+      if wheelState.pendingBeganDecision {
+        guard hasDelta else { return }
+        wheelState.pendingBeganDecision = false
+        let heldBegan = wheelState.unsentBegan
+        wheelState.unsentBegan = nil
+        wheelState.latchedToSelf = canScroll
+        if canScroll {
+          if let heldBegan { super.scrollWheel(with: heldBegan) }
+        } else {
+          wheelState.momentumChained = true
+          if let heldBegan { forwardWheelToEnclosingScroller(heldBegan) }
+          forwardWheelToEnclosingScroller(event)
+          return
+        }
+      } else if !wheelState.latchedToSelf {
+        wheelState.momentumChained = true
         forwardWheelToEnclosingScroller(event)
         return
       }
     } else if event.phase == .ended || event.phase == .cancelled {
+      if wheelState.pendingBeganDecision {
+        wheelState.pendingBeganDecision = false
+        wheelState.unsentBegan = nil
+        wheelState.latchedToSelf = false
+        wheelState.momentumChained = false
+        return
+      }
       let owned = wheelState.latchedToSelf
       wheelState.latchedToSelf = false
       if !owned {
+        wheelState.momentumChained = true
+        forwardWheelToEnclosingScroller(event)
+        return
+      }
+      wheelState.momentumChained = false
+    } else if event.momentumPhase != [] {
+      let chained = wheelState.momentumChained
+      if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+        wheelState.momentumChained = false
+      }
+      if chained {
         forwardWheelToEnclosingScroller(event)
         return
       }
     } else if event.phase == [] && event.momentumPhase == [] {
+      wheelState.pendingBeganDecision = false
+      wheelState.unsentBegan = nil
+      wheelState.momentumChained = false
       if !canScroll {
         forwardWheelToEnclosingScroller(event)
         return
       }
-    } else if !wheelState.latchedToSelf && event.momentumPhase == [] {
+    } else if !wheelState.latchedToSelf {
       forwardWheelToEnclosingScroller(event)
       return
     }
@@ -199,13 +255,20 @@ final class SceneScrollView: NSScrollView {
     if isKnobDragging {
       if NSApp.currentEvent?.type == .leftMouseUp {
         let m = mainAxis()
-        if !knobShownAtEnd && abs(contentView.bounds.origin.y - knobShownOrigin.y) > 2.0 {
+        let curDelta =
+          m.across
+          ? abs(contentView.bounds.origin.x - knobShownOrigin.x)
+          : abs(contentView.bounds.origin.y - knobShownOrigin.y)
+        if !knobShownAtEnd && curDelta > 2.0 {
           contentView.scroll(to: knobShownOrigin)
           reflectScrolledClipView(contentView)
           return
         }
         if knobShownAtEnd && m.maximum > 0 && m.offset < m.maximum - 1.0 {
-          let target = m.across ? NSPoint(x: m.maximum, y: 0) : NSPoint(x: 0, y: m.maximum)
+          let target =
+            m.across
+            ? NSPoint(x: m.maximum, y: knobShownOrigin.y)
+            : NSPoint(x: knobShownOrigin.x, y: m.maximum)
           contentView.scroll(to: target)
           reflectScrolledClipView(contentView)
           return
@@ -229,7 +292,9 @@ final class SceneScrollView: NSScrollView {
       let m = mainAxis()
       let target =
         wasAtEnd
-        ? (m.across ? NSPoint(x: m.maximum, y: 0) : NSPoint(x: 0, y: m.maximum))
+        ? (m.across
+          ? NSPoint(x: m.maximum, y: restoreOrigin.y)
+          : NSPoint(x: restoreOrigin.x, y: m.maximum))
         : restoreOrigin
       if contentView.bounds.origin != target {
         contentView.scroll(to: target)
@@ -280,12 +345,16 @@ final class SceneScrollView: NSScrollView {
     }
   }
 
-  func resetForRecycle(newId: UInt32) {
+  func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    host?.clearMacScrollReports(for: oldId)
     nodeId = newId
     incarnation &+= 1
+    snapAxis = 0
     isLiveScrolling = false
     isKnobDragging = false
     wheelState = MacWheelState()
+    setAccessibilityIdentifier("")
+    appearance = nil
     if contentView.bounds.origin != .zero {
       contentView.scroll(to: .zero)
       reflectScrolledClipView(contentView)
@@ -317,6 +386,13 @@ final class MacScrollReports {
     observer = nil
     pending.removeAll(keepingCapacity: true)
   }
+
+  func removeNode(_ id: UInt32) {
+    pending.removeValue(forKey: id)
+    quiet.removeValue(forKey: id)
+    skipped.remove(id)
+    settle.remove(id)
+  }
 }
 
 extension SessionView {
@@ -325,6 +401,10 @@ extension SessionView {
     let created = MacScrollReports()
     scrollReportsStorage = created
     return created
+  }
+
+  func clearMacScrollReports(for id: UInt32) {
+    (scrollReportsStorage as? MacScrollReports)?.removeNode(id)
   }
 
   func enqueueMacScroll(_ scroll: SceneScrollView, allowQuiet: Bool, interactive: Bool) {

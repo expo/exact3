@@ -16,6 +16,7 @@ class SceneBoxView: NSView {
   var axLabel: String = ""
   var axIdentifier: String = ""
   var axEnabled: Bool = true
+  var axHidden: Bool = false
   private var lastAxHash: Int = 0
   private var borderLayers: [CALayer] = []
   private var fillLayer: CALayer?
@@ -75,6 +76,10 @@ class SceneBoxView: NSView {
     axLabel = ""
     axIdentifier = ""
     axEnabled = true
+    axHidden = false
+    setAccessibilityIdentifier("")
+    appearance = nil
+    removeAppMaterialFromBox(self)
     applyClip(nil)
     clearBorderLayers()
     fillLayer?.removeFromSuperlayer()
@@ -83,6 +88,8 @@ class SceneBoxView: NSView {
     layer?.mask = nil
     layer?.masksToBounds = false
     layer?.zPosition = 0
+    layer?.shadowOpacity = 0
+    layer?.shadowPath = nil
     needsDisplay = true
   }
 
@@ -142,9 +149,7 @@ class SceneBoxView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let dark =
-      (enclosingSessionView()?.isDarkAppearance)
-      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    let dark = macViewIsDark(self)
     guard hasAuthoredPaint, let p = paint else {
       layer.backgroundColor = nil
       layer.borderWidth = 0
@@ -206,7 +211,8 @@ class SceneBoxView: NSView {
         layer.borderWidth = 0
         layer.borderColor = nil
         layer.cornerRadius = 0
-        let fill = fillLayer ?? CALayer()
+        let fill = (fillLayer != nil && !(fillLayer is CAShapeLayer)) ? fillLayer! : CALayer()
+        if fill !== fillLayer { fillLayer?.removeFromSuperlayer() }
         suppress(fill)
         fill.frame = bounds
         fill.backgroundColor = bgColor
@@ -426,13 +432,15 @@ class SceneBoxView: NSView {
 
   /// Write-diffed accessibility update to avoid redundant AppKit AX notifications (`LLP 1252` D3).
   func syncAccessibility(
-    role: NSAccessibility.Role, label: String, identifier: String, enabled: Bool
+    role: NSAccessibility.Role, label: String, identifier: String, enabled: Bool,
+    hidden: Bool = false
   ) {
     var hasher = Hasher()
     hasher.combine(role.rawValue)
     hasher.combine(label)
     hasher.combine(identifier)
     hasher.combine(enabled)
+    hasher.combine(hidden)
     let h = hasher.finalize()
     if h == lastAxHash { return }
     lastAxHash = h
@@ -440,6 +448,7 @@ class SceneBoxView: NSView {
     axLabel = label
     axIdentifier = identifier
     axEnabled = enabled
+    axHidden = hidden
     setAccessibilityRole(role)
     setAccessibilityLabel(label.isEmpty ? nil : label)
     setAccessibilityIdentifier(identifier)
@@ -447,7 +456,8 @@ class SceneBoxView: NSView {
   }
 
   override func isAccessibilityElement() -> Bool {
-    isPressable || axRole == .button || axRole == .checkBox || axRole == .radioButton
+    guard !axHidden else { return false }
+    return isPressable || axRole == .button || axRole == .checkBox || axRole == .radioButton
       || !axLabel.isEmpty
   }
 
@@ -485,21 +495,42 @@ class SceneBoxView: NSView {
     }
   }
 
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, alphaValue > 0.001 else { return nil }
-    let local = convert(point, from: superview)
-    // CSS `pointer-events: none` skips this view itself while still allowing descendants
-    // with `pointer-events: auto` to receive hits (`apps/apple-appearance`).
-    if !(layer?.masksToBounds ?? false) || bounds.contains(local) {
-      for child in subviews.reversed() {
-        if let hit = child.hitTest(local) { return hit }
-      }
-    }
-    let expanded = CGRect(
+  var expandedHitBounds: CGRect {
+    CGRect(
       x: bounds.minX - hitSlop.left, y: bounds.minY - hitSlop.top,
       width: bounds.width + hitSlop.left + hitSlop.right,
       height: bounds.height + hitSlop.top + hitSlop.bottom)
-    guard !pointerEventsNone, expanded.contains(local),
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // CSS `opacity: 0` stays hittable; only `isHidden` stops traversal.
+    guard !isHidden else { return nil }
+    let local = convert(point, from: superview)
+    let maskClipped: Bool = {
+      guard let mask = clipMaskLayer, let path = mask.path else { return false }
+      let ptInMask = layer?.convert(local, to: mask) ?? local
+      return !path.contains(ptInMask)
+    }()
+    // CSS `pointer-events: none` skips this view itself while still allowing descendants
+    // with `pointer-events: auto` to receive hits (`apps/apple-appearance`).
+    if !maskClipped && (!(layer?.masksToBounds ?? false) || bounds.contains(local)) {
+      let kids = subviews
+      if kids.count > 1 && kids.contains(where: { ($0.layer?.zPosition ?? 0) != 0 }) {
+        let ordered = kids.enumerated().sorted { a, b in
+          let za = a.element.layer?.zPosition ?? 0
+          let zb = b.element.layer?.zPosition ?? 0
+          return za == zb ? a.offset > b.offset : za > zb
+        }
+        for entry in ordered {
+          if let hit = entry.element.hitTest(local) { return hit }
+        }
+      } else {
+        for child in kids.reversed() {
+          if let hit = child.hitTest(local) { return hit }
+        }
+      }
+    }
+    guard !maskClipped, !pointerEventsNone, expandedHitBounds.contains(local),
       isPressable || listensHover, !isDisabled
     else { return nil }
     return self
@@ -508,7 +539,7 @@ class SceneBoxView: NSView {
 
 /// Interactive pressable control (`Kind::Pressable` / `Kind::Button`). Never installs per-node
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
-final class SceneControlView: SceneBoxView {
+class SceneControlView: SceneBoxView {
   var onPress: (() -> Void)?
   private var pressed = false
   private var nativeTitleLabel: SceneTextView?
@@ -565,9 +596,7 @@ final class SceneControlView: SceneBoxView {
   override func updateLayer() {
     super.updateLayer()
     guard drawsNativeBezel, !hasAuthoredPaint, let layer else { return }
-    let dark =
-      (enclosingSessionView()?.isDarkAppearance)
-      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    let dark = macViewIsDark(self)
     layer.backgroundColor =
       (dark
       ? NSColor(white: pressed ? 0.34 : 0.26, alpha: 1)
@@ -592,7 +621,7 @@ final class SceneControlView: SceneBoxView {
     needsDisplay = true
     guard wasPressed, !isDisabled, !pointerEventsNone else { return }
     let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
+    if expandedHitBounds.contains(local) {
       onPress?()
     }
   }
