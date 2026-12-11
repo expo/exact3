@@ -156,6 +156,7 @@ impl Drawings {
             || plan.facts.worlds.enabled()
             || plan.facts.modules.enabled()
             || plan.facts.motion.enabled()
+            || plan.facts.media.enabled()
     }
 
     pub(crate) fn on_route(

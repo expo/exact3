@@ -787,6 +787,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Svg
                 | LayoutKind::WebView
                 | LayoutKind::Video
+                | LayoutKind::NativeView
                 | LayoutKind::Text
                 | LayoutKind::AbsentText
         ) && !kind.is_form_control()
@@ -970,6 +971,7 @@ impl LayoutDriver for CoreLayoutDriver {
                             | LayoutKind::Svg
                             | LayoutKind::WebView
                             | LayoutKind::Video
+                            | LayoutKind::NativeView
                     ) || p.kind.is_form_control()
                         || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
                             && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))

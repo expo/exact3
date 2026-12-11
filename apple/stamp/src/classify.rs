@@ -585,6 +585,21 @@ fn classify_plan(
             None,
         );
     }
+    if exact_core_link::plan_uses_native_views(plan)
+        && template.engine == "core"
+        && !template.supports_surface("exact/native-views", "native-views")
+    {
+        push(
+            reasons,
+            "native_views_unsupported",
+            format!(
+                "host `{}` cannot stamp app-owned Swift native views; build from source with `modules/apple/*.swift`",
+                template.id
+            ),
+            Some("modules/apple"),
+            None,
+        );
+    }
     if exact_core_link::plan_uses_material(plan)
         && template.engine == "core"
         && !template.supports_surface("exact/material", "material")

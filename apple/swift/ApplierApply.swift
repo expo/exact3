@@ -679,6 +679,7 @@ extension SessionView {
       containerAccess.remove(ObjectIdentifier(view))
       detachGestureBridge(id)
       retireVideo(self, view)
+      retireNativeView(self, view)
       retireMaterial(self, id, view)
       retireBoxShadowHook(self, id)
       retireTransformHook(self, id)
@@ -737,7 +738,7 @@ extension SessionView {
     view.accessibilityLabel =
       (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
     view.accessibilityTraits = role.traits.union(disabled ? .notEnabled : [])
-    if !(view is UIImageView) && !isVideoViewHook(self, view) {
+    if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
     presentAccess(view, id, inert: inert)
@@ -781,6 +782,9 @@ extension SessionView {
       }
       if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self) {
         type = videoType
+      }
+      if n.kind == SceneKind.nativeview.rawValue, let nativeType = nativeViewType(self) {
+        type = nativeType
       }
       if n.kind == SceneKind.text.rawValue, let glyphType = tier2TextViewType(id) {
         type = glyphType
@@ -881,6 +885,7 @@ extension SessionView {
     worldFace(id)
     glyphTextFace(id)
     videoFace(self, id)
+    nativeViewFace(self, id)
     materialFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
@@ -1123,6 +1128,14 @@ private func retireVideo<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)
+private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always)
+private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func retireNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
@@ -1141,7 +1154,9 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? { nil }
+@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
+  nil
+}
 @inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) func boxShadowLayerHook<T: UIView>(_: T, _: UInt32) -> CALayer? { nil }
 @inline(__always) private func applyTransformOnlyHook<T: UIView>(

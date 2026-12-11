@@ -242,6 +242,34 @@ impl CoreLeaf {
                 m.ratio = self.natural.map(|(w, h)| f64::from(w) / f64::from(h));
                 return Ok(m);
             }
+            LayoutKind::NativeView => {
+                let (iw, ih, has_natural) = if let Some((w, h)) = self.natural {
+                    (
+                        LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
+                            .map_err(|_| LeafFailure::InvalidReply)?,
+                        LayoutUnit::saturating_from_f64(f64::from(h), Rounding::NearestAway)
+                            .map_err(|_| LeafFailure::InvalidReply)?,
+                        true,
+                    )
+                } else {
+                    (LayoutUnit::ZERO, LayoutUnit::ZERO, false)
+                };
+                let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
+                m.has_natural_size = has_natural;
+                m.contributions[0] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: iw,
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: ih,
+                    max_content: ih,
+                };
+                m.ratio = self
+                    .natural
+                    .filter(|&(w, h)| w > 0.0 && h > 0.0)
+                    .map(|(w, h)| f64::from(w) / f64::from(h));
+                return Ok(m);
+            }
             LayoutKind::WebView => {
                 if let Some((w, h)) = self.natural {
                     let iw = LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
@@ -491,7 +519,11 @@ impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
         !matches!(
             self.kind,
-            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
+            LayoutKind::Image
+                | LayoutKind::Svg
+                | LayoutKind::WebView
+                | LayoutKind::Video
+                | LayoutKind::NativeView
         ) && !self.measurer.borrow().uses_custom_measurer()
     }
 
@@ -519,6 +551,7 @@ impl super::CoreLayoutDriver {
                     | LayoutKind::Svg
                     | LayoutKind::WebView
                     | LayoutKind::Video
+                    | LayoutKind::NativeView
             )
     }
 

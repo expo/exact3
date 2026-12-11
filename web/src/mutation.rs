@@ -492,9 +492,7 @@ pub(crate) fn script(
     if focus {
         adopt_site.push_str("rememberFocusRow(node,row);");
     }
-    if plan.facts.worlds.enabled() {
-        adopt_site.push_str("if(row.world)worldMount(node,row.world);");
-    }
+    crate::media::push_adopt_hooks(plan, &mut adopt_site);
     if controls.ordinary && restore_controls {
         adopt_site.push_str(
             "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
@@ -644,6 +642,7 @@ pub(crate) fn script(
         runtime
     };
     let runtime = crate::world::wire(plan, runtime, delivery)?;
+    let runtime = crate::media::wire(plan, runtime)?;
     let runtime =
         crate::admission::clock::wire(plan, runtime, delivery, census.split_regions && !cold)?;
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()
@@ -697,6 +696,7 @@ pub(crate) fn script(
     js.push_str(&crate::world::runtime(plan));
     js.push_str(&crate::modules::runtime(plan));
     js.push_str(&crate::motion::runtime(plan));
+    js.push_str(&crate::media::runtime(plan));
     js.push_str(&runtime);
     let omit_dead_each = !development
         && !plan
@@ -746,13 +746,9 @@ pub(crate) fn script(
     };
     let retire_events = if retire { "retireEvents(node);" } else { "" };
     let retire_pins = if window_pins { "dropPins(node);" } else { "" };
-    let retire_worlds = if plan.facts.worlds.enabled() {
-        "worldUnmount(node);"
-    } else {
-        ""
-    };
+    let retire_surfaces = crate::media::retire_surface_hooks(plan);
     let drawing = plan.facts.drawings.enabled();
-    let retire_row = format!("{retire_pins}{retire_events}{retire_worlds}");
+    let retire_row = format!("{retire_pins}{retire_events}{retire_surfaces}");
     let retire_window = if census.list_windows.enabled() {
         "windowDropTree(node);"
     } else {
@@ -816,17 +812,17 @@ pub(crate) fn script(
             .record
             .push_str("if(row.draw){if(fresh)node.hidden=true;drawBatch.push([node,row.draw]);}");
     }
-    if plan.facts.worlds.enabled() {
-        row_hooks
-            .record
-            .push_str("if(row.world)worldMount(node,row.world);");
-    }
+    crate::media::push_row_hooks(plan, &mut row_hooks);
     row_hooks.after_patch = crate::head::patch_end(authored.unwrap_or(plan), census);
     let retained_scroll = routed && crate::route_scroll::enabled(plan);
     if retained_scroll {
         crate::route_scroll::wire_mount(&mut row_hooks);
     }
     let split = routed && crate::routes::split::active(plan, census);
+    if plan.facts.media.enabled() && !split {
+        row_hooks.after_patch =
+            crate::media::after_patch(!row_hooks.after_patch.is_empty(), false, true);
+    }
     if routed {
         let win_runtime = crate::route_window::runtime(
             plan,
@@ -844,11 +840,11 @@ pub(crate) fn script(
     let split_inert;
     let inert = if split {
         row_hooks.record.push_str("routeSplitRemember(node,row);");
-        row_hooks.after_patch = if row_hooks.after_patch.is_empty() {
-            "if(parent===r)routeSplitCommit();"
-        } else {
-            "if(parent===r){routeSplitCommit();documentHead();}"
-        };
+        row_hooks.after_patch = crate::media::after_patch(
+            !row_hooks.after_patch.is_empty(),
+            true,
+            plan.facts.media.enabled(),
+        );
         let runtime = crate::routes::split::runtime_for(
             plan,
             development,
