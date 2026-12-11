@@ -82,10 +82,12 @@ describe('a page links none of the device rules', () => {
 
 
 test('Starter refuses a view index even with one single-view driver', () => {
+  const singleView = games['starter-2d'].check?.singleView;
+  assert.equal(singleView, true);
   const driver = '<exact_game_session::Session<()>>::call_driver';
   assertOneCallDriver([driver], true);
   for (const index of ['exact_game_session::views::ViewIndex::get', '<exact_game_session::views::ViewIndex>::get', '<exact_game_session::views::ViewIndex as exact_game_session::views::ViewSlots>::get']) {
-    assert.throws(() => assertOneCallDriver([driver, index], true), /single-view delivery links ViewIndex/);
+    assert.throws(() => assertOneCallDriver([driver, index], singleView), /single-view delivery links ViewIndex/);
   }
 });
 

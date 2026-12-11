@@ -422,7 +422,7 @@ export function assertCompilerLinks(bytes, { game, kind, sidecar = {}, heard = f
   if (!game.devices || mixer) assertNoDeviceRules(game.name, names);
   if (mixer) return;
   assertDeviceExports(game, WebAssembly.Module.exports(new WebAssembly.Module(bytes)).map(e => e.name));
-  assertOneCallDriver(names, game.name === 'starter-2d');
+  assertOneCallDriver(names, game.check?.singleView);
   if (!WebAssembly.Module.exports(new WebAssembly.Module(bytes)).some(e => e.name === 'bridge_new')) assertNoPublicationCode(names);
   if (!Object.values(sidecar).some(name => name.startsWith(POST_LISTS))) assertNoPost(names, bytes);
   if (!heard && !WebAssembly.Module.exports(new WebAssembly.Module(bytes)).some(e => e.name === 'messages_attach')) assertNoDeliveryQueue(game.name, names);
@@ -430,7 +430,7 @@ export function assertCompilerLinks(bytes, { game, kind, sidecar = {}, heard = f
 }
 const run = async (args, env, includeReport = false) => {
   assert(['cargo', 'rustc'].includes(args[0]), 'plain exports: no binding generator');
-  const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: '4' } });
+  const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? '4' } });
   const text = (await new Response(child.stdout).text()).trim();
   assert.equal(await child.exited, 0, includeReport ? [args.join(' '), text].join('\n') : args.join(' '));
   return text;
@@ -612,7 +612,7 @@ export async function build(argv = process.argv) {
   const heard = assertHeard(game.name, sidecar, exports), bridge = exports.includes('bridge_new');
   if (development) {
     const { names } = functionsOf(inspectWasm(compiler));
-    assertOneCallDriver(names, game.name === 'starter-2d');
+    assertOneCallDriver(names, game.check?.singleView);
     if (!heard && !exports.includes('messages_attach')) assertNoDeliveryQueue(game.name, names);
   }
   const named = await optimizeWasm(sourcePath, development, { check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, sidecar, heard }) });
