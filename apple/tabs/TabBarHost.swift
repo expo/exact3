@@ -346,6 +346,26 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     return nil
   }
 
+  private func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
+    let bytes = Array(raw.utf8)
+    var pos = 0
+    func readField() -> String {
+      var len = 0
+      let start = pos
+      while pos < bytes.count, bytes[pos] >= 48, bytes[pos] <= 57 {
+        len = len &* 10 &+ Int(bytes[pos] - 48)
+        pos += 1
+      }
+      guard pos > start, pos < bytes.count, bytes[pos] == 58 else { return "" }
+      pos += 1
+      guard len >= 0, pos + len <= bytes.count else { return "" }
+      let slice = bytes[pos..<(pos + len)]
+      pos += len
+      return String(decoding: slice, as: UTF8.self)
+    }
+    return (readField(), readField(), readField())
+  }
+
   private func collectItems(barNode: UInt32, in snapshot: Snapshot, session: SessionView)
     -> [ItemSpec]
   {
@@ -357,10 +377,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       let raw = stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.tabbaritem.rawValue, UInt64(cid), $0)
       }
-      let parts = raw.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
-      let title = parts.count > 0 ? String(parts[0]) : ""
-      let symbol = parts.count > 1 ? String(parts[1]) : ""
-      let badge = parts.count > 2 ? String(parts[2]) : ""
+      let (title, symbol, badge) = decodeTabBarItemSpec(raw)
       specs.append(
         ItemSpec(
           node: cid,

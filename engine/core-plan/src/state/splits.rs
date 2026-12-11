@@ -102,6 +102,11 @@ fn set_pane_bounds(
                 if cur_h != Some(StyleOperand::Value(StyleValue::Length(prev_h))) {
                     entry.props[7] = cur_h;
                 }
+            } else if height_units.is_some() {
+                // Entering a height override from a width-only split: snapshot live vertical
+                // properties so reactive updates since mount are preserved on restore.
+                entry.props[4] = turn.inline_style_value(slot, StylePropId::BOTTOM);
+                entry.props[7] = turn.inline_style_value(slot, StylePropId::HEIGHT);
             }
             let prev_applied_h = entry.applied_h;
             let restore_bottom = entry.props[4];
@@ -162,6 +167,11 @@ fn set_pane_bounds(
                 return Ok(());
             };
             for (prop, value) in PANE_PROPS.into_iter().zip(prev.props) {
+                if prev.applied_h.is_none()
+                    && matches!(prop, StylePropId::BOTTOM | StylePropId::HEIGHT)
+                {
+                    continue;
+                }
                 turn.set_style_value(slot, prop, value)?;
             }
             Ok(())

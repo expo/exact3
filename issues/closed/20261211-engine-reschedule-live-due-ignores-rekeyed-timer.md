@@ -1,6 +1,7 @@
 # `Session::reschedule_live_due` re-anchors re-keyed repeating timers to their discarded `nominal` phase
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Tracked `rearmed_live` on `TimerSlot` in `engine/core-plan/src/state/timers.rs` and delegated `Session::reschedule_live_due` to `timers::reschedule_live` so a repeating timer re-keyed or re-armed during firing keeps its fresh `done + interval` anchor instead of reverting to `beat_after(old_nominal, ...)`.
 **Systems:** Core plan live timer rescheduling (`engine/core-plan/src/state.rs`, `engine/core-plan/src/state/timers.rs`, `engine/core-engine/src/data.rs`)
 **Author:** audit
 **Date:** 2026-12-11

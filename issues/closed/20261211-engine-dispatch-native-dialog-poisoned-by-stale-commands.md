@@ -1,6 +1,7 @@
 # `CoreEngine::dispatch_native_dialog` (`RequestClose`) is poisoned by stale commands from prior turns
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Isolated `NativeEvent::RequestClose` command inspection in `engine/core-engine/src/input.rs` by saving and restoring unrelated prior commands via `Session::restore_commands` and checking both undrained turn commands and newly collected dialog commands before setting `allowed`.
 **Systems:** Core engine native dialog input dispatch (`engine/core-engine/src/input.rs`)
 **Author:** audit
 **Date:** 2026-12-11

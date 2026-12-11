@@ -315,17 +315,9 @@ where
                 let Some(id) = self.view.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
                 };
-                if SELECT & exact_core_plan::CARRIED != 0 {
+                {
                     let reader = session.reader();
-                    let inert = exact_core_plan::vocab::PropId::Inert as u16;
-                    if reader
-                        .ancestor(id, |a| {
-                            reader
-                                .get(a)
-                                .is_some_and(|r| r.properties.flag(inert) == Some(true))
-                        })
-                        .is_some()
-                    {
+                    if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                         return Verdict::Dropped;
                     }
                 }
@@ -470,11 +462,11 @@ where
                 kind: kind @ (exact_scene::NativeEvent::Focus | exact_scene::NativeEvent::Blur),
                 ..
             } => {
-                let Some(id) =
-                    session.shown_target(&self.view.numbers, target.node, target.generation)
-                else {
+                let check = *kind == exact_scene::NativeEvent::Focus;
+                let Some(id) = self.live_native_slot(*target, check) else {
                     return Verdict::Dropped;
                 };
+                let session = self.session.as_ref().expect("displayed document");
                 if !self
                     .view
                     .sites
@@ -515,11 +507,10 @@ where
                 else {
                     return Verdict::AppRefused;
                 };
-                let Some(id) =
-                    session.shown_target(&self.view.numbers, target.node, target.generation)
-                else {
+                let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
+                let session = self.session.as_ref().expect("displayed document");
                 if session.handler(id, event_kind).is_none() {
                     return Verdict::Dropped;
                 }
@@ -754,16 +745,20 @@ where
                 (verdict, false)
             }
             exact_scene::NativeEvent::RequestClose => {
-                let session = self.session.as_mut().expect("displayed document");
-                if !session.drain_commands().is_empty() {
-                    self.log.refused.push((
-                        self.recorded(),
-                        refusal::Reason::Named("native.unhandled-commands"),
-                    ));
-                    return Verdict::CommitRefused;
-                }
+                let prior_commands = self
+                    .session
+                    .as_mut()
+                    .expect("displayed document")
+                    .drain_commands();
+                #[cfg(not(exact_core_no_std))]
+                let dialog_cmds_before = self.pending_dialog_command_count();
                 let event = exact_plan::EventKind::Cancel;
-                let has = session.handler(id, event).is_some();
+                let has = self
+                    .session
+                    .as_ref()
+                    .expect("displayed document")
+                    .handler(id, event)
+                    .is_some();
                 let verdict = if has {
                     self.deliver_action(id, event, None, writes)
                 } else {
@@ -774,7 +769,17 @@ where
                     .as_mut()
                     .expect("displayed document")
                     .drain_commands();
-                (verdict, commands.is_empty())
+                #[cfg(not(exact_core_no_std))]
+                let dialog_cmds_added = self.pending_dialog_command_count() > dialog_cmds_before;
+                #[cfg(exact_core_no_std)]
+                let dialog_cmds_added = false;
+                if !prior_commands.is_empty() {
+                    self.session
+                        .as_mut()
+                        .expect("displayed document")
+                        .restore_commands(prior_commands);
+                }
+                (verdict, commands.is_empty() && !dialog_cmds_added)
             }
             _ => return Verdict::Dropped,
         };

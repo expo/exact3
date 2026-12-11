@@ -1,6 +1,7 @@
 # `splits::set_pane_bounds` clobbers reactive `height` and `bottom` bindings on split collapse or modal-bounds transition
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `splits::set_pane_bounds` in `engine/core-plan/src/state/splits.rs` to skip restoring `BOTTOM` and `HEIGHT` on collapse when `applied_h.is_none()`, and to re-snapshot live `BOTTOM` and `HEIGHT` when transitioning from a width-only split into a height-overridden modal bound.
 **Systems:** Core plan split pane geometry (`engine/core-plan/src/state/splits.rs`)
 **Author:** audit
 **Date:** 2026-12-11

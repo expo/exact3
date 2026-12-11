@@ -225,12 +225,8 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
     .unwrap();
     engine.open("/").unwrap();
     let rev = engine.take_revision().unwrap().unwrap();
-    let fields: Vec<u32> = rev
-        .nodes
-        .iter()
-        .filter(|n| n.kind == Kind::Field as u32)
-        .map(|n| n.flags)
-        .collect();
+    let fields: Vec<u32> =
+        rev.nodes.iter().filter(|n| n.kind == Kind::Field as u32).map(|n| n.flags).collect();
     assert_eq!(fields.len(), 2);
     let multiline_count = fields.iter().filter(|&&f| f & flag::FIELDMULTILINE != 0).count();
     assert_eq!(
@@ -245,4 +241,33 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
     // W1 negative control: stripping FIELDMULTILINE fails the invariant.
     let stripped: Vec<u32> = fields.iter().map(|&f| f & !flag::FIELDMULTILINE).collect();
     assert!(!check_distinct(&stripped));
+}
+
+#[test]
+fn publish_delta_with_does_not_run_install_callback_when_walked_apply_refuses() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let rev1 = producer.walked(text("a")).unwrap().expect("whole revision");
+    producer.acknowledge(&ack(rev1.header.revision)).unwrap();
+    let mut installed = false;
+    // Replacing node 2 with generation 2 without removing node 2 causes `walked.apply` to refuse.
+    let bad_item =
+        Item { node: Node { node: 2, generation: 2, ..Node::default() }, children: vec![] };
+    let err = producer.publish_delta_with(
+        &[1],
+        &[&bad_item],
+        &Sides::default(),
+        vec![],
+        |_, _| {},
+        || {
+            installed = true;
+            Ok(text("b"))
+        },
+    );
+    assert!(err.is_err(), "generation bump without removal must refuse");
+    assert!(
+        !installed,
+        "build_next_tables / install must not execute when publish_delta_with refuses"
+    );
+    // Producer remains clean and based for a subsequent valid delta.
+    assert!(producer.based());
 }

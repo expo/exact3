@@ -62,6 +62,11 @@ fn publish(
 ) -> Result<bool, exact_core::CoreFault> {
     use exact_core::scene_delta::Operand;
     use exact_plan::Value;
+    let value = match value {
+        Some(Value::Option(Some(inner))) => Some(inner.as_ref()),
+        Some(Value::Option(None)) => None,
+        other => other,
+    };
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),

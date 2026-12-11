@@ -485,10 +485,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Err("the app structure changed; reload before editing a token".into());
         }
         let stateful = self.state.as_ref().is_some();
-        self.plan = plan;
-        if SELECT & crate::MOUNTED_STYLE != 0 {
-            self.styles = crate::baked::mount_operands(&self.plan, links, stateful);
-        }
+        let next_styles = (SELECT & crate::MOUNTED_STYLE != 0)
+            .then(|| crate::baked::mount_operands(&plan, links, stateful));
         let mut mounted_slots: Vec<(SlotId, exact_plan::NodesId, Option<Context<Value>>)> =
             Vec::new();
         {
@@ -514,7 +512,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
         }
-        let p = &*self.plan;
+        let p = &*plan;
         let lower = links.body;
         let run = links.run;
         let changes = BTreeMap::new();
@@ -596,7 +594,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
         }
-        let baked = self.styles.as_ref().and_then(|s| s.values());
+        let baked = next_styles
+            .as_ref()
+            .and_then(|s| s.as_ref())
+            .or(self.styles.as_ref())
+            .and_then(|s| s.values());
         let columns = links.selected_columns::<SELECT>();
         let mounted = &mut self.mounted;
         self.core
@@ -620,6 +622,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 })
             })
             .map_err(|verdict| format!("replace_design_plan refused: {verdict:?}"))?;
+        self.plan = plan;
+        if let Some(styles) = next_styles {
+            self.styles = styles;
+        }
         if let Some(state) = self.state.as_mut() {
             state.theme = links.theme;
             for (idx, body) in style_updates {
@@ -657,7 +663,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .graph
                 .slots
                 .get(state.mutation_start + m * 2 + 1)
-                .is_some_and(|s| s.value == Value::Bool(true))
+                .is_some_and(|s| matches!(s.value, Value::Option(Some(_))))
         } else {
             false
         };
@@ -898,9 +904,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             *work_items += 1;
                             let base = state.mutation_start + i * 2;
                             out.push(u8::from(state.graph.slots[base].value == Value::Bool(true)));
-                            out.push(u8::from(
-                                state.graph.slots[base + 1].value == Value::Bool(true),
-                            ));
+                            out.push(u8::from(matches!(
+                                state.graph.slots[base + 1].value,
+                                Value::Option(Some(_))
+                            )));
                         }
                         ticket_map = data.canonical_encode(options.omit_cached_resources_seed, out);
                     } else {

@@ -338,15 +338,17 @@ fn fill(r: &Record<'_>, template: &str, wall: f64, names: &str, periods: &str) -
     let floor = libm::floor;
     let (year, month, day) = civil(floor(wall / 86_400_000.0) as i64);
     #[cfg(not(exact_core_no_std))]
-    let minutes = (wall.rem_euclid(86_400_000.0) / 60_000.0).floor() as u32;
+    let rem = wall.rem_euclid(86_400_000.0);
     #[cfg(exact_core_no_std)]
-    let minutes = {
+    let rem = {
         let mut rem = libm::fmod(wall, 86_400_000.0);
         if rem < 0.0 {
             rem += 86_400_000.0;
         }
-        libm::floor(rem / 60_000.0) as u32
+        rem
     };
+    let rem = if rem >= 86_400_000.0 { 0.0 } else { rem };
+    let minutes = floor(rem / 60_000.0) as u32;
     let (hour, minute) = (minutes / 60, minutes % 60);
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;

@@ -34,6 +34,9 @@ const MAX_LEAF_EDITS_PER_PARENT: usize = 1;
 const MAX_LEAF_EDITS_PER_ROW: usize = 2;
 
 const FIELD_KIND: u32 = Kind::Field as u32;
+const CANVAS_KIND: u32 = Kind::Canvas as u32;
+const WEBVIEW_KIND: u32 = Kind::WebView as u32;
+const VIDEO_KIND: u32 = Kind::Video as u32;
 const LISTITEM_ROLE: u32 = Role::Listitem as u32;
 
 /// Test-only fault seeds for W1 negative-control verification.
@@ -448,7 +451,9 @@ fn make_shape_node(node: &Node, children: usize, #[cfg(test)] seed: PairSeed) ->
     let allow_fields = seed == PairSeed::AllowFields;
     #[cfg(not(test))]
     let allow_fields = false;
-    if !allow_fields && node.kind == FIELD_KIND {
+    if (!allow_fields && node.kind == FIELD_KIND)
+        || matches!(node.kind, CANVAS_KIND | WEBVIEW_KIND | VIDEO_KIND)
+    {
         return None;
     }
     let kind = Kind::of(node.kind)?;

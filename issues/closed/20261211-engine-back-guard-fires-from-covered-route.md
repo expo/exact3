@@ -1,6 +1,7 @@
 # `CoreEngine::find_active_back_guard` descends into covered background routes in `outlet_slot`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `CoreEngine::find_active_back_guard` in `engine/core-engine/src/dialogs.rs` to resolve the pre-revision outlet via `entry_slot`'s nearest enclosing `NavigationBack` ancestor, respect ancestor `PropId::Inert` (with modal escape), and never descend into sibling `NavigationKey` route entries.
 **Systems:** Core engine dialog and navigation back handling (`engine/core-engine/src/dialogs.rs`, `engine/core-engine/src/publication.rs`)
 **Author:** audit
 **Date:** 2026-12-11

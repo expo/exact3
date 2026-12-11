@@ -633,7 +633,11 @@ impl CoreLayoutDriver {
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
-        if self.text_runs.contains_key(&id) {
+        let has_children = self
+            .inline
+            .as_ref()
+            .is_some_and(|i| i.run_children.contains_key(&id));
+        if self.text_runs.contains_key(&id) || has_children {
             self.sync_inline_text_runs(id, key, kind, &style, &text);
         } else {
             self.sync_inline_text(key, kind, &style, &text);
@@ -643,14 +647,28 @@ impl CoreLayoutDriver {
 
     pub(crate) fn sync_inline_style(
         &mut self,
+        id: SlotId,
         key: NodeKey,
         kind: LayoutKind,
         style: &ComputedStyle,
     ) {
         if self.is_tier2_text(kind) {
-            self.job.txn_set_text_style(key, text_style(kind, style));
+            let base_ts = text_style(kind, style);
+            self.job.txn_set_text_style(key, base_ts.clone());
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
+            if let (Some(runs), Some(children)) = (
+                self.text_runs.get(&id).cloned(),
+                self.inline
+                    .as_ref()
+                    .and_then(|i| i.run_children.get(&id))
+                    .cloned(),
+            ) {
+                for (child, run) in children.into_iter().zip(runs.iter()) {
+                    self.job
+                        .txn_set_text_style(child, run_text_style(&base_ts, run));
+                }
+            }
         }
     }
 
@@ -734,6 +752,9 @@ impl CoreLayoutDriver {
 
     pub(crate) fn clear_inline_lines(&mut self, slot: SlotId) {
         self.record_inline_lines(slot, None);
+    }
+
+    pub(crate) fn clear_inline_run_children(&mut self, slot: SlotId) {
         let old_children = if let Some(inline) = self.inline.as_mut() {
             if inline.run_children.contains_key(&slot) {
                 if self.txn_active && inline.run_children_before.is_none() {
@@ -749,6 +770,20 @@ impl CoreLayoutDriver {
         for child in old_children {
             self.job.txn_remove_begin(child);
             while !self.job.txn_remove_step() {}
+        }
+    }
+
+    pub(crate) fn clear_inline_on_kind(&mut self, id: SlotId, key: NodeKey, kind: LayoutKind) {
+        if !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            self.clear_text_runs(id);
+        }
+        if !self.is_tier2_text(kind) {
+            self.clear_inline_lines(id);
+            self.clear_inline_run_children(id);
+            if self.inline.is_some() {
+                self.job.txn_set_paragraph_limit(key, None);
+                self.job.txn_set_text(key, String::new());
+            }
         }
     }
 

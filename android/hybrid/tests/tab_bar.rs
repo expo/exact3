@@ -83,6 +83,18 @@ component App:
         panic!("live node containing text `{label}` not found");
     }
 
+    fn decode_tab_spec(raw: &str) -> (&str, &str, &str) {
+        let mut rest = raw;
+        let mut next = || {
+            let (len, tail) = rest.split_once(':').expect("length-prefixed field");
+            let n: usize = len.parse().expect("field length");
+            let (field, after) = tail.split_at(n);
+            rest = after;
+            field
+        };
+        (next(), next(), next())
+    }
+
     fn find_tab_bar(session: &Session) -> Option<exact_scene::TabBar> {
         for id in session.snapshot().all_reading_order() {
             if let Some((row, _)) = session.snapshot().row::<exact_scene::TabBar>(id) {
@@ -141,15 +153,12 @@ component App:
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].0.ordinal, 0);
         assert_ne!(items[0].0.flags & 1, 0, "first tab initially selected");
-        assert_eq!(items[0].1.split('\0').next(), Some("Workout"));
-        assert!(!items[0].1.split('\0').nth(1).unwrap_or("").is_empty());
+        let (title0, symbol0, _) = decode_tab_spec(&items[0].1);
+        assert_eq!(title0, "Workout");
+        assert!(!symbol0.is_empty());
 
         assert_eq!(items[1].0.ordinal, 1);
-        assert_eq!(
-            items[1].1.split('\0').nth(2),
-            Some("2"),
-            "initial badge == 2"
-        );
+        assert_eq!(decode_tab_spec(&items[1].1).2, "2", "initial badge == 2");
 
         assert_eq!(items[2].0.ordinal, 2);
         assert_ne!(
@@ -175,11 +184,7 @@ component App:
             .snapshot()
             .row::<exact_scene::TabBarItem>(tab2_node)
             .unwrap();
-        assert_eq!(
-            spec_after.split('\0').nth(2),
-            Some("3"),
-            "badge updated to 3"
-        );
+        assert_eq!(decode_tab_spec(spec_after).2, "3", "badge updated to 3");
 
         // Unmounting `navigationTabAccessory` dynamically clears `bar.accessory` to 0.
         let (toggle_id, toggle_gen) = find_by_text(&session, "ToggleMini");
@@ -360,5 +365,67 @@ component App:
         .unwrap();
         let _ = s2.take_and_acknowledge_delta().unwrap();
         assert!(find_tab_bar(&s2).is_none());
+    }
+
+    #[test]
+    fn tab_bar_preserves_nul_in_title_and_suppresses_hidden_parent_accessory() {
+        let plan = contract::compile(
+            r##"
+routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  state sep = "\u0000"
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+                text e.name
+      column display="none":
+        row navigationTabAccessory=true height=44:
+          text "Hidden mini player"
+        row role="tablist" height=50:
+          button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first"):
+            image "symbol:home"
+            text `Home${sep}Tab`
+          button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second"):
+            image "symbol:search"
+            text "Search"
+"##,
+        )
+        .unwrap();
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let _ = session.take_and_acknowledge_delta().unwrap();
+        let bar = find_tab_bar(&session).expect("tab bar projects");
+        assert_eq!(bar.hidden, 1, "display: none ancestor marks tab bar hidden");
+        assert_eq!(
+            bar.accessory, 0,
+            "accessory inside display: none parent must not be projected"
+        );
+        let children = &session.snapshot().item(bar.node).unwrap().children;
+        let first_spec = &session
+            .snapshot()
+            .row::<exact_scene::TabBarItem>(children[0])
+            .expect("first tab item")
+            .1;
+        let (title, symbol, badge) = decode_tab_spec(first_spec);
+        assert_eq!(title, "Home\0Tab", "NUL in title must round-trip intact");
+        assert_eq!(
+            symbol, "house",
+            "symbol must not be corrupted by NUL in title"
+        );
+        assert_eq!(badge, "", "badge must stay empty when title contains NUL");
     }
 }

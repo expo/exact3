@@ -73,18 +73,22 @@ impl Producer {
     }
 
     /// Publish an already-constructed incremental delta directly against the acknowledged base
-    /// without cloning `Tables` or rebuilding full-scene `placed()` maps (`LLP 1250.003` D1).
-    /// Callers must only invoke this when `self.based()` is true and `apply_next` mutates the
-    /// acknowledged `Tables` in place to produce the new revision's exact post-state.
-    pub fn publish_delta(
+    /// without rebuilding full-scene `placed()` maps (`LLP 1250.003` D1).
+    /// Callers may invoke `attach_replaces` on the encoded revision before applying it to `walked`
+    /// and pass `next_tables` produced only after encoding and validation succeed.
+    pub fn publish_delta_with<F, T>(
         &mut self,
         roots: &[u32],
         items: &[&Item],
         rows: &Sides,
         removals: Vec<Removal>,
-        replaces: Vec<Replace>,
-        next_tables: Tables,
-    ) -> Refused<Option<Revision>> {
+        attach_replaces: F,
+        build_next_tables: T,
+    ) -> Refused<Option<Revision>>
+    where
+        F: FnOnce(&Tables, &mut Revision),
+        T: FnOnce() -> Refused<Tables>,
+    {
         if !self.based() {
             return Err("publish_delta needs an acknowledged base with nothing in flight".into());
         }
@@ -112,11 +116,35 @@ impl Producer {
             ..<_>::default()
         };
         let mut made = encode(header, roots, items, rows, removals)?;
-        made.replaces = replaces;
-        self.walked.apply(&made)?;
+        if let Some((_, held)) = self.acknowledged.as_ref() {
+            attach_replaces(held, &mut made);
+        }
+        let mut candidate = self.walked.clone();
+        candidate.apply(&made)?;
+        let next_tables = build_next_tables()?;
+        self.walked = candidate;
         self.revision = revision;
         self.out = Some((revision, next_tables, None));
         Ok(Some(made))
+    }
+
+    pub fn publish_delta(
+        &mut self,
+        roots: &[u32],
+        items: &[&Item],
+        rows: &Sides,
+        removals: Vec<Removal>,
+        replaces: Vec<Replace>,
+        next_tables: Tables,
+    ) -> Refused<Option<Revision>> {
+        self.publish_delta_with(
+            roots,
+            items,
+            rows,
+            removals,
+            |_, made| made.replaces = replaces,
+            || Ok(next_tables),
+        )
     }
 
     /// Mutable access to the acknowledged `Tables` when `self.based()` is true so `walk_native`

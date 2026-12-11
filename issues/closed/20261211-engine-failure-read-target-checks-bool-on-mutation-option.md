@@ -1,6 +1,7 @@
 # `Session::failure_read_target` and `canonical_encode` check `Value::Bool(true)` on mutation failure slots holding `Value::Option(Some(Record))`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `Session::failure_read_target` and `Session::canonical_encode` in `engine/core-plan/src/state/hooks.rs` to check `matches!(s.value, Value::Option(Some(_)))` on mutation failure slots, matching `Image::mutation` and `state/data.rs`.
 **Systems:** Core plan verification hooks (`engine/core-plan/src/state/hooks.rs`, `engine/core-plan/src/state/data.rs`)
 **Author:** audit
 **Date:** 2026-12-11

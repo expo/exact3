@@ -330,6 +330,80 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         allowed && !self.status.recovering()
     }
 
+    pub(super) fn is_active_modal_slot(
+        &self,
+        reader: Option<&exact_core::scene_delta::ReaderProjection>,
+        slot: exact_core::SlotId,
+    ) -> bool {
+        if let Some(node) = self.numbers.held(slot) {
+            if self.last.as_ref().is_some_and(|p| {
+                p.tables.sides.entries.values().any(|(e, _)| {
+                    e.node == node
+                        && (e.modal_group != 0
+                            || e.presentation == exact_scene::Presentation::Sheet as u32)
+                })
+            }) {
+                return true;
+            }
+        }
+        if let Some(row) = reader.and_then(|r| r.get(slot)) {
+            if let Ok(Some(key)) = row
+                .properties
+                .owned(exact_core::scene_delta::StringProperty::NavigationKey)
+            {
+                if let Ok(visit) = key.parse::<u64>() {
+                    if let Some((e, _)) = self.entries.rows.get(&visit) {
+                        if e.modal_group != 0
+                            || e.presentation == exact_scene::Presentation::Sheet as u32
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn slot_inert(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        slot: exact_core::SlotId,
+    ) -> bool {
+        if SELECT & exact_core_plan::CARRIED == 0 {
+            return false;
+        }
+        let inert = exact_core_plan::vocab::PropId::Inert as u16;
+        let mut cur = Some(slot);
+        while let Some(id) = cur {
+            let Some(row) = reader.get(id) else {
+                break;
+            };
+            if row.properties.flag(inert) == Some(true) {
+                return true;
+            }
+            if self.is_active_modal_slot(Some(reader), id) {
+                return false;
+            }
+            cur = row.layout.and_then(|l| l.parent);
+        }
+        false
+    }
+
+    pub(super) fn slot_disabled(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        slot: exact_core::SlotId,
+    ) -> bool {
+        if SELECT & exact_core_plan::CARRIED == 0 {
+            return false;
+        }
+        let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
+        reader
+            .get(slot)
+            .is_some_and(|r| r.properties.flag(disabled) == Some(true))
+    }
+
     /// Classify the pending core delta for both native and non-native revision builders.
     #[allow(clippy::type_complexity)]
     pub(super) fn pending_projection<const EDITS: bool>(

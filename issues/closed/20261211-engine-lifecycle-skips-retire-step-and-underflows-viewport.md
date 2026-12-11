@@ -1,6 +1,7 @@
 # `Lifecycle<E, P>` omits `Engine::retire_step` delegation and can underflow `events_before_viewports` in `post_viewport`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Delegated `Engine::retire_step` to `self.engine.retire_step()` in `Lifecycle<E, P>` (`engine/core-engine/src/lifecycle.rs`) and reconciled `events_before_viewports` and queued viewport event counters against actual pending counts without underflowing.
 **Systems:** Core engine lifecycle wrapper (`engine/core-engine/src/lifecycle.rs`)
 **Author:** audit
 **Date:** 2026-12-11

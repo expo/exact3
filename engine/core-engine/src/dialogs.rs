@@ -142,6 +142,10 @@ where
         core::mem::take(&mut self.view.dialogs.pending)
     }
 
+    pub(super) fn pending_dialog_command_count(&self) -> usize {
+        self.view.dialogs.pending_ids.len() + self.view.dialogs.pending.len()
+    }
+
     pub(super) fn has_pending_dialog_commands(&self) -> bool {
         self.view.dialogs.selected
             && (!self.view.dialogs.pending_ids.is_empty() || !self.view.dialogs.pending.is_empty())
@@ -179,29 +183,30 @@ where
             .or_else(|| {
                 let top_key = top.to_string();
                 let mut entry_slot = None;
-                let mut outlet_slot = None;
                 for i in 0..reader.len() {
                     let Some(node) = reader.node_at(i) else {
                         continue;
                     };
-                    if entry_slot.is_none()
-                        && node
-                            .properties
-                            .string(StringProperty::NavigationKey)
-                            .is_some_and(|k| k == top_key.as_str())
+                    if node
+                        .properties
+                        .string(StringProperty::NavigationKey)
+                        .is_some_and(|k| k == top_key.as_str())
                     {
                         entry_slot = Some(node.id);
-                    }
-                    if outlet_slot.is_none()
-                        && node
-                            .properties
-                            .string(StringProperty::NavigationBack)
-                            .is_some()
-                    {
-                        outlet_slot = Some(node.id);
+                        break;
                     }
                 }
-                Some((entry_slot?, outlet_slot?))
+                let entry_slot = entry_slot?;
+                let outlet_slot = reader.ancestor(entry_slot, |slot| {
+                    reader.get(slot).is_some_and(|row| {
+                        row.properties
+                            .owned(StringProperty::NavigationBack)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|s| !s.is_empty())
+                    })
+                })?;
+                Some((entry_slot, outlet_slot))
             })?;
         let back_id = reader
             .get(outlet_slot)?
@@ -213,12 +218,37 @@ where
         }
         let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
         let inert = exact_core_plan::vocab::PropId::Inert as u16;
-        for root in [entry_slot, outlet_slot] {
+        let entry_is_modal = self.view.is_active_modal_slot(Some(&reader), entry_slot);
+        let entry_inert = !entry_is_modal
+            && reader
+                .get(entry_slot)
+                .and_then(|r| r.layout)
+                .and_then(|l| l.parent)
+                .is_some_and(|p| self.view.slot_inert(&reader, p));
+        let mut roots = Vec::with_capacity(2);
+        if !entry_inert {
+            roots.push(entry_slot);
+        }
+        if outlet_slot != entry_slot && !self.view.slot_inert(&reader, outlet_slot) {
+            roots.push(outlet_slot);
+        }
+        for root in roots {
             let mut stack = vec![root];
             while let Some(slot) = stack.pop() {
+                if root == outlet_slot && slot == entry_slot {
+                    continue;
+                }
                 let Some(row) = reader.get(slot) else {
                     continue;
                 };
+                if slot != root
+                    && row
+                        .properties
+                        .string(StringProperty::NavigationKey)
+                        .is_some()
+                {
+                    continue;
+                }
                 if row.properties.flag(inert) == Some(true) {
                     continue;
                 }

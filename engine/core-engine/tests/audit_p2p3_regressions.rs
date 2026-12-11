@@ -1,0 +1,789 @@
+//! Deterministic regression tests for LLP 1184 Engine / Scene / Session P2 and P3 fixes.
+use exact_core_engine::{CoreEngine, HostInputs, Lifecycle};
+use exact_engine_api::*;
+use exact_scene::Snapshot;
+
+const VIEWPORT: Viewport = Viewport {
+    width: 320.,
+    height: 240.,
+    font: 16.,
+};
+
+struct Fixed;
+impl StyledPlatform for Fixed {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs[0].style.font_size;
+        Metrics::new((text.len() as f32) * (size / 2.), size, size * 0.75)
+    }
+}
+
+fn host(viewport: Viewport) -> HostInputs {
+    HostInputs {
+        viewport,
+        platform: Box::new(Fixed),
+        column: exact_core_plan::StyleColumn::Web,
+    }
+}
+
+fn ack(engine: &mut CoreEngine, rev: &Revision) {
+    let h = rev.header;
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+}
+
+fn find_node(engine: &mut CoreEngine, test_id: &str) -> u32 {
+    let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+        test_id: test_id.into(),
+    }) else {
+        panic!("missing node with testId={test_id:?}");
+    };
+    id
+}
+
+#[test]
+fn non_list_scroll_and_mismatched_list_archetypes_never_pair() {
+    // Trigger 1: plain scroll container (not a virtualized List) swapping conditional children
+    // must emit zero `replaces` even when RowPairConfig is opted in.
+    let plain_scroll = r#"component App
+  state toggle = false
+  action flip
+    toggle = !toggle
+  view
+    column width=320 height=240
+      button "Flip" press=flip testId="flip" height=32
+      scroll width=320 height=160
+        if !toggle
+          column height=40
+            button "Action" press=flip height=32
+        if toggle
+          column height=40
+            box height=32
+"#;
+    let plan = contract::compile(plain_scroll).unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    #[cfg(not(target_os = "android"))]
+    engine.set_row_pairs(Some(exact_core_engine::RowPairConfig::DEFAULT));
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+
+    let flip = find_node(&mut engine, "flip");
+    assert_eq!(engine.post(Event::Press { node: flip }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    assert_eq!(r1.header.whole, 0);
+    assert!(
+        r1.replaces.is_empty(),
+        "non-list ScrollView children must never emit replaces, got {:?}",
+        r1.replaces
+    );
+    snap.apply(&r1).unwrap();
+    ack(&mut engine, &r1);
+
+    // Trigger 2: virtualized list swapping rows with mismatched archetypes (`button` vs `box`)
+    // must emit zero replaces under both `exact_native=false` and `exact_native=true`.
+    let mismatched = r#"component App
+  state mode = 0
+  state rowsA: number[] = range(30)
+  state rowsB: number[] = range(30)
+  action swap
+    mode = mode == 0 ? 1 : 0
+  view
+    column width=320 height=240
+      button "Swap" press=swap testId="swap" height=32
+      list virtualized=true height=120 width=320 estimated-item-height=30
+        for i in (mode == 0 ? rowsA : rowsB) key=`${mode}-${i}`
+          row height=30
+            if mode == 0
+              button "Tap" press=swap height=24
+            if mode == 1
+              box height=24
+"#;
+    let plan2 = contract::compile(mismatched).unwrap();
+    let mut engine2 = CoreEngine::new(&plan2, 2, host(VIEWPORT)).unwrap();
+    #[cfg(not(target_os = "android"))]
+    engine2.set_row_pairs(Some(exact_core_engine::RowPairConfig::DEFAULT));
+    engine2.open("/").unwrap();
+    let mut snap2 = Snapshot::default();
+    let r0 = engine2.take_revision().unwrap().unwrap();
+    snap2.apply(&r0).unwrap();
+    ack(&mut engine2, &r0);
+
+    let swap = find_node(&mut engine2, "swap");
+    assert_eq!(engine2.post(Event::Press { node: swap }), Verdict::Queued);
+    assert_eq!(engine2.run(), Verdict::Accepted);
+    let r1 = engine2.take_revision().unwrap().unwrap();
+    assert_eq!(r1.header.whole, 0);
+    assert!(
+        r1.replaces.is_empty(),
+        "mismatched button vs box row archetypes must never pair, got {:?}",
+        r1.replaces
+    );
+}
+
+#[test]
+fn virtual_list_replace_revives_suffix_zero_height_row_when_head_drops() {
+    let src = r#"type Row = {
+  id: string,
+  h: number,
+}
+
+component App
+  state rows: Row[] = [
+    Row(id="r0", h=30), Row(id="r1", h=30), Row(id="r2", h=30),
+    Row(id="r3", h=30), Row(id="r4", h=30), Row(id="r5", h=30),
+    Row(id="r6", h=30), Row(id="r7", h=30), Row(id="r8", h=30),
+    Row(id="r9", h=30)
+  ]
+  action appendZero
+    rows = rows.concat([Row(id="c", h=0)])
+  action dropFirstAndGrowC
+    rows = rows.slice(1, 10).concat([Row(id="c", h=90)])
+  view
+    column width=200 height=160
+      button "Append" press=appendZero testId="append" height=20
+      button "Grow" press=dropFirstAndGrowC testId="grow" height=20
+      list virtualized=true height=100 width=200 estimated-item-height=30 testId="list"
+        for item in rows key=item.id
+          box height=item.h width=200
+            if item.h > 0
+              text item.id
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 3, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+
+    let append = find_node(&mut engine, "append");
+    let grow = find_node(&mut engine, "grow");
+    let list = find_node(&mut engine, "list");
+
+    // Step 2: append row "c" with 0px height (stored in self.suffix).
+    assert_eq!(engine.post(Event::Press { node: append }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    if let Some(r) = engine.take_revision().unwrap() {
+        ack(&mut engine, &r);
+    }
+
+    // Step 3: scroll to end so "c" is measured at 0px and enters self.zeroes, then scroll to 0.
+    assert_eq!(
+        engine.post(Event::Scroll {
+            node: list,
+            motion: ScrollMotion::End,
+            position: None,
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let pos_zero = engine.probe_window_position(list).unwrap();
+    assert_eq!(pos_zero.maximum, 200.0, "10*30 + 0 - 100 == 200");
+    if let Some(r) = engine.take_revision().unwrap() {
+        ack(&mut engine, &r);
+    }
+
+    assert_eq!(
+        engine.post(Event::Scroll {
+            node: list,
+            motion: ScrollMotion::Offset(0.0),
+            position: None,
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    if let Some(r) = engine.take_revision().unwrap() {
+        ack(&mut engine, &r);
+    }
+
+    // Step 4: drop row "r0" and grow "c" to 90px in a single turn, then scroll to end.
+    assert_eq!(engine.post(Event::Press { node: grow }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    if let Some(r) = engine.take_revision().unwrap() {
+        ack(&mut engine, &r);
+    }
+
+    assert_eq!(
+        engine.post(Event::Scroll {
+            node: list,
+            motion: ScrollMotion::End,
+            position: None,
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let pos_grown = engine.probe_window_position(list).unwrap();
+    assert_eq!(
+        pos_grown.maximum, 260.0,
+        "suffix zero-height row 'c' must revive on List::replace: 9*30 + 90 - 100 == 260"
+    );
+}
+
+#[cfg(feature = "development")]
+#[test]
+fn mutation_failure_read_and_canonical_encode_observe_option_record_slot() {
+    let src = r#"source saveApi() -> number
+  url "https://example.test/api/save"
+  method "POST"
+
+component App
+  mutation save as shape number
+  action trigger
+    send save = saveApi()
+  view
+    column width=320 height=200
+      button "Save" press=trigger testId="save" height=32
+      if failed(save)
+        text "Error!" testId="err"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 4, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+
+    let save = find_node(&mut engine, "save");
+    assert_eq!(engine.post(Event::Press { node: save }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    let cap = &work[0].capability;
+    let before = engine.canonical(Default::default()).bytes;
+    assert_eq!(
+        engine.deliver(
+            cap,
+            Reply::Response {
+                status: 500,
+                body: b"boom".to_vec(),
+                headers: Vec::new(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let err_node = find_node(&mut engine, "err");
+    assert_eq!(
+        engine.failure_read(&[err_node], None, Some(0)),
+        Ok(true),
+        "failure_read must detect Value::Option(Some(Record)) on failed mutation slot"
+    );
+    let after = engine.canonical(Default::default()).bytes;
+    assert_ne!(
+        before, after,
+        "canonical_encode must distinguish failed mutation state"
+    );
+}
+
+#[test]
+fn modal_input_escapes_inert_ancestor_and_disabled_direct_press_drops() {
+    let src = r#"routes nav
+  home "/"
+  sheet "/sheet" modal
+
+component App
+  state sheetClicks = 0
+  state disabledClicks = 0
+  action openSheet
+    nav = push(nav, "/sheet")
+  action tapSheet
+    sheetClicks = sheetClicks + 1
+  action tapDisabled
+    disabledClicks = disabledClicks + 1
+  view
+    column width=320 height=240 inert=(top(nav).name == "sheet")
+      button "Open" press=openSheet testId="open" height=32
+      button "Disabled" press=tapDisabled disabled=true testId="dis" height=32
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}`
+          if entry.name == "sheet"
+            button "InsideSheet" press=tapSheet testId="sheet-btn" height=32
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 5, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+
+    // Direct Event::Press on a disabled button must drop.
+    let dis = find_node(&mut engine, "dis");
+    assert_eq!(engine.post(Event::Press { node: dis }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Dropped);
+    assert_eq!(
+        engine.slot_by_name("disabledClicks"),
+        Some(&exact_plan::Value::Number(0.0))
+    );
+
+    // Open modal sheet under an `inert=(top(nav).name == "sheet")` ancestor.
+    let open = find_node(&mut engine, "open");
+    assert_eq!(engine.post(Event::Press { node: open }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r1).unwrap();
+    ack(&mut engine, &r1);
+
+    let sheet_btn = find_node(&mut engine, "sheet-btn");
+    let gen = snap.item(sheet_btn).unwrap().node.generation;
+    assert!(
+        !snap.inert(sheet_btn),
+        "modal sheet button escapes ancestor inert"
+    );
+    assert_eq!(
+        engine.post(Event::Shown {
+            revision: r1.header.revision,
+            generation: gen,
+            input: Box::new(Event::Press { node: sheet_btn }),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(
+        engine.slot_by_name("sheetClicks"),
+        Some(&exact_plan::Value::Number(1.0)),
+        "input inside open modal must not be dropped by ancestor inert=true"
+    );
+}
+
+#[test]
+fn split_collapse_preserves_reactive_pane_height_binding() {
+    let src = r#"routes nav
+  home "/" split width=300 minWidth=600
+    detail "/detail"
+
+component App
+  state tall = false
+  action grow
+    tall = true
+  view
+    main navigationBack="back" position="relative" width="100%" height="100%"
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` height=(tall ? 400 : 200) testId=`pane-${entry.name}`
+          button "Grow" press=grow testId="grow" height=32
+"#;
+    let plan = contract::compile(src).unwrap();
+    let wide = Viewport {
+        width: 900.,
+        height: 600.,
+        font: 16.,
+    };
+    let narrow = Viewport {
+        width: 390.,
+        height: 600.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(&plan, 6, host(wide)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+
+    let pane = find_node(&mut engine, "pane-home");
+    assert_eq!(snap.item(pane).unwrap().node.height, 200.0);
+
+    // Reactively update height from 200 -> 400 while width-only split override is active.
+    let grow = find_node(&mut engine, "grow");
+    assert_eq!(engine.post(Event::Press { node: grow }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r1).unwrap();
+    ack(&mut engine, &r1);
+    assert_eq!(snap.item(pane).unwrap().node.height, 400.0);
+
+    // Resize below split threshold (390px) so the split collapses (`bounds = None`).
+    assert_eq!(engine.resize(narrow), Verdict::Accepted);
+    if let Some(r2) = engine.take_revision().unwrap() {
+        snap.apply(&r2).unwrap();
+        ack(&mut engine, &r2);
+    }
+    assert_eq!(
+        snap.item(pane).unwrap().node.height,
+        400.0,
+        "collapsing width-only split must not clobber reactive height back to 200"
+    );
+}
+
+#[test]
+fn terminal_driver_forwards_intrinsic_size_and_terminal_key_modal_reproject_router() {
+    // 1. TerminalLayoutDriver forwards set_intrinsic_size so textarea rows=6 lays out taller than rows=2.
+    let ta_src = r#"component App
+  view
+    column width=300 height=300
+      textarea aria-label="Notes" rows=6 testId="ta6"
+      textarea aria-label="Short" rows=2 testId="ta2"
+"#;
+    let plan = contract::compile(ta_src).unwrap();
+    let mut engine = CoreEngine::open_terminal(
+        plan,
+        7,
+        Box::new(Fixed),
+        VIEWPORT,
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+    let ta6 = find_node(&mut engine, "ta6");
+    let ta2 = find_node(&mut engine, "ta2");
+    let h6 = snap.item(ta6).unwrap().node.height;
+    let h2 = snap.item(ta2).unwrap().node.height;
+    assert!(
+        h6 > h2 * 2.0,
+        "TerminalLayoutDriver must forward set_intrinsic_size: rows=6 height ({h6}) must exceed 2x rows=2 height ({h2})"
+    );
+
+    // 2. dispatch_terminal_key and dismiss_terminal_modal reproject engine.url() on router mutation.
+    let nav_src = r#"routes nav
+  home "/"
+  detail "/detail"
+
+component App
+  action onKey(k: string)
+    if k == "d"
+      nav = push(nav, "/detail")
+    if k == "m"
+      showModal("confirm")
+  action onCancel
+    nav = push(nav, "/detail")
+  view
+    column width=300 height=200 keydown=onKey
+      text `at:${top(nav).name}`
+      dialog id="confirm" cancel=onCancel testId="dlg"
+        text "Confirm?"
+"#;
+    let nav_plan = contract::compile(nav_src).unwrap();
+    let mut eng = CoreEngine::open_terminal(
+        nav_plan.clone(),
+        8,
+        Box::new(Fixed),
+        VIEWPORT,
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    eng.open("/").unwrap();
+    let r0 = eng.take_revision().unwrap().unwrap();
+    ack(&mut eng, &r0);
+    assert_eq!(eng.url(), "/");
+
+    assert!(eng.dispatch_terminal_key(None, None, "d").unwrap());
+    assert_eq!(
+        eng.url(),
+        "/detail",
+        "dispatch_terminal_key mutating router must reproject engine.url()"
+    );
+
+    // Reset via a fresh engine to test dismiss_terminal_modal router reprojection.
+    let mut eng2 = CoreEngine::open_terminal(
+        nav_plan,
+        9,
+        Box::new(Fixed),
+        VIEWPORT,
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    eng2.open("/").unwrap();
+    let r0 = eng2.take_revision().unwrap().unwrap();
+    ack(&mut eng2, &r0);
+    assert!(eng2.dispatch_terminal_key(None, None, "m").unwrap());
+    let dlg = find_node(&mut eng2, "dlg");
+    assert!(eng2.dismiss_terminal_modal("confirm", Some(dlg)).unwrap());
+    assert_eq!(
+        eng2.url(),
+        "/detail",
+        "dismiss_terminal_modal Cancel mutating router must reproject engine.url()"
+    );
+}
+
+#[test]
+fn lifecycle_delegates_retire_step_and_post_viewport_never_underflows() {
+    let src = r#"component App
+  state count = 0
+  action bump
+    count = count + 1
+  view
+    button "Bump" press=bump testId="btn"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let core = CoreEngine::new(&plan, 10, host(VIEWPORT)).unwrap();
+    let mut lc = Lifecycle::select(core);
+    lc.open("/").unwrap();
+    let r0 = lc.take_revision().unwrap().unwrap();
+    let h = r0.header;
+    assert_eq!(
+        lc.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+
+    let Ok(Answered::Node(Some(btn))) = lc.sync(Question::Find {
+        test_id: "btn".into(),
+    }) else {
+        panic!("missing btn");
+    };
+
+    // Post an event, queue a viewport, drain the event directly on `engine_mut()`,
+    // then post a second viewport: must NOT underflow `events_before_viewports`.
+    assert_eq!(lc.post(Event::Press { node: btn }), Verdict::Queued);
+    assert_eq!(
+        lc.post_viewport(Viewport {
+            width: 400.,
+            height: 300.,
+            font: 16.
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(lc.engine_mut().run(), Verdict::Accepted);
+    assert_eq!(
+        lc.post_viewport(Viewport {
+            width: 500.,
+            height: 300.,
+            font: 16.
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(lc.run(), Verdict::Accepted);
+    assert_eq!(lc.run(), Verdict::Accepted);
+
+    // retire_step must delegate to wrapped engine and end the session.
+    while !lc.retire_step() {}
+    assert_eq!(
+        lc.sync(Question::Find {
+            test_id: "btn".into()
+        }),
+        Err(Verdict::Ended),
+        "Lifecycle::retire_step must retire wrapped CoreEngine"
+    );
+}
+
+#[test]
+fn dynamic_popover_toggle_invalidates_and_recomputes_paint_order() {
+    let src = r#"component App
+  state open = false
+  action toggle
+    open = !open
+  view
+    column width=320 height=200
+      button "Toggle" press=toggle testId="toggle" height=32
+      box position="relative" z-index=5 width=100 height=40
+      box role="alertdialog" popover=(open ? some("auto") : none) position="relative" z-index=2 width=100 height=40 testId="pop"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 11, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+
+    let toggle = find_node(&mut engine, "toggle");
+    let pop = find_node(&mut engine, "pop");
+    assert!(
+        snap.row::<exact_scene::PaintOrder>(pop).is_some(),
+        "before popover is set, positioned z-index=2 box has a PaintOrder row"
+    );
+
+    assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine
+        .take_revision()
+        .unwrap()
+        .expect("toggling popover must publish a PaintOrder update");
+    snap.apply(&r1).unwrap();
+    ack(&mut engine, &r1);
+    assert!(
+        snap.row::<exact_scene::PaintOrder>(pop).is_none(),
+        "toggling popover on must invalidate stacking and remove its in-flow PaintOrder row"
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn back_guard_does_not_fire_from_covered_route_and_native_request_close_ignores_stale_commands() {
+    // 1. Back guard on covered `/` route must NOT fire when popping `/detail`.
+    let back_src = r#"routes nav
+  home "/"
+    detail "/detail"
+
+component App
+  state homeGuardRan = 0
+  action openDetail
+    nav = push(nav, "/detail")
+  action guardHome
+    homeGuardRan = homeGuardRan + 1
+  view
+    main navigationBack="back" position="absolute" inset=0
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` position="absolute" inset=0
+          if entry.name == "home"
+            button id="back" press=guardHome "HomeGuard"
+            button press=openDetail testId="go" "Detail"
+          if entry.name == "detail"
+            text "Detail screen"
+"#;
+    let plan = contract::compile(back_src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    engine.select_dialog_commands().unwrap();
+    engine.open("/").unwrap();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+
+    let go = find_node(&mut engine, "go");
+    assert_eq!(engine.post(Event::Press { node: go }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    let detail_entry = r1
+        .entries
+        .iter()
+        .max_by_key(|e| e.visit)
+        .expect("detail entry");
+    assert!(
+        !detail_entry.back_guarded(),
+        "/detail has no id=back button and must publish back_guarded == false"
+    );
+    ack(&mut engine, &r1);
+
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(
+        engine.url(),
+        "/",
+        "Event::Back from unguarded /detail must pop to / instead of firing covered / guard"
+    );
+    assert_eq!(
+        engine.slot_by_name("homeGuardRan"),
+        Some(&exact_plan::Value::Number(0.0))
+    );
+
+    // 2. RequestClose must not fail when an unrelated prior turn left a command in state.commands,
+    //    and a Cancel handler calling showModal(...) must record allowed = 0.
+    let dlg_src = r#"component App
+  state closedCount = 0
+  action focusLater
+    focus("field")
+  action allowCancel
+    closedCount = closedCount + 1
+  action modalCancel
+    showModal("confirm")
+  view
+    column width=320 height=200
+      input id="field" aria-label="Field" height=32
+      button "Focus" press=focusLater testId="focus" height=32
+      dialog id="plain" cancel=allowCancel testId="plain-dlg"
+        text "Plain"
+      dialog id="guarded" cancel=modalCancel testId="guarded-dlg"
+        text "Guarded"
+      dialog id="confirm"
+        text "Confirm"
+"#;
+    let dlg_plan = contract::compile(dlg_src).unwrap();
+    let mut dlg_engine = CoreEngine::new(&dlg_plan, 13, host(VIEWPORT)).unwrap();
+    dlg_engine.select_dialog_commands().unwrap();
+    dlg_engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    let r0 = dlg_engine.take_revision().unwrap().unwrap();
+    snap.apply(&r0).unwrap();
+    ack(&mut dlg_engine, &r0);
+
+    // Enqueue an undrained command (`focus("field")`) on a prior turn.
+    let focus_btn = find_node(&mut dlg_engine, "focus");
+    assert_eq!(
+        dlg_engine.post(Event::Press { node: focus_btn }),
+        Verdict::Queued
+    );
+    assert_eq!(dlg_engine.run(), Verdict::Accepted);
+    if let Some(r) = dlg_engine.take_revision().unwrap() {
+        snap.apply(&r).unwrap();
+        ack(&mut dlg_engine, &r);
+    }
+
+    // RequestClose on `plain-dlg` must still succeed (`allowed = 1`) despite stale prior `focus`.
+    let plain_dlg = find_node(&mut dlg_engine, "plain-dlg");
+    let plain_gen = snap.item(plain_dlg).unwrap().node.generation;
+    let target = exact_scene::Target::new(snap.header.revision, plain_dlg, plain_gen);
+    assert_eq!(
+        dlg_engine.post(Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::RequestClose,
+            request: 1,
+            value: String::new(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(dlg_engine.run(), Verdict::Accepted);
+    assert_eq!(dlg_engine.native_decision().allowed, 1);
+    assert_eq!(
+        dlg_engine.slot_by_name("closedCount"),
+        Some(&exact_plan::Value::Number(1.0))
+    );
+
+    // RequestClose whose Cancel handler invokes `showModal("confirm")` must report `allowed = 0`
+    // even though `deliver_action` already drained `showModal` into `view.dialogs.pending_ids`.
+    let guarded_dlg = find_node(&mut dlg_engine, "guarded-dlg");
+    let guarded_gen = snap.item(guarded_dlg).unwrap().node.generation;
+    let g_target = exact_scene::Target::new(snap.header.revision, guarded_dlg, guarded_gen);
+    assert_eq!(
+        dlg_engine.post(Event::Native {
+            target: g_target,
+            kind: exact_scene::NativeEvent::RequestClose,
+            request: 2,
+            value: String::new(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(dlg_engine.run(), Verdict::Accepted);
+    assert_eq!(
+        dlg_engine.native_decision().allowed,
+        0,
+        "Cancel invoking showModal(...) must deny RequestClose (allowed == 0)"
+    );
+}
+
+#[test]
+fn replace_design_plan_refusal_and_resize_refusal_preserve_live_state() {
+    // 1. `resize_viewport_at` refusal must roll back `dev.viewport` (matching `resize_with_sample`).
+    let src = r#"component App
+  view
+    column width=300 height=200
+      text "ok"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut engine = CoreEngine::new(&plan, 14, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+    // Non-finite viewport refuses cleanly without changing the held viewport.
+    #[cfg(feature = "development")]
+    let before_vp = engine.canonical(Default::default()).bytes;
+    assert_eq!(
+        engine.resize(Viewport {
+            width: f32::NAN,
+            height: 200.,
+            font: 16.,
+        }),
+        Verdict::AppRefused
+    );
+    #[cfg(feature = "development")]
+    assert_eq!(engine.canonical(Default::default()).bytes, before_vp);
+
+    // 2. `Session::replace_design_plan` erroring during `core.turn` / lowering must not leave
+    //    `self.plan` replaced when an incompatible/invalid plan fails.
+    #[cfg(feature = "development")]
+    {
+        let structural_change = r#"component App
+  view
+    column width=300 height=200
+      text "ok"
+      text "extra"
+"#;
+        let bad = contract::compile(structural_change).unwrap().encode();
+        assert!(engine.replace_design_plan(&bad).is_err());
+        let same = contract::compile(src).unwrap().encode();
+        assert!(engine.replace_design_plan(&same).is_ok());
+    }
+}

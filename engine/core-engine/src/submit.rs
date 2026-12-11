@@ -221,15 +221,12 @@ where
     ) -> Option<exact_core::SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, target.node, target.generation)?;
-        if check_disabled {
-            let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
-            if session
-                .reader()
-                .get(id)
-                .is_some_and(|r| r.properties.flag(disabled) == Some(true))
-            {
-                return None;
-            }
+        let reader = session.reader();
+        if check_disabled && self.view.slot_disabled(&reader, id) {
+            return None;
+        }
+        if self.view.slot_inert(&reader, id) {
+            return None;
         }
         Some(id)
     }

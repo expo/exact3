@@ -1,6 +1,7 @@
 # `List::replace` ignores `self.prefix` and `self.suffix`, stranding zero-height rows at `0px` and miscomputing reorders
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `List::replace` in `engine/core-plan/src/state/list.rs` to diff surviving rows and reorder positions across `0..old_len` via `self.row(i)` (covering `prefix`, `items`, and `suffix`), forget changed index entries in `self.measured_reads`, and invalidate `self.measured_reads` whenever row indices shift.
 **Systems:** Core plan virtualized list state (`engine/core-plan/src/state/list.rs`)
 **Author:** audit
 **Date:** 2026-12-11

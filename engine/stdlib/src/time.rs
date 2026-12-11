@@ -89,15 +89,20 @@ pub fn format_time(epoch_ms: f64, utc_offset: f64, two_digit: bool) -> String {
         return String::new();
     };
     #[cfg(not(exact_core_no_std))]
-    let minutes = (wall.rem_euclid(86_400_000.0) / 60_000.0).floor() as u32;
+    let (rem, floor) = (wall.rem_euclid(86_400_000.0), f64::floor as fn(f64) -> f64);
     #[cfg(exact_core_no_std)]
-    let minutes = {
-        let mut rem = libm::fmod(wall, 86_400_000.0);
-        if rem < 0.0 {
-            rem += 86_400_000.0;
-        }
-        libm::floor(rem / 60_000.0) as u32
-    };
+    let (rem, floor) = (
+        {
+            let mut rem = libm::fmod(wall, 86_400_000.0);
+            if rem < 0.0 {
+                rem += 86_400_000.0;
+            }
+            rem
+        },
+        libm::floor as fn(f64) -> f64,
+    );
+    let rem = if rem >= 86_400_000.0 { 0.0 } else { rem };
+    let minutes = floor(rem / 60_000.0) as u32;
     let (hours, minutes) = (minutes / 60, minutes % 60);
     let (h12, suffix) = match hours {
         0 => (12, " AM"),

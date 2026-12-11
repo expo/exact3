@@ -1,6 +1,7 @@
 # `Event::Press` and `Event::Text` inert check drops input inside an open modal nested under an `inert=true` ancestor
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added modal-boundary-aware `slot_inert` and `slot_disabled` checks in `engine/core-engine/src/state.rs` (matching `Snapshot::inert`), updated `Event::Press`/`Event::Text` dispatch in `engine/core-engine/src/input.rs` to stop ancestor inert walks at active modal boundaries while enforcing `Disabled`, and routed native `Focus`/`Blur`/gesture/callback dispatch through `live_native_slot` with consistent inert/disabled guards.
 **Systems:** Core engine input dispatch (`engine/core-engine/src/input.rs`, `scene/src/read.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1,6 +1,7 @@
 # `formatTime` and localized time formatters output `"12:00 PM"` or `"24:00"` for tiny negative wall times
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Reduced remainders `>= 86_400_000.0` to `0.0` in `engine/core-eval/src/format/locale.rs`, `engine/stdlib/src/time.rs`, and `engine/core-plan/src/live_time.rs` so tiny negative wall times wrap to midnight (`12:00 AM` / `00:00`) rather than hour 24.
 **Systems:** Core eval and stdlib time formatting (`engine/core-eval/src/format/locale.rs`, `engine/stdlib/src/time.rs`, `engine/core-plan/src/live_time.rs`)
 **Author:** audit
 **Date:** 2026-12-11

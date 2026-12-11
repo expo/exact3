@@ -413,3 +413,23 @@ fn untouched_sibling_windows_incur_constant_held_visits_with_indexed_positions()
         "untouched sibling windows must not increase held visits ({visits_1} vs {visits_20})"
     );
 }
+
+#[test]
+fn video_canvas_and_webview_rows_never_pair() {
+    for kind in [Kind::Video, Kind::Canvas, Kind::WebView] {
+        let build = |base: u32| {
+            let mut sides = Sides::default();
+            let mut items = Vec::new();
+            let root = base;
+            let leaf = base + 1;
+            mark_listitem(&mut sides, root);
+            items.push(node_item(1, 1, Kind::Box, flag::SCROLLS, &[root]));
+            items.push(node_item(root, 1, Kind::Box, 0, &[leaf]));
+            items.push(node_item(leaf, 1, kind, 0, &[]));
+            Tables { roots: vec![1], items, sides }
+        };
+        let (held, rev) = make_delta(build(100), build(200));
+        let pairs = collect_from_revision(&held, &rev, &[1], None);
+        assert!(pairs.is_empty(), "rows containing {kind:?} must never pair, got {pairs:?}");
+    }
+}

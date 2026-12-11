@@ -243,7 +243,25 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
         self.wake_verdict(owner, verdict)
     }
 
+    fn reconcile_posted_events(&mut self, pending: usize) {
+        if self.events_before_viewports <= pending {
+            return;
+        }
+        let mut drained = self.events_before_viewports - pending;
+        self.events_before_viewports = pending;
+        for vp in &mut self.viewports {
+            let take = vp.events_before.min(drained);
+            vp.events_before -= take;
+            drained -= take;
+            if drained == 0 {
+                break;
+            }
+        }
+    }
+
     fn run_next(&mut self) -> Verdict {
+        let before = self.engine.lifecycle_posted_len();
+        self.reconcile_posted_events(before);
         let Some(next) = self.viewports.front() else {
             return self.run_publisher();
         };
@@ -254,14 +272,19 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
                 .expect("the next posted viewport");
             return self.drive(|engine, _| engine.apply_posted_viewport(next.viewport));
         }
-        let before = self.engine.lifecycle_posted_len();
         let verdict = self.run_publisher();
-        if self.engine.lifecycle_posted_len() < before {
-            self.events_before_viewports -= 1;
-            self.viewports
-                .front_mut()
-                .expect("the next posted viewport")
-                .events_before -= 1;
+        let after = self.engine.lifecycle_posted_len();
+        if after < before {
+            let mut consumed = (before - after).min(self.events_before_viewports);
+            self.events_before_viewports -= consumed;
+            for vp in &mut self.viewports {
+                let take = vp.events_before.min(consumed);
+                vp.events_before -= take;
+                consumed -= take;
+                if consumed == 0 {
+                    break;
+                }
+            }
         }
         verdict
     }
@@ -309,9 +332,10 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> SessionLifecycle for Lifecycle<
             return Verdict::QueueFull;
         }
         let pending = self.engine.lifecycle_posted_len();
+        self.reconcile_posted_events(pending);
         self.viewports.push_back(PostedViewport {
             viewport,
-            events_before: pending - self.events_before_viewports,
+            events_before: pending.saturating_sub(self.events_before_viewports),
         });
         self.events_before_viewports = pending;
         Verdict::Queued
@@ -422,6 +446,9 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
     }
     fn forget_turns(&mut self, before: u64) {
         self.engine.forget_turns(before);
+    }
+    fn retire_step(&mut self) -> bool {
+        self.engine.retire_step()
     }
 }
 

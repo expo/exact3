@@ -307,6 +307,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|s| core::mem::take(&mut s.commands))
             .unwrap_or_default()
     }
+    /// Re-prepend previously drained host commands ahead of any commands enqueued later.
+    pub fn restore_commands(&mut self, mut prior: Vec<(String, Vec<Value>)>) {
+        if let Some(state) = self.state.as_mut() {
+            prior.append(&mut state.commands);
+            state.commands = prior;
+        }
+    }
     /// Drain only pending host commands matching `target`, preserving all other commands
     /// (such as `close`) for the host to consume.
     pub fn drain_named_commands(&mut self, target: &str) -> Vec<Vec<Value>> {
@@ -387,6 +394,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(());
         }
         let prev = state.split_geometry;
+        let saved_before = state.split_saved_styles.clone();
         state.split_geometry = Some(geom);
         let plan = &self.plan;
         let result = self
@@ -394,6 +402,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .turn(|turn| splits::apply_column_styles(plan, state, None, turn, geom));
         if result.is_err() {
             state.split_geometry = prev;
+            state.split_saved_styles = saved_before;
         }
         result
     }
@@ -649,17 +658,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             crate::Due::Timer(index) => {
-                let row = &self.plan.timers[index];
-                if !(row.once || row.change) {
-                    if let Some(slot) = state.timers.get_mut(index) {
-                        if slot.armed {
-                            slot.next_ms = timers::beat_after(
-                                nominal,
-                                timers::row_interval(row),
-                                done.max(cutoff),
-                            );
-                        }
-                    }
+                if let Some(slot) = state.timers.get_mut(index) {
+                    timers::reschedule_live(&self.plan.timers[index], slot, nominal, done, cutoff);
                 }
             }
             _ => {}

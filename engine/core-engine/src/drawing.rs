@@ -739,42 +739,57 @@ where
             .issued
             .checked_add(1)
             .ok_or("canvas revisions exhausted; reopen the session")?;
-        let whole = if self.whole {
-            let tables = self
-                .core
-                .project_tables()?
-                .ok_or("open the app before republishing")?;
-            exact_scene::Producer::new(self.core.view.scene.session(), 1)?.next(tables)?
-        } else {
-            None
-        };
-        let core = self.core.take_revision()?;
-        let scene_ack = core.as_ref().map(|scene| {
-            let h = scene.header;
-            self.scene = Some(SceneHead {
-                header: h,
-                roots: scene.children[..h.roots as usize].to_vec(),
-            });
-            Acknowledgement::new(h.session, h.revision, h.generation)
-        });
-        let mut scene = match whole.or(core) {
-            Some(scene) => scene,
-            None if self.draws.ready() => {
-                let last = self
-                    .scene
-                    .as_ref()
-                    .ok_or("publish the canvas nodes before their lists")?;
-                Revision {
-                    header: exact_scene::Header {
-                        whole: 0,
-                        tables: 0,
-                        ..last.header
-                    },
-                    children: last.roots.clone(),
-                    ..Revision::default()
-                }
+        let (mut scene, scene_ack) = if self.whole {
+            if let Some(scene) = self.core.take_whole_revision()? {
+                let h = scene.header;
+                self.scene = Some(SceneHead {
+                    header: h,
+                    roots: scene.children[..h.roots as usize].to_vec(),
+                });
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                (scene, Some(ack))
+            } else {
+                let tables = self
+                    .core
+                    .project_tables()?
+                    .ok_or("open the app before republishing")?;
+                let Some(scene) =
+                    exact_scene::Producer::new(self.core.view.scene.session(), 1)?.next(tables)?
+                else {
+                    return Ok(None);
+                };
+                (scene, None)
             }
-            None => return Ok(None),
+        } else {
+            let core = self.core.take_revision()?;
+            let scene_ack = core.as_ref().map(|scene| {
+                let h = scene.header;
+                self.scene = Some(SceneHead {
+                    header: h,
+                    roots: scene.children[..h.roots as usize].to_vec(),
+                });
+                Acknowledgement::new(h.session, h.revision, h.generation)
+            });
+            let scene = match core {
+                Some(scene) => scene,
+                None if self.draws.ready() => {
+                    let last = self
+                        .scene
+                        .as_ref()
+                        .ok_or("publish the canvas nodes before their lists")?;
+                    Revision {
+                        header: exact_scene::Header {
+                            whole: 0,
+                            tables: 0,
+                            ..last.header
+                        },
+                        children: last.roots.clone(),
+                        ..Revision::default()
+                    }
+                }
+                None => return Ok(None),
+            };
+            (scene, scene_ack)
         };
         self.whole = false;
         scene.header.revision = revision;
@@ -1067,6 +1082,42 @@ component App
             draws.len(),
             1,
             "cancelled ticket must not wedge Canvas draws once replacement settles"
+        );
+        // Deliver draw list so a drawing-only revision publishes, then refuse it and trigger a
+        // simultaneous core scene change before taking the next canvas revision.
+        assert_eq!(
+            engine.deliver(
+                &draws[0].capability,
+                Reply::Drawn(Ok(exact_engine_api::DrawList {
+                    lists: Vec::new(),
+                    wants_frame: false,
+                }))
+            ),
+            Verdict::Accepted
+        );
+        let pub_draw = engine
+            .take_canvas_revision()
+            .unwrap()
+            .expect("drawing-only revision");
+        assert!(engine.drawing_only());
+        assert_eq!(
+            engine.refuse_canvas(&pub_draw.acknowledgement),
+            Verdict::Accepted
+        );
+        // Now trigger a core scene change while `self.whole == true`.
+        assert_eq!(engine.post(Event::Press { node: btn }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let pub_whole = engine
+            .take_canvas_revision()
+            .unwrap()
+            .expect("whole resync revision after refuse_canvas + core scene change");
+        assert_eq!(
+            pub_whole.scene.header.whole, 1,
+            "refused drawing-only revision + core scene change must publish a whole revision"
+        );
+        assert_eq!(
+            engine.acknowledge_canvas(&pub_whole.acknowledgement),
+            Verdict::Accepted
         );
     }
 }

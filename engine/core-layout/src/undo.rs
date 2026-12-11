@@ -1,8 +1,42 @@
-use super::DriverUndo;
+use super::{NodeMeta, SlotId};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use exact_layout::FragmentArena;
+use exact_layout::{FragmentArena, NodeKey, Solver};
+
+pub(super) enum DriverUndo {
+    Insert {
+        slot: SlotId,
+        key: Option<NodeKey>,
+        was_root: bool,
+        was_abs: bool,
+    },
+    Meta {
+        slot: SlotId,
+        old: Box<NodeMeta>,
+    },
+    Remove {
+        slot: SlotId,
+        old: Box<NodeMeta>,
+        /// Its place among the roots, which the undo puts it back at.
+        root_at: Option<usize>,
+        was_abs: bool,
+        old_button: Option<(bool, Solver)>,
+    },
+    RootAdded(SlotId),
+    RootRemoved {
+        slot: SlotId,
+        at: usize,
+    },
+    AbsAdded(SlotId),
+    AbsRemoved(SlotId),
+    ButtonChanged {
+        key: NodeKey,
+        old: Option<(bool, Solver)>,
+    },
+    /// A caption made a box of its own was given this key.
+    Keyed(NodeKey),
+}
 
 const CHUNK: usize = 64;
 

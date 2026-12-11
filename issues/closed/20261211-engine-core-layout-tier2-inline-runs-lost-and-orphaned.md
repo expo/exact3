@@ -1,6 +1,7 @@
 # `CoreLayoutDriver` Tier-2 inline multi-run text disappears after `display: none` and orphans `run_children` on `set_text` / `set_kind`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Split `clear_inline_lines` from `clear_inline_run_children` in `engine/core-layout/src/inline.rs` so `ReceiptOp::Remove` during `flush_at` preserves synthetic `run_children` across `display: none` toggles, tore down `run_children` on unmount, `set_text`, and `set_kind` leaving Tier-2 text, and propagated paragraph style updates in `sync_inline_style` to synthetic run children.
 **Systems:** Core layout Tier-2 inline driver (`engine/core-layout/src/lib.rs`, `engine/core-layout/src/inline.rs`)
 **Author:** audit
 **Date:** 2026-12-11

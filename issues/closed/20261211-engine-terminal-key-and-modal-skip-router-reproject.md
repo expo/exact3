@@ -1,6 +1,7 @@
 # `dispatch_terminal_key` and `dismiss_terminal_modal` never reproject `self.url` and `self.view.entries` on router mutation
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `dispatch_terminal_key` and `dismiss_terminal_modal` in `engine/core-engine/src/terminal_companion.rs` to check router slot changes and invoke `routing::reproject`, update `self.view.status.changed(routed)`, and mark `self.view.status.changed(false)` immediately after `close_modal` even if `Cancel` errors.
 **Systems:** Core engine terminal companion dispatch (`engine/core-engine/src/terminal_companion.rs`)
 **Author:** audit
 **Date:** 2026-12-11

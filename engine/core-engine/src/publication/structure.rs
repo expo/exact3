@@ -76,8 +76,6 @@ pub(crate) struct Built {
     items: Vec<(usize, Item)>,
     rows: Sides,
     removals: Vec<Removal>,
-    /// List row replacement hints `(new_node, old_node)` for host view recycling (`LLP 1250.000` D4).
-    pub(crate) replaces: Vec<exact_scene::Replace>,
     /// Every held range a splice's run keeps, by its old place: start, end, the splice
     /// and the range's offset in that splice's run.
     held: Vec<(usize, usize, usize, usize)>,
@@ -185,12 +183,12 @@ impl Built {
     /// whole projections orders them.
     #[cfg(not(exact_native))]
     pub(crate) fn change(&mut self) -> publisher::Change<'_> {
-        let (items, rows, removals, replaces) = self.build_delta_parts();
+        let (items, rows, removals) = self.build_delta_parts();
         publisher::Change {
             items,
             rows,
             removals,
-            replaces,
+            replaces: Vec::new(),
         }
     }
 
@@ -198,16 +196,12 @@ impl Built {
     /// (`LLP 1250.003` D1: eliminates double `Tables::clone` and `placed()` full-scene maps).
     #[cfg(exact_native)]
     #[allow(clippy::type_complexity)]
-    pub(crate) fn native_change(
-        &mut self,
-    ) -> (Vec<&Item>, Sides, Vec<Removal>, Vec<exact_scene::Replace>) {
+    pub(crate) fn native_change(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
         self.build_delta_parts()
     }
 
     #[allow(clippy::type_complexity)]
-    fn build_delta_parts(
-        &mut self,
-    ) -> (Vec<&Item>, Sides, Vec<Removal>, Vec<exact_scene::Replace>) {
+    fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
         let mut keys: Vec<((usize, usize, usize), Option<usize>, usize)> = (self.fresh_places())
             .into_iter()
             .map(|(place, f)| (place, None, f))
@@ -240,12 +234,7 @@ impl Built {
         let held: Vec<Removal> = (self.removed.iter())
             .map(|&(_, _, key)| Removal::new(key, node))
             .collect();
-        (
-            items,
-            rows,
-            held.into_iter().chain(sides).collect(),
-            core::mem::take(&mut self.replaces),
-        )
+        (items, rows, held.into_iter().chain(sides).collect())
     }
 
     /// Install the revision's rows in the last projection once it is published: the host
@@ -470,7 +459,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             items: Vec::new(),
             rows: Sides::default(),
             removals: Vec::new(),
-            replaces: Vec::new(),
             held: Vec::new(),
             #[cfg(exact_native)]
             nav_updates: Vec::new(),
@@ -670,94 +658,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                 None => return Ok(None),
             }
         }
-        let mut scroll_pairings: Vec<(Vec<(usize, u32)>, Vec<(usize, u32)>)> = Vec::new();
         for run in runs {
-            let is_scroll = matches!(self.site(core, run.x), Some((Kind::Scroll, _)));
-            let mut old_rows: Vec<(usize, u32)> = Vec::new();
-            let mut new_rows: Vec<(usize, u32)> = Vec::new();
             for (at_, end_, slots) in run.splices {
                 let mut parts = Vec::new();
                 for slot in slots {
                     match slot {
                         Slot::Held(r) => parts.push(Part::Held(r)),
-                        Slot::Fresh(f) => {
-                            if is_scroll && !f.is_empty() {
-                                let root = &built.fresh[f.start];
-                                // Pair only virtualized list row wrappers (non-empty child subtrees, never spacers)
-                                // whose subtree contains no stateful/foreign controls (`LLP 1250.000` D4).
-                                let eligible = !root.item.children.is_empty()
-                                    && built.fresh[f.clone()].iter().all(|fr| {
-                                        let k = fr.item.node.kind;
-                                        k != Kind::Field as u32
-                                            && k != Kind::Canvas as u32
-                                            && k != Kind::WebView as u32
-                                            && k != Kind::Progress as u32
-                                    });
-                                if eligible {
-                                    new_rows.push((f.len(), root.item.node.node));
-                                }
-                            }
-                            parts.extend(f.map(Part::Fresh));
-                        }
+                        Slot::Fresh(f) => parts.extend(f.map(Part::Fresh)),
                         Slot::Created(_) => unreachable!("each created child is projected"),
                     }
                 }
-                if is_scroll && at_ < end_ {
-                    // Collect retiring direct children of this scroll container in `[at_, end_)`.
-                    let mut cursor = at_;
-                    while cursor < end_ {
-                        let child_node = held[cursor].node.node;
-                        let child_end = end(child_node).unwrap_or(cursor + 1).min(end_);
-                        let child_id = id_of(child_node).ok();
-                        let is_removed = child_id.is_some_and(|cid| removed.contains(&cid));
-                        let eligible = is_removed
-                            && !held[cursor].children.is_empty()
-                            && held[cursor..child_end].iter().all(|it| {
-                                let k = it.node.kind;
-                                k != Kind::Field as u32
-                                    && k != Kind::Canvas as u32
-                                    && k != Kind::WebView as u32
-                                    && k != Kind::Progress as u32
-                            });
-                        if eligible {
-                            old_rows.push((child_end - cursor, child_node));
-                        }
-                        cursor = child_end.max(cursor + 1);
-                    }
-                }
                 built.splices.push(Splice::new(at_, end_, run.depth, parts));
-            }
-            if is_scroll && !old_rows.is_empty() && !new_rows.is_empty() {
-                scroll_pairings.push((old_rows, new_rows));
-            }
-        }
-        // Match retiring and entering row wrappers 1-to-1: exact subtree-length matches first,
-        // then remaining pairs in deterministic order so homogeneous and heterogeneous lists both recycle.
-        for (old_rows, new_rows) in scroll_pairings {
-            let mut used_old = vec![false; old_rows.len()];
-            let mut used_new = vec![false; new_rows.len()];
-            for (ni, &(nlen, nnode)) in new_rows.iter().enumerate() {
-                if let Some((oi, &(_, onode))) = old_rows
-                    .iter()
-                    .enumerate()
-                    .find(|(oi, &(olen, _))| !used_old[*oi] && olen == nlen)
-                {
-                    used_old[oi] = true;
-                    used_new[ni] = true;
-                    built.replaces.push(exact_scene::Replace::new(nnode, onode));
-                }
-            }
-            let mut old_rem = old_rows
-                .iter()
-                .enumerate()
-                .filter(|(oi, _)| !used_old[*oi])
-                .map(|(_, &(_, onode))| onode);
-            for (ni, &(_, nnode)) in new_rows.iter().enumerate() {
-                if used_new[ni] {
-                    continue;
-                }
-                let Some(onode) = old_rem.next() else { break };
-                built.replaces.push(exact_scene::Replace::new(nnode, onode));
             }
         }
         built

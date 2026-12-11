@@ -111,6 +111,16 @@ fn acceptance(seed: Option<Seed>) -> Vec<&'static str> {
         })
         .unwrap_err();
     assert!(busy.message.contains(&info.handle));
+    let token_busy = c
+        .call(Op::EditHostToken {
+            host: "web".into(),
+            name: "accent".into(),
+            value: "#112233".into(),
+            range: None,
+        })
+        .unwrap_err();
+    assert_eq!(token_busy.code, Code::Busy);
+    assert!(token_busy.message.contains(&info.handle));
     let Answer::Handles(list) = c.call(Op::Handles).unwrap() else {
         panic!("no handles")
     };

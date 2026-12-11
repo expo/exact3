@@ -63,7 +63,7 @@ use modal::{refused, viewport_style};
 use state::{FlushMarks, Receipts, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
-use undo::UndoLog;
+use undo::{DriverUndo, UndoLog};
 
 fn slot_key(slot: SlotId) -> NodeKey {
     NodeKey {
@@ -232,36 +232,6 @@ type NewBox = (
     Rc<ComputedStyle>,
     Option<Rc<Cell<i32>>>,
 );
-
-enum DriverUndo {
-    Insert {
-        slot: SlotId,
-        key: Option<NodeKey>,
-        was_root: bool,
-        was_abs: bool,
-    },
-    Meta {
-        slot: SlotId,
-        old: Box<NodeMeta>,
-    },
-    Remove {
-        slot: SlotId,
-        old: Box<NodeMeta>,
-        /// Its place among the roots, which the undo puts it back at.
-        root_at: Option<usize>,
-        was_abs: bool,
-        old_button: Option<(bool, Solver)>,
-    },
-    RootAdded(SlotId),
-    AbsAdded(SlotId),
-    AbsRemoved(SlotId),
-    ButtonChanged {
-        key: NodeKey,
-        old: Option<(bool, Solver)>,
-    },
-    /// A caption made a box of its own was given this key.
-    Keyed(NodeKey),
-}
 
 struct DriverJob(Option<LayoutSession>);
 impl core::ops::Deref for DriverJob {
@@ -517,6 +487,11 @@ impl CoreLayoutDriver {
             }
             DriverUndo::RootAdded(slot) => {
                 self.roots.retain(|&r| r != slot);
+            }
+            DriverUndo::RootRemoved { slot, at } => {
+                if !self.roots.contains(&slot) {
+                    self.roots.insert(at.min(self.roots.len()), slot);
+                }
             }
             DriverUndo::AbsAdded(slot) => {
                 self.abs_nodes.remove(&slot);
@@ -1107,7 +1082,7 @@ impl LayoutDriver for CoreLayoutDriver {
             meta.leaf_stale = false;
             self.releafed.push(id);
         } else {
-            self.sync_inline_style(key, kind, style);
+            self.sync_inline_style(id, key, kind, style);
         }
         self.table_on_style(id, kind);
         Ok(())
@@ -1160,16 +1135,17 @@ impl LayoutDriver for CoreLayoutDriver {
         if old_kind.is_top_layer() || kind.is_top_layer() {
             self.reparent_modal(id, key, old_kind, kind)?;
         }
-        let (_, box_style) = self.styled(kind, &style)?;
+        let (_, box_style) = self.styled_for(id, kind, &style)?;
         self.update_button_registration(key, kind, &box_style);
         self.job.txn_set_shared_style(key, box_style);
+        self.clear_inline_on_kind(id, key, kind);
         let first_line = if self.uses_measured_leaf(kind) {
             let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
             Some(cell)
         } else {
             self.job.txn_set_leaf(key, None);
-            self.sync_inline_text(key, kind, &style, &text);
+            self.sync_slot_inline_text(id)?;
             None
         };
         let meta = self.nodes.find_mut(&slot_key(id)).unwrap();

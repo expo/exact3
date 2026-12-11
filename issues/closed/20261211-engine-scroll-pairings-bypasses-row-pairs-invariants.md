@@ -1,6 +1,7 @@
 # `CoreEngine` structural `scroll_pairings` bypasses `exact_scene::row_pairs`, pairing non-list children and mismatched archetypes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Removed the bypass `scroll_pairings` computation from `engine/core-engine/src/publication/structure.rs`, routed all native and incremental row pairing in `engine/core-engine/src/publish.rs` through the single audited `exact_scene::row_pairs::collect_from_revision` collector restricted to active virtualized list parents, and excluded `Kind::Video`, `Kind::Canvas`, and `Kind::WebView` alongside `Kind::Field` in `scene/src/row_pairs.rs`.
 **Systems:** Core engine publication and scene row pairing (`engine/core-engine/src/publication/structure.rs`, `engine/core-engine/src/publish.rs`, `scene/src/row_pairs.rs`)
 **Author:** audit
 **Date:** 2026-12-11

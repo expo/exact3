@@ -194,7 +194,9 @@ fn english(r: &TimeRequest<'_>) -> Option<String> {
             WEEKDAYS[(days + 4).rem_euclid(7) as usize]
         ),
         _ => {
-            let s = (f64_rem_euclid(wall, 86_400_000.0) / 1000.0) as u64;
+            let rem = f64_rem_euclid(wall, 86_400_000.0);
+            let rem = if rem >= 86_400_000.0 { 0.0 } else { rem };
+            let s = (rem / 1000.0) as u64;
             let h = s / 3600;
             let period = if h < 12 { "AM" } else { "PM" };
             let h = if h % 12 == 0 { 12 } else { h % 12 };
@@ -529,5 +531,28 @@ impl LiveTimes {
             }
         }
         Ok((next, mutated))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_time_wraps_tiny_negative_wall_to_midnight_not_noon() {
+        let req = TimeRequest {
+            datetime: 0.0,
+            now: 0.0,
+            format: "time-short",
+            locale: "en-US",
+            time_zone: "UTC",
+            utc_offset: -1e-15,
+        };
+        assert_eq!(english(&req).as_deref(), Some("12:00 AM"));
+        let med = TimeRequest {
+            format: "time-medium",
+            ..req
+        };
+        assert_eq!(english(&med).as_deref(), Some("12:00:00 AM"));
     }
 }

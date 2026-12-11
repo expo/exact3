@@ -1,6 +1,7 @@
 # `stacking::can_change` omits `PropId::Popover`, leaving stale `PaintOrder` on dynamic `popover` toggle
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `PropId::Popover` to `stacking::can_change` in `engine/core-engine/src/stacking.rs` and unwrapped `Value::Option` in `engine/core-plan/src/columns.rs` so dynamic `popover` toggles update the carried column and invalidate `PaintOrder`.
 **Systems:** Core engine stacking and paint order (`engine/core-engine/src/stacking.rs`)
 **Author:** audit
 **Date:** 2026-12-11

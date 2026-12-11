@@ -1138,7 +1138,7 @@ impl CoreLayoutDriver {
                     match v {
                         LengthValue::Px(px) => Some((0., f64::from(px))),
                         LengthValue::AuthoredPercent(p) => Some((p.fraction() * 100., 0.)),
-                        LengthValue::Percent(p) => Some((f64::from(p), 0.)),
+                        LengthValue::Percent(p) => Some((f64::from(p) * 100., 0.)),
                         LengthValue::Calc(id) => {
                             let e = *self.job.tree().calc_table().get(id);
                             Some((e.percent.fraction() * 100. + e.fraction * 100., e.px))
@@ -1248,7 +1248,7 @@ impl CoreLayoutDriver {
             }
             LengthValue::Percent(p) => LengthValue::Calc(self.job.intern_calc(CalcExpression {
                 px: f64::from(added),
-                fraction: f64::from(p) / 100.,
+                fraction: f64::from(p),
                 percent: AuthoredPercentage::default(),
             })),
             LengthValue::Calc(id) => {

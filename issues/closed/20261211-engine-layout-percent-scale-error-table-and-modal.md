@@ -1,6 +1,7 @@
 # `table.rs` has a 100x scale error on `LengthValue::Percent` and `modal.rs` ignores `LengthValue::Percent`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Fixed `LengthValue::Percent(p)` unit-fraction handling in `engine/core-layout/src/table.rs` (multiplied by `100.0` in caption `said` and removed double `/ 100.0` in `add_px`) and added `LengthValue::Percent` arms to `apply_dialog_style` and `apply_popover_style` in `engine/core-layout/src/modal.rs`.
 **Systems:** Core layout table and modal length conversion (`engine/core-layout/src/table.rs`, `engine/core-layout/src/modal.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -39,6 +39,7 @@ impl CoreLayoutDriver {
                 }
                 let was_abs = self.abs_nodes.remove(&id);
                 self.clear_inline_lines(id);
+                self.clear_inline_run_children(id);
                 let (mut old_button, mut orphans) = (None, Vec::new());
                 if let Some(key) = old.key {
                     self.key_to_slot.remove(&key);
@@ -129,6 +130,12 @@ impl CoreLayoutDriver {
         self.clear_intrinsic(id);
         self.clear_reservation(id);
         self.clear_text_runs(id);
+        if self.covered.contains(&id) {
+            if self.txn_active && self.covered_before.is_none() {
+                self.covered_before = Some(self.covered.clone());
+            }
+            self.covered.remove(&id);
+        }
         let captions = self.take_captions(id);
         if self.txn_active {
             self.undo.push(DriverUndo::Remove {

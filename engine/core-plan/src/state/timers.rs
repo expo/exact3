@@ -43,6 +43,9 @@ pub(super) struct TimerSlot {
     pub(super) armed: bool,
     pub(super) current_key: Option<TimerKey>,
     pub(super) next_ms: f64,
+    /// True when the last live firing re-keyed or re-armed this timer so live completion
+    /// rescheduling anchors at `done + interval` rather than the discarded `nominal` phase.
+    pub(super) rearmed_live: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +89,7 @@ pub(super) fn init<const DATA: bool>(
             } else {
                 f64::INFINITY
             },
+            rearmed_live: false,
         });
     }
     state.timers = slots;
@@ -160,6 +164,7 @@ pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
         slot.armed = u.armed;
         slot.current_key = u.key;
         slot.next_ms = u.next_ms;
+        slot.rearmed_live = false;
     }
 }
 
@@ -225,6 +230,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     {
         let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
         state.timers[index].next_ms = next_ms;
+        state.timers[index].rearmed_live = false;
         state.change_key = Some(nominal);
     }
     let result = session.invoke(action, &[], Context::default(), |_, _| Ok(()));
@@ -239,12 +245,30 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 if slot.current_key == old_key && slot.next_ms == next_ms {
                     slot.next_ms = beat_after(nominal, interval, done.max(cutoff));
                 } else {
+                    slot.rearmed_live = true;
                     slot.next_ms = done + interval;
                 }
             }
         }
     }
     result
+}
+
+pub(super) fn reschedule_live(
+    row: &exact_plan::TimersRow,
+    slot: &mut TimerSlot,
+    nominal: f64,
+    done: f64,
+    cutoff: f64,
+) {
+    if !(row.once || row.change) && slot.armed {
+        let interval = row_interval(row);
+        slot.next_ms = if slot.rearmed_live {
+            done + interval
+        } else {
+            beat_after(nominal, interval, done.max(cutoff))
+        };
+    }
 }
 
 #[cfg(test)]
@@ -345,6 +369,46 @@ mod tests {
         assert_eq!(
             due(&state.timers[..1], &session.plan),
             Some((rescheduled, 0))
+        );
+    }
+
+    #[test]
+    fn reschedule_live_due_preserves_rekeyed_repeating_timer_phase() {
+        let compiled = contract::compile(
+            r#"component App
+  state phase = 0
+  action tick
+    phase = phase + 1
+  task pulse key=phase
+    every(1000, tick)
+  view
+    text `${phase.toString()}`
+"#,
+        )
+        .unwrap();
+        let plan = Plan::decode(&compiled.encode()).unwrap();
+        let mut session = boot_linked::<true, { u32::MAX }>(
+            &plan,
+            1,
+            Constraints::new(320, 240),
+            "/",
+            0.0,
+            DYNAMIC,
+        )
+        .unwrap();
+        assert_eq!(session.due(), Some((1000.0, crate::Due::Timer(0))));
+
+        // Fire the initial 1000ms deadline late at 1950ms; `tick` increments `phase`,
+        // re-keying `pulse` so its next beat must anchor at done + 1000 = 2950ms.
+        session.advance(1950.0).unwrap();
+        let _ = session.run_due_at(true, 1950.0).unwrap();
+        assert_eq!(session.due(), Some((2950.0, crate::Due::Timer(0))));
+
+        session.reschedule_live_due(crate::Due::Timer(0), 1000.0, 1950.0, 1950.0);
+        assert_eq!(
+            session.due(),
+            Some((2950.0, crate::Due::Timer(0))),
+            "re-keyed repeating timer must remain at done + interval (2950), not old phase beat_after (2000)"
         );
     }
 }

@@ -78,7 +78,7 @@ pub(super) fn publish_tab_bars(
         .rev()
         .map(|&r| (r, None, false))
         .collect();
-    let mut found: Option<(u32, Option<u32>, bool, Vec<TabSpec>)> = None;
+    let mut found: Option<(u32, Option<u32>, bool, bool, Vec<TabSpec>)> = None;
 
     while let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() {
         if route_nodes.contains(&node_id) {
@@ -124,7 +124,7 @@ pub(super) fn publish_tab_bars(
                             .iter()
                             .all(|t| !t.symbol.is_empty() && !t.title.is_empty())
                     {
-                        found = Some((node_id, parent_id, hidden, tabs));
+                        found = Some((node_id, parent_id, ancestor_hidden, hidden, tabs));
                         break;
                     }
                 }
@@ -136,12 +136,13 @@ pub(super) fn publish_tab_bars(
         }
     }
 
-    let Some((tablist_node, tablist_parent, hidden, tabs)) = found else {
+    let Some((tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs)) = found else {
         return;
     };
 
     let accessory = find_accessory(
         tablist_parent,
+        tablist_ancestor_hidden,
         &route_nodes,
         reader,
         numbers,
@@ -175,13 +176,27 @@ pub(super) fn publish_tab_bars(
         let flags = u32::from(tab.selected)
             | (u32::from(tab.disabled) << 1)
             | (u32::from(tab.is_search) << 2);
-        let spec = format!("{}\0{}\0{}", tab.title, tab.symbol, tab.badge);
+        let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
         insert(
             &mut tables.sides,
             TabBarItem::new(tab.node, tablist_node, ordinal as u32, flags),
             spec,
         );
     }
+}
+
+/// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><blen>:<badge>`) matching
+/// `encode_chrome_spec` so arbitrary authored text (including `U+0000`) round-trips intact.
+fn encode_tab_spec(title: &str, symbol: &str, badge: &str) -> String {
+    format!(
+        "{}:{}{}:{}{}:{}",
+        title.len(),
+        title,
+        symbol.len(),
+        symbol,
+        badge.len(),
+        badge
+    )
 }
 
 struct TabSpec {
@@ -349,6 +364,7 @@ fn first_descendant_text(
 
 fn find_accessory(
     tablist_parent: Option<u32>,
+    tablist_ancestor_hidden: bool,
     route_nodes: &BTreeSet<u32>,
     reader: &ReaderProjection,
     numbers: &NodeNumbers,
@@ -373,11 +389,13 @@ fn find_accessory(
         })
     };
 
-    if let Some(pid) = tablist_parent {
-        if let Some(&pidx) = item_index.get(&pid) {
-            for &sib in &tables.items[pidx].children {
-                if is_accessory(sib) {
-                    return sib;
+    if !tablist_ancestor_hidden {
+        if let Some(pid) = tablist_parent {
+            if let Some(&pidx) = item_index.get(&pid) {
+                for &sib in &tables.items[pidx].children {
+                    if is_accessory(sib) {
+                        return sib;
+                    }
                 }
             }
         }

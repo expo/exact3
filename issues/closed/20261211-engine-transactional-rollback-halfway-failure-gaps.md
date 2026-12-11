@@ -1,6 +1,7 @@
 # Transactional rollback and halfway-failure gaps across engine publication, plan hooks, layout modals, drawing, and viewport
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Closed all six transactional rollback gaps: `Producer::publish_delta_with` validates and encodes before `walk_native` mutates `self.view.last`; `Session::replace_design_plan` stages `plan` and `styles` until `self.core.turn` commits; `Session::set_split_geometry` snapshots and restores `split_saved_styles` on error; `CoreLayoutDriver::reparent_modal` records `DriverUndo::RootRemoved` on leaving top-layer; `CoreDrawing::take_canvas_revision` routes `self.whole` resyncs through `CoreEngine::take_whole_revision` without dropping an active core revision; and `CoreEngine::resize_viewport_at` restores `dev.viewport` on refusal.
 **Systems:** Core engine, core plan, and core layout (`engine/core-engine/src/publish.rs`, `engine/core-plan/src/state/hooks.rs`, `engine/core-plan/src/state.rs`, `engine/core-layout/src/modal.rs`, `engine/core-engine/src/drawing.rs`, `engine/core-engine/src/viewport.rs`)
 **Author:** audit
 **Date:** 2026-12-11

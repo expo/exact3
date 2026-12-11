@@ -205,8 +205,22 @@ impl LayoutDriver for TerminalLayoutDriver {
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault> {
         self.0.set_text(id, text)
     }
+    fn set_text_runs(
+        &mut self,
+        id: SlotId,
+        runs: Option<alloc::boxed::Box<[exact_core::layout_seam::OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        self.0.set_text_runs(id, runs)
+    }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         self.0.set_kind(id, terminal_kind(kind))
+    }
+    fn set_intrinsic_size(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        self.0.set_intrinsic_size(id, size)
     }
     fn set_table_span(
         &mut self,
@@ -241,5 +255,12 @@ impl LayoutDriver for TerminalLayoutDriver {
         emit: &'a mut dyn FnMut(exact_core::layout_seam::LayoutDelta) -> Result<(), CoreFault>,
     ) -> LayoutFlush<'a> {
         self.0.flush(text, emit)
+    }
+    fn flush_sync(
+        &mut self,
+        text: &TextSource,
+        emit: &mut dyn FnMut(exact_core::layout_seam::LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<exact_core::layout_seam::DriverStats, CoreFault> {
+        self.0.flush_sync(text, emit)
     }
 }

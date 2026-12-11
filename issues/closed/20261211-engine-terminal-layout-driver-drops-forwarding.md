@@ -1,6 +1,7 @@
 # `TerminalLayoutDriver` drops `set_intrinsic_size`, `set_text_runs`, and `flush_sync` overrides
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Forwarded `set_text_runs`, `set_intrinsic_size`, and `flush_sync` to `self.0` in `TerminalLayoutDriver` (`engine/core-layout/src/terminal.rs`).
 **Systems:** Core layout terminal driver (`engine/core-layout/src/terminal.rs`, `engine/core/src/layout_seam/driver.rs`)
 **Author:** audit
 **Date:** 2026-12-11

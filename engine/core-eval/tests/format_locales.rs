@@ -207,3 +207,57 @@ fn a_table_formats_as_its_nearest_listed_locale() {
     assert_eq!(tag("de", "de-DE-u-hc-h11"), "de");
     assert_eq!(at("fr"), None);
 }
+
+#[test]
+fn tiny_negative_wall_times_wrap_to_midnight_not_hour_24() {
+    let tags = ["en", "de", "ja"];
+    let plan = plan(&tags);
+    let tiny_neg = -1e-15_f64;
+    assert_eq!(
+        exact_stdlib::time::format_time(0.0, tiny_neg, false),
+        "12:00 AM"
+    );
+    assert_eq!(
+        exact_stdlib::time::format_time(0.0, tiny_neg, true),
+        "12:00 AM"
+    );
+    assert_eq!(
+        formatting(
+            Stdlib::FormatTime,
+            &[
+                Value::Number(0.0),
+                Value::Number(tiny_neg),
+                Value::str("short"),
+                Value::str("en"),
+            ],
+            &plan,
+        ),
+        Some(Value::str("12:00 AM")),
+    );
+    assert_eq!(
+        formatting(
+            Stdlib::FormatTime,
+            &[
+                Value::Number(0.0),
+                Value::Number(tiny_neg),
+                Value::str("short"),
+                Value::str("de"),
+            ],
+            &plan,
+        ),
+        Some(Value::str("00:00")),
+    );
+    assert_eq!(
+        formatting(
+            Stdlib::FormatTime,
+            &[
+                Value::Number(0.0),
+                Value::Number(tiny_neg),
+                Value::str("2-digit"),
+                Value::str("ja"),
+            ],
+            &plan,
+        ),
+        Some(Value::str("00:00")),
+    );
+}

@@ -1,6 +1,7 @@
 # `CoreLayoutDriver` un-hides covered nodes on `set_kind`/resize, leaks `self.covered` on unmount, and accepts `NaN` border widths
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Switched `set_kind` (`engine/core-layout/src/lib.rs`) and `resize_modal_blocks` (`engine/core-layout/src/modal.rs`) to `self.styled_for(...)`, removed unmounted slots from `self.covered` transactionally in `unmount_step` (`engine/core-layout/src/unmount.rs`), and rejected non-finite painted border widths in `engine/core-layout/src/convert.rs`.
 **Systems:** Core layout driver (`engine/core-layout/src/lib.rs`, `engine/core-layout/src/modal.rs`, `engine/core-layout/src/unmount.rs`, `engine/core-layout/src/convert.rs`)
 **Author:** audit
 **Date:** 2026-12-11

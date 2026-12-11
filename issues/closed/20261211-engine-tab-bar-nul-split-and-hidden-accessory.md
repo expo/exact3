@@ -1,6 +1,7 @@
 # `tab_bar.rs` NUL-delimited `TabBarItem` spec splits titles with `\0` and `find_accessory` projects hidden accessories
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Switched `TabBarItem` spec encoding in `engine/core-engine/src/tab_bar.rs` and decoding in `apple/tabs/TabBarHost.swift` to length-prefixed framing matching `encode_chrome_spec`, and suppressed sibling `TabBarAccessory` projection when the tablist's enclosing ancestor has `display: none`.
 **Systems:** Core engine native tab bar projection (`engine/core-engine/src/tab_bar.rs`)
 **Author:** audit
 **Date:** 2026-12-11

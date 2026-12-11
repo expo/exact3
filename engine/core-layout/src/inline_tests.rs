@@ -928,3 +928,513 @@ fn tier2_single_line_nowrap_hidden_ellipsis_truncates_only_when_overflowing() {
         "non-overflowing nowrap+hidden+ellipsis title must not append ellipsis"
     );
 }
+
+#[test]
+fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syncs_style() {
+    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
+    let shaper_rc = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let mut driver = driver_all_with_inline(shaper_rc);
+    let root = SlotId {
+        slot: 1,
+        generation: 1,
+    };
+    let text = SlotId {
+        slot: 2,
+        generation: 1,
+    };
+    let mut base = ComputedStyle::default();
+    base.font_size = 16 * 64;
+    let space = Constraints {
+        width: 120 * 64,
+        height: 400 * 64,
+    };
+    let make_runs = || -> alloc::boxed::Box<[OwnedTextRun]> {
+        vec![
+            OwnedTextRun {
+                text: String::from("Hello "),
+                size: 16.,
+                weight: 400,
+                face: Default::default(),
+                leading: None,
+                letter_spacing: 0.,
+                color_rgba: 0,
+                decorations: 0,
+            },
+            OwnedTextRun {
+                text: String::from("beautiful world"),
+                size: 16.,
+                weight: 700,
+                face: Default::default(),
+                leading: None,
+                letter_spacing: 0.,
+                color_rgba: 0,
+                decorations: 0,
+            },
+        ]
+        .into_boxed_slice()
+    };
+    let source = TextSource::default();
+    let flush = |d: &mut Box<dyn LayoutDriver>| -> Vec<LayoutDelta> {
+        let mut out = Vec::new();
+        d.flush_sync(&source, &mut |delta| {
+            out.push(delta);
+            Ok(())
+        })
+        .unwrap();
+        out
+    };
+
+    let commit = |d: &mut Box<dyn LayoutDriver>| {
+        while !d.commit() {}
+    };
+    let rollback = |d: &mut Box<dyn LayoutDriver>| {
+        while d.rollback().is_none() {}
+    };
+    let _ = rollback;
+
+    driver.begin();
+    assert!(driver
+        .mount(root, None, LayoutKind::Container, &base, "", Some(space))
+        .unwrap());
+    assert!(driver
+        .mount(text, Some(root), LayoutKind::Text, &base, "", None)
+        .unwrap());
+    driver.set_text_runs(text, Some(make_runs())).unwrap();
+    let deltas = flush(&mut driver);
+    commit(&mut driver);
+    let shown_h = deltas
+        .iter()
+        .find(|d| d.id == text)
+        .expect("initial multi-run delta")
+        .rect
+        .height;
+    assert!(shown_h > 0, "multi-run text must have non-zero height");
+
+    // 1. Toggle display: none -> display: block and confirm multi-run text returns intact.
+    let mut hidden = base.clone();
+    hidden.display = exact_core::style_ir::Display::None;
+    driver.begin();
+    driver.set_style(text, &hidden).unwrap();
+    let _ = flush(&mut driver);
+    commit(&mut driver);
+    assert!(driver.glyph_lines(text).is_none());
+
+    driver.begin();
+    driver.set_style(text, &base).unwrap();
+    let restored = flush(&mut driver);
+    commit(&mut driver);
+    let restored_h = restored
+        .iter()
+        .find(|d| d.id == text)
+        .expect("restored delta after display: none")
+        .rect
+        .height;
+    assert_eq!(
+        restored_h, shown_h,
+        "multi-run paragraph must retain its height after display: none -> block"
+    );
+    assert!(
+        driver.glyph_lines(text).is_some(),
+        "glyph_lines must return after display: none -> block"
+    );
+
+    // 2. Paragraph style update (`white-space: nowrap`) propagates to synthetic run children.
+    let wrapped_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
+        .1
+        .len();
+    assert!(
+        wrapped_lines >= 2,
+        "expected wrapped multi-run lines at 120pt"
+    );
+    let mut style_session = exact_core::CoreSession::new(2);
+    style_session.set_layout_driver(Some(driver_all_without_inline()));
+    let nowrap_site = exact_core::style_ir::StyleSite::new(
+        StyleIr::compile(&[
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 0,
+                property: StylePropId::FONT_SIZE,
+                operand: StyleOperand::Value(StyleValue::Length(16 * 64)),
+            },
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 1,
+                property: StylePropId::WHITE_SPACE,
+                operand: StyleOperand::Value(StyleValue::Keyword(2)),
+            },
+        ])
+        .unwrap(),
+    );
+    let nowrap_slot = style_session
+        .turn(|t| {
+            let r = t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                space,
+                exact_core::style_ir::StyleSite::default(),
+            )?;
+            t.layout_node(
+                "",
+                Some(r),
+                LayoutKind::Text,
+                Constraints::default(),
+                nowrap_site,
+            )
+        })
+        .unwrap();
+    let nowrap = style_session.computed_style(nowrap_slot).unwrap().clone();
+    driver.begin();
+    driver.set_style(text, &nowrap).unwrap();
+    let _ = flush(&mut driver);
+    commit(&mut driver);
+    let nowrap_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
+        .1
+        .len();
+    assert_eq!(
+        nowrap_lines, 1,
+        "paragraph white-space: nowrap must propagate to synthetic inline run children"
+    );
+
+    // 3. `set_text` removes old synthetic run children instead of leaving them orphaned.
+    driver.begin();
+    assert!(driver.set_text(text, "Hi").unwrap());
+    let plain = flush(&mut driver);
+    commit(&mut driver);
+    let plain_doc = exact_scene::exgl::decode_base64(&driver.glyph_lines(text).unwrap()).unwrap();
+    assert_eq!(plain_doc.lines.len(), 1);
+    let plain_glyphs: usize = plain_doc.lines[0].runs.iter().map(|r| r.glyphs.len()).sum();
+    assert_eq!(
+        plain_glyphs, 2,
+        "set_text must tear down old run_children so only 'Hi' shapes ({plain:?})"
+    );
+
+    // 4. `set_kind(Container)` tears down synthetic run children cleanly.
+    driver.begin();
+    driver.set_text_runs(text, Some(make_runs())).unwrap();
+    let _ = flush(&mut driver);
+    commit(&mut driver);
+    driver.begin();
+    driver.set_kind(text, LayoutKind::Container).unwrap();
+    let container_deltas = flush(&mut driver);
+    commit(&mut driver);
+    assert!(driver.glyph_lines(text).is_none());
+    let container_h = container_deltas
+        .iter()
+        .find(|d| d.id == text)
+        .expect("container delta")
+        .rect
+        .height;
+    assert_eq!(
+        container_h, 0,
+        "changing multi-run text to empty Container must drop synthetic run_children"
+    );
+}
+
+#[test]
+fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
+    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
+    let mut driver = driver_all_without_inline();
+    let root = SlotId {
+        slot: 1,
+        generation: 1,
+    };
+    let modal = SlotId {
+        slot: 2,
+        generation: 1,
+    };
+    let covered_node = SlotId {
+        slot: 3,
+        generation: 1,
+    };
+    let space = Constraints {
+        width: 300 * 64,
+        height: 400 * 64,
+    };
+    let source = TextSource::default();
+    let flush = |d: &mut Box<dyn LayoutDriver>| -> Vec<LayoutDelta> {
+        let mut out = Vec::new();
+        d.flush_sync(&source, &mut |delta| {
+            out.push(delta);
+            Ok(())
+        })
+        .unwrap();
+        out
+    };
+    let commit = |d: &mut Box<dyn LayoutDriver>| {
+        while !d.commit() {}
+    };
+    let rollback = |d: &mut Box<dyn LayoutDriver>| {
+        while d.rollback().is_none() {}
+    };
+
+    // NaN painted border width must fail closed with OutOfBounds, not silently pass as 0.
+    let mut nan_style = ComputedStyle::default();
+    nan_style.border_style[0] = 2;
+    nan_style.border_width[0] = f32::NAN.to_bits();
+    driver.begin();
+    let err = driver.mount(
+        root,
+        None,
+        LayoutKind::Container,
+        &nan_style,
+        "",
+        Some(space),
+    );
+    assert_eq!(err, Err(CoreFault::OutOfBounds));
+    rollback(&mut driver);
+
+    // Covered node stays hidden across `set_kind` and viewport resize, and cleans up on unmount.
+    let mut fixed = ComputedStyle::default();
+    fixed.width = StyleValue::Length(100 * 64);
+    fixed.height = StyleValue::Length(50 * 64);
+    driver.begin();
+    assert!(driver
+        .mount(
+            root,
+            None,
+            LayoutKind::Container,
+            &ComputedStyle::default(),
+            "",
+            Some(space)
+        )
+        .unwrap());
+    assert!(driver
+        .mount(modal, Some(root), LayoutKind::Dialog, &fixed, "", None)
+        .unwrap());
+    assert!(driver
+        .mount(
+            covered_node,
+            Some(root),
+            LayoutKind::Dialog,
+            &fixed,
+            "",
+            None
+        )
+        .unwrap());
+    driver.set_covered(covered_node, true).unwrap();
+    let _ = flush(&mut driver);
+    commit(&mut driver);
+
+    // set_kind and viewport resize must NOT unhide a covered node.
+    driver.begin();
+    driver.set_kind(covered_node, LayoutKind::Popover).unwrap();
+    driver
+        .constrain_root(
+            root,
+            Constraints {
+                width: 360 * 64,
+                height: 500 * 64,
+            },
+        )
+        .unwrap();
+    let deltas = flush(&mut driver);
+    commit(&mut driver);
+    assert!(
+        deltas
+            .iter()
+            .find(|d| d.id == covered_node)
+            .is_none_or(|d| !d.participates),
+        "covered node must remain hidden across set_kind and resize: {deltas:?}"
+    );
+
+    // Leaving top-layer (`reparent_modal`) followed by rollback restores modal to `self.roots`
+    // so subsequent viewport resizes continue updating modal layout.
+    driver.begin();
+    driver.set_kind(modal, LayoutKind::Container).unwrap();
+    rollback(&mut driver);
+
+    driver.begin();
+    let mut dialog_pct = ComputedStyle::default();
+    dialog_pct.width = StyleValue::Length(100 * 64);
+    dialog_pct.height = StyleValue::Auto;
+    dialog_pct.limits[1][1] = StyleValue::Percent(3333);
+    driver.set_style(modal, &dialog_pct).unwrap();
+    driver
+        .constrain_root(
+            root,
+            Constraints {
+                width: 400 * 64,
+                height: 600 * 64,
+            },
+        )
+        .unwrap();
+    let after_rollback = flush(&mut driver);
+    commit(&mut driver);
+    assert!(
+        after_rollback
+            .iter()
+            .any(|d| d.id == modal && d.participates),
+        "modal rolled back from leaving top-layer must still participate in root layout"
+    );
+
+    // Unmounting covered node clears its entry from `self.covered` so re-mounting same SlotId is visible.
+    driver.begin();
+    while !driver.unmount(covered_node).unwrap() {}
+    let _ = flush(&mut driver);
+    commit(&mut driver);
+    driver.begin();
+    assert!(driver
+        .mount(
+            covered_node,
+            Some(root),
+            LayoutKind::Container,
+            &fixed,
+            "",
+            None
+        )
+        .unwrap());
+    let remounted = flush(&mut driver);
+    commit(&mut driver);
+    assert!(
+        remounted
+            .iter()
+            .any(|d| d.id == covered_node && d.participates && d.rect.height == 50 * 64),
+        "unmounted covered SlotId must be removed from covered set: {remounted:?}"
+    );
+
+    // `LengthValue::Percent` (unit fraction 0..1 from `MathOp::Percent`) on dialog & popover.
+    let mut drv = inspectable_driver();
+    drv.viewport_space = Constraints {
+        width: 300 * 64,
+        height: 400 * 64,
+    };
+    let mut dlg_box = BoxStyle::default();
+    dlg_box.box_sizing = BoxSizing::ContentBox;
+    dlg_box.size[1] = LengthValue::Auto;
+    dlg_box.padding[0] = LengthValue::Percent(0.25);
+    dlg_box.padding[2] = LengthValue::Percent(0.25);
+    dlg_box.max_size[1] = LengthValue::Percent(0.5);
+    drv.apply_dialog_style(&mut dlg_box);
+    // padding_v = 0.25*300*2 = 150, limit = 400 - 150 = 250, min(0.5*400=200, 250) = 200.
+    assert_eq!(dlg_box.max_size[1], LengthValue::Px(200.0));
+
+    let mut pop_box = BoxStyle::default();
+    pop_box.size = [LengthValue::Auto, LengthValue::Auto];
+    pop_box.max_size = [LengthValue::Percent(0.4), LengthValue::Percent(0.5)];
+    drv.apply_popover_style(&mut pop_box);
+    assert_eq!(pop_box.max_size[0], LengthValue::Px(120.0));
+    assert_eq!(pop_box.max_size[1], LengthValue::Px(200.0));
+
+    // Table padding and caption margin `LengthValue::Percent` (fraction from `MathOp::Percent`):
+    // resolve `StyleValue::Math(1)` directly to `LengthValue::Percent(0.33333)`.
+    fn fixed_percent(
+        _id: u32,
+        _env: &exact_core::layout_seam::LayoutEnv,
+        _signed: bool,
+        _intern: &mut dyn FnMut(math::CalcValue) -> math::CalcId,
+    ) -> Option<LengthValue> {
+        Some(LengthValue::Percent(0.33333))
+    }
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_driver(Some(
+        with_math(driver_all_without_inline(), fixed_percent).unwrap(),
+    ));
+    let tbl_site = exact_core::style_ir::StyleSite::new(
+        StyleIr::compile(&[
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 0,
+                property: StylePropId::WIDTH,
+                operand: StyleOperand::Value(StyleValue::Length(300 * 64)),
+            },
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 1,
+                property: StylePropId::PAD_LEFT,
+                operand: StyleOperand::Value(StyleValue::Math(1)),
+            },
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 2,
+                property: StylePropId::PAD_RIGHT,
+                operand: StyleOperand::Value(StyleValue::Math(1)),
+            },
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 3,
+                property: StylePropId::BOX_SIZING,
+                operand: StyleOperand::Value(StyleValue::Keyword(1)),
+            },
+        ])
+        .unwrap(),
+    );
+    let cap_site = exact_core::style_ir::StyleSite::new(
+        StyleIr::compile(&[
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 0,
+                property: StylePropId::MARGIN_LEFT,
+                operand: StyleOperand::Value(StyleValue::Math(1)),
+            },
+            StyleRule {
+                selector: Default::default(),
+                specificity: 0,
+                order: 1,
+                property: StylePropId::HEIGHT,
+                operand: StyleOperand::Value(StyleValue::Length(20 * 64)),
+            },
+        ])
+        .unwrap(),
+    );
+    let cell_site = exact_core::style_ir::StyleSite::new(
+        StyleIr::compile(&[StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property: StylePropId::HEIGHT,
+            operand: StyleOperand::Value(StyleValue::Length(20 * 64)),
+        }])
+        .unwrap(),
+    );
+    let (cap_slot, row_slot, cell_slot) = session
+        .turn(|t| {
+            let tbl = t.layout_node("", None, LayoutKind::Table, space, tbl_site)?;
+            let cap = t.layout_node(
+                "",
+                Some(tbl),
+                LayoutKind::TableCaption,
+                Constraints::default(),
+                cap_site,
+            )?;
+            let row = t.layout_node(
+                "",
+                Some(tbl),
+                LayoutKind::TableRow,
+                Constraints::default(),
+                exact_core::style_ir::StyleSite::default(),
+            )?;
+            let cell = t.layout_node(
+                "",
+                Some(row),
+                LayoutKind::TableCell,
+                Constraints::default(),
+                cell_site,
+            )?;
+            Ok((cap, row, cell))
+        })
+        .unwrap();
+    let reader = session.reader();
+    let cap_x = reader.get(cap_slot).unwrap().layout.unwrap().rect.x as f32 / 64.0;
+    let row_x = reader.get(row_slot).unwrap().layout.unwrap().rect.x as f32 / 64.0;
+    let cell_x = reader.get(cell_slot).unwrap().layout.unwrap().rect.x as f32 / 64.0;
+    let cell_abs_x = row_x + cell_x;
+    // Table width=300 border-box, padding left/right = 33.333% of 300 = 100pt each,
+    // plus border-spacing=2pt; row/cell offset must reflect ~102pt (not ~2pt from 100x scale bug),
+    // and caption margin-left 33.333% must be >> 10pt (not ~0.33pt from 100x scale bug).
+    assert!(
+        cap_x > 80.0,
+        "caption margin-left 33.333% must not be 100x-scaled (~0.3pt), got {cap_x}"
+    );
+    assert!(
+        (cell_abs_x - 102.0).abs() <= 4.0,
+        "table padding-left 33.333% + 2pt border-spacing of 300pt must be ~102pt, got row_x={row_x}, cell_x={cell_x}"
+    );
+}

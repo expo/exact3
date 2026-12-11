@@ -77,6 +77,7 @@ impl CoreLayoutDriver {
                 let resolve = |l: LengthValue| match l {
                     LengthValue::Px(n) => n,
                     LengthValue::AuthoredPercent(p) => p.fraction() as f32 * w,
+                    LengthValue::Percent(p) => p * w,
                     _ => 0.,
                 };
                 resolve(out.padding[0])
@@ -92,6 +93,7 @@ impl CoreLayoutDriver {
                 LengthValue::AuthoredPercent(p) => {
                     LengthValue::Px(((p.fraction() as f32) * h).min(limit))
                 }
+                LengthValue::Percent(p) => LengthValue::Px((p * h).min(limit)),
                 _ => LengthValue::Px(limit),
             };
         }
@@ -118,6 +120,7 @@ impl CoreLayoutDriver {
                     LengthValue::AuthoredPercent(p) => {
                         LengthValue::Px(((p.fraction() as f32) * vp[axis]).min(limit))
                     }
+                    LengthValue::Percent(p) => LengthValue::Px((p * vp[axis]).min(limit)),
                     _ => LengthValue::Px(limit),
                 };
             }
@@ -213,7 +216,7 @@ impl CoreLayoutDriver {
                 self.job.txn_set_style(viewport, viewport_style(space));
             }
             if let Some(key) = key {
-                let (_, box_style) = self.styled(kind, &style)?;
+                let (_, box_style) = self.styled_for(slot, kind, &style)?;
                 self.job.txn_set_shared_style(key, box_style);
             }
         }
@@ -257,7 +260,12 @@ impl CoreLayoutDriver {
                 debug_assert!(removed, "a modal viewport holds one box");
             }
             self.nodes.find_mut(&slot_key(id)).unwrap().root = None;
-            self.roots.retain(|&r| r != id);
+            if let Some(at) = self.roots.iter().position(|&r| r == id) {
+                self.roots.remove(at);
+                if self.txn_active {
+                    self.undo.push(DriverUndo::RootRemoved { slot: id, at });
+                }
+            }
         }
         Ok(())
     }

@@ -256,12 +256,23 @@ where
                 None,
             )
             .map_err(|e| format!("key dispatch failed: {e:?}"))?;
+        let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
+        if routed {
+            routing::reproject::<DATA, ROUTES, SELECT>(
+                &self.plan,
+                session,
+                self.window.split_geometry(),
+                &mut self.url,
+                &mut self.view.entries,
+                &self.view.covered,
+            );
+        }
         let acted = !changed.is_empty()
             || session.commands().len() > cmds_before
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;
-        if acted {
-            self.view.status.changed(false);
+        if acted || routed {
+            self.view.status.changed(routed);
         }
         Ok(acted)
     }
@@ -290,6 +301,7 @@ where
         };
         let closed = session.close_modal(modal_id);
         if closed {
+            self.view.status.changed(false);
             if let Some(node) = dialog_node {
                 let raw_reader = session.reader();
                 if let Some(slot) = self.view.numbers.resolve(&raw_reader, node) {
@@ -297,13 +309,25 @@ where
                         .handler(slot, exact_plan::EventKind::Cancel)
                         .is_some()
                     {
-                        session
-                            .dispatch(slot, exact_plan::EventKind::Cancel, None)
+                        let changed = session
+                            .dispatch_at(slot, exact_plan::EventKind::Cancel, None, None)
                             .map_err(|e| format!("cancel dispatch failed: {e:?}"))?;
+                        let routed =
+                            ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
+                        if routed {
+                            routing::reproject::<DATA, ROUTES, SELECT>(
+                                &self.plan,
+                                session,
+                                self.window.split_geometry(),
+                                &mut self.url,
+                                &mut self.view.entries,
+                                &self.view.covered,
+                            );
+                            self.view.status.changed(true);
+                        }
                     }
                 }
             }
-            self.view.status.changed(false);
         }
         Ok(closed)
     }

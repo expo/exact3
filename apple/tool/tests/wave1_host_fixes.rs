@@ -1262,8 +1262,8 @@ struct TabBarAccentMain {
     snap.tabBarRow = ExactSceneTabBar(node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0)
     snap.itemRows[3] = ExactSceneTabBarItem(node: 3, bar: 2, ordinal: 0, flags: 1)
     snap.itemRows[4] = ExactSceneTabBarItem(node: 4, bar: 2, ordinal: 1, flags: 0)
-    snap.sideTexts.texts[3] = "Home\0house.fill\0"
-    snap.sideTexts.texts[4] = "Settings\0gear\0"
+    snap.sideTexts.texts[3] = "4:Home10:house.fill0:"
+    snap.sideTexts.texts[4] = "8:Settings4:gear0:"
     // Root main declares accent-color="#ffffff" and color-scheme="dark".
     snap.scopeRows[1] = ExactSceneColourScope(
       node: 1, scheme: SceneScopeScheme.dark.rawValue, accent: SceneScopeAccent.rgba.rawValue,

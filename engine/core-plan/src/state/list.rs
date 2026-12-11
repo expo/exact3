@@ -1033,18 +1033,32 @@ impl List {
         {
             self.edge_armed = true;
         }
-        if body_changed {
+        let prefix_same = items.len() >= old_len
+            && (0..old_len).all(|i| self.row(i).identity == items[i].identity);
+        if body_changed || (!prefix_same && !self.measured_reads.rows.is_empty()) {
             self.invalidate(&mut index).map_err(corrupt)?;
+        } else if prefix_same {
+            for (i, new_row) in items.iter().enumerate().take(old_len) {
+                if !exact_core_eval::equivalent(&self.row(i).item, &new_row.item) {
+                    if self.zeroes.borrow().contains(&new_row.identity) {
+                        self.zeroes.borrow_mut().remove(&new_row.identity);
+                        self.revive(&mut index, &new_row.identity)
+                            .map_err(corrupt)?;
+                    }
+                    self.measured_reads.forget(i);
+                    index.invalidate_row(&new_row.identity).map_err(corrupt)?;
+                }
+            }
         } else {
-            let prefix_same = items.len() >= self.items.len()
-                && self
-                    .items
-                    .iter()
-                    .zip(items.iter())
-                    .all(|(a, b)| a.identity == b.identity);
-            if prefix_same {
-                for (old_row, new_row) in self.items.iter().zip(items.iter()) {
-                    if !exact_core_eval::equivalent(&old_row.item, &new_row.item) {
+            let prev: alloc::collections::BTreeMap<&str, &Value> = (0..old_len)
+                .map(|i| {
+                    let r = self.row(i);
+                    (r.identity.as_str(), &r.item)
+                })
+                .collect();
+            for new_row in &items {
+                if let Some(old_item) = prev.get(new_row.identity.as_str()) {
+                    if !exact_core_eval::equivalent(old_item, &new_row.item) {
                         if self.zeroes.borrow().contains(&new_row.identity) {
                             self.zeroes.borrow_mut().remove(&new_row.identity);
                             self.revive(&mut index, &new_row.identity)
@@ -1053,29 +1067,11 @@ impl List {
                         index.invalidate_row(&new_row.identity).map_err(corrupt)?;
                     }
                 }
-            } else {
-                let prev: alloc::collections::BTreeMap<&str, &Value> = self
-                    .items
-                    .iter()
-                    .map(|r| (r.identity.as_str(), &r.item))
-                    .collect();
-                for new_row in &items {
-                    if let Some(old_item) = prev.get(new_row.identity.as_str()) {
-                        if !exact_core_eval::equivalent(old_item, &new_row.item) {
-                            if self.zeroes.borrow().contains(&new_row.identity) {
-                                self.zeroes.borrow_mut().remove(&new_row.identity);
-                                self.revive(&mut index, &new_row.identity)
-                                    .map_err(corrupt)?;
-                            }
-                            index.invalidate_row(&new_row.identity).map_err(corrupt)?;
-                        }
-                    }
-                }
             }
         }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
             if let Some((source, _)) = self.pending_reorder_drop.take() {
-                let moved = self.items.iter().position(|r| r.identity == source)
+                let moved = (0..old_len).position(|i| self.row(i).identity == source)
                     != items.iter().position(|r| r.identity == source);
                 if moved {
                     let max_off = (index.total_height() - port).max(0.0);

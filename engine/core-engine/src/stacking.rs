@@ -41,6 +41,7 @@ pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
                     P::ButtonStyle,
                     P::BackgroundMaterial,
                     P::Disabled,
+                    P::Popover,
                 ]
                 .iter()
                 .any(|&p| p as u16 == b.id),
