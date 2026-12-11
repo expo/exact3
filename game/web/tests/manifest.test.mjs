@@ -4,6 +4,15 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertContentExports, currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
+import { instrument, probing } from './inject.mjs';
+
+test('both check workers fetch the main page’s development look part', async () => {
+  const worker = (await Bun.file('game/web/worker.mjs').text()).replace('PAGE_START', '{}');
+  for (const check of [instrument('', worker, ''), probing('', worker, '')]) {
+    const url = check.worker.match(/new URL\('([^']*\/looks)', import.meta.url\)/)?.[1];
+    assert.equal(new URL(url, 'https://page.invalid/game/check/worker.mjs').pathname, '/game/looks');
+  }
+});
 
 test('content pages require the exports the worker uses at startup', () => {
   const game = { name: 'painted', assets: 'pictures', looks: 'styles' };
@@ -12,6 +21,9 @@ test('content pages require the exports the worker uses at startup', () => {
   assertContentExports(game, [...pictures, 'looks'], true);
   assertContentExports({ looks: 'styles' }, ['looks'], true);
   assertContentExports({}, [], true);
+  for (const development of [false, true]) {
+    assert.throws(() => assertContentExports({ name: game.name }, pictures, development), /pictures.*assets.*fix:/);
+  }
   assert.throws(() => assertContentExports(game, pictures, true), /looks.*export_looks!/);
   for (const missing of pictures) {
     const macro = missing === 'content' ? 'exact_game_web::export!' : 'exact_game_web_pictures::export!';

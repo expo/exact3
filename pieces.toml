@@ -1173,6 +1173,7 @@ grow = [
     [10, "Verify the bake list, separate asset byte rows and total against disk (LLP 1183.006 B6)."],
     [10, "Refuse missing content, picture and development look exports before page startup (LLP 1183.009 O4)."],
     [3, "Build with Cargo in the game directory whose configuration the engine line checks (LLP 1183.009 O2)."],
+    [3, "Refuse a pictured game with no configured asset directory before startup (LLP 1183.006 B6)."],
 ]
 
 [[piece]]

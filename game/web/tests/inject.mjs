@@ -1,9 +1,10 @@
 import { parseAst } from 'rolldown/parseAst';
+const besidePage = worker => worker.replaceAll("'./ring/", "'../ring/").replace("'./looks'", "'../looks'");
 // Mutations replace release operations in the check copy, never production hooks.
 export function instrument(host, worker, seed, html = '') {
   host = host.replace('// Test control seam.', "sound: () => sound && sound.then(s => s.ready), rollback: value => request('rollback', { value }), stall: n => request('stall', { n }), ran: () => request('ran'), input: kind => request('input', { kind, at: performance.now() }), armResume: () => request('armResume'), firstResumed: async () => { for (;;) { const s = await request('stats'); if (s.firstResumed) return s.firstResumed; await new Promise(r => setTimeout(r, 5)); } }, stats: () => request('stats'), lose: () => request('lose'), measure: () => request('measure'), rate: () => request('rate'), wakeTick: () => request('wakeTick'), growNext: () => request('growNext'), resizeTest: (width, height, ratio) => request('resize', { facts: { width, height, ratio } }), rawInput: bytes => request('rawInput', { bytes }),");
   if (html) html = html.replace('allowFallback: query.has(\'allow-fallback\'),', 'wasm: query.get(\'wasm\') ?? \'\', table: query.get(\'table\') ?? \'\', rawArgs: query.get(\'raw-args\') ?? \'\', allowFallback: query.has(\'allow-fallback\'),');
-  worker = worker.replaceAll("'./ring/", "'../ring/")
+  worker = besidePage(worker)
     .replace("let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));", "let asked = ask(false), compiled;")
     .replace('asked.catch(() => {}); compiled.catch(() => {});', 'asked.catch(() => {});')
     .replace('const module = await wait(earlyWasm)', "const module = await wait(WebAssembly.compileStreaming(fetch(new URL(options.wasm ? './' + options.wasm : '../fixture.wasm', import.meta.url), { signal: lifetime.signal })))");
@@ -197,7 +198,7 @@ export function ringSeed(source, seed) {
 
 /** A game's own page as its check page: it loads the probes (`?wasm=`) and a refusal table (`?table=`) by query, and its host imports the check module from beside the page. */
 export function probing(host, worker, html, module) {
-  worker = worker.replaceAll("'./ring/", "'../ring/").replace("'./fixture.wasm'", "options.wasm ? './' + options.wasm : '../fixture.wasm'").replace('// Test worker seam.', "let testTable = '';")
+  worker = besidePage(worker).replace("'./fixture.wasm'", "options.wasm ? './' + options.wasm : '../fixture.wasm'").replace('// Test worker seam.', "let testTable = '';")
     .replace('const { canvas, facts, options } = data;', "const { canvas, facts, options } = data; testTable = options.table ?? '';").replace("readSidecar(new URL('./refusals.json', import.meta.url), lifetime.signal)", "readSidecar(new URL(testTable || './refusals.json', import.meta.url), lifetime.signal)");
   return { worker, messages: {}, host: module ? host.replace(`'${module}'`, `'.${module}'`) : host, html: html.replace('allowFallback:', "wasm: query.get('wasm') ?? '', table: query.get('table') ?? '', allowFallback:") };
 }
