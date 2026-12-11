@@ -77,7 +77,10 @@ test('a third app needs only a world declaration and an embedded page', async ()
     const app = join(root, 'weather-station');
     mkdirSync(app);
     const manifest = join(app, 'app.json');
-    const page = { package: 'weather-engine-contract-web', name: 'forecast', embed: { command: 'change.wind' }, keys: {}, assets: 'art' };
+    const page = {
+      package: 'weather-engine-contract-web', name: 'forecast', keys: {}, assets: 'art',
+      embed: { command: 'change.wind' }, check: { example: 'probes', wasm: 'probes.wasm' },
+    };
     const open = (pages = { forecast: page }) => contractWebApp(app, { pages });
     for (const worlds of [{}, { sky: 'weather-engine', sea: 'tides' }, { sky: '' }]) {
       writeJson(manifest, { worlds });
@@ -100,6 +103,8 @@ test('a third app needs only a world declaration and an embedded page', async ()
       } else {
         expect(cmd.slice(-3)).toEqual(['--game', 'forecast', '--check']);
         const world = env.GAME_WEB_DIST;
+        mkdirSync(join(world, 'check'));
+        writeFileSync(join(world, 'check', page.check.wasm), 'probe');
         mkdirSync(join(world, 'assets'));
         writeFileSync(join(world, 'assets/catalogue'), 'baked');
         writeFileSync(join(world, 'assets/facts'), 'facts');
@@ -124,6 +129,10 @@ test('a third app needs only a world declaration and an embedded page', async ()
     build.buildWebApp(config, { run });
     const world = join(out, 'world');
     const bytes = read(join(world, 'bytes.json'));
+    expect(existsSync(join(world, 'check'))).toBe(false);
+    mkdirSync(join(world, 'check'));
+    expect(() => build.verifyWorldDist(world)).toThrow(/development artifact "check"/);
+    rmSync(join(world, 'check'), { recursive: true });
     expect(read(join(world, 'assets/catalogue'))).toBe('baked');
     expect(read(join(out, 'index.html')).match(/world-boot\.mjs/g)).toHaveLength(1);
     build.buildWebApp(config, { run });

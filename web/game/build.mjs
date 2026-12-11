@@ -245,6 +245,9 @@ function buildWebApp(target, config, { root = ROOT, run = Bun.spawnSync } = {}) 
     if (plan.wasmCommand) {
       mkdirSync(worldStageDir);
       invoke('WASM', plan.wasmCommand, { env: { ...process.env, ...plan.wasmEnv } });
+      if (!config.development && config.check && target.page.check?.example) {
+        renameSync(join(worldStageDir, 'check'), join(stageRoot, 'check'));
+      }
       renameSync(worldStageDir, world);
     } else if (config.worldDir) {
       cpSync(config.worldDir, world, { recursive: true });
