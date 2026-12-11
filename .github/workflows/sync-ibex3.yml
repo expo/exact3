@@ -58,6 +58,13 @@ jobs:
         with:
           toolchain: 1.100.1
 
+      # js/ibex/tests/slab_wire.rs runs the Web TypedSlab writer in Bun.
+      - name: Install Bun
+        if: steps.ibex.outputs.changed == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
       - name: Cache Cargo builds
         if: steps.ibex.outputs.changed == 'true'
         uses: Swatinem/rust-cache@v2
