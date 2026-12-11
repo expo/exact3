@@ -101,9 +101,9 @@ fn logical(name: &str) -> Option<String> {
         .find_map(|b| name.strip_prefix(b).map(|r| (b, r)))?;
     let side = |s: &str| format!("`{base}-{s}`");
     Some(match rest {
-        "-y" => format!("{} and {}", side("top"), side("bottom")),
+        "-y" => format!("`{base}-block` (or {} and {})", side("top"), side("bottom")),
         "-x" => format!(
-            "{} and {} in a left-to-right flow",
+            "`{base}-inline` (or {} and {})",
             side("left"),
             side("right")
         ),

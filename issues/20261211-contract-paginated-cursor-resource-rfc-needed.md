@@ -5,7 +5,7 @@
 **Author:** audit
 **Date:** 2026-12-11
 **Severity:** P3
-**Related:** LLP 1172 (P1, P9, P11, P17), LLP 1248
+**Related:** LLP 1262, LLP 1172 (P1, P9, P11, P17), LLP 1248
 
 Verification: verified by running at `7736324c1`.
 
@@ -13,3 +13,6 @@ When building paginated feeds or catalogs (e.g. "load 40 products per page, clic
 
 ### Scope & next step
 Per five-seat blind panel consensus (92–96% confidence), do **not** rush an ad-hoc hack: design a dedicated LLP RFC for a single general paginated/cursor resource form (`P17`) with demand-driven `P1`/`P9` appends, reset-on-query-change semantics, keyed list / virtualized window integration, and identical Web + native `CoreEngine` semantics (`P11`).
+
+### RFC status
+Drafted and panel-reviewed as `llp/1262-declarative-paginated-and-cursor-resources.rfc.md` (with Pass 1 reviews under `llp/reviews/rfc-2026-12-11-1262-r1.seat-{a..e}.md`). Keep this ticket open until Slices 1–3 of LLP 1262 are implemented.

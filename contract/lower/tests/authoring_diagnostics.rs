@@ -29,8 +29,10 @@ fn click_tap_and_css_attr_hints_name_the_repair() {
         compile_err("component App:\n  view:\n    column padding-x=12:\n      text \"Hi\"\n");
     assert_eq!(id, "lower-unknown-attr");
     assert!(
-        msg.contains("`padding-left`") && msg.contains("`padding-right`"),
-        "expected left/right hint for padding-x, got: {msg}"
+        msg.contains("`padding-inline`")
+            && msg.contains("`padding-left`")
+            && msg.contains("`padding-right`"),
+        "expected padding-inline + left/right hint for padding-x, got: {msg}"
     );
 
     let (id, msg) =
@@ -114,4 +116,33 @@ fn option_equality_comparison_hints_meaning_preserving_rewrites() {
         !msg.contains("??"),
         "hint must not suggest semantic-changing ?? default: {msg}"
     );
+}
+
+#[test]
+fn bounded_list_overflow_assignment_hints_slice_and_prepend() {
+    let src = r#"type Line = {
+  id: string,
+}
+
+component App:
+  state lines: Line[256] = []
+  action add(id: string):
+    let next = lines.concat([Line(id=id)])
+    lines = next
+  view:
+    button "Add" press=add("a")
+"#;
+    let (id, msg) = compile_err(src);
+    assert_eq!(id, "type-assign", "got: {id} {msg}");
+    assert!(
+        msg.contains(".slice(0, 256)") && msg.contains(".prepend(item, 256)"),
+        "expected .slice/.prepend cap hint, got: {msg}"
+    );
+
+    // Control: capping with `.slice(0, 256)` compiles cleanly.
+    let ok_src = src.replace("lines = next", "lines = next.slice(0, 256)");
+    let ok_file = contract_syntax::parse(&ok_src).unwrap();
+    let ok_checked = contract_types::check(&ok_file, contract_lower::tags::style).unwrap();
+    let ok_analysis = contract_analyze::check(&ok_checked).unwrap();
+    contract_lower::lower(&ok_checked, &ok_analysis, None).unwrap();
 }

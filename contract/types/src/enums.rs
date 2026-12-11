@@ -257,6 +257,16 @@ pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) 
                     values.len()
                 ));
             }
+        } else if let Ty::BoundedList(_, have_max) = have {
+            if have_max > max {
+                message.push_str(&format!(
+                    "; cap the result to at most {max} items with `.slice(0, {max})` (or `.prepend(item, {max})` / `.toggle(item, {max})`), or raise the declared bound on `{target}`"
+                ));
+            }
+        } else if matches!(have, Ty::List(_)) {
+            message.push_str(&format!(
+                "; cap the list to at most {max} items with `.slice(0, {max})` so it fits `{want}`"
+            ));
         }
     }
     message
