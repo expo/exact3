@@ -176,6 +176,7 @@ grow = [
   [578, "Harden feedback sessionId/endpoint/curl-config/O_EXCL, dev server Host/Origin/symlink/concurrency/deadlines, atomic fmt writes, and bounded fix/check stdin reads."],
   [260, "Decouple exact dev macos [--once] from static-web with non-destructive reload, expose --dmg/--sign-identity/dsym_archive on exact build macos --release, and add shared target-admission exact check [host] (LLP 1258.002, LLP 1258.003)."],
   [80, "Wire exact build web to exact_static_web::build_recorded with --plan dry-run support and expand exact migrate --from-exact2 checklist (#385, #387, #388)."],
+  [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
 ]
 
 [[piece]]

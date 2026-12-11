@@ -82,6 +82,15 @@ fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() 
     );
     exact_core_link::emit_native_with_colours(&nested_plan, false, false, true, false, true)
         .expect("literal-colour build admission must admit ternary over closed derives");
+
+    // `rem` font sizes (`font-size="0.66rem"`) must admit cleanly across iOS and Web columns.
+    let rem_font = "component App:\n  view:\n    text \"Small\" font-size=\"0.66rem\"\n";
+    let rem_plan = contract::compile(rem_font).unwrap();
+    let rem_missing = ios_links.admit(&rem_plan).unwrap().missing;
+    assert!(
+        rem_missing.is_empty(),
+        "font-size=\"0.66rem\" must admit cleanly: {rem_missing:?}"
+    );
 }
 
 #[test]
@@ -486,5 +495,71 @@ fn emit_matches_resolved_fixed_forma_token_literals_for_paint_and_linked_styles(
         native_emitted.contains(&format!("{resolved_accent:?}"))
             && native_emitted.contains("\"12px\""),
         "emitted native literal-colour links must match resolved fixed Forma token values:\n{native_emitted}"
+    );
+}
+
+#[test]
+fn named_text_style_headline_publishes_semibold_scene_weight_and_scroll_flex_end_resolves() {
+    // `font="-exact-headline"` must publish weight 600 in `scene_weight` while
+    // `font="-exact-body"` stays regular (0) and explicit `font-weight=500` overrides.
+    let src = r#"component App:
+  view:
+    column width="100%" height="100%":
+      scroll flex=1 min-height=0:
+        column min-height="100%" box-sizing="border-box" padding=16 gap=8 justify-content="flex-end" width="100%":
+          text "Short line" font="-exact-headline"
+          text "Body line" font="-exact-body"
+          text "Medium line" font="-exact-headline" font-weight=500
+          button:
+            text "Button inside"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let session = exact_core_link::boot(
+        plan,
+        3,
+        exact_core::layout_seam::Constraints::new(402 * 64, 800 * 64),
+        exact_core_plan::StyleColumn::Ios,
+    )
+    .unwrap();
+    let reader = session.reader();
+    let headline = reader.node_at(3).unwrap();
+    let body = reader.node_at(4).unwrap();
+    let medium = reader.node_at(5).unwrap();
+    assert_eq!(
+        session
+            .core()
+            .computed_style(headline.id)
+            .unwrap()
+            .text
+            .scene_weight(false),
+        600,
+        "font=\"-exact-headline\" must publish Semibold (600) scene_weight"
+    );
+    assert_eq!(
+        session
+            .core()
+            .computed_style(body.id)
+            .unwrap()
+            .text
+            .scene_weight(false),
+        0,
+        "font=\"-exact-body\" stays regular (0)"
+    );
+    assert_eq!(
+        session
+            .core()
+            .computed_style(medium.id)
+            .unwrap()
+            .text
+            .scene_weight(false),
+        500,
+        "explicit font-weight=500 overrides headline weight"
+    );
+    // Inside a bounded flex parent (`column height="100%" > scroll flex=1 min-height=0`),
+    // `min-height="100%"` + `justify-content="flex-end"` places children near the bottom.
+    assert!(
+        headline.frame()[1] > 400.0,
+        "justify-content=flex-end under bounded scroll should place content near bottom, got y={}",
+        headline.frame()[1]
     );
 }

@@ -19,6 +19,7 @@ func lineAttributes(
     (p.minimumLineHeight, p.maximumLineHeight) = (height, height)
     attributes[.baselineOffset] = (height - font.ascender + font.descender) / 2
   }
+  p.lineBreakStrategy = []
   // A zero kern disables the font's own kerning; normal leaves that attribute absent.
   if spacing != 0 { attributes[.kern] = spacing }
   return attributes
@@ -135,6 +136,9 @@ extension SessionView {
   func cachedTypographyFont(_ base: UIFont, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32)
     -> UIFont
   {
+    let base =
+      base.fontDescriptor.object(forKey: .textStyle) != nil
+      ? .systemFont(ofSize: base.pointSize, weight: .regular) : base
     guard weight != 0 || slant != 0 || numeric != 0 else { return base }
     let (cache, key) = (
       typoCache, TypographyFontKey(base: base, weight: weight, slant: slant, numeric: numeric)

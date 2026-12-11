@@ -893,8 +893,12 @@ impl TextPresentation {
     pub fn scene_weight(self, heading: bool) -> u16 {
         if heading {
             0
-        } else {
+        } else if self.weight != 0 {
             self.weight
+        } else if self.start.weight != 0 && self.start.weight != 400 {
+            self.start.weight
+        } else {
+            0
         }
     }
     /// The alignment the scene's row carries: none unless an author wrote an alignment or

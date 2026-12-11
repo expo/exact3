@@ -17,7 +17,10 @@ extension SessionView {
     #if TYPOGRAPHY
       return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)
     #else
-      return weight == 0 ? font : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
+      return weight == 0
+        ? (font.fontDescriptor.object(forKey: .textStyle) != nil
+          ? .systemFont(ofSize: font.pointSize, weight: .regular) : font)
+        : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
     #endif
   }
   private func applyAlignment(_ label: UILabel, _ id: UInt32) {
@@ -32,6 +35,7 @@ extension SessionView {
     func applyLabel(_ label: UILabel, _ id: UInt32) {
       let f = platformFont(id)
       if label.font != f { label.font = f }
+      if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
       applyAlignment(label, id)
       applyTypography(label, id, text: snapshot?.text(id) ?? "")
     }
@@ -44,6 +48,7 @@ extension SessionView {
     func applyLabel(_ label: UILabel, _ id: UInt32) {
       let (f, t) = (platformFont(id), snapshot?.text(id) ?? "")
       if label.font != f { label.font = f }
+      if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
       if label.text != t { label.text = t }
       styleText(label, id)
     }

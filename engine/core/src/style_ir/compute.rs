@@ -135,6 +135,9 @@ impl StyleSite {
                         (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
                             style.set_font_points(parent_font * f32::from_bits(bits))?;
                         }
+                        (StylePropId::FONT_SIZE, StyleValue::Points(bits)) => {
+                            style.set_font_points(f32::from_bits(bits))?;
+                        }
                         (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
                         (StylePropId::WEIGHT, StyleValue::HeadingWeight) => {
                             if column.heading() != 0 {
@@ -343,5 +346,24 @@ mod tests {
             s.computed_style(node_w).unwrap().width,
             StyleValue::Points((10.0f32 * BodyFont::default().points()).to_bits())
         );
+        // `font-size` in `rem` resolves against root body font rather than hitting the `em` suffix arm.
+        let parsed_fs = literal::value(StylePropId::FONT_SIZE, literal::Literal::Str("0.66rem"))
+            .expect("0.66rem font-size should parse");
+        assert_eq!(parsed_fs, StyleValue::Rem(0.66f32.to_bits()));
+        let ir_fs = StyleIr::compile(&[rule(StylePropId::FONT_SIZE, parsed_fs)]).unwrap();
+        let node_fs = s
+            .turn(|t| {
+                t.layout_node(
+                    "",
+                    None,
+                    crate::layout_seam::LayoutKind::Text,
+                    Constraints::new(1000 * 64, 1000 * 64),
+                    StyleSite::new(ir_fs),
+                )
+            })
+            .unwrap();
+        let expected_pts = 0.66f32 * BodyFont::default().points();
+        let expected_units = (f64::from(expected_pts) * 64.0).round() as i32;
+        assert_eq!(s.computed_style(node_fs).unwrap().font_size, expected_units);
     }
 }

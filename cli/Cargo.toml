@@ -29,7 +29,12 @@ exact-session-ios = { path = "../session/ios" }
 exact-session-web = { path = "../session/web" }
 exact-apple-stamp = { path = "../apple/stamp" }
 exact-apple-tool = { path = "../apple/tool" }
+exact-core-eval = { path = "../engine/core-eval" }
+exact-core-link = { path = "../engine/core-link" }
+exact-core-plan = { path = "../engine/core-plan" }
 exact-macos = { path = "../host/macos" }
+exact-plan = { path = "../plan" }
+exact-schema = { path = "../kernel/schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"

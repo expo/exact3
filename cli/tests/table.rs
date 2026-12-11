@@ -356,4 +356,28 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     let (pick_mac, _) = run("exact dev macos --pick --once", app);
     assert_eq!(pick_mac.verdict, Verdict::Environment);
     assert_eq!(pick_mac.findings[0].id, "dev.refused");
+
+    // `exact check <host>` reports plan-admission refusals with source ranges across ios/macos/android.
+    let unsupported: &[(&str, &[u8])] = &[(
+        "app.contract",
+        b"component App:\n  view:\n    text \"Hello\" user-select=\"none\"\n",
+    )];
+    for cmd in [
+        "exact check ios app.contract",
+        "exact check macos app.contract",
+        "exact check android app.contract",
+    ] {
+        let (checked, _) = run(cmd, unsupported);
+        assert_eq!(checked.verdict, Verdict::Findings, "{cmd}: {checked:?}");
+        let finding = checked
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some("style.user_select"))
+            .unwrap_or_else(|| panic!("{cmd} missing style.user_select: {:?}", checked.findings));
+        let range = finding
+            .range
+            .as_ref()
+            .unwrap_or_else(|| panic!("{cmd} finding must carry a source range: {finding:?}"));
+        assert_eq!(range.line, 3, "{cmd}: {range:?}");
+    }
 }

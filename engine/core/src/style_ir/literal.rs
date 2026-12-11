@@ -151,7 +151,7 @@ pub fn value_in(
         (P::FONT_SIZE, Literal::Str(s)) if s.trim_start().starts_with('-') => {
             names?.id(s).map(V::NamedFont)
         }
-        (P::FONT_SIZE, Literal::Str(s)) if s.ends_with("em") => {
+        (P::FONT_SIZE, Literal::Str(s)) if s.ends_with("em") && !s.ends_with("rem") => {
             let factor = s.strip_suffix("em")?.parse::<f32>().ok()?;
             (factor >= 0. && factor.is_finite()).then(|| V::Factor(factor.to_bits()))
         }

@@ -555,8 +555,8 @@
         "accepts-wrong-base"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    #if DEVELOPMENT && COLOUR_SCOPES\n      if appliesScopes {\n        try snapshot.applyMeasuring(revision, &scopeTraversals)\n      } else {\n        try snapshot.apply(revision)\n      }\n    #else\n      try snapshot.apply(revision)\n    #endif\n    mountedRoots = newRoots\n",
-      "replace": "    #endif\n    if seeded(\"accepts-wrong-base\") && revision.header.whole == 0 {\n      _ = exact_snapshot_seed_base(snapshot.raw, revision.raw)\n    } else {\n      #if DEVELOPMENT && COLOUR_SCOPES\n        if appliesScopes {\n          try snapshot.applyMeasuring(revision, &scopeTraversals)\n        } else {\n          try snapshot.apply(revision)\n        }\n      #else\n        try snapshot.apply(revision)\n      #endif\n    }\n    mountedRoots = newRoots\n"
+      "find": "    #endif\n    #if DEVELOPMENT && COLOUR_SCOPES\n      if appliesScopes {\n        try snapshot.applyMeasuring(revision, &scopeTraversals)\n      } else {\n        try snapshot.apply(revision)\n      }\n    #else\n      try snapshot.apply(revision)\n    #endif\n    if applyTransformOnlyHook(self, revision, revision.header.tables, whole) { return }\n    mountedRoots = newRoots\n",
+      "replace": "    #endif\n    if seeded(\"accepts-wrong-base\") && revision.header.whole == 0 {\n      _ = exact_snapshot_seed_base(snapshot.raw, revision.raw)\n    } else {\n      #if DEVELOPMENT && COLOUR_SCOPES\n        if appliesScopes {\n          try snapshot.applyMeasuring(revision, &scopeTraversals)\n        } else {\n          try snapshot.apply(revision)\n        }\n      #else\n        try snapshot.apply(revision)\n      #endif\n    }\n    if applyTransformOnlyHook(self, revision, revision.header.tables, whole) { return }\n    mountedRoots = newRoots\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -1596,8 +1596,8 @@
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize\n    ) { [weak self, weak view] size in\n",
-      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize\n    ) { [weak self, weak view] size in\n"
+      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy\n    ) { [weak self, weak view] size in\n",
+      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy\n    ) { [weak self, weak view] size in\n"
     },
     {
       "file": "ImageHost.swift",
@@ -1644,8 +1644,8 @@
         "image-duplicate-request"
       ],
       "infrastructure": false,
-      "find": "    if let flight = flights[url] {\n      flight.demands[ticket] = demand\n",
-      "replace": "    if let flight = flights[url] {\n      #if DEVELOPMENT\n        if seed == \"image-duplicate-request\" {\n          requests += 1\n          requestCounts[url.absoluteString, default: 0] += 1\n          session.dataTask(with: url).resume()\n        }\n      #endif\n      flight.demands[ticket] = demand\n"
+      "find": "    if let flight = flights[url] {\n      flight.detached = false\n      flight.lastCacheDemand = (pixels, fit, scale)\n      flight.demands[ticket] = demand\n",
+      "replace": "    if let flight = flights[url] {\n      #if DEVELOPMENT\n        if seed == \"image-duplicate-request\" {\n          requests += 1\n          requestCounts[url.absoluteString, default: 0] += 1\n          session.dataTask(with: url).resume()\n        }\n      #endif\n      flight.detached = false\n      flight.lastCacheDemand = (pixels, fit, scale)\n      flight.demands[ticket] = demand\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1742,8 +1742,8 @@
       "file": "ImageView.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
-      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
+      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
+      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
     },
     {
       "file": "ImageView.swift",
