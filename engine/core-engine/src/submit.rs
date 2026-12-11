@@ -15,6 +15,8 @@ pub(super) struct Receiver {
     #[cfg(all(test, debug_assertions, exact_native))]
     pub held_visits: usize,
     #[cfg(exact_native)]
+    held_text: bool,
+    #[cfg(exact_native)]
     composing: std::collections::BTreeMap<u32, (u32, u32, String)>,
 }
 impl Receiver {
@@ -27,12 +29,15 @@ impl Receiver {
             #[cfg(all(test, debug_assertions, exact_native))]
             held_visits: 0,
             #[cfg(exact_native)]
+            held_text: false,
+            #[cfg(exact_native)]
             composing: Default::default(),
         }
     }
     #[cfg(exact_native)]
-    pub fn has_composing(&self) -> bool {
-        !self.composing.is_empty()
+    /// Compare tables while text is held and once more to release the last overlay.
+    pub fn needs_text_comparison(&self) -> bool {
+        self.held_text || !self.composing.is_empty()
     }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
@@ -44,9 +49,6 @@ impl Receiver {
         session: &Session<DATA, SELECT>,
     ) -> Vec<u32> {
         let mut retired = Vec::new();
-        if self.composing.is_empty() {
-            return retired;
-        }
         for (&node, (generation, _, text)) in &self.composing {
             #[cfg(all(test, debug_assertions))]
             {
@@ -65,6 +67,7 @@ impl Receiver {
         for node in retired {
             self.composing.remove(&node);
         }
+        self.held_text = !self.composing.is_empty();
     }
 }
 
