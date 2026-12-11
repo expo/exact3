@@ -201,6 +201,7 @@ impl Log {
     ) -> io::Result<()> {
         let (offset, bytes) = self.stream.append(at, b);
         self.put(file, io, offset, &bytes)?;
+        drop(bytes);
         seg.logical = at + b.len() as u64;
         let end = seg.logical as usize;
         seg.image.resize(end.max(seg.image.len()), 0);
