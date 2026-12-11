@@ -501,9 +501,9 @@ impl<V: crate::ViewStorage> Session<V> {
         loop {
             let mut out = std::mem::take(&mut self.rules()?.out);
             for event in out.drain(..) {
-                // A saved world can have a full press buffer. Drop each refused
-                // physical press without discarding the releases still owed.
-                if let (true, K::Pressed(name)) = (physical, &event.kind) {
+                // A refused press must not claim the action in the hub or
+                // discard subsequent releases, including during a restore.
+                if let K::Pressed(name) = &event.kind {
                     if let Err(error) = self.queue(event.clone()) {
                         let rules = self.rules()?;
                         rules.let_go(event.player, name);

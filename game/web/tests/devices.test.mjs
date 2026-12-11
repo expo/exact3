@@ -65,7 +65,7 @@ test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', 
   assert.deepEqual(presses.map(kind => kind[0]).sort(), ['act', 'jump']);
 }), 600_000);
 
-test('Grey box Wasm accepts a queued release after a live controller press exceeds the saved limit', () => greyboxSession(({wasm, session, put, gamepadShape, holding}) => {
+function loadFullBuffer({wasm, session, put, gamepadShape}) {
   for (let i = 0; i < 256; i++) {
     put(new TextEncoder().encode('z' + i));
     assert.equal(wasm.devices_action(session, 1), 0);
@@ -77,6 +77,11 @@ test('Grey box Wasm accepts a queued release after a live controller press excee
   put(encode({keys: [], actions: [], buttons: [], pads: [[3, 0]]}, gamepadShape));
   assert.equal(wasm.devices_pad_resume(session), 0);
   assert.equal(wasm.live(session, 0), 0);
+}
+
+test('Grey box Wasm accepts a queued release after a live controller press exceeds the saved limit', () => greyboxSession(game => {
+  loadFullBuffer(game);
+  const {wasm, session, holding} = game;
   for (const down of [1, 0]) {
     wasm.stamp(session, 10 - down);
     assert.equal(wasm.devices_pad_button(session, 3, 1, down), 0);
@@ -88,6 +93,38 @@ test('Grey box Wasm accepts a queued release after a live controller press excee
   assert.equal(wasm.live(session, 34), 0);
   assert.equal(wasm.next_tick(session), 2n);
   assert.deepEqual(holding(), []);
+}), 600_000);
+
+test('Grey box Wasm accepts suspension after consuming each rejected press and the queued focus loss', () => greyboxSession(game => {
+  loadFullBuffer(game);
+  const {wasm, session, holding} = game;
+  for (const button of [0, 1]) {
+    wasm.stamp(session, 9 + button);
+    assert.equal(wasm.devices_pad_button(session, 3, button, 1), 0);
+  }
+  wasm.stamp(session, 11);
+  assert.equal(wasm.devices_focus(session, 0), 0);
+  assert.equal(wasm.clock(session, 3), 1);
+  assert.equal(wasm.clock(session, 3), 1);
+  assert.equal(wasm.clock(session, 3), 0);
+  assert.equal(wasm.live(session, 5000), 0);
+  assert.equal(wasm.next_tick(session), 1n, 'elapsed time while stopped does not advance the world');
+  assert.equal(wasm.live(session, 5017), 0);
+  assert.deepEqual(holding(), []);
+}), 600_000);
+
+test('Grey box Wasm accepts E when a refused East is still physically down', () => greyboxSession(game => {
+  loadFullBuffer(game);
+  const {wasm, session, put, holding} = game;
+  wasm.stamp(session, 9);
+  assert.equal(wasm.devices_pad_button(session, 3, 1, 1), 0);
+  assert.equal(wasm.live(session, 17), 1);
+  assert.equal(wasm.advance(session, 62n), 0);
+  assert.deepEqual(holding(), []);
+  put(new TextEncoder().encode('KeyE'));
+  assert.equal(wasm.devices_key(session, 1), 0);
+  assert.equal(wasm.advance(session, 1n), 0);
+  assert.deepEqual(holding(), [{name: 'Pressed', 0: 'act'}]);
 }), 600_000);
 
 test('Grey box Wasm accepts a live stick release sampled by a delayed keyup in order', () => greyboxSession(async ({wasm, session, holding}) => {
