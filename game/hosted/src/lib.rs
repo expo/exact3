@@ -29,11 +29,7 @@ use exact_game_session::{
 use exact_gpu_device::{
     Command, Handle, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size, Texture,
 };
-use std::{
-    cell::Cell,
-    collections::{BTreeSet, VecDeque},
-    num::NonZeroU32,
-};
+use std::{cell::Cell, collections::VecDeque, num::NonZeroU32};
 
 /// The one view a mount serves.
 pub const VIEW: ViewId = ViewId(0);
@@ -150,7 +146,6 @@ pub struct HostedWorld {
     os_text_bridge: Option<std::sync::Arc<dyn exact_game_host::OsTextBridge>>,
     audio_output: Option<std::sync::Arc<dyn AudioPull>>,
     pending_haptics: VecDeque<WorldHaptic>,
-    joined_pads: BTreeSet<u32>,
     record_seq: u64,
     least_origin: Origin,
     publications: publications::Publications,
@@ -205,7 +200,6 @@ impl HostedWorld {
             os_text_bridge: None,
             audio_output: None,
             pending_haptics: VecDeque::new(),
-            joined_pads: BTreeSet::new(),
             record_seq: 0,
             least_origin: Origin::App,
             publications: publications::Publications::default(),
@@ -489,7 +483,6 @@ impl HostedWorld {
 
     fn deliver_inputs(
         session: &mut Session,
-        joined_pads: &mut BTreeSet<u32>,
         mut focused: bool,
         mut least_origin: Origin,
         post: Option<Post>,
@@ -498,37 +491,10 @@ impl HostedWorld {
         for (_, message) in batch {
             match message {
                 Message::Device {
-                    event: DeviceEvent::Pad(index, Pad::Joined(player)),
-                    ..
-                } => {
-                    if joined_pads.insert(*index) {
-                        session
-                            .device(DeviceEvent::Pad(*index, Pad::Joined(*player)))
-                            .map_err(session_refusal)?;
-                    }
-                }
-                Message::Device {
-                    event: DeviceEvent::Pad(index, Pad::Left),
-                    ..
-                } => {
-                    if joined_pads.remove(index) {
-                        session
-                            .device(DeviceEvent::Pad(*index, Pad::Left))
-                            .map_err(session_refusal)?;
-                    }
-                }
-                Message::Device {
-                    event: DeviceEvent::Pad(index, pad_event),
-                    released: false,
-                } if focused => {
-                    if joined_pads.insert(*index) {
-                        session
-                            .device(DeviceEvent::Pad(*index, Pad::Joined(Player(0))))
-                            .map_err(session_refusal)?;
-                    }
-                    session
-                        .device(DeviceEvent::Pad(*index, *pad_event))
-                        .map_err(session_refusal)?;
+                    event: DeviceEvent::Pad(index, pad),
+                    released,
+                } if matches!(pad, Pad::Joined(_) | Pad::Left) || (focused && !released) => {
+                    session.host_pad(*index, *pad).map_err(session_refusal)?;
                 }
                 Message::Device {
                     event,
@@ -826,7 +792,6 @@ impl World<DeviceEvent> for HostedWorld {
             self.clock.due(c.target.0)
         };
         let session = &mut self.session;
-        let joined_pads = &mut self.joined_pads;
         let post = self.post;
         let absence = self.absence;
         let focus = &mut self.focused;
@@ -841,7 +806,7 @@ impl World<DeviceEvent> for HostedWorld {
         let ticks_executed = Cell::new(0u32);
         let tick = |_, batch: &[_]| {
             let (focus_after, origin_after) =
-                Self::deliver_inputs(session, joined_pads, *focus, *origin, post, batch)?;
+                Self::deliver_inputs(session, *focus, *origin, post, batch)?;
             if let Some(duration) = *returning {
                 let message = match absence {
                     Some(translate) => translate(duration),

@@ -545,6 +545,23 @@ impl<V: crate::ViewStorage> Session<V> {
         }
     }
 
+    /// Hosts may first see a pad through a sample. A replacement can discard a
+    /// queued connection change, so use the session's current connections when
+    /// delivering the sample. Explicit device scripts still use strict `device`.
+    pub fn host_pad(&mut self, index: u32, event: Pad) -> Result<(), Refusal> {
+        self.healthy()?;
+        let joined = self.held().iter().any(|h| h.pad() == Some(index));
+        match event {
+            Pad::Joined(_) if joined => return Ok(()),
+            Pad::Left if !joined => return Ok(()),
+            Pad::Button(..) | Pad::Axis(..) if !joined => {
+                self.device(DeviceEvent::Pad(index, Pad::Joined(Player(0))))?;
+            }
+            _ => {}
+        }
+        self.device(DeviceEvent::Pad(index, event))
+    }
+
     /// Admits physical wheel displacement against one line's distance. Refuses
     /// nonfinite travel and a nonpositive or nonfinite distance while captured.
     pub fn wheel_pixels(&mut self, delta: [f64; 2], distance: f64) -> Result<(), Refusal> {

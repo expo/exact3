@@ -259,15 +259,11 @@ pub fn wheel_scaled(s: &mut Session, delta: [f64; 2], factors: [f64; 2]) -> u32 
 
 /// Opt-in gamepad WASM entry points (`LLP 1226.002 D3`, 0 B linked when unused).
 pub fn pad_join(s: &mut Session, index: u32) -> u32 {
-    let done = admit(s, index, |sh, i| {
-        sh.device(DeviceEvent::Pad(i, Pad::Joined(Player(0))))
-    });
-    s.done(done)
+    pad_sample(s, index, Some(Pad::Joined(Player(0))))
 }
 
 pub fn pad_leave(s: &mut Session, index: u32) -> u32 {
-    let done = admit(s, index, |sh, i| sh.device(DeviceEvent::Pad(i, Pad::Left)));
-    s.done(done)
+    pad_sample(s, index, Some(Pad::Left))
 }
 
 pub fn pad_button(s: &mut Session, index: u32, button: u32, down: bool) -> u32 {
@@ -287,9 +283,7 @@ pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
 
 fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
     let done = match sample {
-        Some(event) => admit(s, (index, event), |sh, (i, pad)| {
-            sh.device(DeviceEvent::Pad(i, pad))
-        }),
+        Some(event) => admit(s, (index, event), |sh, (i, pad)| sh.host_pad(i, pad)),
         None => {
             s.take_stamp();
             Err(refusal::decode_error(invalid(

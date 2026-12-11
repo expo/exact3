@@ -90,6 +90,49 @@ fn standard_pad_up_and_east_reach_the_beacon_like_w_and_e() {
 }
 
 #[test]
+fn loading_between_a_pad_change_and_its_frame_keeps_the_physical_pad_usable() {
+    let mut game = page();
+    assert_eq!(game.save(), 0);
+    let initial = game.output.clone();
+    game.stamp(1.0);
+    assert_eq!(devices::pad_join(&mut game, 7), 0);
+    game.bytes = initial.clone();
+    assert_eq!(game.load(), 0);
+    // The worker reapplies the held stick before the first loaded tick.
+    assert_eq!(
+        devices::pad_axis(&mut game, 7, 1, -1.0),
+        0,
+        "{}",
+        game.message
+    );
+    run(&mut game, 90);
+    assert_eq!(devices::pad_button(&mut game, 7, 1, true), 0);
+    run(&mut game, 1);
+    assert_eq!(lit(&mut game), Some(90));
+    game.stamp(2.0);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    game.bytes = initial;
+    assert_eq!(game.load(), 0);
+    assert_eq!(devices::pad_join(&mut game, 7), 0, "{}", game.message);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    assert_eq!(game.shared().held().len(), 1, "only the bindings");
+}
+
+#[test]
+fn a_refused_load_does_not_swallow_a_pending_pad_release() {
+    let mut game = page();
+    assert_eq!(devices::pad_join(&mut game, 7), 0);
+    assert_eq!(devices::pad_button(&mut game, 7, 0, true), 0);
+    run(&mut game, 1);
+    game.stamp(1.0);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    game.bytes.clear();
+    assert_ne!(game.load(), 0);
+    run(&mut game, 1);
+    assert_eq!(game.shared().held().len(), 1, "only the bindings");
+}
+
+#[test]
 fn invalid_standard_controls_cannot_alias_a_button_or_trigger() {
     let mut game = page();
     assert_eq!(devices::pad_join(&mut game, 0), 0);

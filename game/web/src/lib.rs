@@ -606,19 +606,23 @@ impl Session {
     /// every view.
     #[inline]
     pub fn load(&mut self) -> u32 {
-        self.queued.clear();
         self.pending_stamp = None;
         let done = self.session.load(&self.bytes);
+        if done.is_ok() {
+            self.queued.clear();
+        }
         self.code(done)
     }
     /// [`Session::load`] of a game that supplies content: it resolves from the
     /// source of the world it replaces, which follows the save.
     #[inline]
     pub fn load_supplied(&mut self) -> u32 {
-        self.queued.clear();
         self.pending_stamp = None;
         let with = self.session.with_content(&self.bytes);
         let done = self.session.load(&with);
+        if done.is_ok() {
+            self.queued.clear();
+        }
         self.code(done)
     }
 
