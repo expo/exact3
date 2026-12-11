@@ -270,16 +270,17 @@ fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
     s.done(done)
 }
 
-#[derive(Clone, exact_game_core::Data)]
-struct Physical {
+/// A gamepad page exports this shape as `gamepadShape` in its schema.
+#[derive(Clone, Default, exact_game_core::Data)]
+pub struct Physical {
     #[data(owned)]
-    keys: Vec<String>,
+    pub keys: Vec<String>,
     #[data(owned)]
-    actions: Vec<String>,
+    pub actions: Vec<String>,
     #[data(owned)]
-    buttons: Vec<u32>,
+    pub buttons: Vec<u32>,
     #[data(owned)]
-    pads: Vec<[u32; 2]>,
+    pub pads: Vec<[u32; 2]>,
 }
 
 /// All digital controls form one sample. A key can take over a pad's action.

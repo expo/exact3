@@ -89,18 +89,18 @@ fn standard_pad_up_and_east_reach_the_beacon_like_w_and_e() {
     );
 }
 
-// Match the worker's snapshot of keys, page actions, pointer buttons and pads.
 fn resume(game: &mut exact_game_web::Session, using_key: bool) -> u32 {
     let keys = if using_key {
         vec![String::from("KeyE")]
     } else {
         vec![]
     };
-    game.bytes = data::encode(&keys);
-    game.bytes.extend(data::encode(&Vec::<String>::new()));
-    game.bytes.extend(data::encode(&Vec::<u32>::new()));
     let mask = if using_key { 0 } else { 1 << 1 };
-    game.bytes.extend(data::encode(&vec![[3_u32, mask]]));
+    game.bytes = data::encode(&devices::Physical {
+        keys,
+        pads: vec![[3, mask]],
+        ..Default::default()
+    });
     devices::pad_resume(game)
 }
 

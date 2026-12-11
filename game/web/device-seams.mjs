@@ -169,6 +169,7 @@ export function deviceSeams(sources, game) {
   ] : [];
   const whole = ([id, seam, text]) => [id, game.devices ? seam : sources[id].match(new RegExp(`^ *${seam.replaceAll('*', '\\*')}\\n`, 'm'))?.[0] ?? seam, text];
   if (game.devices) {
+    if (game.gamepad) own.push(['./worker.mjs', 'import { input, argumentsShape', 'import { gamepadShape, input, argumentsShape']);
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
       ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? '\nconst pads = new Map();' : '') + '\nlet chain = Promise.resolve();'],
@@ -179,7 +180,7 @@ export function deviceSeams(sources, game) {
   if (replaced) {
     // The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     ${game.gamepad ? `const sample = {keys: [...physical.Key], actions: [...physical.Action], buttons: [...physical.Button], pads: [...pads].map(([id, pad]) => [id, pad.buttons])};
-    put(encode(sample, {record: [['keys', {seq: 'Str'}], ['actions', {seq: 'Str'}], ['buttons', {seq: 'U32'}], ['pads', {seq: {array: [2, 'U32']}}]]}));
+    put(encode(sample, gamepadShape));
     try { invoke('devices_pad_resume'); } catch (error) { if (wasm.panicked(pointer)) throw error; }
     for (const [id, pad] of pads) for (const [axis, value] of pad.axes) try { invoke('devices_pad_axis', id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }` :
     'for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }'}

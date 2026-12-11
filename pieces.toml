@@ -1066,6 +1066,7 @@ grow = [
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [3, "Enable the four optional page exports and polling for Grey box (LLP 1226.002 D3)."],
+    [4, "Emit the gamepad snapshot descriptor from its Rust record in the Grey box page schema (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1175,6 +1176,7 @@ grow = [
     [-4, "Embed the controller poller and restore physical levels only on opted-in pages (LLP 1226.002 D3)."],
     [15, "Resume connected controllers and their button masks together before restoring stick levels (LLP 1226.002 D3)."],
     [-8, "Share input decoding and resume keys, buttons and page actions together with gamepads (LLP 1226.002 D3)."],
+    [1, "Import the generated gamepad shape only on opted-in pages (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

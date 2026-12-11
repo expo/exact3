@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { games, gateSeams } from '../build.mjs';
-import { encode } from '../wire.mjs';
 import { poll } from '../gamepad.mjs';
 import { devicePage, sources } from './device-harness.mjs';
 import { assertDeviceExports, DEVICE_EXPORTS } from './devices.mjs';
@@ -67,11 +66,13 @@ test('Grey box delivers the poller in its host and other games omit both halves'
     assert.doesNotMatch(built['./host.mjs'], /import\(.+gamepad\.mjs/);
     assert.equal(built['./host.mjs'].includes('getGamepads'), gamepad);
     assert.equal(built['./worker.mjs'].includes('devices_pad_'), gamepad);
+    assert.equal(built['./worker.mjs'].includes('gamepadShape'), gamepad);
   }
 });
 
 async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
+  const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
   const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
   const pads = [null, null, null, pad];
@@ -84,7 +85,7 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
     },
     connect: (built, receive) => gameWorker(mutate(built['./worker.mjs']), {
       refusalSource, flags: {BRIDGE: true, GAMEPAD: true},
-      env: {decode: () => [{player: 0, kind: {name: 'Pressed', 0: 'jump'}}]},
+      env: {gamepadShape, decode: () => [{player: 0, kind: {name: 'Pressed', 0: 'jump'}}]},
       receive(data) {
         // Keep the old generation on the page until the releases have crossed.
         if (data.type === 'pointerWanted') replacements.push(data.world);
@@ -112,8 +113,9 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
     }),
   });
   page.worker.port.env.encode = (value, shape) => {
+    assert.equal(shape, gamepadShape);
     snapshot = value;
-    return encode(value, shape);
+    return [];
   };
   const sample = async () => {
     assert(next, 'page schedules the next pad sample');

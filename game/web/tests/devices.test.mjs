@@ -3,11 +3,51 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
-import { NIGHTLY, games } from '../build.mjs';
+import { NIGHTLY, games, wireMode } from '../build.mjs';
+import { encode } from '../wire.mjs';
 import { cargoArtifact, compilerCache } from '../../scripts/artifact.mjs';
 import { assertDeviceExports, assertNoDeviceRules, assertOneCallDriver, DEVICE_EXPORTS } from './devices.mjs';
 
 const wasmNames = wasm => demangle(inspectWasm(wasm).functions.map(f => f.name));
+
+test('Grey box Wasm accepts the gamepad snapshot encoded from its page schema', async () => {
+  const game = games.greybox;
+  const args = ['--manifest-path', 'game/Cargo.toml', '-p', game.package];
+  const child = Bun.spawn(['cargo', 'run', '--quiet', ...args, '--example', 'schema'], { stdout: 'pipe', stderr: 'inherit' });
+  const schema = await new Response(child.stdout).text();
+  assert.equal(await child.exited, 0);
+  const { gamepadShape, argumentsShape, seed, input } = new Function(schema.replaceAll('export ', '') + '\nreturn {gamepadShape, argumentsShape, seed, input};')();
+  const reader = wireMode(await readFile('game/web/wire.mjs', 'utf8'), true);
+  const decode = new Function(reader.replaceAll('export ', '') + '\nreturn decode;')();
+  const file = await cargoArtifact(['build', ...args, '--lib', '--release', '--target', 'wasm32-unknown-unknown'],
+    { name: game.package.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' });
+  const { instance: { exports: wasm } } = await WebAssembly.instantiate(await readFile(file));
+  assertDeviceExports(game, Object.keys(wasm));
+  const session = wasm.session_new(1, 1n);
+  const put = bytes => {
+    const at = wasm.allocate(session, bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+  };
+  try {
+    put([...encode(game.start({}), argumentsShape), ...encode(seed, 'U64')]);
+    assert.equal(wasm.make(session), 0);
+    assert.equal(wasm.attach(session, 0, 640, 360, 1), 0);
+    assert.equal(wasm.devices_install(session), 0);
+    const sample = { keys: ['KeyE'], actions: ['act'], buttons: [2], pads: [[3, 1]] };
+    const bytes = encode(sample, gamepadShape);
+    put(bytes.slice(0, -2));
+    assert.equal(wasm.devices_pad_resume(session), 1, 'a truncated pad mask must fail');
+    put(bytes);
+    assert.equal(wasm.devices_pad_resume(session), 0);
+    assert.equal(wasm.advance(session, 1n), 0);
+    assert.equal(wasm.bridge_holding(session), 0);
+    const held = new Uint8Array(wasm.memory.buffer, wasm.output(session), wasm.output_len(session));
+    const presses = decode(held, {seq: input}).filter(e => e.kind.name === 'Pressed');
+    assert.deepEqual(presses.map(e => e.kind[0]).sort(), ['act', 'jump']);
+  } finally {
+    wasm.session_free(session);
+  }
+}, 600_000);
 
 // Each game's page under the pinned nightly and under stable, by name, where its
 // delivery build leaves its named wasm.
