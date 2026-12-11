@@ -67,6 +67,11 @@ impl Snapshot {
         self.items.get(&node)
     }
 
+    /// Scene roots in structural order, including covered entries.
+    pub fn roots(&self) -> &[u32] {
+        &self.roots
+    }
+
     /// The node's parent; none for a root.
     pub fn parent(&self, node: u32) -> Option<u32> {
         self.parents.get(&node).copied()
