@@ -1019,6 +1019,19 @@ impl Session {
         gesture_updates: &[(u32, String)],
         removed_gestures: &[u32],
     ) {
+        // The engine reads every identifier in the scene, so ask only for a delta that writes one.
+        let writes_ids = (node_entries.iter()).any(|&(_, mask)| mask & MASK_META_STR != 0);
+        #[cfg(all(exact_native, exact_dialogs))]
+        let writes_ids = writes_ids || !self.dialogs.hidden_roots.is_empty();
+        if writes_ids {
+            let mut fresh = HashMap::new();
+            let next = (self.engine).test_identifiers(self.test_id_cursor, |_, id, name| {
+                fresh.insert(id, name.to_owned());
+            });
+            if let Some(cursor) = next {
+                (self.test_id_cursor, self.test_ids) = (Some(cursor), fresh);
+            }
+        }
         let host_dark = self.dark;
         #[cfg(test)]
         let ignore_colour_scope = self.seed_ignore_colour_scope;

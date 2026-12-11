@@ -6,7 +6,6 @@
 
 use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
-use std::collections::HashMap;
 
 /// Publication lifecycle held by [`Session`] (`P12`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -259,18 +258,6 @@ impl Session {
             }
             return None;
         };
-        {
-            let mut fresh = HashMap::new();
-            let next = self
-                .engine
-                .test_identifiers(self.test_id_cursor, |_, id, name| {
-                    fresh.insert(id, name.to_owned());
-                });
-            if let Some(cursor) = next {
-                self.test_id_cursor = Some(cursor);
-                self.test_ids = fresh;
-            }
-        }
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {

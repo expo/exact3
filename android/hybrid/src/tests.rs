@@ -293,12 +293,17 @@ component App
         .find_map(|root| find_pressable(session.snapshot(), root))
         .expect("pressable button");
     let rev = session.snapshot().header.revision;
+    let identifiers = session.test_id_cursor;
     assert!(session.press(rev, btn.0, btn.1, 10));
     let compact = session
         .take_and_acknowledge_delta()
         .expect("compact delta")
         .to_vec();
     assert_eq!(compact[12], 0, "incremental delta");
+    assert_eq!(
+        session.test_id_cursor, identifiers,
+        "a delta that writes no identifier reads none"
+    );
 
     session.seed_force_full_delta = true;
     let rev2 = session.snapshot().header.revision;
@@ -307,6 +312,7 @@ component App
         .take_and_acknowledge_delta()
         .expect("seeded full delta")
         .to_vec();
+    assert_ne!(session.test_id_cursor, identifiers);
     assert!(
         compact.len() < full.len(),
         "compact bitmask delta ({}) must be smaller than seeded full delta ({})",
