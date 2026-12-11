@@ -1066,6 +1066,7 @@ grow = [
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [6, "Resolve the standalone checker through the engine link and validate page content directories (LLP 1183.009 O4)."],
     [23, "Hold the linked engine to its line and exclude overlapping builds until the page consumes its content (LLP 1183.009 O2, O4)."],
+    [20, "Refuse file handles when a page has no asset source for its look rows (LLP 1183.006 B2)."],
 ]
 
 [[piece]]

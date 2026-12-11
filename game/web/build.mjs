@@ -639,7 +639,7 @@ async function buildPage(argv, game, place) {
     const check = [...cargo, place.checker, '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--', description, join(game.dir, game.looks ?? game.assets)];
     const constants = resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-constants.rs`);
     if (game.looks) check.push('--look-package', lookPkg, '--look-rust', constants, ...(development ? ['--looks', join(dist, 'looks')] : []));
-    if (from) check.push('--assets', from, cache);
+    check.push(...(from ? ['--assets', from, cache] : ['--no-assets']));
     await run(check, native, true).catch(e => { throw fix ? new Error(`${e.message}: ${fix}`) : e; });
     if (game.looks) {
       const key = lookPkg.replaceAll('-', '_').toUpperCase(), bytes = await readFile(description);

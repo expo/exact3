@@ -208,12 +208,16 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   assert.throws(() => build('--development'), /picture\.scene:9:/);
   writeFileSync(scene, text.replace('art/keeper.png', 'art/absent.png'));
   assert.throws(() => build('--development'), /picture\.scene:9:.*A-missing.*absent\.png/);
+  const page = join(dir, 'page.mjs'), normal = read(page);
+  writeFileSync(page, normal.replace("assets: 'artwork',", ''));
+  assert.throws(() => build('--development'), /picture\.scene:9:.*absent\.png.*requires an asset directory/);
+  writeFileSync(page, normal);
   writeFileSync(scene, text);
   const picture = join(dir, 'artwork/art/keeper.png'), png = readFileSync(picture);
   rmSync(picture);
   assert.throws(() => build('--development'), /names `art\/keeper\.png`, and there is no such file/);
   writeFileSync(picture, png);
-  const page = join(dir, 'page.mjs'), normal = read(page), probe = join(dir, 'examples/probe.rs');
+  const probe = join(dir, 'examples/probe.rs');
   writeFileSync(page, normal.replace('keys: {},', "keys: {}, check: { example: 'probe', wasm: 'probe.wasm' },"));
   writeFileSync(probe, 'fn main() {}');
   assert.throws(() => build('--development', '--check'), /check example probe.*content export/);
