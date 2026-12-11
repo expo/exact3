@@ -309,14 +309,6 @@ extension ImageLoader.Flight {
     return trackedPriority
   }
 
-  func setEffectivePriority(_ priority: ImagePriority) {
-    lock.lock()
-    trackedPriority = priority
-    let t = task
-    lock.unlock()
-    t?.priority = priority.taskPriority
-  }
-
   func currentRevalidating() -> ImageDiskCache.CachedEntry? {
     lock.lock()
     defer { lock.unlock() }
@@ -434,7 +426,6 @@ extension ImageLoader {
   ) {
     fetchLock.lock()
     if !flight.isCancelled() {
-      flight.networkPending = true
       pendingNetworkFetches.append((url, flight, revalidating))
     }
     fetchLock.unlock()
@@ -452,28 +443,17 @@ extension ImageLoader {
     while true {
       fetchLock.lock()
       pendingNetworkFetches.removeAll { $0.1.isCancelled() }
-      guard activeNetworkFetches < maxConcurrentNetworkFetches, !pendingNetworkFetches.isEmpty
+      // Break priority ties by the newest queue position.
+      guard activeNetworkFetches < maxConcurrentNetworkFetches,
+        let (priority, bestIdx) = pendingNetworkFetches.indices.lazy.map({ i in
+          (self.pendingNetworkFetches[i].1.currentTrackedPriority(), i)
+        }).max(by: <),
+        priority == .visible || activeNetworkFetches < maxConcurrentLookaheadFetches
       else {
         fetchLock.unlock()
         return
       }
-      var bestIdx = 0
-      var bestPrio = pendingNetworkFetches[0].1.currentTrackedPriority()
-      for i in 1..<pendingNetworkFetches.count {
-        let p = pendingNetworkFetches[i].1.currentTrackedPriority()
-        if p >= bestPrio {
-          bestPrio = p
-          bestIdx = i
-        }
-      }
-      let limit =
-        bestPrio >= .visible ? maxConcurrentNetworkFetches : maxConcurrentLookaheadFetches
-      guard activeNetworkFetches < limit else {
-        fetchLock.unlock()
-        return
-      }
       let (url, flight, revalidating) = pendingNetworkFetches.remove(at: bestIdx)
-      flight.networkPending = false
       guard
         let task = flight.attachTaskIfLive(
           revalidating: revalidating,
@@ -695,13 +675,7 @@ extension ImageLoader {
     guard let flight = flights[url], let demand = flight.demands[ticket],
       demand.priority != priority
     else { return }
-    flight.demands[ticket] = Demand(
-      pixels: demand.pixels, fit: demand.fit, scale: demand.scale, priority: priority,
-      done: demand.done)
-    let nextPriority = flight.effectivePriority
-    flight.setEffectivePriority(nextPriority)
-    if let jobId = flight.decodeJobId {
-      scheduler.updatePriority(jobId, to: nextPriority)
-    }
+    flight.demands[ticket]?.priority = priority
+    refreshPriority(flight)
   }
 }
