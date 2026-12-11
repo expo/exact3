@@ -1067,6 +1067,7 @@ grow = [
     [6, "Resolve the standalone checker through the engine link and validate page content directories (LLP 1183.009 O4)."],
     [23, "Hold the linked engine to its line and exclude overlapping builds until the page consumes its content (LLP 1183.009 O2, O4)."],
     [20, "Refuse file handles when a page has no asset source for its look rows (LLP 1183.006 B2)."],
+    [57, "Share the locked description, checker and look constants across game builds (LLP 1183.009 O4)."],
 ]
 
 [[piece]]
@@ -1177,6 +1178,7 @@ grow = [
     [3, "Refuse a pictured game with no configured asset directory before startup (LLP 1183.006 B6)."],
     [2, "Reject development look exports without their authored rows (LLP 1183.009 O4)."],
     [5, "Check supplied-content framing and require the same content exports from check modules (LLP 1183.006 B6)."],
+    [-36, "Move the content check and Cargo runner to the shared game build code (LLP 1183.009 O4)."],
 ]
 
 [[piece]]
