@@ -10,6 +10,28 @@ use exact_game_playtest::{handle_json_line, NoopAdapter, PlaytestSession};
 use serde_json::{json, Value};
 
 #[test]
+fn seeded_sibling_checkpoint_exports_its_own_turn() {
+    let mut session =
+        PlaytestSession::<Drift, _>::new(Args::default(), SEED, IDENTITY, NoopAdapter).unwrap();
+    session.save_checkpoint("root").unwrap();
+    session.press(exact_game_core::Player(0), "right").unwrap();
+    let right = session.step(1).unwrap().world_hash;
+    session.save_checkpoint("right").unwrap();
+    let expected = session.export_capsule_bytes().unwrap();
+
+    session.restore_checkpoint("root").unwrap();
+    session.press(exact_game_core::Player(0), "left").unwrap();
+    assert_ne!(session.step(1).unwrap().world_hash, right);
+    let left = session.export_capsule_bytes().unwrap();
+    session.restore_checkpoint("right").unwrap();
+    let restored = session.export_capsule_bytes().unwrap();
+    let report = session.compare_capsule_bytes(&left, &restored).unwrap();
+    assert_eq!(report.first_divergence_tick, Some(0));
+    assert_eq!(report.final_hash, right);
+    assert!(restored == expected);
+}
+
+#[test]
 fn seeded_reversed_steering_is_located_even_after_the_worlds_rejoin() {
     let args = Args {
         bodies: 4,

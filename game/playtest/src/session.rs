@@ -15,6 +15,7 @@ use exact_game_core::{
 use exact_game_data::OrderedMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ActivePointer {
@@ -34,7 +35,7 @@ struct CheckpointSlot<A> {
     checkpoint: Checkpoint,
     pub(crate) adapter: A,
     settings: Settings,
-    input_log_len: usize,
+    input_log: Rc<Vec<RecordedInput>>,
     total_ticks_run: u64,
     active_pointers: BTreeMap<(u8, u32), ActivePointer>,
     active_gestures: BTreeMap<u8, GestureLease>,
@@ -53,7 +54,7 @@ pub struct PlaytestSession<G: Game, A: PlaytestAdapter<G>> {
     pub(crate) adapter: A,
     pub(crate) max_step_budget: u64,
     max_checkpoints: usize,
-    pub(crate) input_log: Vec<RecordedInput>,
+    pub(crate) input_log: Rc<Vec<RecordedInput>>,
     pub(crate) total_ticks_run: u64,
     events_ring: Vec<(Tick, String)>,
     dropped_events: u64,
@@ -98,7 +99,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             adapter,
             max_step_budget: DEFAULT_MAX_STEP_BUDGET,
             max_checkpoints: MAX_CHECKPOINTS,
-            input_log: Vec::new(),
+            input_log: Rc::default(),
             total_ticks_run: 0,
             events_ring: Vec::new(),
             dropped_events: 0,
@@ -342,15 +343,13 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             return Ok(());
         }
         let cp = self.sim.checkpoint();
-        let prior_log_len = self.input_log.len();
         let enqueue = self.sim.tick();
         #[cfg_attr(not(test), allow(clippy::unused_enumerate_index))]
-        for (_idx, event) in events.into_iter().enumerate() {
+        for (_idx, event) in events.iter().enumerate() {
             #[cfg(test)]
             if self.seed_fail_admit_at == Some(_idx) {
                 self.seed_fail_admit_at = None;
                 let _ = self.sim.restore(&cp);
-                self.input_log.truncate(prior_log_len);
                 self.looks_dirty = true;
                 return Err(PlaytestError::InputRefused(format!(
                     "seeded mid-sequence admit refusal at event {_idx}"
@@ -358,12 +357,15 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             }
             if let Err(e) = self.sim.input(event.clone()) {
                 let _ = self.sim.restore(&cp);
-                self.input_log.truncate(prior_log_len);
                 self.looks_dirty = true;
                 return Err(PlaytestError::InputRefused(format!("{e:?}")));
             }
-            self.input_log.push(RecordedInput { enqueue, event });
         }
+        Rc::make_mut(&mut self.input_log).extend(
+            events
+                .into_iter()
+                .map(|event| RecordedInput { enqueue, event }),
+        );
         Ok(())
     }
 
@@ -384,7 +386,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             checkpoint: self.sim.checkpoint(),
             adapter: self.adapter.clone(),
             settings: self.settings,
-            input_log_len: self.input_log.len(),
+            input_log: self.input_log.clone(),
             total_ticks_run: self.total_ticks_run,
             active_pointers: self.active_pointers.clone(),
             active_gestures: self.active_gestures.clone(),
@@ -406,7 +408,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         #[cfg(not(debug_assertions))]
         let skip_trunc = false;
         if !skip_trunc {
-            self.input_log.truncate(slot.input_log_len);
+            self.input_log = slot.input_log.clone();
         }
         self.adapter = slot.adapter.clone();
         self.settings = slot.settings;
@@ -438,7 +440,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             arguments: self.args_bytes.clone(),
             seed: self.seed,
             identity: self.identity,
-            inputs: self.input_log.clone(),
+            inputs: self.input_log.to_vec(),
             pins: vec![RecordedPin {
                 tick: self.sim.tick(),
                 input_cursor: self.input_log.len() as u64,

@@ -1253,6 +1253,7 @@ grow = [
     [62, "Replay two playtest capsules and report the earliest differing state or input frames in Drift (LLP 1226.003 D1)."],
     [47, "Show the first changed input event within 4 KiB and compare replay digests only at matching tick boundaries (LLP 1183.001 A18)."],
     [-18, "Share the core's bounded value comparison between saved fields and input events (LLP 1183.001 A18)."],
+    [2, "Restore the recorded inputs of each playtest checkpoint across sibling branches (LLP 1183.027)."],
 ]
 
 [[piece]]
