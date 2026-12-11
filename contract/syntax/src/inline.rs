@@ -705,7 +705,8 @@ struct Fill {
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
-    provides: Vec<(String, Expr)>,
+    /// The caller's providers remain below the callee's on the stack.
+    provider_depth: usize,
     outer: Option<Rc<Fill>>,
     instance: u32,
     /// The use site's component path: a use in the fill is that site's.
@@ -770,37 +771,28 @@ fn inline_fill(
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
-    match ctx.fill.clone() {
-        Some(fill) => {
-            let slot_nodes = match slot_name {
-                None => Some(fill.nodes.as_slice()),
-                Some(name) => fill.named.get(name).map(Vec::as_slice),
-            };
-            if let Some(slot_nodes) = slot_nodes {
-                let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
-                let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
-                let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
-                let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-                let mut site =
-                    Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
-                let nodes = inline_nodes(slot_nodes, &mut site, ctx);
-                ctx.provides = provides;
-                ctx.fill = outer_fill;
-                ctx.instance = outer_instance;
-                ctx.path = outer_path;
-                out.extend(nodes?);
-            }
-        }
-        None => {
-            let msg = match slot_name {
-                None => "`children` belongs in a component that declares `slot`".to_string(),
-                Some(name) => {
-                    format!("`@{name}` belongs in a component that declares `slot {name}`")
-                }
-            };
-            ctx.refuse("syntax-children-without-slot", msg, span);
-        }
-    }
+    let Some(fill) = ctx.fill.clone() else {
+        let msg = match slot_name {
+            None => "`children` belongs in a component that declares `slot`".to_string(),
+            Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
+        };
+        ctx.refuse("syntax-children-without-slot", msg, span);
+        return Ok(());
+    };
+    let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
+        return Ok(());
+    };
+    let hidden = ctx.provides.split_off(fill.provider_depth);
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
+    let body = inline_nodes(nodes, &mut site, ctx);
+    ctx.provides.extend(hidden);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.path = outer_path;
+    out.extend(body?);
     Ok(())
 }
 

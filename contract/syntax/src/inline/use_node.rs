@@ -158,19 +158,14 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
     let mut default_nodes = Vec::new();
     let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
     for ch in children {
-        if let Node::Section {
-            name,
-            body: sec_children,
-            ..
-        } = ch
-        {
+        if let Node::Section { name, body, .. } = ch {
             named
                 .entry(name.clone())
                 .or_default()
-                .extend(sec_children.iter().cloned());
-            continue;
+                .extend_from_slice(body);
+        } else {
+            default_nodes.push(ch.clone());
         }
-        default_nodes.push(ch.clone());
     }
     (default_nodes, named)
 }
@@ -752,7 +747,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             named,
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
-            provides: ctx.provides.clone(),
+            provider_depth: ctx.provides.len(),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             path: ctx.path.clone(),

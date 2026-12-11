@@ -107,13 +107,23 @@ component Counted
 
 #[test]
 fn an_inject_read_twice_in_one_binding_is_evaluated_once() {
+    // Only the fill sees the range. The next sibling reads the wrapper's list.
     let calls = range_calls(
         r#"component App
   state n = 3
   provide
     values = range(n)
   view
-    Counted()
+    Wrapper()
+      Counted()
+component Wrapper
+  slot
+  provide
+    values = []
+  view
+    column
+      children
+      Counted()
 component Counted
   inject
     values: number[]
