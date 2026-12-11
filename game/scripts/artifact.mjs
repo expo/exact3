@@ -42,9 +42,9 @@ export async function cargoArtifact(args, selection, { cwd, env = {}, inherit = 
 export const compilerCache = (target, kind) => join(target, `compiler-${kind}`);
 
 /** Builds the page's module and keeps the compiler bytes used by its delivery link checks. */
-export async function pageWasm(args, pkg, example, env, keep) {
+export async function pageWasm(args, pkg, example, env, keep, cwd) {
   const name = example ?? pkg.replaceAll('-', '_'), kind = example ? 'example' : 'cdylib';
-  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { env, inherit: false });
+  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { cwd, env, inherit: false });
   if (keep) {
     const dir = compilerCache(env.CARGO_TARGET_DIR, kind);
     await mkdir(dir, { recursive: true });

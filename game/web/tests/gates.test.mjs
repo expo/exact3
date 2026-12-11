@@ -27,7 +27,8 @@ test('page Cargo sees only the selected toolchain, even under an ambient nightly
   try {
     const row = { reason: 'compiler-artifact', target: { name: 'game', kind: ['cdylib'] }, filenames: ['game.wasm'] };
     await writeFile(join(dir, 'cargo'), `#!/bin/sh
-echo "$RUSTUP_TOOLCHAIN" >> "$LOG"
+test "$PWD" -ef "$PROJECT" || exit 2
+echo "$RUSTUP_TOOLCHAIN" >> "$PROJECT/calls"
 echo '${JSON.stringify(row)}'
 `, { mode: 0o755 });
     const child = Bun.spawnSync([process.execPath, '-e', `
@@ -35,11 +36,11 @@ echo '${JSON.stringify(row)}'
       import { toolchainEnv } from './game/web/build.mjs';
       for (const nightly of [false, true]) {
         const { wasm } = toolchainEnv({ nightly, name: 'nightly-selected' }, process.env);
-        await pageWasm(['build'], 'game', null, wasm, false);
+        await pageWasm(['build'], 'game', null, wasm, false, process.env.PROJECT);
       }
-    `], { env: { ...process.env, PATH: dir + ':' + process.env.PATH, LOG: join(dir, 'log'), RUSTUP_TOOLCHAIN: 'nightly' } });
+    `], { env: { ...process.env, PATH: dir + ':' + process.env.PATH, PROJECT: dir, RUSTUP_TOOLCHAIN: 'nightly' } });
     assert.equal(child.exitCode, 0, child.stderr.toString());
-    assert.equal(await readFile(join(dir, 'log'), 'utf8'), '\nnightly-selected\n');
+    assert.equal(await readFile(join(dir, 'calls'), 'utf8'), '\nnightly-selected\n');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

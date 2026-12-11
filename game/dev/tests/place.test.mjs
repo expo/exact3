@@ -45,7 +45,7 @@ test('a direct content build refuses a different engine before opening its outpu
   const engine = scratchEngine(join(root.dir, 'linked')), dir = join(root.dir, 'with-link');
   scaffold({ engine, dir, lock: copiedLock, ...scratched });
   const game = { dir, own: true, wasm: 'with_link', assets: 'pictures' };
-  await assert.rejects(withPageContent(game, placeOf(game, ENGINE_RECORD), () => assert.fail('started')), /linked engine.*fix:/);
+  await assert.rejects(withPageContent(game, placeOf(game, ENGINE_RECORD), () => assert.fail('started')), /linked engine.*fix:.*game\/web\/build.mjs/);
 });
 
 test('another page build cannot replace content in use, and a refusal releases the directory', async () => {

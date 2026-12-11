@@ -453,9 +453,9 @@ export function assertCompilerLinks(bytes, { game, kind, sidecar = {}, heard = f
   if (!heard && !WebAssembly.Module.exports(new WebAssembly.Module(bytes)).some(e => e.name === 'messages_attach')) assertNoDeliveryQueue(game.name, names);
   assertTierLinks(game, links.rows);
 }
-const run = async (args, env, includeReport = false) => {
+const commandsFrom = cwd => async (args, env, includeReport = false) => {
   assert(['cargo', 'rustc'].includes(args[0]), 'plain exports: no binding generator');
-  const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? '4' } });
+  const child = Bun.spawn(args, { cwd, stdout: 'pipe', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? '4' } });
   const text = (await new Response(child.stdout).text()).trim();
   assert.equal(await child.exited, 0, includeReport ? [args.join(' '), text].join('\n') : args.join(' '));
   return text;
@@ -570,16 +570,19 @@ async function buildPage(argv, game, place) {
   // The content lock covers the build through publication, including the checker output and constants, in 5 build lines.
   // Verifying the bake list and asset bytes against the files on disk adds 10 build lines.
   // Checking the content exports that page startup calls adds 10 build lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10];
+  // Running native and Wasm Cargo in the directory checked for standalone configuration adds 3 build lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10 + 3];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
   const toolchain = development ? { name: 'stable', nightly: false, kind: null } : selectToolchain(argv, process.env);
   if (!development) await resolveOptimizer(); // Before anything is compiled: a delivery with no pinned optimizer is refused here.
-  const { native, wasm: base } = toolchainEnv(toolchain, cargoEnv({ ...game, dir: resolve(game.dir) }));
+  if (game.own) game = { ...game, dir: resolve(game.dir) };
+  const cwd = game.own ? game.dir : undefined, run = commandsFrom(cwd);
+  const { native, wasm: base } = toolchainEnv(toolchain, cargoEnv(game));
   const stable = await run(['rustc', '--version'], native);
   assert(!stable.includes('nightly'), `native commands run on ${stable}; fix: pin a stable compiler in rust-toolchain.toml`);
-  const probe = Bun.spawnSync(['rustc', '--version'], { env: base, stderr: 'pipe' });
+  const probe = Bun.spawnSync(['rustc', '--version'], { cwd, env: base, stderr: 'pipe' });
   assert(probe.exitCode === 0, `toolchain ${toolchain.name} is not installed; fix: rustup toolchain install ${toolchain.name} --profile minimal --component rust-src --component llvm-tools`);
   toolchain.version = probe.stdout.toString().trim();
   await mkdir(dist, { recursive: true });
@@ -611,7 +614,7 @@ async function buildPage(argv, game, place) {
   const speed = (process.env.EXACT_GAME_WEB_SPEED ?? '').split(',').filter(Boolean).map(p => p.split(':'));
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
-  const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', place.manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development);
+  const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', place.manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development, cwd);
   const assetFiles = [];
   const description = (game.looks || game.assets) && resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (description) {
@@ -810,7 +813,7 @@ async function buildPage(argv, game, place) {
   if (!development) assertKindCeilings(kinds, game.allowances?.[toolchain.kind]);
   const recordKind = recordKindFor(game, toolchain.kind);
   const ledgerKind = !game.own && toolchain.kind && (game.record?.[toolchain.kind] ?? `${game.name}-${toolchain.kind}`), wasmLedger = ledger(named, accounting, names);
-  const recordCommand = place.command ?? `bun game/web/build.mjs --game ${game.name}${argv.includes('--store') ? ' --check --store' : ''}${toolchain.name === NIGHTLY ? '' : ` --toolchain ${toolchain.name}`} --record`;
+  const recordCommand = place.command ?? `bun game/web/build.mjs --game ${game.own ? JSON.stringify(game.dir) : game.name}${argv.includes('--store') ? ' --check --store' : ''}${toolchain.name === NIGHTLY ? '' : ` --toolchain ${toolchain.name}`} --record`;
   const recording = argv.includes('--record') && recordKind && !seed;
   const records = place.records();
   const at = argv.indexOf('--record-allowance'), tierAllowance = at < 0 ? undefined : { bytes: Number(argv[at + 1]), for: argv[at + 2] };

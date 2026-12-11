@@ -15,7 +15,7 @@ export async function withPageContent(game, place, build) {
   if (game.own) {
     const project = readGame(game.dir), engine = realpathSync(resolve(import.meta.dir, '../..'));
     assert(existsSync(place.checker) && realpathSync(project.engine) === engine && realpathSync('.') === engine,
-      `${game.dir} needs its linked engine for the checker and the page; fix: run ./game ship from the game directory`);
+      `${game.dir} needs its linked engine for the checker and the page; fix: from the linked engine checkout run bun game/web/build.mjs --game ${JSON.stringify(project.dir)} --development`);
     holds(project);
     sourced(project, resolvedPackages(project));
   }
@@ -62,7 +62,7 @@ export function placeOf(game, engineRecord) {
     scratch: join(dir, 'target'), target: (_, nightly) => join(dir, 'target', nightly ? `web-${nightly}` : 'web'),
     record, records: () => existsSync(record) ? rows(record)() : {}, appended: grown(record),
     // The game's sources, and the engine's through its link, are named from one root wherever the game is checked out.
-    remap: [`--remap-path-prefix=${dir}=/game`], command: './game ship',
+    remap: [`--remap-path-prefix=${dir}=/game`], command: game.looks || game.assets ? null : './game ship',
   };
 }
 
