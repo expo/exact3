@@ -130,6 +130,33 @@ fn rejected_hash_stays_rejected_and_cannot_deliver() {
 }
 
 #[test]
+fn seeded_boundary_panic_reports_the_tick_that_was_running() {
+    use exact_game_core::{Game, Input, Registration, World};
+    use exact_game_drift::interactive::Held;
+
+    struct BoundaryPanic;
+    impl Game for BoundaryPanic {
+        type Args = u32;
+        fn registration() -> Registration {
+            Quiet::registration().capability_with_boundary(
+                None,
+                |_| Box::<Held>::default(),
+                |_, world| assert_ne!(world.tick(), Tick(3), "seeded boundary panic"),
+            )
+        }
+        fn setup(_: &mut World, _: &u32) {}
+        fn tick(_: &mut World, _: &Input, _: &u32) {}
+    }
+
+    let capsule = quiet(4, None, true, 9);
+    let mut replay = Replay::open::<BoundaryPanic>(&capsule, Identity::default()).unwrap();
+    let error = replay.step_to(Tick(4)).unwrap_err();
+    assert_eq!(error.code(), "E0980");
+    assert!(error.to_string().contains("at tick 2"), "{error}");
+    assert_eq!(replay.sim().tick(), Tick(2));
+}
+
+#[test]
 fn caught_panic_replaces_the_poisoned_simulation() {
     let c = quiet(4, Some(2), true, 9);
     let mut r = Replay::open::<Panics>(&c, Identity::default()).unwrap();
