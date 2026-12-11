@@ -130,6 +130,7 @@ extension SessionView {
         resetRecycledImage(old, view)
         resetRecycledScroll(old, view)
         resetRecycledButton(view)
+        resetRecycledSelectHook(self, view)
         resetRecycledVector(old, view)
         resetRecycledInput(old, view)
         keptView = view
@@ -195,3 +196,5 @@ private func resetRecycledMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 private func resetRecycledBoxShadow<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func resetPooledLayerScope<T>(_ layer: T) {}
+
+@inline(__always) private func resetRecycledSelectHook<T: UIView>(_: T, _: UIView) {}

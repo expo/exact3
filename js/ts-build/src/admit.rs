@@ -61,7 +61,7 @@ fn decode_line_origins(
     map: &str,
     lines: &[&str],
     inputs: &[&str],
-) -> Result<Vec<ModuleOrigin>, BuildError> {
+) -> Result<(Vec<ModuleOrigin>, Vec<Option<crate::Location>>), BuildError> {
     use ModuleOrigin::{AppAuthored, NodeModules};
     let map: SourceMap = serde_json::from_str(map).map_err(|_| malformed_map())?;
     if map.version != 3 {
@@ -84,6 +84,7 @@ fn decode_line_origins(
         .map(|path| inputs.get(path.as_str()).copied().ok_or_else(malformed_map))
         .collect::<Result<Vec<_>, _>>()?;
     let mut hints = vec![None; lines.len()];
+    let mut locs: Vec<Option<crate::Location>> = vec![None; lines.len()];
     let mut offsets = [0; 5];
     for (line, segments) in map.mappings.split(';').enumerate() {
         if segments.is_empty() {
@@ -104,6 +105,15 @@ fn decode_line_origins(
             if *hint != Some(AppAuthored) {
                 *hint = Some(origin);
             }
+            if fields >= 4 && locs[line].is_none() {
+                if let Some(file) = map.sources.get(offsets[1] as usize) {
+                    locs[line] = Some(crate::Location {
+                        file: std::path::PathBuf::from(file),
+                        line: (offsets[2] as u32) + 1,
+                        col: (offsets[3] as u32) + 1,
+                    });
+                }
+            }
         }
     }
     let mut next = AppAuthored;
@@ -119,7 +129,7 @@ fn decode_line_origins(
         })
         .collect();
     let mut prev = AppAuthored;
-    Ok(hints
+    let resolved = hints
         .into_iter()
         .zip(lines)
         .zip(next.into_iter().rev())
@@ -133,7 +143,8 @@ fn decode_line_origins(
             });
             prev
         })
-        .collect())
+        .collect();
+    Ok((resolved, locs))
 }
 
 pub fn admit_bundle_with_origins(
@@ -143,7 +154,7 @@ pub fn admit_bundle_with_origins(
     grants: GrantedCapabilities,
 ) -> Result<(String, bool, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
-    let origins = decode_line_origins(sourcemap_json, &lines, immediate_inputs)?;
+    let (origins, locs) = decode_line_origins(sourcemap_json, &lines, immediate_inputs)?;
     let mut counts = AdmitCounts {
         sourcemap_lines: lines.len(),
         ..Default::default()
@@ -152,11 +163,28 @@ pub fn admit_bundle_with_origins(
     let (mut i, mut byte_off) = (0, 0);
     let raw_fail = |tag: &str, f: &exact_js_admit::Finding, base: usize| {
         let l = base + f.line.max(1);
+        let loc = locs.get(l.saturating_sub(1)).and_then(|x| x.clone());
+        let where_str = match &loc {
+            Some(src) => format!(
+                "{}:{}:{} (bundle line {l})",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            None => format!("bundle line {l}"),
+        };
+        let hint = if f.symbol == "[<dynamic>]" {
+            "; use `switch`/`if` or `Map.get(...)` instead of dynamic object key indexing (`obj[key]`), or `.at(i)` for array lookup"
+        } else {
+            ""
+        };
         let msg = format!(
-            "JS admission refused `{}` in {tag} at bundle line {l}: {}",
+            "JS admission refused `{}` in {tag} at {where_str}: {}{hint}",
             f.symbol, f.reason
         );
-        BuildError::new("contract-ts-admission", msg)
+        let mut err = BuildError::new("contract-ts-admission", msg);
+        err.location = loc;
+        err
     };
     while i < lines.len() {
         let (origin, start_line, start_byte) = (origins[i], i, byte_off);

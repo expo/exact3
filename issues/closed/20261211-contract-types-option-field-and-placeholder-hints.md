@@ -1,6 +1,7 @@
 # Contract compiler omits actionable diagnostics for `placeholder` (`has no empty value`) and `option<T>` field access on mutation replies
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added actionable `match` unwrap hints when field access targets `option<Record>` in `contract/types/src/lib.rs` and named the offending field/type in `contract/types/src/placeholder.rs::missing_zero_detail`. Verified by `option_record_field_access_and_placeholder_zero_give_actionable_hints`.
 **Systems:** contract/types (`placeholder.rs`, `checks.rs`), contract/lower
 **Author:** audit
 **Date:** 2026-12-11

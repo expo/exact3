@@ -1328,3 +1328,97 @@ component App:
     );
     assert!(!bad_out.exists(), "refused build must not publish output");
 }
+
+#[test]
+fn static_web_surfaces_width_padding_warning_and_admits_readonly_search_param_resource() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Layout warning: width="100%" + padding without box-sizing="border-box" emits layout_warnings note.
+    let warn_app = tmp.path().join("warn-app");
+    let warn_out = tmp.path().join("warn-dist");
+    write(
+        &warn_app,
+        "app.json",
+        r#"{"name":"Warn","lang":"en","app":{"id":"dev.exact.warn","name":"Warn"}}"#,
+    );
+    write(
+        &warn_app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    column width="100%" padding=16:
+      text "Hello"
+"#,
+    );
+    let env = build(&Build {
+        app: warn_app,
+        out: warn_out,
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
+    assert!(
+        env.findings.is_empty(),
+        "warnings must not break findings.is_empty(): {:?}",
+        env.findings
+    );
+    assert!(
+        env.text.contains("lower-width-padding"),
+        "build text must surface lower-width-padding warning: {}",
+        env.text
+    );
+    assert!(
+        env.result["layout_warnings"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "build result must include layout_warnings: {}",
+        env.result
+    );
+
+    // Read-only query resource: read-only single-route searchParam(top(nav), ...) feeding a resource compiles without dummy action.
+    let ro_app = tmp.path().join("ro-search-param");
+    let ro_out = tmp.path().join("ro-dist");
+    write(
+        &ro_app,
+        "app.json",
+        r#"{"name":"RoParam","lang":"en","app":{"id":"dev.exact.roparam","name":"RoParam"}}"#,
+    );
+    write(
+        &ro_app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+  notfound render=build
+
+type Payload = {
+  seasonId: string,
+}
+
+source fetchStatus(nonce: string) -> Payload:
+  url "http://127.0.0.1:4747/api/v1/pocket/status"
+  header "X-AppBench-Run-Nonce" "{nonce}"
+
+component App:
+  derive runNonce = searchParam(top(nav), "runNonce")
+  derive effective = runNonce == "" ? "default" : runNonce
+  resource status = fetchStatus(effective) as shape Payload else empty()
+  view:
+    column:
+      text status.seasonId
+"#,
+    );
+    let ro_env = build(&Build {
+        app: ro_app,
+        out: ro_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(
+        ro_env.exit_code, 0,
+        "read-only searchParam + resource app must compile without a dummy action: {:?}",
+        ro_env.findings
+    );
+    assert!(ro_out.join("index.html").is_file());
+}

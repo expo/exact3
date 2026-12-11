@@ -814,6 +814,26 @@ pub fn heading(plan: &exact_plan::Plan) -> bool {
         .any(|b| b.kind == exact_plan::BindingKind::Prop && u64::from(b.id) == role)
 }
 
+fn control_matches(plan: &exact_plan::Plan, n: &exact_plan::NodesRow, want: &str) -> bool {
+    use exact_schema::{ControlKind, NodeType, PropId};
+    let (mut ty, mut role, mut has_val) = (None, None, false);
+    for b in n
+        .bindings
+        .iter()
+        .map(|i| plan.binding(i))
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+    {
+        match PropId::from_wire(b.id) {
+            Some(PropId::Type) => ty = literal_string(plan, b.expr),
+            Some(PropId::AccessibilityRole) => role = literal_string(plan, b.expr),
+            Some(PropId::Value | PropId::Start) => has_val = true,
+            _ => {}
+        }
+    }
+    ControlKind::from_parts(NodeType::Control, ty, role, has_val)
+        .is_some_and(|k| format!("{k:?}") == want)
+}
+
 /// The currently admitted native kinds select their own Swift sources from the scene table.
 pub fn native(plan: &exact_plan::Plan, kind: &str) -> bool {
     let scene: serde_json::Value =
@@ -829,13 +849,16 @@ pub fn native(plan: &exact_plan::Plan, kind: &str) -> bool {
         .filter(|r| r["name"] == kind)
         .flat_map(|r| r["from"].as_array().unwrap())
         .any(|from| {
-            let name = from.as_str().unwrap().split(':').next().unwrap();
+            let spec = from.as_str().unwrap();
+            let (name, subtype) = spec
+                .split_once(':')
+                .map_or((spec, None), |(a, b)| (a, Some(b)));
             kernel["nodeTypes"].as_array().unwrap().iter().any(|n| {
                 n["name"] == name
-                    && plan
-                        .nodes
-                        .iter()
-                        .any(|p| Some(u64::from(p.node_type)) == n["id"].as_u64())
+                    && plan.nodes.iter().any(|p| {
+                        Some(u64::from(p.node_type)) == n["id"].as_u64()
+                            && subtype.is_none_or(|want| control_matches(plan, &p, want))
+                    })
             })
         })
 }

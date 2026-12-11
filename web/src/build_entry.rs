@@ -161,6 +161,12 @@ fn build_for_checked(
                             ));
                         outcome.result["control_needs"] = json!(prepared.control_needs);
                     }
+                    if !prepared.layout_warnings.is_empty() {
+                        for warning in &prepared.layout_warnings {
+                            outcome.text.push_str(&format!("\nwarning: {warning}"));
+                        }
+                        outcome.result["layout_warnings"] = json!(prepared.layout_warnings);
+                    }
                     if !prepared.static_route_reasons.is_empty() {
                         outcome.result["static_route_reasons"] =
                             json!(prepared.static_route_reasons);

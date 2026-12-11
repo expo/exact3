@@ -47,3 +47,21 @@ fn seeded_export_range_must_name_the_only_real_clause() {
         assert!(err.message.contains("must name the parsed export clause"));
     }
 }
+
+#[test]
+fn admission_refusal_maps_back_to_source_location_and_hints_dynamic_indexing() {
+    let bundle = "export function pick(k) {\n  return map[k];\n}\n";
+    // Line 0 -> app.ts:1:1, Line 1 -> app.ts:5:10 (source 0, line delta +4 -> line 5, col 10)
+    // VLQ: line 0 = AAAA (0,0,0,0); line 1 = AAIA (0,0,+4,0) -> line 5, col 1
+    let map = r#"{"version":3,"sources":["app.ts"],"names":[],"mappings":"AAAA;AAIA"}"#;
+    let err =
+        super::admit_bundle_with_origins(bundle, map, &["app.ts"], Default::default()).unwrap_err();
+    assert_eq!(err.code(), "contract-ts-admission");
+    let loc = err.location.as_ref().expect("source-mapped location");
+    assert_eq!(loc.file, std::path::Path::new("app.ts"));
+    assert_eq!(loc.line, 5);
+    assert!(
+        err.to_string().contains("app.ts:5:1") && err.to_string().contains("Map.get"),
+        "{err}"
+    );
+}

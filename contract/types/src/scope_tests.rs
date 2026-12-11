@@ -623,3 +623,37 @@ fn unknown_type_boolean_suggests_bool() {
         errors[0].message
     );
 }
+
+#[test]
+fn option_record_field_access_and_placeholder_zero_give_actionable_hints() {
+    let src = "type Reply = {\n  orderId: string,\n}\ncomponent App:\n  mutation order as shape Reply\n  view:\n    text order.orderId\n";
+    let file = contract_syntax::parse(src).unwrap();
+    let errs = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .unwrap();
+    assert!(
+        errs.iter().any(|e| e.id == "type-not-a-record"
+            && e.message.contains("`option<Reply>` has no fields")
+            && e.message.contains("case some(v): v.orderId")),
+        "{errs:?}"
+    );
+
+    let mut shapes = crate::Shapes::default();
+    shapes
+        .map
+        .insert("Bad".into(), vec![("cb".into(), crate::Ty::Action(None))]);
+    let errs2 = crate::placeholder::materialize(
+        &crate::Ty::Record("Bad".into()),
+        &[],
+        &shapes,
+        "r",
+        contract_syntax::Span::default(),
+    )
+    .unwrap_err();
+    assert!(
+        errs2.iter().any(|e| e.id == "type-placeholder-type"
+            && e.message.contains("field `cb` of `Bad`")
+            && e.message.contains("no zero value")),
+        "{errs2:?}"
+    );
+}

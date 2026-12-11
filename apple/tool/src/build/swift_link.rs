@@ -35,6 +35,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub own: &'a core_product::Selected,
     pub images: bool,
     pub video: bool,
+    pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
     pub native_tab_bar: bool,
@@ -553,6 +554,16 @@ fn link_and_finalize(
         .into_iter()
         .filter(|name| symbols.contains(name))
         .collect();
+    let select_roots: Vec<&str> = ["SceneSelect"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.select_control && !select_roots.is_empty() {
+        return Err(format!(
+            "an app without <select> reaches {select_roots:?}; select Select.swift only by use"
+        )
+        .into());
+    }
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());
     }

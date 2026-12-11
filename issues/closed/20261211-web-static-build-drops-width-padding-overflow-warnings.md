@@ -1,6 +1,7 @@
 # Static-web builds omit `lower-width-padding` (`width="100%"` + `padding` under `content-box`) warnings, causing silent horizontal right-edge clipping
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `contract::compile_path_mapped_with_omissions_and_warnings` and wired `lower-width-padding` warnings through `web/src/lib.rs` and `web/src/build_entry.rs` (`outcome.text` and `outcome.result["layout_warnings"]`, preserving `findings.is_empty()` on passing builds). Verified by `static_web_surfaces_width_padding_warning_and_admits_readonly_search_param_resource`.
 **Systems:** web (`build_entry.rs`, `styles.rs`, `lib.rs`), contract/lower (`warnings/width.rs`)
 **Author:** audit
 **Date:** 2026-12-11

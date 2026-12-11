@@ -56,22 +56,55 @@ pub fn compile_path_mapped_with_omissions(
     compile_path_mapped_with_omissions_in(&mut cx, path, development_provenance)
 }
 
+/// Compile for web publication with source ranges while also collecting lowering warnings.
+pub fn compile_path_mapped_with_omissions_and_warnings(
+    path: &std::path::Path,
+    development_provenance: bool,
+    warnings: &mut Vec<CompileError>,
+) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
+    let mut cx = crate::cx::CompileCx::empty();
+    compile_path_mapped_with_omissions_warned_in(
+        &mut cx,
+        path,
+        development_provenance,
+        Some(warnings),
+    )
+}
+
 pub(crate) fn compile_path_mapped_with_omissions_in(
     cx: &mut crate::cx::CompileCx<'_>,
     path: &std::path::Path,
     development_provenance: bool,
 ) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
+    compile_path_mapped_with_omissions_warned_in(cx, path, development_provenance, None)
+}
+
+pub(crate) fn compile_path_mapped_with_omissions_warned_in(
+    cx: &mut crate::cx::CompileCx<'_>,
+    path: &std::path::Path,
+    development_provenance: bool,
+    warnings: Option<&mut Vec<CompileError>>,
+) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
     let capture = CaptureSites::Publication {
         omissions: development_provenance,
     };
-    super::lowered::compile_publication_in(cx, path, None, capture, false, Some("web"), None, None)
-        .and_then(|(lowered, map)| {
-            let contract_lower::LoweredPlan::Ordinary(plan) = lowered else {
-                unreachable!("web publication has no collection port")
-            };
-            crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
-            Ok((plan, map.expect("map requested")))
-        })
+    super::lowered::compile_publication_in(
+        cx,
+        path,
+        None,
+        capture,
+        false,
+        Some("web"),
+        warnings,
+        None,
+    )
+    .and_then(|(lowered, map)| {
+        let contract_lower::LoweredPlan::Ordinary(plan) = lowered else {
+            unreachable!("web publication has no collection port")
+        };
+        crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
+        Ok((plan, map.expect("map requested")))
+    })
 }
 
 /// Inline-expanded variant of [`compile_path_mapped_with_omissions`] used by differential

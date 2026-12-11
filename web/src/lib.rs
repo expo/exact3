@@ -138,6 +138,7 @@ pub(crate) struct Prepared {
     static_route_reasons: BTreeMap<String, native_route::Reason>,
     long_list_hints: BTreeMap<String, list_hint::Hint>,
     warnings: Vec<Diagnostic>,
+    layout_warnings: Vec<String>,
     receipt: Option<build_record::Receipt>,
     enumerated_urls: Vec<String>,
     lowering_witness: Option<witness::LoweringWitness>,
@@ -285,18 +286,51 @@ fn compile_publication(
     entry: &Path,
     census: &mut census::Census,
 ) -> Result<(exact_plan::Plan, contract::SourceMap), Vec<contract::CompileError>> {
+    compile_publication_warned(entry, census).map(|(plan, map, _)| (plan, map))
+}
+
+fn compile_publication_warned(
+    entry: &Path,
+    census: &mut census::Census,
+) -> Result<(exact_plan::Plan, contract::SourceMap, Vec<String>), Vec<contract::CompileError>> {
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
+    let mut lowered_warnings = Vec::new();
     let (plan, map) = match census.compile_session.as_mut() {
-        Some(session) => session.compile_path_mapped_with_omissions(entry, development)?,
-        None => contract::compile_path_mapped_with_omissions(entry, development)?,
+        Some(session) => session.compile_path_mapped_with_omissions_and_warnings(
+            entry,
+            development,
+            &mut lowered_warnings,
+        )?,
+        None => contract::compile_path_mapped_with_omissions_and_warnings(
+            entry,
+            development,
+            &mut lowered_warnings,
+        )?,
     };
+    let layout_warnings = lowered_warnings
+        .into_iter()
+        .filter(|w| w.id == "lower-width-padding")
+        .map(|w| {
+            format!(
+                "{}:{}:{}: [{}] {}",
+                entry
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("app.contract"),
+                w.span.line,
+                w.span.col,
+                w.id,
+                w.message
+            )
+        })
+        .collect();
     #[cfg(test)]
     {
         census.omitted_records += map.omitted_style_record_count();
     }
-    Ok((plan, map))
+    Ok((plan, map, layout_warnings))
 }
 
 fn prepare_inner(
@@ -333,11 +367,12 @@ fn prepare_inner(
     }
     let entry = app.join("app.contract");
     let compiled_here;
+    let mut layout_warnings = Vec::new();
     let (compiled, map) = if let Some(checked) = checked {
         checked
     } else {
         let compiling = timed();
-        let (compiled, map) = compile_publication(&entry, census).map_err(|errors| {
+        let (compiled, map, lw) = compile_publication_warned(&entry, census).map_err(|errors| {
             let mut diagnostics = errors
                 .into_iter()
                 .map(|error| admission::compile_refusal(error, &entry, &app));
@@ -350,6 +385,7 @@ fn prepare_inner(
             )
         })?;
 
+        layout_warnings = lw;
         if compiling.is_some() {
             edit_timing::finish(
                 compiling,
@@ -1350,6 +1386,7 @@ fn prepare_inner(
         static_route_reasons,
         long_list_hints,
         warnings,
+        layout_warnings,
         files,
         assets: collected.fingerprints,
         inputs_sha256: hash,

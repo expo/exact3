@@ -155,17 +155,16 @@ extension SessionView {
     if (textStyle(id)?.spacing ?? 0) != 0 || (views[id] as? TypographyLabel)?.hadTracking == true {
       return true
     }
-    #if BUTTON || FIELD
-      var at = snapshot?.parent(id) ?? -1
-      while at >= 0 {
-        if let k = snapshot?.node(at)?.kind,
-          k == SceneKind.button.rawValue || k == SceneKind.field.rawValue
-        {
-          return true
-        }
-        at = snapshot?.parent(at) ?? -1
+    var at = snapshot?.parent(id) ?? -1
+    while at >= 0 {
+      if let k = snapshot?.node(at)?.kind,
+        k == SceneKind.button.rawValue || k == SceneKind.field.rawValue
+          || k == SceneKind.select.rawValue
+      {
+        return true
       }
-    #endif
+      at = snapshot?.parent(at) ?? -1
+    }
     return false
   }
   func clearAttributedWithoutKernScan(_ label: UILabel) {

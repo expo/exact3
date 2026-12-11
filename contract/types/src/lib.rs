@@ -821,6 +821,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Some((_, ft)) => ft.clone(),
                     None => return Err(shapes.unknown_field(shape, field, *span)),
                 },
+                Ty::Option(inner) => return Err(checks::option_field_error(&t, inner, field, shapes, *span)),
                 other => {
                     // `xs.length`, `xs.map`: the web's properties and methods.
                     let fix = match field.as_str() {

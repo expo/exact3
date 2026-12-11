@@ -140,6 +140,7 @@ grow = [
   [7, "Skip Opcode::Concat template fragments and trailing-slash prefixes in web/src/assets.rs::dynamic_asset_sources so remote URL templates like ${base}/assets/product/${id}/main.bmp are not misclassified as local files."],
   [2, "Skip click event metadata for routed range inputs in web/src/resource.rs so keyboard slider events attach oninput cleanly."],
   [791, "Replace body-wide has_concat heuristic in web/src/assets.rs::dynamic_asset_sources with field-, case-, use-, and stack-aware bytecode flow (preserving ternary local fallbacks, dynamic query/fragment suffixes, toString/toLowerCase/toUpperCase, Map/Filter end-of-callback jumps, compiled component props and scoped action-prop chains, slot_arm frames, lazy action analysis, and record-field precision without collecting unrelated fields or HTTP request args)."],
+  [47, "Surface contract lower-width-padding warnings in static-web build output/result and admit read-only single-route searchParam resource apps without a dummy action."],
 ]
 
 [[piece]]
@@ -381,6 +382,7 @@ grow = [
   [28, "Register bundled custom font faces from plan families in apple/src/tier2_text.rs so Tier-2 CoreText shaping resolves app-bundled font files (Wave 5 macOS dogfood)."],
   [199, "Wire native events, dialog commands, and image size reporting into exact-apple-origin and pass selected scene catalogue cfgs through build_target_origin_archive for macOS Origin apps (LLP 1252)."],
   [11, "Retain WakeCallback in ExactWorldHandle::Live until exact_world_close so terminal world frame-thread refusals are not cancelled before main drains them (Wave 6d macOS dogfood)."],
+  [128, "Add opt-in UIKit SceneSelect UIMenu pop-up presenter (apple/swift/Select.swift) with Links.swift hooks (0 B when unused under P9) and subtype-aware Control kind_refusals for unpresented form controls."],
 ]
 
 [[piece]]
@@ -591,6 +593,7 @@ grow = [
   [34, "Wave 5 macOS dogfood engine fixes: alias MathOp/ViewportAxis in generated MATH_TABLE for min/max/clamp, apply text-transform in Tier-2 inline text and runs, admit non-field keydown handlers via FIELDKEY, and allow multi-run text children under keyed if/for regions."],
   [50, "Lower PropId::Markup=\"markdown\" through exact_markdown::pieces with WhiteSpace::PreWrap in CoreEngine publication, and forward dialog/native-decision/image-size hooks on engine/origin Collecting."],
   [121, "Wave 6 macOS dogfood engine fixes: index resolved app.forma literals in paint::choices, parse open dynamic translate/scale/opacity/background/border paint in parse_scalar_open and core-link (via PaintField::supports_open_scalar), deliver 2-arg keydown(k, KeyboardEvent) via deliver_action_args, and include header links in ChromeItem projection."],
+  [27, "Publish Select current value and Option values in engine/core-engine/src/publication.rs and add exact_core_link::plan_uses_select."],
 ]
 
 [[piece]]

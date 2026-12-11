@@ -1,6 +1,7 @@
 # `exact-ts-build` (`app.ts` -> `.ibc`) and static-web `app_data_esm` enforce mismatched export and syntax admission rules on the same `app.ts`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Source-mapped `contract-ts-admission` diagnostics back to original `app.ts:line:col` in `js/ts-build/src/admit.rs` with actionable hints for dynamic indexing (`switch`/`if`/`Map.get`/`.at(i)`), and added clear remediation guidance to `contract-ts-exports` in `js/ts-build/src/lib.rs`. Verified by `admission_refusal_maps_back_to_source_location_and_hints_dynamic_indexing` and `exact-js-ts-build --test corpus`.
 **Systems:** js/ts-build (`lib.rs`), js/admit (`lib.rs`), web (`app_data_esm.rs`)
 **Author:** audit
 **Date:** 2026-12-11

@@ -1032,9 +1032,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             width,
             height,
         );
-        let fields = row
-            .display_fields(kind == Kind::Text, kind == Kind::Field)
+        let mut fields = row
+            .display_fields(
+                kind == Kind::Text,
+                matches!(kind, Kind::Field | Kind::Select),
+            )
             .map_err(fault)?;
+        if kind == Kind::Text
+            && fields.label.is_none()
+            && row
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "option")
+        {
+            fields.label = row.properties.owned(StringProperty::Value).map_err(fault)?;
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve: fn(&str) -> &str = if self.portable_symbols {

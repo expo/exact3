@@ -1,6 +1,7 @@
 # `exact --static-web build` refuses read-only routed apps using `searchParam(top(nav), ...)` when no action handler is declared
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Admitted read-only single-route plans declaring `query_params` (`searchParam(top(nav), ...)`) and `resources` in `web/src/routes.rs::stateful` without requiring a dummy action handler. Verified by `static_web_surfaces_width_padding_warning_and_admits_readonly_search_param_resource`.
 **Systems:** web (`web/src/routes.rs`)
 **Author:** audit
 **Date:** 2026-12-11

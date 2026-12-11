@@ -124,9 +124,9 @@ pub use manifest::{
     WebAuth, Widget, WEB_FIX, WEB_PATHS,
 };
 pub use map::{
-    compile_path_mapped_inline, compile_path_mapped_with_omissions, contract_revision,
-    contract_revision_label, paint_row, plan_digest, ComponentLocations, DevelopmentLocation,
-    DevelopmentTable, SourceMap,
+    compile_path_mapped_inline, compile_path_mapped_with_omissions,
+    compile_path_mapped_with_omissions_and_warnings, contract_revision, contract_revision_label,
+    paint_row, plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;

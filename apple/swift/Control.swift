@@ -9,9 +9,7 @@ final class ControlLabel: UILabel {
   override func drawText(in rect: CGRect) {
     var at = superview
     while let view = at {
-      #if BUTTON
-        if view is UIButton { return }
-      #endif
+      if view is UIButton { return }
       #if FIELD
         if view is UITextField { return }
       #endif

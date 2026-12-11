@@ -1,6 +1,7 @@
 # UIKit does not present `Select` (or `Checkbox`/`Radio`/`Switch`/`Range`/`Date`/`Time`) even though `engine/core` and `exact-apple-tool build` now admit them
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Presented `Select` natively on UIKit via opt-in `apple/swift/Select.swift` (`SceneSelect` pop-up `UIButton` with `UIMenu`, `0 B` when unused under `P9`), published `Select`/`Option` values in `engine/core-engine/src/publication.rs`, marked `Select`/`combobox` presented in `scene/tables/scene.json` (`uikit_catalogue: "native"`), made `apple/tool/src/selection.rs::native` subtype-aware for `Control:<subtype>`, and added `uikit_refusal` entries for remaining unpresented form controls (`Checkbox`, `Switch`, `Radio`, `Range`, `File`, `Date`, `Time`, `DateTimeLocal`) so `exact-apple-tool build` fails closed at build time (`P13`). Verified by `select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time`.
 **Systems:** scene (`tables/scene.json`), apple/swift (UIKit control presentation), apple/tool (`selection.rs`, `build.rs`)
 **Author:** audit
 **Date:** 2026-12-11

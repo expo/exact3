@@ -74,10 +74,13 @@ fn build(
     errors: &mut Vec<TypeError>,
 ) -> Option<Value> {
     let Some(mut value) = zero(ty, shapes) else {
+        let detail = missing_zero_detail(ty, shapes)
+            .map(|why| format!(": {why}"))
+            .unwrap_or_default();
         error(
             errors,
             "type-placeholder-type",
-            format!("`{path}` has no empty value"),
+            format!("`{path}` has no empty value{detail}"),
             span,
         );
         return None;
@@ -212,5 +215,29 @@ fn constant(
             );
             None
         }
+    }
+}
+
+fn missing_zero_detail(ty: &Ty, shapes: &Shapes) -> Option<String> {
+    match ty {
+        Ty::Action(_) => Some(format!(
+            "type `{ty}` (an action) cannot be constructed by `empty()`"
+        )),
+        Ty::Unknown => Some("type is unknown or unresolved".into()),
+        Ty::Enum(values) if values.is_empty() => Some("enum has no members".into()),
+        Ty::Record(name) => match shapes.map.get(name) {
+            None => Some(format!("shape `{name}` is not declared")),
+            Some(fields) => {
+                for (fname, fty) in fields {
+                    if zero(fty, shapes).is_none() {
+                        return Some(format!(
+                            "field `{fname}` of `{name}` has type `{fty}` which has no zero value"
+                        ));
+                    }
+                }
+                None
+            }
+        },
+        _ => None,
     }
 }

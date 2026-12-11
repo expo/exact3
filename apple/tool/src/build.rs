@@ -491,6 +491,7 @@ fn build_at(
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
+    let mut select_control = false;
     let mut material = false;
     let mut box_shadow = false;
     let mut native_tab_bar = false;
@@ -590,6 +591,11 @@ fn build_at(
         video = !canvas && (resident.is_some() || uses_video);
         if video {
             sources.push(root().join("apple/video/VideoView.swift"));
+        }
+        let uses_select = exact_core_link::plan_uses_select(&plan);
+        select_control = !canvas && (resident.is_some() || dynamic_core || uses_select);
+        if select_control {
+            sources.push(root().join("apple/swift/Select.swift"));
         }
         let uses_material = exact_core_link::plan_uses_material(&plan);
         if canvas && uses_material {
@@ -738,6 +744,7 @@ fn build_at(
             || hover
             || gestures
             || video
+            || select_control
             || material
             || box_shadow
             || native_tab_bar;
@@ -976,7 +983,7 @@ fn build_at(
         if clock {
             sources.push(root().join("apple/swift/Wake.swift"));
         }
-        if button || field || colour_scopes || hrefs {
+        if button || field || select_control || colour_scopes || hrefs {
             sources.push(root().join("apple/swift/Control.swift"));
         }
         if button {
@@ -1095,6 +1102,7 @@ fn build_at(
             hrefs,
             images,
             video,
+            select_control,
             material,
             box_shadow,
             native_tab_bar,
@@ -1319,6 +1327,7 @@ fn build_at(
             own: &own,
             images,
             video,
+            select_control,
             material,
             box_shadow,
             native_tab_bar,

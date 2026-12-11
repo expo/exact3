@@ -353,9 +353,14 @@ fn bundle(
     ] {
         let names: Vec<_> = diff.map(|name| name.as_str()).collect();
         if !names.is_empty() {
+            let hint = if label == "exports undeclared" {
+                " (remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract)"
+            } else {
+                " (export a matching function from app.ts for each declared Contract resource)"
+            };
             return Err(BuildError::new(
                 "contract-ts-exports",
-                format!("app.ts {label} export(s): {}", names.join(", ")),
+                format!("app.ts {label} export(s): {}{hint}", names.join(", ")),
             ));
         }
     }

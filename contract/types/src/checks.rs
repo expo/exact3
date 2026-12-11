@@ -1442,3 +1442,23 @@ use values::{glass_group_value, style_value};
 #[cfg(test)]
 #[path = "checks/list_maximum_tests.rs"]
 mod list_maximum_tests;
+
+pub(crate) fn option_field_error(
+    opt_ty: &Ty,
+    inner: &Ty,
+    field: &str,
+    shapes: &Shapes,
+    span: Span,
+) -> TypeError {
+    let fix = match inner {
+        Ty::Record(shape) if shapes.field(shape, field).is_some() => format!(
+            "; unwrap the optional value first with `match <expr>:` / `case some(v): v.{field}` / `case none:` (or `match` on a mutation reply)"
+        ),
+        _ => String::new(),
+    };
+    TypeError {
+        id: "type-not-a-record",
+        message: format!("`{opt_ty}` has no fields{fix}"),
+        span,
+    }
+}

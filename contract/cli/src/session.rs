@@ -190,6 +190,23 @@ impl CompileSession {
         })
     }
 
+    /// Compile for web publication inside this session while also collecting lowering warnings.
+    pub fn compile_path_mapped_with_omissions_and_warnings(
+        &mut self,
+        path: &Path,
+        development_provenance: bool,
+        warnings: &mut Vec<CompileError>,
+    ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
+        self.with_cx(|cx| {
+            crate::map::compile_path_mapped_with_omissions_warned_in(
+                cx,
+                path,
+                development_provenance,
+                Some(warnings),
+            )
+        })
+    }
+
     /// Compile a ported publication for `target` inside this session.
     pub fn compile_path_ported_for_target(
         &mut self,

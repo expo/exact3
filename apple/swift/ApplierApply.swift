@@ -796,6 +796,9 @@ extension SessionView {
       #if BUTTON
         if n.kind == SceneKind.button.rawValue { type = SceneButton.self }
       #endif
+      if n.kind == SceneKind.select.rawValue, let selectType = selectViewType(self) {
+        type = selectType
+      }
       #if ACCESSIBILITY
         if let progress = progressType(n) { type = progress }
         if recreatesOnState(id) { remove(id) }
@@ -824,12 +827,16 @@ extension SessionView {
         worked("created", id)
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
       } else {
-        #if BUTTON
-          view = type == SceneButton.self ? SceneButton(type: .system) : type.init()
-          (view as? SceneButton)?.host = self
-        #else
-          view = type.init()
-        #endif
+        if let customSelect = makeSelectViewHook(self, type) {
+          view = customSelect
+        } else {
+          #if BUTTON
+            view = type == SceneButton.self ? SceneButton(type: .system) : type.init()
+            (view as? SceneButton)?.host = self
+          #else
+            view = type.init()
+          #endif
+        }
         if n.flags & SceneFlag.pressable != 0 {
           (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
         }
@@ -862,6 +869,7 @@ extension SessionView {
     if let label = views[id] as? UILabel { applyLabel(label, id) }
     prepareButtonMaterialHook(self, id)
     controlFace(id)
+    selectFaceHook(self, id)
     vectorFace(id)
     hrefFace(id)
     gestureFace(id)
@@ -1127,3 +1135,6 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func retireTabBarAccessoryHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? { nil }
+@inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}

@@ -191,9 +191,10 @@
     },
     {
       "name": "combobox",
-      "uikit": null,
+      "uikit": "button",
       "name_from": "author",
-      "control": true
+      "control": true,
+      "uikit_catalogue": "native"
     },
     {
       "name": "comment",
@@ -596,7 +597,9 @@
         "feature": "accessibility",
         "swift_flag": "STATUS_ANNOUNCEMENTS",
         "element": true,
-        "traits": ["staticText"],
+        "traits": [
+          "staticText"
+        ],
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibility/notification/announcement https://developer.apple.com/documentation/uikit/uiaccessibilitypriority/low"
       },
       "name_from": "author",
@@ -1059,7 +1062,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Checkbox (`input type=\"checkbox\"`). Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
     },
     {
       "name": "Switch",
@@ -1077,7 +1081,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Switch (`role=\"switch\"` control). Use a `button role=\"switch\"` or add UIKit Switch presentation."
     },
     {
       "name": "Radio",
@@ -1095,7 +1100,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Radio (`input type=\"radio\"`). Use `button` controls or add UIKit Radio presentation."
     },
     {
       "name": "Select",
@@ -1113,7 +1119,10 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Range",
@@ -1130,7 +1139,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Range (`input type=\"range\"`). Add UIKit UISlider presentation or remove the range control."
     },
     {
       "name": "File",
@@ -1148,7 +1158,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "File (`input type=\"file\"`). Add UIKit document picker presentation or remove the file input."
     },
     {
       "name": "Date",
@@ -1166,7 +1177,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Date (`input type=\"date\"`). Add UIKit UIDatePicker presentation or remove the date input."
     },
     {
       "name": "Time",
@@ -1184,7 +1196,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "Time (`input type=\"time\"`). Add UIKit UIDatePicker presentation or remove the time input."
     },
     {
       "name": "DateTimeLocal",
@@ -1202,7 +1215,8 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": [],
+      "uikit_refusal": "DateTimeLocal (`input type=\"datetime-local\"`). Add UIKit UIDatePicker presentation or remove the datetime input."
     },
     {
       "name": "Progress",
@@ -1284,7 +1298,9 @@
         "painted": "Layer",
         "android": "Nothing"
       },
-      "presented": ["uikit"],
+      "presented": [
+        "uikit"
+      ],
       "uikit_catalogue": "native"
     },
     {
@@ -1299,12 +1315,21 @@
         "painted": "Nothing",
         "android": "Nothing"
       },
-      "presented": ["uikit"],
+      "presented": [
+        "uikit"
+      ],
       "uikit_catalogue": "admission",
       "metadata": {
         "title": "The selected active title becomes UIScene.title.",
         "discard": {
-          "fields": ["description", "image", "canonical", "robots", "status", "edited"],
+          "fields": [
+            "description",
+            "image",
+            "canonical",
+            "robots",
+            "status",
+            "edited"
+          ],
           "rule": "UIKit scene metadata has no search, link preview, crawler, HTTP status or document edited projection."
         }
       }
@@ -2835,10 +2860,18 @@
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["title", "str"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "title",
+          "str"
+        ]
       ]
     },
     {
@@ -2846,13 +2879,38 @@
       "rows": "scopes",
       "feature": "admission",
       "presented": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["scheme", "u32", [0, 2]],
-        ["accent", "u32", [0, 2]],
-        ["light", "u32"],
-        ["dark", "u32"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "scheme",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "accent",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "light",
+          "u32"
+        ],
+        [
+          "dark",
+          "u32"
+        ]
       ],
       "raises": {
         "uikit": "View",
@@ -2923,29 +2981,85 @@
       "name": "GlyphLines",
       "rows": "glyph_lines",
       "feature": "tier2_text",
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["flags", "u32"],
-        ["wire", "str"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "wire",
+          "str"
+        ]
       ]
     },
     {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["background", "ColourRole", "background-color"],
-        ["top", "ColourRole", "border-top-color"],
-        ["right", "ColourRole", "border-right-color"],
-        ["bottom", "ColourRole", "border-bottom-color"],
-        ["left", "ColourRole", "border-left-color"],
-        ["text", "ColourRole", "color"],
-        ["tint", "ColourRole", "-exact-tint-color"],
-        ["symbol_tint", "ColourRole", "color"],
-        ["inset", "u32", [0, 15], "Inset shading bits in top, right, bottom, left order"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "background",
+          "ColourRole",
+          "background-color"
+        ],
+        [
+          "top",
+          "ColourRole",
+          "border-top-color"
+        ],
+        [
+          "right",
+          "ColourRole",
+          "border-right-color"
+        ],
+        [
+          "bottom",
+          "ColourRole",
+          "border-bottom-color"
+        ],
+        [
+          "left",
+          "ColourRole",
+          "border-left-color"
+        ],
+        [
+          "text",
+          "ColourRole",
+          "color"
+        ],
+        [
+          "tint",
+          "ColourRole",
+          "-exact-tint-color"
+        ],
+        [
+          "symbol_tint",
+          "ColourRole",
+          "color"
+        ],
+        [
+          "inset",
+          "u32",
+          [
+            0,
+            15
+          ],
+          "Inset shading bits in top, right, bottom, left order"
+        ]
       ]
     },
     {
@@ -2953,10 +3067,18 @@
       "rows": "row_templates",
       "feature": "sdui",
       "sparse_extension": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["template_id", "u32"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "template_id",
+          "u32"
+        ]
       ]
     },
     {
@@ -2964,15 +3086,38 @@
       "rows": "runtime_vectors",
       "feature": "sdui",
       "sparse_extension": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["flags", "u32"],
-        ["fill_role", "u32"],
-        ["stroke_role", "u32"],
-        ["grad_top", "u32"],
-        ["grad_bottom", "u32"],
-        ["wire", "str"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "fill_role",
+          "u32"
+        ],
+        [
+          "stroke_role",
+          "u32"
+        ],
+        [
+          "grad_top",
+          "u32"
+        ],
+        [
+          "grad_bottom",
+          "u32"
+        ],
+        [
+          "wire",
+          "str"
+        ]
       ]
     },
     {
@@ -2980,15 +3125,38 @@
       "rows": "vector_hit_targets",
       "feature": "sdui",
       "sparse_extension": true,
-      "key": ["node"],
+      "key": [
+        "node"
+      ],
       "fields": [
-        ["node", "u32"],
-        ["point_count", "u32"],
-        ["x_min", "f32"],
-        ["x_max", "f32"],
-        ["y_min", "f32"],
-        ["y_max", "f32"],
-        ["targets", "str"]
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "point_count",
+          "u32"
+        ],
+        [
+          "x_min",
+          "f32"
+        ],
+        [
+          "x_max",
+          "f32"
+        ],
+        [
+          "y_min",
+          "f32"
+        ],
+        [
+          "y_max",
+          "f32"
+        ],
+        [
+          "targets",
+          "str"
+        ]
       ]
     }
   ],
@@ -3743,24 +3911,81 @@
     "content": "https://developer.apple.com/documentation/uikit/uitextcontenttype"
   },
   "native_events": [
-    ["activate", 0],
-    ["close", 1],
-    ["request-close", 2],
-    ["navigate", 3],
-    ["key", 6],
-    ["hover-enter", 7],
-    ["hover-leave", 8],
-    ["swipe-right", 9],
-    ["swipe-left", 10],
-    ["detent-release", 11],
-    ["height-release", 12],
-    ["transform-release", 13],
-    ["double-tap", 14],
-    ["long-press", 15],
-    ["pan-release", 16],
-    ["reorder-drop", 17]
+    [
+      "activate",
+      0
+    ],
+    [
+      "close",
+      1
+    ],
+    [
+      "request-close",
+      2
+    ],
+    [
+      "navigate",
+      3
+    ],
+    [
+      "key",
+      6
+    ],
+    [
+      "hover-enter",
+      7
+    ],
+    [
+      "hover-leave",
+      8
+    ],
+    [
+      "swipe-right",
+      9
+    ],
+    [
+      "swipe-left",
+      10
+    ],
+    [
+      "detent-release",
+      11
+    ],
+    [
+      "height-release",
+      12
+    ],
+    [
+      "transform-release",
+      13
+    ],
+    [
+      "double-tap",
+      14
+    ],
+    [
+      "long-press",
+      15
+    ],
+    [
+      "pan-release",
+      16
+    ],
+    [
+      "reorder-drop",
+      17
+    ]
   ],
-  "native_field_events": [["focus", 4], ["blur", 5]],
+  "native_field_events": [
+    [
+      "focus",
+      4
+    ],
+    [
+      "blur",
+      5
+    ]
+  ],
   "native_commands": {
     "show-modal": 1,
     "close": 2,
@@ -3774,8 +3999,16 @@
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
-  "scope_schemes": ["inherit", "light", "dark"],
-  "scope_accents": ["inherit", "auto", "rgba"],
+  "scope_schemes": [
+    "inherit",
+    "light",
+    "dark"
+  ],
+  "scope_accents": [
+    "inherit",
+    "auto",
+    "rgba"
+  ],
   "native_style_groups": {
     "accent_color": "colour_scope",
     "color_scheme": "colour_scope",
@@ -3812,7 +4045,20 @@
       "composite": 2,
       "remove_composite": 3
     },
-    "policy": ["vertical", "both", "wrap", "ends", "container", "discoverable", "activate", "structural", "peer", "multiple_preferred", "fallback", "unprojected"],
+    "policy": [
+      "vertical",
+      "both",
+      "wrap",
+      "ends",
+      "container",
+      "discoverable",
+      "activate",
+      "structural",
+      "peer",
+      "multiple_preferred",
+      "fallback",
+      "unprojected"
+    ],
     "node_flags": {
       "preferred": 25,
       "scope": 26,
@@ -3823,11 +4069,71 @@
       "tab_stop": 31
     },
     "records": [
-      {"name": "FocusEnvelope", "fields": [["tag", "u32"], ["bytes", "u32"]]},
-      {"name": "FocusRow", "fields": [["kind", "u32"], ["bytes", "u32"], ["owner", "u64"]]},
-      {"name": "FocusRank", "fields": [["value", "i64"]]},
-      {"name": "FocusComposite", "fields": [["preferred", "u64"], ["start", "u32"], ["removed", "u32"]]},
-      {"name": "FocusMember", "fields": [["key", "u64"]]}
+      {
+        "name": "FocusEnvelope",
+        "fields": [
+          [
+            "tag",
+            "u32"
+          ],
+          [
+            "bytes",
+            "u32"
+          ]
+        ]
+      },
+      {
+        "name": "FocusRow",
+        "fields": [
+          [
+            "kind",
+            "u32"
+          ],
+          [
+            "bytes",
+            "u32"
+          ],
+          [
+            "owner",
+            "u64"
+          ]
+        ]
+      },
+      {
+        "name": "FocusRank",
+        "fields": [
+          [
+            "value",
+            "i64"
+          ]
+        ]
+      },
+      {
+        "name": "FocusComposite",
+        "fields": [
+          [
+            "preferred",
+            "u64"
+          ],
+          [
+            "start",
+            "u32"
+          ],
+          [
+            "removed",
+            "u32"
+          ]
+        ]
+      },
+      {
+        "name": "FocusMember",
+        "fields": [
+          [
+            "key",
+            "u64"
+          ]
+        ]
+      }
     ]
   },
   "vector_version": 107,
