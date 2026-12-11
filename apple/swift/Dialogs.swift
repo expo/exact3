@@ -31,7 +31,8 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
   private var presentedSeq: [UInt32: UInt64] = [:]
   private var nextSeq: UInt64 = 0
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
-  private var pendingShows: [UInt32: (invoker: UInt32?, generation: UInt32)] = [:]
+  private var pendingShows: [UInt32: (invoker: UInt32?, invokerGen: UInt32?, generation: UInt32)] =
+    [:]
   private func actionInertDisabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
     #if AUTHORED_INERT
       #if RESIDENT && !CANVAS
@@ -324,8 +325,9 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
           alert.addTextField { host.adoptPromptField(fieldID, $0) }
         }
       #endif
-      alert.popoverPresentationController?.sourceView = host
-      alert.popoverPresentationController?.sourceRect = host.bounds
+      if r.kind == 2 {
+        configurePopoverAnchor(for: alert, invoker: nil, invokerGen: nil, in: host, container: host)
+      }
       return alert
     }
     let controller = UIViewController()
@@ -349,11 +351,63 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       controller.sheetPresentationController?.detents = [.medium(), .large()]
       controller.sheetPresentationController?.prefersGrabberVisible = true
     }
-    controller.popoverPresentationController?.sourceView = host
-    controller.popoverPresentationController?.sourceRect = host.bounds
+    if r.kind == 3 {
+      configurePopoverAnchor(
+        for: controller, invoker: nil, invokerGen: nil, in: host, container: host)
+    }
     controller.preferredContentSize =
       s.node(id).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
     return controller
+  }
+  /// Configure a popover anchor on action sheets (`kind == 2`) and popovers (`kind == 3`)
+  /// in `container` coordinates using the invoker's visible clipped rect when live in the same
+  /// window, or a centered `1x1` rect with `permittedArrowDirections = []` so UIKit never
+  /// collapses the popover off-screen on wide regular-width screens. Never called for `.alert`
+  /// (`kind == 0`).
+  private func configurePopoverAnchor(
+    for controller: UIViewController, invoker: UInt32?, invokerGen: UInt32?, in host: SessionView,
+    container: UIView
+  ) {
+    guard let popover = controller.popoverPresentationController else { return }
+    let invokerValid =
+      invoker.map { id in
+        invokerGen == nil || host.snapshot?.node(id)?.generation == invokerGen
+      } ?? false
+    if invokerValid, let invoker, let anchor = host.views[invoker],
+      anchor.window != nil, anchor.window === container.window,
+      !anchor.isHidden, anchor.alpha > 0, anchor.bounds.width > 0, anchor.bounds.height > 0
+    {
+      var visible = anchor.bounds
+      var cur: UIView? = anchor
+      while let view = cur, !visible.isEmpty {
+        if view.isHidden || view.alpha <= 0 {
+          visible = .null
+          break
+        }
+        if view.clipsToBounds || view is UIScrollView {
+          visible = visible.intersection(view.bounds)
+        }
+        if view === container { break }
+        guard let parent = view.superview else { break }
+        visible = view.convert(visible, to: parent)
+        cur = parent
+      }
+      if !visible.isNull, !visible.isEmpty {
+        let rectInContainer =
+          cur === container ? visible : anchor.convert(anchor.bounds, to: container)
+        let clipped = rectInContainer.intersection(container.bounds)
+        if !clipped.isNull, !clipped.isEmpty {
+          popover.sourceView = container
+          popover.sourceRect = clipped
+          popover.permittedArrowDirections = .any
+          return
+        }
+      }
+    }
+    popover.sourceView = container
+    popover.sourceRect = CGRect(
+      x: container.bounds.midX, y: container.bounds.midY, width: 1, height: 1)
+    popover.permittedArrowDirections = []
   }
   func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
     guard let host else { return false }
@@ -501,17 +555,17 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     }
   }
   private func scheduleShowRetry(
-    _ id: UInt32, invoker: UInt32?, generation: UInt32, owner: UIViewController,
-    controller: UIViewController
+    _ id: UInt32, invoker: UInt32?, invokerGen: UInt32?, generation: UInt32,
+    owner: UIViewController, controller: UIViewController
   ) {
     let alreadyQueued = pendingShows[id]?.generation == generation
-    pendingShows[id] = (invoker: invoker, generation: generation)
+    pendingShows[id] = (invoker: invoker, invokerGen: invokerGen, generation: generation)
     guard !alreadyQueued else { return }
     let retry: () -> Void = { [weak self] in
       guard let self, let queued = self.pendingShows.removeValue(forKey: id),
         self.host?.snapshot?.node(id)?.generation == queued.generation
       else { return }
-      self.show(id, invoker: queued.invoker)
+      self.show(id, invoker: queued.invoker, invokerGen: queued.invokerGen)
     }
     let presented = owner.presentedViewController
     let coordinator =
@@ -530,8 +584,9 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { retry() }
     }
   }
-  func show(_ id: UInt32, invoker: UInt32? = nil) {
+  func show(_ id: UInt32, invoker: UInt32? = nil, invokerGen: UInt32? = nil) {
     reconcilePresented()
+    let capturedInvokerGen = invokerGen ?? invoker.flatMap { host?.snapshot?.node($0)?.generation }
     guard var controller = controllers[id], controller.presentingViewController == nil,
       let owner = owner(), let presentedTarget = host?.snapshot?.nativeTarget(id)
     else {
@@ -543,8 +598,8 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       && owner.presentedViewController == nil
     guard ownerReady else {
       scheduleShowRetry(
-        id, invoker: invoker, generation: presentedTarget.target.generation, owner: owner,
-        controller: controller)
+        id, invoker: invoker, invokerGen: capturedInvokerGen,
+        generation: presentedTarget.target.generation, owner: owner, controller: controller)
       return
     }
     pendingShows.removeValue(forKey: id)
@@ -552,8 +607,14 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       setController(id, replacement)
       controller = replacement
     }
+    let dialogKind = row(id)?.kind
+    if let host, let dialogKind, dialogKind == 2 || dialogKind == 3 {
+      configurePopoverAnchor(
+        for: controller, invoker: invoker, invokerGen: capturedInvokerGen, in: host,
+        container: owner.viewIfLoaded ?? host)
+    }
     controller.view.tag = Int(id)
-    if row(id)?.kind == 1 {
+    if dialogKind == 1 {
       let target = invoker.flatMap { node in
         host?.snapshot?.node(node).map { (node, $0.generation) }
       }
@@ -578,8 +639,8 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       reportStack()
     } else {
       scheduleShowRetry(
-        id, invoker: invoker, generation: presentedTarget.target.generation, owner: owner,
-        controller: controller)
+        id, invoker: invoker, invokerGen: capturedInvokerGen,
+        generation: presentedTarget.target.generation, owner: owner, controller: controller)
     }
     if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
   }
