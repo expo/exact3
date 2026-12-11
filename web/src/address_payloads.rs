@@ -193,7 +193,12 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::TransformRelease
                 | Carried::TransformGeometry
                 | Carried::PanRelease
-                | Carried::ReorderDrop => {}
+                | Carried::ReorderDrop
+                | Carried::MediaTime
+                | Carried::MediaDuration
+                | Carried::MediaError
+                | Carried::MediaFullscreen
+                | Carried::Message => {}
             }
         }
     }

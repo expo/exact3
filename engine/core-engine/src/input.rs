@@ -16,59 +16,6 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
     Ok(())
 }
 
-/// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
-#[cfg(exact_native)]
-fn parse_keyboard_event(payload: &str) -> Option<(String, Value)> {
-    let mut lines = payload.split('\n');
-    let chord = lines.next()?;
-    let (mut shift, mut ctrl, mut alt, mut meta) = (false, false, false, false);
-    let mut rest = chord;
-    while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
-        match name {
-            "Shift" => shift = true,
-            "Control" => ctrl = true,
-            "Alt" => alt = true,
-            "Meta" => meta = true,
-            _ => break,
-        }
-        rest = key;
-    }
-    if rest.is_empty() {
-        return None;
-    }
-    let key = rest.to_owned();
-    let (mut code, mut repeat, mut is_composing) = (String::new(), false, false);
-    if let Some(c) = lines.next() {
-        if !c.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return None;
-        }
-        code = c.to_owned();
-        let flag = |line: Option<&str>| match line? {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        };
-        repeat = flag(lines.next())?;
-        if let Some(comp) = lines.next() {
-            is_composing = flag(Some(comp))?;
-        }
-        if lines.next().is_some() {
-            return None;
-        }
-    }
-    let record = Value::record(vec![
-        Value::str(&key),
-        Value::Bool(shift),
-        Value::Bool(ctrl),
-        Value::Bool(alt),
-        Value::Bool(meta),
-        Value::str(&code),
-        Value::Bool(repeat),
-        Value::Bool(is_composing),
-    ]);
-    Some((key, record))
-}
-
 /// Clear a secure field's captured value from the recorded cause and its turn's writes.
 #[cfg(exact_native)]
 pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
@@ -499,6 +446,41 @@ where
             Event::Native {
                 target,
                 kind:
+                    kind @ (exact_scene::NativeEvent::Load
+                    | exact_scene::NativeEvent::Message
+                    | exact_scene::NativeEvent::Submit),
+                value,
+                ..
+            } => {
+                let Some(id) = self.live_native_slot(*target, true) else {
+                    return Verdict::Dropped;
+                };
+                let event_kind = match *kind {
+                    exact_scene::NativeEvent::Load => exact_plan::EventKind::Load,
+                    exact_scene::NativeEvent::Message => exact_plan::EventKind::Message,
+                    exact_scene::NativeEvent::Submit => exact_plan::EventKind::Submit,
+                    _ => unreachable!(),
+                };
+                let has = self
+                    .session
+                    .as_ref()
+                    .expect("displayed document")
+                    .handler(id, event_kind)
+                    .is_some();
+                if !has {
+                    return Verdict::Accepted;
+                }
+                let payload = if event_kind == exact_plan::EventKind::Message {
+                    Some(Value::str(value))
+                } else {
+                    None
+                };
+                self.deliver_action(id, event_kind, payload, writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
                     kind @ (exact_scene::NativeEvent::ControlInput
                     | exact_scene::NativeEvent::ControlChange),
                 value,
@@ -618,7 +600,7 @@ where
                 let Some(handler_id) = handler else {
                     return Verdict::Dropped;
                 };
-                let Some((key, record)) = parse_keyboard_event(value) else {
+                let Some((key, record)) = crate::carried::parse_keyboard_event(value) else {
                     return Verdict::AppRefused;
                 };
                 value.clear();

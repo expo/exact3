@@ -143,6 +143,7 @@ grow = [
   [47, "Surface contract lower-width-padding warnings in static-web build output/result and admit read-only single-route searchParam resource apps without a dummy action."],
   [29, "Resolve opaque binding:<id> sites in web.static-required diagnostics to authored style/prop names and add resource-to-derive fix hint in web/src/census.rs."],
   [12, "Skip Origin::Builtin (`exact:*`) inputs in web/src/lib.rs, handle `exact:*` paths in dev provenance, and include the offending path in web.input-invalid (#383)."],
+  [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
 ]
 
 [[piece]]
@@ -177,6 +178,7 @@ grow = [
   [260, "Decouple exact dev macos [--once] from static-web with non-destructive reload, expose --dmg/--sign-identity/dsym_archive on exact build macos --release, and add shared target-admission exact check [host] (LLP 1258.002, LLP 1258.003)."],
   [80, "Wire exact build web to exact_static_web::build_recorded with --plan dry-run support and expand exact migrate --from-exact2 checklist (#385, #387, #388)."],
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
+  [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
 ]
 
 [[piece]]
@@ -227,6 +229,7 @@ grow = [
   [15, "Fail closed on prebuilt iOS hosts that do not link native UITabBarController projection when a plan uses a symbol root tablist (LLP 1059, LLP 1212)."],
   [85, "Collect bundled .ttf/.otf fonts for UIAppFonts, delegate shared font-stacks.json serialization, and gate custom-font stamping in apple/stamp (LLP 1019)."],
   [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
+  [15, "Fail closed in apple/stamp when a prebuilt host cannot stamp app-owned Swift native views (LLP 1024)."],
 ]
 
 [[piece]]
@@ -396,6 +399,7 @@ grow = [
   [82, "Enable off-main CoreEngine worker for release device translate+clock apps and add pure-pixel TransformHost.applyPixelOnlyDelta fast path."],
   [79, "Add bounded priority-split network fetch gate in ImageLoader (24 visible / 6 lookahead), velocity-gated remote warming in RasterRowHostView, and wider RowRaster guard band for 48k-96k pt/s scroll."],
   [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
+  [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
 ]
 
 [[piece]]
@@ -618,6 +622,7 @@ grow = [
   [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
+  [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
 ]
 
 [[piece]]

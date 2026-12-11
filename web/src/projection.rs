@@ -293,6 +293,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.worlds = census.worlds.clone();
     plan.facts.modules = census.modules.clone();
     plan.facts.motion = census.motion.clone();
+    plan.facts.media = census.media.clone();
     plan.facts
         .authored_tab_keys
         .clone_from(&census.authored_tab_keys);
@@ -745,13 +746,18 @@ fn emit_checked(
     }
     let drawing = plan.facts.drawings.admits(plan, &plan.node(site));
     let world = plan.facts.worlds.admits(plan, &plan.node(site));
-    let kind = if drawing || world {
+    let native_view = plan.facts.modules.view_tag(plan, &plan.node(site));
+    let kind = if drawing || world || native_view.is_some() {
         NodeType::View
     } else {
         node.node_type
     };
-    let (tag, namespace) = nodes::element(kind, node.props)
-        .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?;
+    let (tag, namespace) = if let Some(custom_tag) = native_view {
+        (custom_tag, nodes::HTML)
+    } else {
+        nodes::element(kind, node.props)
+            .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?
+    };
     let tag = match node.is_inline_run() {
         true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
         false => tag,
@@ -959,6 +965,8 @@ fn emit_checked(
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
                 PropId::Min if stepped_range => {}
+                PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
+                }
                 PropId::ListRows if cold_mount => {}
                 PropId::AccessibilityRole
                     if node.node_type == NodeType::TextInput

@@ -414,6 +414,7 @@ pub(crate) fn cold_patch_eligible(
         && !plan.facts.worlds.enabled()
         && !plan.facts.modules.enabled()
         && !plan.facts.motion.enabled()
+        && !plan.facts.media.enabled()
         && !mode_sheet
         && !count_platform
         && !viewport_lists
@@ -627,7 +628,13 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     let node_id = exact_plan::NodesId(id as u32);
     if matches!(
         NodeType::from_wire(node.node_type),
-        Some(NodeType::Head | NodeType::Canvas | NodeType::Control)
+        Some(
+            NodeType::Head
+                | NodeType::Canvas
+                | NodeType::Control
+                | NodeType::Video
+                | NodeType::NativeView
+        )
     ) {
         return false;
     }
