@@ -420,6 +420,12 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             "; `class` names a `style` declared in this file, as in `class=Card`".into()
         }
         None if a.name == "style" => style_hint(&a.value),
+        None if matches!(a.name.as_str(), "style-width" | "style-height") => {
+            let prop = a.name.trim_start_matches("style-");
+            format!(
+                "; use `{prop}` directly (for example `{prop}=\"100%\"` or `{prop}=200`): `{tag}` has no `style-` prefixed size attributes"
+            )
+        }
         None if a.name.starts_with("aria-") => {
             let carried: Vec<&str> = ARIA
                 .iter()

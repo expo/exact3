@@ -81,6 +81,12 @@ impl Parser<'_> {
         } else {
             None
         };
+        if self.at_ident("else") {
+            return self.err(
+                "syntax-expected-newline",
+                "mutations do not take an `else` fallback: only `resource` declares `else <placeholder>`; check `pending(m)` or `failure(m)` in the view instead",
+            );
+        }
         // A clause out of order (such as `refreshes cards queue`), or
         // both modes.
         if let Some(word) = ["queue", "parallel", "refreshes", "then"]

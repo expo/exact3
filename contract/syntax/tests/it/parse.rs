@@ -681,6 +681,20 @@ fn a_mutations_clauses_may_continue_on_indented_lines() {
     assert!(err.message.contains("in that order"), "{}", err.message);
 }
 
+#[test]
+fn mutation_else_clause_explains_only_resources_take_else() {
+    let src =
+        "component A\n  mutation order as shape string else empty()\n  view\n    text \"a\"\n";
+    let err = parse(src).unwrap_err();
+    assert_eq!(err.id, "syntax-expected-newline", "{}", err.message);
+    assert!(
+        err.message
+            .contains("mutations do not take an `else` fallback"),
+        "{}",
+        err.message
+    );
+}
+
 /// LLP 1161.000 D1: `parallel` takes `queue`'s place, and excludes it.
 #[test]
 fn a_mutation_is_parallel_where_queue_would_go_and_never_both() {
