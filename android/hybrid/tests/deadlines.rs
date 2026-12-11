@@ -369,7 +369,7 @@ fn android_deadline_wake_source_contracts_p9_selection_and_line_caps_hold() {
             "ExactActivity.kt missing lifecycle wiring `{needle}`"
         );
     }
-    // Real DeadlineWake carries generation fencing across pause/resume, overflow-safe postAtTime,
+    // Real DeadlineWake carries generation fencing across pause/resume, overflow-safe postAtTime off the UI looper,
     // token-refresh without wait reset when `armedAtMs == atMs`, and refusal handling.
     for needle in [
         "Native.nextDeadline(handle, scratch)",
@@ -380,6 +380,7 @@ fn android_deadline_wake_source_contracts_p9_selection_and_line_caps_hold() {
         "isGenerationActive(expectedGen)",
         "if (armedAtMs == atMs && pendingRunnable != null)",
         "computeFireAtUptimeMs",
+        "HandlerThread(\"ExactClock\")",
         "OUTCOME_REFUSED",
     ] {
         assert!(

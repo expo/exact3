@@ -1,12 +1,12 @@
 package exact.android
 
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
 import kotlin.math.ceil
 
 /**
- * Single cancellable UI-looper timer coordinator for engine `every(...)` / `after(...)`
+ * Single cancellable timer coordinator for engine `every(...)` / `after(...)`
  * deadlines (mirrors Apple's `Wake.swift`, P9 opt-in link unit, P12 session-scoped).
  *
  * - At most one callback is armed at a time, keyed by `(token, targetAtMs)` so redundant
@@ -23,7 +23,9 @@ internal class DeadlineWake(
     private val elapsedMs: () -> Long,
     private val onDrained: () -> Unit,
 ) {
-    private val handler = Handler(Looper.getMainLooper())
+    // Not the UI looper: a wake there waits for the frame being drawn, and `every(frame)` misses its beat.
+    private val thread = HandlerThread("ExactClock").apply { start() }
+    private val handler = Handler(thread.looper)
     private val lock = Any()
     private val scratch = DoubleArray(2)
     private var paused: Boolean = false
@@ -128,6 +130,7 @@ internal class DeadlineWake(
             lifecycleGen++
             clearLocked()
         }
+        thread.quit()
     }
 
     private fun cancel() {
