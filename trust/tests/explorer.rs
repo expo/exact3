@@ -593,6 +593,9 @@ fn signed_head_static_origin_bounds_and_duplicate_key_defense() {
         &[],
         &[&r1, &r1],
     );
+    let root = std::str::from_utf8(&dup_root).unwrap();
+    let oversized = root.replace("timestamp_keys 0", "timestamp_keys 4294967296");
+    assert!(parse_root(oversized.as_bytes()).is_err());
     let state = initial_state(dup_root, now);
     let targets = make_targets(
         1,
