@@ -1,13 +1,27 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { assertContentExports, currentAssets, runtimeAssets, verifyByteTable } from '../build.mjs';
+import { dirname, join } from 'node:path';
+import { assertContentExports, currentAssets, runtimeAssets, selectGame, verifyByteTable } from '../build.mjs';
+import { placeOf } from '../../dev/place.mjs';
 import { instrument, probing } from './inject.mjs';
 
+test('a look override reaches the same directory through a symlink to the game', async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'exact-looks-'));
+  try {
+    const game = join(root, 'nested/game'), link = join(root, 'link'), looks = join(root, 'rows');
+    await mkdir(game, { recursive: true });
+    await symlink(game, link, 'dir');
+    await writeFile(join(game, 'Cargo.toml'), '[package]\nname = "painted"\n[workspace]\n');
+    await writeFile(join(game, 'page.mjs'), "export default { name: 'painted', package: 'painted', title: 'Painted', tier: 'simple', keys: {}, start: options => ({}) };");
+    const page = await selectGame(['--game', link, '--looks', looks]);
+    assert.equal(join(dirname(placeOf(page).manifest), page.looks), looks);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('both check workers select the requested probe and fetch the main look part', async () => {
-  const worker = (await Bun.file('game/web/worker.mjs').text()).replace('PAGE_START', '{}');
+  const worker = (await Bun.file('game/web/worker.mjs').text()).replace('PAGE_START', "{ path: './looks' }");
   const host = await Bun.file('game/web/host.mjs').text(), html = await Bun.file('game/fixtures/look-rows/web/index.html').text();
   for (const check of [instrument(host, worker, '', html), probing(host, worker, html)]) {
     const start = check.worker.indexOf('const { canvas, facts, options } = data;');
@@ -17,6 +31,7 @@ test('both check workers select the requested probe and fetch the main look part
     const choose = new Function('location', 'workerOptions', `${prepare} const options = workerOptions; return ${select}`);
     assert.equal(choose({ search: '?wasm=probe.wasm' }, {}), './probe.wasm');
     assert.equal(choose({ search: '' }, {}), '../fixture.wasm');
+    assert(check.worker.includes("{ path: './looks' }"));
     const url = check.worker.match(/new URL\('([^']*\/looks)', import.meta.url\)/)?.[1];
     assert.equal(new URL(url, 'https://page.invalid/game/check/worker.mjs').pathname, '/game/looks');
   }

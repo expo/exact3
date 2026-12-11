@@ -5,7 +5,7 @@ const checkHost = host => host.replace('workerOptions.origin = performance.timeO
   if (probeQuery.has('wasm')) workerOptions.wasm = probeQuery.get('wasm');
   if (probeQuery.has('table')) workerOptions.table = probeQuery.get('table');
   if (probeQuery.has('raw-args')) workerOptions.rawArgs = probeQuery.get('raw-args');`);
-const besidePage = worker => worker.replaceAll("'./ring/", "'../ring/").replace("'./looks'", "'../looks'")
+const besidePage = worker => worker.replaceAll("'./ring/", "'../ring/").replace("new URL('./looks', import.meta.url)", "new URL('../looks', import.meta.url)")
     .replace("let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));", "let asked = ask(false), compiled;")
     .replace('asked.catch(() => {}); compiled.catch(() => {});', 'asked.catch(() => {});')
     .replace('const module = await wait(earlyWasm)', "const module = await wait(WebAssembly.compileStreaming(fetch(new URL(options.wasm ? './' + options.wasm : '../fixture.wasm', import.meta.url), { signal: lifetime.signal })))");

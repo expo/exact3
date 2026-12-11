@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
 import { validName } from './store.mjs';
@@ -40,7 +40,7 @@ export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
   assert(named && await Bun.file(`${dir}/page.mjs`).exists(), `${named ? `unknown game ${JSON.stringify(named)}` : 'no game named'}; fix: pass --game ${Object.keys(games).join(', --game ')}, or --game <the directory of a page.mjs>`);
   const game = await readPage(dir);
-  if (argv.includes('--looks')) game.looks = relative(resolve(game.dir), resolve(argv[argv.indexOf('--looks') + 1]));
+  if (argv.includes('--looks')) game.looks = relative(game.own ? await realpath(game.dir) : game.dir, resolve(argv[argv.indexOf('--looks') + 1])) || '.';
   if (!argv.includes('--store')) return game;
   assert(argv.includes('--check') && game.check?.instrument && game.check.store, '--store needs --check and an instrumented game; fix: pass --game drift or --game sounding with --check --store');
   return {
