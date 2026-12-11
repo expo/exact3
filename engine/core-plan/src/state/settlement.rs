@@ -29,6 +29,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             crate::field::repeated::<SELECT>(&self.plan, state.columns::<SELECT>(), paint_rows);
         let mut refusal = None;
         let mut turn_did_reset = false;
+        let mut pane_styles_before = None;
         let mut next_settled_guard_resources = state.settled_guard_resources.clone();
         let mut refuse = |error, fault| {
             refusal = Some(error);
@@ -749,12 +750,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            if !self.plan.route_splits.is_empty() {
+            let staged_router = self
+                .plan
+                .router
+                .and_then(|slot| candidate.changes.get(&(slot.0 as usize)));
+            let needs_pane_styles = !self.plan.route_splits.is_empty()
+                || ((staged_router.is_some()
+                    || !refresh.is_empty()
+                    || state.split_saved_styles.any_saved_pane_overwritten(turn))
+                    && (!state.split_saved_styles.modal_bounds.is_empty()
+                        || !state.split_saved_styles.saved.is_empty()));
+            if needs_pane_styles {
                 if let Some(geom) = state.split_geometry {
-                    let staged_router = self
-                        .plan
-                        .router
-                        .and_then(|slot| candidate.changes.get(&(slot.0 as usize)));
+                    pane_styles_before = Some(state.split_saved_styles.clone());
                     splits::apply_column_styles(&self.plan, state, staged_router, turn, geom)?;
                 }
             }
@@ -821,6 +829,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     _ => Err(None),
                 };
                 data.spent(cap, cause, outcome);
+            }
+        }
+        if result.is_err() {
+            if let Some(prev) = pane_styles_before {
+                state.split_saved_styles = prev;
             }
         }
         #[cfg(not(exact_core_no_std))]

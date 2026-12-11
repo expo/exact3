@@ -103,7 +103,7 @@ struct State {
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
-    split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
+    split_saved_styles: splits::PaneStyleState,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
     /// Kept answers retained across early post-boot turns so account-gated `keep` resources
     /// (e.g. `when account.state == "signed-in"`) hydrate immediately when their gate first opens

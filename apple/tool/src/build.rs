@@ -1131,6 +1131,7 @@ fn build_at(
                 && (selected_inputs.is_none() || own.is_core()),
             text_styles,
             development,
+            dynamic_core,
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);

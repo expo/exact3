@@ -104,11 +104,22 @@ impl SwiftHooks {
         in_app_abi: bool,
         styled: bool,
         development: bool,
+        dynamic_core: bool,
     ) {
         self.window_host = navigation;
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
+        self.modal_sheets = navigation
+            && (self.resident
+                || dynamic_core
+                || plan.routes.iter().any(|r| {
+                    matches!(
+                        r.presentation,
+                        exact_plan::RoutePresentation::Sheet
+                            | exact_plan::RoutePresentation::ModalOnCompact
+                    )
+                }));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.window_split_acceptance = navigation && development && self.route_split;
@@ -299,6 +310,7 @@ pub(super) struct SwiftHooks {
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
+    pub modal_sheets: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
     pub window_split_acceptance: bool,
@@ -1114,6 +1126,12 @@ impl SwiftHooks {
         }
         if let Some(hooks) = &self.auth {
             out.push_str(hooks);
+        }
+        if self.window_host && self.modal_sheets {
+            out.push_str(
+                "@MainActor @inline(__always) func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) { if let c = content as? SceneContent { view.sceneContentDidLayout(c) } }\n\
+                 @MainActor @inline(__always) func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n",
+            );
         }
         window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
         out.push_str("extension ScreenController {\n");

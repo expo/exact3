@@ -51,6 +51,8 @@ let modalRetryDelay: TimeInterval = 0.05
   var navigation: [UInt32: UINavigationController] = [:]
   var outlets: [UInt32: UInt32] = [:]
   var order: [UInt32] = []
+  var reportedBounds: [UInt32: CGSize] = [:]
+  var boundsUpdatePending = false
 
   /// The group whose navigation controller is `controller`.
   func group(of controller: UIViewController?) -> UInt32? {
@@ -67,6 +69,7 @@ let modalRetryDelay: TimeInterval = 0.05
         nav.presentingViewController?.dismiss(animated: false)
       }
       outlets.removeValue(forKey: group)
+      reportedBounds.removeValue(forKey: group)
     }
     order.removeAll { !desired.contains($0) }
   }
@@ -102,6 +105,7 @@ let modalRetryDelay: TimeInterval = 0.05
     let kept = zip(shown, desired).prefix { $0.0 == $0.1.group }.count
     if kept < shown.count {
       navigation[shown[kept]]?.presentingViewController?.dismiss(animated: false)
+      for group in shown[kept...] { reportedBounds.removeValue(forKey: group) }
     }
     var next: [UInt32] = []
     var host = presenter
@@ -113,6 +117,7 @@ let modalRetryDelay: TimeInterval = 0.05
           if registered != nil {
             navigation.removeValue(forKey: item.group)
             outlets.removeValue(forKey: item.group)
+            reportedBounds.removeValue(forKey: item.group)
           }
           nav.setViewControllers([], animated: false)
           next += desired[(index + 1)...].map(\.group).filter { navigation[$0] != nil }

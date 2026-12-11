@@ -6,10 +6,13 @@ use core::ffi::c_void;
 use core::ptr;
 use exact_apple_session::{
     exact_app_auth_epoch, exact_app_create, exact_app_destroy, exact_app_find_window_by_target,
+    exact_revision_header, exact_revision_release, exact_session_acknowledge,
     exact_session_create_in_app, exact_session_error, exact_session_free, exact_session_open,
-    exact_session_set_dual_screen, exact_session_set_fold_geometry, exact_session_url,
+    exact_session_set_dual_screen, exact_session_set_fold_geometry, exact_session_set_modal_bounds,
+    exact_session_take, exact_session_url, exact_snapshot_apply, exact_snapshot_create,
+    exact_snapshot_entries, exact_snapshot_free, exact_snapshot_node,
 };
-use exact_scene::Metrics;
+use exact_scene::{Acknowledgement, Metrics};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -144,9 +147,10 @@ fn exact_app_c_abi_raii_wake_drop_runs_exactly_once_on_success_and_error_1212_00
         assert!(!url_ptr.is_null());
         assert_eq!(core::slice::from_raw_parts(url_ptr, url_len), b"/");
 
-        // Foldable hinge and dual-screen delegate must not fault.
+        // Foldable hinge, dual-screen delegate, and modal bounds on a non-routed plan must not fault.
         exact_session_set_fold_geometry(session, true, 400, 32);
         exact_session_set_dual_screen(session, false);
+        assert_eq!(exact_session_set_modal_bounds(session, 1, 653.0, 385.0), 0);
 
         exact_session_free(session);
         assert_eq!(
@@ -154,6 +158,109 @@ fn exact_app_c_abi_raii_wake_drop_runs_exactly_once_on_success_and_error_1212_00
             1,
             "wake_drop must run exactly once on session teardown"
         );
+        exact_app_destroy(app);
+    }
+}
+
+#[test]
+fn exact_session_set_modal_bounds_relayouts_sheet_over_real_c_abi() {
+    let src = r#"
+routes nav
+  home "/" Home
+    edit "/edit" modal Edit
+  notfound NotFound
+
+component App
+  view
+    column width="100%" height="100%"
+      outlet
+
+component Home
+  view
+    text "Home"
+
+component Edit
+  view
+    column width="100%" height="100%"
+      text "Sheet"
+
+component NotFound
+  view
+    text "404"
+"#;
+    let plan = contract::compile(src).unwrap().encode();
+    unsafe {
+        let app = exact_app_create(plan.as_ptr(), plan.len());
+        assert!(!app.is_null());
+        let session = exact_session_create_in_app(
+            app,
+            99,
+            true,
+            false,
+            951.0,
+            669.0,
+            16.0,
+            Some(fixed_measure),
+            ptr::null_mut(),
+            b"/edit".as_ptr(),
+            5,
+            ptr::null_mut(),
+            None,
+            None,
+        );
+        assert!(!session.is_null());
+        assert!(exact_session_open(session, b"/edit".as_ptr(), 5));
+
+        let snap = exact_snapshot_create();
+        let rev1 = exact_session_take(session);
+        assert!(!rev1.is_null());
+        assert!(exact_snapshot_apply(snap, rev1));
+        let h1 = *exact_revision_header(rev1);
+        let ack1 = Acknowledgement::new(h1.session, h1.revision, h1.generation);
+        assert!(exact_session_acknowledge(session, &ack1));
+        exact_revision_release(rev1);
+
+        let mut count = 0usize;
+        let entries_ptr = exact_snapshot_entries(snap, &mut count);
+        let entries = core::slice::from_raw_parts(entries_ptr, count);
+        let modal = entries
+            .iter()
+            .find(|e| e.modal_group != 0)
+            .copied()
+            .expect("modal sheet entry");
+        let before = *exact_snapshot_node(snap, modal.node);
+        assert_eq!(before.width, 951.0);
+
+        // Real C ABI must return 1 (layout changed) in default/catalogue/resident builds too.
+        assert_eq!(
+            exact_session_set_modal_bounds(session, modal.modal_group, 653.0, 385.0),
+            1
+        );
+        let rev2 = exact_session_take(session);
+        assert!(!rev2.is_null());
+        assert!(exact_snapshot_apply(snap, rev2));
+        let h2 = *exact_revision_header(rev2);
+        let ack2 = Acknowledgement::new(h2.session, h2.revision, h2.generation);
+        assert!(exact_session_acknowledge(session, &ack2));
+        exact_revision_release(rev2);
+
+        let after = *exact_snapshot_node(snap, modal.node);
+        assert_eq!(after.width, 653.0);
+        assert_eq!(after.height, 385.0);
+
+        // Repeating the same bounds returns 0 (idle, P1).
+        assert_eq!(
+            exact_session_set_modal_bounds(session, modal.modal_group, 653.0, 385.0),
+            0
+        );
+        // Invalid bounds return -1 (refused, P13).
+        assert_eq!(
+            exact_session_set_modal_bounds(session, modal.modal_group, -1.0, 385.0),
+            -1
+        );
+
+        exact_snapshot_free(snap);
+        exact_session_free(session);
         exact_app_destroy(app);
     }
 }

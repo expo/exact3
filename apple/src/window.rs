@@ -370,6 +370,34 @@ pub unsafe extern "C" fn exact_session_set_fold_geometry(
 }
 
 /// # Safety
+/// `raw` is a live exclusive `Session` pointer.
+/// Sets or clears host-reported container bounds (in points) for a presented modal group.
+/// Returns `1` when layout changed (caller should `take()`), `0` when idle, or `-1` on error.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_set_modal_bounds(
+    raw: *mut c_void,
+    modal_group: u32,
+    width: f32,
+    height: f32,
+) -> i32 {
+    let s = &mut *raw.cast::<Session>();
+    #[cfg(not(exact_apple_canvas))]
+    {
+        let result = s.engine().map(|loaded| {
+            loaded
+                .engine
+                .set_modal_container_bounds(modal_group, width, height)
+        });
+        s.record_resize_with_insets(result)
+    }
+    #[cfg(exact_apple_canvas)]
+    {
+        let _ = (s, modal_group, width, height);
+        0
+    }
+}
+
+/// # Safety
 /// `raw` is a live exclusive `Session` pointer; `len` is writable.
 /// Returns the canonical `targetContentIdentifier` borrowed until the next session output,
 /// or null with `*len = 0` when the active route has no entity key.
@@ -853,6 +881,30 @@ macro_rules! window_entries {
             }
             #[cfg(not(exact_core_product))]
             let _ = (s, dual_screen, hinge_x, hinge_w);
+        }
+
+        #[export_name = concat!($prefix, "set_modal_bounds")]
+        pub unsafe extern "C" fn exact_session_set_modal_bounds(
+            raw: *mut c_void,
+            modal_group: u32,
+            width: f32,
+            height: f32,
+        ) -> i32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(not(exact_apple_canvas))]
+            {
+                let result = s.engine().map(|loaded| {
+                    loaded
+                        .engine
+                        .set_modal_container_bounds(modal_group, width, height)
+                });
+                s.record_resize_with_insets(result)
+            }
+            #[cfg(exact_apple_canvas)]
+            {
+                let _ = (s, modal_group, width, height);
+                0
+            }
         }
 
         #[export_name = concat!($prefix, "target_id")]
