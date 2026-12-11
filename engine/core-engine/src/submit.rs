@@ -3,7 +3,7 @@ use super::*;
 #[cfg(exact_native)]
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
 #[cfg(exact_native)]
-use exact_scene::flag;
+use exact_scene::{flag, Text};
 #[cfg(exact_native)]
 use exact_schema::{NodeType, PropId};
 
@@ -17,7 +17,7 @@ pub(super) struct Receiver {
     #[cfg(exact_native)]
     held_text: bool,
     #[cfg(exact_native)]
-    composing: std::collections::BTreeMap<u32, (u32, u32, String)>,
+    composing: std::collections::BTreeMap<u32, (u32, u32, Option<String>)>,
 }
 impl Receiver {
     pub fn new(epoch: reply_authority::ReplyEpoch) -> Self {
@@ -56,8 +56,10 @@ impl Receiver {
             }
             if session.shown_target(numbers, node, *generation).is_none() {
                 retired.push(node);
-            } else if let Some((_, value)) = tables.sides.texts.get_mut(&u64::from(node)) {
-                value.clone_from(text);
+            } else if let Some(text) = text {
+                publication::insert(&mut tables.sides, Text::new(node), text.clone());
+            } else {
+                tables.sides.texts.remove(&u64::from(node));
             }
         }
         retired
@@ -488,13 +490,9 @@ where
                 .composing
                 .entry(record.node)
                 .or_insert_with(|| {
-                    let held = self
-                        .view
-                        .scene
-                        .snapshot()
-                        .row::<exact_scene::Text>(record.node)
-                        .map_or("", |(_, t)| t.as_str());
-                    (target.generation, record.interaction, held.into())
+                    let row = self.view.scene.snapshot().row::<Text>(record.node);
+                    let held = row.map(|(_, value)| value.clone());
+                    (target.generation, record.interaction, held)
                 });
             return Verdict::Accepted;
         }
