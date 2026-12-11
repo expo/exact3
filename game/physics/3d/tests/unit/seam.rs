@@ -91,3 +91,66 @@ fn seeded_unadmitted_span_end_is_refused() {
         "no span end stood on the seam"
     );
 }
+
+/// Only the incoming end reaches the flat triangle at the foot of the fold.
+/// Neither reversing the core nor swapping the colliders changes its anchor.
+#[test]
+fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
+    for rise in [None, Some(-0.4), Some(0.4)] {
+        let vertices = vec![
+            V::new(0., 0., -2.),
+            V::new(0., 0., 2.),
+            V::new(-2., 0., 0.),
+            V::new(2., rise.unwrap_or_default(), 0.),
+        ];
+        let mut faces = vec![[1, 0, 2]];
+        if rise.is_some() {
+            faces.push([0, 1, 3]);
+        }
+        let mesh = Geometry {
+            kind: Kind::Mesh(Shared::new(TriMesh3D::seal(vertices, faces).unwrap())),
+            centre: V::ZERO,
+            axes: [V::X, V::Y, V::Z],
+        };
+        for axis in [V::X, -V::X] {
+            let capsule = Geometry {
+                kind: Kind::Round {
+                    radius: 0.1,
+                    half: 0.3,
+                },
+                centre: V::new(0.45, 0.15, 0.),
+                axes: [axis.cross(V::Z), axis, V::Z],
+            };
+            let (a, b) = (mesh.part(0), capsule.part(0));
+            for (travel, reaches) in [
+                (V::new(-0.3, -0.05, 0.), true),
+                (V::new(-0.1, -0.05, 0.), false), // short of the edge
+                (V::new(-0.3, -0.2, 0.), false),  // past the plane before the edge
+                (V::new(-0.3, -0.05, 5.), false), // beyond the finite triangle
+            ] {
+                for flip in [false, true] {
+                    let mut s = GeoScratch {
+                        capsule_travel: Some([travel; 2]),
+                        ..Default::default()
+                    };
+                    let p = if flip {
+                        contact(&b, &a, V::ZERO, 0.005, &mut s).flip()
+                    } else {
+                        contact(&a, &b, V::ZERO, 0.005, &mut s)
+                    };
+                    let face = p.points[..p.count].iter().find(|pt| pt.feature[0] == 6);
+                    assert_eq!(
+                        face.is_some(),
+                        reaches && rise == Some(0.4),
+                        "{rise:?} {travel:?}"
+                    );
+                    if let Some(pt) = face {
+                        assert_eq!(p.n, V::Y);
+                        assert!((pt.b - V::new(0.15, 0.05, 0.)).length() < 1e-6);
+                        assert!(((pt.b - pt.a).dot(p.n) - 0.05).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+}
