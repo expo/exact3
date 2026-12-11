@@ -13,6 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn release_in(out_dir: PathBuf) -> MacosBuildOptions {
+    MacosBuildOptions {
+        release: true,
+        out_dir: Some(out_dir),
+        ..Default::default()
+    }
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -238,11 +246,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 2. Build & verify release `no_std` `apps/hello`.
     let hello = build_app(
         &ws.join("apps/hello"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("hello-release")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("hello-release")),
     )
     .expect("build release apps/hello");
     assert!(hello.no_std, "release apps/hello must compile as no_std");
@@ -329,11 +333,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 3. Build & verify interactive `apps/apple-appearance` (buttons, opacity, pointer-events, scroll).
     let appearance = build_app(
         &ws.join("apps/apple-appearance"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-appearance")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-appearance")),
     )
     .expect("build release apps/apple-appearance");
     let app_probe = run_with_probe(&appearance.executable, &out_root.join("appearance.json"));
@@ -344,11 +344,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     // 4. Build & verify `apps/apple-text` (styled typography + horizontal scroll strip).
     let text_app = build_app(
         &ws.join("apps/apple-text"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-text")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-text")),
     )
     .expect("build release apps/apple-text");
     let text_probe = run_with_probe(&text_app.executable, &out_root.join("apple-text.json"));
@@ -400,11 +396,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     // 1. Tier-2 inline text (9 scripts + EXGL v3 + auto-promotion).
     let tier2 = build_app(
         &ws.join("apps/tier2-text"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("tier2-text")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("tier2-text")),
     )
     .expect("build release apps/tier2-text");
     let tier2_probe =
@@ -420,11 +412,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     // 2. Fields & placeholder hints (`apps/apple-fields`).
     let fields = build_app(
         &ws.join("apps/apple-fields"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-fields")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-fields")),
     )
     .expect("build release apps/apple-fields");
     let fields_probe = run_with_probe_and_script(
@@ -464,15 +452,8 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
 "##,
     )
     .unwrap();
-    let bench = build_app(
-        &bench_dir,
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("list-bench-build")),
-            ..Default::default()
-        },
-    )
-    .expect("build 1000-row virtualized list benchmark");
+    let bench = build_app(&bench_dir, &release_in(out_root.join("list-bench-build")))
+        .expect("build 1000-row virtualized list benchmark");
 
     // 40 cursor moves (non-Tab!) + incremental scrolls + dataset swap.
     let script = "bench-press:next:40;scroll:rows:2;scroll:rows:6;scroll:rows:12;scroll:rows:900;scroll:rows:1800;scroll-settle:rows;press:swap";
@@ -535,11 +516,7 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
     // 1. Baked SVG vectors (`apps/apple-vectors`) — verify CAShapeLayer views + dynamic paint press.
     let vec_app = build_app(
         &ws.join("apps/apple-vectors"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("apple-vectors")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("apple-vectors")),
     )
     .expect("build release apps/apple-vectors");
     assert!(
@@ -595,15 +572,8 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
 "##,
     )
     .unwrap();
-    let img_app = build_app(
-        &img_dir,
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("mac-images-build")),
-            ..Default::default()
-        },
-    )
-    .expect("build release mac-images-app");
+    let img_app = build_app(&img_dir, &release_in(out_root.join("mac-images-build")))
+        .expect("build release mac-images-app");
     let img_probe = run_with_probe_and_script(
         &img_app.executable,
         &out_root.join("images.json"),
@@ -752,11 +722,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 1. Local-first Origin app (`apps/notebook`) persisting across process restarts (`Slice 2`).
     let notebook = build_app(
         &ws.join("apps/notebook"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("notebook")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("notebook")),
     )
     .expect("build release apps/notebook Origin app");
     assert!(
@@ -855,11 +821,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 3. Embedded 3D Metal World (`apps/plant-life`, `Slice 3`).
     let plant_life = build_app(
         &ws.join("apps/plant-life"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("plant-life")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("plant-life")),
     )
     .expect("build release apps/plant-life Metal 3D world");
     let pl_probe_path = out_root.join("plant-life.json");
@@ -896,11 +858,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
     // 4. Release `.dmg` & `.dSYM` packaging (`Slice 3`, `hdiutil` + `dsymutil`).
     let hello = build_app(
         &ws.join("apps/hello"),
-        &MacosBuildOptions {
-            release: true,
-            out_dir: Some(out_root.join("hello-pkg")),
-            ..Default::default()
-        },
+        &release_in(out_root.join("hello-pkg")),
     )
     .expect("build release apps/hello for .dmg packaging");
     let pkg = exact_macos::package::package_release(&hello, &out_root.join("dist"), None)
@@ -1171,4 +1129,20 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
         shop_probe["script"]["vector_views"],
         shop_probe["tracking_areas"],
     );
+}
+
+#[test]
+#[ignore = "builds and signs a native macOS Origin app"]
+fn dev_host_keeps_build_products_outside_disposable_generations() {
+    let app = workspace_root().join("apps/notebook");
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let build =
+        |n| exact_macos::build::build_or_stamp_dev_host_generation(&app, dir, Some(n)).unwrap();
+    let first = build(1);
+    assert!(dir.join("work").is_dir());
+    let next = build(2);
+    assert_ne!(first.bundle, next.bundle);
+    assert!(first.executable.is_file() && next.executable.is_file());
+    assert!(!dir.join("app-gen-2/work").exists());
 }
