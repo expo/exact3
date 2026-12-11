@@ -71,13 +71,13 @@ export function decodeFrame(bf, mg) {
     const tn = cap(w(), 4);
     let rt = 0;
     tb = rep(tn, () => {
-      const name = s(), cn = cap(w(), 8), cols = rep(cn, () => s()), rc = w();
+      const name = s(), cn = cap(w(), 8) || E("BudgetExceeded"), cols = rep(cn, () => s()), rc = w();
       cap(rt += rc, 256);
       return { name, cols, rows: rep(rc, () => rep(cn, sc)) };
     });
     const calcs = rep(kc = cap(w(), 64), (i) => ({ name: s(), expr: ex(0, i, 0) }));
     const sn = cap(w(), 4);
-    const series = rep(sn, () => ({ name: s(), from: ex(0, kc, 0), to: ex(0, kc, 0), max: w(), x: ex(0, kc, 1), y: ex(0, kc, 1) }));
+    const series = rep(sn, () => ({ name: s(), from: ex(0, kc, 1), to: ex(0, kc, 1), max: w(), x: ex(0, kc, 1), y: ex(0, kc, 1) }));
     const ds = [], md = sb ? 16 : 32;
     const nodes = rep(cap(w(), sb ? 1 << 9 : 1 << 12), (i) => {
       const parent = w(), kind = b(), templateId = l(), styleRule = w();
@@ -132,7 +132,7 @@ export function decodeFrame(bf, mg) {
         });
         for (const n of nodes) lim(n.styleRule, c);
       } else if (sb) E("ProfileMismatch");
-    }
+    } else for (const n of nodes) lim(n.styleRule, 0);
     f = { tag, skeletonId: sid, version: ver, cells, tables: tb, calcs, series, nodes, styleIr: ir, stylePresets: ps };
   } else if (tag === 3) {
     f = { tag, skeletonId: q(), seq: q(), patches: rep(cap(w(), 64), () => [w(), sc()]) };
@@ -149,7 +149,7 @@ export function setSafeStyle(el, pi, vl) {
 }
 
 function mkEl(doc, n, ps) {
-  const k = n.kind, w = ps[n.styleRule - 1] || 0, ct = k > 6 && k < 10, fl = k < 4 || k === 5 || ct;
+  const k = n.kind, w = ps[n.styleRule - 1], ct = k > 6 && k < 10, fl = k < 4 || k === 5 || ct;
   const el = doc.createElement(ct ? "label" : ({ 2: "section", 4: "p", 6: "button", 17: "article" })[k] || "div");
   el._k = k; el._d = fl ? "flex" : "";
   if (fl && k > 3) {
@@ -198,7 +198,7 @@ function setTxt(el, sk, x) {
 const fmtS = (s) => s?.k ? String(s.v ?? "") : isFinite(s?.v) ? String(+s.v.toFixed(2) || 0) : "\u2014";
 
 export function verifyServerAction(a, op) {
-  if (!a || a.kind !== 2) E("InvalidTag");
+  if (a?.kind !== 2) E("InvalidTag");
   if (op?.envelopeDigest == null || !Array.isArray(op.allowedActions)
     || a.digest !== BigInt(op.envelopeDigest) || !op.allowedActions.includes(a.name)) E("ProfileMismatch");
 }
@@ -221,14 +221,13 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
     let cs = null, fmt = 0, bid = -1;
     for (const a of n.attrs) {
       if (a.at === 0) setTxt(el, a.sink, g.evalDisplay(a.expr));
-      else if (a.at === 1 && n.kind === 7 && a.prop < 3) inp[["min", "max", "step"][a.prop]] = String(a.value);
+      else if (a.at === 1 && n.kind === 7 && a.prop < 3) inp[["min", "max", "step"][a.prop]] = a.value;
       else if (a.at === 2) {
         bid = a.id;
         if (!inp._bd) {
           inp._bd = 1;
-          for (const j of [0, 1]) inp.addEventListener("composition" + (j ? "end" : "start"), () => inp._cp = 1 - j);
-          inp.addEventListener("input", () => {
-            if (inp._cp) return;
+          for (const j of [0, 1, 2]) inp.addEventListener(j < 2 ? "composition" + (j ? "end" : "start") : "input", () => {
+            if (j < 2 ? (inp._cp = 1 - j) : inp._cp) return;
             try { g.setCell(a.id, n.kind === 8 ? { k: 1, v: inp.checked } : n.kind === 7 ? { k: 0, v: +inp.value } : { k: 2, v: inp.value }); } catch {}
             patchWidgetDom(rt, sk, g, oe, lv);
           });
@@ -274,10 +273,10 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
   if (pv?.hasSkeleton && pv.skeletonId === sid && sk.version < pv.version) E("InvalidTag");
   const pl = rt._x3islands || (rt._x3islands = new Map()), nx = new Map(), nm = new Map(), els = [];
   const doc = rt.ownerDocument || document, fg = doc.createDocumentFragment(), ps = sk.stylePresets || [], hf = new Set();
-  const ir = (n) => n.kind === 128 && n.attrs.find((a) => a.at === 7);
+  const ir = (n) => n.kind === 128 && n.attrs.find((a) => a.at === 7 && Object.hasOwn(is, a.cid) && typeof is[a.cid] === "function");
   for (const n of sk.nodes) {
     const r = ir(n);
-    if (r && r.fb !== 0xffff && Object.hasOwn(is, r.cid) && typeof is[r.cid] === "function") hf.add(r.fb);
+    if (r && r.fb !== 0xffff) hf.add(r.fb);
   }
   for (let i = 0; i < sk.nodes.length; i++) {
     const n = sk.nodes[i];
@@ -287,8 +286,8 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
       continue;
     }
     const r = ir(n);
-    let el = null;
-    if (r && Object.hasOwn(is, r.cid) && typeof is[r.cid] === "function") {
+    let el;
+    if (r) {
       const k = `${r.cid}:${r.slot}`;
       if (!(el = pl.get(k))) {
         el = doc.createElement("div");

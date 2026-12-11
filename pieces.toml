@@ -136,6 +136,7 @@ grow = [
   [52, "Log unhandled resource decode/HTTP/network failures via console.error in development static-web builds when the plan never observes failed(res) or failure(res), keeping 0 B release cost (P9)."],
   [17, "Admit bare TypeKind::List resources with mutations on static-web routes and disable coldPatch/tx_lazy deferral when a plan contains a virtualized list."],
   [478, "Harden static-web inline script/style escaping, app_data_esm AST purity and post-commit dispatch, null-attribute removal on modal/recycled rows, SDUI CSP/CSSOM publishing, markdown URL admission, delivery Object.hasOwn, and motion CSS sanitization."],
+  [236, "Fix Web P2 SDUI cancellation/cold-log/IME/BigInt/frame parity, route guard rollback cloning, lazy-click disabled/radio replay, embed AbortSignal/byId escaping, bytecode-scoped dynamic asset reachability, auth tab-fence TTL and refusal retry cap, and BroadcastChannel/template hardening."],
 ]
 
 [[piece]]

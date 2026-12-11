@@ -125,8 +125,12 @@ pub fn emit_deferred_slot_template(
     {
         return Err("invalid slot_id");
     }
-    if inner_html.to_ascii_lowercase().contains("<script") {
+    let lower = inner_html.to_ascii_lowercase();
+    if lower.contains("<script") {
         return Err("deferred template must never contain inline <script>");
+    }
+    if lower.contains("</template") {
+        return Err("deferred template must never contain closing </template>");
     }
     Ok(format!(
         "<template data-exact-swap=\"{slot_id}\">{inner_html}</template>"

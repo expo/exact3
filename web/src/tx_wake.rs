@@ -223,12 +223,12 @@ const load=()=>mp??=(async()=>{const m=document.querySelector('script[type=\"imp
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
 if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e;});\
 const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
-const vs=[...dirty].map(n=>[n,n.type==='checkbox'?n.checked:n.value]);dirty.clear();\
+const vs=[...dirty].map(n=>[n,n.type==='checkbox'||n.type==='radio'?n.checked:n.value]);dirty.clear();\
 api=fn(r,verifiedRegion,iu);\
 for(const[n,v]of vs){if(!r.contains(n))continue;\
-if(n.type==='checkbox'){if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}\
+if(n.type==='checkbox'||n.type==='radio'){if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}\
 else{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change':'input');}}\
-for(const[k,t,e]of q.splice(0)){if(!r.contains(t))continue;\
+for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.click();}\
 return api;});\
 on(r,'pointerdown',e=>{if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\

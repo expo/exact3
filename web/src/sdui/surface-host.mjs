@@ -650,7 +650,9 @@ export function observeSduiSurfaces(doc, handlers, onRoute) {
       onRoute?.();
       for (const [key, entry] of [...mounts.entries()]) {
         if (!entry.surface.isConnected) {
+          entry.cancelled = true;
           entry.cleanup?.();
+          entry.cleanup = null;
           entry.host.remove();
           mounts.delete(key);
         } else {
@@ -665,9 +667,21 @@ export function observeSduiSurfaces(doc, handlers, onRoute) {
           host.setAttribute("data-sdui-mount", key);
           surface.hidden = true;
           surface.insertAdjacentElement("afterend", host);
-          const entry = { surface, host, cleanup: null, onRoute: null };
+          const entry = { surface, host, cleanup: null, onRoute: null, cancelled: false };
           mounts.set(key, entry);
-          Promise.resolve(fn(host, entry)).catch((e) => console.error(`SDUI mount failed (${key}):`, e));
+          Promise.resolve()
+            .then(() => fn(host, entry))
+            .then(
+              (ret) => {
+                if (typeof ret === "function" && !entry.cleanup) entry.cleanup = ret;
+                if (entry.cancelled) {
+                  const clean = entry.cleanup;
+                  entry.cleanup = null;
+                  clean?.();
+                }
+              },
+              (e) => console.error(`SDUI mount failed (${key}):`, e),
+            );
         }
       }
     } finally {

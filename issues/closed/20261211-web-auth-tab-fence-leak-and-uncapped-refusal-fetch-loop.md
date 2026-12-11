@@ -1,6 +1,7 @@
 # `web/src/auth.js` permanently fences peer tabs if a signing-out tab closes, and retries `accountAsk()` infinitely on `CommitRefused`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `web/src/auth.js` to track `accountPendingLeaves` as a `Map` of tab IDs to 15 s TTL expiry timers (cleared on completion, sign-in confirmation, or non-persisted `pagehide`, and reconciling via `accountAsk()` when the last stale leave expires) and capped `CommitRefused` retries in `accountCommit` at 3 attempts with exponential backoff (resetting on accepted commits and cancelling pending retry timers on `pagehide`). Updated `auth-false`/`auth-true` digests in `web/tests/fixtures/mount-entry-main.sha256`. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_auth_js_expires_stale_leave_fence_and_caps_commit_refused_retries`, `bun test web/tests/web-audit-teardown-alloc.test.mjs`, and `cargo test -p exact-static-web --test source_state`.
 **Systems:** web (`web/src/auth.js`)
 **Author:** audit
 **Date:** 2026-12-11

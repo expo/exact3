@@ -139,17 +139,223 @@ pub(crate) fn sync_published_back(authored: &mut Cache, published: &Cache) {
     }
 }
 
-/// Extract any local `assets/...` string literals referenced by `code` (including through
-/// derives, slots, and `LoadItem` collection sources) when an `ImageSource` is non-literal.
-fn dynamic_asset_sources(plan: &Plan) -> Vec<String> {
-    let mut out = Vec::new();
-    for s in plan.strings.iter() {
+/// Extract local `assets/...` string literals reachable from dynamic `ImageSource` bindings
+/// (following derives, slots, action writes, component props, enclosing region subjects, and
+/// baked resource data), leaving unrelated UI text literals untouched.
+fn dynamic_asset_sources(
+    plan: &Plan,
+    dynamic_bindings: &[(usize, exact_plan::Code)],
+) -> Vec<String> {
+    use exact_plan::{Opcode, RegionKind, StrId};
+    use std::collections::BTreeSet;
+
+    fn push_candidate(out: &mut Vec<String>, s: &str) {
         if s.starts_with("//") {
-            continue;
+            return;
         }
         let trimmed = s.trim_start_matches('/').split(['?', '#']).next().unwrap();
         if trimmed.starts_with("assets/") && trimmed.len() > "assets/".len() {
             out.push(s.to_owned());
+        }
+    }
+
+    fn scan_value(val: &exact_plan::Value, out: &mut Vec<String>) {
+        if let Some(s) = val.as_str() {
+            push_candidate(out, s);
+            return;
+        }
+        match val {
+            exact_plan::Value::Option(Some(inner)) => scan_value(inner, out),
+            exact_plan::Value::List(items) | exact_plan::Value::Record(items) => {
+                for item in items.iter() {
+                    scan_value(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    struct Walker<'a> {
+        plan: &'a Plan<'a>,
+        pending: Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>,
+        seen_code: BTreeSet<(u32, u32)>,
+        seen_arms: BTreeSet<u32>,
+    }
+
+    impl<'a> Walker<'a> {
+        fn enqueue_code(&mut self, code: exact_plan::Code, arm: Option<exact_plan::ArmsId>) {
+            if code.len > 0 && self.seen_code.insert((code.offset, code.len)) {
+                self.pending.push((code, arm));
+            }
+        }
+
+        fn enclosing_arm(
+            &self,
+            mut arm: Option<exact_plan::ArmsId>,
+            mut parent: Option<exact_plan::NodesId>,
+        ) -> Option<exact_plan::ArmsId> {
+            while arm.is_none() {
+                let p = parent?;
+                let pn = self.plan.node(p);
+                arm = pn.arm;
+                parent = pn.parent;
+            }
+            arm
+        }
+
+        fn enqueue_arm_chain(&mut self, start_arm: Option<exact_plan::ArmsId>) {
+            let mut cur = start_arm;
+            while let Some(arm_id) = cur {
+                if !self.seen_arms.insert(arm_id.0) {
+                    break;
+                }
+                let region_id = self.plan.arms[arm_id.0 as usize].region;
+                let region = &self.plan.regions[region_id.0 as usize];
+                let region_arm = self.enclosing_arm(region.arm, region.parent);
+                if matches!(region.kind, RegionKind::Each | RegionKind::Match) {
+                    self.enqueue_code(region.subject, region_arm);
+                }
+                cur = region_arm;
+            }
+        }
+    }
+
+    let mut w = Walker {
+        plan,
+        pending: Vec::new(),
+        seen_code: BTreeSet::new(),
+        seen_arms: BTreeSet::new(),
+    };
+    let mut seen_slots: BTreeSet<u32> = BTreeSet::new();
+    let mut seen_derives: BTreeSet<u32> = BTreeSet::new();
+    let mut seen_resources: BTreeSet<u32> = BTreeSet::new();
+    let mut out = Vec::new();
+
+    // Map component_def prop derive id -> all argument expressions passed at component_uses sites.
+    let mut prop_use_args: BTreeMap<u32, Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>> =
+        BTreeMap::new();
+    for u in &plan.component_uses {
+        let def = &plan.component_defs[u.def.0 as usize];
+        let use_arm = w.enclosing_arm(u.arm, u.parent);
+        for (prop_id, arg_id) in def.props.iter().zip(u.args.iter()) {
+            prop_use_args
+                .entry(prop_id.0)
+                .or_default()
+                .push((plan.args[arg_id.0 as usize].expr, use_arm));
+        }
+    }
+
+    // Index handlers by action id along with their enclosing arm so `LoadItem`/`LoadBound` in handler args resolves.
+    let mut action_handler_args: BTreeMap<
+        u32,
+        Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>,
+    > = BTreeMap::new();
+    for (_, node) in plan.view_nodes() {
+        if node.handlers.is_empty() {
+            continue;
+        }
+        let h_arm = w.enclosing_arm(node.arm, node.parent);
+        for hid in node.handlers.iter() {
+            let h = plan.handler(hid);
+            for arg_id in h.args.iter() {
+                action_handler_args
+                    .entry(h.action.0)
+                    .or_default()
+                    .push((plan.args[arg_id.0 as usize].expr, h_arm));
+            }
+        }
+    }
+
+    for &(node_idx, code) in dynamic_bindings {
+        let node = plan.node(exact_plan::NodesId(node_idx as u32));
+        let arm = w.enclosing_arm(node.arm, node.parent);
+        w.enqueue_code(code, arm);
+        w.enqueue_arm_chain(arm);
+    }
+
+    while let Some((code, arm)) = w.pending.pop() {
+        for ins in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
+            match ins.op {
+                Opcode::Str => {
+                    push_candidate(&mut out, plan.str(StrId(ins.args[0] as u32)));
+                }
+                Opcode::LoadDerive => {
+                    let id = ins.args[0] as u32;
+                    if seen_derives.insert(id) {
+                        if let Some(d) = plan.derives.get(id as usize) {
+                            w.enqueue_code(d.body, d.owner);
+                            w.enqueue_arm_chain(d.owner);
+                        }
+                        if let Some(use_args) = prop_use_args.get(&id) {
+                            for &(arg_code, arg_arm) in use_args {
+                                w.enqueue_code(arg_code, arg_arm);
+                                w.enqueue_arm_chain(arg_arm);
+                            }
+                        }
+                    }
+                }
+                Opcode::LoadSlot => {
+                    let id = ins.args[0] as u32;
+                    if seen_slots.insert(id) {
+                        if let Some(slot) = plan.slots.get(id as usize) {
+                            w.enqueue_code(slot.init, slot.owner);
+                            w.enqueue_arm_chain(slot.owner);
+                        }
+                        // Include any action body that writes this slot (and its handler arguments).
+                        for (action_idx, action) in plan.actions.iter().enumerate() {
+                            if action
+                                .writes
+                                .iter()
+                                .any(|w| plan.writes[w.0 as usize].slot.0 == id)
+                            {
+                                w.enqueue_code(action.body, None);
+                                if let Some(hargs) = action_handler_args.get(&(action_idx as u32)) {
+                                    for &(arg_code, arg_arm) in hargs {
+                                        w.enqueue_code(arg_code, arg_arm);
+                                        w.enqueue_arm_chain(arg_arm);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Opcode::LoadResource => {
+                    let id = ins.args[0] as u32;
+                    if seen_resources.insert(id) {
+                        if let Some(res) = plan.resources.get(id as usize) {
+                            if res.initial.len > 0 {
+                                if let Ok(v) =
+                                    exact_plan::Value::from_bytes(plan.bytes(res.initial))
+                                {
+                                    scan_value(&v, &mut out);
+                                }
+                            }
+                            if res.placeholder_value.len > 0 {
+                                if let Ok(v) =
+                                    exact_plan::Value::from_bytes(plan.bytes(res.placeholder_value))
+                                {
+                                    scan_value(&v, &mut out);
+                                }
+                            }
+                            if let Some(ph) = res.placeholder {
+                                if let Some(ph_res) = plan.resources.get(ph.0 as usize) {
+                                    if ph_res.initial.len > 0 {
+                                        if let Ok(v) = exact_plan::Value::from_bytes(
+                                            plan.bytes(ph_res.initial),
+                                        ) {
+                                            scan_value(&v, &mut out);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Opcode::LoadItem | Opcode::LoadBound => {
+                    w.enqueue_arm_chain(arm);
+                }
+                _ => {}
+            }
         }
     }
     out
@@ -163,21 +369,24 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources: Vec<String> = Vec::new();
-    let mut has_dynamic_image = false;
-    for binding in plan
-        .view_bindings()
-        .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16)
-    {
-        match crate::lowering::lower(plan, binding.expr) {
-            Ok(crate::lowering::Body {
-                value: crate::lowering::Expr::Text(source),
-                ..
-            }) => sources.push(source),
-            _ => has_dynamic_image = true,
+    let mut dynamic_bindings: Vec<(usize, exact_plan::Code)> = Vec::new();
+    for (node_idx, node) in plan.view_nodes() {
+        for bid in node.bindings.iter() {
+            let binding = plan.binding(bid);
+            if binding.kind != BindingKind::Prop || binding.id != PropId::ImageSource as u16 {
+                continue;
+            }
+            match crate::lowering::lower(plan, binding.expr) {
+                Ok(crate::lowering::Body {
+                    value: crate::lowering::Expr::Text(source),
+                    ..
+                }) => sources.push(source),
+                _ => dynamic_bindings.push((node_idx, binding.expr)),
+            }
         }
     }
-    if has_dynamic_image {
-        sources.extend(dynamic_asset_sources(plan));
+    if !dynamic_bindings.is_empty() {
+        sources.extend(dynamic_asset_sources(plan, &dynamic_bindings));
     }
     for source in sources {
         if source.starts_with("//") {

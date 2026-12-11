@@ -1,6 +1,7 @@
 # `routeGuardEnforce` mutates `nav.tabs` in place before view validation, breaking atomic rollback on `CommitRefused`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `routeGuardEnforce()` in `web/src/route_codec.rs` to clone `nav.tabs` entries on first truncation and assign a fresh `routeShape({tabs, tab, next})` onto `nav` instead of mutating `t[1]` in place, preserving shallow-snapshot atomic rollback on `CommitRefused` (P13). Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_route_guard_enforce_preserves_inactive_tabs_on_commit_refused`.
 **Systems:** web (`web/src/route_codec.rs`, `web/src/mutation.js`)
 **Author:** audit
 **Date:** 2026-12-11

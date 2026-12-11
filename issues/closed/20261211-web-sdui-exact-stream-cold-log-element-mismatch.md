@@ -1,6 +1,7 @@
 # `exact-stream.mjs` writes `_coldLog` on `<exact-slot>` but reads it from descendant `[data-exact-island]`, dropping early edits
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `web/src/sdui/exact-stream.mjs` to fall back from `el._coldLog` to `el.closest?.("exact-slot")?._coldLog` when mounting `[data-exact-island]` elements while staying within the 512 B Brotli cap. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_sdui_exact_stream_replays_slot_cold_log_to_descendant_island` and `cargo test -p exact-static-web --lib sdui::stream`.
 **Systems:** web (`web/src/sdui/exact-stream.mjs`)
 **Author:** audit
 **Date:** 2026-12-11

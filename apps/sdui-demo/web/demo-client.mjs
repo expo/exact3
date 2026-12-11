@@ -74,6 +74,7 @@ async function setupRemoteFeed(host, entry) {
   };
 
   const meta = await getMeta().catch(() => ({}));
+  if (entry.cancelled) return;
   const envelopeDigest = meta?.envelopeDigest ? BigInt(meta.envelopeDigest) : null;
   const ctrl = await mountRemoteSurface(content, `/api/screen?section=${encodeURIComponent(section)}`, {
     islands,
@@ -95,6 +96,10 @@ async function setupRemoteFeed(host, entry) {
       }),
   });
 
+  if (entry.cancelled) {
+    ctrl.cancel();
+    return;
+  }
   entry.cleanup = () => ctrl.cancel();
   entry.onRoute = () => {
     const next = activeSectionFromPath(window.location.pathname);

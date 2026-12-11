@@ -474,14 +474,17 @@ if(adm.held){{{set_hold_true}return;}}\
 if(adm.redirected){{{hold_replace}try{{nav=routeMove(op,nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}catch{{nav=routeMove('open',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);}}return;}}\
 }}\
 if(nav.tabs){{\
-for(const t of nav.tabs){{\
+let tabs=nav.tabs,cloned=false;\
+for(let ti=0;ti<tabs.length;ti++){{\
+const t=tabs[ti];\
 if(t[0]===nav.tab)continue;\
 for(let i=0;i<t[1].length;i++){{\
 const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d);\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(i>0)t[1]=t[1].slice(0,i);else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
+if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);return;}}break;}}\
 }}\
 }}\
+if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});\
 }}\
 {set_hold_false}}}"
     ));

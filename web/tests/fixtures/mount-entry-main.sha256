@@ -2,10 +2,11 @@
 # and web/tests/auth-cookie (auth), in release (false) and development (true).
 # Updated for 64 MiB streaming response body ceiling (LLP 1241 / I027), auth.js pagehide teardown (LLP 1245 Wave 2),
 # static-web release CSS/single-session specialization, release request retirement out of `book` (LLP 1247.002),
-# Format-7 development site metadata (LLP 1248), and development console.error logging for unobserved resource failures.
+# Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
+# and bounded auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
 db309dfafbd9dd60aa2c6efc282dc49be24e7e5c01035e8d38eb64264004d4b0  root-false
 0ce41b26080debc300d31c3d4e820555d12082cca991d2d351a0f15cefe58dad  root-true
 55c8157a0790a6371a4b961c46411a379dd70652748b660f702ee5c11af394d3  keyed-false
 e27655f4f88a4572ffa3efc4e57b930399b035d0af0b61a30b0d2e15cc237055  keyed-true
-2bafe66545c6687046719c25b733a7071994e16a3bab6f5d7c865f7e25536085  auth-false
-b412eb7e001ef2cdb1d6e1cba9010b3260afd0321df03278b5e8390cd26ae66d  auth-true
+3ab340cbe7e4440f469500c43262032e131900acbab4f83e6bb6088321cb13f3  auth-false
+0963e482551185a9b8b902baf13a87e116298a55669947fd7e5e171498dfdd85  auth-true

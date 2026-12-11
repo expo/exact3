@@ -10,10 +10,10 @@ const eq = (a, b) => a.k === b.k && (a.k ? a.v === b.v : (N(a.v) && N(b.v)) || c
 const V = (k, v) => { if (k === 2) chkS(v); return { k, v: k ? v : F(v) ? cn(v) : NaN }; };
 
 const fx = (v, d = 0, grp = 0, pre = "") => {
-  const sc = 10 ** d, s = min(fl(abs(v) * sc + 0.5 + 1e-12), 1e30);
-  const w = fl(s / sc), f = fl(s - w * sc + 0.5);
+  const sc = 10 ** d, s = BigInt(min(fl(abs(v) * sc + 0.5 + 1e-12), 1e30)), dv = BigInt(sc);
+  const w = s / dv, f = s % dv;
   const ip = grp ? S(w).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : w;
-  return `${v < 0 && (w || f) ? "-" : ""}${pre}${ip}${d ? "." + S(f).padStart(d, "0") : ""}`;
+  return `${v < 0 && s ? "-" : ""}${pre}${ip}${d ? "." + S(f).padStart(d, "0") : ""}`;
 };
 
 export function formatNumber(raw, fmt) {

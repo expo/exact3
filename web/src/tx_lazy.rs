@@ -491,12 +491,12 @@ on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
-const vs=[...dirty].map(n=>[n,n.type==='checkbox'?n.checked:n.value]);dirty.clear();\
+const vs=[...dirty].map(n=>[n,n.type==='checkbox'||n.type==='radio'?n.checked:n.value]);dirty.clear();\
 api=_boot(1,iu);\
 for(const[n,v]of vs){{if(!r.contains(n))continue;\
-if(n.type==='checkbox'){{if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}}\
+if(n.type==='checkbox'||n.type==='radio'){{if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}}\
 else{{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change':'input');}}}}\
-for(const[k,t,e]of q.splice(0)){{if(!r.contains(t))continue;\
+for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.click();}}\
 return api;}}\
 on(r,'pointerdown',e=>{{if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\

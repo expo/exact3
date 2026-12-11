@@ -1,6 +1,7 @@
 # `route_window.rs` / `route-session.js` leak `BroadcastChannel` and `WindowProxy` entries; `sdui/stream.rs` allows `</template>` breakout
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `web/src/route_window.rs` and `web/src/route-session.js` to close `routeWinBc` and `routeAfBc` on `pagehide` (reopening on BFCache `pageshow` and polling `routeFencePoll()`), pruned closed `WindowProxy` entries from `routeWins` in `routeOpenWindow`, and rejected ASCII case-insensitive `</template` inside `emit_deferred_slot_template` in `web/src/sdui/stream.rs`. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_route_window_and_route_session_close_bc_prune_windows_and_stream_blocks_template_breakout`.
 **Systems:** web (`web/src/route_window.rs`, `web/src/route-session.js`, `web/src/sdui/stream.rs`)
 **Author:** audit
 **Date:** 2026-12-11

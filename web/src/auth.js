@@ -10,12 +10,15 @@ const accountTab=accountId();
 // session confirms it; `accountHold` keeps every account-scoped source unasked and send
 // unsent meanwhile. A page with no reader numbers its session asks; a reply is applied only
 // if it is newer than the last applied and than the last fence.
-let accountGen=0,accountKey=null,accountWait=null,accountHold=false,accountPart=null,accountOpening=Promise.resolve(null),accountAnswer=null,accountSeenNow=null,accountStage=0,accountAsked=0,accountApplied=0;
-const accountPendingLeaves=new Set();
+let accountGen=0,accountKey=null,accountWait=null,accountHold=false,accountPart=null,accountOpening=Promise.resolve(null),accountAnswer=null,accountSeenNow=null,accountStage=0,accountAsked=0,accountApplied=0,accountRefusals=0,accountRetryTimer=null;
+const accountPendingLeaves=new Map(),accountLeaveTtl=15000,accountMaxRefusals=3;
+function accountClearLeaves(){for(const id of accountPendingLeaves.values())if(id!=null)clearTimeout(id);accountPendingLeaves.clear();}
+function accountDropLeave(tab){const id=accountPendingLeaves.get(tab);if(id!=null)clearTimeout(id);return accountPendingLeaves.delete(tab);}
+function accountCancelRetry(){if(accountRetryTimer!=null){clearTimeout(accountRetryTimer);accountRetryTimer=null;}}
 // One channel per app and configured issuer: configurations on one origin never fence each
 // other.
 const accountChannel=(()=>{try{const c=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);c.onmessage=e=>accountHeard(e.data);return c;}catch{return null;}})();
-if(typeof addEventListener==='function')addEventListener('pagehide',e=>{if(!e.persisted){accountPendingLeaves.clear();accountChannel?.close();}});
+if(typeof addEventListener==='function')addEventListener('pagehide',e=>{if(!e.persisted){accountClearLeaves();accountCancelRetry();accountChannel?.close();}});
 for(const i of accountScoped){const row=resources[i],gate=row.gate;row.gate=()=>!accountHold&&gate();}
 // Readers ask nothing while a sign-out's request is in flight; it settles before the session
 // is asked again.
@@ -65,17 +68,26 @@ function accountSeen(raw){
   if(moved){if(accountKey!==null)accountFence();else accountGen++;}
   for(const i of accountRows){try{resources[i].value=resources[i].decode(raw);}catch{}}
   if(moved)accountKey=key;
-  accountWait=null;accountPendingLeaves.clear();
+  accountWait=null;accountClearLeaves();
   accountSeenNow={key,subject,moved,tell:moved||held};
   if(accountHold){accountHold=false;for(const i of accountScoped)forced.add(i);}
 }
 // After the turn that took a session answer: once it committed, a new login opens its own
 // partition and a new or confirmed one is told to the app's other tabs; a refused turn is
-// fenced and the session asked again.
+// fenced and retried with bounded exponential backoff.
 function accountCommit(result){
   const seen=accountSeenNow;accountSeenNow=null;
   if(!seen)return result;
-  if(result==='CommitRefused'){turn(()=>{accountFence();accountKey=null;});accountAsk();return result;}
+  if(result==='CommitRefused'){
+    turn(()=>{accountFence();accountKey=null;});
+    if(accountRefusals<accountMaxRefusals){
+      const delay=Math.min(250*2**accountRefusals++,4000);
+      accountCancelRetry();
+      accountRetryTimer=setTimeout(()=>{accountRetryTimer=null;accountAsk();},delay);
+    }
+    return result;
+  }
+  accountRefusals=0;accountCancelRetry();
   if(seen.moved){accountOpening=seen.key?accountOpen(accountGen,seen.key):Promise.resolve(null);accountOpening.catch(()=>{});}
   if(seen.tell)accountChannel?.postMessage({tab:accountTab,subject:seen.subject,sure:true});
   return result;
@@ -91,16 +103,21 @@ async function accountOpen(gen,key){
 }
 // A sign-out, inside the turn that sends it: fenced before its request leaves, shown signed
 // out and told to the app's other tabs. Sources stay unasked until it settles.
-function accountLeave(){accountFence();accountKey='';accountPendingLeaves.clear();accountWait=null;accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});}
+function accountLeave(){accountFence();accountKey='';accountClearLeaves();accountWait=null;accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});}
 // Another tab's login, the subject its session named: a different one fences at once, then
 // the session is asked to confirm it. Every pending sign-out is tracked by its originating tab
-// so peers stay fenced until all pending sign-outs settle, ignoring intervening broadcasts.
+// with a bounded TTL so a tab that closes mid-sign-out cannot permanently fence live peers.
 // A tab whose own sign-out is in flight hears nothing until its own request settles.
 function accountHeard(data){
   if(!data||data.tab===accountTab||typeof data.subject!=='string'||accountLeaving())return;
   const key=accountKeyOf(data.subject);
-  if(!data.sure&&!key){accountPendingLeaves.add(data.tab);turn(()=>{accountFence();accountKey='';accountWait='';});land();return;}
-  if(accountPendingLeaves.size&&(!data.sure||!accountPendingLeaves.delete(data.tab)||accountPendingLeaves.size))return;
+  if(!data.sure&&!key){
+    accountDropLeave(data.tab);
+    const id=setTimeout(()=>{if(accountPendingLeaves.delete(data.tab)&&!accountPendingLeaves.size&&accountHold)accountAsk();},accountLeaveTtl);
+    accountPendingLeaves.set(data.tab,id);
+    turn(()=>{accountFence();accountKey='';accountWait='';});land();return;
+  }
+  if(accountPendingLeaves.size&&(!data.sure||!accountDropLeave(data.tab)||accountPendingLeaves.size))return;
   if(key===accountKey||key===accountWait){if(data.sure&&accountHold)accountAsk();return;}
   turn(()=>{accountFence();accountKey=key?null:'';accountWait=key;});
   if(data.sure)accountAsk();

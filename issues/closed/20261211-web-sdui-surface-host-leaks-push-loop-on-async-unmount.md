@@ -1,6 +1,7 @@
 # `observeSduiSurfaces` leaks immortal `subscribeRemotePush` reconnect loops when unmounted during async mount
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `entry.cancelled` tracking to `observeSduiSurfaces` in `web/src/sdui/surface-host.mjs` so unmounting sets `entry.cancelled = true`, invokes any registered cleanup immediately, and invokes either `entry.cleanup` or a returned cleanup function if an in-flight async mount settles after cancellation; also guarded `apps/sdui-demo/web/demo-client.mjs` around `await` boundaries (`if (entry.cancelled)`). Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_sdui_surface_host_cancels_cleanup_on_async_unmount`.
 **Systems:** web (`web/src/sdui/surface-host.mjs`, `apps/sdui-demo/web/demo-client.mjs`)
 **Author:** audit
 **Date:** 2026-12-11

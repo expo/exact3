@@ -1,6 +1,7 @@
 # `embed_build.rs` `__on` overwrites caller-supplied `AbortSignal` and `__byId` fails to escape backslashes
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Added `__sig(opt.signal)` in `web/src/embed_build.rs` (using `AbortSignal.any` with a dual-listener `AbortController` fallback) so `__on` detaches listeners when either the caller's `opt.signal` or `routeEmbedAc.signal` aborts, and updated `__byId` to escape backslashes before double quotes. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_embed_build_combines_abort_signal_and_escapes_backslash_in_by_id`.
 **Systems:** web (`web/src/embed_build.rs`)
 **Author:** audit
 **Date:** 2026-12-11

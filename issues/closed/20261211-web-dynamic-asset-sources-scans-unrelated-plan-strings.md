@@ -1,6 +1,7 @@
 # `dynamic_asset_sources` scans all `plan.strings`, causing unrelated UI text starting with `"assets/"` to fail builds
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Replaced the global `plan.strings` scan in `dynamic_asset_sources` (`web/src/assets.rs`) with a bytecode reachability walk starting strictly from dynamic `PropId::ImageSource` bindings across derives, slots, slot-writing actions/handlers, component use props, enclosing `Each`/`Match` region subjects, and baked resource values, leaving unrelated UI text literals untouched. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_dynamic_asset_sources_ignores_unrelated_ui_text_literals` and `cargo test -p exact-static-web --test static_data_pages`.
 **Systems:** web (`web/src/assets.rs`)
 **Author:** audit
 **Date:** 2026-12-11

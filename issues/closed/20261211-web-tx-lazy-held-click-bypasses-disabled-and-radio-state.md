@@ -1,6 +1,7 @@
 # `tx_lazy` and `tx_wake` replay held clicks onto `disabled`/`[inert]` controls and mis-restore `input[type=radio]`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated pre-wake replay in both `web/src/tx_lazy.rs` and `web/src/tx_wake.rs` to skip queued clicks when `t.disabled || t.closest('[inert]')` and to capture/restore `.checked` (dispatching `change`) for both `'checkbox'` and `'radio'` inputs. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_tx_lazy_and_tx_wake_skip_disabled_inert_clicks_and_restore_radio`.
 **Systems:** web (`web/src/tx_lazy.rs`, `web/src/tx_wake.rs`)
 **Author:** audit
 **Date:** 2026-12-11

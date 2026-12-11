@@ -16,7 +16,8 @@ export function startStream(doc = document, load = (s) => import(s)) {
       if (el.dataset.exactLoaded) continue;
       el.dataset.exactLoaded = "1";
       const s = el.getAttribute("data-exact-island");
-      if (s) load(s).then((m) => m?.mount?.(el, el._coldLog || []));
+      const log = el._coldLog || el.closest?.("exact-slot")?._coldLog || [];
+      if (s) load(s).then((m) => m?.mount?.(el, log));
     }
   };
   scan();

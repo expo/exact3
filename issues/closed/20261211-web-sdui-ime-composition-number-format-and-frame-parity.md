@@ -1,6 +1,7 @@
 # SDUI Web `host-core.mjs` and `cell-graph.mjs` drop IME text on `compositionend`, diverge on large number formatting, and skip 3 `decodeFrame` checks
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Updated `web/src/sdui/host-core.mjs` to commit the composed input value on `compositionend` via the shared input handler and to enforce all three `sdui/wire/src/codec.rs` decoder checks (`col_count === 0`, `TableCount` in `series.from`/`series.to`, and `styleRule > 0` on empty `styleIr`) while remaining within the 4,608 B Brotli ceiling; updated `fx()` in `web/src/sdui/cell-graph.mjs` to use `BigInt` fixed-decimal division matching Rust `u128` formatting for `|v| >= 1e21` without scientific notation. Verified by `cargo test -p exact-static-web --test llp1184_web_p2 p2_sdui_ime_compositionend_large_number_format_and_decode_frame_parity` and `cargo test -p exact-static-web --lib sdui`.
 **Systems:** web (`web/src/sdui/host-core.mjs`, `web/src/sdui/cell-graph.mjs`), sdui (`sdui/wire/src/codec.rs`, `sdui/wire/src/format.rs`)
 **Author:** audit
 **Date:** 2026-12-11
