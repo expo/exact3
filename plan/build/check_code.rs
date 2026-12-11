@@ -14,7 +14,11 @@ pub(super) fn write_check_code(
     );
     let _ = writeln!(
         w,
-        "        let bytes = &self.code[c.offset as usize..(c.offset + c.len) as usize];"
+        "        let end = c.offset.checked_add(c.len).ok_or(CodeError::Truncated {{ pc: 0 }})?;"
+    );
+    let _ = writeln!(
+        w,
+        "        let bytes = self.code.get(c.offset as usize..end as usize).ok_or(CodeError::Truncated {{ pc: 0 }})?;"
     );
     let _ = writeln!(
         w,

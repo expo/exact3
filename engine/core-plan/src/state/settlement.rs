@@ -11,7 +11,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.settle_with_reply(context, writes, before_settlement, None)
+        self.settle_with_reply(context, writes, before_settlement, None, false)
     }
     pub(super) fn settle_with_reply(
         &mut self,
@@ -19,6 +19,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
+        landed: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -63,6 +64,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let reply_outcome = match &reply {
             Some((_, Ok(_))) => Ok(()),
+            Some((_, Err(_))) if landed => Ok(()),
             Some((_, Err(cause))) => Err(cause.message().map(str::to_owned)),
             None => Err(None),
         };

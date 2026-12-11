@@ -32,7 +32,7 @@ const TOP: u64 = 2 << 56;
 const EFFECT: u64 = 3 << 56;
 /// (node, visit, 0): a covered entry shows the node.
 const COVERED: u64 = 4 << 56;
-/// (node, visit, 0): a top sheet shows the node.
+/// (node, visit, 0): a top modal entry shows the node.
 const MODAL: u64 = 5 << 56;
 /// (order, visit, outlet): a selected tab's entry.
 #[cfg(exact_native)]
@@ -43,6 +43,8 @@ const BOUND: u64 = 6 << 56;
 /// (order, visit, 0): an entry not yet placed.
 #[cfg(not(exact_native))]
 const UNBOUND: u64 = 7 << 56;
+/// (selected << 55 | modal_group, order, visit): an entry belonging to a modal presentation group.
+const MODAL_ENTRY: u64 = 8 << 56;
 #[cfg(not(exact_native))]
 const TAG: u64 = 0xff << 56;
 /// Every key below the all-maximum one, which no relation holds: a walk over a whole set of
@@ -57,6 +59,16 @@ fn order(entry: Entry) -> (u64, u64) {
     (u64::from(entry.stack_order()), entry.visit)
 }
 
+/// Whether `entry` belongs to a modal presentation group (the modal root or a pushed descendant).
+fn is_modal_group(entry: Entry) -> bool {
+    entry.modal_group != 0
+}
+
+/// Whether `entry` acts as a modal root or descendant for inert escape and chrome blocking.
+fn is_modal(entry: Entry) -> bool {
+    entry.modal_group != 0 || entry.presentation == Presentation::Sheet as u32
+}
+
 /// An entry's `(outlet, column)` partition, and whether it sits in a selected tab's stack (`LLP 1212.000` D2).
 fn outlet(entry: Entry) -> u64 {
     #[cfg(exact_native)]
@@ -64,6 +76,15 @@ fn outlet(entry: Entry) -> u64 {
     #[cfg(not(exact_native))]
     let selected = false;
     (u64::from(entry.outlet) << 3) | (u64::from(entry.column & 3) << 1) | u64::from(selected)
+}
+
+/// First word of a `MODAL_ENTRY` key for `entry`.
+fn modal_entry_word(entry: Entry) -> u64 {
+    #[cfg(exact_native)]
+    let selected = u64::from(entry.stack().is_some()) << 55;
+    #[cfg(not(exact_native))]
+    let selected = 0u64;
+    MODAL_ENTRY | selected | u64::from(entry.modal_group)
 }
 
 /// The keys whose first word is `a`, and whose second is `b` when given.
@@ -113,6 +134,9 @@ impl EntryIndex {
         for node in references(entry) {
             self.set(Key(REF | u64::from(node), visit, 0), present);
         }
+        if is_modal_group(entry) {
+            self.set(Key(modal_entry_word(entry), order, visit), present);
+        }
         #[cfg(not(exact_native))]
         {
             // An unplaced visit follows the last placed visit, even across outlets.
@@ -154,15 +178,24 @@ impl EntryIndex {
         last.map(|(order, _)| order)
     }
 
-    /// Whether any tab is selected, and whether the selected top waits for its outlet.
-    fn mode(&self) -> (bool, bool) {
+    /// `(tabbed, pending, modal_top)`: whether any tab is selected, whether the selected top
+    /// waits for its outlet, and the top `(modal_group, stack_order)` among active modal-group
+    /// entries (`LLP 1212` D3).
+    fn mode(&self) -> (bool, bool, Option<(u32, u64)>) {
         #[cfg(exact_native)]
-        {
+        let (tabbed, pending) = {
             let selected = self.last(relation(SELECTED));
-            return selected.map_or((false, false), |key| (true, key.2 == 0));
-        }
+            selected.map_or((false, false), |key| (true, key.2 == 0))
+        };
         #[cfg(not(exact_native))]
-        (false, false)
+        let (tabbed, pending) = (false, false);
+        let modal_range = if tabbed {
+            Key(MODAL_ENTRY | (1 << 55), 0, 0)..Key(MODAL_ENTRY + (1 << 56), 0, 0)
+        } else {
+            relation(MODAL_ENTRY)
+        };
+        let modal_top = self.last(modal_range).map(|key| (key.0 as u32, key.1));
+        (tabbed, pending, modal_top)
     }
 
     // Kept out of line: it touches no field whose place differs between the scene crates.
@@ -206,15 +239,25 @@ impl EntryIndex {
             }
         }
         if mode != previous_mode {
-            // A tab appearing, or a selected top waiting for placement, changes what each
-            // outlet's top shows. An entry below its top is covered in every mode.
+            // A tab change, pending top, or modal-group top change alters which outlet tops
+            // or modal entries take input.
             for &Key(top, order, _) in self.0.range(relation(TOP)) {
                 let rows = self.0.range(prefix(top - TOP + OUTLET, Some(order)));
                 visits.extend(rows.map(|key| Key(key.2, 0, 0)));
             }
+            for (modal_group, order) in [previous_mode.2, mode.2].into_iter().flatten() {
+                let selected_bits =
+                    if mode.0 || previous_mode.0 { [0u64, 1 << 55] } else { [0u64, 0u64] };
+                for bit in selected_bits {
+                    let rows = self
+                        .0
+                        .range(prefix(MODAL_ENTRY | bit | u64::from(modal_group), Some(order)));
+                    visits.extend(rows.map(|key| Key(key.2, 0, 0)));
+                }
+            }
         }
 
-        let (tabbed, pending) = mode;
+        let (tabbed, pending, modal_top) = mode;
         for &Key(visit, ..) in visits.range(ALL) {
             if let Some(effect) = self.first(prefix(EFFECT, Some(visit))) {
                 self.0.remove(&effect);
@@ -232,13 +275,17 @@ impl EntryIndex {
                 continue;
             };
             let outlet = outlet(entry);
-            let top = self.first(prefix(TOP | outlet, None)).map(|key| key.1);
-            let sheet = if pending
-                || (tabbed && outlet & 1 == 0)
-                || top != Some(u64::from(entry.stack_order()))
-            {
+            let order = u64::from(entry.stack_order());
+            let covered_entry = if pending || (tabbed && outlet & 1 == 0) {
+                true
+            } else if let Some((top_group, top_order)) = modal_top {
+                !(entry.modal_group == top_group && order == top_order)
+            } else {
+                self.first(prefix(TOP | outlet, None)).map(|key| key.1) != Some(order)
+            };
+            let sheet = if covered_entry {
                 false
-            } else if entry.presentation == Presentation::Sheet as u32 {
+            } else if is_modal(entry) {
                 true
             } else {
                 continue;

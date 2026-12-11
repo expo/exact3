@@ -1231,3 +1231,139 @@ component NotFound
     );
     ack(&mut engine, &r4);
 }
+
+#[test]
+fn adaptive_split_resize_updates_live_snapshot_coverage_and_shown_input_eligibility() {
+    let src = r#"
+routes nav
+  folders "/" split width=260 minWidth=600 FoldersList
+    folder "/folders/:fid" NotesList
+
+component App
+  view
+    column width="100%" height="100%"
+      outlet
+
+component FoldersList
+  state clicks = 0
+  action pick
+    clicks = clicks + 1
+  view
+    column width="100%" height="100%"
+      button "Pick" press=pick testId="col0-btn"
+      text `${clicks}` testId="col0-clicks"
+
+component NotesList
+  props
+    fid: string
+  view
+    column width="100%" height="100%"
+      text `Folder ${fid}` testId="col1-title"
+"#;
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.0,
+                height: 800.0,
+                font: 16.0,
+            },
+            platform: Box::new(Measured),
+            column: Column::Web,
+        },
+    )
+    .unwrap();
+    assert_eq!(engine.open("/folders/1").unwrap(), "/folders/1");
+    let r0 = engine
+        .take_revision()
+        .unwrap()
+        .expect("initial compact revision");
+    let mut live = exact_scene::Snapshot::default();
+    live.apply(&r0).unwrap();
+    ack(&mut engine, &r0);
+
+    let Answered::Node(Some(col0_btn)) = engine
+        .sync(Question::Find {
+            test_id: "col0-btn".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing col0-btn");
+    };
+    let gen = live.item(col0_btn).unwrap().node.generation;
+    assert!(live.inert(col0_btn), "compact width covers column 0");
+    assert!(!live.takes_input(col0_btn));
+
+    // Widen across minWidth=600: delta updates column 1 without changing order/node/outlet.
+    assert_eq!(
+        engine.resize(Viewport {
+            width: 800.0,
+            height: 800.0,
+            font: 16.0,
+        }),
+        Verdict::Accepted
+    );
+    let r1 = engine
+        .take_revision()
+        .unwrap()
+        .expect("widened split delta");
+    assert_eq!(r1.header.whole, 0, "resize emits a delta revision");
+    live.apply(&r1).unwrap();
+    ack(&mut engine, &r1);
+    assert!(
+        !live.inert(col0_btn) && live.takes_input(col0_btn),
+        "column 0 button must uncover after split widen delta"
+    );
+    assert_eq!(
+        engine.post(Event::Shown {
+            revision: r1.header.revision,
+            generation: gen,
+            input: Box::new(Event::Press { node: col0_btn }),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(
+        engine.run(),
+        Verdict::Accepted,
+        "shown press in uncovered column 0 must be accepted"
+    );
+    if let Some(r_click) = engine.take_revision().unwrap() {
+        live.apply(&r_click).unwrap();
+        ack(&mut engine, &r_click);
+    }
+
+    // Collapse back to compact 390px: column 0 must become covered again.
+    assert_eq!(
+        engine.resize(Viewport {
+            width: 390.0,
+            height: 800.0,
+            font: 16.0,
+        }),
+        Verdict::Accepted
+    );
+    let r2 = engine
+        .take_revision()
+        .unwrap()
+        .expect("collapsed split delta");
+    live.apply(&r2).unwrap();
+    ack(&mut engine, &r2);
+    assert!(
+        live.inert(col0_btn) && !live.takes_input(col0_btn),
+        "column 0 button must re-cover after split collapse delta"
+    );
+    assert_eq!(
+        engine.post(Event::Shown {
+            revision: r2.header.revision,
+            generation: gen,
+            input: Box::new(Event::Press { node: col0_btn }),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(
+        engine.run(),
+        Verdict::Dropped,
+        "shown press in covered column 0 after collapse must be dropped"
+    );
+}

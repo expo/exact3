@@ -383,3 +383,51 @@ fn cross_platform_styles_admit_on_ios_and_transform_text() {
         .collect();
     assert_eq!(texts, vec!["HELLO WORLD", "hello world", "Hello World"]);
 }
+
+#[test]
+fn emit_matches_resolved_fixed_forma_token_literals_for_paint_and_linked_styles() {
+    let dir =
+        std::env::temp_dir().join(format!("exact-core-link-forma-emit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma sample\n\ndials\n  accent: color = #2563eb\n  roundness: length = 12px in 4px..24px\n\ntheme\n  sample.accent = accent scheme=fixed\n  sample.radius = roundness\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  view:
+    column width="100%" padding=16 border-radius="sample.radius" background-color="sample.accent":
+      text "Hello" color="sample.accent"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let resolved_accent = exact_core_plan::theme_fixed_literal(&plan, "sample.accent")
+        .expect("sample.accent resolves to a fixed colour literal");
+    let resolved_radius = exact_core_plan::theme_fixed_literal(&plan, "sample.radius")
+        .expect("sample.radius resolves to a fixed length literal");
+    assert_eq!(resolved_radius, "12px");
+
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    assert!(
+        emitted.contains("\"sample.accent\"") && emitted.contains(&format!("{resolved_accent:?}")),
+        "emitted style parse arms must match both raw and resolved colour token values:\n{emitted}"
+    );
+    assert!(
+        emitted.contains("\"sample.radius\"") && emitted.contains("\"12px\""),
+        "emitted style parse arms must match both raw and resolved length token values:\n{emitted}"
+    );
+
+    let native_emitted =
+        exact_core_link::emit_native_with_colours(&plan, true, false, true, false, true).unwrap();
+    assert!(
+        native_emitted.contains(&format!("{resolved_accent:?}"))
+            && native_emitted.contains("\"12px\""),
+        "emitted native literal-colour links must match resolved fixed Forma token values:\n{native_emitted}"
+    );
+}

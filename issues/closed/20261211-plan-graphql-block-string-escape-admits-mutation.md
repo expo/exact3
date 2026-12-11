@@ -1,9 +1,10 @@
 # `is_readonly_graphql_document` misparses `\\"""` in block strings, admitting `mutation` operations
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Plan launch set and GraphQL read-only gate (`plan/src/launch_set.rs`, `engine/core-data/src/lib.rs`, `contract/lower/src/resource_args.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated block-string scanning in `is_readonly_graphql_document` to follow GraphQL Spec (October 2021 §2.9.4): treat `\"""` as the sole escape sequence without backslash-parity counting, so `\\"""` stays inside the block string and cannot hide a top-level `mutation` or `subscription`.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundaries, Escaping, Spec mismatch), LLP 1240.002 D2
 

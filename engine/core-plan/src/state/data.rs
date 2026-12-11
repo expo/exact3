@@ -535,12 +535,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
         mut value: exact_core_data::Answer,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Delivered, ActionError> {
-        let before = self.show(cap, &mut value);
+        let (before, landed) = self.show(cap, &mut value);
         let result = self.settle_with_reply(
             &Context::default(),
             |_, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
+            landed,
         );
         match result {
             Ok(writes) => Ok(Delivered {

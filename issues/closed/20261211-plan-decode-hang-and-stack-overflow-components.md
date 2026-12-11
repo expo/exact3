@@ -1,9 +1,10 @@
 # `Plan::decode` hangs or stack-overflows on crafted Format-7 `component_use_frames` and `component_defs`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Plan wire decoder (`plan/src/components.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added visited-region cycle detection and a `MAX_SITE_DEPTH` step cap to both `slot_region_to_use` walks in `Plan::validate_components`, and replaced recursive `visit_dag` with an iterative 3-color DFS enforcing `MAX_COMPONENT_DEPTH` (16) before pushing child frames.
 **Severity:** P1
 **Related:** LLP 1184 (Trust boundaries, Self-aliasing, Cycles, Stack depth), LLP 1243.002 D1, LLP 1248
 

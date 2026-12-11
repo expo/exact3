@@ -1,9 +1,10 @@
 # `Snapshot::entry_shape` omits `Entry::column`, breaking input and coverage after adaptive split resize deltas
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Scene snapshot (`scene/src/snapshot.rs`, `scene/src/entry_index.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Included `entry.column & 3` in `Snapshot::entry_shape` and partitioned `collect_coverage` by `(entry.outlet, entry.column & 3)` so split resize deltas update `EntryIndex`, coverage, and input eligibility identically to whole snapshots.
 **Severity:** P1
 **Related:** LLP 1184 (Incomplete reset, Two sources of truth), LLP 1212.000 D2, LLP 1172.023.000
 

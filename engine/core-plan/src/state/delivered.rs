@@ -390,20 +390,22 @@ impl<const SELECT: u32> Session<true, SELECT> {
 
     /// Before the turn that delivers `answer`: where it is what its decoder read, the landing
     /// stands for it, and the door reads no element of it. No other answer's turn is shown
-    /// one. Answers the outcomes before that turn.
+    /// one. Answers the outcomes before that turn and whether a landing took over `answer`.
     #[inline(always)]
-    pub(super) fn show(&mut self, cap: Capability, answer: &mut Answer) -> usize {
+    pub(super) fn show(&mut self, cap: Capability, answer: &mut Answer) -> (usize, bool) {
+        let mut landed = false;
         if SELECT & DELIVERED != 0 {
             let target = self.work_target(cap);
             if let Some(state) = self.state.as_mut() {
                 if state.lands(&self.plan, target, answer) {
                     *answer = Err(exact_core_data::Failure::unspecified());
+                    landed = true;
                 } else {
                     state.rest(&self.plan);
                 }
             }
         }
-        self.core.outcomes().len()
+        (self.core.outcomes().len(), landed)
     }
 
     /// The lists a decode left for the turn that delivers one.

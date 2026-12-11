@@ -1,9 +1,10 @@
 # `delivered::show` replaces landed HTTP list replies with `Err(Failure::unspecified())`, breaking `Data::is_current`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Core plan settlement and delivered lists (`engine/core-plan/src/state/delivered.rs`, `engine/core-plan/src/state/settlement.rs`, `engine/core-data/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Returned a `landed: bool` flag from `Session::show` into `settle_with_reply` so landed HTTP list deliveries produce `reply_outcome = Ok(())` and `data.spent` updates `held.answered`, preserving `Data::is_current` across refreshes and subsequent failures.
 **Severity:** P1
 **Related:** LLP 1184 (Two sources of truth, Sentinel confusion), LLP 1017.000, LLP 1240.004
 

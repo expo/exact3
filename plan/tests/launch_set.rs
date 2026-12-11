@@ -1315,10 +1315,19 @@ fn graphql_readonly_document_refuses_unclosed_strings_and_escaped_block_string_b
     assert!(readonly(
         "query Q($x: String = \"\"\"hello \\\"\"\" world\"\"\") { items { id } }"
     ));
-    // W1 seed 1: even-backslash `\\"""` closes the block string so trailing `mutation` is top-level!
+    // Per GraphQL Spec (October 2021 §2.9.4), `\"""` is the only escape sequence in a block
+    // string and `\` does not escape `\`, so `\\"""` remains inside the block string!
+    assert!(
+        readonly("query Q { f(a: \"\"\"\\\\\\\"\"\" still string \"\"\") }"),
+        "escaped triple-quote after backslash stays inside the block string"
+    );
+    assert!(
+        !readonly("query Q { f(a: \"\"\"\\\\\"\"\" ) } \"\"\" ) }\nmutation M { deleteAll }\n# \"\"\""),
+        "double-backslash before triple-quote must not prematurely close the block string and hide a top-level mutation"
+    );
     assert!(
         !readonly("query A($x: String = \"\"\"\\\\\"\"\") { a } mutation M { evil }"),
-        "even backslash before triple-quote closes block string and exposes top-level mutation"
+        "unclosed block string with escaped triple-quote must fail closed"
     );
     // W1 seed 2: unclosed quoted or block string must be rejected fail-closed.
     assert!(!readonly("query A { a } \"unterminated"));

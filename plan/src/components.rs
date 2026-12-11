@@ -2,9 +2,9 @@
 
 use super::{
     ActionsId, ComponentDefFramesRow, ComponentDefsId, ComponentUseFramesRow, ComponentUsesId,
-    Plan, PlanError, RegionsId,
+    Plan, PlanError, RegionsId, MAX_SITE_DEPTH,
 };
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{vec, vec::Vec};
 
 impl Plan {
@@ -96,7 +96,13 @@ impl Plan {
             }
             let (mut node, mut arm) = (u.parent, u.arm);
             let mut enclosing_def = None;
+            let mut visited_slot_regions = BTreeSet::new();
+            let mut steps = 0usize;
             loop {
+                if steps > MAX_SITE_DEPTH {
+                    return Err(bad("component_uses", i, "arm"));
+                }
+                steps += 1;
                 if let Some(n) = node {
                     (node, arm) = (self.node(n).parent, self.node(n).arm);
                 } else if let Some(a) = arm {
@@ -109,6 +115,9 @@ impl Plan {
                         break;
                     }
                     if let Some(&owner_use) = slot_region_to_use.get(&region) {
+                        if !visited_slot_regions.insert(region) {
+                            return Err(bad("component_uses", i, "arm"));
+                        }
                         let parent_u = self.component_use(owner_use);
                         (node, arm) = (parent_u.parent, parent_u.arm);
                         continue;
@@ -123,41 +132,55 @@ impl Plan {
             }
         }
         if framed {
-            // 3-color DFS checking acyclicity and max nesting depth <= 16 (`LLP 1243.002` D1).
+            // 3-color iterative DFS checking acyclicity and max nesting depth <= 16 (`LLP 1243.002` D1).
+            const MAX_COMPONENT_DEPTH: usize = 16;
             let n = self.component_defs.len();
             let mut color = vec![0u8; n];
             let mut depth = vec![0usize; n];
-            fn visit_dag(
-                u: usize,
-                edges: &[Vec<usize>],
-                color: &mut [u8],
-                depth: &mut [usize],
-            ) -> Result<usize, usize> {
-                if color[u] == 1 {
-                    return Err(u);
+            for start in 0..n {
+                if color[start] != 0 {
+                    continue;
                 }
-                if color[u] == 2 {
-                    return Ok(depth[u]);
-                }
-                color[u] = 1;
-                let mut best = 1usize;
-                for &v in &edges[u] {
-                    let d = visit_dag(v, edges, color, depth)? + 1;
-                    if d > 16 {
-                        return Err(u);
+                let mut stack = vec![(start, 0usize, 1usize)];
+                color[start] = 1;
+                while let Some((u, edge_idx, best)) = stack.last_mut() {
+                    let u = *u;
+                    if *edge_idx == def_edges[u].len() {
+                        depth[u] = *best;
+                        color[u] = 2;
+                        let finished = *best;
+                        stack.pop();
+                        if let Some((parent, _, parent_best)) = stack.last_mut() {
+                            let d = finished + 1;
+                            if d > MAX_COMPONENT_DEPTH {
+                                return Err(bad("component_defs", *parent, "arm"));
+                            }
+                            if d > *parent_best {
+                                *parent_best = d;
+                            }
+                        }
+                        continue;
                     }
-                    if d > best {
-                        best = d;
-                    }
-                }
-                color[u] = 2;
-                depth[u] = best;
-                Ok(best)
-            }
-            for i in 0..n {
-                if color[i] == 0 {
-                    if let Err(at) = visit_dag(i, &def_edges, &mut color, &mut depth) {
-                        return Err(bad("component_defs", at, "arm"));
+                    let v = def_edges[u][*edge_idx];
+                    *edge_idx += 1;
+                    match color[v] {
+                        1 => return Err(bad("component_defs", v, "arm")),
+                        2 => {
+                            let d = depth[v] + 1;
+                            if d > MAX_COMPONENT_DEPTH {
+                                return Err(bad("component_defs", u, "arm"));
+                            }
+                            if d > *best {
+                                *best = d;
+                            }
+                        }
+                        _ => {
+                            if stack.len() >= MAX_COMPONENT_DEPTH {
+                                return Err(bad("component_defs", u, "arm"));
+                            }
+                            color[v] = 1;
+                            stack.push((v, 0, 1));
+                        }
                     }
                 }
             }
@@ -183,7 +206,13 @@ impl Plan {
                 let def_region = self.arm(def_arm).region;
                 let (mut node, mut arm) = (sl.parent, sl.arm);
                 let mut inside_def = false;
+                let mut visited_slot_regions = BTreeSet::new();
+                let mut steps = 0usize;
                 loop {
+                    if steps > MAX_SITE_DEPTH {
+                        return Err(bad("component_slots", i, "def"));
+                    }
+                    steps += 1;
                     if let Some(n) = node {
                         (node, arm) = (self.node(n).parent, self.node(n).arm);
                     } else if let Some(a) = arm {
@@ -193,6 +222,9 @@ impl Plan {
                             break;
                         }
                         if let Some(&owner_use) = slot_region_to_use.get(&region) {
+                            if !visited_slot_regions.insert(region) {
+                                return Err(bad("component_slots", i, "def"));
+                            }
                             let parent_u = self.component_use(owner_use);
                             (node, arm) = (parent_u.parent, parent_u.arm);
                             continue;

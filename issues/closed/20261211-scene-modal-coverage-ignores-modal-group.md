@@ -1,9 +1,10 @@
 # `Snapshot` modal coverage and `is_native_chrome_item` ignore `Entry::modal_group`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Scene entry index and read queries (`scene/src/entry_index.rs`, `scene/src/snapshot.rs`, `scene/src/read.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Tracked active modal-group entries (`entry.modal_group != 0`) in `EntryIndex` (`MODAL_ENTRY` relation and `mode()`) and `Snapshot::collect_coverage` so any open modal covers all non-modal split columns and keeps top modal descendants and full-screen modals in `Snapshot::modals` (keeping `is_native_chrome_item` blocked and preserving modal inert escape).
 **Severity:** P1
 **Related:** LLP 1184 (UI modality disagreement, Two sources of truth), LLP 1212 D3
 

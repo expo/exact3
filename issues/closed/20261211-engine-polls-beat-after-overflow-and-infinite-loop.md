@@ -1,9 +1,10 @@
 # `polls::beat_after` panics in debug (`u64::MAX + 1`) and hangs forever in release for small positive poll periods
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Core data polling scheduler (`engine/core-data/src/polls.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rewrote `polls::beat_after` to compute step counts in `f64` with `#![no_std]`-clean `floor_f64` and terminate with `f64::INFINITY` whenever `next` is non-finite or fails to advance strictly past the prior value, eliminating debug `u64` overflow panics and ULP infinite loops.
 **Severity:** P1
 **Related:** LLP 1184 (Numeric narrowing, Integer overflow, Infinite loop)
 

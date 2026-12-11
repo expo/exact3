@@ -1,9 +1,10 @@
 # `Plan::check_code` panics on `c.offset + c.len` overflow or out-of-bounds `Code`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Plan bytecode verifier (`plan/build/check_code.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated generated `Plan::check_code` in `plan/build/check_code.rs` to compute `c.offset.checked_add(c.len)` and slice via `self.code.get(...)`, returning `Err(CodeError::Truncated { pc: 0 })` on overflow or out-of-bounds ranges.
 **Severity:** P3
 **Related:** LLP 1184 (Integer overflow, Boundaries)
 

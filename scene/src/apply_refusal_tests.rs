@@ -26,10 +26,7 @@ fn receipt_publication_refuses_removal_of_an_entry_node_or_outlet() {
             let initial = producer.walked(base_tables.clone()).unwrap().unwrap();
             producer.acknowledge(&Acknowledgement::new(7, initial.header.revision, 2)).unwrap();
         }
-        base_tables
-            .sides
-            .entries
-            .insert(7, (Entry::new(7, 5, 2, 0, 0, 0, 0, 0), "/visit".into()));
+        base_tables.sides.entries.insert(7, (Entry::new(7, 5, 2, 0, 0, 0, 0, 0), "/visit".into()));
         let published = producer.walked(base_tables).unwrap().unwrap();
         assert_eq!(published.header.whole == 0, delta_publication);
         let base = producer.snapshot();
@@ -837,6 +834,12 @@ fn random_valid_and_refused_sequence_matches_clone_reference() {
                         } else {
                             Presentation::Push as u32
                         };
+                        let modal_group = match rng.range(4) {
+                            0 => 1,
+                            1 => 2,
+                            _ => 0,
+                        };
+                        let column = rng.range(3) as u32;
                         next_tables.sides.entries.insert(
                             visit,
                             (
@@ -846,6 +849,8 @@ fn random_valid_and_refused_sequence_matches_clone_reference() {
                                     outlet,
                                     order: (step as u32) & 0x7fff_ffff,
                                     presentation: pres,
+                                    modal_group,
+                                    column,
                                     ..Entry::default()
                                 },
                                 format!("/r/{visit}"),
@@ -895,8 +900,11 @@ fn random_valid_and_refused_sequence_matches_clone_reference() {
                         let visits: Vec<u64> = next_tables.sides.entries.keys().copied().collect();
                         let v = visits[rng.range(visits.len())];
                         let (n, o) = (live[rng.range(live.len())], live[rng.range(live.len())]);
+                        let column = rng.range(3) as u32;
+                        let modal_group = if rng.range(3) == 0 { 1 } else { 0 };
                         if let Some((e, url)) = next_tables.sides.entries.get_mut(&v) {
-                            (e.node, e.outlet, e.order) = (n, o, (step as u32) & 0x7fff_ffff);
+                            (e.node, e.outlet, e.order, e.column, e.modal_group) =
+                                (n, o, (step as u32) & 0x7fff_ffff, column, modal_group);
                             *url = format!("/upd/{step}");
                         }
                     }

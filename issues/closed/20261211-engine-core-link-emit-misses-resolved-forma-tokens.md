@@ -1,9 +1,10 @@
 # `exact_core_link::emit` matches raw Forma token names while `core-plan` resolves fixed tokens before calling `parse`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Core link product codegen and core plan style resolution (`engine/core-link/src/lib.rs`, `engine/core-plan/src/paint.rs`, `engine/core-plan/src/translate.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `style_guard_for` in `engine/core-link/src/lib.rs` to match both the raw Forma token name and its `theme_fixed_literal` resolved value (`matches!(v.as_str(), Some(raw | resolved))`), so product admission and `paint::prepare` match resolved fixed Forma tokens.
 **Severity:** P1
 **Related:** LLP 1184 (Asymmetric pairs, Two sources of truth), LLP 1095
 

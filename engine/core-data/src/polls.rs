@@ -95,19 +95,70 @@ fn build_value(
     Some(Value::record(fields))
 }
 
+#[cfg(not(exact_core_no_std))]
+fn floor_f64(x: f64) -> f64 {
+    x.floor()
+}
+
+#[cfg(exact_core_no_std)]
+fn floor_f64(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let abs = if x < 0.0 { -x } else { x };
+    // Every IEEE-754 f64 with |x| >= 2^52 is already an exact integer.
+    if abs >= 4_503_599_627_370_496.0 {
+        return x;
+    }
+    let trunc = (x as i64) as f64;
+    if x < trunc {
+        trunc - 1.0
+    } else {
+        trunc
+    }
+}
+
 fn beat_after(nominal: f64, period: f64, cutoff: f64) -> f64 {
     let mut next = nominal + period;
+    if !next.is_finite() {
+        return f64::INFINITY;
+    }
     if next <= cutoff {
-        let steps = ((cutoff - nominal) / period) as u64 + 1;
-        next = nominal + (steps as f64) * period;
-        while next - period > cutoff && next - period > nominal {
-            next -= period;
+        let mut k = floor_f64((cutoff - nominal) / period) + 1.0;
+        if !k.is_finite() {
+            return f64::INFINITY;
         }
-        while next <= cutoff {
-            next += period;
+        if k < 1.0 {
+            k = 1.0;
+        }
+        next = nominal + k * period;
+        while next.is_finite() && k > 1.0 {
+            let prev = nominal + (k - 1.0) * period;
+            if prev < next && prev > cutoff && prev > nominal {
+                k -= 1.0;
+                next = prev;
+            } else {
+                break;
+            }
+        }
+        while next.is_finite() && next <= cutoff {
+            let next_k = k + 1.0;
+            if next_k <= k {
+                return f64::INFINITY;
+            }
+            let cand = nominal + next_k * period;
+            if !cand.is_finite() || cand <= next {
+                return f64::INFINITY;
+            }
+            k = next_k;
+            next = cand;
         }
     }
-    next
+    if !next.is_finite() || next <= nominal {
+        f64::INFINITY
+    } else {
+        next
+    }
 }
 
 pub(super) fn from_module(plan: &Plan, resource: usize, ty: TypesId, sub: &str) -> Option<Entry> {
@@ -171,5 +222,39 @@ impl Samples {
         if let Some(entry) = self.entries.get_mut(index) {
             entry.next_ms = beat_after(nominal, entry.period, done.max(cutoff));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beat_after_handles_large_clocks_and_small_periods_without_overflow_or_hang() {
+        const MAX_CLOCK: f64 = 9_007_199_254_740_991.0;
+
+        // Ordinary advance still lands on the first beat strictly after cutoff.
+        assert_eq!(beat_after(10.0, 10.0, 10.0), 20.0);
+        assert_eq!(beat_after(10.0, 10.0, 35.0), 40.0);
+        assert_eq!(beat_after(10.0, 10.0, 40.0), 50.0);
+
+        // Case A: small positive period at large wall/MAX_CLOCK timestamp where
+        // (cutoff - nominal) / period exceeds u64::MAX (or saturates u64).
+        let huge = beat_after(0.0, 1e-4, MAX_CLOCK);
+        assert!(huge == f64::INFINITY || huge > MAX_CLOCK);
+        let wall = beat_after(0.0, 1e-4, 1.7e12);
+        assert!(wall == f64::INFINITY || wall > 1.7e12, "wall={wall}");
+        // Representable step count at a realistic 1e12 ms timestamp with 1 ms period advances cleanly.
+        let ms_wall = beat_after(0.0, 1.0, 1.7e12);
+        assert_eq!(ms_wall, 1.7e12 + 1.0);
+        let tiny = beat_after(0.0, 1e-10, MAX_CLOCK);
+        assert!(tiny == f64::INFINITY || tiny > MAX_CLOCK);
+
+        // Case B: ULP precision stall at MAX_CLOCK where adding `period` cannot advance f64.
+        let ulp_stall = beat_after(0.5, 0.5, MAX_CLOCK);
+        assert_eq!(ulp_stall, f64::INFINITY);
+
+        // Overflowing period returns INFINITY cleanly (which `Samples::due` filters out).
+        assert_eq!(beat_after(f64::MAX, f64::MAX, f64::MAX), f64::INFINITY);
     }
 }

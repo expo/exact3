@@ -635,18 +635,11 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
                 i += 3;
                 let mut closed = false;
                 while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        // In GraphQL block strings only an odd run of backslashes before `"""`
-                        // escapes the closing delimiter; an even run leaves `"""` unescaped.
-                        let mut bs = 0usize;
-                        while i + bs < bytes.len() && bytes[i + bs] == b'\\' {
-                            bs += 1;
-                        }
-                        if bs % 2 == 1 && bytes[i + bs..].starts_with(b"\"\"\"") {
-                            i += bs + 3;
-                            continue;
-                        }
-                        i += bs;
+                    // Per GraphQL Spec (October 2021 §2.9.4), `\"""` is the only escape
+                    // sequence in a block string and `\` does not escape `\`; any `"""`
+                    // immediately preceded by `\` stays inside the block string.
+                    if bytes[i..].starts_with(b"\\\"\"\"") {
+                        i += 4;
                         continue;
                     }
                     if bytes[i..].starts_with(b"\"\"\"") {

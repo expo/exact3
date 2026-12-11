@@ -572,7 +572,15 @@ where
     }
 
     fn take_cancelled(&mut self) -> Vec<Ticket> {
-        self.core.take_cancelled()
+        let cancelled = self.core.take_cancelled();
+        #[cfg(exact_app_calls)]
+        if !cancelled.is_empty() {
+            for &ticket in &cancelled {
+                self.resources.settled(ticket);
+            }
+            self.draws.wake(std::mem::take(&mut self.resources.ready));
+        }
+        cancelled
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
@@ -957,5 +965,108 @@ where
         let commands = self.engine_mut().acknowledge_canvas_dialogs(shown)?;
         self.mark_presented();
         Ok(commands)
+    }
+}
+
+#[cfg(all(test, exact_app_calls))]
+mod tests {
+    use super::*;
+    use exact_engine_api::{Calls, Draws, Engine, Event, Metrics, Reply, StyledPlatform, Viewport};
+
+    struct Fixed;
+    impl StyledPlatform for Fixed {
+        fn measure(&self, _r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            Metrics::new(40.0, 16.0, 12.0)
+        }
+    }
+
+    #[test]
+    fn take_cancelled_settles_canvas_resource_and_wakes_draws() {
+        let source = "\
+type Reading = {
+  value: number,
+}
+component App
+  state k = 1
+  resource r = readData(k) as shape Reading else empty()
+  action bump
+    k = k + 1
+  view
+    column width=200 height=200
+      button \"Bump\" press=bump testId=\"bump\"
+      canvas surface=chart(r.value) width=120 height=80
+";
+        let plan = contract::compile(source).unwrap();
+        let core = CoreEngine::new(
+            plan,
+            1,
+            HostInputs {
+                viewport: Viewport {
+                    width: 200.0,
+                    height: 200.0,
+                    font: 16.0,
+                },
+                platform: Box::new(Fixed),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+        )
+        .unwrap();
+        let mut session = exact_engine_api::DrawSession::new(1);
+        let mut engine = CoreDrawing::new(core, session.advance(), &["chart"], 1.0).unwrap();
+        engine.open("/").unwrap();
+        let pub1 = engine
+            .take_canvas_revision()
+            .unwrap()
+            .expect("initial canvas revision");
+        assert_eq!(
+            engine.acknowledge_canvas(&pub1.acknowledgement),
+            Verdict::Accepted
+        );
+
+        // First call is issued: Canvas draw waits on resource `r` (pending == 1).
+        let calls1 = engine.take_calls();
+        assert_eq!(calls1.len(), 1);
+        assert!(
+            engine.take_draws().unwrap().is_empty(),
+            "canvas must wait while resource `r` has an in-flight call"
+        );
+
+        // Change resource argument `k` to cancel the first call and issue a replacement.
+        let Answered::Node(Some(btn)) = engine
+            .sync(Question::Find {
+                test_id: "bump".into(),
+            })
+            .unwrap()
+        else {
+            panic!("missing bump button");
+        };
+        assert_eq!(engine.post(Event::Press { node: btn }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let cancelled = engine.take_cancelled();
+        assert_eq!(cancelled.len(), 1, "previous ticket must be cancelled");
+        let calls2 = engine.take_calls();
+        assert_eq!(calls2.len(), 1, "replacement call must be issued");
+        assert!(
+            engine.take_draws().unwrap().is_empty(),
+            "canvas waits for the replacement call"
+        );
+
+        // Deliver only the replacement call (cancelled ticket needs no reply).
+        assert_eq!(
+            engine.deliver(
+                &calls2[0].capability,
+                Reply::Called(Ok(exact_plan::Value::record(vec![
+                    exact_plan::Value::Number(42.0)
+                ])
+                .to_bytes()))
+            ),
+            Verdict::Accepted
+        );
+        let draws = engine.take_draws().unwrap();
+        assert_eq!(
+            draws.len(),
+            1,
+            "cancelled ticket must not wedge Canvas draws once replacement settles"
+        );
     }
 }

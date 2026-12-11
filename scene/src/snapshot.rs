@@ -523,7 +523,8 @@ impl Snapshot {
     #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
     fn collect_coverage<const COUNT: bool>(&mut self, track_sheets: bool) {
         self.covered.clear();
-        let (mut top, mut outlet) = (BTreeMap::new(), 0);
+        let (mut top, mut outlet_col) = (BTreeMap::new(), (0u32, 0u32));
+        let mut modal_top = None::<(u32, u32)>;
         #[cfg(exact_native)]
         let tabbed = self.sides.entries.values().any(|(entry, _)| {
             #[cfg(test)]
@@ -549,8 +550,15 @@ impl Snapshot {
                 }
                 pending = e.outlet == 0;
             }
-            outlet = coverage_outlet(outlet, e);
-            top.insert(outlet, e.stack_order());
+            let order = e.stack_order();
+            if e.modal_group != 0 {
+                let candidate = (e.modal_group, order);
+                if modal_top.is_none_or(|top| candidate > top) {
+                    modal_top = Some(candidate);
+                }
+            }
+            outlet_col = coverage_partition(outlet_col, e);
+            top.insert(outlet_col, order);
         }
         for (entry, _) in self.sides.entries.values() {
             #[cfg(test)]
@@ -561,12 +569,18 @@ impl Snapshot {
                 continue;
             }
             let order = entry.stack_order();
-            let covered = top.get(&entry.outlet) != Some(&order);
+            let covered = if let Some((top_group, top_order)) = modal_top {
+                !(entry.modal_group == top_group && order == top_order)
+            } else {
+                top.get(&(entry.outlet, entry.column & 3)) != Some(&order)
+            };
             #[cfg(exact_native)]
             let covered = covered || pending || (tabbed && entry.stack().is_none());
             if covered {
                 self.covered.insert(entry.node);
-            } else if track_sheets && entry.presentation == Presentation::Sheet as u32 {
+            } else if track_sheets
+                && (entry.modal_group != 0 || entry.presentation == Presentation::Sheet as u32)
+            {
                 self.modals.insert(entry.node);
             }
         }
@@ -689,7 +703,7 @@ fn navigation_changes(
 }
 
 /// Fields that affect entry references or coverage. URL, route and Back guard can change alone.
-fn entry_shape(entry: Entry) -> (u32, u32, u32, bool, bool) {
+fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool) {
     #[cfg(exact_native)]
     let selected = entry.stack().is_some();
     #[cfg(not(exact_native))]
@@ -698,15 +712,17 @@ fn entry_shape(entry: Entry) -> (u32, u32, u32, bool, bool) {
         entry.stack_order(),
         entry.node,
         entry.outlet,
+        entry.column & 3,
+        entry.modal_group,
         entry.presentation == Presentation::Sheet as u32,
         selected,
     )
 }
 
-#[allow(dead_code, reason = "the image-only crate has no live navigation reader")]
-pub(crate) fn coverage_outlet(previous: u32, entry: &Entry) -> u32 {
+#[allow(dead_code, reason = "only used by the reference and no_std coverage path")]
+fn coverage_partition(previous: (u32, u32), entry: &Entry) -> (u32, u32) {
     if entry.node != 0 || cfg!(exact_native) {
-        entry.outlet
+        (entry.outlet, entry.column & 3)
     } else {
         previous
     }
@@ -792,10 +808,18 @@ mod tests {
             let mut sides = Sides::default();
             for &id in &children {
                 items.push(Item {
-                    node: Node { node: id, kind: Kind::Text as u32, generation: 1, ..Node::default() },
+                    node: Node {
+                        node: id,
+                        kind: Kind::Text as u32,
+                        generation: 1,
+                        ..Node::default()
+                    },
                     children: Vec::new(),
                 });
-                sides.texts.insert(u64::from(id), (Text { node: id, ..Text::default() }, "Retained".into()));
+                sides.texts.insert(
+                    u64::from(id),
+                    (Text { node: id, ..Text::default() }, "Retained".into()),
+                );
             }
             let tables = Tables { roots: vec![1], items, sides };
             let mut producer = Producer::new(1, 1).unwrap();
@@ -824,5 +848,197 @@ mod tests {
                 assert_eq!(held.sides.texts, consumer.sides.texts);
             }
         }
+    }
+
+    #[test]
+    fn split_column_resize_delta_updates_coverage_and_matches_reference() {
+        let header = |revision, whole| Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision,
+            base: revision - 1,
+            whole,
+            ..Header::default()
+        };
+        let items = [
+            apply_tests::node_item(1, 1, 0., 0, vec![2, 3]),
+            apply_tests::node_item(2, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(3, 1, 0., flag::PRESSABLE, vec![]),
+        ];
+        let refs: Vec<&Item> = items.iter().collect();
+        let entry = |visit, node, order, column| {
+            #[allow(unused_mut)]
+            let mut e = Entry::new(visit, node, 1, order, Presentation::Push as u32, 0, 0, column);
+            #[cfg(exact_native)]
+            {
+                e.presented_stack = 1;
+            }
+            e
+        };
+        // Compact width: both visits in column 0 -> node 2 is covered, node 3 takes input.
+        let mut compact = Sides::default();
+        compact.entries.insert(1, (entry(1, 2, 0, 0), "/".into()));
+        compact.entries.insert(2, (entry(2, 3, 1, 0), "/folders/1".into()));
+        let whole = encode(header(1, 1), &[1], &refs, &compact, vec![]).unwrap();
+        let mut live = Snapshot::default();
+        let mut reference = Snapshot::default();
+        live.apply(&whole).unwrap();
+        reference.apply_seeded(&whole, ApplySeed::CloneReference).unwrap();
+        assert!(live.inert(2) && !live.takes_input(2));
+        assert!(!live.inert(3) && live.takes_input(3));
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "compact whole");
+
+        // Widen across split threshold: delta changes only visit 2's column (0 -> 1).
+        let mut wide = Sides::default();
+        wide.entries.insert(2, (entry(2, 3, 1, 1), "/folders/1".into()));
+        let widen = encode(header(2, 0), &[1], &[], &wide, vec![]).unwrap();
+        live.apply(&widen).unwrap();
+        reference.apply_seeded(&widen, ApplySeed::CloneReference).unwrap();
+        assert!(!live.inert(2) && live.takes_input(2), "column 0 must uncover on widen");
+        assert!(!live.inert(3) && live.takes_input(3), "column 1 must take input");
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "widened delta");
+        apply_tests::assert_entry_refs_consistent(&live, "widened delta");
+
+        // Collapse back to compact: delta changes only visit 2's column (1 -> 0).
+        let mut collapse_sides = Sides::default();
+        collapse_sides.entries.insert(2, (entry(2, 3, 1, 0), "/folders/1".into()));
+        let collapse = encode(header(3, 0), &[1], &[], &collapse_sides, vec![]).unwrap();
+        live.apply(&collapse).unwrap();
+        reference.apply_seeded(&collapse, ApplySeed::CloneReference).unwrap();
+        assert!(live.inert(2) && !live.takes_input(2), "column 0 must re-cover on collapse");
+        assert!(!live.inert(3) && live.takes_input(3));
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "collapsed delta");
+        apply_tests::assert_entry_refs_consistent(&live, "collapsed delta");
+    }
+
+    #[test]
+    fn modal_group_covers_all_split_columns_and_keeps_descendant_and_fullscreen_in_modals() {
+        let header = |revision, whole| Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision,
+            base: revision - 1,
+            whole,
+            ..Header::default()
+        };
+        let items = [
+            apply_tests::node_item(1, 1, 0., flag::AUTHOREDINERT, vec![2, 3, 4, 5, 6, 7, 8]),
+            apply_tests::node_item(2, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(3, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(4, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(5, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(6, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(7, 1, 0., flag::PRESSABLE, vec![]),
+            apply_tests::node_item(8, 1, 0., flag::PRESSABLE, vec![]),
+        ];
+        let refs: Vec<&Item> = items.iter().collect();
+        let entry = |visit, node, order, pres, modal_group, column| {
+            #[allow(unused_mut)]
+            let mut e = Entry::new(visit, node, 1, order, pres as u32, 0, modal_group, column);
+            #[cfg(exact_native)]
+            {
+                e.presented_stack = 1;
+            }
+            e
+        };
+        let mut sides = Sides::default();
+        sides.entries.insert(1, (entry(1, 2, 0, Presentation::Push, 0, 0), "/".into()));
+        sides.entries.insert(2, (entry(2, 3, 0, Presentation::Push, 0, 1), "/detail".into()));
+        // Push a modal sheet (modal_group=3) over the 2-column split.
+        sides.entries.insert(3, (entry(3, 4, 0, Presentation::Sheet, 3, 0), "/sheet".into()));
+        #[cfg(exact_native)]
+        {
+            sides.covered.insert(6, (Covered::new(6, 1), String::new()));
+            sides.tab_bars.insert(6, (TabBar::new(6, 1, 0, 0, 0, 1), String::new()));
+            sides.tab_bar_items.insert(7, (TabBarItem::new(7, 6, 0, 0), "Home\0house\0".into()));
+        }
+        let rev1 = encode(header(1, 1), &[1], &refs, &sides, vec![]).unwrap();
+        let mut live = Snapshot::default();
+        let mut reference = Snapshot::default();
+        live.apply(&rev1).unwrap();
+        reference.apply_seeded(&rev1, ApplySeed::CloneReference).unwrap();
+        assert!(live.navigation_covered(2), "split col 0 covered by modal");
+        assert!(live.navigation_covered(3), "split col 1 covered by modal");
+        assert!(!live.inert(4) && live.takes_input(4), "sheet root escapes authored inert");
+        #[cfg(exact_native)]
+        assert!(
+            !live.accepts_target(&Target::new(1, 7, 1)),
+            "background tab bar blocked while modal root open"
+        );
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "modal root over split");
+
+        // Push a child route (/sheet/step2, presentation=Push, modal_group=3) inside the modal.
+        let mut push_child = Sides::default();
+        push_child
+            .entries
+            .insert(4, (entry(4, 5, 1, Presentation::Push, 3, 0), "/sheet/step2".into()));
+        let rev2 = encode(header(2, 0), &[1], &[], &push_child, vec![]).unwrap();
+        live.apply(&rev2).unwrap();
+        reference.apply_seeded(&rev2, ApplySeed::CloneReference).unwrap();
+        assert!(live.navigation_covered(2) && live.navigation_covered(3));
+        assert!(live.navigation_covered(4), "sheet root covered by modal descendant");
+        assert!(!live.inert(5) && live.takes_input(5), "pushed modal descendant escapes inert");
+        assert!(live.modals.contains(&5), "modal descendant kept in Snapshot::modals");
+        #[cfg(exact_native)]
+        assert!(
+            !live.accepts_target(&Target::new(2, 7, 1)),
+            "background tab bar stays blocked on pushed modal descendant"
+        );
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "modal child pushed");
+        apply_tests::assert_entry_refs_consistent(&live, "modal child pushed");
+
+        // Stack a second modal group (modal_group=5, order=0) on top of modal_group=3 (order=1):
+        // the newer modal group must cover the older modal descendant even though its order resets to 0.
+        let mut stacked_sides = Sides::default();
+        stacked_sides
+            .entries
+            .insert(5, (entry(5, 8, 0, Presentation::FullScreen, 5, 0), "/full".into()));
+        let rev3 = encode(header(3, 0), &[1], &[], &stacked_sides, vec![]).unwrap();
+        live.apply(&rev3).unwrap();
+        reference.apply_seeded(&rev3, ApplySeed::CloneReference).unwrap();
+        assert!(live.navigation_covered(2) && live.navigation_covered(3));
+        assert!(live.navigation_covered(4) && live.navigation_covered(5), "older modal covered");
+        assert!(!live.inert(8) && live.modals.contains(&8), "stacked FullScreen enters modals");
+        assert!(!live.modals.contains(&5), "older modal leaves modals");
+        #[cfg(exact_native)]
+        assert!(!live.accepts_target(&Target::new(3, 7, 1)));
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "stacked fullscreen modal");
+        apply_tests::assert_entry_refs_consistent(&live, "stacked fullscreen modal");
+
+        // Dismiss the stacked FullScreen modal: modal_group=3 descendant uncovers and takes input.
+        let rev4 = encode(
+            header(4, 0),
+            &[1],
+            &[],
+            &Sides::default(),
+            vec![Removal::new(5, Table::Entry as u32)],
+        )
+        .unwrap();
+        live.apply(&rev4).unwrap();
+        reference.apply_seeded(&rev4, ApplySeed::CloneReference).unwrap();
+        assert!(
+            live.navigation_covered(2) && live.navigation_covered(3) && live.navigation_covered(4)
+        );
+        assert!(!live.inert(5) && live.modals.contains(&5), "older modal descendant restored");
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "stacked modal dismissed");
+        apply_tests::assert_entry_refs_consistent(&live, "stacked modal dismissed");
+
+        // Dismiss remaining modal entries: both split columns uncover and TabBarItem accepts again.
+        let rev5 = encode(
+            header(5, 0),
+            &[1],
+            &[],
+            &Sides::default(),
+            vec![Removal::new(3, Table::Entry as u32), Removal::new(4, Table::Entry as u32)],
+        )
+        .unwrap();
+        live.apply(&rev5).unwrap();
+        reference.apply_seeded(&rev5, ApplySeed::CloneReference).unwrap();
+        assert!(!live.navigation_covered(2) && !live.navigation_covered(3));
+        assert!(live.modals.is_empty());
+        apply_tests::assert_snapshot_eq(&live, &reference, false, "all modals dismissed");
+        apply_tests::assert_entry_refs_consistent(&live, "all modals dismissed");
     }
 }

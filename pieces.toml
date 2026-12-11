@@ -570,6 +570,7 @@ grow = [
   [14, "Resolve authored named colour roles (e.g. AccentColor, AccentColorText) to Apple light-dark literal pairs under literal_colours emission in engine/core-link/src/{style,paint_values}.rs (Wave 1 macOS dogfood)."],
   [136, "Allow Select children in LayoutKind, admit prop.navigationPresentation and SVG role=img without images cfg, format numeric Value bindings, and handle select/range text input and declarative dialog command buttons in CoreEngine."],
   [5, "Record open computed border-width/border-style bindings in painted_edges in engine/core-link/src/lib.rs so conditional border bindings do not refuse at launch with style.border-binding-unlinked (Wave 3b macOS dogfood)."],
+  [222, "Preserve landed list delivery current() state, settle CoreDrawing::take_cancelled, skip lists::VIEW in terminal_companion, fix polls::beat_after overflow/hang, and emit resolved fixed Forma token guards in core-link."],
 ]
 
 [[piece]]
@@ -1619,6 +1620,7 @@ grow = [
   [350, "Wave 1 macOS dogfood fixes: side-table removal dirtying (fixes stale empty fields), native button titles/bezels, text node box paint, CoreText measurement/drawing width parity, textarea placeholder/chrome, borderless inputs, disabled dimming, foreground sheet termination, and --exact-appearance/resize/scheme/empty-type script ops."],
   [120, "Wave 2 macOS dogfood fixes: live scheme:dark input/textarea refresh via isDarkAppearance, centered text-pill padding, dark-mode textarea placeholder contrast/sizing, opt-in Table::BoxShadow rendering, non-zero exit on headless refusal, and script.missed reporting."],
   [78, "Fix macOS P0 video/origin/image-only links, postAppBack turn execution, and Dialogs.swift sheet dismiss deadlock and popover tracking."],
+  [58, "Reconcile host/macos ceiling after Wave 3 macOS dogfood fixes (99adc0ea07) grew host/macos past 9648 lines."],
 ]
 
 [[piece]]

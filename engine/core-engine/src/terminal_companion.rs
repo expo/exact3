@@ -395,13 +395,15 @@ where
             if let Some((_, site)) = site_info {
                 let ctrl = self.view.sites.control(site);
                 meta.secure = ctrl.is_some_and(|t| t.eq_ignore_ascii_case("password"));
-                let decl = exact_plan::NodesId(site.declaration);
-                for h in self.plan.node(decl).handlers.iter() {
-                    let hr = self.plan.handler(h);
-                    match hr.event {
-                        exact_plan::EventKind::Press => meta.has_press = true,
-                        exact_plan::EventKind::Key => meta.has_key = true,
-                        _ => {}
+                if site.declaration != exact_core_plan::lists::VIEW {
+                    let decl = exact_plan::NodesId(site.declaration);
+                    for h in self.plan.node(decl).handlers.iter() {
+                        let hr = self.plan.handler(h);
+                        match hr.event {
+                            exact_plan::EventKind::Press => meta.has_press = true,
+                            exact_plan::EventKind::Key => meta.has_key = true,
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -555,6 +557,44 @@ component App
                 .contains_key("layout.positioned-viewport-geometry"),
             "expected layout.positioned-viewport-geometry refusal, got {:?}",
             admission.missing
+        );
+    }
+
+    #[test]
+    fn terminal_companion_handles_virtualized_list_without_panicking() {
+        let source = "\
+component App
+  state items = [1, 2, 3, 4, 5]
+  view
+    column width=300 height=120
+      list virtualized=true height=100
+        for item in items key=item
+          row height=24
+            text `Row ${item}` testId=`row-${item}`
+";
+        let plan = contract::compile(source).unwrap();
+        let mut engine: CoreEngine = CoreEngine::open_terminal(
+            plan,
+            1,
+            Box::new(Cell),
+            Viewport {
+                width: 300.,
+                height: 120.,
+                font: 16.,
+            },
+            exact_core_link::terminal(),
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        let (_rev, comp) = engine
+            .take_revision_with_terminal(None)
+            .unwrap()
+            .expect("virtualized list publishes terminal companion without panicking");
+        assert!(
+            comp.nodes
+                .values()
+                .any(|m| m.test_id.as_deref() == Some("row-1")),
+            "virtualized row must appear in terminal companion"
         );
     }
 }

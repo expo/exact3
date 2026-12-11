@@ -1,9 +1,10 @@
 # `extract_terminal_companion` panics with OOB `u32::MAX` node lookup on any virtualized `List`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Core engine terminal companion (`engine/core-engine/src/terminal_companion.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Guarded `self.plan.node(NodesId(site.declaration))` in `extract_terminal_companion` with `site.declaration != exact_core_plan::lists::VIEW` so synthetic virtualized list wrapper and spacer slots no longer panic with an out-of-bounds `u32::MAX` lookup.
 **Severity:** P1
 **Related:** LLP 1184 (Boundaries, Unguarded sentinel)
 

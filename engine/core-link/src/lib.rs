@@ -1234,7 +1234,7 @@ fn style_entries(
             for &col in metric_cols {
                 if let Some(value) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
                     named |= matches!(value, StyleValue::NamedFont(_));
-                    let (guard, not) = (style_guard(&v)?, if b.written { "" } else { "!" });
+                    let (guard, not) = (style_guard_for(p, &v)?, if b.written { "" } else { "!" });
                     metrics.insert(format!("({}, {col:?}) if {not}b.written && {guard} => Some(exact_core_plan::StyleValue::{value:?}),", b.id));
                     decided = true;
                 }
@@ -1246,7 +1246,7 @@ fn style_entries(
         }
         if let Some(value) = exact_core_plan::linked_literal(p, &b, base_links) {
             let v = exact_core_plan::literal_value(p, &b)?;
-            arm(style_guard(&v)?, Declaration::Set(value))?;
+            arm(style_guard_for(p, &v)?, Declaration::Set(value))?;
             baked = true;
             continue;
         }
@@ -1254,7 +1254,7 @@ fn style_entries(
             if let Some(v) = exact_core_plan::literal_value(p, &b) {
                 let declaration = parse_fn(p, &b, &v)?;
                 paints |= paint && !matches!(declaration, Declaration::EmptyShadow);
-                arm(style_guard(&v)?, declaration)?;
+                arm(style_guard_for(p, &v)?, declaration)?;
                 continue;
             }
             if !paint {
@@ -1298,7 +1298,7 @@ fn style_entries(
             {
                 baked = true;
             }
-            let guard = style_guard(&v)?;
+            let guard = style_guard_for(p, &v)?;
             arm(guard, d)?;
         }
     }
@@ -1469,13 +1469,19 @@ fn style_entries(
     Some(out)
 }
 
-fn style_guard(v: &Value) -> Option<String> {
+fn style_guard_for(p: &Plan, v: &Value) -> Option<String> {
     Some(match v {
         Value::Option(None) => "matches!(v, exact_plan::Value::Option(None))".into(),
         Value::Number(n) => format!(
             "matches!(v, exact_plan::Value::Number(n) if n.to_bits() == {})",
             n.to_bits()
         ),
-        s => format!("v.as_str() == Some({:?})", s.as_str()?),
+        s => {
+            let raw = s.as_str()?;
+            match theme_fixed_literal(p, raw).filter(|&resolved| resolved != raw) {
+                Some(resolved) => format!("matches!(v.as_str(), Some({raw:?} | {resolved:?}))"),
+                None => format!("v.as_str() == Some({raw:?})"),
+            }
+        }
     })
 }

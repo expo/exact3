@@ -1,9 +1,10 @@
 # `CoreDrawing::take_cancelled` never settles cancelled tickets in `self.resources`, permanently wedging Canvas 2D draws
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Core engine Canvas drawing (`engine/core-engine/src/drawing.rs`, `engine/core-engine/src/draw_resources.rs`, `engine/core-engine/src/draw_records.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `CoreDrawing::take_cancelled` under `exact_app_calls` to call `self.resources.settled(ticket)` for each cancelled ticket and wake waiting Canvas draw records via `self.draws.wake(...)`, preventing cancelled tickets from leaving `pending > 0` indefinitely.
 **Severity:** P1
 **Related:** LLP 1184 (Mid-flight cancellation, Lost wakeups, Stalled pumps)
 

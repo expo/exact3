@@ -1326,3 +1326,67 @@ fn a_window_under_a_shown_arm_reads_only_a_changed_reply_row() {
         }
     }
 }
+
+#[test]
+fn landed_list_delivery_marks_resource_current_across_refresh_and_failure() {
+    let source = "\
+type Row = {
+  id: number,
+  title: string,
+}
+source rows() as shape Row[]:
+  url \"https://rows.example/list\"
+component App:
+  resource list = rows() as shape Row[] else empty()
+  action again:
+    refresh list
+  view:
+    column testId=\"root\":
+      text (current(list) ? \"CURRENT\" : \"STALE\") testId=\"status\"
+      column testId=\"rows\":
+        for item in list key=item.id
+          text item.title
+";
+    let plan = compiled(source);
+    assert!(crate::delivers(&plan));
+    let mut s = boot_plan(&plan, LINKED, DELIVERING);
+    let status = |s: &Session| {
+        let node = s.target("status").expect("status node");
+        s.reader().get(node).unwrap().text.try_string().unwrap()
+    };
+    assert_eq!(status(&s), "STALE");
+
+    // First landed HTTP 200 list delivery must update Data::is_current (held.answered).
+    assert!(land(&mut s, &body(&base(3))).taken);
+    assert_eq!(status(&s), "CURRENT");
+    assert!(
+        s.is_resource_current(0),
+        "landed list delivery must mark resource current"
+    );
+
+    // Triggering refresh keeps current(list) == true because held.answered == held.asked.
+    s.action(ActionsId(0), &[]).unwrap();
+    shown(&mut s);
+    assert_eq!(
+        status(&s),
+        "CURRENT",
+        "refresh after landed 200 must remain CURRENT"
+    );
+    assert!(s.is_resource_current(0));
+
+    // A subsequent HTTP failure leaves the previously landed list CURRENT for the same args.
+    let cap = s.take_http().pop().expect("refreshed request").capability;
+    s.deliver_answer_unlanded(
+        cap,
+        Err(exact_core_data::Failure::new("http", "500", "")),
+        None,
+    )
+    .unwrap();
+    shown(&mut s);
+    assert_eq!(
+        status(&s),
+        "CURRENT",
+        "failure after landed 200 must keep CURRENT"
+    );
+    assert!(s.is_resource_current(0));
+}
