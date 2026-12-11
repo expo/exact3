@@ -41,6 +41,7 @@ pub struct SelectedPlan {
     pub nav_chrome: bool,
     pub hrefs: bool,
     pub material: bool,
+    pub box_shadow: bool,
     pub hover: bool,
     pub field_keys: bool,
     pub video: bool,
@@ -88,6 +89,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let nav_chrome = selection::navigation_chrome(plan);
     let hrefs = selection::hrefs(plan);
     let material = exact_core_link::plan_uses_material(plan);
+    let box_shadow = exact_core_link::plan_uses_box_shadow(plan);
     let video = exact_core_link::plan_uses_video(plan);
     let viewport = selection::viewport(plan);
     let hover = plan
@@ -108,6 +110,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         || nav_chrome
         || hrefs
         || material
+        || box_shadow
         || video
         || viewport
         || hover
@@ -179,6 +182,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         nav_chrome,
         hrefs,
         material,
+        box_shadow,
         hover,
         field_keys,
         video,
@@ -811,6 +815,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             nav_chrome: true,
             hrefs: true,
             material: true,
+            box_shadow: true,
             hover: true,
             field_keys: true,
             video: false,

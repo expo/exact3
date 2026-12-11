@@ -224,7 +224,15 @@ final class SceneTextAreaView: NSTextView {
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
     if placeholderField.stringValue != text { placeholderField.stringValue = text }
-    placeholderField.textColor = colour ?? .placeholderTextColor
+    let dark =
+      host?.isDarkAppearance
+      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    let resolved =
+      colour
+      ?? (dark
+        ? NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.85)
+        : NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.85))
+    placeholderField.textColor = resolved
     placeholderField.font = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     syncPlaceholderVisibility()
   }
@@ -235,8 +243,12 @@ final class SceneTextAreaView: NSTextView {
     if show {
       let padX = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 5)
       let padY = textContainerInset.height
-      let availW = max(20, bounds.width - padX * 2)
-      let availH = max(22, bounds.height - padY * 2)
+      // Use enclosing clip view width when `NSTextView` itself hasn't grown yet so placeholder
+      // text never collapses to 20pt wide during first-frame or empty-state transitions (`Wave 2 B4`).
+      let hostW = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+      let hostH = enclosingScrollView?.contentView.bounds.height ?? bounds.height
+      let availW = max(40, max(bounds.width, hostW) - padX * 2)
+      let availH = max(24, max(bounds.height, hostH) - padY * 2)
       placeholderField.frame = NSRect(x: padX, y: padY, width: availW, height: availH)
     }
   }
@@ -279,7 +291,10 @@ final class SceneTextAreaView: NSTextView {
       pendingValue = value
       return
     }
-    if string == value { return }
+    if string == value {
+      syncPlaceholderVisibility()
+      return
+    }
     let prev = selectedRange()
     writingValue = true
     string = value

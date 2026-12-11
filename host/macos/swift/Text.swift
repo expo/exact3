@@ -343,8 +343,13 @@ final class SceneTextView: NSView {
     needsDisplay = true
   }
 
+  private var isDark: Bool {
+    let ap = window?.appearance ?? superview?.appearance ?? effectiveAppearance
+    return ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+  }
+
   private func rebuildAttributed(font: NSFont, decoration: UInt32, spacing: Float) {
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = isDark
     let color: NSColor =
       hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk) : NSColor.labelColor
     let style = NSMutableParagraphStyle()
@@ -399,7 +404,7 @@ final class SceneTextView: NSView {
   /// scrolling an enclosing clip view performs ZERO glyph redraws (`Exact2 #1762`, `#3603`, `Trap 30`).
   override func updateLayer() {
     guard let layer else { return }
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = isDark
     if let p = boxPaint {
       let bg = dark ? p.background_dark : p.background_light
       layer.backgroundColor = (bg & 255) != 0 ? packedNSColor(bg).cgColor : nil
@@ -468,6 +473,34 @@ final class SceneTextView: NSView {
     var origins = [CGPoint](repeating: .zero, count: lines.count)
     CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
 
+    // When a `<text>` node carries authored box paint (`background-color`/`border`/`border-radius`,
+    // e.g. badges/pills with `padding`), the laid-out bounds include the padding while CoreText
+    // draws starting at `(0,0)`. Center the drawn line block horizontally (when not explicitly
+    // left/right aligned or when the painted pill is wider than the single line) and vertically
+    // within `bounds` so pill text never jams into the top-left corner (`Wave 2 B3`).
+    var padX: CGFloat = 0
+    var padY: CGFloat = 0
+    if boxPaint != nil && limit > 0 {
+      var contentH: CGFloat = 0
+      var maxLineW: CGFloat = 0
+      for i in 0..<limit {
+        var asc: CGFloat = 0
+        var desc: CGFloat = 0
+        var lead: CGFloat = 0
+        let w = CGFloat(CTLineGetTypographicBounds(lines[i], &asc, &desc, &lead))
+        maxLineW = max(maxLineW, w)
+        contentH += lineHeight ?? ceil(asc + desc + lead)
+      }
+      if bounds.height > contentH + 0.5 {
+        padY = floor((bounds.height - contentH) * 0.5)
+      }
+      if alignment == .natural || alignment == .left {
+        if bounds.width > maxLineW + 1.0 {
+          padX = floor((bounds.width - maxLineW) * 0.5)
+        }
+      }
+    }
+
     for i in 0..<limit {
       var line = lines[i]
       if ellipsis && i == limit - 1
@@ -505,11 +538,11 @@ final class SceneTextView: NSView {
         var lead: CGFloat = 0
         _ = CTLineGetTypographicBounds(line, &asc, &desc, &lead)
         let halfLeading = (lh - (asc + desc)) * 0.5
-        yFromTop = CGFloat(i) * lh + halfLeading + asc
+        yFromTop = padY + CGFloat(i) * lh + halfLeading + asc
       } else {
-        yFromTop = tallHeight - origins[i].y
+        yFromTop = padY + (tallHeight - origins[i].y)
       }
-      ctx.textPosition = CGPoint(x: origins[i].x, y: bounds.height - yFromTop)
+      ctx.textPosition = CGPoint(x: origins[i].x + padX, y: bounds.height - yFromTop)
       CTLineDraw(line, ctx)
     }
     if let img = ctx.makeImage() {

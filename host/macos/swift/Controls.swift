@@ -142,7 +142,9 @@ class SceneBoxView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark =
+      (enclosingSessionView()?.isDarkAppearance)
+      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     guard hasAuthoredPaint, let p = paint else {
       layer.backgroundColor = nil
       layer.borderWidth = 0
@@ -553,7 +555,9 @@ final class SceneControlView: SceneBoxView {
   override func updateLayer() {
     super.updateLayer()
     guard drawsNativeBezel, !hasAuthoredPaint, let layer else { return }
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark =
+      (enclosingSessionView()?.isDarkAppearance)
+      ?? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     layer.backgroundColor =
       (dark
       ? NSColor(white: pressed ? 0.34 : 0.26, alpha: 1)

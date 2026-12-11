@@ -396,6 +396,37 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
         );
     }
 
+    if selected.box_shadow && selected.native_hints {
+        swift.push_str(
+            r#"func applyAppBoxShadow(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView) {
+  guard let layer = view.layer else { return }
+  guard let row: ExactSceneBoxShadow = snapshot.row(id, .boxshadow) else {
+    layer.shadowOpacity = 0
+    layer.shadowPath = nil
+    return
+  }
+  let color = packedNSColor(host.isDarkAppearance ? row.dark : row.light)
+  var alpha: CGFloat = 0
+  color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
+  layer.shadowColor = color.withAlphaComponent(1).cgColor
+  layer.shadowOpacity = Float(max(0, min(1, alpha)))
+  // AppKit flipped views invert vertical shadowOffset relative to CSS +Y downward.
+  layer.shadowOffset = CGSize(width: CGFloat(row.offset_x), height: CGFloat(-row.offset_y))
+  layer.shadowRadius = CGFloat(max(0, row.blur)) * 0.5
+  let spread = CGFloat(row.spread)
+  let rect = view.bounds.insetBy(dx: -spread, dy: -spread)
+  let r = CGFloat((snapshot.row(id, .paint) as ExactScenePaint?)?.top_left_x ?? 0)
+  let clampedR = min(max(0, r + spread), min(rect.width, rect.height) * 0.5)
+  layer.shadowPath = CGPath(roundedRect: rect, cornerWidth: clampedR, cornerHeight: clampedR, transform: nil)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            "@inline(__always) func applyAppBoxShadow(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView) {}\n",
+        );
+    }
+
     if selected.scene_admission {
         swift.push_str(
             r#"func applyAppColourScopes(_ host: SessionView, _ snapshot: Snapshot) {

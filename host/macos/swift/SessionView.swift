@@ -85,6 +85,13 @@ final class SessionView: NSView {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
 
+  /// Resolves the live light/dark appearance synchronously even right after `window.appearance = ...`
+  /// before AppKit's next display pass propagates `effectiveAppearance` (`Wave 2 B1`).
+  var isDarkAppearance: Bool {
+    let ap = window?.appearance ?? appearance ?? effectiveAppearance
+    return ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+  }
+
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     validateAppDrag(self, sender)
   }
@@ -234,6 +241,12 @@ final class SessionView: NSView {
 
   private func presentRefusal(_ message: String) {
     fputs("exact-macos refusal: \(message)\n", stderr)
+    // In headless/scripted probe runs, fail loudly and exit non-zero instead of hanging
+    // indefinitely when session creation or opening is refused (`Wave 2 B2`).
+    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+      fflush(stderr)
+      exit(1)
+    }
   }
 
   /// Optional outside-process verification probe (`--exact-probe <path>`), emitting launch time,
@@ -337,6 +350,7 @@ final class SessionView: NSView {
   private func runProbeScript(_ spec: String) -> [String: Any] {
     var timingsMs: [Double] = []
     var stepsRun = 0
+    var missedSteps: [String] = []
     for rawStep in spec.split(separator: ";") {
       // `omittingEmptySubsequences: false` preserves trailing empty arguments such as `type:search:`.
       let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
@@ -349,6 +363,8 @@ final class SessionView: NSView {
           _ = performAccessiblePress(id)
           timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
           stepsRun += 1
+        } else {
+          missedSteps.append(String(rawStep))
         }
       case "bench-press":
         if parts.count >= 3, let count = Int(parts[2]) {
@@ -374,6 +390,8 @@ final class SessionView: NSView {
           if postAppText(session, target, val, snapshot) { take() }
           timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
           stepsRun += 1
+        } else {
+          missedSteps.append(String(rawStep))
         }
       case "resize":
         if parts.count >= 3, let w = Double(parts[1]), let h = Double(parts[2]), w > 0, h > 0,
@@ -386,10 +404,12 @@ final class SessionView: NSView {
       case "scheme":
         if parts.count >= 2 {
           let name = parts[1].lowercased()
-          window?.appearance =
+          let nextAp: NSAppearance? =
             name == "dark"
             ? NSAppearance(named: .darkAqua)
             : (name == "light" ? NSAppearance(named: .aqua) : nil)
+          window?.appearance = nextAp
+          self.appearance = nextAp
           refreshAllAppearances()
           stepsRun += 1
         }
@@ -451,6 +471,7 @@ final class SessionView: NSView {
     let p95 = sorted.isEmpty ? 0.0 : sorted[min(sorted.count - 1, (sorted.count * 95) / 100)]
     return [
       "steps": stepsRun,
+      "missed": missedSteps,
       "median_ms": median,
       "p95_ms": p95,
       "max_ms": sorted.last ?? 0.0,

@@ -1590,6 +1590,7 @@ grow = [
   [1200, "Implement Slices 2 & 3 (Menus.swift O(1) chord index + CFRunLoop popup, Dialogs.swift serialized SheetTransitions, Chrome.swift toolbar/split/material/window registry, OriginStartup.swift, ControlServer.swift AF_UNIX host, DragDrop.swift, VideoView.swift, WorldView.swift Metal, and package.rs .dmg/.dSYM; LLP 1252)."],
   [700, "Hardening pass: CoreText tall-path framing + line-clamp ellipsis + CSS half-leading, per-side CSS borders/radii/z-index/hitSlop, true TextKit 2 NSTextLayoutManager + SceneSecureTextField + custom-painted fields, wheel latching/chaining, real hover/key/focusout/href/dialog preventDefault wiring, and P9 optional-host link stripping in links_optional.rs (LLP 1252)."],
   [350, "Wave 1 macOS dogfood fixes: side-table removal dirtying (fixes stale empty fields), native button titles/bezels, text node box paint, CoreText measurement/drawing width parity, textarea placeholder/chrome, borderless inputs, disabled dimming, foreground sheet termination, and --exact-appearance/resize/scheme/empty-type script ops."],
+  [120, "Wave 2 macOS dogfood fixes: live scheme:dark input/textarea refresh via isDarkAppearance, centered text-pill padding, dark-mode textarea placeholder contrast/sizing, opt-in Table::BoxShadow rendering, non-zero exit on headless refusal, and script.missed reporting."],
 ]
 
 [[piece]]

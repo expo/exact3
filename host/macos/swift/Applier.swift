@@ -115,6 +115,9 @@ extension SessionView {
       }
       if view.frame != snapped {
         view.frame = snapped
+        if let box = view as? SceneBoxView {
+          applyAppBoxShadow(box, id, snapshot, self)
+        }
       }
       updateAppScrollExtent(view, snapshot.scrollExtent(id))
     }
@@ -402,6 +405,7 @@ extension SessionView {
       if macosHasMaterial {
         applyAppMaterialOnBox(box, id, snapshot)
       }
+      applyAppBoxShadow(box, id, snapshot, self)
 
       let role = mapAppKitRole(snapshot.role(id), pressable: pressable)
       let name = snapshot.name(id)
@@ -507,6 +511,7 @@ extension SessionView {
     for (id, view) in views {
       if let box = view as? SceneBoxView {
         box.needsDisplay = true
+        applyAppBoxShadow(box, id, snapshot, self)
       } else if let textView = view as? SceneTextView {
         let fontSize = CGFloat(snapshot.font(id) ?? 15)
         let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)

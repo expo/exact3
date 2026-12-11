@@ -663,7 +663,7 @@ func configureMacFieldView(
     let alignRaw = ts?.alignment ?? 0
     field.applyAlignmentSafely(alignRaw == 0 ? .natural : textAlignment(alignRaw - 1))
     if let paint: ExactScenePaint = snapshot.row(id, .paint) {
-      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let dark = host.isDarkAppearance
       let bgRgba = dark ? paint.background_dark : paint.background_light
       let hasBg = (bgRgba & 255) != 0
       let bw = CGFloat(max(paint.top, max(paint.right, max(paint.bottom, paint.left))))
@@ -697,16 +697,14 @@ func configureMacFieldView(
       field.layer?.borderWidth = 0
     }
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
-      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-      field.textColor = packedNSColor(dark ? ink.dark : ink.light)
+      field.textColor = packedNSColor(host.isDarkAppearance ? ink.dark : ink.light)
     } else {
       field.textColor = .labelColor
     }
     field.applyControlledValue(snapshot.text(id))
     if let hints = snapshotFieldHints(snapshot, id) {
-      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
       let phColor: NSColor? =
-        hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
+        hints.coloured != 0 ? packedNSColor(host.isDarkAppearance ? hints.dark : hints.light) : nil
       field.applyPlaceholder(hints.placeholder, colour: phColor)
     }
     let name = snapshot.name(id)
@@ -740,7 +738,7 @@ func configureMacFieldView(
     let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
     if area.font != font { area.font = font }
-    let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = host.isDarkAppearance
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       area.textColor = packedNSColor(dark ? ink.dark : ink.light)
     } else {

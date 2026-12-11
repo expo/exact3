@@ -468,4 +468,42 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "named role colours (static and ternary) must admit whole on macOS: {:?}",
         emitted_role.err()
     );
+
+    // Wave 2 B2 regression: short-circuit `&&` inside a style ternary guard (including inside a
+    // `for` loop) and `box-shadow` must admit whole on macOS without hitting runtime refusal.
+    let guard_and_shadow = contract::compile(
+        r##"component App:
+  state active = true
+  state hoverId = "a"
+  state items = ["a", "b"]
+  view:
+    column width="100%" height="100%" box-shadow="0 2px 8px rgba(0, 0, 0, 0.12)":
+      for x in items key=x:
+        view background-color=((active && x == hoverId) ? "#dcebfd" : "#ffffff"):
+          text x
+"##,
+    )
+    .unwrap();
+    let sel_gs = select_for_plan(&guard_and_shadow, &cfg, false);
+    assert!(
+        sel_gs.box_shadow,
+        "box-shadow must set SelectedPlan.box_shadow"
+    );
+    assert!(
+        !sel_rel.box_shadow,
+        "apps/hello must keep box_shadow == false (P9)"
+    );
+    let emitted_gs = exact_core_link::emit_native_with_colours(
+        &guard_and_shadow,
+        sel_gs.archive_plan.images,
+        sel_gs.archive_plan.tier2,
+        sel_gs.native_hints,
+        sel_gs.scene_admission,
+        true,
+    );
+    assert!(
+        emitted_gs.is_ok(),
+        "short-circuit && inside style ternary guard + box-shadow must admit whole: {:?}",
+        emitted_gs.err()
+    );
 }

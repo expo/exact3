@@ -188,29 +188,24 @@ mod domain {
             let first = steps
                 .iter()
                 .position(|&(_, op, _)| op == Opcode::JumpIfFalse)?;
-            // On terminal plans, short-circuit `and`/`or` inside a guard emits
-            // internal JumpIfFalse/Jump before the branch whose arm is a literal.
-            if p.surface == "terminal" {
-                steps
-                    .iter()
-                    .enumerate()
-                    .find_map(|(idx, &(_, op, other))| {
-                        if op != Opcode::JumpIfFalse {
-                            return None;
-                        }
-                        let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &steps[idx + 1..]
-                        else {
-                            return None;
-                        };
-                        (*end == join
-                            && literal(p, *a, *x).is_some()
-                            && tail.first().map(|&(pc, _, _)| pc) == Some(other))
-                        .then_some(idx)
-                    })
-                    .unwrap_or(first)
-            } else {
-                first
-            }
+            // Short-circuit `&&`/`||` inside a style ternary guard emits internal
+            // JumpIfFalse/Jump instructions before the decision branch whose arm is a literal.
+            steps
+                .iter()
+                .enumerate()
+                .find_map(|(idx, &(_, op, other))| {
+                    if op != Opcode::JumpIfFalse {
+                        return None;
+                    }
+                    let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &steps[idx + 1..] else {
+                        return None;
+                    };
+                    (*end == join
+                        && literal(p, *a, *x).is_some()
+                        && tail.first().map(|&(pc, _, _)| pc) == Some(other))
+                    .then_some(idx)
+                })
+                .unwrap_or(first)
         };
         let (guard, tail) = steps.split_at(conditional);
         let [(decision, Opcode::JumpIfFalse, other), rest @ ..] = tail else {
@@ -233,10 +228,13 @@ mod domain {
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
+                        | Opcode::LoadParam
                         | Opcode::Field
                         | Opcode::Str
                         | Opcode::Number
                         | Opcode::Bool
+                        | Opcode::Some
+                        | Opcode::None
                         | Opcode::Eq
                         | Opcode::Ne
                         | Opcode::Lt
@@ -252,20 +250,22 @@ mod domain {
                         | Opcode::Concat
                         | Opcode::List
                         | Opcode::Record
-                ) || (matches!(op, Opcode::Jump | Opcode::JumpIfNone | Opcode::Filter)
-                    && at < arg
+                ) || (matches!(
+                    op,
+                    Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Filter
+                ) && at < arg
                     && arg <= *decision
                     && (arg == *decision || guard.binary_search_by_key(&arg, |s| s.0).is_ok()))
                     || (p.surface == "terminal"
-                        && (matches!(op, Opcode::LoadParam | Opcode::Some | Opcode::None)
-                            || (matches!(
-                                op,
-                                Opcode::Jump
-                                    | Opcode::JumpIfFalse
-                                    | Opcode::JumpIfNone
-                                    | Opcode::Filter
-                                    | Opcode::Map
-                            ) && (arg <= *decision || arg == *other))))
+                        && matches!(
+                            op,
+                            Opcode::Jump
+                                | Opcode::JumpIfFalse
+                                | Opcode::JumpIfNone
+                                | Opcode::Filter
+                                | Opcode::Map
+                        )
+                        && (arg <= *decision || arg == *other))
                     || (const { SELECT & crate::GUARD_CALLS != 0 }
                         && super::guard_call(row, op, arg))
             })
