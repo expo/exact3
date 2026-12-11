@@ -33,12 +33,7 @@ impl VisualLook {
     ];
 
     pub fn from_u8(v: u8) -> Self {
-        match v % 4 {
-            1 => Self::GoldenHour,
-            2 => Self::Storybook,
-            3 => Self::Classic,
-            _ => Self::ArtPass,
-        }
+        Self::ALL[usize::from(v) % Self::ALL.len()]
     }
 
     pub fn name(self) -> &'static str {
@@ -211,8 +206,12 @@ impl Game for Drawn {
             }
         }
         for message in input.messages().iter().filter(|m| m.topic == STYLE) {
-            if let Ok(next) = message.value::<ViewStyle>() {
+            if let Ok(mut next) = message.value::<ViewStyle>() {
+                next.look = next.visual_look() as u8;
                 choose_style(w, |style| *style = next);
+                if next.closeup {
+                    choose(w, |shown| shown.overview = false);
+                }
             }
         }
         let player = input.player(Player(0));
@@ -221,7 +220,7 @@ impl Game for Drawn {
             choose_style(w, |style| style.closeup = false);
         }
         if player.pressed("look") {
-            choose_style(w, |style| style.look = (style.look + 1) % 4);
+            choose_style(w, |style| style.look = style.visual_look().next() as u8);
         }
         if player.pressed("closeup") {
             choose_style(w, |style| style.closeup = !style.closeup);
