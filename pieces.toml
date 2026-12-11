@@ -345,6 +345,7 @@ grow = [
   [12, "Share openKeyboardMinY across ScreenController.keyboardAdjustedArea and FoldHost.sampleKeyboardHeight so closed keyboardLayoutGuide frames resting on the bottom safe area never clip cover viewports or report nonzero keyboard height (P11)."],
   [121, "Propagate enclosing Table::ColourScope accent-color and color-scheme onto UITabBarController and UITabBar tintColor in apple/tabs/TabBarHost.swift without leaking tablist-local scopes into adopted routes (P1, P9)."],
   [264, "Project Table::ChromeItem leading/trailing header buttons into cached UINavigationItem bar buttons with exact_snapshot_accepts_target eligibility gating, scoped route invalidation, modal retry sync, length-prefixed wire decoding, and TestIdentifiers propagation across apple/{swift,src}."],
+  [48, "Use sRGB color space in RowRasterPainter, size RowRasterShelf dynamically to 4.5x screen bytes, and keep refusedPinnedBudget offscreen rows off-main so 3k-6k flings lock at 119.9 fps / 8.3 ms max dt (LLP 1250.002)."],
 ]
 
 [[piece]]

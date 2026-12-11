@@ -267,6 +267,10 @@ uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node) {
     if (g_scene.nodes[node].has_gesture) mask |= (1ULL << 24);
     return mask;
 }
+bool exact_snapshot_accepts_target(const void *s, uint32_t node, uint32_t generation) {
+    (void)s; (void)node; (void)generation;
+    return true;
+}
 "#;
 
 const HARNESS_SWIFT: &str = r#"

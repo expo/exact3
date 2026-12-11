@@ -138,7 +138,8 @@ public final class RowRasterRenderCache: @unchecked Sendable {
     let flags: UInt8
   }
 
-  public let colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()
+  public let colorSpace: CGColorSpace =
+    CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
   private let lock = NSLock()
   private var fonts: [FontKey: CTFont] = [:]
 
@@ -180,7 +181,8 @@ public enum RowRasterPainter {
       return nil
     }
     let bytesPerRow = ((widthPx * 4) + 15) & ~15
-    let colorSpace = cache?.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+    let colorSpace =
+      cache?.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     // Native Apple GPU BGRA8 / BGRX8 format (zero CoreAnimation swizzle copy on upload, LLP 1250.002 D1).
     let alphaInfo: CGImageAlphaInfo = snapshot.isOpaque ? .noneSkipFirst : .premultipliedFirst
     let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue

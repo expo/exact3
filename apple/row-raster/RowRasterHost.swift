@@ -162,10 +162,15 @@ final class RowRasterHost {
 
   private init(owner: SessionView) {
     self.owner = owner
-    let screenWidth = owner.window?.windowScene?.screen.bounds.width ?? UIScreen.main.bounds.width
-    // Keep tile backing memory bounded (64 MiB iPad / 32 MiB phone) and warm decoded
-    // bundled thumbnails in ImageLoader so fast scrolling never re-decodes JPEGs.
-    let budget = screenWidth >= 700 ? 64 * 1024 * 1024 : 32 * 1024 * 1024
+    let screen = owner.window?.windowScene?.screen ?? UIScreen.main
+    let screenWidth = screen.bounds.width
+    let screenHeight = screen.bounds.height
+    let screenScale = max(1, screen.scale)
+    // Size the tile shelf for ~4.5× the device's full-screen pixel area so a 3×-viewport
+    // mounted window of 2× tiles + in-flight lookahead never hits `.refusedPinnedBudget`
+    // (on a 12.9" iPad Pro @2x, 3× viewport is ~67 MiB -> 96 MiB budget; phones stay 32 MiB).
+    let screenBytes = Int(ceil(screenWidth * screenScale) * ceil(screenHeight * screenScale)) * 4
+    let budget = max(32 * 1024 * 1024, min(96 * 1024 * 1024, (screenBytes * 9) / 2))
     self.shelf = RowRasterShelf(sessionId: owner.identity, maxBytes: budget)
     coordinateImageDecodedBudget(
       owner, limitBytes: screenWidth >= 700 ? 64 * 1024 * 1024 : 28 * 1024 * 1024)
@@ -1305,6 +1310,47 @@ final class RowRasterHost {
         nodeGeneration: nodeGeneration,
         key: renderSnap.key
       )
+    }
+    if case .refusedPinnedBudget = admission {
+      // Never strand an offscreen row in `pendingOffscreenRows` with no worker running
+      // (which would otherwise force a 20 ms synchronous main-thread render on entry):
+      // render it off-main without charging the full resident shelf.
+      inFlightTokens[rowId]?.cancel()
+      let token = RasterCancelToken()
+      inFlightTokens[rowId] = token
+      let cache = renderCache
+      queue.async { [weak self] in
+        let image = token.isCancelled ? nil : RowRasterPainter.render(renderSnap, cache: cache)
+        DispatchQueue.main.async {
+          guard let self, let owner = self.owner, let scene = owner.snapshot else { return }
+          if self.inFlightTokens[rowId] === token {
+            self.inFlightTokens.removeValue(forKey: rowId)
+          }
+          let wasPending = self.pendingOffscreenRows.removeValue(forKey: rowId) != nil
+          guard wasPending, let image, scene.node(rowId)?.generation == nodeGeneration else {
+            return
+          }
+          self.installTile(
+            rowId: rowId,
+            nodeGeneration: nodeGeneration,
+            snapshotKey: renderSnap.key,
+            isOpaque: captured.snapshot.isOpaque,
+            image: image,
+            scale: renderScale,
+            subtree: captured.subtree,
+            hitRects: captured.hitRects,
+            decodedImages: captured.decodedImages,
+            view: owner,
+            scene: scene
+          )
+          if !fastOffscreen {
+            self.scheduleAssetWarm(
+              rowId: rowId, nodeGeneration: nodeGeneration,
+              pendingAssets: captured.pendingAssets, view: owner)
+          }
+        }
+      }
+      return true
     }
     guard case .admitted(let stamp) = admission else { return false }
     inFlightTokens[rowId]?.cancel()
