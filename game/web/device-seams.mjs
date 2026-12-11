@@ -164,6 +164,7 @@ export function deviceSeams(sources, game) {
     if (game.gamepad) own.push(['./worker.mjs', 'import { input, argumentsShape', 'import { gamepadShape, input, argumentsShape']);
     if (game.gamepad) own.push(['./host.mjs', 'const p = pending.get(data.id);', "if (data.id === 0 && data.error) return report(Error(data.error));\n    const p = pending.get(data.id);"]);
     if (game.gamepad) own.push(['./worker.mjs', "invoke('live', now);", "try { invoke('live', now); } catch (error) { reportInput(error); return schedule(); }"]);
+    if (game.gamepad) own.push(['./worker.mjs', /invoke\('clock', 3\);/g, "for (;;) try { invoke('clock', 3); break; } catch (error) { reportInput(error); }"]);
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
       ['./host.mjs', "request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() })", `request('device', { event: { ${game.pointerLock ? 'world, ' : ''}name: 'Action', 0: name, 1: down }, at: performance.now() })`],

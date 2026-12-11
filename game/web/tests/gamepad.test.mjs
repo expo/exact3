@@ -83,7 +83,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
   }
 });
 
-async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseSample = false, refuseRestored = false, live, missing, mutate = source => source } = {}) {
+async function controllerPage({ pointerLock = true, held = true, now = () => 0, refuseSample = false, refuseRestored = false, live, clock, missing, mutate = source => source } = {}) {
   let next, snapshot, epoch = 0;
   const gamepadShape = {};
   const calls = [], resumed = [], replacements = [];
@@ -111,6 +111,7 @@ async function controllerPage({ pointerLock = true, held = true, now = () => 0, 
       },
       wasm: (_, output) => ({
         ...(live ? {live: () => live(output)} : {}),
+        ...(clock ? {clock} : {}),
         input() { calls.push(['synthetic action']); return 0; },
         devices_pad_resume() {
           resumed.push(snapshot);
@@ -301,6 +302,32 @@ test('a deferred controller refusal reports once, leaves requests alone and sche
     assert.equal(p.errors.length, 1);
   } finally {
     await p.game.close();
+  }
+});
+
+test('a refused clock flush still drains releases, stops the clock and lets a concurrent load finish', async () => {
+  for (const transition of ['hidden', 'suspend', 'held']) {
+    let flushes = 0;
+    const p = await controllerPage({held: false, clock(_, how) {
+      return how === 3 && ++flushes <= 2 ? 1 : 0;
+    }});
+    try {
+      p.pad.buttons[1] = {pressed: true};
+      await p.sample();
+      let completion;
+      if (transition === 'hidden') {
+        p.doc.hidden = true;
+        p.doc.dispatch('visibilitychange');
+      } else completion = transition === 'suspend' ? p.game.suspend(true) : p.game.clock('held');
+      await Promise.all([completion, p.game.load([])]);
+      assert.equal(flushes, 3, transition);
+      assert.equal(p.errors.length, 2, transition);
+      assert.equal(p.replacements.at(-1), 1);
+      assert(p.polling());
+      assert.deepEqual(p.resumed, [sampleOf(transition === 'held' ? [[3, 3]] : [])]);
+    } finally {
+      await p.game.close();
+    }
   }
 });
 

@@ -1,4 +1,3 @@
-// The device seam embeds this self-contained function only on opted-in pages.
 export function poll(send, signal, env = globalThis, active = () => true, report = console.error) {
   if (!env.navigator?.getGamepads) return;
   const BUTTONS = 17, AXES = 6;
