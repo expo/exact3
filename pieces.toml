@@ -1184,6 +1184,7 @@ grow = [
     [1, "Import the generated gamepad shape only on opted-in pages (LLP 1226.002 D3)."],
     [-1, "Reconcile standard controllers by occupied browser slot (LLP 1226.002 D3)."],
     [1, "Order controller samples and delayed releases on the live page clock (LLP 1226.002 D3)."],
+    [-3, "Share the timestamp-ordered input iterator and clear pending input only after a successful load (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

@@ -147,7 +147,7 @@ impl Session {
         }
     }
 
-    fn sort_queued(&mut self) {
+    fn take_queued(&mut self) -> std::vec::IntoIter<Queued> {
         for i in 1..self.queued.len() {
             let mut j = i;
             while j > 0 && self.queued[j - 1].at_ms > self.queued[j].at_ms {
@@ -155,6 +155,7 @@ impl Session {
                 j -= 1;
             }
         }
+        std::mem::take(&mut self.queued).into_iter()
     }
 
     #[doc(hidden)]
@@ -162,15 +163,10 @@ impl Session {
         if self.queued.is_empty() {
             return Ok(());
         }
-        self.sort_queued();
-        let mut items = std::mem::take(&mut self.queued).into_iter();
-        while let Some(item) = items.next() {
-            if let Err(why) = self.deliver_item(item.kind) {
-                self.queued.extend(items);
-                return Err(why);
-            }
-        }
-        Ok(())
+        let mut items = self.take_queued();
+        let done = items.try_for_each(|item| self.deliver_item(item.kind));
+        self.queued.extend(items);
+        done
     }
 
     /// Installs a baked look part for the compiled description, without a tick.
@@ -429,11 +425,10 @@ impl Session {
         }
         let hz = std::num::NonZeroU32::new(self.session.clock().hz().max(1)).expect("nonzero");
         let k = ticks.min(u64::from(u8::MAX)) as u8;
-        self.sort_queued();
-        let mut items = std::mem::take(&mut self.queued).into_iter().peekable();
+        let mut items = self.take_queued();
         let mut ran = 0u64;
         for offset in 1..=k {
-            while let Some(item) = items.peek() {
+            while let Some(item) = items.as_slice().first() {
                 let age_ns = ((began_ms - item.at_ms).max(0.0) * 1e6 + 0.5) as u64;
                 let placed = exact_game_host::place(
                     exact_game_host::HostTime(age_ns),
@@ -608,10 +603,7 @@ impl Session {
     pub fn load(&mut self) -> u32 {
         self.pending_stamp = None;
         let done = self.session.load(&self.bytes);
-        if done.is_ok() {
-            self.queued.clear();
-        }
-        self.code(done)
+        self.finish_load(done)
     }
     /// [`Session::load`] of a game that supplies content: it resolves from the
     /// source of the world it replaces, which follows the save.
@@ -620,10 +612,17 @@ impl Session {
         self.pending_stamp = None;
         let with = self.session.with_content(&self.bytes);
         let done = self.session.load(&with);
-        if done.is_ok() {
+        self.finish_load(done)
+    }
+
+    // A refused load leaves the old world waiting for its queued releases.
+    #[inline]
+    fn finish_load(&mut self, done: Result<(), Refusal>) -> u32 {
+        let status = self.code(done);
+        if status == 0 {
             self.queued.clear();
         }
-        self.code(done)
+        status
     }
 
     /// Rebuilds all device resources after the ring recovers a lost generation.
