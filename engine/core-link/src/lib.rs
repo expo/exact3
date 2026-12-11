@@ -152,6 +152,7 @@ pub const DYNAMIC: Links = Links {
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
 /// (`LLP 1252` D2.2).
 const DYNAMIC_LITERAL_COLOURS: Links = Links {
+    property_mask: DYNAMIC.property_mask | exact_core_plan::LITERAL_COLOURS,
     styles: Some(&StyleUnit {
         borders: Some(exact_core_plan::read_border),
         grid: Some(grid::LINK),

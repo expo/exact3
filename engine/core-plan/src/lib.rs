@@ -71,8 +71,8 @@ pub use links::{
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
-    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE,
-    NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
+    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
+    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
     SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
@@ -1130,7 +1130,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
         cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
-            && links.style_column != Some(StyleColumn::Ios),
+            && links.style_column != Some(StyleColumn::Ios)
+            && links.property_mask & LITERAL_COLOURS == 0,
         |key| mapped(key.into(), 1),
     );
     if let Some(columns) = links.selected_columns::<SELECT>() {

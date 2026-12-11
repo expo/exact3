@@ -611,6 +611,7 @@ grow = [
   [58, "Admit LayoutKind::WebView in set_intrinsic_size and update auto-height WebView leaf sizing in engine/core and engine/core-layout (LLP 1253.002)."],
   [36, "Project carried PropId::MenuPlacement and PropId::AccessibilityKeyShortcuts into Table::MenuCommand rows in engine/core-engine/src/publication.rs (LLP 1253.001)."],
   [39, "Unwrap direct LoadDerive chains in core-plan code::domain::values, track PaintValue::Current per side in fixed_border_colours, and project PropId::Loading=lazy onto flag::IMAGELAZY / ImageNodeRow::lazy."],
+  [30, "Follow nested Opcode::LoadDerive arms in core-plan code::domain::branch and propagate LITERAL_COLOURS into tree_gaps so macOS build-time and runtime admission agree (P13)."],
   [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
 ]

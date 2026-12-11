@@ -166,6 +166,20 @@ mod domain {
             steps = &steps[..steps.len() - 1];
             join = pc;
         }
+        if let [(_, Opcode::LoadDerive, derive_id)] = steps {
+            let body = p.derives.get(*derive_id as usize)?.body;
+            let mut r = exact_plan::bytes::Reader::new(p.code(body));
+            let mut inner = Vec::new();
+            while !r.is_empty() {
+                let pc = r.position() as u64;
+                let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
+                inner.push((pc, op, args[0]));
+            }
+            let (ret, Opcode::Return, _) = inner.pop()? else {
+                return None;
+            };
+            return branch::<SELECT>(p, row, &inner, ret, values, depth + 1);
+        }
         let value = match steps {
             [(_, op, arg)] => Some(literal(p, *op, *arg)?),
             // An authored negative number in a branch lowers to a negated literal; the
@@ -201,7 +215,7 @@ mod domain {
                         return None;
                     };
                     (*end == join
-                        && literal(p, *a, *x).is_some()
+                        && (literal(p, *a, *x).is_some() || *a == Opcode::LoadDerive)
                         && tail.first().map(|&(pc, _, _)| pc) == Some(other))
                     .then_some(idx)
                 })

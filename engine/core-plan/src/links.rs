@@ -409,6 +409,8 @@ pub const COMPONENTS: u32 = 1 << 20;
 pub const CONTROLS: u32 = 1 << 21;
 /// Opt-in host command draining (`setScheme`, `focus`, `blur`) so `apps/hello` pays `+0 B` (`LLP 1258.001` D3).
 pub const HOST_COMMANDS: u32 = 1 << 22;
+/// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
+pub const LITERAL_COLOURS: u32 = 1 << 23;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -438,7 +440,8 @@ const _: () = assert!(
         | DECODE_COMPONENTS
         | COMPONENTS
         | CONTROLS
-        | HOST_COMMANDS)
+        | HOST_COMMANDS
+        | LITERAL_COLOURS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL

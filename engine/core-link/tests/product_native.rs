@@ -40,6 +40,24 @@ fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() 
         "border=\"1px solid\" overridden by closed-arm derive border-color must admit on iOS: {derive_missing:?}"
     );
 
+    // Ternary choosing between two closed-arm derives (e.g. `region == "All" ? accent : border`)
+    // must admit without `paint.border-current-colour` on literal-colour Apple hosts.
+    let nested_derive = r##"component App
+  state dark = false
+  state active = true
+  derive accent = dark ? "#60a5fa" : "#1d4ed8"
+  derive border = dark ? "#2a3754" : "#e2e8f0"
+  view
+    button border-width=1 border-style="solid" border-color=(active ? accent : border) aria-label="Filter"
+      text "All"
+"##;
+    let nested_plan = contract::compile(nested_derive).unwrap();
+    let nested_missing = ios_links.admit(&nested_plan).unwrap().missing;
+    assert!(
+        !nested_missing.contains_key("paint.border-current-colour"),
+        "ternary over closed-arm derives in border-color must admit without currentColor: {nested_missing:?}"
+    );
+
     // W1 seed: `border="1px solid"` alone (without explicit border-color) must still refuse.
     let bare_shorthand = r##"component App
   view
@@ -52,6 +70,18 @@ fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() 
         Some(&1),
         "bare border=\"1px solid\" with implicit currentcolor must refuse on iOS: {bare_missing:?}"
     );
+    // Build-time literal-colour macOS emission (`literal_colours = true`) must also refuse bare
+    // `border="1px solid"` at build time rather than waiting for runtime boot (`P13`), and must
+    // admit the ternary-over-closed-derives plan cleanly.
+    let mac_err =
+        exact_core_link::emit_native_with_colours(&bare_plan, false, false, true, false, true)
+            .unwrap_err();
+    assert!(
+        mac_err.contains("paint.border-current-colour"),
+        "literal-colour build admission must catch paint.border-current-colour: {mac_err}"
+    );
+    exact_core_link::emit_native_with_colours(&nested_plan, false, false, true, false, true)
+        .expect("literal-colour build admission must admit ternary over closed derives");
 }
 
 #[test]
