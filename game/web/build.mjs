@@ -634,9 +634,9 @@ async function buildPage(argv, game, place) {
       assert.equal(await maker.exited, 0, fix);
     }
     const cargo = ['cargo', 'run', ...(development ? [] : ['--release']), '--locked', '--quiet', '--manifest-path'];
-    await run([...cargo, place.manifest, '-p', game.package, '--example', 'description', '--', description], native);
-    const check = [...cargo, place.checker, '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--', description, join(game.dir, game.looks ?? game.assets)];
     const lookPkg = game.lookPackage ?? game.package;
+    await run([...cargo, place.manifest, '-p', lookPkg, '--example', 'description', '--', description], native);
+    const check = [...cargo, place.checker, '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--', description, join(game.dir, game.looks ?? game.assets)];
     const constants = resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-constants.rs`);
     if (game.looks) check.push('--look-package', lookPkg, '--look-rust', constants, ...(development ? ['--looks', join(dist, 'looks')] : []));
     if (from) check.push('--assets', from, cache);

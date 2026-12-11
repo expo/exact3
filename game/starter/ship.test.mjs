@@ -59,7 +59,8 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
 });
 
 // Only the authored rows name the sprite sheet. The game also declares a separate
-// picture in Rust. Both must reach the catalogue through the same check.
+// picture in Rust. The author package owns the description, while the page package
+// owns the schema and Wasm exports. Both pictures must reach the same catalogue.
 function paintedGame(dir) {
   const fixture = join(ENGINE, 'game/fixtures/look-rows');
   mkdirSync(join(dir, 'examples'), { recursive: true });
@@ -75,8 +76,8 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+painted-art = { path = "author" }
 exact-game-core.workspace = true
-exact-game-2d.workspace = true
 exact-game-web.workspace = true
 exact-game-asset.workspace = true
 exact-game-web-pictures = { path = "engine/game/web/pictures" }
@@ -85,6 +86,25 @@ exact-game-web-pictures = { path = "engine/game/web/pictures" }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }
 `;
   writeFileSync(join(dir, 'Cargo.toml'), ownManifest(manifest, Bun.TOML.parse(read(ENGINE, 'game/Cargo.toml')), commit));
+  const author = join(dir, 'author');
+  mkdirSync(join(author, 'src'), { recursive: true });
+  mkdirSync(join(author, 'examples'));
+  writeFileSync(join(author, 'Cargo.toml'), `[package]
+name = "painted-art"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core = { path = "../engine/game/core" }
+exact-game-2d = { path = "../engine/game/2d" }
+exact-game-web = { path = "../engine/game/web" }
+exact-game-asset = { path = "../engine/game/asset" }
+exact-game-web-pictures = { path = "../engine/game/web/pictures" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }
+`);
   cpSync(join(fixture, 'content'), join(dir, 'styles'), { recursive: true });
   const scene = join(dir, 'styles/picture.scene');
   writeFileSync(scene, read(scene).replaceAll('width: 1.0', 'width: 1.0, picture: "art/keeper.png"'));
@@ -99,9 +119,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] 
     .replace('Registration::new().list(list()).list(exact_game_2d::list())', 'exact_game_asset::register($&)')
     .replace('Sprite::cell(0, ', 'Sprite::of(size.picture).frame(_body.0 % 4).size(')
     + `exact_game_asset::assets! { SIGN: exact_game_asset::Picture = "art/sign.png", facts(frames); }
-exact_game_web::export!(Picture, supplied);
-exact_game_web::export_looks!(Listed);
-exact_game_web_pictures::export!(Picture);
 impl WebGame for Picture {
     fn producers(_: &mut Renderer) {}
     fn identity() -> Identity { Identity::default() }
@@ -113,13 +130,18 @@ impl exact_game_web_pictures::Pictured for Picture {
 }
 `;
   mkdirSync(join(dir, 'src'));
-  writeFileSync(join(dir, 'src/lib.rs'), source);
-  writeFileSync(join(dir, 'examples/description.rs'), read(fixture, 'examples/description.rs').replace('exact_game_look_rows_fixture', 'painted_game'));
+  writeFileSync(join(author, 'src/lib.rs'), source);
+  writeFileSync(join(dir, 'src/lib.rs'), `pub use painted_art::{Listed, Picture};
+exact_game_web::export!(Picture, supplied);
+exact_game_web::export_looks!(Listed);
+exact_game_web_pictures::export!(Picture);
+`);
+  writeFileSync(join(author, 'examples/description.rs'), read(fixture, 'examples/description.rs').replace('exact_game_look_rows_fixture', 'painted_art'));
   writeFileSync(join(dir, 'examples/schema.rs'), 'fn main() { exact_game_web::schema::print::<painted_game::Picture>(0); }');
   writeFileSync(join(dir, 'page.mjs'), read(fixture, 'page.mjs')
     .replace("name: 'look-rows'", "name: 'painted-game'").replace('exact-game-look-rows-fixture', 'painted-game')
     .replace("tier: 'simple'", "tier: 'whole'").replace("entry: 'drawn'", "seed: 0, assets: 'artwork'")
-    .replace("looks: 'content'", "looks: 'styles'").replace(/  record: .*\n/, ''));
+    .replace("looks: 'content'", "looks: 'styles', lookPackage: 'painted-art'").replace(/  record: .*\n/, ''));
   seedLock(dir, ENGINE);
 }
 
@@ -166,7 +188,7 @@ async function frame(dist, development) {
   } finally { w.session_free(session); }
 }
 
-test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets and authored looks against its own description', async () => {
+test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets and looks against the author package’s description', async () => {
   const dir = join(root.dir, 'painted game'), dist = join(dir, 'web/dist');
   paintedGame(dir);
   const build = (...flags) => {
@@ -191,7 +213,14 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   rmSync(picture);
   assert.throws(() => build('--development'), /names `art\/keeper\.png`, and there is no such file/);
   writeFileSync(picture, png);
-  const dev = build('--development');
+  const page = join(dir, 'page.mjs'), normal = read(page), probe = join(dir, 'examples/probe.rs');
+  writeFileSync(page, normal.replace('keys: {},', "keys: {}, check: { example: 'probe', wasm: 'probe.wasm' },"));
+  writeFileSync(probe, 'fn main() {}');
+  assert.throws(() => build('--development', '--check'), /check example probe.*content export/);
+  writeFileSync(probe, 'include!("../src/lib.rs");\nfn main() {}');
+  const dev = build('--development', '--check');
+  assert(readFileSync(join(dist, 'check/probe.wasm')).length > 0);
+  writeFileSync(page, normal);
   assert(dev.files.some(row => row.file === 'looks'));
   assert(!existsSync(join(dir, 'outside')));
   const first = await frame(dist, true);
