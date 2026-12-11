@@ -543,3 +543,21 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
     ));
 }
+
+#[test]
+fn box_shadow_transform_hook_is_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(!plain.contains("syncBoxShadowTransformHook"));
+    assert!(!plain.contains("BoxShadow"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        box_shadow: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains(
+        "@MainActor @inline(__always) func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) { view.syncBoxShadowTransform(id, transform) }"
+    ));
+}
