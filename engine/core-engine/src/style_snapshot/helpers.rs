@@ -8,8 +8,7 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
     let mut is_placeholder = Vec::with_capacity(plan.resources.len());
     let viewport = Viewport::default();
     for row in &plan.resources {
-        let source = plan.str(row.source);
-        if source == VIEWPORT_SOURCE {
+        if plan.str(row.source) == VIEWPORT_SOURCE {
             if let Some(val) = viewport_record(plan, row.ty, viewport) {
                 values.push(Some(val));
                 is_placeholder.push(false);
@@ -24,9 +23,8 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
             }
         }
         let placeholder = exact_plan_analysis::resource_placeholder(plan, row, &values, false);
-        let has_placeholder = placeholder.is_some();
+        is_placeholder.push(placeholder.is_some());
         values.push(placeholder);
-        is_placeholder.push(has_placeholder);
     }
     (values, is_placeholder)
 }
