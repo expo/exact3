@@ -1066,6 +1066,7 @@ grow = [
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [4, "Remember the attempted replay tick when a boundary hook panics after the clock advances (LLP 1183.008.000 W3)."],
     [3, "Retain changed frames when the first differing save section is input (LLP 1226.003 D1)."],
+    [12, "Compare a tick's recorded frames in ordinal order with one comparison per shared ordinal (LLP 1183.008.000)."],
 ]
 
 [[piece]]

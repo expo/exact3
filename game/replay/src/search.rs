@@ -196,26 +196,13 @@ pub(crate) fn search(a: &mut dyn Probe, b: &mut dyn Probe) -> Result<Option<Dive
         .is_none_or(|d| d.section == Section::Input);
     let frames = show_inputs.then(|| {
         let (left, right) = (a.frames(tick), b.frames(tick));
-        let restrict = true;
         #[cfg(test)]
-        let restrict = restrict && !a.all_frames();
-        let changed = |f: &Frame, other: &[Frame]| {
-            !restrict
-                || !other
-                    .iter()
-                    .any(|o| o.tag() == f.tag() && o.bytes() == f.bytes())
-        };
-        (
-            left.iter()
-                .filter(|f| changed(f, &right))
-                .cloned()
-                .collect(),
-            right
-                .iter()
-                .filter(|f| changed(f, &left))
-                .cloned()
-                .collect(),
-        )
+        if a.all_frames() {
+            return (left, right);
+        }
+        changed_frames(left, right, |x, y| {
+            x.tag() == y.tag() && x.bytes() == y.bytes()
+        })
     });
     Ok(Some(Divergence {
         tick,
@@ -225,4 +212,31 @@ pub(crate) fn search(a: &mut dyn Probe, b: &mut dyn Probe) -> Result<Option<Dive
         ticks_folded: a.ticks_folded() + b.ticks_folded() - folded_before,
         ticks_stepped: a.ticks_stepped() + b.ticks_stepped() - before,
     }))
+}
+
+pub(crate) fn changed_frames(
+    left: Vec<Frame>,
+    mut right: Vec<Frame>,
+    mut same: impl FnMut(&Frame, &Frame) -> bool,
+) -> (Vec<Frame>, Vec<Frame>) {
+    // Capsules validate ordinal order. An external probe can supply the other side.
+    if !right.is_sorted_by_key(Frame::ordinal) {
+        right.sort_unstable_by_key(Frame::ordinal);
+    }
+    let mut other = right.into_iter().peekable();
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for frame in left {
+        while let Some(earlier) = other.next_if(|r| r.ordinal() < frame.ordinal()) {
+            b.push(earlier);
+        }
+        if let Some(peer) = other.next_if(|r| r.ordinal() == frame.ordinal()) {
+            if same(&frame, &peer) {
+                continue;
+            }
+            b.push(peer);
+        }
+        a.push(frame);
+    }
+    b.extend(other);
+    (a, b)
 }
