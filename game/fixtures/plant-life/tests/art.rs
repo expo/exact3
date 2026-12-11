@@ -182,6 +182,33 @@ fn native_startup_uses_one_store_of_selected_records() {
 }
 
 #[test]
+fn shared_picture_handles_cost_the_same_when_the_record_follows_the_first_model() {
+    use exact_game_asset::{catalogue, Catalogue, Kind};
+    let b = baked();
+    let c = Catalogue::read(&b.catalogue).unwrap();
+    let mut rows: Vec<_> = (0..c.len()).map(|i| c.entry(i).unwrap()).collect();
+    // Give all seven texture handles one digest. The mound reveals only some
+    // of them, so admitting its picture immediately would repeat the check.
+    let mut pictures = rows.iter_mut().filter(|e| e.kind == Kind::ModelPicture);
+    let shared = pictures.next().unwrap().digest;
+    for picture in pictures {
+        picture.digest = shared;
+    }
+    let catalogue = catalogue::write(c.layer, c.pools, &rows, &[]);
+    let mound = c.find(art::MOUND.0).unwrap().digest;
+    let mut records = b.records.clone();
+    records.sort_by_key(|r| (r.0 != shared, r.0 != mound));
+    let cost = |records: &[(u64, Vec<u8>)]| {
+        let mut renderer = Renderer::for_post(Default::default(), 1, 1);
+        host::producers(&mut renderer);
+        counter::measure(|| art::arrive_all(&mut renderer, &catalogue, records).unwrap()).1
+    };
+    let before = cost(&records);
+    records.swap(0, 1);
+    assert_eq!(cost(&records), before);
+}
+
+#[test]
 fn native_arrival_checks_duplicates_and_reports_missing_records() {
     let b = baked();
     let load = |records: &[(u64, Vec<u8>)]| {

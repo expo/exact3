@@ -291,16 +291,18 @@ impl Groups {
                 self.arriving = Some(arrival.map_err(|why| (why, 0))?);
                 continue;
             };
-            // A model's record names its pictures, which the arrival then waits for too.
+            // Snapshot each pass so every model can name its picture handles
+            // before one record supplies all handles sharing a digest.
             while arrival.wanted().next().is_some() {
-                let mut supplied = false;
+                let mut wanted: Vec<_> = arrival.wanted().collect();
+                let before = wanted.len();
                 for (digest, bytes) in records {
-                    if arrival.wanted().any(|d| d == *digest) {
+                    if wanted.contains(digest) {
                         arrival.record(*digest, bytes.clone())?;
-                        supplied = true;
+                        wanted.retain(|d| d != digest);
                     }
                 }
-                if !supplied {
+                if wanted.len() == before {
                     return Ok(false);
                 }
             }
@@ -335,22 +337,6 @@ pub fn baked(dir: &std::path::Path) -> Result<Baked, String> {
     Ok((catalogue, records))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn supported_encodings(
-    caps: exact_gpu_device::Capabilities,
-) -> exact_game_asset::model_picture::EncodingSet {
-    use exact_game_asset::model_picture::{Encoding, EncodingSet};
-    use exact_gpu_device::Capabilities;
-    let mut set = EncodingSet::RGBA8;
-    if caps.contains(Capabilities::TEXTURE_COMPRESSION_ASTC) {
-        set = set.with(Encoding::Astc4x4).with(Encoding::Astc8x8);
-    }
-    if caps.contains(Capabilities::TEXTURE_COMPRESSION_BC) {
-        set = set.with(Encoding::Bc7);
-    }
-    set
-}
-
 /// Adds the garden's solids and writes every group of its models into them at
 /// once: what a host that holds every record before its first frame does.
 #[cfg(not(target_arch = "wasm32"))]
@@ -359,6 +345,7 @@ pub fn arrive_all(
     catalogue: &[u8],
     records: &[(u64, Vec<u8>)],
 ) -> Result<(), String> {
+    use exact_game_session::supported_encodings;
     // Project any multi-variant `EXCV1` catalogue onto this renderer's capabilities.
     let projected =
         Catalogue::select_encoding(catalogue, supported_encodings(renderer.capabilities()))
