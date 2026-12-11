@@ -121,19 +121,20 @@ const forwardControl = (name, code, down) => {
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
 const PAD_CASES = `else if (['PadJoin', 'PadLeave', 'PadButton', 'PadAxis'].includes(name)) {
-        const index = event[0];
+        const index = event[0], code = event[1], pad = pads.get(index);
         wasm.stamp?.(pointer, at);
         if (name === 'PadJoin') {
-          pads.set(index, new Map());
+          pads.set(index, {buttons: 0, axes: new Map()});
           invoke('devices_pad_join', index);
         } else if (name === 'PadLeave') {
           pads.delete(index);
           invoke('devices_pad_leave', index);
+        } else if (name === 'PadButton') {
+          pad.buttons = event[2] ? pad.buttons | (1 << code) : pad.buttons & ~(1 << code);
+          invoke('devices_pad_button', index, code, +event[2]);
         } else {
-          const controls = pads.get(index), key = name + event[1];
-          const args = [name === 'PadAxis' ? 'devices_pad_axis' : 'devices_pad_button', index, event[1], +event[2]];
-          if (event[2]) controls.set(key, args); else controls.delete(key);
-          invoke(...args);
+          if (event[2]) pad.axes.set(code, event[2]); else pad.axes.delete(code);
+          invoke('devices_pad_axis', index, code, event[2]);
         }
       } `;
 const DEVICE_CASES = game => `case 'device': {
@@ -146,7 +147,7 @@ const DEVICE_CASES = game => `case 'device': {
         forwardControl(name, event[0], event[1]);
       } else if (name === 'Focus') {
         wasm.stamp?.(pointer, at); invoke('devices_focus', +event[0]);
-        if (!event[0]) for (const held of Object.values(physical)) held.clear();${game.gamepad ? '\n        if (!event[0]) for (const levels of pads.values()) levels.clear();' : ''}
+        if (!event[0]) for (const held of Object.values(physical)) held.clear();${game.gamepad ? '\n        if (!event[0]) pads.clear();' : ''}
       } ${game.gamepad ? PAD_CASES : ''}else {
         ${game.pointerLock ? `if (event.world !== world) return;
         if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
@@ -176,9 +177,11 @@ export function deviceSeams(sources, game) {
   world = epoch;
   ${bridgeRestore}
   if (replaced) {
-    // The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
+    ${game.gamepad ? `put(encode([...pads].map(([id, pad]) => [id, pad.buttons]), {seq: {array: [2, 'U32']}}));
+    invoke('devices_pad_resume');
+    ` : ''}// The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }
-    ${game.gamepad ? 'for (const levels of pads.values()) for (const args of levels.values()) try { invoke(...args); } catch (error) { if (wasm.panicked(pointer)) throw error; }\n    ' : ''}${game.pointerLock ? 'pointerWanted(true);' : ''}
+    ${game.gamepad ? 'for (const [id, pad] of pads) for (const [axis, value] of pad.axes) try { invoke("devices_pad_axis", id, axis, value); } catch (error) { if (wasm.panicked(pointer)) throw error; }\n    ' : ''}${game.pointerLock ? 'pointerWanted(true);' : ''}
   }`],
     );
   }

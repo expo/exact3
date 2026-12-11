@@ -1134,6 +1134,7 @@ grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
   [9, "Share the conversion from standard stick directions to game axes across three hosts (LLP 1226.002 D3)."],
   [13, "Use session connections for host samples that arrive without a join (LLP 1226.002 D3)."],
+  [9, "Reconcile a live sample against saved actions without pressing an action twice (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1171,6 +1172,7 @@ grow = [
     [-14, "Read gamepad controls from the shared table and refuse invalid samples (LLP 1226.002 D3)."],
     [-2, "Share host gamepad admission and retain pending releases on refused loads (LLP 1226.002 D3)."],
     [-4, "Embed the controller poller and restore physical levels only on opted-in pages (LLP 1226.002 D3)."],
+    [15, "Resume connected controllers and their button masks together before restoring stick levels (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

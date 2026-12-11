@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { games, gateSeams } from '../build.mjs';
+import { encode } from '../wire.mjs';
 import { poll } from '../gamepad.mjs';
 import { devicePage, sources } from './device-harness.mjs';
 import { assertDeviceExports, DEVICE_EXPORTS } from './devices.mjs';
 import { gameWorker, turns } from './lifecycle-cases.mjs';
 
 describe('compile-time gated Web Gamepad support (LLP 1226.002 D3)', () => {
-  test('the page and its Wasm must agree on the four optional exports', () => {
-    const pads = ['devices_pad_join', 'devices_pad_leave', 'devices_pad_button', 'devices_pad_axis'];
+  test('the page and its Wasm must agree on the optional exports', () => {
+    const pads = ['devices_pad_join', 'devices_pad_leave', 'devices_pad_button', 'devices_pad_axis', 'devices_pad_resume'];
     const all = [...DEVICE_EXPORTS, ...pads];
     const enabled = { ...games.greybox, gamepad: true };
     assertDeviceExports(enabled, all);
@@ -71,7 +72,7 @@ test('Grey box delivers the poller in its host and other games omit both halves'
 
 async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
   let next, epoch = 0;
-  const calls = [];
+  const calls = [], resumed = [];
   const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
   const pads = [null, null, null, pad];
   const page = await devicePage({
@@ -82,43 +83,51 @@ async function controllerPage({ pointerLock = true, refuseRestored = false, muta
       cancelAnimationFrame() { next = undefined; },
     },
     connect: (built, receive) => gameWorker(mutate(built['./worker.mjs']), {
-      refusalSource, flags: {BRIDGE: true}, env: {decode: () => []},
+      refusalSource, flags: {BRIDGE: true, GAMEPAD: true},
+      env: {decode: () => [{player: 0, kind: {name: 'Pressed', 0: 'jump'}}]},
       receive(data) {
         // Keep the old generation on the page until the releases have crossed.
         if (data.type !== 'pointerWanted') receive(data);
       },
-      wasm: () => ({
+      wasm: memory => ({
+        input() { calls.push(['synthetic action']); return 0; },
+        devices_pad_resume() {
+          const count = new DataView(memory.buffer).getUint32(8192, true);
+          resumed.push([...new Uint32Array(memory.buffer, 8196, count * 2)]);
+          return 0;
+        },
         devices_epoch: () => epoch,
         devices_wants: () => 1,
         load() { calls.push(['load']); epoch++; return 0; },
         advance() { calls.push(['tick']); return 0; },
         devices_focus(_, on) { calls.push(['focus', !!on]); return 0; },
         devices_pad_join(_, i) { calls.push(['join', i]); return 0; },
-        devices_pad_button(_, i, button, down) {
-          calls.push(['button', i, button, down]);
+        devices_pad_button(_, i, button, down) { calls.push(['button', i, button, down]); return 0; },
+        devices_pad_axis(_, i, axis, value) {
+          calls.push(['axis', i, axis, value]);
           return refuseRestored && epoch ? 1 : 0;
         },
-        devices_pad_axis(_, i, axis, value) { calls.push(['axis', i, axis, value]); return 0; },
         devices_pad_leave(_, i) { calls.push(['leave', i]); return 0; },
       }),
     }),
   });
+  page.worker.port.env.encode = encode;
   const sample = async () => {
     assert(next, 'page schedules the next pad sample');
     next();
     await turns();
   };
-  return { ...page, calls, pad, pads, sample, polling: () => !!next };
+  return { ...page, calls, resumed, pad, pads, sample, polling: () => !!next };
 }
 
 const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
 
-test('a refused pad press cannot undo a load or prevent the stick from being restored', async () => {
+test('a refused stick level cannot undo a completed load', async () => {
   const p = await controllerPage({ refuseRestored: true });
   await p.sample();
   p.calls.length = 0;
   await p.game.load([]);
-  assert.deepEqual(p.calls, [['load'], ...down]);
+  assert.deepEqual(p.calls, [['load'], down[1]]);
   await p.game.close();
 });
 
@@ -142,7 +151,7 @@ async function heldAcrossLoad(pointerLock, mutate) {
     await p.sample();
     assert.deepEqual(p.calls.splice(0), [['join', 3], ...down]);
     await Promise.all([p.game.load([]), p.game.advance(1)]);
-    assert.deepEqual(p.calls.splice(0), [['load'], ...down, ['tick']]);
+    assert.deepEqual(p.calls.splice(0), [['load'], down[1], ['tick']]);
     p.pad.buttons[0].pressed = false;
     await p.sample();
     await p.game.load([]);
@@ -152,6 +161,7 @@ async function heldAcrossLoad(pointerLock, mutate) {
     await p.sample();
     await p.game.load([]);
     assert.deepEqual(p.calls, [['leave', 3], ['load']]);
+    assert.deepEqual(p.resumed, [[3, 1], [3, 0], []]);
   } finally {
     await p.game.close();
   }
@@ -162,8 +172,8 @@ test('the first loaded tick sees only controls still held, with and without poin
   for (const lock of [true, false]) await heldAcrossLoad(lock);
 });
 
-for (const mutation of ['pads.delete(index);', 'else controls.delete(key);']) {
-  test('seeded: the next load detects a missing ' + mutation, async () => {
+for (const [change, mutation] of [['disconnect', 'pads.delete(index);'], ['button release', ' & ~(1 << code)']]) {
+  test('seeded: the next load detects a missing ' + change, async () => {
     const remove = source => source.replace(mutation, '');
     await assert.rejects(heldAcrossLoad(true, remove), { name: 'AssertionError' });
   });
@@ -189,6 +199,7 @@ test('blur, leaving the game, hiding and suspension stop input and resample on r
     await p.sample();
     await p.game.load([]);
     assert.deepEqual(p.calls.splice(0), [['load']], loss);
+    assert.deepEqual(p.resumed.pop(), [], loss);
     p.pad.axes[0] = 0.75;
     p.doc.activeElement = p.canvas;
     p.doc.hidden = false;

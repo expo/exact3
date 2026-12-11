@@ -107,9 +107,9 @@ impl Devices {
 
     /// Admits at `at`, once, what takes the world (`Sim::holding`) to what the hub
     /// and the host's controls hold: a release, an axis's value, a contact's cancel
-    /// where the pointer was last read in its view. Nothing is pressed: what only
-    /// they hold, they let go of.
-    fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick) {
+    /// where the pointer was last read in its view. Only a current physical
+    /// sample can press an action missing from the save.
+    fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick, physical: bool) {
         let world = world.into_iter().filter(|e| e.at <= at);
         let mut all: Vec<_> = world.map(|e| (false, e)).collect();
         all.extend(self.hub.holding(at).into_iter().map(|e| (true, e)));
@@ -126,7 +126,7 @@ impl Devices {
             let kind = match &events[0].1.kind {
                 _ if to.map(f32::to_bits) == value(false).map(f32::to_bits) => continue,
                 K::Pressed(n) | K::Released(n) if to[0] == 0.0 => K::Released(n.clone()),
-                K::Pressed(n) | K::Released(n) if presses => K::Pressed(n.clone()),
+                K::Pressed(n) | K::Released(n) if physical || presses => K::Pressed(n.clone()),
                 K::Pressed(n) | K::Released(n) => {
                     self.hub.let_go(player, n);
                     let ours = |held: &Held| player == Player(0) && held.action() == Some(n);
@@ -485,6 +485,10 @@ impl<V: crate::ViewStorage> Session<V> {
     /// then, if the world is due, what reconciling it with the hub makes. While a tape
     /// supplies the world's inputs it admits nothing, and the world stays due.
     fn admit(&mut self) -> Result<(), Refusal> {
+        self.admit_controls(false)
+    }
+
+    fn admit_controls(&mut self, physical: bool) -> Result<(), Refusal> {
         if self.supplied && !self.seeded(Seed::SupplyReconciles) {
             self.rules()?.out.clear();
             return Ok(());
@@ -501,7 +505,7 @@ impl<V: crate::ViewStorage> Session<V> {
                 return Ok(());
             }
             let world = self.sim.as_ref().expect("checked ready").holding();
-            self.rules()?.reconcile(world, at);
+            self.rules()?.reconcile(world, at, physical);
         }
     }
 
@@ -760,6 +764,16 @@ impl<V: crate::ViewStorage> Session<V> {
     /// the world holds is released, its contact cancelled where the data has it
     /// and its axes zeroed. Refuses contradictory data before changing anything.
     pub fn resume(&mut self, held: Vec<Held>) -> Result<(), Refusal> {
+        self.resume_controls(held, false)
+    }
+
+    /// Apply a fresh host sample across world replacement. Press only actions
+    /// absent from the saved world, even if several controls hold one action.
+    pub fn resume_physical(&mut self, held: Vec<Held>) -> Result<(), Refusal> {
+        self.resume_controls(held, true)
+    }
+
+    fn resume_controls(&mut self, held: Vec<Held>, physical: bool) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
             if !s.seeded(Seed::ResumeDataUnchecked) {
@@ -784,7 +798,7 @@ impl<V: crate::ViewStorage> Session<V> {
             }
             rules.due = true;
             s.withdraw_if_paused()?;
-            s.admit()
+            s.admit_controls(physical)
         })
     }
 }

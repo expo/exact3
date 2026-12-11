@@ -6,10 +6,10 @@
 //! table of keys links none of it.
 
 use crate::Session;
-use exact_game_core::data::DecodeError;
+use exact_game_core::data::{self, DecodeError};
 use exact_game_core::{Player, PointerPhase, ViewId};
 use exact_game_session::{
-    refusal, At, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Pad, PointerButton,
+    refusal, At, Bindings, DeviceEvent, GamepadAxis, GamepadButton, Held, Pad, PointerButton,
 };
 
 /// Installs the device rules under `bindings`, the game's statement of them.
@@ -282,16 +282,29 @@ pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
 }
 
 fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
-    let done = match sample {
-        Some(event) => admit(s, (index, event), |sh, (i, pad)| sh.host_pad(i, pad)),
-        None => {
-            s.take_stamp();
-            Err(refusal::decode_error(invalid(
-                0,
-                "a standard gamepad sample",
-            )))
+    let sample = sample.ok_or_else(|| {
+        s.take_stamp();
+        refusal::decode_error(invalid(0, "a standard gamepad sample"))
+    });
+    let done = sample.and_then(|pad| admit(s, (index, pad), |sh, (i, pad)| sh.host_pad(i, pad)));
+    s.done(done)
+}
+
+/// A row holds one connected pad's index and its standard button mask.
+pub fn pad_resume(s: &mut Session) -> u32 {
+    let rows = data::decode::<Vec<[u32; 2]>>(&s.bytes);
+    let done = rows.map_err(refusal::decode_error).and_then(|rows| {
+        let mut held = Vec::new();
+        for [index, bits] in rows {
+            held.push(Held::Pad(index, Player(0)));
+            for (i, &button) in GamepadButton::ALL.iter().enumerate() {
+                if bits & (1 << i) != 0 {
+                    held.push(Held::PadButton(index, button));
+                }
+            }
         }
-    };
+        s.shared().resume_physical(held)
+    });
     s.done(done)
 }
 
@@ -301,6 +314,7 @@ fn pad_sample(s: &mut Session, index: u32, sample: Option<Pad>) -> u32 {
 macro_rules! export_gamepad {
     () => {
         $crate::calls! {
+            devices_pad_resume(s) -> u32 = $crate::devices::pad_resume(s);
             devices_pad_join(s, index: u32) -> u32 = $crate::devices::pad_join(s, index);
             devices_pad_leave(s, index: u32) -> u32 = $crate::devices::pad_leave(s, index);
             devices_pad_button(s, index: u32, button: u32, down: u32) -> u32 = $crate::devices::pad_button(s, index, button, down != 0);
