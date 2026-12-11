@@ -94,6 +94,12 @@ impl Retained {
             .ok()
             .map(|i| rows[i].1)
     }
+    pub(super) fn choice_pair(&self, field: u16) -> Option<[u32; 2]> {
+        let rows = &self.part::<ChoicePairs>()?.0;
+        rows.binary_search_by_key(&field, |p| p.0)
+            .ok()
+            .map(|i| rows[i].1)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,6 +140,93 @@ impl Change for Choice {
             Err(i) => rows.insert(i, (self.0, self.1)),
         }
         record.replace(1, Some(Rc::new(Choices(rows))))
+    }
+    fn refused(&self) -> Option<String> {
+        None
+    }
+}
+
+pub(crate) struct ClearChoice(pub u16);
+impl Change for ClearChoice {
+    fn apply(&self, record: &mut Retained) -> Result<(), CoreFault> {
+        let old = record.part::<Choices>().map_or(&[][..], |v| &v.0);
+        let Ok(i) = old.binary_search_by_key(&self.0, |p| p.0) else {
+            return Ok(());
+        };
+        if old.len() == 1 {
+            return record.replace(1, None);
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(old.len() - 1)?;
+        rows.extend_from_slice(&old[..i]);
+        rows.extend_from_slice(&old[i + 1..]);
+        record.replace(1, Some(Rc::new(Choices(rows))))
+    }
+    fn refused(&self) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ChoicePairs(Vec<(u16, [u32; 2])>);
+
+impl Part for ChoicePairs {
+    fn bit(&self) -> u8 {
+        3
+    }
+    fn same(&self, other: &dyn Part) -> bool {
+        (other as &dyn Any).downcast_ref() == Some(self)
+    }
+    fn bytes(&self) -> usize {
+        4 + 10 * self.0.len()
+    }
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.extend((self.0.len() as u32).to_le_bytes());
+        for &(field, pair) in &self.0 {
+            bytes.extend(field.to_le_bytes());
+            bytes.extend(pair[0].to_le_bytes());
+            bytes.extend(pair[1].to_le_bytes());
+        }
+    }
+}
+
+pub(crate) struct ChoicePair(pub u16, pub [u32; 2]);
+impl Change for ChoicePair {
+    fn apply(&self, record: &mut Retained) -> Result<(), CoreFault> {
+        let old = record.part::<ChoicePairs>().map_or(&[][..], |v| &v.0);
+        let at = old.binary_search_by_key(&self.0, |p| p.0);
+        if at.is_ok_and(|i| old[i].1 == self.1) {
+            return Ok(());
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(old.len() + usize::from(at.is_err()))?;
+        rows.extend_from_slice(old);
+        match at {
+            Ok(i) => rows[i].1 = self.1,
+            Err(i) => rows.insert(i, (self.0, self.1)),
+        }
+        record.replace(3, Some(Rc::new(ChoicePairs(rows))))
+    }
+    fn refused(&self) -> Option<String> {
+        None
+    }
+}
+
+pub(crate) struct ClearChoicePair(pub u16);
+impl Change for ClearChoicePair {
+    fn apply(&self, record: &mut Retained) -> Result<(), CoreFault> {
+        let old = record.part::<ChoicePairs>().map_or(&[][..], |v| &v.0);
+        let Ok(i) = old.binary_search_by_key(&self.0, |p| p.0) else {
+            return Ok(());
+        };
+        if old.len() == 1 {
+            return record.replace(3, None);
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(old.len() - 1)?;
+        rows.extend_from_slice(&old[..i]);
+        rows.extend_from_slice(&old[i + 1..]);
+        record.replace(3, Some(Rc::new(ChoicePairs(rows))))
     }
     fn refused(&self) -> Option<String> {
         None

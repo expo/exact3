@@ -249,6 +249,7 @@ extension SessionView {
     #else
       try snapshot.apply(revision)
     #endif
+    if applyTransformOnlyHook(self, revision, revision.header.tables, whole) { return }
     mountedRoots = newRoots
     entryByNode.removeAll(keepingCapacity: true)
     for entry in snapshot.entries where entry.node != 0 { entryByNode[entry.node] = entry }
@@ -609,6 +610,7 @@ extension SessionView {
     #endif
     syncReorderScene()
     syncTabBarHostHook(self)
+    applyTransformDeltaHook(self, revision)
     finishRowRasterApply(self, snapshot)
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
@@ -679,6 +681,7 @@ extension SessionView {
       retireVideo(self, view)
       retireMaterial(self, id, view)
       retireBoxShadowHook(self, id)
+      retireTransformHook(self, id)
       retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
@@ -758,7 +761,8 @@ extension SessionView {
         if views[id] != nil { remove(id) }
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
-        (layers[id], item.frame) = (item, n.frame)
+        layers[id] = item
+        frameLayer(item, n.frame)
       #else
         preconditionFailure("UIKit layer tier needs its generated platform projection")
       #endif
@@ -1088,6 +1092,7 @@ extension SessionView {
         frameLayer(layer, frame)
       }
       mountBoxShadowHook(self, id)
+      if framing { syncTransformHook(self, id) }
     #endif
     return target
   }
@@ -1138,3 +1143,10 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? { nil }
 @inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) func boxShadowLayerHook<T: UIView>(_: T, _: UInt32) -> CALayer? { nil }
+@inline(__always) private func applyTransformOnlyHook<T: UIView>(
+  _: T, _: SceneRevision, _: UInt64, _: Bool
+) -> Bool { false }
+@inline(__always) private func applyTransformDeltaHook<T: UIView>(_: T, _: SceneRevision) {}
+@inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}

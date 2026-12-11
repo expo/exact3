@@ -383,6 +383,7 @@ grow = [
   [199, "Wire native events, dialog commands, and image size reporting into exact-apple-origin and pass selected scene catalogue cfgs through build_target_origin_archive for macOS Origin apps (LLP 1252)."],
   [11, "Retain WakeCallback in ExactWorldHandle::Live until exact_world_close so terminal world frame-thread refusals are not cancelled before main drains them (Wave 6d macOS dogfood)."],
   [128, "Add opt-in UIKit SceneSelect UIMenu pop-up presenter (apple/swift/Select.swift) with Links.swift hooks (0 B when unused under P9) and subtype-aware Control kind_refusals for unpresented form controls."],
+  [210, "Add opt-in UIKit TransformHost compositor translate presenter (Table::Transform), batched CATransaction fast path, 3D-safe frameView/frameLayer, BoxShadowHost and RowRecycle transform sync, and Links.swift hooks."],
 ]
 
 [[piece]]
@@ -594,6 +595,7 @@ grow = [
   [50, "Lower PropId::Markup=\"markdown\" through exact_markdown::pieces with WhiteSpace::PreWrap in CoreEngine publication, and forward dialog/native-decision/image-size hooks on engine/origin Collecting."],
   [121, "Wave 6 macOS dogfood engine fixes: index resolved app.forma literals in paint::choices, parse open dynamic translate/scale/opacity/background/border paint in parse_scalar_open and core-link (via PaintField::supports_open_scalar), deliver 2-arg keydown(k, KeyboardEvent) via deliver_action_args, and include header links in ChromeItem projection."],
   [27, "Publish Select current value and Option values in engine/core-engine/src/publication.rs and add exact_core_link::plan_uses_select."],
+  [350, "Add zero-leak ChoicePairs inline storage in scene_delta_styles, CSS-exact dynamic translate parsing in core-plan, Table::Transform projection and in-place native update in core-engine, and plan_uses_translate in core-link."],
 ]
 
 [[piece]]

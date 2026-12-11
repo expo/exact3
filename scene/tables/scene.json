@@ -2857,6 +2857,47 @@
       }
     },
     {
+      "name": "Transform",
+      "rows": "transforms",
+      "feature": "native",
+      "presented": false,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "tx",
+          "f32"
+        ],
+        [
+          "ty",
+          "f32"
+        ],
+        [
+          "tx_pct",
+          "f32"
+        ],
+        [
+          "ty_pct",
+          "f32"
+        ],
+        [
+          "tz",
+          "f32"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
@@ -4018,7 +4059,10 @@
     "scroll_snap_type": "snap",
     "scroll_snap_align": "snap",
     "glass_tint": "material",
-    "box_shadow": "shadows"
+    "box_shadow": "shadows",
+    "translate": "transforms",
+    "translate_percent": "transforms",
+    "translate_z": "transforms"
   },
   "appearance_sources": {
     "hit-testing": "https://developer.apple.com/documentation/uikit/uiview/hittest(_:with:)",

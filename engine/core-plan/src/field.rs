@@ -129,10 +129,9 @@ pub(super) fn repeated<'a, const SELECT: u32>(
             let none = Value::Option(None);
             let val = value.unwrap_or(&none);
             let decl = turn.declaration(node).ok_or(CoreFault::InvalidPlan)?;
-            let idx = paint
-                .and_then(|rows| rows.choice_index(plan, decl, style_id, val))
-                .ok_or(CoreFault::InvalidPlan)?;
-            return turn.set_style_choice(node, style_id, idx);
+            return paint
+                .ok_or(CoreFault::InvalidPlan)?
+                .publish_host_style(plan, decl, style_id, val, turn, node);
         }
         publish::<SELECT>(
             columns,

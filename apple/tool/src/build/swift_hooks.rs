@@ -283,6 +283,7 @@ pub(super) struct SwiftHooks {
     pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
+    pub transform: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub hover: bool,
@@ -620,8 +621,6 @@ impl SwiftHooks {
             );
             out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
             out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; ExactGestureBridge.closeSession(self) }\n");
-            out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.transform == .identity { if v.frame != f { v.frame = f } } else { (v.bounds.size, v.center) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
-            out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
         } else {
             out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func syncReorderScene() {}\n");
@@ -631,6 +630,11 @@ impl SwiftHooks {
             );
             out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
+        }
+        if self.gestures || self.transform {
+            out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if CATransform3DIsIdentity(v.layer.transform) { if v.frame != f { v.frame = f } } else { (v.bounds.size, v.center) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
+            out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
+        } else {
             out.push_str("  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n");
             out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if l.frame != f { l.frame = f } }\n");
         }
@@ -1057,8 +1061,19 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func mountBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func retireBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\
                  @MainActor @inline(__always) func resetRecycledBoxShadow(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\
+                 @MainActor @inline(__always) func boxShadowLayerHook(_ view: SessionView, _ id: UInt32) -> CALayer? { view.boxShadowLayer(id) }\n\
                  @MainActor @inline(__always) func refreshBoxShadowAppearanceHook(_ view: SessionView) { view.refreshBoxShadowAppearance() }\n\
                  @MainActor @inline(__always) func closeBoxShadowHost(_ view: SessionView) { view.detachBoxShadowHost() }\n",
+            );
+        }
+        if self.transform {
+            out.push_str(
+                "@MainActor @inline(__always) func applyTransformOnlyHook(_ view: SessionView, _ revision: SceneRevision, _ tables: UInt64, _ whole: Bool) -> Bool { view.tryApplyTransformOnly(revision, tables: tables, whole: whole) }\n\
+                 @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
+                 @MainActor @inline(__always) func syncTransformHook(_ view: SessionView, _ id: UInt32) { view.syncTransform(id) }\n\
+                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32) { view.retireTransform(id) }\n\
+                 @MainActor @inline(__always) func resetRecycledTransform(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledTransformView(id, child) }\n\
+                 @MainActor @inline(__always) func closeTransformHost(_ view: SessionView) { view.detachTransformHost() }\n",
             );
         }
         if self.native_tab_bar {

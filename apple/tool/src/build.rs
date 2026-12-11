@@ -494,6 +494,7 @@ fn build_at(
     let mut select_control = false;
     let mut material = false;
     let mut box_shadow = false;
+    let mut transform = false;
     let mut native_tab_bar = false;
     let mut custom_fonts = false;
     let mut app_fonts: Vec<String> = Vec::new();
@@ -612,6 +613,11 @@ fn build_at(
         box_shadow = !canvas && (resident.is_some() || uses_box_shadow);
         if box_shadow {
             sources.push(root().join("apple/shadow/BoxShadowHost.swift"));
+        }
+        let uses_transform = exact_core_link::plan_uses_translate(&plan);
+        transform = !canvas && (resident.is_some() || uses_transform);
+        if transform {
+            sources.push(root().join("apple/transform/TransformHost.swift"));
         }
         let uses_native_tab_bar = exact_core_link::plan_uses_native_tab_bar(&plan);
         if canvas && uses_native_tab_bar {
@@ -747,6 +753,7 @@ fn build_at(
             || select_control
             || material
             || box_shadow
+            || transform
             || native_tab_bar;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
@@ -780,6 +787,7 @@ fn build_at(
             || hover
             || material
             || box_shadow
+            || transform
             || native_tab_bar
             || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
@@ -1105,6 +1113,7 @@ fn build_at(
             select_control,
             material,
             box_shadow,
+            transform,
             native_tab_bar,
             custom_fonts,
             hover,
@@ -1330,6 +1339,7 @@ fn build_at(
             select_control,
             material,
             box_shadow,
+            transform,
             native_tab_bar,
             custom_fonts,
             app_fonts: &app_fonts,

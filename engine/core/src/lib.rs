@@ -784,6 +784,41 @@ impl Turn<'_> {
             ))
         })
     }
+    pub fn clear_style_choice(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            s.stage(Write::Property(
+                id,
+                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
+                    scene_delta::ClearChoice(field),
+                )),
+            ))
+        })
+    }
+    pub fn set_style_choice_pair(
+        &mut self,
+        id: SlotId,
+        field: u16,
+        pair: [u32; 2],
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            s.stage(Write::Property(
+                id,
+                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
+                    scene_delta::ChoicePair(field, pair),
+                )),
+            ))
+        })
+    }
+    pub fn clear_style_choice_pair(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            s.stage(Write::Property(
+                id,
+                scene_delta::PropertyWrite::Section(alloc::boxed::Box::new(
+                    scene_delta::ClearChoicePair(field),
+                )),
+            ))
+        })
+    }
     /// The journal line of each carried column this turn's writes cleared because its
     /// value was of another kind, in the order written and in the words of the link that
     /// wrote it: a column of the plan's own nodes, of a repeated row or of a region's

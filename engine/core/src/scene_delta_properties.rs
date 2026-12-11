@@ -3,7 +3,7 @@ use super::{columns, CoreFault, Handle, Pool, Text};
 use alloc::{rc::Rc, vec::Vec};
 #[path = "scene_delta_styles.rs"]
 mod styles;
-pub(crate) use styles::{Choice, Part, Retained};
+pub(crate) use styles::{Choice, ChoicePair, ClearChoice, ClearChoicePair, Part, Retained};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -96,6 +96,9 @@ impl Properties {
     /// ordinary property reader always takes the same path to its field.
     pub fn style_choice(&self, field: u16) -> Option<u32> {
         self.0.as_ref()?.read(|f| f.choice(field))
+    }
+    pub fn style_choice_pair(&self, field: u16) -> Option<[u32; 2]> {
+        self.0.as_ref()?.read(|f| f.choice_pair(field))
     }
     pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
         self.0.as_ref()?.read(columns::held)

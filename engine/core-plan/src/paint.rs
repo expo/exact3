@@ -348,6 +348,27 @@ enum Source {
     Dynamic {
         ordinal: u16,
     },
+    InlineTranslate {
+        ordinal: u16,
+        kind: InlineTranslateKind,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlineTranslateKind {
+    Translate,
+    TranslatePercent,
+    TranslateZ,
+}
+
+fn inline_translate_kind(ordinal: u16) -> Option<InlineTranslateKind> {
+    let id = crate::vocab::StyleId::from_bit(u32::from(ordinal))?;
+    match field(id.name()) {
+        Some(PaintField::Translate) => Some(InlineTranslateKind::Translate),
+        Some(PaintField::TranslatePercent) => Some(InlineTranslateKind::TranslatePercent),
+        Some(PaintField::TranslateZ) => Some(InlineTranslateKind::TranslateZ),
+        _ => None,
+    }
 }
 
 impl Op {
@@ -488,6 +509,87 @@ impl PaintRows {
         self.dynamic.as_ref()?.intern_binding(plan, binding, value)
     }
 
+    pub(crate) fn publish_host_style(
+        &self,
+        plan: &Plan,
+        declaration: u32,
+        field: u16,
+        value: &exact_plan::Value,
+        turn: &mut exact_core::Turn<'_>,
+        site: exact_core::SlotId,
+    ) -> Result<(), exact_core::CoreFault> {
+        if let Some(kind) = inline_translate_kind(field) {
+            if let Some(binding) = self
+                .dynamic
+                .as_ref()
+                .and_then(|d| d.bindings.get(&(declaration, field)))
+            {
+                return self
+                    .publish_inline_translate(plan, binding, field, kind, value, turn, site);
+            }
+        }
+        let idx = self
+            .choice_index(plan, declaration, field, value)
+            .ok_or(exact_core::CoreFault::InvalidPlan)?;
+        turn.set_style_choice(site, field, idx)
+    }
+
+    fn publish_inline_translate(
+        &self,
+        plan: &Plan,
+        binding: &exact_plan::BindingsRow,
+        ordinal: u16,
+        kind: InlineTranslateKind,
+        value: &exact_plan::Value,
+        turn: &mut exact_core::Turn<'_>,
+        site: exact_core::SlotId,
+    ) -> Result<(), exact_core::CoreFault> {
+        let decl = if matches!(value, exact_plan::Value::Option(None)) {
+            Declaration::Clear
+        } else {
+            let parse = self
+                .dynamic
+                .as_ref()
+                .ok_or(exact_core::CoreFault::InvalidPlan)?
+                .parse;
+            parse(plan, binding, value).ok_or(exact_core::CoreFault::InvalidPlan)?
+        };
+        match (kind, decl) {
+            (
+                InlineTranslateKind::Translate | InlineTranslateKind::TranslatePercent,
+                Declaration::Clear,
+            ) => turn.clear_style_choice_pair(site, ordinal),
+            (InlineTranslateKind::TranslateZ, Declaration::Clear) => {
+                turn.clear_style_choice(site, ordinal)
+            }
+            (
+                InlineTranslateKind::Translate,
+                Declaration::Paint(PaintOp {
+                    field: PaintField::Translate,
+                    value: PaintValue::Pair(pair),
+                    ..
+                }),
+            )
+            | (
+                InlineTranslateKind::TranslatePercent,
+                Declaration::Paint(PaintOp {
+                    field: PaintField::TranslatePercent,
+                    value: PaintValue::Pair(pair),
+                    ..
+                }),
+            ) => turn.set_style_choice_pair(site, ordinal, pair),
+            (
+                InlineTranslateKind::TranslateZ,
+                Declaration::Paint(PaintOp {
+                    field: PaintField::TranslateZ,
+                    value: PaintValue::Points(bits),
+                    ..
+                }),
+            ) => turn.set_style_choice(site, ordinal, bits),
+            _ => Err(exact_core::CoreFault::InvalidPlan),
+        }
+    }
+
     pub(crate) fn choice_index(
         &self,
         plan: &Plan,
@@ -607,7 +709,32 @@ fn read<'a, const BOUND: bool>(
                 }
                 continue;
             }
-            Source::Choice(..) | Source::Regional { .. } | Source::Dynamic { .. } => {
+            Source::InlineTranslate { ordinal, kind } if BOUND => {
+                match kind {
+                    InlineTranslateKind::Translate => {
+                        if let Some(pair) = row.properties.style_choice_pair(*ordinal) {
+                            out.translate =
+                                Some([f32::from_bits(pair[0]), f32::from_bits(pair[1])]);
+                        }
+                    }
+                    InlineTranslateKind::TranslatePercent => {
+                        if let Some(pair) = row.properties.style_choice_pair(*ordinal) {
+                            out.translate_percent =
+                                Some([f32::from_bits(pair[0]), f32::from_bits(pair[1])]);
+                        }
+                    }
+                    InlineTranslateKind::TranslateZ => {
+                        if let Some(bits) = row.properties.style_choice(*ordinal) {
+                            out.translate_z = Some(f32::from_bits(bits));
+                        }
+                    }
+                }
+                continue;
+            }
+            Source::Choice(..)
+            | Source::Regional { .. }
+            | Source::Dynamic { .. }
+            | Source::InlineTranslate { .. } => {
                 unreachable!("fixed paint contains only literals")
             }
         };
@@ -720,6 +847,11 @@ impl crate::BoundStyle for DynamicChoice {
         let exact_core::scene_delta::Field::HostStyle(ordinal) = field else {
             return Err(exact_core::CoreFault::InvalidPlan);
         };
+        if let Some(kind) = inline_translate_kind(ordinal) {
+            return paint
+                .ok_or(exact_core::CoreFault::InvalidPlan)?
+                .publish_inline_translate(plan, &self.0, ordinal, kind, value, turn, site);
+        }
         let idx = paint
             .and_then(|rows| rows.intern_binding(plan, &self.0, value))
             .ok_or(exact_core::CoreFault::InvalidPlan)?;
@@ -868,7 +1000,14 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                             })
                         });
                         dyn_paint.bindings.insert((i as u32, b.id), b);
-                        Some(Source::Dynamic { ordinal: b.id })
+                        if let Some(kind) = inline_translate_kind(b.id) {
+                            Some(Source::InlineTranslate {
+                                ordinal: b.id,
+                                kind,
+                            })
+                        } else {
+                            Some(Source::Dynamic { ordinal: b.id })
+                        }
                     })
             } else {
                 None

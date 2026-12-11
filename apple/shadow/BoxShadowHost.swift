@@ -52,7 +52,12 @@ final class BoxShadowHost {
 
     let frame = session.placement(id)?.1 ?? node.frame
     let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
-    layer.frame = frame
+    session.frameLayer(layer, frame)
+    if let view = session.views[id] {
+      if !CATransform3DEqualToTransform(layer.transform, view.layer.transform) {
+        layer.transform = view.layer.transform
+      }
+    }
     if layer.zPosition != z { layer.zPosition = z }
     layer.backgroundColor = nil
     layer.masksToBounds = false
@@ -81,6 +86,10 @@ final class BoxShadowHost {
         target.layer.insertSublayer(layer, at: 0)
       }
     }
+  }
+
+  func layer(for id: UInt32) -> CALayer? {
+    layers[id]
   }
 
   func retire(_ id: UInt32) {
@@ -122,6 +131,10 @@ extension SessionView {
 
   func refreshBoxShadowAppearance() {
     BoxShadowHost.attached(to: self)?.refreshAppearance(on: self)
+  }
+
+  func boxShadowLayer(_ id: UInt32) -> CALayer? {
+    BoxShadowHost.attached(to: self)?.layer(for: id)
   }
 
   func detachBoxShadowHost() {

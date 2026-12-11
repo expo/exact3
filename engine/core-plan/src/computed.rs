@@ -223,6 +223,66 @@ pub fn bind_scalar_style(
     })
 }
 
+fn parse_css_number_open(number: &str) -> Option<f64> {
+    let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (mantissa, exponent) = unsigned.find(['e', 'E']).map_or((unsigned, None), |i| {
+        (&unsigned[..i], Some(&unsigned[i + 1..]))
+    });
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let valid_mantissa = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole.is_empty() || digits(whole)) && digits(fraction),
+        None => digits(mantissa),
+    };
+    if !valid_mantissa || exponent.is_some_and(|e| !digits(e.strip_prefix(['+', '-']).unwrap_or(e)))
+    {
+        return None;
+    }
+    let value = number.parse::<f64>().ok()?;
+    value.is_finite().then_some(value)
+}
+
+fn parse_pixel_length_open(token: &str) -> Option<f32> {
+    let pixels = token
+        .get(token.len().saturating_sub(2)..)
+        .is_some_and(|unit| unit.eq_ignore_ascii_case("px"));
+    let number = if pixels {
+        &token[..token.len() - 2]
+    } else {
+        token
+    };
+    let value = parse_css_number_open(number)?;
+    let mantissa = number.split(['e', 'E']).next()?;
+    if value.abs() > f32::MAX as f64
+        || (!pixels && mantissa.bytes().any(|b| b.is_ascii_digit() && b != b'0'))
+    {
+        return None;
+    }
+    Some(value as f32)
+}
+
+fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 2], f32)> {
+    let mut parts = text
+        .split(['\t', '\n', '\u{c}', '\r', ' '])
+        .filter(|s| !s.is_empty());
+    let axis = |token: &str| match token.strip_suffix('%') {
+        Some(n) => {
+            let v = parse_css_number_open(n)?;
+            (v.abs() <= f32::MAX as f64).then_some((0.0, v as f32))
+        }
+        None => parse_pixel_length_open(token).map(|l| (l, 0.0)),
+    };
+    let (x, px) = axis(parts.next()?)?;
+    let (y, py) = parts.next().map_or(Some((0.0, 0.0)), axis)?;
+    let z = match parts.next() {
+        None => 0.0,
+        Some(token) => parse_pixel_length_open(token)?,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(([x, y], [px, py], z))
+}
+
 /// Scalar-only parser for open style/paint bindings in generated products (`#![no_std]` safe).
 pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
     if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
@@ -256,52 +316,20 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         .then(|| Declaration::Paint(PaintOp::scale(n.to_bits())));
                 }
                 PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ => {
-                    let s = value.as_str()?.trim();
-                    if s.eq_ignore_ascii_case("none") {
-                        return Some(Declaration::Paint(match field {
-                            PaintField::Translate => PaintOp::translate([0.0f32.to_bits(); 2]),
-                            PaintField::TranslatePercent => {
-                                PaintOp::translate_percent([0.0f32.to_bits(); 2])
-                            }
-                            PaintField::TranslateZ => PaintOp::translate_z(0.0f32.to_bits()),
-                            _ => unreachable!(),
-                        }));
+                    let text = value.as_str()?;
+                    let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+                    if trimmed.eq_ignore_ascii_case("none") {
+                        return Some(Declaration::Clear);
                     }
-                    let mut parts = s.split_whitespace();
-                    let parse_axis = |tok: &str| -> Option<(f32, f32)> {
-                        if let Some(pct) = tok.strip_suffix('%') {
-                            let n = pct.parse::<f32>().ok()?;
-                            n.is_finite().then_some((0.0, n))
-                        } else {
-                            let raw = tok.strip_suffix("px").unwrap_or(tok);
-                            let n = raw.parse::<f32>().ok()?;
-                            n.is_finite().then_some((n, 0.0))
-                        }
-                    };
-                    let (x_px, x_pct) = parse_axis(parts.next()?)?;
-                    let (y_px, y_pct) = match parts.next() {
-                        Some(tok) => parse_axis(tok)?,
-                        None => (0.0, 0.0),
-                    };
-                    let z_px = match parts.next() {
-                        Some(tok) => {
-                            let raw = tok.strip_suffix("px").unwrap_or(tok);
-                            let n = raw.parse::<f32>().ok()?;
-                            n.is_finite().then_some(n)?
-                        }
-                        None => 0.0,
-                    };
-                    if parts.next().is_some() {
-                        return None;
-                    }
+                    let (px, pct, z) = parse_translate_parts_open(text)?;
                     return Some(Declaration::Paint(match field {
                         PaintField::Translate => {
-                            PaintOp::translate([x_px.to_bits(), y_px.to_bits()])
+                            PaintOp::translate([px[0].to_bits(), px[1].to_bits()])
                         }
                         PaintField::TranslatePercent => {
-                            PaintOp::translate_percent([x_pct.to_bits(), y_pct.to_bits()])
+                            PaintOp::translate_percent([pct[0].to_bits(), pct[1].to_bits()])
                         }
-                        PaintField::TranslateZ => PaintOp::translate_z(z_px.to_bits()),
+                        PaintField::TranslateZ => PaintOp::translate_z(z.to_bits()),
                         _ => unreachable!(),
                     }));
                 }

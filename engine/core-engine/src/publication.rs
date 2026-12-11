@@ -651,7 +651,6 @@ impl<const SELECT: u32> Sites<SELECT> {
     /// node or outlet: an entry's node or outlet, and where the product can edit nodes or
     /// change its route (`navigation`), a row with or held as having a key or back action.
     /// A product that can do neither has no visit a row can decide.
-    #[cfg(not(exact_native))]
     pub(super) fn update_in_place(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -880,6 +879,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         if let Some(shadow) = crate::carried::box_shadow_row(node, paint.as_ref()) {
             side(sides, shadow);
+        }
+        #[cfg(exact_native)]
+        if !sides.gestures.contains_key(&u64::from(node)) {
+            if let Some(tr) = crate::carried::transform_row(node, paint.as_ref()) {
+                side(sides, tr);
+            }
         }
         #[cfg(exact_native)]
         let has_material = SELECT & exact_core_plan::CARRIED != 0
@@ -1221,7 +1226,6 @@ impl<const SELECT: u32> Sites<SELECT> {
 
 /// The rows the pending delta rebuilds, held beside the last projection until the revision
 /// they make is published.
-#[cfg(not(exact_native))]
 pub(super) struct Staged {
     origins: exact_core::scene_names::StagedOrigins,
     /// Each rebuilt node: its place, number, record and side rows.
@@ -1231,7 +1235,6 @@ pub(super) struct Staged {
     pub rows: exact_scene::Sides,
     pub removals: Vec<exact_scene::Removal>,
 }
-#[cfg(not(exact_native))]
 impl Staged {
     /// Seed: leave out the last changed side row, from the revision and the projection.
     #[cfg(test)]

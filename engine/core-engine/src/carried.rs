@@ -299,6 +299,33 @@ pub(super) fn box_shadow_row(
     ))
 }
 
+/// Compositor `translate` (`tx`, `ty`, `tx_pct`, `ty_pct`, `tz`) projected onto `Table::Transform`.
+/// Returns `None` when all components are zero or absent.
+#[cfg(exact_native)]
+pub(super) fn transform_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+) -> Option<exact_scene::Transform> {
+    let paint = paint?;
+    let [tx, ty] = paint.translate.unwrap_or([0.0, 0.0]);
+    let [tx_pct, ty_pct] = paint.translate_percent.unwrap_or([0.0, 0.0]);
+    let tz = paint.translate_z.unwrap_or(0.0);
+    let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let (tx, ty, tx_pct, ty_pct, tz) = (
+        clean(tx),
+        clean(ty),
+        clean(tx_pct),
+        clean(ty_pct),
+        clean(tz),
+    );
+    if tx == 0.0 && ty == 0.0 && tx_pct == 0.0 && ty_pct == 0.0 && tz == 0.0 {
+        return None;
+    }
+    Some(exact_scene::Transform::new(
+        node, tx, ty, tx_pct, ty_pct, tz,
+    ))
+}
+
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
 pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
     use exact_core::scene_delta::columns::Value;

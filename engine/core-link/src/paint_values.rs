@@ -4,6 +4,67 @@ use super::super::paint::{PaintField, PaintOp};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
+/// Whether `p` declares any `box-shadow` binding whose value is not statically `"none"`.
+pub fn plan_uses_box_shadow(p: &Plan) -> bool {
+    let box_shadow = StyleId::BoxShadow as u16;
+    p.bindings.iter().any(|b| {
+        if b.kind != exact_plan::BindingKind::Style || b.id != box_shadow {
+            return false;
+        }
+        if p.code(b.expr)
+            == [
+                exact_plan::Opcode::None as u8,
+                exact_plan::Opcode::Return as u8,
+            ]
+        {
+            return false;
+        }
+        if let Some(val) = exact_core_plan::literal_value(p, &b) {
+            return val.as_str().is_some_and(|text| {
+                let t = text.trim();
+                !t.is_empty()
+                    && !t.eq_ignore_ascii_case("none")
+                    && !t.eq_ignore_ascii_case("unset")
+                    && !t.eq_ignore_ascii_case("initial")
+            });
+        }
+        true
+    })
+}
+
+/// Whether `p` declares any `translate` (`Translate`, `TranslatePercent`, `TranslateZ`)
+/// binding whose value is not statically `"none"`.
+pub fn plan_uses_translate(p: &Plan) -> bool {
+    let tx = StyleId::Translate as u16;
+    let tx_pct = StyleId::TranslatePercent as u16;
+    let tx_z = StyleId::TranslateZ as u16;
+    p.bindings.iter().any(|b| {
+        if b.kind != exact_plan::BindingKind::Style
+            || (b.id != tx && b.id != tx_pct && b.id != tx_z)
+        {
+            return false;
+        }
+        if p.code(b.expr)
+            == [
+                exact_plan::Opcode::None as u8,
+                exact_plan::Opcode::Return as u8,
+            ]
+        {
+            return false;
+        }
+        if let Some(val) = exact_core_plan::literal_value(p, &b) {
+            return val.as_str().is_some_and(|text| {
+                let t = text.trim();
+                !t.is_empty()
+                    && !t.eq_ignore_ascii_case("none")
+                    && !t.eq_ignore_ascii_case("unset")
+                    && !t.eq_ignore_ascii_case("initial")
+            });
+        }
+        true
+    })
+}
+
 pub(super) fn parse(
     p: &Plan,
     b: &BindingsRow,

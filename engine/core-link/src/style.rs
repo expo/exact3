@@ -17,7 +17,7 @@ mod box_values;
 #[path = "math.rs"]
 pub mod math;
 #[path = "paint_values.rs"]
-mod paint_values;
+pub(crate) mod paint_values;
 
 pub const DEFAULT_ALLOW_ROLES: bool = cfg!(not(any(target_os = "ios", exact_no_scene_colours)));
 

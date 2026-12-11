@@ -589,33 +589,7 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
-/// Whether `p` declares any `box-shadow` binding whose value is not statically `"none"`.
-pub fn plan_uses_box_shadow(p: &Plan) -> bool {
-    let box_shadow = exact_kernel_style::StyleId::BoxShadow as u16;
-    p.bindings.iter().any(|b| {
-        if b.kind != exact_plan::BindingKind::Style || b.id != box_shadow {
-            return false;
-        }
-        if p.code(b.expr)
-            == [
-                exact_plan::Opcode::None as u8,
-                exact_plan::Opcode::Return as u8,
-            ]
-        {
-            return false;
-        }
-        if let Some(val) = exact_core_plan::literal_value(p, &b) {
-            return val.as_str().is_some_and(|text| {
-                let t = text.trim();
-                !t.is_empty()
-                    && !t.eq_ignore_ascii_case("none")
-                    && !t.eq_ignore_ascii_case("unset")
-                    && !t.eq_ignore_ascii_case("initial")
-            });
-        }
-        true
-    })
-}
+pub use style::paint_values::{plan_uses_box_shadow, plan_uses_translate};
 
 /// Whether `p` declares any `color-scheme` binding (`Table::ColourScope` scheme override).
 pub fn plan_uses_color_scheme(p: &Plan) -> bool {

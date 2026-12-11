@@ -252,6 +252,52 @@ where
             // Fall through to full re-classification if `structure()` returned `None`.
             return self.walk_native(false);
         }
+        if allowed
+            && !structural
+            && !self.view.sites.navigation
+            && !self.view.sites.dialogs
+            && self.view.last.as_ref().is_some_and(|l| l.nav.is_none())
+        {
+            if let (Some(change), Some(last)) = (change.as_ref(), &self.view.last) {
+                let frame = |row: &_| core.host_frame(row);
+                let mut staged_numbers = self.view.numbers.clone();
+                if let Some(mut staged) = self.view.sites.update_in_place(
+                    core,
+                    &mut staged_numbers,
+                    last,
+                    change.updated.clone(),
+                    frame,
+                    EDITS,
+                )? {
+                    let roots = last.tables.roots.clone();
+                    let owned_items: Vec<exact_scene::Item> =
+                        staged.items.iter().map(|(_, item)| item.clone()).collect();
+                    let item_refs: Vec<&exact_scene::Item> = owned_items.iter().collect();
+                    let rows = core::mem::take(&mut staged.rows);
+                    let removals = core::mem::take(&mut staged.removals);
+                    let last_ref = &mut self.view.last;
+                    let next = self.view.scene.publish_delta_with(
+                        &roots,
+                        &item_refs,
+                        &rows,
+                        removals,
+                        |_, _| {},
+                        || {
+                            let last_mut = last_ref.as_mut().expect("the last projection");
+                            staged.install(last_mut);
+                            Ok(last_mut.tables.clone())
+                        },
+                    )?;
+                    self.view.numbers = staged_numbers;
+                    let revision = next.as_ref().map(|r| r.header.revision);
+                    let session = self.session.as_mut().expect("a booted session");
+                    session
+                        .taken(&mut self.view.status, revision)
+                        .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+                    return Ok(next);
+                }
+            }
+        }
         let projection = match (change, &self.view.last, stacking) {
             (Some(change), Some(last), Some(fresh_stacking)) if structural => {
                 let removed_slots = change.removed.clone();
