@@ -965,3 +965,160 @@ if (persistHydrate(0, false) !== false) throw Error('corrupt json must fall back
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+#[test]
+fn general_app_ts_module_emits_browser_esm_and_refuses_impure_globals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("ts-scorer");
+    let out = tmp.path().join("dist");
+
+    write(
+        &app,
+        "app.json",
+        r#"{"name":"Scorer","app":{"id":"dev.exact.scorer","name":"Scorer"}}"#,
+    );
+    write(
+        &app,
+        "app.ts",
+        r#"export interface ScoreResult {
+  score: number;
+  label: string;
+}
+
+export function scorePassword(pw: string): ScoreResult {
+  const n = pw.length;
+  return n >= 8
+    ? { score: 4, label: "Strong" }
+    : { score: 1, label: "Weak" };
+}
+"#,
+    );
+    write(
+        &app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+
+type ScoreResult = {
+  score: number,
+  label: string,
+}
+
+component App:
+  state draft = "CorrectHorse99!"
+  resource result = scorePassword(draft) as shape ScoreResult else empty()
+  action setWeak:
+    draft = "abc"
+  view:
+    main:
+      text result.label testId="score-label"
+      text `${result.score}` testId="score-num"
+      button("Weak", press=setWeak, testId="btn-weak")
+"#,
+    );
+
+    let env = build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(
+        env.exit_code, 0,
+        "general app.ts build failed: {:?}",
+        env.findings
+    );
+
+    let assets_dir = out.join("assets");
+    let mjs_path = fs::read_dir(&assets_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("mjs"))
+        .expect("expected emitted assets/app.<hash>.mjs");
+    let mjs_text = fs::read_to_string(&mjs_path).unwrap();
+    assert!(
+        !mjs_text.contains("interface ScoreResult") && !mjs_text.contains(": string"),
+        "TypeScript syntax must be stripped from emitted ESM:\n{mjs_text}"
+    );
+    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(
+        html.contains("appEsmSync()") && html.contains("/assets/app."),
+        "index.html must wire ESM loader and appEsmSync(): {html}"
+    );
+
+    // Verify the emitted ESM module executes cleanly in Bun.
+    let bun_check = format!(
+        r#"import {{ pathToFileURL }} from "url";
+const mod = await import(pathToFileURL({:?}).href);
+const a = mod.scorePassword("CorrectHorse99!");
+const b = mod.scorePassword("abc");
+if (a.score !== 4 || a.label !== "Strong") throw Error("unexpected strong: " + JSON.stringify(a));
+if (b.score !== 1 || b.label !== "Weak") throw Error("unexpected weak: " + JSON.stringify(b));
+"#,
+        mjs_path.display().to_string()
+    );
+    let run = std::process::Command::new("bun")
+        .args(["-e", &bun_check])
+        .output()
+        .expect("run bun esm check");
+    assert!(
+        run.status.success(),
+        "bun esm check failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    // Impure app.ts (e.g., Date.now(), Math.random(), missing export) must be refused fail-closed.
+    for (bad_name, bad_ts) in [
+        (
+            "date",
+            "export function scorePassword(pw: string) { return { score: Date.now(), label: pw }; }",
+        ),
+        (
+            "random",
+            "export function scorePassword(pw: string) { return { score: Math.random(), label: pw }; }",
+        ),
+        (
+            "missing",
+            "export function otherFn(pw: string) { return { score: 1, label: pw }; }",
+        ),
+    ] {
+        let bad_app = tmp.path().join(format!("bad-{bad_name}"));
+        let bad_out = tmp.path().join(format!("bad-out-{bad_name}"));
+        write(
+            &bad_app,
+            "app.json",
+            r#"{"name":"Bad","app":{"id":"dev.exact.bad","name":"Bad"}}"#,
+        );
+        write(&bad_app, "app.ts", bad_ts);
+        write(
+            &bad_app,
+            "app.contract",
+            &fs::read_to_string(app.join("app.contract")).unwrap(),
+        );
+        let refused = build(&Build {
+            app: bad_app,
+            out: bad_out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_ne!(
+            refused.exit_code, 0,
+            "impure/invalid app.ts `{bad_name}` must be refused"
+        );
+        assert!(!bad_out.exists(), "refused build must not write output");
+    }
+
+    // P9: apps/hello emits zero app.ts ESM runtime or asset files.
+    let hello_out = tmp.path().join("hello-out");
+    let hello = build(&Build {
+        app: Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello"),
+        out: hello_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(hello.exit_code, 0, "{:?}", hello.findings);
+    let hello_html = fs::read_to_string(hello_out.join("index.html")).unwrap();
+    assert!(!hello_html.contains("appEsmSync") && !hello_html.contains("$appMod"));
+    assert!(!hello_out.join("assets").exists());
+}

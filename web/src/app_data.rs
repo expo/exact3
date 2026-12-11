@@ -6,8 +6,10 @@ use exact_plan::bytecode::instructions;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
 };
-use std::{fs::File, io::Read, path::Path};
+use std::path::Path;
 
+#[path = "app_data_esm.rs"]
+pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
 mod rust;
 #[path = "app_data_rust_plan.rs"]
@@ -18,6 +20,7 @@ pub(crate) const WASM_DIGEST: &str = "app_data_wasm_sha256";
 
 pub(crate) enum Input {
     TypeScript(Vec<u8>),
+    TypeScriptEsm(Vec<u8>, esm::AppModule),
     Wasm(String),
 }
 const MODULE_BYTES: u64 = 1024;
@@ -88,12 +91,13 @@ pub(crate) fn specialize(
     app: &Path,
     manifest: &serde_json::Value,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
-    let mut names = compiled
+    let names: Vec<String> = compiled
         .sources
         .iter()
-        .map(|s| compiled.str(s.name))
-        .filter(|name| app_source(compiled, name));
-    let Some(name) = names.next() else {
+        .map(|s| compiled.str(s.name).to_owned())
+        .filter(|name| app_source(compiled, name))
+        .collect();
+    let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
     if let Some(package) = manifest["rust"]["module"]["package"].as_str() {
@@ -122,7 +126,7 @@ pub(crate) fn specialize(
     let ineligible = |reason: &str| {
         diagnostic(
             &format!("cannot be specialised: {reason}"),
-            "Use a declared source or use an import-free specialisable export in app.ts",
+            "Use a declared source or use an import-free pure export in app.ts",
         )
     };
     let carrier = |reason: &str| {
@@ -138,54 +142,57 @@ pub(crate) fn specialize(
     if !path.starts_with(app) || !path.is_file() {
         return Err(ineligible("app.ts must be a file inside the app directory"));
     }
-    if let Some(other) = names.next() {
-        return Err(ineligible(&format!(
-            "app.ts must have one export; {other} also needs a carrier"
-        )));
-    }
-    let mut bytes = Vec::new();
-    File::open(&path)
-        .and_then(|file| file.take(MODULE_BYTES + 1).read_to_end(&mut bytes))
+    let bytes = std::fs::read(&path)
         .map_err(|error| ineligible(&format!("cannot read app.ts ({error})")))?;
-    let mut data = Count::read(name, &bytes)
-        .filter(|_| bytes.len() as u64 <= MODULE_BYTES)
-        .ok_or_else(|| ineligible("app.ts is outside the checked pure function form"))?;
-    let plan = Plan::new(compiled);
-    let own = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
-    if plan.resources.is_empty() || !plan.mutations.is_empty() || !plan.resources.iter().all(own) {
-        return Err(carrier("this slice needs only the app source's resources"));
-    }
-    let mut literals = Vec::with_capacity(plan.resources.len());
-    for row in &plan.resources {
-        if !fixed_lifetime(row) {
-            return Err(carrier(
-                "the call has a resource lifetime beyond a fixed first answer",
-            ));
-        }
-        if plan.type_(row.ty).kind != TypeKind::Number {
-            return Err(ineligible("the resource must answer a number"));
-        }
-        let Some(id) = row.args.iter().next().filter(|_| row.args.len == 1) else {
-            return Err(ineligible("the export takes one string"));
-        };
-        let arg = lowering::lower(&plan, plan.arg(id).expr);
-        match arg.map(|body| body.value) {
-            Ok(lowering::Expr::Text(text)) if text.len() <= ARGUMENT_BYTES => {
-                literals.push(Value::str(&text));
+    let try_count_bake = names.len() == 1 && bytes.len() as u64 <= MODULE_BYTES;
+    if try_count_bake {
+        if let Some(mut data) = Count::read(name, &bytes) {
+            let plan = Plan::new(compiled);
+            let own = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
+            if plan.resources.is_empty()
+                || !plan.mutations.is_empty()
+                || !plan.resources.iter().all(own)
+            {
+                return Err(carrier("this slice needs only the app source's resources"));
             }
-            Ok(lowering::Expr::Text(_)) => return Err(ineligible("the argument exceeds 16 MiB")),
-            _ => return Err(carrier("arguments can vary at run time")),
+            let mut literals = Vec::with_capacity(plan.resources.len());
+            for row in &plan.resources {
+                if !fixed_lifetime(row) {
+                    return Err(carrier(
+                        "the call has a resource lifetime beyond a fixed first answer",
+                    ));
+                }
+                if plan.type_(row.ty).kind != TypeKind::Number {
+                    return Err(ineligible("the resource must answer a number"));
+                }
+                let Some(id) = row.args.iter().next().filter(|_| row.args.len == 1) else {
+                    return Err(ineligible("the export takes one string"));
+                };
+                let arg = lowering::lower(&plan, plan.arg(id).expr);
+                match arg.map(|body| body.value) {
+                    Ok(lowering::Expr::Text(text)) if text.len() <= ARGUMENT_BYTES => {
+                        literals.push(Value::str(&text));
+                    }
+                    Ok(lowering::Expr::Text(_)) => {
+                        return Err(ineligible("the argument exceeds 16 MiB"));
+                    }
+                    _ => return Err(carrier("arguments can vary at run time")),
+                }
+            }
+            let reads = resource_steps(compiled).map_err(|reason| ineligible(&reason))?;
+            if reads.iter().any(|step| step.op == Opcode::Refresh) {
+                return Err(carrier("the call can refresh at run time"));
+            }
+            let selected = vec![true; compiled.resources.len()];
+            let baked = seed_literals(compiled.clone(), &mut data, literals)
+                .map_err(|error| ineligible(&format!("bake failed ({error})")))?;
+            *compiled = fold(baked, &reads, &selected).map_err(|reason| ineligible(&reason))?;
+            return Ok(Some(Input::TypeScript(bytes)));
         }
     }
-    let reads = resource_steps(compiled).map_err(|reason| ineligible(&reason))?;
-    if reads.iter().any(|step| step.op == Opcode::Refresh) {
-        return Err(carrier("the call can refresh at run time"));
-    }
-    let selected = vec![true; compiled.resources.len()];
-    let baked = seed_literals(compiled.clone(), &mut data, literals)
-        .map_err(|error| ineligible(&format!("bake failed ({error})")))?;
-    *compiled = fold(baked, &reads, &selected).map_err(|reason| ineligible(&reason))?;
-    Ok(Some(Input::TypeScript(bytes)))
+    esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
+    let module = esm::prepare(&bytes, &names).map_err(|reason| ineligible(&reason))?;
+    Ok(Some(Input::TypeScriptEsm(bytes, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
 fn seed_literals(

@@ -712,6 +712,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
         || joined(plan)
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::enabled(plan)
+        || crate::app_data::esm::enabled(plan)
         || (!plan.handlers.is_empty()
             && plan.resources.len() == 1
             && plan.mutations.len() == 1

@@ -688,32 +688,12 @@ pub(crate) fn script(
         runtime
     };
     let runtime = crate::web_persist::wire_commit(!persisted_slots.is_empty(), runtime);
-    let runtime = if has_kept {
-        let mut rt = crate::web_keep::runtime(plan, &kept_indices) + &runtime;
-        // Hydrate kept values on initial open inside `gates()` (unrouted / keyed) and `routeGates()` (routed)
-        // after `adopt()` / cold skeleton adoption, before `view()` runs.
-        rt = rt.replace(
-            "r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};",
-            "const req=r.request();r.active={resource:index,request:req,forced:forced.has(index)||before[index]===false};keptHydrate(index,r,req);",
-        );
-        rt = rt.replace(
-            "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;changed=true;",
-            "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);changed=true;",
-        );
-        rt = rt.replace(
-            "if(success)row.value=answer.value;",
-            "if(success){row.value=answer.value;keptPersist(row.family??entry.resource,entry.request,reply);}",
-        );
-        rt
-    } else {
-        runtime
-    };
-    if has_kept && routed {
-        head = head.replace(
-            "row.active={resource:index,request:row.request(),forced:!!row.force||row.enabled===false};",
-            "const req=row.request();row.active={resource:index,request:req,forced:!!row.force||row.enabled===false};keptHydrate(index,row,req);",
-        );
+    let runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
+    let runtime = crate::web_keep::wire_runtime(plan, &kept_indices, routed, runtime, &mut head);
+    if plan.facts.app_module.enabled() {
+        head = crate::app_data::esm::wire_route_gates(head);
     }
+    js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan));
     js.push_str(&crate::modules::runtime(plan));
     js.push_str(&crate::motion::runtime(plan));

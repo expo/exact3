@@ -1,6 +1,7 @@
 # `exact --static-web build` rejects general `app.ts` data modules outside the single hardcoded counter form
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Implemented the in-process TypeScript-to-ESM static-web carrier in `web/src/app_data_esm.rs` (`oxc_parser` parsing + static purity admission + TypeScript type stripping + fail-closed `.mjs` validation + content-hashed `assets/app.<hash12>.mjs` emission + transactional `appEsmSync()` dispatch with shape decoding and `P9` zero-byte isolation for apps without `app.ts`), while preserving zero-JS baking for `Count::read`. Verified by `exact-static-web --test static_data_pages` (`general_app_ts_module_emits_browser_esm_and_refuses_impure_globals`) and `exact-static-web --lib app_data::tests`.
 **Systems:** web/ (app_data), js/ts-build
 **Author:** audit
 **Date:** 2026-12-10

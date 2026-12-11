@@ -131,6 +131,7 @@ grow = [
   [45, "Add control_sources provenance (tag, test_id, file:line) to control_needs in web/src/control.rs and rewrite non-loop mutable markup=markdown refusal in web/src/markup-row.rs."],
   [15, "Reconcile web/src/control/needs.rs extraction wrapper lines after moving Needs out of web/src/control.rs under the 1,500-line file cap."],
   [245, "Keep sibling route arms on router-writing interactive pages= sites, admit non-tab single-root push/pop stacks, support non-split navigationPresentation=modal with Escape dismissal, collect/rewrite dynamic local assets/* image sources, and add opt-in localStorage root state persist runtime (web/src/web_persist.rs)."],
+  [551, "Emit general app.ts modules as plain browser ESM (web/src/app_data_esm.rs) with oxc_parser static purity admission, TypeScript type stripping, hashed assets/app.<hash>.mjs output, and opt-in appEsmSync() transactional resource dispatch while keeping 0 B overhead when unused (P9, LLP 1208)."],
 ]
 
 [[piece]]

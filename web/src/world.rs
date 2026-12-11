@@ -95,9 +95,12 @@ impl Worlds {
     }
 }
 
-/// Emit a combined runtime check for skipping quiet cold-action opening when worlds, modules, or motion are active.
+/// Emit a combined runtime check for skipping quiet cold-action opening when worlds, modules, motion, or app.ts ESM are active.
 pub(crate) fn active_surface_runtime(plan: &Plan) -> bool {
-    plan.facts.worlds.enabled() || plan.facts.modules.enabled() || plan.facts.motion.enabled()
+    plan.facts.worlds.enabled()
+        || plan.facts.modules.enabled()
+        || plan.facts.motion.enabled()
+        || plan.facts.app_module.enabled()
 }
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.worlds.enabled()

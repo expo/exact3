@@ -242,6 +242,7 @@ pub(crate) fn admit(
                 !crate::resource::sources::platform(plan, r)
                     && !crate::world::resource(plan, r)
                     && !crate::modules::resource(plan, r)
+                    && !crate::app_data::esm::resource(plan, r)
                     && !plan.fetches.iter().any(|f| {
                         plan.str(plan.sources[f.source.0 as usize].name) == plan.str(r.source)
                     })

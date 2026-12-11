@@ -99,6 +99,7 @@ pub(crate) struct Facts {
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) modules: crate::modules::Modules,
+    pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
     pub(crate) development: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
@@ -242,6 +243,7 @@ impl Facts {
         target.drawings = self.drawings.clone();
         target.worlds = self.worlds.clone();
         target.modules = self.modules.clone();
+        target.app_module = self.app_module.clone();
         target.motion = self.motion.clone();
         target.live_shadow = self.live_shadow;
         target.viewport_bake = self.viewport_bake.clone();
@@ -298,6 +300,7 @@ impl<'p> Plan<'p> {
         plan.facts.route_inputs.clone_from(&self.facts.route_inputs);
         plan.facts.asset_dims.clone_from(&self.facts.asset_dims);
         plan.facts.asset_urls.clone_from(&self.facts.asset_urls);
+        plan.facts.app_module.clone_from(&self.facts.app_module);
         #[cfg(test)]
         plan.facts
             .publication_work
@@ -309,6 +312,7 @@ impl<'p> Plan<'p> {
         let mut out = Plan::new(booted);
         out.facts.asset_dims.clone_from(&source.facts.asset_dims);
         out.facts.asset_urls.clone_from(&source.facts.asset_urls);
+        out.facts.app_module.clone_from(&source.facts.app_module);
         out.facts.children.clone_from(&source.facts.children);
         out.facts.baked_arms.clone_from(&source.facts.baked_arms);
         out.facts.route_table.clone_from(&source.facts.route_table);

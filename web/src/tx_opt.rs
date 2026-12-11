@@ -1289,6 +1289,12 @@ pub(crate) fn emit_source_tables(
             census.record(format!("resource {i}"), "script");
             continue;
         }
+        if crate::app_data::esm::resource(plan, row) {
+            js.push_str(&crate::app_data::esm::resource_row(plan, row)?);
+            js.push(',');
+            census.record(format!("resource {i}"), "script");
+            continue;
+        }
         reply_source = true;
         if crate::resource::sources::keyed(plan) {
             js.push_str(&crate::resource::sources::keyed_row(plan, row)?);

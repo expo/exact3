@@ -35,6 +35,7 @@ fn extended_events(plan: &Plan) -> bool {
 fn independent_turns(plan: &Plan) -> bool {
     crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
+        || crate::app_data::esm::enabled(plan)
         || !plan.component_defs.is_empty()
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
@@ -1293,10 +1294,11 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
 
 pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     let requests = !plan.mutations.is_empty()
-        || plan
-            .resources
-            .iter()
-            .any(|row| !sources::platform(plan, row) && !crate::world::resource(plan, row));
+        || plan.resources.iter().any(|row| {
+            !sources::platform(plan, row)
+                && !crate::world::resource(plan, row)
+                && !crate::app_data::esm::resource(plan, row)
+        });
     let admission = if requests {
         "if(!r.isConnected)return 'OwnerGone';"
     } else {

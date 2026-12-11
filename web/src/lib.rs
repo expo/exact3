@@ -493,12 +493,18 @@ fn prepare_inner(
     resource::sources::omit_unread_viewport(&mut compiled);
     census.row_markup = None;
     let mut readers = markup::row::Readers::inspect(&plan::Plan::new(&compiled), map, &app)?;
+    let mut app_module = app_data::esm::AppModule::default();
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
             app_data::specialize(plan, map, &app, manifest)
         })? {
             Some(app_data::Input::TypeScript(bytes)) => {
                 inputs.insert(app_data::MODULE.into(), bytes);
+                None
+            }
+            Some(app_data::Input::TypeScriptEsm(bytes, module)) => {
+                inputs.insert(app_data::MODULE.into(), bytes);
+                app_module = module;
                 None
             }
             Some(app_data::Input::Wasm(digest)) => Some(digest),
@@ -573,6 +579,8 @@ fn prepare_inner(
     census.drawings = plan.facts.drawings.clone();
     world::Worlds::init(manifest, &mut plan, census)?;
     modules::Modules::init(manifest, &mut plan, map, &app, census, &mut assets)?;
+    plan.facts.app_module = app_module;
+    app_data::esm::attach_asset(&plan, &mut assets);
     motion::Motion::init(&mut plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(name.to_string_lossy().as_ref()));
     inputs.extend(external_inputs);
