@@ -13,6 +13,8 @@ private final class World: WorldGamepadHost {
   var axes: [UInt32: [UInt8: Float]] = [:]
   var departures: [UInt32] = []
   var calls = 0
+  var taps: [Bool] = []
+  var stamps: [TimeInterval] = []
   var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
 }
 
@@ -40,6 +42,10 @@ private func world(_ handle: OpaquePointer) -> World {
   let w = world(handle)
   w.calls += 1
   if w.full { return false }
+  if button == 5 {
+    w.taps.append(down)
+    w.stamps.append(time)
+  }
   if down {
     w.buttons[pad, default: []].insert(button)
   } else {
@@ -74,7 +80,8 @@ struct WorldGamepadsTests {
   @MainActor static func until(_ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(2)
     while !condition() && Date() < deadline {
-      _ = RunLoop.main.run(mode: .default, before: deadline)
+      _ = RunLoop.main.run(
+        mode: .default, before: min(deadline, Date().addingTimeInterval(1.0 / 120)))
     }
     precondition(condition())
   }
@@ -88,6 +95,9 @@ struct WorldGamepadsTests {
     a.extendedGamepad!.buttonA.setValue(1)
     a.extendedGamepad!.leftThumbstick.yAxis.setValue(0.75)
     b.extendedGamepad!.buttonB.setValue(1)
+    let shoulder = b.extendedGamepad!.rightShoulder
+    var outside: [Bool] = []
+    shoulder.pressedChangedHandler = { _, _, down in outside.append(down) }
     let first = World()
     let second = World()
     var off = WorldGamepadMount()
@@ -112,6 +122,16 @@ struct WorldGamepadsTests {
     precondition(mount.attachIfReady(second, center: center))
     let other = mount.input!
     other.setActive(true) { [a, b] }
+    first.full = true
+    shoulder.setValue(1)
+    shoulder.setValue(0)
+    until { second.taps.count >= 2 && outside.count >= 2 }
+    let relieved = ProcessInfo.processInfo.systemUptime
+    precondition(first.taps.isEmpty && second.taps == [true, false] && outside == second.taps)
+    first.full = false
+    until { first.taps.count >= 2 }
+    precondition(first.taps == second.taps && first.stamps == second.stamps)
+    precondition(first.stamps.allSatisfy { $0 > 0 && $0 <= relieved })
     first.full = true
     center.post(name: .GCControllerDidDisconnect, object: a)
     precondition(second.departures == [0] && second.buttons == [1: [1]])
@@ -145,7 +165,14 @@ struct WorldGamepadsTests {
     let released = { [weak observer] in observer == nil }
     observer = nil
     precondition(released())
+    shoulder.setValue(1)
+    until { second.taps.count == 3 }
+    precondition(first.taps == [true, false])
+    var replacement = false
+    shoulder.pressedChangedHandler = { _, _, _ in replacement = true }
     center.post(name: .GCControllerDidDisconnect, object: b)
+    shoulder.setValue(0)
+    until { replacement }
     precondition(second.buttons.count == 1 && second.buttons.values.contains([2]))
   }
 }

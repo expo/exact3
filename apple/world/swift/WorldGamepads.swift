@@ -24,8 +24,7 @@ struct WorldGamepadMount {
   }
 }
 
-/// One mounted world owns these observations. Sampling avoids replacing the
-/// single valueChangedHandler shared by every view of a physical controller.
+/// One mounted world owns the connection numbers and its pending inputs.
 @MainActor
 final class WorldGamepads {
   private weak var host: WorldGamepadHost?
@@ -76,7 +75,7 @@ final class WorldGamepads {
     } else {
       for token in tokens { center.removeObserver(token) }
       tokens.removeAll()
-      for pad in pads { pad.controller = nil }
+      for pad in pads where pad.controller != nil { pad.controller = nil }
     }
     sample()
   }
@@ -98,7 +97,7 @@ final class WorldGamepads {
     // fresh id so that retry can never release the replacement's controls.
     pads.removeAll { pad in
       guard pad.controller != nil else {
-        return exact_world_gamepad_left(handle, pad.id, now)
+        return exact_world_gamepad_left(handle, pad.id, pad.leftAt)
       }
       if !needsFocus { pad.sendChanges(handle, now) }
       return false
@@ -118,13 +117,22 @@ final class WorldGamepads {
   }
 
   @MainActor private final class Pad {
-    var controller: GCController?
+    var controller: GCController? {
+      didSet {
+        leftAt = ProcessInfo.processInfo.systemUptime
+        edges = nil
+      }
+    }
+    var leftAt: TimeInterval = 0
     let id: UInt32
     let profile: GCExtendedGamepad
     let buttons: [GCControllerButtonInput?]
     var held: UInt32 = 0
     var axes = [Float](repeating: 0, count: 6)
-    var sampled: TimeInterval = 0
+    private var edges: ButtonEdges?
+    private var queued: [(UInt8, Bool, TimeInterval)] = []
+    private var sampled: TimeInterval?
+    private var activated: TimeInterval = 0
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32) {
       self.controller = controller
@@ -139,16 +147,39 @@ final class WorldGamepads {
       ]
     }
 
-    func sendChanges(_ handle: OpaquePointer, _ now: TimeInterval) {
-      let stamp = profile.lastEventTimestamp
-      guard stamp == 0 || stamp != sampled else { return }
-      for (i, button) in buttons.enumerated() {
-        let down = button?.isPressed == true
-        let bit = UInt32(1) << i
-        guard down != (held & bit != 0) else { continue }
-        guard exact_world_gamepad_button(handle, id, UInt8(i), down, now) else { return }
-        held ^= bit
+    func button(_ index: UInt8, down: Bool, at: TimeInterval) {
+      let bit = UInt32(1) << index
+      // Match the host queue bound. After a burst, resample the live levels.
+      guard controller != nil, at >= activated, down != (held & bit != 0), queued.count < 64 else {
+        return
       }
+      held ^= bit
+      queued.append((index, down, at))
+    }
+
+    private func flushButtons(_ handle: OpaquePointer) -> Bool {
+      while let (index, down, time) = queued.first {
+        guard exact_world_gamepad_button(handle, id, index, down, time) else { return false }
+        queued.removeFirst()
+      }
+      return true
+    }
+
+    func sendChanges(_ handle: OpaquePointer, _ now: TimeInterval) {
+      if edges == nil {
+        activated = now
+        edges = ButtonEdges.listen(self)
+      }
+      let stamp = profile.lastEventTimestamp
+      let changed = stamp == 0 || stamp != sampled
+      let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
+      // Flush edges in order even when a tap has already returned to neutral.
+      // After a refusal, reconcile the current levels once the queue drains.
+      guard flushButtons(handle), changed else { return }
+      for (i, button) in buttons.enumerated() {
+        self.button(UInt8(i), down: button?.isPressed == true, at: at)
+      }
+      guard flushButtons(handle) else { return }
       // The C boundary takes standard stick coordinates, with down positive.
       let values = [
         profile.leftThumbstick.xAxis.value, -profile.leftThumbstick.yAxis.value,
@@ -156,10 +187,61 @@ final class WorldGamepads {
         profile.leftTrigger.value, profile.rightTrigger.value,
       ]
       for (i, value) in values.enumerated() where axes[i] != value {
-        guard exact_world_gamepad_axis(handle, id, UInt8(i), value, now) else { return }
+        guard exact_world_gamepad_axis(handle, id, UInt8(i), value, at) else { return }
         axes[i] = value
       }
       sampled = stamp
+    }
+  }
+
+  // The framework has a single pressedChangedHandler per button. Share a
+  // subscription only between views of this profile and preserve other clients.
+  @MainActor private final class ButtonEdges {
+    private static let key = NSObject()
+    private final class Link {
+      weak var source: ButtonEdges?
+    }
+    private let pads = NSHashTable<Pad>.weakObjects()
+    private var restore: [() -> Void] = []
+
+    static func listen(_ pad: Pad) -> ButtonEdges {
+      let key = Unmanaged.passUnretained(Self.key).toOpaque()
+      let link = objc_getAssociatedObject(pad.profile, key) as? Link ?? Link()
+      let source = link.source ?? ButtonEdges(pad)
+      source.pads.add(pad)
+      link.source = source
+      objc_setAssociatedObject(pad.profile, key, link, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      return source
+    }
+
+    private init(_ pad: Pad) {
+      for (index, element) in pad.buttons.enumerated() {
+        guard let button = element else { continue }
+        let previous = button.pressedChangedHandler
+        button.pressedChangedHandler = {
+          [weak self, weak profile = pad.profile] button, value, down in
+          let stamp = profile?.lastEventTimestamp ?? 0
+          let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
+          previous?(button, value, down)
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for pad in self.pads.allObjects { pad.button(UInt8(index), down: down, at: at) }
+          }
+        }
+        // The Swift getter bridges the block to a new closure. Compare the
+        // original Objective-C blocks so teardown leaves a newer handler alone.
+        let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)
+        let installed = button.value(forKey: key) as AnyObject?
+        restore.append { [weak button] in
+          if let button, (button.value(forKey: key) as AnyObject?) === installed {
+            button.pressedChangedHandler = previous
+          }
+        }
+      }
+    }
+
+    deinit {
+      for remove in restore { remove() }
     }
   }
 }

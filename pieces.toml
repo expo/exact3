@@ -403,6 +403,7 @@ grow = [
   [29, "Publish controller readiness and enqueue per-pad disconnects through the Apple world ABI (LLP 1226.002 D3)."],
   [120, "Share per-view controller sampling, connection tracking and input readiness between Apple world views (LLP 1226.002 D3)."],
   [27, "Retry refused controller departures and focus gains and suspend hidden UIKit views (LLP 1226.002 D3)."],
+  [82, "Preserve timed gamepad button edges for each Apple view and share the profile subscription (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
