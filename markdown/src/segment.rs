@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use crate::block::BlockKind;
 use crate::inline::{angle_destination, decode_destination, titled_destination};
-use crate::style::{analyze, Replacement};
+use crate::style::Replacement;
 
 /// Who serves an embed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,7 +333,7 @@ pub fn segments_with_fences<'a>(source: &'a str, limit: usize) -> Vec<Segment<'a
 }
 
 fn segments_inner<'a>(source: &'a str, limit: usize, split_fences: bool) -> Vec<Segment<'a>> {
-    let analysis = analyze(source, None);
+    let blocks = crate::block::scan(source);
     let mut out = Vec::new();
     let mut text: Option<std::ops::Range<usize>> = None;
     let flush = |text: &mut Option<std::ops::Range<usize>>, out: &mut Vec<Segment<'a>>| {
@@ -341,7 +341,6 @@ fn segments_inner<'a>(source: &'a str, limit: usize, split_fences: bool) -> Vec<
             out.push(Segment::Text(&source[range]));
         }
     };
-    let blocks = &analysis.blocks;
     let mut idx = 0usize;
     while idx < blocks.len() {
         let block = &blocks[idx];
