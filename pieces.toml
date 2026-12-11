@@ -1243,6 +1243,7 @@ grow = [
   [26, "Reserve a controller removal in the Android adapter and deliver it as Pad::Left through the pump (LLP 1226.002 D3)."],
   [3, "Retire admitted pads before focus loss and reserve their releases in the game adapter (LLP 1226.002 D3)."],
   [42, "Retry Android controller removals across a full world queue without delaying lifecycle saves (LLP 1226.002 D3)."],
+  [15, "Keep focus-loss saves reachable behind ordinary inputs that a controller removal displaced (LLP 1183.014 N6, N8)."],
 ]
 
 [[piece]]

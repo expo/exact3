@@ -13,11 +13,11 @@
 //! order as it has room. Further inputs wait in the bounded adapter, which
 //! refuses and counts presses when full and keeps room for releases.
 //!
-//! A stop or an end drops and counts inputs the world has no room for so
-//! that saving never waits for a display tick. A controller removal for a pad
-//! the mount has seen survives a stop. It lets focus loss use its reserved
-//! slot and retries before the next ordinary input. A view's new facts and a
-//! pressure level do not wait for the inputs the adapter holds.
+//! Focus loss, stop and end drop and count samples the world has no room
+//! for so that saving never waits for a display tick. A controller removal
+//! for a pad the mount has seen survives a stop. It lets focus loss use its
+//! reserved slot and retries before the next ordinary input. A view's new
+//! facts and a pressure level do not wait for the inputs the adapter holds.
 //!
 //! The shell's wake asks the mount's next turn not to wait: a turn that armed
 //! its wake after the shell's signal still sees the request, so a window's end
@@ -202,8 +202,8 @@ pub struct Pump<W: Send + Clone + 'static> {
     posted: usize,
     /// The mount was told to stop and not to start since.
     stopped: bool,
-    /// Stops and ends in `outbox`.
-    stops: usize,
+    /// Focus losses, stops and ends still waiting in `outbox` for a save.
+    saves: usize,
     /// The Activity's end is queued; nothing after it is taken.
     destroyed: bool,
     dropped: u64,
@@ -224,7 +224,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
             removals: VecDeque::new(),
             posted: 0,
             stopped: false,
-            stops: 0,
+            saves: 0,
             destroyed: false,
             dropped: 0,
             woken: Arc::new(AtomicBool::new(false)),
@@ -293,7 +293,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
 
     /// Inputs dropped because the world had no room for them and no turn
     /// would make it before the mount took what follows them: the mount was
-    /// stopped or had no window, or a stop or an end waited behind them.
+    /// stopped or had no window, or a save waited behind them.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -382,6 +382,9 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 self.edge(edge);
             }
             self.input.on_shell_input(input);
+            if loss {
+                self.inputs_out();
+            }
         }
         for edge in edges {
             self.edge(edge);
@@ -392,8 +395,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
 
     /// Moves the adapter's admitted events behind what is queued; a gain the
     /// adapter held back for room follows them. Called when nothing waits in
-    /// the queue, and before a start, a stop or an end, which follow every
-    /// input taken before them.
+    /// the queue, on focus loss and before a start, stop or end.
     fn inputs_out(&mut self) {
         if self.destroyed {
             return;
@@ -401,8 +403,13 @@ impl<W: Send + Clone + 'static> Pump<W> {
         loop {
             let drained = self.input.drain();
             let more = self.input.has_pending();
-            self.outbox
-                .extend(drained.into_iter().map(|event| Out::Input(posted(event))));
+            for event in drained {
+                let input = posted(event);
+                if matches!(input, Posted::Focus { focused: false, .. }) {
+                    self.saves += 1;
+                }
+                self.outbox.push_back(Out::Input(input));
+            }
             if !more {
                 return;
             }
@@ -430,14 +437,14 @@ impl<W: Send + Clone + 'static> Pump<W> {
             Lifecycle::Stop => {
                 self.inputs_out();
                 self.outbox.push_back(Out::Stop(at));
-                self.stops += 1;
+                self.saves += 1;
                 None
             }
             Lifecycle::Destroy => {
                 self.inputs_out();
                 self.outbox.push_back(Out::Destroy(at));
                 self.destroyed = true;
-                self.stops += 1;
+                self.saves += 1;
                 None
             }
             Lifecycle::TrimMemory(level) => Some(self.pressure.on_trim(level)),
@@ -457,8 +464,8 @@ impl<W: Send + Clone + 'static> Pump<W> {
     }
 
     /// Offers deferred controller removals first, then the outbox and adapter.
-    /// When the mount is idle or a stop or end waits, drop and count other
-    /// inputs the world cannot take so lifecycle edges can still reach it.
+    /// When the mount is idle or a save waits, drop and count other inputs
+    /// the world cannot take. Each save releases the affected controls.
     pub fn flush(&mut self, handle: &mut Handle<DeviceEvent, Lease<W>>) -> Result<(), Refusal> {
         // Only a tick can free ordinary slots. Retry removals before any new
         // sample can reuse a device ID, allowing focus loss its reserved slot.
@@ -494,6 +501,13 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         continue;
                     }
                 }
+                Out::Input(value @ Posted::Focus { focused: false, .. }) => {
+                    if let Err(unsent) = handle.input(value) {
+                        self.outbox.push_front(Out::Input(unsent.value));
+                        return Ok(());
+                    }
+                    self.saves -= 1;
+                }
                 Out::Input(value) => {
                     let pad = match value {
                         Posted::Device {
@@ -503,7 +517,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         _ => None,
                     };
                     if let Err(Unsent { value, .. }) = handle.input(value) {
-                        if !self.idle() && self.stops == 0 {
+                        if !self.idle() && self.saves == 0 {
                             self.outbox.push_front(Out::Input(value));
                             return Ok(());
                         }
@@ -522,13 +536,13 @@ impl<W: Send + Clone + 'static> Pump<W> {
                     self.stopped = false;
                 }
                 Out::Stop(at) => {
-                    self.stops -= 1;
+                    self.saves -= 1;
                     handle.stop(at)?;
                     self.stopped = true;
                 }
                 Out::Pressure(memory, thermal) => handle.pressure(memory, thermal)?,
                 Out::Destroy(at) => {
-                    self.stops = 0;
+                    self.saves = 0;
                     handle.unmount(at, true)?;
                     self.outbox.clear();
                     self.removals.clear();

@@ -58,7 +58,16 @@ impl AndroidSurfaceOps<Recorder> for Surface {
     fn close_lost(&mut self, _: &mut Recorder) {}
 }
 
-fn full_world(stop: bool) {
+#[derive(Clone, Copy, Debug)]
+enum Pause {
+    Alone,
+    ThenStop,
+    AfterRemoval,
+    NextBatch,
+}
+
+fn full_world(pause: Pause) {
+    let stop = matches!(pause, Pause::ThenStop);
     let clock = Clock::default();
     let (read, park) = (clock.clone(), clock.clone());
     let forecast = Forecast::with_clock(
@@ -70,7 +79,7 @@ fn full_world(stop: bool) {
                 .set(park.0.get() + duration.unwrap().as_nanos() as u64)
         },
     );
-    let dir = std::env::temp_dir().join(format!("exact-pad-pump-{}-{stop}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("exact-pad-pump-{}-{pause:?}", std::process::id()));
     let host = AndroidFrameHost::new(
         forecast,
         Surface,
@@ -127,20 +136,39 @@ fn full_world(stop: bool) {
     }
     assert!(joined.get());
     let now = clock.monotonic_ns();
-    for batch in 0..2 {
-        for i in 0..MAX_INPUTS / 2 {
-            assert!(main.input(Input::Key(KeySample {
-                device: 1,
-                code: 33,
-                scan_code: 1,
-                phase: if i % 2 == 0 { Phase::Down } else { Phase::Up },
-                at_ns: now + (batch * MAX_INPUTS / 2 + i) as u64,
-                repeat_count: 0,
-            })));
-        }
+    let key = |i: usize| {
+        assert!(main.input(Input::Key(KeySample {
+            device: 1,
+            code: 33,
+            scan_code: 1,
+            phase: if i.is_multiple_of(2) {
+                Phase::Down
+            } else {
+                Phase::Up
+            },
+            at_ns: now + i as u64,
+            repeat_count: 0,
+        })));
+    };
+    let mixed = matches!(pause, Pause::AfterRemoval | Pause::NextBatch);
+    let preload = if mixed { MAX_INPUTS - 2 } else { MAX_INPUTS };
+    for batch in [0..MAX_INPUTS / 2, MAX_INPUTS / 2..preload] {
+        batch.for_each(key);
         pump.apply(frame.drain(), &mut handle).unwrap();
     }
     assert_eq!(pump.waiting(), 0);
+    if mixed {
+        assert!(main.input(Input::PadRemoved {
+            device: 7,
+            at_ns: now + preload as u64,
+        }));
+        key(preload);
+        key(preload + 1);
+        if matches!(pause, Pause::NextBatch) {
+            pump.apply(frame.drain(), &mut handle).unwrap();
+            assert_eq!(pump.waiting(), 1);
+        }
+    }
     let edge = |event, offset| assert!(main.lifecycle(event, now + offset, now + offset));
     edge(Lifecycle::Pause, 100);
     if stop {
@@ -150,10 +178,12 @@ fn full_world(stop: bool) {
     mount.turn(bound).unwrap();
     pump.settle(&handle).unwrap();
     assert_eq!(mount.host().saves().last_written().seq, 1 + u64::from(stop));
-    main.input(Input::PadRemoved {
-        device: 7,
-        at_ns: now + 102,
-    });
+    if !mixed {
+        main.input(Input::PadRemoved {
+            device: 7,
+            at_ns: now + 102,
+        });
+    }
     if stop {
         edge(Lifecycle::Start, 103);
     }
@@ -166,15 +196,25 @@ fn full_world(stop: bool) {
     drop(mount);
     std::fs::remove_dir_all(dir).unwrap();
     assert!(!joined.get(), "unplugged pad still joined after resume");
-    assert_eq!((pump.waiting(), pump.dropped()), (0, 0));
+    assert_eq!((pump.waiting(), pump.dropped()), (0, u64::from(mixed)));
 }
 
 #[test]
 fn full_world_allows_a_pause_save_and_retries_the_removal() {
-    full_world(false);
+    full_world(Pause::Alone);
 }
 
 #[test]
 fn full_world_keeps_a_controller_removal_across_stop() {
-    full_world(true);
+    full_world(Pause::ThenStop);
+}
+
+#[test]
+fn full_world_after_removal_allows_pause_past_a_blocked_key_release() {
+    full_world(Pause::AfterRemoval);
+}
+
+#[test]
+fn full_world_allows_pause_in_a_later_batch_past_a_blocked_key_release() {
+    full_world(Pause::NextBatch);
 }
