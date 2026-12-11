@@ -258,7 +258,7 @@ fn android_piece_ceilings_are_independent() {
         ("android", 2892, false),
         ("android/tool", 3574, false),
         ("android/hello", 85, true),
-        ("android/shell", 5295, false),
+        ("android/shell", 5308, false),
     ] {
         let row = pieces
             .iter()

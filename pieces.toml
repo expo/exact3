@@ -1668,6 +1668,7 @@ grow = [
   [29, "Keep one removal slot per active controller and order replacement samples after removal (LLP 1226.002 D3)."],
   [28, "Forward Android device removals from the embedded world surface over JNI (LLP 1226.002 D3)."],
   [30, "Protect button releases and axis returns from other controller traffic in both Android queues (LLP 1226.002 D3)."],
+  [13, "Check current Android device presence before admitting buffered controller events (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
