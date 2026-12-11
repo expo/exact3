@@ -727,17 +727,26 @@ export function startWebReloadServer({
   const devRoot = import.meta.dir;
   const webRoot = resolve(import.meta.dir, '../web');
   const engineRoot = resolve(import.meta.dir, '../..');
-  const ringFiles = {
-    'ring.mjs': join(engineRoot, 'gpu/ring/ring.mjs'),
-    'command-reader.mjs': join(engineRoot, 'gpu/ring/command-reader.mjs'),
-    'reply-schema.mjs': join(engineRoot, 'gpu/ring/reply-schema.mjs'),
-    'shared/replies.mjs': join(engineRoot, 'gpu/web/shared/replies.mjs'),
-  };
-  let latestGenEvent = null;
+  const modules = new Map([
+    ['/dev/web-shell.mjs', join(devRoot, 'web-shell.mjs')],
+    ['/dev/web-worker.mjs', join(devRoot, 'web-worker.mjs')],
+    ['/dev/wire.mjs', join(webRoot, 'wire.mjs')],
+    ['/dev/ring/ring.mjs', join(engineRoot, 'gpu/ring/ring.mjs')],
+    ['/dev/ring/command-reader.mjs', join(engineRoot, 'gpu/ring/command-reader.mjs')],
+    ['/dev/ring/reply-schema.mjs', join(engineRoot, 'gpu/ring/reply-schema.mjs')],
+    ['/dev/ring/shared/replies.mjs', join(engineRoot, 'gpu/web/shared/replies.mjs')],
+  ]);
+  let generation;
+  let diagnostic;
 
   const broadcast = (eventName, payload) => {
-    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-    if (eventName === 'generation') latestGenEvent = chunk;
+    let chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    if (eventName === 'generation') {
+      const id = crypto.randomUUID();
+      chunk = `id: ${id}\n${chunk}`;
+      generation = { id, chunk };
+      diagnostic = null;
+    } else if (eventName === 'diagnostic') diagnostic = chunk;
     for (const c of streams) {
       try {
         c.enqueue(chunk);
@@ -757,12 +766,14 @@ export function startWebReloadServer({
         if (res) return res;
       }
       if (pathname === '/dev/reload/stream') {
+        server.timeout(request, 0);
         let ctrl;
         const body = new ReadableStream({
           start(c) {
             ctrl = c;
             streams.add(c);
-            if (latestGenEvent) c.enqueue(latestGenEvent);
+            if (generation && request.headers.get('Last-Event-ID') !== generation.id) c.enqueue(generation.chunk);
+            if (diagnostic) c.enqueue(diagnostic);
           },
           cancel() {
             streams.delete(ctrl);
@@ -772,28 +783,14 @@ export function startWebReloadServer({
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
         });
       }
-      if (pathname === '/dev/web-shell.mjs' || pathname === '/dev/web-worker.mjs') {
-        const file = join(devRoot, pathname.slice('/dev/'.length));
-        return new Response(Bun.file(file), { headers: { 'Content-Type': MIME['.mjs'] } });
+      if (modules.has(pathname)) {
+        return new Response(Bun.file(modules.get(pathname)), { headers: { 'Content-Type': MIME['.mjs'] } });
       }
-      if (pathname === '/dev/wire.mjs') {
-        return new Response(Bun.file(join(webRoot, 'wire.mjs')), {
-          headers: { 'Content-Type': MIME['.mjs'] },
-        });
-      }
-      if (pathname.startsWith('/dev/ring/')) {
-        const rel = pathname.slice('/dev/ring/'.length);
-        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
-        const file = ringFiles[rel] ?? join(webRoot, 'ring', rel);
-        if (!existsSync(file)) return new Response('Not found', { status: 404 });
-        return new Response(Bun.file(file), {
-          headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
-        });
-      }
-      if (pathname.startsWith('/gen/')) {
-        const rel = pathname.slice('/gen/'.length);
-        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
-        const file = join(gensRoot, rel);
+      if (pathname.startsWith('/dev/ring/') || pathname.startsWith('/gen/')) {
+        if (pathname.includes('..')) return new Response('Forbidden', { status: 403 });
+        const file = pathname.startsWith('/gen/')
+          ? join(gensRoot, pathname.slice('/gen/'.length))
+          : join(webRoot, pathname.slice('/dev/'.length));
         if (!existsSync(file)) return new Response('Not found', { status: 404 });
         return new Response(Bun.file(file), {
           headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },

@@ -342,14 +342,45 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
     try {
       const html = await (await fetch(`${server.url}/`)).text();
       expect(html).toContain('/dev/web-shell.mjs');
-      expect((await fetch(`${server.url}/dev/web-shell.mjs`)).status).toBe(200);
-      expect((await fetch(`${server.url}/dev/web-worker.mjs`)).status).toBe(200);
-      expect((await fetch(`${server.url}/dev/wire.mjs`)).status).toBe(200);
+      for (const path of ['web-shell', 'web-worker', 'wire', 'ring/ring', 'ring/command-reader', 'ring/reply-schema', 'ring/shared/replies']) {
+        const response = await fetch(`${server.url}/dev/${path}.mjs`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/javascript');
+        expect((await response.text()).length).toBeGreaterThan(0);
+      }
       const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
       expect(wasmRes.status).toBe(200);
       expect(wasmRes.headers.get('content-type')).toBe('application/wasm');
       const tuneRes = await (await fetch(`${server.url}/tune/status`)).json();
       expect(tuneRes).toEqual({ ok: true, revision: 1 });
+
+      async function reconnect(lastId) {
+        const stream = await fetch(`${server.url}/dev/reload/stream`, {
+          headers: lastId ? { 'Last-Event-ID': lastId } : {},
+          signal: AbortSignal.timeout(5_000),
+        });
+        let text = '';
+        for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+          text += chunk;
+          if (text.includes('\n\n')) return text.split('\n\n')[0];
+        }
+        throw new Error('reload stream ended before an event');
+      }
+      server.broadcast('diagnostic', { message: 'initial build failed' });
+      expect(await reconnect()).toContain('initial build failed');
+      server.broadcast('generation', { gen: 1 });
+      const first = await reconnect();
+      expect(first).toContain('event: generation');
+      const id = first.match(/^id: (.+)$/m)?.[1];
+      expect(id).toBeTruthy();
+      server.broadcast('diagnostic', { message: 'src/lib.rs:1: expected item' });
+      const diagnostic = await reconnect(id);
+      expect(diagnostic).toContain('event: diagnostic');
+      expect(diagnostic).toContain('src/lib.rs:1');
+      server.broadcast('generation', { gen: 2 });
+      const next = await reconnect(id);
+      expect(next).toContain('data: {"gen":2}');
+      expect(next).not.toContain(id);
     } finally {
       server.stop();
     }
