@@ -1,9 +1,10 @@
 # Static web asset pipeline silently skips non-literal `image` sources (e.g. `image p.file`)
 
-**Status:** Open
-**Systems:** Static web emitter (`web/src/assets.rs`)
+**Status:** Closed
+**Systems:** Static web emitter (`web/src/assets.rs`, `web/src/props.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Collected plan-referenced `assets/*` paths when non-literal `ImageSource` bindings exist and rewrote matching dynamic `assets/*` URLs to their content-hashed published paths inside `$image(...)` (zero overhead when no local assets are published), covered by `wave4_web_fixes_static_nav_push_routes_modal_dynamic_assets_and_persist`.
 **Severity:** P2
 
 ### Summary

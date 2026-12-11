@@ -1,9 +1,10 @@
 # Client-side navigation from an interactive route to a static route renders blank body (missing static route template in `regionPaths`)
 
-**Status:** Open
-**Systems:** Static web emitter (`web/src/`)
+**Status:** Closed
+**Systems:** Static web emitter (`web/src/static_pages.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Guarded `static_pages::live_route_arms` against pruning sibling route arms when any action writes the router slot (`active::writable(plan).contains(&router.0)`), so client-side navigation from interactive `pages=` routes to static sibling routes renders their views instead of a blank body.
 **Severity:** P1
 
 ### Summary

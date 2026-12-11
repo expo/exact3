@@ -139,6 +139,22 @@ pub(crate) fn sync_published_back(authored: &mut Cache, published: &Cache) {
     }
 }
 
+/// Extract any local `assets/...` string literals referenced by `code` (including through
+/// derives, slots, and `LoadItem` collection sources) when an `ImageSource` is non-literal.
+fn dynamic_asset_sources(plan: &Plan) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in plan.strings.iter() {
+        if s.starts_with("//") {
+            continue;
+        }
+        let trimmed = s.trim_start_matches('/').split(['?', '#']).next().unwrap();
+        if trimmed.starts_with("assets/") && trimmed.len() > "assets/".len() {
+            out.push(s.to_owned());
+        }
+    }
+    out
+}
+
 pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
@@ -146,17 +162,24 @@ pub(crate) fn collect(
     emit: bool,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
+    let mut sources: Vec<String> = Vec::new();
+    let mut has_dynamic_image = false;
     for binding in plan
         .view_bindings()
         .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16)
     {
-        let Ok(crate::lowering::Body {
-            value: crate::lowering::Expr::Text(source),
-            ..
-        }) = crate::lowering::lower(plan, binding.expr)
-        else {
-            continue;
-        };
+        match crate::lowering::lower(plan, binding.expr) {
+            Ok(crate::lowering::Body {
+                value: crate::lowering::Expr::Text(source),
+                ..
+            }) => sources.push(source),
+            _ => has_dynamic_image = true,
+        }
+    }
+    if has_dynamic_image {
+        sources.extend(dynamic_asset_sources(plan));
+    }
+    for source in sources {
         if source.starts_with("//") {
             continue;
         }

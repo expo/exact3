@@ -398,6 +398,7 @@ fn requests_resource_features_are_refused_by_name() {
     }
     let mut slot = plan.slots[0].clone();
     slot.persist = true;
+    slot.owner = Some(exact_plan::ArmsId(0));
     assert!(state(&plan, &slot)
         .unwrap_err()
         .starts_with("source persisted state"));

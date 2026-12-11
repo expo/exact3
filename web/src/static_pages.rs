@@ -62,17 +62,23 @@ pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
         && !crate::resource::slots(plan).is_empty()
 }
 
-/// On a mixed site with static `pages="@static"` routes and no `navigate` handler,
+/// On a mixed site with static `pages="@static"` routes and no client-side router writes,
 /// compute the settled route-arm selection for a live document so static-only article
 /// arms/Markdown stay out of interactive sibling bundles (`LLP 1235` D3/D4).
+/// When an action writes the router slot (e.g. `nav = push(nav, url)`), keep all route arms
+/// in the interactive bundle so client-side navigation to static routes never renders blank.
 pub(crate) fn live_route_arms(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     live_page: bool,
     development: bool,
 ) -> Option<std::collections::BTreeMap<u32, usize>> {
+    let writes_router = plan
+        .router
+        .is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
     if !(live_page
         && !development
+        && !writes_router
         && !plan
             .handlers
             .iter()

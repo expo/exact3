@@ -1,9 +1,10 @@
 # Static-web builds refuse `state ... persist` instead of persisting scalar root settings in browser storage
 
-**Status:** Open
-**Systems:** web/ (sources, active, bindings)
+**Status:** Closed
+**Systems:** web/ (`web_persist.rs`, `sources.rs`, `resource.rs`, `mutation.rs`, `tx_opt.rs`, `tx_lazy.rs`)
 **Author:** audit
 **Date:** 2026-12-10
+**Resolution:** Added opt-in `localStorage` persistence (`web/src/web_persist.rs`, 0 B when unused under P9) with fail-closed type decoding for root scalar/option/list `state ... persist` slots and post-commit saving in `web/src/mutation.rs`, verified in Bun by `wave4_web_fixes_static_nav_push_routes_modal_dynamic_assets_and_persist`.
 **Severity:** P2
 **Related:** LLP 1116 (D5), LLP 1240.006 (D3)
 

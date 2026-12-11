@@ -42,7 +42,11 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
             // List styling copies each immediate row before the DOM attaches it.
             let copied = flat
                 && node.parent.is_some_and(|parent| {
-                    props::has_prop(plan, parent.0 as usize, exact_kernel_style::PropId::Virtualized)
+                    props::has_prop(
+                        plan,
+                        parent.0 as usize,
+                        exact_kernel_style::PropId::Virtualized,
+                    )
                 });
             let leaf = plan
                 .nodes_at(Some(NodesId(id as u32)), node.arm)

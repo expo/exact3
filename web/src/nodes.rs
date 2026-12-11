@@ -15,6 +15,14 @@ pub(crate) enum Disposition {
     NotYet(&'static str),
 }
 
+pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option<String>, String> {
+    let level = props.heading();
+    if level.is_some_and(|n| !(1..=6).contains(&n)) {
+        return Err("Heading level must be 1 to 6".into());
+    }
+    Ok(level.map(|n| format!("h{n}")))
+}
+
 pub(crate) fn default_css(kind: NodeType, explicit_overflow: bool) -> &'static str {
     match (kind, explicit_overflow) {
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
@@ -391,7 +399,7 @@ pub(crate) fn runtime(
     }
     let mut helpers = String::new();
     if image_values && html.contains("$image(") {
-        helpers.push_str(&super::props::image_runtime());
+        helpers.push_str(&super::props::image_runtime(plan));
     }
     if href_values && html.contains("$href(") {
         helpers.push_str(&super::props::href_runtime());

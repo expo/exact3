@@ -124,6 +124,49 @@ pub(crate) fn modal(plan: &Plan, site: usize) -> bool {
     literal(plan, site, PropId::NavigationPresentation) == Some("modal")
 }
 
+/// True when `site` is a route pane carrying a `navigationPresentation` binding (literal or
+/// conditional, e.g. `navigationPresentation="modal"` or `navigationPresentation=(e.name=="add"?"modal":"")`).
+pub(crate) fn owns_modal_presentation(plan: &Plan, site: usize) -> bool {
+    pane(plan, site)
+        && plan
+            .node(exact_plan::NodesId(site as u32))
+            .bindings
+            .iter()
+            .any(|id| {
+                let b = plan.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == PropId::NavigationPresentation as u16
+            })
+}
+
+/// True when any route pane in `plan` authors `navigationPresentation` outside split mode.
+pub(crate) fn has_route_modal(plan: &Plan) -> bool {
+    plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
+}
+
+/// Compact Escape-key dismissal runtime for non-split modal route panes (`LLP 1245`, P9: 0 B when unused).
+pub(crate) const MODAL_ESCAPE_JS: &str = "addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented)return;if(r.querySelector('[data-route-modal]:not([inert])')){e.preventDefault();turn(()=>{nav=routeMove('back',nav);});}});";
+
+/// Append cold HTML attributes for a non-split modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
+pub(crate) fn append_cold_modal_attrs(
+    plan: &Plan,
+    site: usize,
+    node: &exact_core_engine::SsrNode<'_>,
+    attrs: &mut String,
+) {
+    if owns_modal_presentation(plan, site)
+        && node
+            .props
+            .str(PropId::NavigationPresentation)
+            .is_some_and(|v| matches!(v, "modal" | "sheet" | "fullscreen"))
+    {
+        attrs.push_str(" data-route-modal=\"\"");
+        if node.props.str(PropId::AccessibilityRole).is_none() {
+            attrs.push_str(" role=\"dialog\" aria-modal=\"true\"");
+        }
+    }
+}
+
 fn min_query(plan: &Plan) -> String {
     let min_px = plan
         .route_splits

@@ -720,7 +720,7 @@ pub(crate) fn delayed(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
 }
 pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
     use exact_plan::Opcode::*;
-    if slot.persist {
+    if slot.persist && slot.owner.is_some() {
         return Err(crate::list_maximum::without_carrier(
             plan,
             slot.ty,

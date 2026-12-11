@@ -754,7 +754,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
         return Err(refusal(
             STATIC,
             "Routed state needs visit-owned history and retirement lowering",
-            "Keep this route awaited until the emitted movement and cancellation comparison passes",
+            "Add an action handler or mark the root route `tab` for multi-screen push stacks",
         )
         .into());
     }
@@ -830,6 +830,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         if !census.refusals.is_empty() {
             page.shape_data.clear();
             return Ok(());
+        }
+        if !split::selected(&selected) && split::has_route_modal(&selected) {
+            let end = "})();</script>";
+            if let Some(body) = script.strip_suffix(end) {
+                script = format!("{body}{}{end}", split::MODAL_ESCAPE_JS);
+            }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
             let end = "})();</script>";
@@ -1180,7 +1186,11 @@ pub(crate) fn session(
     let source = select_template(&source, "visit-params", visit_params);
     let source = select_template(&source, "ancestor", captured_parent || captured_root);
     let source = select_template(&source, "fallback", fallback);
-    let source = select_template(&source, "back", back);
+    let source = select_template(
+        &source,
+        "back",
+        back || (!split::selected(plan) && split::has_route_modal(plan)),
+    );
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
     let has_guards = !plan.route_guards.is_empty();

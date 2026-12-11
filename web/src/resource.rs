@@ -34,6 +34,7 @@ fn extended_events(plan: &Plan) -> bool {
 }
 fn independent_turns(plan: &Plan) -> bool {
     crate::list_window::enabled(plan)
+        || crate::web_persist::has_persisted_slots(plan)
         || !plan.component_defs.is_empty()
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
@@ -403,8 +404,24 @@ fn nested(
                         && census
                             .unreachable_destructive
                             .contains(&NodesId(node_site as u32)))
-                        || split && crate::routes::split::owns_property(plan, node_site, prop)
+                        || (split && crate::routes::split::owns_property(plan, node_site, prop))
                     {
+                        return Ok(());
+                    }
+                    if !split
+                        && prop == PropId::NavigationPresentation
+                        && crate::routes::split::owns_modal_presentation(plan, node_site)
+                    {
+                        let raw = read(census);
+                        let value = keep(census, raw)?;
+                        let is_modal = format!(
+                            "({value}==='modal'||{value}==='sheet'||{value}==='fullscreen')"
+                        );
+                        attrs.push(format!("'data-route-modal':{is_modal}?'':null"));
+                        if !props::has_prop(plan, node_site, PropId::AccessibilityRole) {
+                            attrs.push(format!("role:{is_modal}?'dialog':null"));
+                            attrs.push(format!("'aria-modal':{is_modal}?'true':null"));
+                        }
                         return Ok(());
                     }
                     let head = (node.node_type == NodeType::Head as u8)

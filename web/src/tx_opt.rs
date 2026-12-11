@@ -401,6 +401,7 @@ pub(crate) fn cold_patch_eligible(
         && !mode_sheet
         && !count_platform
         && !viewport_lists
+        && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
 }
 

@@ -1,9 +1,10 @@
 # `--static-web build` refuses non-tab push routes with an unactionable message
 
-**Status:** Open
-**Systems:** Static web emitter (`web/src/routes.rs`)
+**Status:** Closed
+**Systems:** Static web emitter (`web/src/route_scroll.rs`, `web/src/routes.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Admitted single-root push/pop stacks (`plan.resources.is_empty() && back_or_select(plan)`) in `route_scroll::client`, and rewrote the remaining refusal fix text in `web/src/routes.rs` with actionable authoring guidance.
 **Severity:** P2
 
 ### Summary

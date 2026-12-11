@@ -327,9 +327,17 @@ pub(crate) fn script(
         }
         js.push_str(&session);
     }
+    let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
+    if !persisted_slots.is_empty() {
+        js.push_str(&crate::web_persist::runtime(plan, &persisted_slots)?);
+    }
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
-        let init = crate::resource::sources::initial(plan, *id, census);
+        let init = crate::web_persist::wrap_init(
+            &persisted_slots,
+            i,
+            crate::resource::sources::initial(plan, *id, census),
+        );
         let declaration = format!("let s{i}={init};");
         if census.split_regions && excluded.binary_search(&i).is_err() {
             page.region_edits.push(Edit::at(
@@ -679,6 +687,7 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let runtime = crate::web_persist::wire_commit(!persisted_slots.is_empty(), runtime);
     let runtime = if has_kept {
         let mut rt = crate::web_keep::runtime(plan, &kept_indices) + &runtime;
         // Hydrate kept values on initial open inside `gates()` (unrouted / keyed) and `routeGates()` (routed)

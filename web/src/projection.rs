@@ -1003,6 +1003,14 @@ fn emit_checked(
                             attrs.push_str(" data-route-modal");
                         }
                     }
+                    if !*split {
+                        crate::routes::split::append_cold_modal_attrs(
+                            plan,
+                            site.0 as usize,
+                            &node,
+                            &mut attrs,
+                        );
+                    }
                     if covered {
                         page.covered = true;
                         collect_links = false;
@@ -1036,7 +1044,13 @@ fn emit_checked(
                 {
                     attrs.push_str(" data-route-split-empty=\"\"");
                 }
-                id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
+                id if (*split
+                    && crate::routes::split::owns_property(plan, site.0 as usize, id))
+                    || (id == PropId::NavigationPresentation
+                        && crate::routes::split::owns_modal_presentation(
+                            plan,
+                            site.0 as usize,
+                        )) => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
                         attrs.push_str(" data-exact-surface=\"remote\"");
@@ -1413,76 +1427,9 @@ pub(crate) fn unsupported(message: impl Into<String>) -> Diagnostic {
 /// A pressable is the platform's button without its look (LLP 1172.023.000 §1).
 pub(crate) const RESET: &str = "background:none;border:0;padding:0;font:inherit;color:inherit;";
 
-pub(crate) use styles::STYLES;
+pub(crate) use styles::{node_styles as styles, STYLES};
 
-fn styles(
-    node: &SsrNode<'_>,
-    site: u32,
-    plan: &crate::plan::Plan,
-    census: &mut crate::census::Census,
-    mode_runner: Option<&DevStyleSnapshot>,
-    split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
-) -> Result<(String, String), String> {
-    let mut css = String::new();
-    let mut dyn_css = String::new();
-    let mut gaps = [String::new(), String::new()];
-    for id in node.style.mask.union(node.style.written).iter() {
-        if id == StyleId::Mode {
-            continue;
-        }
-        if !nodes::keep_style(
-            node.props.str(PropId::SemanticTag).unwrap_or(""),
-            id as u16,
-            node.style.written.has(id),
-        ) {
-            continue;
-        }
-        let key = format!("style {site}:{}", id.name());
-        census.want(key.clone());
-        if census.pointer.style(site, id) {
-            census.record(key, "markup");
-            continue;
-        }
-        let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
-        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
-        let declaration = if let Some(((_, value), binding)) =
-            token.and_then(|token| Some((token, binding()?)))
-        {
-            let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
-            crate::mode::leaf(
-                plan,
-                &binding,
-                &exact_plan::Value::str(&value),
-                &tuples,
-                census,
-            )?
-            .0
-            .text
-        } else {
-            styles::declaration(node.style, id, plan)?
-        };
-        if split_dyn.is_some_and(|s| s.contains(&id)) {
-            dyn_css.push_str(&declaration);
-        } else {
-            match id {
-                StyleId::RowGap if census.literal_window.is_some() => gaps[0] = declaration,
-                StyleId::ColumnGap if census.literal_window.is_some() => gaps[1] = declaration,
-                _ => css.push_str(&declaration),
-            }
-        }
-        census.record(key, "markup");
-    }
-    let [row, column] = gaps;
-    match (
-        row.strip_prefix("row-gap:"),
-        column.strip_prefix("column-gap:"),
-    ) {
-        (Some(row), Some(column)) if row == column => css.push_str(&format!("gap:{row}")),
-        _ => css.push_str(&(row + &column)),
-    }
-    Ok((css, dyn_css))
-}
-
+/// Route-scoped `boot` helper forwarded from `projection::styles`.
 pub(crate) fn boot(
     plan: exact_plan::Plan,
     route: &str,
@@ -1491,10 +1438,4 @@ pub(crate) fn boot(
         .map_err(|e| unsupported(format!("Static settlement failed: {e}")).into())
 }
 
-pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option<String>, String> {
-    let level = props.heading();
-    if level.is_some_and(|n| !(1..=6).contains(&n)) {
-        return Err("Heading level must be 1 to 6".into());
-    }
-    Ok(level.map(|n| format!("h{n}")))
-}
+pub(crate) use nodes::heading_tag;

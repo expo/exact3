@@ -211,7 +211,10 @@ pub(crate) fn read(
     });
     bridge::set_tuple(previous);
     result.map(|_| (style, names)).map_err(|e| match e {
-        bridge::BridgeError::Style(exact_kernel_style::StyleValueError::BadEnv { style, refusal }) => {
+        bridge::BridgeError::Style(exact_kernel_style::StyleValueError::BadEnv {
+            style,
+            refusal,
+        }) => {
             format!("{}={:?}: {}", style.name(), value.text(), refusal.reason())
         }
         bridge::BridgeError::Style(exact_kernel_style::StyleValueError::BadComparison {

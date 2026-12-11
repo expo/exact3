@@ -160,6 +160,76 @@ pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
     Some(format!("{LOCAL_PREFIX}{}", edge.name()))
 }
 
+pub(crate) fn node_styles(
+    node: &exact_core_engine::SsrNode<'_>,
+    site: u32,
+    plan: &crate::plan::Plan,
+    census: &mut crate::census::Census,
+    mode_runner: Option<&exact_core_engine::DevStyleSnapshot>,
+    split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
+) -> Result<(String, String), String> {
+    let mut css = String::new();
+    let mut dyn_css = String::new();
+    let mut gaps = [String::new(), String::new()];
+    for id in node.style.mask.union(node.style.written).iter() {
+        if id == StyleId::Mode {
+            continue;
+        }
+        if !super::nodes::keep_style(
+            node.props
+                .str(exact_kernel_style::PropId::SemanticTag)
+                .unwrap_or(""),
+            id as u16,
+            node.style.written.has(id),
+        ) {
+            continue;
+        }
+        let key = format!("style {site}:{}", id.name());
+        census.want(key.clone());
+        if census.pointer.style(site, id) {
+            census.record(key, "markup");
+            continue;
+        }
+        let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
+        let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
+        let declaration = if let Some(((_, value), binding)) =
+            token.and_then(|token| Some((token, binding()?)))
+        {
+            let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
+            crate::mode::leaf(
+                plan,
+                &binding,
+                &exact_plan::Value::str(&value),
+                &tuples,
+                census,
+            )?
+            .0
+            .text
+        } else {
+            declaration(node.style, id, plan)?
+        };
+        if split_dyn.is_some_and(|s| s.contains(&id)) {
+            dyn_css.push_str(&declaration);
+        } else {
+            match id {
+                StyleId::RowGap if census.literal_window.is_some() => gaps[0] = declaration,
+                StyleId::ColumnGap if census.literal_window.is_some() => gaps[1] = declaration,
+                _ => css.push_str(&declaration),
+            }
+        }
+        census.record(key, "markup");
+    }
+    let [row, column] = gaps;
+    match (
+        row.strip_prefix("row-gap:"),
+        column.strip_prefix("column-gap:"),
+    ) {
+        (Some(row), Some(column)) if row == column => css.push_str(&format!("gap:{row}")),
+        _ => css.push_str(&(row + &column)),
+    }
+    Ok((css, dyn_css))
+}
+
 /// Collected from cold elements and live templates for one publication.
 #[derive(Default)]
 pub(crate) struct LayoutDefaults {

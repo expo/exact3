@@ -1277,8 +1277,25 @@ pub(crate) fn attribute_at(
     Ok(out)
 }
 
-pub(crate) fn image_runtime() -> String {
-    crate::sanitize::image_runtime_js()
+pub(crate) fn image_runtime(plan: &Plan) -> String {
+    let base = crate::sanitize::image_runtime_js();
+    if plan.facts.asset_urls.is_empty() {
+        return base;
+    }
+    let map: std::collections::BTreeMap<String, String> = plan
+        .facts
+        .asset_urls
+        .iter()
+        .map(|(k, v)| (k.clone(), format!("/{v}")))
+        .collect();
+    let table = serde_json::to_string(&map).unwrap();
+    base.replacen(
+        "return s;}",
+        &format!(
+            "const a={table},p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn(a,k)?a[k]+(i<0?'':p.slice(i)):s;}}"
+        ),
+        1,
+    )
 }
 pub(crate) fn href_runtime() -> String {
     crate::sanitize::href_runtime_js(&[])

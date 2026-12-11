@@ -45,8 +45,12 @@ pub(crate) fn plan_uses_sdui(plan: &crate::plan::Plan<'_>) -> bool {
     has_x3rs_fetch
         || (0..plan.nodes.len()).any(|site| {
             matches!(
-                crate::projection::props::literal(plan, site, exact_kernel_style::PropId::SemanticTag)
-                    .as_deref(),
+                crate::projection::props::literal(
+                    plan,
+                    site,
+                    exact_kernel_style::PropId::SemanticTag
+                )
+                .as_deref(),
                 Some("remote-surface" | "widget-surface")
             )
         })

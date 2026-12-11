@@ -96,6 +96,7 @@ pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_writes;
 pub(crate) mod web_keep;
+pub(crate) mod web_persist;
 mod window_mode;
 pub mod witness;
 pub(crate) mod world;

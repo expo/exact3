@@ -507,7 +507,7 @@ impl Active {
             .keys()
             .any(|(_, prop)| *prop == PropId::ImageSource)
         {
-            js.push_str(&crate::projection::props::image_runtime());
+            js.push_str(&crate::projection::props::image_runtime(plan));
         }
         for (id, init) in self.slots.iter().filter(|(id, _)| reached.contains(id)) {
             census.record(format!("slot {id}"), "script");
