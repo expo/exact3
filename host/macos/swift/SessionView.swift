@@ -58,6 +58,10 @@ final class SessionView: NSView {
   }
 
   deinit {
+    teardownForTermination()
+  }
+
+  func teardownForTermination() {
     cancelAppScrollReports(self)
     cancelAppClock(self)
     closeAppTransport(self)
@@ -174,6 +178,7 @@ final class SessionView: NSView {
       presentRefusal(sessionError())
       return
     }
+    startMacControlServerIfRequested(self)
     take()
   }
 
@@ -263,7 +268,7 @@ final class SessionView: NSView {
     }
   }
 
-  private func presentRefusal(_ message: String) {
+  func presentRefusal(_ message: String) {
     fputs("exact-macos refusal: \(message)\n", stderr)
     // In headless/scripted probe runs, fail loudly and exit non-zero instead of hanging
     // indefinitely when session creation or opening is refused (`Wave 2 B2`).
@@ -371,6 +376,7 @@ final class SessionView: NSView {
       if v.wantsUpdateLayer && v.layer != nil && (v is SceneTextView || v is SceneBoxView) {
         v.updateLayer()
       }
+      prepareMacVideoSnapshot(v)
       for c in v.subviews { flushLayers(c) }
     }
     flushLayers(self)

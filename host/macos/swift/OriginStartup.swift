@@ -61,7 +61,7 @@ final class MacOriginStartup {
     self.hostView = hostView
     attempt = wake.advance()
     guard let planPath = Bundle.main.path(forResource: "origin", ofType: "plan") else {
-      fputs("exact-macos origin refusal: missing Resources/origin.plan\n", stderr)
+      hostView.presentRefusal("origin refusal: missing Resources/origin.plan")
       return
     }
     let dirPath: String
@@ -74,12 +74,11 @@ final class MacOriginStartup {
         (try? FileManager.default.url(
           for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
         ?? FileManager.default.temporaryDirectory
-      dirPath =
-        appSupport.appendingPathComponent(bundleId, isDirectory: true)
-        .appendingPathComponent("Origin", isDirectory: true).path
+      let bundleDir = appSupport.appendingPathComponent(bundleId, isDirectory: true)
+      try? FileManager.default.createDirectory(
+        at: bundleDir, withIntermediateDirectories: true, attributes: nil)
+      dirPath = bundleDir.appendingPathComponent("Origin", isDirectory: true).path
     }
-    try? FileManager.default.createDirectory(
-      atPath: dirPath, withIntermediateDirectories: true, attributes: nil)
     let w = Float(max(1, hostView.bounds.width))
     let h = Float(max(1, hostView.bounds.height))
     let font = Float(NSFont.systemFontSize)
@@ -116,9 +115,9 @@ final class MacOriginStartup {
       hostView.mountPreparedOriginSession(session)
     default:
       let msg = exact_origin_message(start).map { String(cString: $0) } ?? "origin refused"
-      fputs("exact-macos origin refusal: \(msg)\n", stderr)
       exact_origin_drop(start)
       self.start = nil
+      hostView.presentRefusal("origin refusal: \(msg)")
     }
   }
 }

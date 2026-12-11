@@ -1451,7 +1451,7 @@ fn style_entries(
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "Some(|d| {{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ use exact_core_layout::math::{{MathOp::*, ViewportAxis::*}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops_src}] }} }}; exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)) }})"
+            "Some(|d| {{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ use exact_core_layout::math::{{MathOp as Op, ViewportAxis as Axis}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops_src}] }} }}; exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)) }})"
         )
     };
     let insets = if insets {

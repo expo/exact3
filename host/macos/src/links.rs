@@ -662,13 +662,42 @@ func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
             "@inline(__always) func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String]) {}\n@inline(__always) func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {}\n",
         );
     }
-    if selected.snap {
+    if selected.snap && selected.scroll {
         swift.push_str(
-            "func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneSnapPort? { snapshot.row(id, .snapport) }\n",
+            r#"func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneSnapPort? { snapshot.row(id, .snapport) }
+func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView, _ proposed: CGPoint) -> CGPoint {
+  guard let scroll = scrollView as? SceneScrollView, let s = host.snapshot,
+    let port: ExactSceneSnapPort = s.row(id, .snapport)
+  else {
+    return proposed
+  }
+  let areas: [ExactSceneSnapArea] = s.all.compactMap { s.row($0, .snaparea) }.filter { $0.owner == id }
+  func snapAxis(_ vertical: Bool, _ projected: CGFloat) -> CGFloat {
+    let bit: UInt32 = vertical ? 2 : 1
+    guard port.axes & bit != 0 else { return projected }
+    let docSize = scroll.flippedDoc.frame.size
+    let viewSize = scroll.contentView.bounds.size
+    let maximum = max(0, vertical ? docSize.height - viewSize.height : docSize.width - viewSize.width)
+    let positions = areas.filter { $0.axes & bit != 0 }.map { a -> CGFloat in
+      let from = max(0, min(maximum, CGFloat(vertical ? a.y_from : a.x_from)))
+      let to = max(from, min(maximum, CGFloat(vertical ? a.y_to : a.x_to)))
+      return min(to, max(from, projected))
+    }
+    guard let nearest = positions.min(by: { a, b in
+      abs(a - projected) == abs(b - projected) ? a < b : abs(a - projected) < abs(b - projected)
+    }) else { return projected }
+    let length = CGFloat(vertical ? port.height : port.width)
+    return port.mandatory != 0 || abs(nearest - projected) <= length / 3 ? nearest : projected
+  }
+  return CGPoint(x: snapAxis(false, proposed.x), y: snapAxis(true, proposed.y))
+}
+"#,
         );
     } else {
         swift.push_str(
-            "struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }\n@inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }\n",
+            "struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }\n\
+             @inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }\n\
+             @inline(__always) func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView, _ proposed: CGPoint) -> CGPoint { proposed }\n",
         );
     }
 }
@@ -933,9 +962,23 @@ func configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapsho
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let wire = readGlyphLinesWire(snapshot, id)
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+  let isInsideLink: Bool = {
+    if snapshot.role(id) == .link { return true }
+    var at = snapshot.parent(id)
+    while at >= 0 {
+      if snapshot.role(UInt32(at)) == .link { return true }
+      at = snapshot.parent(UInt32(at))
+    }
+    return false
+  }()
+  let defaultLinkLight: UInt32 = 0x0066_CCFF
+  let defaultLinkDark: UInt32 = 0x409C_FFFF
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   glyphView.apply(
-    wire: wire, lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil, host: host)
+    wire: wire,
+    lightInk: ink?.light ?? (isInsideLink ? defaultLinkLight : 0),
+    darkInk: ink?.dark ?? (isInsideLink ? defaultLinkDark : 0),
+    hasInk: ink != nil || isInsideLink, host: host)
   glyphView.setAccessibilityIdentifier(testId ?? "")
   return true
 }
@@ -1220,10 +1263,15 @@ func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _
   let src = row == nil ? "" : stringBytes {
     exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
   }
+  let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
-  vid.configure(source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id))
+  vid.configure(
+    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint)
   vid.setAccessibilityIdentifier(testId ?? "")
   return true
+}
+func prepareMacVideoSnapshot(_ view: NSView) {
+  (view as? SceneVideoView)?.prepareForSnapshot()
 }
 "#,
         );
@@ -1234,6 +1282,7 @@ func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _
 @inline(__always) func isMacVideoView(_ view: NSView) -> Bool { false }
 @inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
 @inline(__always) func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool { false }
+@inline(__always) func prepareMacVideoSnapshot(_ view: NSView) {}
 "#,
         );
     }

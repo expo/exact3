@@ -129,10 +129,13 @@ func appScrollQuietHits(_ host: SessionView) -> Int {
 func appScrollPostedCount(_ host: SessionView) -> Int {
   (host.scrollReportsStorage as? MacScrollReports)?.postedCount ?? 0
 }
-func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ y: Double) -> Bool {
+func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ offset: Double) -> Bool {
   guard let scroll = host.views[id] as? SceneScrollView else { return false }
   scroll.isLiveScrolling = true
-  scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+  let axis = scroll.mainAxis()
+  let clamped = max(0, min(axis.maximum, offset))
+  let pt = axis.across ? NSPoint(x: clamped, y: 0) : NSPoint(x: 0, y: clamped)
+  scroll.contentView.scroll(to: pt)
   scroll.reflectScrolledClipView(scroll.contentView)
   host.enqueueMacScroll(scroll, allowQuiet: true, interactive: true)
   host.flushMacScrollReports()
@@ -140,12 +143,14 @@ func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ y: Double) -> Bool {
 }
 func scriptAppScrollSettle(_ host: SessionView, _ id: UInt32) -> Bool {
   guard let scroll = host.views[id] as? SceneScrollView else { return false }
-  scroll.isLiveScrolling = false
-  host.flushMacScrollSettled(scroll)
+  scroll.finishScrollSettle()
   return true
 }
 func prepareAppRowRecycle(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> MacRowRecyclePlan {
   host.prepareMacRowRecycle(snapshot, revision, removed)
+}
+func appRowRecycleContainsOld(_ plan: MacRowRecyclePlan, _ id: UInt32) -> Bool {
+  plan.contains { $0.old == id }
 }
 func detachAppRecycledViews(_ host: SessionView, _ plan: MacRowRecyclePlan) -> MacRecycledViews {
   host.detachMacRecycledViews(plan)
@@ -170,6 +175,7 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ y: Double) -> Bool { false }
 @inline(__always) func scriptAppScrollSettle(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @inline(__always) func prepareAppRowRecycle(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> Int { 0 }
+@inline(__always) func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 @inline(__always) func detachAppRecycledViews(_ host: SessionView, _ plan: Int) -> Int { 0 }
 @inline(__always) func adoptAppRecycledViews(_ host: SessionView, _ detached: Int) {}
 "#,
@@ -384,7 +390,7 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
     }
     let (title, symbol, label) = decodeMacChromeSpec(raw)
     let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id) && (row.flags & (1 << 1)) == 0
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let trailing: UInt32 = (row.flags & 1) != 0 ? 1 : 0
     rawItems.append((
       trailing, row.ordinal,
@@ -399,6 +405,13 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
     if let existing = host.toolbarHostStorage as? MacToolbarHost {
       existing.sync(items: [], showBack: false)
     }
+    if win.toolbar != nil {
+      let prevSize = host.bounds.size
+      win.toolbar = nil
+      if prevSize.width > 0 && prevSize.height > 0 {
+        win.setContentSize(prevSize)
+      }
+    }
     return
   }
   let th: MacToolbarHost
@@ -407,9 +420,17 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
   } else {
     th = MacToolbarHost(identifier: "exact.macos.toolbar.\(ObjectIdentifier(host).hashValue)", host: host)
     host.toolbarHostStorage = th
-    win.toolbar = th.toolbar
   }
   th.sync(items: items, showBack: showBack)
+  if win.toolbar !== th.toolbar {
+    // Preserve `SessionView`'s exact content size across `win.toolbar` attachment so AppKit
+    // never adds a +32pt dead band below the laid-out scene (`Wave 5a B2`).
+    let prevSize = host.bounds.size
+    win.toolbar = th.toolbar
+    if prevSize.width > 0 && prevSize.height > 0 {
+      win.setContentSize(prevSize)
+    }
+  }
 }
 "#,
         );

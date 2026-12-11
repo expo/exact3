@@ -33,6 +33,21 @@ extension SessionView {
     if snapshot == nil { snapshot = Snapshot() }
     guard let snapshot else { return }
     let recyclePlan = prepareAppRowRecycle(self, snapshot, revision, removed)
+    // If a revision is about to remove/recycle the currently hovered node, deliver `hover-leave`
+    // against the still-live pre-apply snapshot so app hover state never sticks (`Wave 5d Bug #6`).
+    if let hov = hoveredNode, let session, let hNode = snapshot.node(hov),
+      (hNode.flags & SceneFlag.nativeHover) != 0,
+      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
+    {
+      let removedSet = Set(removed)
+      let removedInWhole = whole && !revision.nodes.contains(where: { $0.node == hov })
+      if removedSet.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov) || removedInWhole {
+        hoveredNode = nil
+        let hTarget = ExactSceneTarget(
+          revision: snapshot.header.revision, node: hov, generation: hNode.generation)
+        _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
+      }
+    }
     try snapshot.apply(revision)
     refreshShownAuthority(session!, snapshot)
 
@@ -439,10 +454,32 @@ extension SessionView {
       let lh: CGFloat? = clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil
       let paint: ExactScenePaint? = snapshot.row(id, .paint)
       let effectiveClamp = macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)
+      let rawText = snapshot.text(id)
+      // When a multi-run `<text>` paragraph stays on Tier 1 (no `GlyphLines` row), `snapshot.text(id)`
+      // is empty because the run strings live on descendant child `text` nodes. Synthesize the
+      // joined child text so Tier-1 multi-run paragraphs never render blank (`Wave 5a B4`).
+      let resolvedText: String = {
+        if !rawText.isEmpty { return rawText }
+        let kids = snapshot.children(id)
+        guard !kids.isEmpty else { return "" }
+        return snapshot.subtree(kids).map { snapshot.text($0) }.filter { !$0.isEmpty }.joined()
+      }()
+      let isInsideLink: Bool = {
+        var at = snapshot.parent(id)
+        while at >= 0 {
+          if snapshot.role(UInt32(at)) == .link { return true }
+          at = snapshot.parent(UInt32(at))
+        }
+        return false
+      }()
+      let defaultLinkLight: UInt32 = 0x0066_CCFF
+      let defaultLinkDark: UInt32 = 0x409C_FFFF
       textView.axHidden = axHidden
       textView.configure(
-        text: snapshot.text(id), font: font,
-        lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil,
+        text: resolvedText, font: font,
+        lightInk: ink?.light ?? (isInsideLink ? defaultLinkLight : 0),
+        darkInk: ink?.dark ?? (isInsideLink ? defaultLinkDark : 0),
+        hasInk: ink != nil || isInsideLink,
         alignment: alignment, decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: lh, clamp: effectiveClamp, ellipsis: clampInfo.overflow == 1,
         whitespace: clampInfo.whitespace, paint: paint)

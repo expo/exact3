@@ -84,6 +84,15 @@ extern "C" {
     pub fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
     pub fn CFDataGetLength(theData: CFTypeRef) -> CFIndex;
     pub fn CFDataGetBytePtr(theData: CFTypeRef) -> *const u8;
+    pub fn CFDataCreate(alloc: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
+    pub fn CFBundleGetMainBundle() -> CFTypeRef;
+    pub fn CFBundleCopyResourcesDirectoryURL(bundle: CFTypeRef) -> CFTypeRef;
+    pub fn CFURLGetFileSystemRepresentation(
+        url: CFTypeRef,
+        resolveAgainstBase: u8,
+        buffer: *mut u8,
+        maxBufLen: CFIndex,
+    ) -> u8;
     pub fn CFDictionaryCreate(
         alloc: CFTypeRef,
         keys: *const CFTypeRef,
@@ -135,6 +144,12 @@ extern "C" {
     ) -> CFTypeRef;
     pub fn CTFontCreateWithName(name: CFTypeRef, size: CGFloat, matrix: *const c_void)
         -> CFTypeRef;
+    pub fn CTFontCreateWithFontDescriptor(
+        descriptor: CFTypeRef,
+        size: CGFloat,
+        matrix: *const c_void,
+    ) -> CFTypeRef;
+    pub fn CTFontManagerCreateFontDescriptorFromData(data: CFTypeRef) -> CFTypeRef;
     pub fn CTFontCreateCopyWithAttributes(
         font: CFTypeRef,
         size: CGFloat,

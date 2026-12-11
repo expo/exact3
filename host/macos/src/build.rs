@@ -373,12 +373,35 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
     let mut selected = select_for_plan(&plan, &config, options.release);
     if origin_envelope.is_some() {
+        // `exact-apple-origin` links the base `exact-scene` catalogue (`scene_headers(false, ...)`)
+        // without extended typography, native-hints, image/vector, or Tier-2 scene tables. Keep
+        // `SelectedPlan` aligned with that ABI so `Bridge.h` / `Links.swift` never emit undefined
+        // C structs or missing Swift symbols on Origin apps (`Wave 5b Bugs #1-#4`).
         selected.origin = true;
         selected.no_std = false;
         selected.styled_measure = true;
         selected.captured = None;
+        selected.typography = false;
+        selected.custom_fonts = false;
+        selected.native_hints = false;
+        selected.scene_admission = false;
+        selected.visual_effects = false;
+        selected.snap = false;
+        selected.vectors = false;
+        selected.dialogs = false;
+        selected.dialog_commands = false;
+        selected.nav_chrome = false;
+        selected.hrefs = false;
+        selected.material = false;
+        selected.box_shadow = false;
+        selected.hover = false;
+        selected.field_keys = false;
+        selected.video = false;
+        selected.tier2 = false;
         selected.archive_plan.catalogue = "rust".to_owned();
         selected.archive_plan.piece = "origin".to_owned();
+        selected.archive_plan.images = false;
+        selected.archive_plan.tier2 = false;
         selected.archive_plan.literal_colours = false;
     }
 

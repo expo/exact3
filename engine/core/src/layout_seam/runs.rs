@@ -86,7 +86,12 @@ impl LayoutSeam {
                     };
                     let mut text = String::new();
                     row.text.with_str(|s| {
-                        text.push_str(s);
+                        let tr = style.text_transform();
+                        if tr != 0 {
+                            text.push_str(&crate::style_ir::apply_text_transform(s, tr));
+                        } else {
+                            text.push_str(s);
+                        }
                     });
                     out.try_reserve(1)?;
                     out.push(OwnedTextRun {

@@ -10,6 +10,7 @@ final class SceneVideoView: NSView {
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   private let playerLayer = AVPlayerLayer()
+  private let snapshotStillLayer = CALayer()
   private var player: AVQueuePlayer?
   private var looper: AVPlayerLooper?
   private var currentItemObserver: NSKeyValueObservation?
@@ -20,6 +21,8 @@ final class SceneVideoView: NSView {
   private var isLooping = false
   private var isMuted = true
   private var fit: UInt32 = 0
+  private var resolvedAssetURL: URL?
+  private var boxPaint: ExactScenePaint?
   var axHidden: Bool = false
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -27,9 +30,14 @@ final class SceneVideoView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = true
+    snapshotStillLayer.contentsGravity = .resizeAspect
+    snapshotStillLayer.actions = [
+      "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
+    ]
     playerLayer.videoGravity = .resizeAspect
     playerLayer.frame = bounds
     playerLayer.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(snapshotStillLayer)
     layer?.addSublayer(playerLayer)
   }
 
@@ -49,6 +57,13 @@ final class SceneVideoView: NSView {
     incarnation &+= 1
     teardown()
     source = ""
+    resolvedAssetURL = nil
+    boxPaint = nil
+    snapshotStillLayer.contents = nil
+    layer?.backgroundColor = nil
+    layer?.cornerRadius = 0
+    layer?.borderWidth = 0
+    layer?.borderColor = nil
     isBundled = false
     isPaused = true
     isLooping = false
@@ -73,12 +88,16 @@ final class SceneVideoView: NSView {
     player = nil
   }
 
-  func configure(source: String, flags: UInt32, fit: UInt32, label: String) {
+  func configure(
+    source: String, flags: UInt32, fit: UInt32, label: String, paint: ExactScenePaint? = nil
+  ) {
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0
     let muted = (flags & (1 << 2)) != 0
     let bundled = (flags & (1 << 4)) != 0
 
+    boxPaint = paint
+    applyBoxChrome()
     setAccessibilityLabel(label.isEmpty ? nil : label)
     setAccessibilityRole(.group)
     if self.fit != fit {
@@ -97,6 +116,56 @@ final class SceneVideoView: NSView {
     } else if let player {
       player.isMuted = muted
       if paused { player.pause() } else { player.play() }
+    }
+  }
+
+  private func applyBoxChrome() {
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if let p = boxPaint {
+      let dark = macViewIsDark(self)
+      let bg = dark ? p.background_dark : p.background_light
+      layer.backgroundColor = (bg & 255) != 0 ? packedNSColor(bg).cgColor : nil
+      let r = min(CGFloat(max(0, p.top_left_x)), min(bounds.width, bounds.height) * 0.5)
+      layer.cornerRadius = r
+      layer.cornerCurve = .continuous
+      let bw = CGFloat(max(p.top, max(p.right, max(p.bottom, p.left))))
+      layer.borderWidth = bw
+      let bc = dark ? p.top_dark : p.top_light
+      layer.borderColor = (bw > 0 && (bc & 255) != 0) ? packedNSColor(bc).cgColor : nil
+    } else {
+      layer.backgroundColor = nil
+      layer.cornerRadius = 0
+      layer.borderWidth = 0
+      layer.borderColor = nil
+    }
+    layer.masksToBounds = true
+  }
+
+  /// Populate `snapshotStillLayer` synchronously with the current (or first) decoded video frame
+  /// before `NSView.cacheDisplay` runs, since macOS `AVPlayerLayer` IOSurface frames are not
+  /// captured by software `cacheDisplay` (`Wave 5c V1`).
+  func prepareForSnapshot() {
+    applyBoxChrome()
+    guard let url = resolvedAssetURL, url.isFileURL else {
+      snapshotStillLayer.contents = nil
+      return
+    }
+    let asset = AVURLAsset(url: url)
+    let gen = AVAssetImageGenerator(asset: asset)
+    gen.appliesPreferredTrackTransform = true
+    gen.requestedTimeToleranceBefore = .zero
+    gen.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+    let at = player?.currentTime() ?? .zero
+    let targetTime = at.isValid && at.isNumeric && at.seconds > 0 ? at : .zero
+    if let cg = try? gen.copyCGImage(at: targetTime, actualTime: nil) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      snapshotStillLayer.contents = cg
+      updateVideoLayout()
+      CATransaction.commit()
     }
   }
 
@@ -149,7 +218,9 @@ final class SceneVideoView: NSView {
 
   private func rebuildPlayer() {
     teardown()
-    guard let url = resolveURL() else { return }
+    snapshotStillLayer.contents = nil
+    resolvedAssetURL = resolveURL()
+    guard let url = resolvedAssetURL else { return }
     let item = AVPlayerItem(url: url)
     let queuePlayer = AVQueuePlayer()
     queuePlayer.isMuted = isMuted
@@ -192,22 +263,34 @@ final class SceneVideoView: NSView {
     case 1:  // fill
       playerLayer.videoGravity = .resize
       playerLayer.frame = bounds
+      snapshotStillLayer.contentsGravity = .resize
+      snapshotStillLayer.frame = bounds
     case 3:  // cover
       playerLayer.videoGravity = .resizeAspectFill
       playerLayer.frame = bounds
+      snapshotStillLayer.contentsGravity = .resizeAspectFill
+      snapshotStillLayer.frame = bounds
     case 4:  // none (natural unscaled points centered and clipped to bounds)
       playerLayer.videoGravity = .resizeAspect
       playerLayer.frame = hasIntrinsic ? centeredIntrinsicFrame : bounds
+      snapshotStillLayer.contentsGravity = .center
+      snapshotStillLayer.frame = bounds
     case 5:  // scale-down
       playerLayer.videoGravity = .resizeAspect
       if hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height {
         playerLayer.frame = centeredIntrinsicFrame
+        snapshotStillLayer.contentsGravity = .center
+        snapshotStillLayer.frame = bounds
       } else {
         playerLayer.frame = bounds
+        snapshotStillLayer.contentsGravity = .resizeAspect
+        snapshotStillLayer.frame = bounds
       }
     default:  // contain
       playerLayer.videoGravity = .resizeAspect
       playerLayer.frame = bounds
+      snapshotStillLayer.contentsGravity = .resizeAspect
+      snapshotStillLayer.frame = bounds
     }
   }
 

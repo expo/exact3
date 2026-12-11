@@ -746,6 +746,10 @@ impl LayoutSeam {
         }
         Ok(())
     }
+    pub(crate) fn is_text_paragraph(&self, id: SlotId) -> bool {
+        self.row(id)
+            .is_ok_and(|r| matches!(r.kind, LayoutKind::Text | LayoutKind::AbsentText))
+    }
     pub(crate) fn row(&self, id: SlotId) -> Result<&LayoutRow, CoreFault> {
         self.rows.get(id).ok_or(CoreFault::StaleSlot)
     }

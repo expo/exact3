@@ -259,7 +259,8 @@ final class MacDialogHost {
     reportPresentedStack()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {
       // Present the modal `<dialog>` centered over a dimmed backdrop scrim inside `SessionView`
-      // so headless/background PNG captures reflect sheet geometry and elevation (`Wave 4b B4`).
+      // with an outer shadow container and inner clipped card so rounded corners AND elevation
+      // shadow both render cleanly in headless PNG captures (`Wave 4b B4`, `Wave 5c P1`).
       let scrim = NSView(frame: host.bounds)
       scrim.wantsLayer = true
       scrim.autoresizingMask = [.width, .height]
@@ -267,15 +268,24 @@ final class MacDialogHost {
       scrim.layer?.zPosition = 9_999
       let x = floor(max(0, (host.bounds.width - w) * 0.5))
       let y = floor(max(0, (host.bounds.height - h) * 0.5))
+      let cardFrame = NSRect(x: x, y: y, width: w, height: h)
+      let shadowHost = NSView(frame: cardFrame)
+      shadowHost.wantsLayer = true
+      shadowHost.layer?.shadowColor = NSColor.black.cgColor
+      shadowHost.layer?.shadowOpacity = 0.28
+      shadowHost.layer?.shadowRadius = 18
+      shadowHost.layer?.shadowOffset = CGSize(width: 0, height: -8)
+      shadowHost.layer?.shadowPath = CGPath(
+        roundedRect: CGRect(origin: .zero, size: cardFrame.size), cornerWidth: 12,
+        cornerHeight: 12, transform: nil)
       content.removeFromSuperview()
       content.isHidden = false
-      content.frame = NSRect(x: x, y: y, width: w, height: h)
+      content.frame = NSRect(origin: .zero, size: cardFrame.size)
       content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, 12)
-      content.layer?.shadowColor = NSColor.black.cgColor
-      content.layer?.shadowOpacity = 0.28
-      content.layer?.shadowRadius = 18
-      content.layer?.shadowOffset = CGSize(width: 0, height: -8)
-      scrim.addSubview(content)
+      content.layer?.cornerCurve = .continuous
+      content.layer?.masksToBounds = true
+      shadowHost.addSubview(content)
+      scrim.addSubview(shadowHost)
       host.addSubview(scrim)
       openBackgroundOverlays[dialogId] = scrim
       return

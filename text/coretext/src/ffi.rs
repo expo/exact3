@@ -522,6 +522,57 @@ impl CtFont {
             ))
         }
     }
+    /// Load a `CTFont` directly from raw `.ttf`/`.otf`/`.woff2` font file bytes (`Wave 5a B6`).
+    pub fn from_bytes(bytes: &[u8], size: f64) -> Option<Self> {
+        if bytes.is_empty() {
+            return None;
+        }
+        // SAFETY: `CFDataCreate` copies `bytes`; descriptor and font are retained/released via `own`.
+        unsafe {
+            let data = CfData::own(CFDataCreate(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as CFIndex,
+            ))?;
+            let desc = CTFontManagerCreateFontDescriptorFromData(data.0.as_ptr());
+            if desc.is_null() {
+                return None;
+            }
+            let font = Self::own(CTFontCreateWithFontDescriptor(desc, size, std::ptr::null()));
+            CFRelease(desc);
+            font
+        }
+    }
+    /// Resolve the running Apple app bundle's `Contents/Resources/` (macOS) or bundle root (iOS)
+    /// filesystem path so bundled custom font files can be loaded directly by `CoreTextShaper`.
+    pub fn main_bundle_resources_dir() -> Option<std::path::PathBuf> {
+        // SAFETY: Core Foundation main bundle & URL getters return borrowed/retained handles.
+        unsafe {
+            let bundle = CFBundleGetMainBundle();
+            if bundle.is_null() {
+                return None;
+            }
+            let url = CFBundleCopyResourcesDirectoryURL(bundle);
+            if url.is_null() {
+                return None;
+            }
+            let mut buf = [0u8; 4096];
+            let ok = CFURLGetFileSystemRepresentation(
+                url,
+                1,
+                buf.as_mut_ptr(),
+                (buf.len() - 1) as CFIndex,
+            );
+            CFRelease(url);
+            if ok == 0 {
+                return None;
+            }
+            let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            std::str::from_utf8(&buf[..len])
+                .ok()
+                .map(std::path::PathBuf::from)
+        }
+    }
     /// The same face at another size.
     pub fn sized(&self, size: f64) -> Self {
         let null = std::ptr::null();

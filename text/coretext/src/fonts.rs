@@ -20,6 +20,15 @@ struct Face {
     ascii_cmap: Option<Option<[u64; 2]>>,
 }
 
+/// One bundled font face declared on a custom family (`LLP 1019`, `Wave 5a B6`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundledFaceSpec {
+    pub source: String,
+    pub weight: u16,
+    pub weight_max: u16,
+    pub italic: bool,
+}
+
 /// One entry of a plan-declared custom font stack passed to CoreText (`LLP 1019`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StackMember {
@@ -37,6 +46,10 @@ pub struct Fonts {
     generic_faces: [Option<u32>; 16],
     /// Custom font stacks keyed by plan stack index (`>= 8`).
     custom_stacks: HashMap<u16, Vec<StackMember>>,
+    /// Bundled font face sources keyed by declared family alias name (`Wave 5a B6`).
+    bundled_families: HashMap<String, Vec<BundledFaceSpec>>,
+    /// Lazily loaded bundled font files keyed by relative resource path.
+    bundled_face_ids: HashMap<String, Option<u32>>,
     /// Lazily resolved `(stack_idx, italic, bold)` face indices for custom stacks.
     custom_resolved: HashMap<(u16, bool, bool), u32>,
     sized: HashMap<FontId, CtFont>,
@@ -71,6 +84,8 @@ impl Fonts {
             emphasized_face: None,
             generic_faces: [None; 16],
             custom_stacks: HashMap::new(),
+            bundled_families: HashMap::new(),
+            bundled_face_ids: HashMap::new(),
             custom_resolved: HashMap::new(),
             sized: HashMap::new(),
             attrs_cache: HashMap::new(),
@@ -114,6 +129,43 @@ impl Fonts {
     pub fn register_custom_stack(&mut self, stack: u16, members: Vec<StackMember>) {
         self.custom_stacks.insert(stack, members);
         self.custom_resolved.retain(|&(s, _, _), _| s != stack);
+    }
+
+    /// Register bundled `.ttf`/`.otf` face files for a declared custom family alias (`Wave 5a B6`).
+    pub fn register_bundled_family(&mut self, alias: String, faces: Vec<BundledFaceSpec>) {
+        self.bundled_families.insert(alias, faces);
+        self.custom_resolved.clear();
+    }
+
+    fn resolve_bundled_family(&mut self, alias: &str, weight: u16, italic: bool) -> Option<FontId> {
+        let specs = self.bundled_families.get(alias)?;
+        let want_w = if weight == 0 { 400 } else { weight };
+        let best = specs.iter().min_by_key(|f| {
+            let slant_penalty: u32 = if f.italic == italic { 0 } else { 1000 };
+            let dist: u32 = if want_w >= f.weight && want_w <= f.weight_max {
+                0
+            } else if want_w < f.weight {
+                u32::from(f.weight - want_w)
+            } else {
+                u32::from(want_w - f.weight_max)
+            };
+            slant_penalty + dist
+        })?;
+        let source = best.source.clone();
+        if let Some(cached) = self.bundled_face_ids.get(&source) {
+            return cached.map(FontId);
+        }
+        let loaded = CtFont::main_bundle_resources_dir().and_then(|res| {
+            let rel = source.trim_start_matches("./").trim_start_matches('/');
+            let full = res.join(rel);
+            let bytes = std::fs::read(&full).ok()?;
+            let font = CtFont::from_bytes(&bytes, 16.)?;
+            let ps = font.postscript_name();
+            let id = self.push(if ps.is_empty() { source.clone() } else { ps }, font);
+            Some(id.0)
+        });
+        self.bundled_face_ids.insert(source, loaded);
+        loaded.map(FontId)
     }
 
     /// Match a font by PostScript or family name via Core Text, returning its catalogue `FontId`
@@ -199,7 +251,10 @@ impl Fonts {
             for member in &members {
                 match member {
                     StackMember::Family(name) => {
-                        if let Some(id) = self.named_or_family(name, bold, italic) {
+                        if let Some(id) = self
+                            .resolve_bundled_family(name, weight, italic)
+                            .or_else(|| self.named_or_family(name, bold, italic))
+                        {
                             resolved_idx = Some(id.0);
                             break;
                         }

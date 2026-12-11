@@ -416,7 +416,14 @@ impl Turn<'_> {
             if !s.arena.contains(parent) || s.keyed.get(parent).is_some() {
                 return Err(CoreFault::StaleBase);
             }
-            s.require_region_parent(parent)?;
+            // Keyed tree regions (`declared_kind.is_some()`, e.g. `if`/`for` branches containing
+            // multi-run `text:` paragraphs) may attach child text runs onto a `Text`/`AbsentText`
+            // paragraph parent; ordinary keyed collections still require a container (`1190/mount-container`).
+            let is_text_run_parent =
+                binding.declared_kind.is_some() && s.layout.is_text_paragraph(parent);
+            if !is_text_run_parent {
+                s.require_region_parent(parent)?;
+            }
             let collection = KeyedCollection::empty(s.keyed.session, parent, schema, binding)?;
             s.scratch.journal.before_keyed(&s.keyed)?;
             let order = s.keyed.children(parent);

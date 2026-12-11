@@ -94,6 +94,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     true
   }
 
+  func applicationWillTerminate(_ notification: Notification) {
+    // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
+    // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).
+    sessionView?.teardownForTermination()
+  }
+
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
   /// half-closed sessions or sockets (`Exact2 Trap 34`).
   private func installSigtermHandler() {

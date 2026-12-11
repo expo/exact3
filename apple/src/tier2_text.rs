@@ -79,6 +79,34 @@ struct Tier2HostState {
 /// so Tier-2 CoreText shaping resolves bundled and installed custom families (`LLP 1019`).
 fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
     use exact_plan::StackMemberKind as K;
+    use exact_text_coretext::BundledFaceSpec;
+    for fam in &plan.families {
+        if fam.faces.len == 0 {
+            continue;
+        }
+        let alias = plan.str(fam.name);
+        if alias.is_empty() {
+            continue;
+        }
+        let mut specs = Vec::with_capacity(fam.faces.len as usize);
+        for fid in fam.faces.iter() {
+            let f = plan.face(fid);
+            let src = plan.str(f.source);
+            if !src.is_empty() {
+                specs.push(BundledFaceSpec {
+                    source: src.to_owned(),
+                    weight: f.weight,
+                    weight_max: f.weight_max.max(f.weight),
+                    italic: f.italic,
+                });
+            }
+        }
+        if !specs.is_empty() {
+            shaper
+                .fonts
+                .register_bundled_family(alias.to_owned(), specs);
+        }
+    }
     for (idx, stack) in plan.stacks.iter().enumerate().skip(8) {
         let mut members = Vec::with_capacity(stack.members.len as usize);
         for m_id in stack.members.iter() {

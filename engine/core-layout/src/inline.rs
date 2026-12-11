@@ -617,7 +617,13 @@ impl CoreLayoutDriver {
             self.job.txn_set_text_style(key, text_style(kind, style));
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
-            self.job.txn_set_text(key, String::from(&**text));
+            let transform = style.text_transform();
+            let text_str = if transform != 0 {
+                exact_core::style_ir::apply_text_transform(&**text, transform).into_owned()
+            } else {
+                String::from(&**text)
+            };
+            self.job.txn_set_text(key, text_str);
         } else {
             self.job.txn_set_paragraph_limit(key, None);
             self.job.txn_set_text(key, String::new());
@@ -709,12 +715,19 @@ impl CoreLayoutDriver {
                 display: Display::Inline,
                 ..BoxStyle::default()
             };
+            let para_transform = style.text_transform();
             let mut created = Vec::with_capacity(runs.len());
             for run in runs.iter() {
                 let child = self.job.txn_insert(Some(key), inline_box_style.clone());
                 self.job
                     .txn_set_text_style(child, run_text_style(&base_ts, run));
-                self.job.txn_set_text(child, String::from(&*run.text));
+                let run_text = if para_transform != 0 {
+                    exact_core::style_ir::apply_text_transform(&*run.text, para_transform)
+                        .into_owned()
+                } else {
+                    String::from(&*run.text)
+                };
+                self.job.txn_set_text(child, run_text);
                 created.push(child);
             }
             if let Some(inline) = self.inline.as_mut() {
@@ -723,7 +736,13 @@ impl CoreLayoutDriver {
             return;
         }
         if kind == LayoutKind::Text {
-            self.job.txn_set_text(key, String::from(&**fallback_text));
+            let transform = style.text_transform();
+            let text_str = if transform != 0 {
+                exact_core::style_ir::apply_text_transform(&**fallback_text, transform).into_owned()
+            } else {
+                String::from(&**fallback_text)
+            };
+            self.job.txn_set_text(key, text_str);
         } else {
             self.job.txn_set_text(key, String::new());
         }
@@ -859,22 +878,35 @@ impl CoreLayoutDriver {
         let rtl = meta.style.direction == exact_core::style_ir::Direction::Rtl;
         let mut owned_source = String::new();
         let mut run_styles: Vec<RunPresentation> = Vec::new();
-        let source_text: &str =
-            if let Some(runs) = self.text_runs.get(&id).filter(|r| !r.is_empty()) {
-                for run in runs.iter() {
-                    let start = owned_source.len();
+        let para_transform = meta.style.text_transform();
+        let source_text: &str = if let Some(runs) =
+            self.text_runs.get(&id).filter(|r| !r.is_empty())
+        {
+            for run in runs.iter() {
+                let start = owned_source.len();
+                if para_transform != 0 {
+                    owned_source.push_str(&exact_core::style_ir::apply_text_transform(
+                        &run.text,
+                        para_transform,
+                    ));
+                } else {
                     owned_source.push_str(&run.text);
-                    run_styles.push(RunPresentation {
-                        range: start..owned_source.len(),
-                        size: run.size,
-                        color_rgba: run.color_rgba,
-                        decorations: run.decorations,
-                    });
                 }
-                &owned_source
-            } else {
-                &meta.text
-            };
+                run_styles.push(RunPresentation {
+                    range: start..owned_source.len(),
+                    size: run.size,
+                    color_rgba: run.color_rgba,
+                    decorations: run.decorations,
+                });
+            }
+            &owned_source
+        } else if para_transform != 0 {
+            owned_source =
+                exact_core::style_ir::apply_text_transform(&meta.text, para_transform).into_owned();
+            &owned_source
+        } else {
+            &meta.text
+        };
         let typo = meta.style.typography();
         let clamp_limit = typo.clamp as usize;
         let single_line_ellipsis = clamp_limit == 0

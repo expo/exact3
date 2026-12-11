@@ -82,6 +82,12 @@ final class MacControlServer {
     while true {
       let clientFd = accept(fd, nil, nil)
       if clientFd < 0 { break }
+      // On macOS/BSD, `accept()` inherits `O_NONBLOCK` from `listenFd`. Clear it so off-main
+      // blocking reads honor `SO_RCVTIMEO` instead of failing immediately with `EAGAIN` (`Wave 5d Bug #1`).
+      let cflags = fcntl(clientFd, F_GETFL, 0)
+      if cflags >= 0 && (cflags & O_NONBLOCK) != 0 {
+        _ = fcntl(clientFd, F_SETFL, cflags & ~O_NONBLOCK)
+      }
       var noSigPipe: Int32 = 1
       _ = setsockopt(
         clientFd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -105,13 +111,22 @@ final class MacControlServer {
         if n > 0 {
           requestBytes.append(contentsOf: buf[0..<n])
           if buf[0..<n].contains(0x0A) { break }
+        } else if n < 0 && errno == EINTR {
+          continue
         } else {
           break
         }
       }
+      // Frame NDJSON at the first newline so pipelined clients parse cleanly.
+      let lineBytes: Data
+      if let nl = requestBytes.firstIndex(of: 0x0A) {
+        lineBytes = requestBytes.prefix(upTo: nl)
+      } else {
+        lineBytes = requestBytes
+      }
       let parsed =
-        (!requestBytes.isEmpty)
-        ? (try? JSONSerialization.jsonObject(with: requestBytes) as? [String: Any])
+        (!lineBytes.isEmpty)
+        ? (try? JSONSerialization.jsonObject(with: lineBytes) as? [String: Any])
         : nil
       DispatchQueue.main.async { [weak self] in
         let reply: [String: Any]
@@ -137,8 +152,13 @@ final class MacControlServer {
         var written = 0
         while written < ptr.count {
           let n = write(clientFd, base.advanced(by: written), ptr.count - written)
-          if n <= 0 { break }
-          written += n
+          if n > 0 {
+            written += n
+          } else if n < 0 && errno == EINTR {
+            continue
+          } else {
+            break
+          }
         }
       }
     }
@@ -185,6 +205,20 @@ final class MacControlServer {
       let ok = postAppText(session, target, value, snapshot)
       if ok { host.take() }
       return showPayload(host, ok: ok)
+    case "scroll":
+      guard let testId = cmd["testId"] as? String,
+        let id = host.testIds.first(where: { $0.value == testId })?.key
+      else {
+        return ["ok": false, "error": "unknown scroll testId"]
+      }
+      let offset =
+        (cmd["offset"] as? NSNumber)?.doubleValue ?? (cmd["y"] as? NSNumber)?.doubleValue ?? 0
+      let ok = scriptAppScroll(host, id, offset)
+      if ok { _ = scriptAppScrollSettle(host, id) }
+      return showPayload(host, ok: ok)
+    case "url":
+      let url = host.session.map { queryAppSessionURL($0) } ?? "/"
+      return ["ok": true, "url": url]
     case "back":
       let ok = host.performNavigationBack()
       return showPayload(host, ok: ok)

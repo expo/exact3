@@ -130,16 +130,23 @@ pub(super) fn native_flags<const SELECT: u32>(
     if sites.field_policy && flags & flag::EDITABLE != 0 {
         flags |= field_flags(&sites.plan, site, props, sites.submit);
     }
-    if sites.hover
-        && site.declaration != exact_core_plan::lists::VIEW
-        && sites
-            .plan
-            .node(NodesId(site.declaration))
-            .handlers
+    if site.declaration != exact_core_plan::lists::VIEW {
+        let handlers = &sites.plan.node(NodesId(site.declaration)).handlers;
+        if sites.hover
+            && handlers
+                .iter()
+                .any(|id| sites.plan.handler(id).event == EventKind::Hover)
+        {
+            flags |= flag::NATIVEHOVER;
+        }
+        // Emit `FIELDKEY` for any node declaring a `keydown=` handler (not only `EDITABLE` fields)
+        // so desktop/native hosts can dispatch app-level and container keyboard shortcuts (`Wave 5c K1`, `Wave 5d Bug #4`).
+        if handlers
             .iter()
-            .any(|id| sites.plan.handler(id).event == EventKind::Hover)
-    {
-        flags |= flag::NATIVEHOVER;
+            .any(|id| sites.plan.handler(id).event == EventKind::Key)
+        {
+            flags |= flag::FIELDKEY;
+        }
     }
     flags
 }

@@ -161,7 +161,8 @@ extension SessionView {
   }
 
   func performAccessiblePress(_ id: UInt32) -> Bool {
-    guard let session, let snapshot, let node = snapshot.node(id), !snapshot.inert(id),
+    guard let session, let snapshot, let node = snapshot.node(id),
+      snapshot.acceptsTarget(id, generation: node.generation),
       node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
     else { return false }
     flushPendingFocusOut()

@@ -301,6 +301,24 @@ final class SceneScrollView: NSScrollView {
         reflectScrolledClipView(contentView)
       }
     }
+    finishScrollSettle()
+  }
+
+  /// Apply CSS `scroll-snap-type` / `scroll-snap-align` alignment (matching iOS `Snap.swift`)
+  /// and flush the final settled scroll position to `CoreEngine` (`Wave 5d Bug #5`).
+  func finishScrollSettle() {
+    isLiveScrolling = false
+    if macosHasSnap && snapAxis != 0, let host {
+      let cur = contentView.bounds.origin
+      let snapped = snapMacScrollTarget(host, nodeId, self, cur)
+      if abs(snapped.x - cur.x) > 0.5 || abs(snapped.y - cur.y) > 0.5 {
+        contentView.scroll(to: snapped)
+        reflectScrolledClipView(contentView)
+        host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
+        host.flushMacScrollReports()
+        return
+      }
+    }
     host?.flushMacScrollSettled(self)
   }
 
@@ -318,8 +336,28 @@ final class SceneScrollView: NSScrollView {
   func updateExtent(_ size: CGSize) {
     let target = CGSize(
       width: max(bounds.width, size.width), height: max(bounds.height, size.height))
-    if flippedDoc.frame.size != target {
+    let prev = flippedDoc.frame.size
+    if prev != target {
       flippedDoc.frame = CGRect(origin: .zero, size: target)
+      // When content shrinks (e.g. filtering a deeply scrolled virtualized list) or expands
+      // after a shrink, explicitly clamp `contentView.bounds.origin` to `[0, max]` and resync
+      // CoreEngine synchronously on the next turn so the viewport never shows a blank void
+      // (`Wave 5d Bug #3`).
+      let port = contentView.bounds.size
+      let cur = contentView.bounds.origin
+      let maxX = max(0, target.width - port.width)
+      let maxY = max(0, target.height - port.height)
+      let clamped = NSPoint(x: max(0, min(maxX, cur.x)), y: max(0, min(maxY, cur.y)))
+      let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5
+      if originClamped {
+        contentView.scroll(to: clamped)
+        reflectScrolledClipView(contentView)
+      }
+      if originClamped || (abs(prev.height - target.height) > 1.0 && cur.y > 0.5)
+        || (abs(prev.width - target.width) > 1.0 && cur.x > 0.5)
+      {
+        host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
+      }
     }
   }
 
@@ -410,6 +448,18 @@ extension SessionView {
   func enqueueMacScroll(_ scroll: SceneScrollView, allowQuiet: Bool, interactive: Bool) {
     let id = scroll.nodeId
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
+    // If the currently hovered node lives inside this scroll container, deliver `hover-leave`
+    // before scrolling recycles/unmounts the row so app hover state never sticks (`Wave 5d Bug #6`).
+    if let hov = hoveredNode, let hovView = views[hov], hovView.isDescendant(of: scroll),
+      let session, let hNode = snapshot.node(hov),
+      (hNode.flags & SceneFlag.nativeHover) != 0,
+      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
+    {
+      hoveredNode = nil
+      let hTarget = ExactSceneTarget(
+        revision: snapshot.header.revision, node: hov, generation: hNode.generation)
+      _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
+    }
     let header = snapshot.header
     let axis = scroll.mainAxis()
     let offset = axis.offset

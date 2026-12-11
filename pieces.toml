@@ -378,6 +378,7 @@ grow = [
   [1, "Pump opt-in ibex-carrier inside SessionView.take() before exact_session_take so chained app.ts resources resolve immediately after async HTTP/timer deliveries (LLP 1208)."],
   [7, "Rearm wake via rearmWakeIfClock() after pumpIbexCarrier(self) inside SessionView.take() (avoiding a second #if CLOCK branch and rearming on guarded exits) so newly enabled timed tasks are armed even when no visible revision is produced (LLP 1208)."],
   [571, "Admit Heading nodes (preserving Heading weight when TextStyle.weight == 0 and matching non-TEXT_STYLES binary weight via Links.swift hooks), exact WhiteSpace modes 0..=4 in RowRasterPainter (pre-line collapsing, pre non-wrapping, Unicode-scalar CRLF normalization, clamped pre ellipsis), and remote HTTP images (kind == 0) in RowRasterHost with authored fit/scale keys, cache-hit + warm natural-size reporting, retained warm CGImages, deferred offscreen repaint flush + shared-key retry, viewport priority rebalancing, failure logging, RasterRowHostView extraction, row_raster hook split out of swift_hooks.rs, and post-decode bounded 503/429 retry honoring RFC 9110 Retry-After (LLP 1250.002, LLP 1240.005)."],
+  [28, "Register bundled custom font faces from plan families in apple/src/tier2_text.rs so Tier-2 CoreText shaping resolves app-bundled font files (Wave 5 macOS dogfood)."],
 ]
 
 [[piece]]
@@ -585,6 +586,7 @@ grow = [
   [13, "Add Worker::stop_and_join in engine/worker so WorkerSession joins the worker thread before dropping HostWake."],
   [8, "Allow arithmetic opcodes (Add/Sub/Mul/Div/Rem/Neg) in style ternary guards in core-plan/src/code.rs and re-export dialog_commands_required from core-link (Wave 4 macOS dogfood)."],
   [366, "Fix Engine/Layout/Plan P2/P3 bugs: row-pairs routing & transactional rollback, list prefix/suffix diffing, mutation Option failure reads, modal-escaping inert & back-guard resolution, rekeyed timer reschedule, split height preservation, Tier-2 inline run lifecycle & percent scaling, TerminalLayoutDriver forwarding & companion router reprojection, lifecycle retire_step/viewport accounting, Popover stacking, negative-wall time clamping, and length-prefixed TabBarItem specs."],
+  [34, "Wave 5 macOS dogfood engine fixes: alias MathOp/ViewportAxis in generated MATH_TABLE for min/max/clamp, apply text-transform in Tier-2 inline text and runs, admit non-field keydown handlers via FIELDKEY, and allow multi-run text children under keyed if/for regions."],
 ]
 
 [[piece]]
@@ -1353,6 +1355,7 @@ grow = [
   [78, "Expose AndroidFonts::faces, snap AndroidShaper::fallback font transitions onto UAX #29 grapheme boundaries, and use UTF-16 JNI NewString for supplementary scalars and emoji (P12, LLP 1236.000 D4)."],
   [129, "Resolve registered custom plan font stacks across CoreTextShaper and AndroidShaper in text/coretext and text/android (LLP 1019)."],
   [6, "Invoke session-owned Tier2Shaper instance methods via CallObjectMethodA in text/android/src/jni.rs (P12)."],
+  [104, "Load bundled custom font bytes via CTFont::from_bytes, CTFont::main_bundle_resources_dir, and Fonts::register_bundled_family in text/coretext (Wave 5 macOS dogfood)."],
 ]
 
 [[piece]]
@@ -1652,6 +1655,7 @@ grow = [
   [58, "Reconcile host/macos ceiling after Wave 3 macOS dogfood fixes (99adc0ea07) grew host/macos past 9648 lines."],
   [1072, "Fix 4 macOS AppKit P1 suites: incremental removal/recycle resets, hit-testing/modality/nowrap/dark-mode, IME pendingValue/take recovery, and ControlServer/Images/Wake/World/Video/Scroll/Toolbar/Transport/OriginStartup hardening (LLP 1252)."],
   [405, "Wave 4 macOS dogfood fixes: launch-dark text ink, NSFont.systemFontSize parity, default native button face, MacMaterialView backdrop order + z-index subview sorting, rounded multi-color border wedge clipping, SceneProgressView, showModal() dialog command bridging, background sheet scrim, muted unbezeled placeholders, async probe script stepping, and transport probe metrics (LLP 1252)."],
+  [318, "Wave 5 macOS dogfood fixes: MacControlServer non-blocking accept + NDJSON framing + scroll/url ops + socket cleanup on exit + Origin mounting, Origin refusal exit & feature clearing, horizontal scroll-snap + extent-shrink clamping + stale hover cleanup on scroll/RowRecycle, toolbar-covered hit testing + content-size preservation across toolbar attach/detach, Tier-1 multi-run text synthesis + block-link LinkText ink, video box chrome + AVAssetImageGenerator snapshot stills, clipped rounded background modal sheets, and hostless regressions (LLP 1252)."],
 ]
 
 [[piece]]

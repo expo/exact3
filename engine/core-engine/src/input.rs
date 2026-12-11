@@ -529,16 +529,11 @@ where
                 let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
-                let is_field = self.session.as_ref().is_some_and(|s| {
-                    self.view.sites.site(s.core(), id).is_some_and(|(_, site)| {
-                        site.node_type == exact_core_plan::vocab::NodeType::TextInput as u8
-                    })
-                });
                 let handler = self
                     .session
                     .as_ref()
                     .and_then(|s| s.handler(id, exact_plan::EventKind::Key));
-                let Some(handler_id) = handler.filter(|_| is_field) else {
+                let Some(handler_id) = handler else {
                     return Verdict::Dropped;
                 };
                 let Some((key, record)) = parse_keyboard_event(value) else {

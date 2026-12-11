@@ -95,6 +95,9 @@ final class Snapshot {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }
   func inert(_ id: UInt32) -> Bool { exact_snapshot_inert(raw, id) }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    exact_snapshot_accepts_target(raw, id, generation)
+  }
   func isAccessibilityHidden(_ id: UInt32) -> Bool {
     if inert(id) { return true }
     var at = Int64(id)

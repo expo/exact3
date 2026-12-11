@@ -925,3 +925,87 @@ fn macos_wave4_dogfood_regressions_hold() {
             .expect("mod style guard and bare hr must admit cleanly");
     assert!(emitted.contains("-exact-separator"));
 }
+
+#[test]
+fn macos_wave5_dogfood_regressions_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
+    let app = read("swift/App.swift");
+    let applier = read("swift/Applier.swift");
+    let control = read("swift/ControlServer.swift");
+    let dialogs = read("swift/Dialogs.swift");
+    let input = read("swift/Input.swift");
+    let origin = read("swift/OriginStartup.swift");
+    let scroll = read("swift/Scroll.swift");
+    let session = read("swift/SessionView.swift");
+    let snapshot = read("swift/Snapshot.swift");
+    let video = read("swift/VideoView.swift");
+    let build_rs = read("src/build.rs");
+
+    // 1. CSS `min()`/`max()`/`clamp()` alias `MathOp as Op, ViewportAxis as Axis` (no E0659).
+    let minmax_src = r#"component App:
+  view:
+    column width="min(90%, 600px)" max-width="clamp(200px, 80%, 720px)" height="max(100px, 50%)":
+      text "ok"
+"#;
+    let minmax_plan = contract::compile(minmax_src).expect("compile min/max/clamp contract");
+    let emitted_math =
+        exact_core_link::emit_native_with_colours(&minmax_plan, false, false, false, false, true)
+            .expect("emit min/max/clamp plan");
+    assert!(emitted_math.contains("MathOp as Op, ViewportAxis as Axis"));
+    assert!(emitted_math.contains("Op::Min"));
+    assert!(emitted_math.contains("Op::Max"));
+
+    // 2. MacControlServer clears inherited O_NONBLOCK on accept, slices NDJSON lines, supports
+    //    `scroll`/`url`, and cleans up its AF_UNIX socket on termination; Origin sessions mount it.
+    assert!(control.contains("F_SETFL, cflags & ~O_NONBLOCK"));
+    assert!(control.contains("requestBytes.firstIndex(of: 0x0A)"));
+    assert!(control.contains("case \"scroll\":"));
+    assert!(control.contains("case \"url\":"));
+    assert!(app.contains("func applicationWillTerminate(_ notification: Notification)"));
+    assert!(session.contains("func teardownForTermination()"));
+    assert!(session.contains("stopMacControlServer(self)"));
+    assert!(session.contains("startMacControlServerIfRequested(self)"));
+
+    // 3. Origin refusal reporting exits cleanly instead of hanging, leaves directory creation to
+    //    `exact_origin_begin`, and clears non-Origin `SelectedPlan` features when Origin is active.
+    assert!(origin.contains("hostView.presentRefusal("));
+    assert!(!origin.contains("createDirectory(atPath: dir, withIntermediateDirectories: true)"));
+    assert!(build_rs.contains("if origin_envelope.is_some() {"));
+
+    // 4. Horizontal scroll-snap (`SnapPort`/`SnapArea`), scroll extent clamp/resync, and
+    //    stale hover-leave cleanup before scrolling or RowRecycle view reuse.
+    assert!(scroll.contains("func finishScrollSettle()"));
+    assert!(scroll.contains("let snapped = snapMacScrollTarget(host, nodeId, self, cur)"));
+    assert!(scroll.contains("let maxX = max(0, target.width - port.width)"));
+    assert!(scroll.contains(
+        "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
+    ));
+    assert!(scroll.contains("hovView.isDescendant(of: scroll)"));
+    assert!(applier.contains("appRowRecycleContainsOld(recyclePlan, hov)"));
+
+    // 5. Toolbar-covered header buttons stay hit-testable via `Snapshot.acceptsTarget`, and
+    //    attaching/detaching `win.toolbar` preserves `SessionView` content size.
+    assert!(snapshot.contains("func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool"));
+    assert!(input.contains("snapshot.acceptsTarget(id, generation: node.generation)"));
+    let mut sel_all = select_for_plan(&minmax_plan, &MacosAppConfig::defaults_for("links"), false);
+    sel_all.nav_chrome = true;
+    sel_all.native_hints = true;
+    sel_all.snap = true;
+    sel_all.scroll = true;
+    sel_all.video = true;
+    let links_all = emit_links(&sel_all).1;
+    assert!(links_all.contains("win.setContentSize(prevSize)"));
+    assert!(links_all.contains("func snapMacScrollTarget("));
+    assert!(links_all.contains("(view as? SceneVideoView)?.prepareForSnapshot()"));
+
+    // 6. Tier-1 multi-run fallback text, block-link default LinkText ink, video box paint +
+    //    AVAssetImageGenerator snapshot stills, and clipped rounded background modal sheets.
+    assert!(applier.contains("let rawText = snapshot.text(id)"));
+    assert!(applier.contains("let isInsideLink: Bool = {"));
+    assert!(applier.contains("let defaultLinkLight: UInt32 = 0x0066_CCFF"));
+    assert!(video.contains("private func applyBoxChrome()"));
+    assert!(video.contains("AVAssetImageGenerator(asset: asset)"));
+    assert!(dialogs.contains("let shadowHost = NSView(frame: cardFrame)"));
+    assert!(dialogs.contains("content.layer?.masksToBounds = true"));
+}
