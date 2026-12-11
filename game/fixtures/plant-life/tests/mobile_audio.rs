@@ -102,83 +102,80 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         "paused Plant Life audio must fade to silence"
     );
     audio.set_pause_bit(PAUSE_OS_AUDIO, false);
+    assert_eq!(
+        audio.render_planar_realtime(&mut left, &mut right, 48_000),
+        0
+    );
+    assert!(left.iter().any(|s| s.abs() > 1e-3), "watering must resume");
 
-    // Hardware route change to 44_100 Hz triggers mismatch, clean reconfigure, and fresh audio.
+    // A callback at the new hardware rate must request reconfiguration and write silence.
     assert_eq!(
         audio.render_planar_realtime(&mut left, &mut right, 44_100),
         44_100
     );
+    assert!(left.iter().chain(&right).all(|&s| s == 0.0));
     audio.configure(44_100).expect("reconfigure 44.1 kHz");
     assert_eq!(audio.active_sample_rate(), 44_100);
 
-    // The starting plot is within reach of the barrel. A second refill would find a full can.
-    assert_eq!(advance(Some("refill"), 6).water, balance::WATER);
-    let mut peak_44k = 0.0f32;
-    for _ in 0..6 {
-        assert_eq!(
-            audio.render_planar_realtime(&mut left, &mut right, 44_100),
-            0
-        );
-        for (&l, &r) in left.iter().zip(right.iter()) {
-            assert!(l.is_finite() && r.is_finite());
-            peak_44k = peak_44k.max(l.abs()).max(r.abs());
+    let mut planar_peaks = |blocks| {
+        assert_eq!(audio.pause_bits(), 0, "measure cues only while playing");
+        let mut peaks = [0.0_f32; 2];
+        for _ in 0..blocks {
+            left.fill(f32::NAN);
+            right.fill(f32::NAN);
+            assert_eq!(
+                audio.render_planar_realtime(&mut left, &mut right, 44_100),
+                0
+            );
+            for (peak, channel) in peaks.iter_mut().zip([&left, &right]) {
+                for &sample in channel {
+                    assert!(sample.is_finite());
+                    *peak = peak.max(sample.abs());
+                }
+            }
         }
-    }
-    assert!(
-        peak_44k > 1e-3,
-        "expected audible Plant Life audio after 44.1 kHz route switch, peak={peak_44k}"
-    );
+        peaks
+    };
+    let assert_audible = |peaks: [f32; 2], cue: &str| {
+        assert!(
+            peaks.iter().all(|&p| p > 1e-3),
+            "expected {cue} in both channels, peaks={peaks:?}"
+        );
+    };
 
-    // Same-rate reconnect (44_100 -> 44_100) must reopen Sound with fresh History and stay audible.
-    audio
-        .configure(44_100)
-        .expect("same-rate reconnect 44.1 kHz");
-    // Let the watered carrot ripen, then harvest it.
-    advance(Some("away 20"), 2);
-    assert_eq!(advance(Some("act"), 6).bag, 1);
-    let mut peak_reconnect = 0.0f32;
-    for _ in 0..6 {
-        assert_eq!(
-            audio.render_planar_realtime(&mut left, &mut right, 44_100),
-            0
-        );
-        for (&l, &r) in left.iter().zip(right.iter()) {
-            assert!(l.is_finite() && r.is_finite());
-            peak_reconnect = peak_reconnect.max(l.abs()).max(r.abs());
-        }
-    }
-    assert!(
-        peak_reconnect > 1e-3,
-        "expected audible Plant Life audio after same-rate reconnect, peak={peak_reconnect}"
+    // The starting plot is within reach of the barrel.
+    advance(None, 6);
+    assert_eq!(
+        planar_peaks(6),
+        [0.0; 2],
+        "watering leaked across the rate change"
     );
+    assert_eq!(advance(Some("refill"), 6).water, balance::WATER);
+    assert_audible(planar_peaks(6), "refill after the rate change");
+
+    // Ripen the carrot. The full can makes a second refill a silent control
+    // before the harvest, even though the first refill was still playing.
+    audio.configure(44_100).expect("same-rate reconnect");
+    advance(Some("away 20"), 2);
+    advance(Some("refill"), 4);
+    assert_eq!(planar_peaks(6), [0.0; 2], "refill heard after reconnect");
+    assert_eq!(advance(Some("act"), 6).bag, 1);
+    assert_audible(planar_peaks(6), "harvest after same-rate reconnect");
 
     // Drop a real sale cue while the ring is full. Empty batches alone
     // would leave no gap in the audio command sequence.
     advance(None, MAX_HANDOFF_BATCHES);
     assert!(advance(Some("sell_all"), 8).earned > 0);
-    for _ in 0..16 {
-        assert_eq!(
-            audio.render_planar_realtime(&mut left, &mut right, 44_100),
-            0
-        );
-    }
-    assert_eq!(advance(Some("buy 0"), 2).held, Some(0));
-    assert_eq!(advance(Some("act"), 6).held, None);
-    let mut peak_after_drop = 0.0f32;
-    for _ in 0..8 {
-        assert_eq!(
-            audio.render_planar_realtime(&mut left, &mut right, 44_100),
-            0
-        );
-        for (&l, &r) in left.iter().zip(right.iter()) {
-            assert!(l.is_finite() && r.is_finite());
-            peak_after_drop = peak_after_drop.max(l.abs()).max(r.abs());
-        }
-    }
-    assert!(
-        peak_after_drop > 1e-3,
-        "expected audible Plant Life audio after full-ring drop, peak={peak_after_drop}"
+    planar_peaks(8); // Drain the tail of the harvest.
+    assert_eq!(planar_peaks(8), [0.0; 2], "expected silence after the drop");
+    assert_eq!(advance(Some("buy 0"), 6).held, Some(0));
+    assert_eq!(
+        planar_peaks(6),
+        [0.0; 2],
+        "expected silence before planting"
     );
+    assert_eq!(advance(Some("act"), 6).held, None);
+    assert_audible(planar_peaks(8), "planting after full-ring drop");
 }
 
 #[cfg(not(target_os = "android"))]
