@@ -1,0 +1,943 @@
+// Fieldbook: a native macOS workbench built with Exact 3.
+// 3-pane workspace with folder & tag filtering, live search, native editing,
+// Markdown preview, modal creation sheet, delete confirmation alert,
+// adaptive Light/Dark Mode, and a live Pomodoro focus timer.
+
+type Entry = {
+  id: number,
+  title: string,
+  body: string,
+  folder: string,
+  tags: string,
+  pinned: bool,
+  done: bool,
+}
+
+type FolderItem = {
+  id: string,
+  label: string,
+}
+
+fn initialEntries() -> Entry[]:
+  [
+    Entry(
+      id=1,
+      title="Welcome to Fieldbook on Exact 3",
+      body="Fieldbook is a native macOS AppKit app compiled from a single Contract source.\n\nTry these things:\n- Switch folders in the sidebar or search live across titles, bodies, and tags.\n- Click **Preview** in the toolbar to render formatted Markdown, or edit directly in the native TextKit 2 editor.\n- Start the **Focus Sprint** timer in the bottom-left corner and watch the live progress bar.\n- Click **+** to open a native modal sheet, or the trash icon for a native macOS alert.\n- Toggle macOS Light and Dark Mode to see adaptive `light-dark()` colors update live.",
+      folder="inbox",
+      tags="exact3, macos, guide",
+      pinned=true,
+      done=false
+    ),
+    Entry(
+      id=2,
+      title="Architecture Notes: Native AppKit Host",
+      body="## Key Performance Invariants\n\n1. Retained scene in Rust (`exact-scene`) with one typed door for completions.\n2. Layer-backed `NSView`s with `wantsUpdateLayer = true` for zero backing bitmaps on boxes.\n3. Single viewport `NSTrackingArea` for hover and cursor updates.\n4. Lazy `nextKeyView` Tab-loop rebuilds only when focus traversal is requested.\n5. CoreText measurement and native TextKit 2 multiline editing.",
+      folder="work",
+      tags="architecture, appkit, perf",
+      pinned=true,
+      done=false
+    ),
+    Entry(
+      id=3,
+      title="Release Checklist — macOS Dogfood",
+      body="### Verification Pass\n\n- Check launch appearance in both Light and Dark Mode.\n- Verify native text selection, Undo (`Cmd+Z`), and Copy/Paste.\n- Resize the window down to minimum bounds (`820x540`) and back up.\n- Test modal sheet dismissal via Cancel and Create Note.\n- Confirm `progress` bar and 1 Hz clock ticks stay crisp.",
+      folder="work",
+      tags="release, qa, checklist",
+      pinned=false,
+      done=false
+    ),
+    Entry(
+      id=4,
+      title="Weekend Prototype Ideas",
+      body="- Keyboard-first local bookmark & snippet launcher.\n- Split-pane Contract inspector with live scene tree metrics.\n- 10,000-row virtualized log viewer benchmarking 120 Hz ProMotion scrolling.\n- Minimalist audio scratchpad with waveform canvas.",
+      folder="ideas",
+      tags="prototypes, experiments",
+      pinned=false,
+      done=false
+    ),
+    Entry(
+      id=5,
+      title="Daily Log — First Native Build",
+      body="Built and launched directly from `origin/main` using `exact build macos --release`.\n\nWindow startup is instantaneous, typography uses native macOS system fonts via CoreText, and SVG icons render cleanly at Retina scale.",
+      folder="journal",
+      tags="log, milestone",
+      pinned=false,
+      done=false
+    ),
+    Entry(
+      id=6,
+      title="Typography & Spacing Notes",
+      body="Keep desktop density crisp:\n\n- Sidebar width: `228pt` with subtle warm/cool surface separation.\n- Note list column: `310pt` with 2-line body snippets and folder badges.\n- Editor pane: generous horizontal breathing room (`28pt`) and `22px` line height for comfortable reading.",
+      folder="ideas",
+      tags="design, typography",
+      pinned=false,
+      done=false
+    ),
+    Entry(
+      id=7,
+      title="Completed: Initial AppKit Bring-Up",
+      body="Slices 1a, 1b, 1c, 2, and 3 are landed and hardware-verified on Apple Silicon.",
+      folder="work",
+      tags="shipped, archive",
+      pinned=false,
+      done=true
+    ),
+  ]
+
+fn folders() -> FolderItem[]:
+  [
+    FolderItem(id="all", label="All Notes"),
+    FolderItem(id="pinned", label="Pinned"),
+    FolderItem(id="inbox", label="Inbox"),
+    FolderItem(id="work", label="Work"),
+    FolderItem(id="ideas", label="Ideas"),
+    FolderItem(id="journal", label="Journal"),
+    FolderItem(id="done", label="Archive"),
+  ]
+
+fn folderLabel(id: string) -> string:
+  id == "work" ? "Work" : id == "ideas" ? "Ideas" : id == "journal" ? "Journal" : id == "done" ? "Archive" : id == "pinned" ? "Pinned" : id == "all" ? "All Notes" : "Inbox"
+
+fn matchesFolder(e: Entry, f: string) -> bool:
+  f == "all" ? !e.done : f == "pinned" ? (e.pinned && !e.done) : f == "done" ? e.done : (!e.done && e.folder == f)
+
+fn matchesQuery(e: Entry, q: string) -> bool:
+  q.trim() == "" || e.title.toLowerCase().includes(q.trim().toLowerCase()) || e.body.toLowerCase().includes(q.trim().toLowerCase()) || e.tags.toLowerCase().includes(q.trim().toLowerCase())
+
+fn folderCount(xs: Entry[], f: string) -> number:
+  xs.filter(e => matchesFolder(e, f)).length
+
+fn snippet(body: string) -> string:
+  body.trim() == "" ? "No content yet." : body.trim().length > 84 ? `${body.trim().slice(0, 84)}…` : body.trim()
+
+fn wordCount(s: string) -> number:
+  s.trim() == "" ? 0 : s.trim().slice(0, 8192).split(" ").slice(0, 4096).filter(w => w.trim() != "").length
+
+fn formatTimer(secs: number) -> string:
+  let mins = floor(secs / 60)
+  let rem = secs - mins * 60
+  let mStr = mins < 10 ? `0${mins}` : `${mins}`
+  let sStr = rem < 10 ? `0${rem}` : `${rem}`
+  `${mStr}:${sStr}`
+
+fn formatProgress(secs: number, total: number) -> string:
+  total <= 0 ? "0" : `${(total - secs) / total}`
+
+type PreviewLine = {
+  idx: number,
+  kind: string,
+  marker: string,
+  text: string,
+}
+
+fn parsePreviewLine(raw: string, i: number) -> PreviewLine:
+  let s = raw.trim()
+  s == "" ? PreviewLine(idx=i, kind="blank", marker="", text="") : s.startsWith("### ") ? PreviewLine(idx=i, kind="h3", marker="", text=s.slice(4)) : s.startsWith("## ") ? PreviewLine(idx=i, kind="h2", marker="", text=s.slice(3)) : s.startsWith("# ") ? PreviewLine(idx=i, kind="h1", marker="", text=s.slice(2)) : (s.startsWith("- ") || s.startsWith("* ")) ? PreviewLine(idx=i, kind="bullet", marker="•", text=s.slice(2)) : (s.startsWith("1. ") || s.startsWith("2. ") || s.startsWith("3. ") || s.startsWith("4. ") || s.startsWith("5. ") || s.startsWith("6. ") || s.startsWith("7. ") || s.startsWith("8. ") || s.startsWith("9. ")) ? PreviewLine(idx=i, kind="numbered", marker=s.slice(0, 2), text=s.slice(3)) : PreviewLine(idx=i, kind="p", marker="", text=s)
+
+fn previewLines(body: string) -> PreviewLine[]:
+  body.trim() == "" ? [] : body.slice(0, 8192).split("\n").slice(0, 256).map((line, i) => parsePreviewLine(line, i))
+
+fn firstEntryId(xs: Entry[]) -> number:
+  match first(xs) {
+    case some(e) => e.id,
+    case none => 0,
+  }
+
+fn findEntry(xs: Entry[], id: number) -> Entry?:
+  first(xs.filter(e => e.id == id))
+
+fn hasEntry(xs: Entry[], id: number) -> bool:
+  xs.filter(e => e.id == id).length > 0
+
+fn sortEntries(xs: Entry[]) -> Entry[]:
+  xs.filter(e => e.pinned).concat(xs.filter(e => !e.pinned))
+
+component Fieldbook:
+  state entries = initialEntries()
+  state nextId = 8
+  state activeFolder = "all"
+  state query = ""
+  state selectedId = 1
+  state previewMode = false
+  state statusNote = "Ready"
+
+  // New-note modal state
+  state newTitle = ""
+  state newFolder = "inbox"
+  state newTags = ""
+
+  // Focus timer state (25m focus / 5m short / 15m long)
+  state timerMode = "focus"
+  state timerTotal = 1500
+  state timerLeft = 1500
+  state timerRunning = false
+  state sessionsDone = 0
+
+  derive visible = sortEntries(entries.filter(e => matchesFolder(e, activeFolder) && matchesQuery(e, query)))
+  derive activeId = hasEntry(visible, selectedId) ? selectedId : firstEntryId(visible)
+  derive currentEntry = findEntry(entries, activeId)
+  derive hasSelection = activeId != 0
+  derive currentTitle = match currentEntry { case some(e) => e.title, case none => "" }
+  derive currentBody = match currentEntry { case some(e) => e.body, case none => "" }
+  derive currentFolder = match currentEntry { case some(e) => e.folder, case none => "inbox" }
+  derive currentTags = match currentEntry { case some(e) => e.tags, case none => "" }
+  derive currentPinned = match currentEntry { case some(e) => e.pinned, case none => false }
+  derive currentDone = match currentEntry { case some(e) => e.done, case none => false }
+  derive words = wordCount(currentBody)
+  derive chars = currentBody.length
+
+  task clockTick mount:
+    every(1000, tickTimer)
+
+  action tickTimer:
+    if timerRunning:
+      if timerLeft > 1:
+        timerLeft = timerLeft - 1
+      else:
+        timerRunning = false
+        if timerMode == "focus":
+          sessionsDone = sessionsDone + 1
+          timerMode = "short"
+          timerTotal = 300
+          timerLeft = 300
+          statusNote = "Focus sprint complete — 5 min break ready."
+        else:
+          timerMode = "focus"
+          timerTotal = 1500
+          timerLeft = 1500
+          statusNote = "Break complete — ready for another sprint."
+
+  action toggleTimer:
+    timerRunning = !timerRunning
+
+  action resetTimer:
+    timerRunning = false
+    timerLeft = timerTotal
+
+  action setTimerMode(mode: string):
+    let nextTotal = mode == "focus" ? 1500 : mode == "short" ? 300 : 900
+    timerRunning = false
+    timerMode = mode
+    timerTotal = nextTotal
+    timerLeft = nextTotal
+
+  action pickFolder(id: string):
+    activeFolder = id
+    statusNote = `Viewing ${folderLabel(id)}`
+
+  action setQuery(v: string):
+    query = v
+
+  action clearQuery:
+    query = ""
+
+  action selectEntry(id: number):
+    selectedId = id
+    statusNote = ""
+
+  action editTitle(v: string):
+    let target = activeId
+    entries = entries.map(e => e.id == target ? e with { title: v } : e)
+    statusNote = "Edited title"
+
+  action editBody(v: string):
+    let target = activeId
+    entries = entries.map(e => e.id == target ? e with { body: v } : e)
+    statusNote = "Edited"
+
+  action editTags(v: string):
+    let target = activeId
+    entries = entries.map(e => e.id == target ? e with { tags: v } : e)
+    statusNote = "Updated tags"
+
+  action setEntryFolder(f: string):
+    let target = activeId
+    entries = entries.map(e => e.id == target ? e with { folder: f } : e)
+    statusNote = `Moved to ${folderLabel(f)}`
+
+  action togglePinned:
+    if activeId != 0:
+      let target = activeId
+      let nextPinned = !currentPinned
+      entries = entries.map(e => e.id == target ? e with { pinned: nextPinned } : e)
+      statusNote = nextPinned ? "Pinned to top" : "Unpinned"
+
+  action toggleDone:
+    if activeId != 0:
+      let target = activeId
+      let nextDone = !currentDone
+      entries = entries.map(e => e.id == target ? e with { done: nextDone } : e)
+      statusNote = nextDone ? "Moved to Archive" : "Restored from Archive"
+
+  action togglePreview:
+    previewMode = !previewMode
+
+  action openNewSheet:
+    newTitle = ""
+    newFolder = (activeFolder == "work" || activeFolder == "ideas" || activeFolder == "journal") ? activeFolder : "inbox"
+    newTags = ""
+    showModal("new-entry-sheet")
+
+  action setNewTitle(v: string):
+    newTitle = v
+
+  action setNewFolder(f: string):
+    newFolder = f
+
+  action setNewTags(v: string):
+    newTags = v
+
+  action createEntry:
+    let cleanTitle = newTitle.trim() == "" ? "Untitled Note" : newTitle.trim()
+    let id = nextId
+    let item = Entry(
+      id=id,
+      title=cleanTitle,
+      body="",
+      folder=newFolder,
+      tags=newTags.trim(),
+      pinned=false,
+      done=false
+    )
+    entries = [item].concat(entries)
+    nextId = id + 1
+    selectedId = id
+    activeFolder = activeFolder == "done" ? "all" : activeFolder
+    previewMode = false
+    statusNote = `Created "${cleanTitle}"`
+    close("new-entry-sheet")
+
+  action duplicateCurrent:
+    if activeId != 0:
+      let id = nextId
+      let copy = Entry(
+        id=id,
+        title=`${currentTitle} (Copy)`,
+        body=currentBody,
+        folder=currentFolder,
+        tags=currentTags,
+        pinned=false,
+        done=currentDone
+      )
+      entries = [copy].concat(entries)
+      nextId = id + 1
+      selectedId = id
+      statusNote = "Duplicated note"
+
+  action askDelete:
+    if activeId != 0:
+      showModal("delete-confirm")
+
+  action confirmDelete:
+    if activeId != 0:
+      let target = activeId
+      entries = entries.filter(e => e.id != target)
+      selectedId = 0
+      statusNote = "Deleted note"
+
+  view:
+    row(
+      width="100%", height="100%",
+      background-color="light-dark(#F5F4F0, #16171A)",
+      color="light-dark(#1C1B19, #ECEBE6)",
+      testId="fieldbook-root"
+    ):
+      // ── Column 1: Sidebar ────────────────────────────────────────────────
+      column(
+        width=216, height="100%", flex-shrink=0, box-sizing="border-box",
+        background-color="light-dark(#ECEAE4, #1C1E22)",
+        border-right-width=1, border-right-style="solid",
+        border-right-color="light-dark(#DFDCD4, #2B2E35)",
+        padding="16px 12px 14px 12px",
+        gap=12,
+        testId="sidebar"
+      ):
+        row(align-items="center", justify-content="space-between", padding="2px 6px"):
+          column(gap=1):
+            text("Fieldbook", font-size=16, font-weight=700, color="light-dark(#181715, #F4F3EF)")
+            text("Exact 3 · macOS", font-size=11, color="light-dark(#76726A, #8C9099)")
+          button(
+            press=openNewSheet, appearance="none",
+            width=28, height=28, border-radius=7,
+            background-color="light-dark(#1F6FEB, #2F81F7)",
+            color="light-dark(#FFFFFF, #FFFFFF)",
+            display="flex", align-items="center", justify-content="center",
+            -exact-menu="file", aria-keyshortcuts="Meta+N",
+            aria-label="New Note", testId="new-note-btn"
+          ):
+            FolderIcon(name="plus", size=15)
+
+        column(gap=2, flex=1):
+          text("LIBRARY", font-size=10, font-weight=700, color="light-dark(#868178, #787C86)", padding="4px 8px")
+          for f in folders() key=f.id:
+            button(
+              press=pickFolder(f.id), appearance="none",
+              width="100%", height=32, padding="0px 8px", border-radius=7, box-sizing="border-box",
+              background-color=(activeFolder == f.id ? "light-dark(#DDD9CE, #2A2E37)" : "transparent"),
+              color=(activeFolder == f.id ? "light-dark(#161513, #FFFFFF)" : "light-dark(#44413B, #B4B8C2)"),
+              display="flex", flex-direction="row", align-items="center", justify-content="space-between",
+              testId=`folder-${f.id}`
+            ):
+              row(align-items="center", gap=8):
+                if f.id == "all":
+                  FolderIcon(name="all", size=14)
+                elif f.id == "pinned":
+                  FolderIcon(name="pinned", size=14)
+                elif f.id == "inbox":
+                  FolderIcon(name="inbox", size=14)
+                elif f.id == "work":
+                  FolderIcon(name="work", size=14)
+                elif f.id == "ideas":
+                  FolderIcon(name="ideas", size=14)
+                elif f.id == "journal":
+                  FolderIcon(name="journal", size=14)
+                else:
+                  FolderIcon(name="done", size=14)
+                text(f.label, font-size=13, font-weight=(activeFolder == f.id ? 600 : 500))
+              text(
+                `${folderCount(entries, f.id)}`,
+                font-size=11, font-weight=600,
+                color=(activeFolder == f.id ? "light-dark(#3A3732, #D8DCE6)" : "light-dark(#8A857C, #727680)")
+              )
+
+        // Focus timer widget pinned to bottom of sidebar
+        column(
+          padding="12px", border-radius=10, gap=8,
+          background-color="light-dark(#FFFFFF, #23262C)",
+          border-width=1, border-style="solid",
+          border-color="light-dark(#E2DFD7, #323640)",
+          testId="focus-timer"
+        ):
+          row(align-items="center", justify-content="space-between"):
+            text(
+              timerMode == "focus" ? "FOCUS SPRINT" : timerMode == "short" ? "SHORT BREAK" : "LONG BREAK",
+              font-size=10, font-weight=700,
+              color=(timerRunning ? "light-dark(#1F6FEB, #58A6FF)" : "light-dark(#7C776E, #8C9099)")
+            )
+            text(
+              `${sessionsDone} done`,
+              font-size=10, font-weight=600,
+              color="light-dark(#7C776E, #8C9099)",
+              testId="sessions-done"
+            )
+
+          text(
+            formatTimer(timerLeft),
+            font-size=28, font-weight=700,
+            color="light-dark(#161513, #F5F6F8)",
+            testId="timer-display"
+          )
+
+          progress(
+            value=formatProgress(timerLeft, timerTotal),
+            width="100%", height=6,
+            aria-label="Focus sprint progress"
+          )
+
+          row(gap=6):
+            button(
+              press=toggleTimer, appearance="none", flex=1, height=28, border-radius=6,
+              background-color=(timerRunning ? "light-dark(#D97706, #D97706)" : "light-dark(#1F6FEB, #2F81F7)"),
+              color="light-dark(#FFFFFF, #FFFFFF)",
+              display="flex", align-items="center", justify-content="center", gap=5,
+              -exact-menu="view", aria-keyshortcuts="Meta+T", aria-label="Start / Pause Timer",
+              testId="timer-toggle"
+            ):
+              if timerRunning:
+                FolderIcon(name="pause", size=12)
+              else:
+                FolderIcon(name="play", size=12)
+              text(timerRunning ? "Pause" : "Start", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #FFFFFF)")
+            button(
+              press=resetTimer, appearance="none", width=30, height=28, border-radius=6,
+              background-color="light-dark(#F0EEE8, #2E323B)",
+              color="light-dark(#44413B, #C8CCD6)",
+              display="flex", align-items="center", justify-content="center",
+              -exact-menu="view", aria-keyshortcuts="Meta+Shift+R",
+              aria-label="Reset Timer", testId="timer-reset"
+            ):
+              FolderIcon(name="reset", size=13)
+
+          row(gap=4):
+            button(
+              press=setTimerMode("focus"), appearance="none", flex=1, height=22, border-radius=5,
+              background-color=(timerMode == "focus" ? "light-dark(#E5E2D9, #343944)" : "transparent"),
+              color="light-dark(#55514A, #B4B8C2)",
+              display="flex", align-items="center", justify-content="center",
+              testId="mode-focus"
+            ):
+              text("25m", font-size=11, font-weight=600)
+            button(
+              press=setTimerMode("short"), appearance="none", flex=1, height=22, border-radius=5,
+              background-color=(timerMode == "short" ? "light-dark(#E5E2D9, #343944)" : "transparent"),
+              color="light-dark(#55514A, #B4B8C2)",
+              display="flex", align-items="center", justify-content="center",
+              testId="mode-short"
+            ):
+              text("5m", font-size=11, font-weight=600)
+            button(
+              press=setTimerMode("long"), appearance="none", flex=1, height=22, border-radius=5,
+              background-color=(timerMode == "long" ? "light-dark(#E5E2D9, #343944)" : "transparent"),
+              color="light-dark(#55514A, #B4B8C2)",
+              display="flex", align-items="center", justify-content="center",
+              testId="mode-long"
+            ):
+              text("15m", font-size=11, font-weight=600)
+
+      // ── Column 2: Note List ──────────────────────────────────────────────
+      column(
+        width=280, height="100%", flex-shrink=0,
+        background-color="light-dark(#F8F7F4, #191B1F)",
+        border-right-width=1, border-right-style="solid",
+        border-right-color="light-dark(#E3E0D8, #2B2E35)",
+        testId="note-list-pane"
+      ):
+        column(
+          padding="14px 12px 10px 12px", gap=8,
+          border-bottom-width=1, border-bottom-style="solid",
+          border-bottom-color="light-dark(#E7E4DC, #272A31)"
+        ):
+          row(align-items="center", justify-content="space-between"):
+            text(folderLabel(activeFolder), font-size=15, font-weight=700)
+            text(
+              `${visible.length} ${visible.length == 1 ? "note" : "notes"}`,
+              font-size=12, color="light-dark(#7C776E, #8A8E99)"
+            )
+          row(gap=6, align-items="center"):
+            input(
+              type="search", value=query, input=setQuery,
+              placeholder="Search title, body, tags…",
+              aria-label="Search notes",
+              flex=1, height=30, padding="0px 10px",
+              border-radius=7, border-width=1, border-style="solid",
+              border-color="light-dark(#DCD9D0, #323640)",
+              background-color="light-dark(#FFFFFF, #22252C)",
+              font-size=13,
+              testId="search-input"
+            )
+            if query != "":
+              button(
+                press=clearQuery, appearance="none",
+                height=28, padding="0px 8px", border-radius=6,
+                background-color="light-dark(#E6E3DB, #2D313A)",
+                color="light-dark(#3E3B35, #D0D4DD)",
+                display="flex", align-items="center",
+                testId="clear-search"
+              ):
+                text("Clear", font-size=11, font-weight=600)
+
+        if visible.length == 0:
+          column(flex=1, padding=24, gap=10, align-items="center", justify-content="center", testId="empty-list"):
+            text("No matching notes", font-size=14, font-weight=600, color="light-dark(#2C2A26, #E4E6EC)")
+            text(
+              "Try clearing your search, switching folders, or creating a new note.",
+              font-size=12, line-height="17px", text-align="center",
+              color="light-dark(#7A756D, #8A8E99)"
+            )
+            button(
+              press=openNewSheet, appearance="none",
+              height=30, padding="0px 12px", border-radius=7,
+              background-color="light-dark(#1F6FEB, #2F81F7)",
+              color="light-dark(#FFFFFF, #FFFFFF)",
+              display="flex", align-items="center",
+              testId="empty-new-btn"
+            ):
+              text("New Note", font-size=12, font-weight=600, color="light-dark(#FFFFFF, #FFFFFF)")
+        else:
+          scroll(flex=1, width="100%", testId="notes-scroll"):
+            column(padding="8px", gap=4):
+              for n in visible key=n.id:
+                button(
+                  press=selectEntry(n.id), appearance="none",
+                  width="100%", padding="10px 11px", border-radius=8, box-sizing="border-box",
+                  background-color=(n.id == activeId ? "light-dark(#FFFFFF, #252932)" : "transparent"),
+                  border-width=1, border-style="solid",
+                  border-color=(n.id == activeId ? "light-dark(#D6D2C7, #3A404D)" : "transparent"),
+                  display="flex", flex-direction="column", align-items="stretch", gap=4,
+                  text-align="start",
+                  testId=`note-row-${n.id}`
+                ):
+                  row(align-items="center", justify-content="space-between", gap=6):
+                    text(
+                      n.title == "" ? "Untitled Note" : n.title,
+                      font-size=13, font-weight=600,
+                      color="light-dark(#181715, #F4F5F7)",
+                      line-clamp=1, overflow="hidden", flex=1
+                    )
+                    if n.pinned:
+                      text(
+                        "PIN",
+                        font-size=9, font-weight=700,
+                        padding="2px 5px", border-radius=4,
+                        background-color="light-dark(#E5EEFF, #1E3252)",
+                        color="light-dark(#1D4ED8, #79B8FF)"
+                      )
+                  text(
+                    snippet(n.body),
+                    font-size=12, line-height="16px",
+                    color="light-dark(#6C6860, #969BA6)",
+                    line-clamp=2, overflow="hidden"
+                  )
+                  row(align-items="center", gap=6, margin-top=2):
+                    text(
+                      folderLabel(n.folder),
+                      font-size=10, font-weight=600,
+                      padding="1px 6px", border-radius=4,
+                      background-color="light-dark(#EDEAE2, #2C303A)",
+                      color="light-dark(#5C5850, #B4B8C2)"
+                    )
+                    if n.tags != "":
+                      text(
+                        n.tags,
+                        font-size=10,
+                        color="light-dark(#8A857C, #7C818C)",
+                        line-clamp=1, overflow="hidden", flex=1
+                      )
+
+      // ── Column 3: Editor / Inspector ─────────────────────────────────────
+      column(
+        flex=1, height="100%",
+        background-color="light-dark(#FFFFFF, #141619)",
+        testId="editor-pane"
+      ):
+        if !hasSelection:
+          column(flex=1, align-items="center", justify-content="center", gap=12, padding=36, testId="empty-editor"):
+            text("No note selected", font-size=18, font-weight=700, color="light-dark(#181715, #F4F5F7)")
+            text(
+              "Pick another folder or create a new note to start writing.",
+              font-size=13, color="light-dark(#7A756D, #8A8E99)"
+            )
+            button(
+              press=openNewSheet, appearance="none",
+              height=34, padding="0px 14px", border-radius=8,
+              background-color="light-dark(#1F6FEB, #2F81F7)",
+              color="light-dark(#FFFFFF, #FFFFFF)",
+              display="flex", align-items="center", gap=6
+            ):
+              FolderIcon(name="plus", size=14)
+              text("New Note", font-size=13, font-weight=600, color="light-dark(#FFFFFF, #FFFFFF)")
+        else:
+          // Editor toolbar
+          row(
+            height=50, padding="0px 16px", align-items="center", justify-content="space-between",
+            border-bottom-width=1, border-bottom-style="solid",
+            border-bottom-color="light-dark(#ECEAE2, #252830)",
+            gap=8
+          ):
+            row(align-items="center", gap=5, flex-shrink=0):
+              for fId in ["inbox", "work", "ideas", "journal"] key=fId:
+                button(
+                  press=setEntryFolder(fId), appearance="none", flex-shrink=0,
+                  height=26, padding="0px 10px", border-radius=6,
+                  background-color=(currentFolder == fId ? "light-dark(#1F6FEB, #2F81F7)" : "light-dark(#F2F0EA, #23262E)"),
+                  color=(currentFolder == fId ? "light-dark(#FFFFFF, #FFFFFF)" : "light-dark(#4F4C45, #B4B8C2)"),
+                  display="flex", align-items="center",
+                  testId=`assign-folder-${fId}`
+                ):
+                  text(folderLabel(fId), font-size=11, font-weight=600, white-space="nowrap")
+
+            row(align-items="center", gap=5, flex-shrink=0):
+              button(
+                press=togglePinned, appearance="none", flex-shrink=0,
+                height=28, padding="0px 10px", border-radius=6,
+                background-color=(currentPinned ? "light-dark(#E5EEFF, #1E3252)" : "light-dark(#F2F0EA, #23262E)"),
+                color=(currentPinned ? "light-dark(#1D4ED8, #79B8FF)" : "light-dark(#44413B, #C2C6D0)"),
+                display="flex", align-items="center", justify-content="center", gap=5,
+                aria-pressed=(currentPinned ? "true" : "false"),
+                -exact-menu="file", aria-keyshortcuts="Meta+Shift+I", aria-label="Pin Note",
+                testId="pin-btn"
+              ):
+                FolderIcon(name="pinned", size=13)
+                text("Pin", font-size=12, font-weight=600, white-space="nowrap")
+
+              button(
+                press=toggleDone, appearance="none", flex-shrink=0,
+                height=28, padding="0px 10px", border-radius=6,
+                background-color=(currentDone ? "light-dark(#DCFCE7, #1A3A28)" : "light-dark(#F2F0EA, #23262E)"),
+                color=(currentDone ? "light-dark(#166534, #6EE7B7)" : "light-dark(#44413B, #C2C6D0)"),
+                display="flex", align-items="center", justify-content="center", gap=5,
+                aria-pressed=(currentDone ? "true" : "false"),
+                -exact-menu="file", aria-keyshortcuts="Meta+Shift+E", aria-label="Archive Note",
+                testId="archive-btn"
+              ):
+                FolderIcon(name="check", size=13)
+                text("Archive", font-size=12, font-weight=600, white-space="nowrap")
+
+              button(
+                press=togglePreview, appearance="none", flex-shrink=0,
+                height=28, padding="0px 10px", border-radius=6,
+                background-color=(previewMode ? "light-dark(#24221F, #ECEBE6)" : "light-dark(#F2F0EA, #23262E)"),
+                color=(previewMode ? "light-dark(#FFFFFF, #141619)" : "light-dark(#44413B, #C2C6D0)"),
+                display="flex", align-items="center", justify-content="center", gap=5,
+                aria-pressed=(previewMode ? "true" : "false"),
+                -exact-menu="view", aria-keyshortcuts="Meta+Shift+P",
+                aria-label="Toggle Preview",
+                testId="preview-btn"
+              ):
+                FolderIcon(name="eye", size=13)
+                text("Preview", font-size=12, font-weight=600, white-space="nowrap")
+
+              button(
+                press=duplicateCurrent, appearance="none", flex-shrink=0,
+                height=28, padding="0px 10px", border-radius=6,
+                background-color="light-dark(#F2F0EA, #23262E)",
+                color="light-dark(#44413B, #C2C6D0)",
+                display="flex", align-items="center",
+                -exact-menu="file", aria-keyshortcuts="Meta+D", aria-label="Duplicate Note",
+                testId="duplicate-btn"
+              ):
+                text("Duplicate", font-size=12, font-weight=600, white-space="nowrap")
+
+              button(
+                press=askDelete, appearance="none", flex-shrink=0,
+                width=28, height=28, border-radius=6,
+                background-color="light-dark(#FCE8E6, #3A1F22)",
+                color="light-dark(#B42318, #F97066)",
+                display="flex", align-items="center", justify-content="center",
+                aria-label="Delete note", testId="delete-btn"
+              ):
+                FolderIcon(name="trash", size=13)
+
+          // Title & tags header
+          column(padding="20px 28px 12px 28px", gap=8):
+            input(
+              value=currentTitle, input=editTitle,
+              placeholder="Note title…",
+              aria-label="Note title",
+              width="100%", height=38,
+              border-width=0, background-color="transparent",
+              font-size=24, font-weight=700,
+              color="light-dark(#151412, #F5F6F8)",
+              testId="editor-title"
+            )
+            row(align-items="center", gap=8):
+              text("Tags:", font-size=12, font-weight=600, color="light-dark(#8A857C, #7A7F8A)")
+              input(
+                value=currentTags, input=editTags,
+                placeholder="comma, separated, tags",
+                aria-label="Tags",
+                flex=1, height=26,
+                border-width=0, background-color="transparent",
+                font-size=12,
+                color="light-dark(#4B4842, #B4B8C2)",
+                testId="editor-tags"
+              )
+
+          hr(color="light-dark(#ECEAE2, #252830)", margin="0px 28px")
+
+          // Body: Edit vs Markdown Preview
+          if previewMode:
+            scroll(flex=1, width="100%", testId="preview-scroll"):
+              column(padding="20px 28px 32px 28px", gap=6, testId="markdown-preview"):
+                if currentBody.trim() == "":
+                  text(
+                    "Nothing written yet. Switch off Preview to start writing.",
+                    font-size=14, font-style="italic",
+                    color="light-dark(#7A756D, #8A8E99)"
+                  )
+                else:
+                  for line in previewLines(currentBody) key=line.idx:
+                    if line.kind == "blank":
+                      view(height=8)
+                    elif line.kind == "h1":
+                      text(
+                        line.text,
+                        font-size=20, font-weight=700, line-height="28px", margin-top=6,
+                        color="light-dark(#151412, #F5F6F8)"
+                      )
+                    elif line.kind == "h2":
+                      text(
+                        line.text,
+                        font-size=17, font-weight=700, line-height="24px", margin-top=6,
+                        color="light-dark(#181715, #F0F2F6)"
+                      )
+                    elif line.kind == "h3":
+                      text(
+                        line.text,
+                        font-size=15, font-weight=700, line-height="22px", margin-top=4,
+                        color="light-dark(#1F1E1B, #E6E8EE)"
+                      )
+                    elif line.kind == "bullet":
+                      row(gap=10, padding="0px 0px 0px 8px", align-items="flex-start"):
+                        text(
+                          line.marker,
+                          font-size=14, font-weight=700, line-height="22px",
+                          color="light-dark(#1F6FEB, #58A6FF)",
+                          flex-shrink=0
+                        )
+                        text(
+                          line.text,
+                          font-size=14, line-height="22px", flex=1,
+                          color="light-dark(#23211E, #E2E4EA)"
+                        )
+                    elif line.kind == "numbered":
+                      row(gap=8, padding="0px 0px 0px 8px", align-items="flex-start"):
+                        text(
+                          line.marker,
+                          font-size=13, font-weight=600, line-height="22px",
+                          color="light-dark(#1F6FEB, #58A6FF)",
+                          flex-shrink=0
+                        )
+                        text(
+                          line.text,
+                          font-size=14, line-height="22px", flex=1,
+                          color="light-dark(#23211E, #E2E4EA)"
+                        )
+                    else:
+                      text(
+                        line.text,
+                        font-size=14, line-height="22px",
+                        color="light-dark(#23211E, #E2E4EA)"
+                      )
+          else:
+            column(flex=1, padding="14px 24px 16px 24px"):
+              textarea(
+                value=currentBody, input=editBody,
+                placeholder="Write in plain text or Markdown…",
+                aria-label="Note body",
+                width="100%", flex=1,
+                border-width=0, background-color="transparent",
+                font-size=14, line-height="22px",
+                color="light-dark(#23211E, #E2E4EA)",
+                testId="editor-body"
+              )
+
+          // Status bar
+          row(
+            height=30, padding="0px 24px", align-items="center", justify-content="space-between",
+            border-top-width=1, border-top-style="solid",
+            border-top-color="light-dark(#ECEAE2, #252830)",
+            background-color="light-dark(#FAF9F6, #17191D)",
+            testId="status-bar"
+          ):
+            row(gap=14, align-items="center"):
+              text(`${words} ${words == 1 ? "word" : "words"}`, font-size=11, color="light-dark(#7A756D, #8A8E99)")
+              text(`${chars} ${chars == 1 ? "char" : "chars"}`, font-size=11, color="light-dark(#7A756D, #8A8E99)")
+              text(
+                previewMode ? "Markdown Preview" : "Live Editor",
+                font-size=11, font-weight=600,
+                color="light-dark(#15803D, #4ADE80)"
+              )
+            if statusNote != "":
+              text(statusNote, font-size=11, color="light-dark(#6C6860, #969BA6)", testId="status-note")
+
+      // ── Modal Sheet: Create New Note ─────────────────────────────────────
+      dialog(id="new-entry-sheet", width="28rem", height="24rem", aria-label="New Note", testId="new-entry-sheet"):
+        column(
+          width="100%", height="100%", padding=22, gap=14, box-sizing="border-box",
+          background-color="light-dark(#FFFFFF, #1E2026)",
+          color="light-dark(#181715, #F4F5F7)"
+        ):
+          text("New Note", font-size=17, font-weight=700)
+          column(gap=6):
+            text("Title", font-size=12, font-weight=600, color="light-dark(#5C5850, #B4B8C2)")
+            input(
+              value=newTitle, input=setNewTitle, submit=createEntry,
+              placeholder="e.g. Q3 Architecture Review",
+              aria-label="New note title",
+              width="100%", height=32, padding="0px 10px", box-sizing="border-box",
+              border-radius=7, border-width=1, border-style="solid",
+              border-color="light-dark(#D6D3CB, #363B46)",
+              background-color="light-dark(#FAF9F6, #17191E)",
+              testId="sheet-title-input"
+            )
+          column(gap=6):
+            text("Folder", font-size=12, font-weight=600, color="light-dark(#5C5850, #B4B8C2)")
+            row(gap=6):
+              for fId in ["inbox", "work", "ideas", "journal"] key=fId:
+                button(
+                  press=setNewFolder(fId), appearance="none", flex=1,
+                  height=28, border-radius=6,
+                  background-color=(newFolder == fId ? "light-dark(#1F6FEB, #2F81F7)" : "light-dark(#F0EEE8, #282C35)"),
+                  color=(newFolder == fId ? "light-dark(#FFFFFF, #FFFFFF)" : "light-dark(#44413B, #C2C6D0)"),
+                  display="flex", align-items="center", justify-content="center"
+                ):
+                  text(folderLabel(fId), font-size=12, font-weight=600, white-space="nowrap")
+          column(gap=6):
+            text("Tags (optional)", font-size=12, font-weight=600, color="light-dark(#5C5850, #B4B8C2)")
+            input(
+              value=newTags, input=setNewTags, submit=createEntry,
+              placeholder="design, swift, ideas",
+              aria-label="New note tags",
+              width="100%", height=30, padding="0px 10px", box-sizing="border-box",
+              border-radius=7, border-width=1, border-style="solid",
+              border-color="light-dark(#D6D3CB, #363B46)",
+              background-color="light-dark(#FAF9F6, #17191E)",
+              testId="sheet-tags-input"
+            )
+          view(flex=1)
+          row(justify-content="flex-end", gap=8):
+            button(
+              commandfor="new-entry-sheet", command="close", appearance="none",
+              height=30, padding="0px 14px", border-radius=7,
+              background-color="light-dark(#ECEAE3, #2B2F38)",
+              color="light-dark(#2C2A26, #E4E6EC)",
+              display="flex", align-items="center", justify-content="center",
+              testId="sheet-cancel"
+            ):
+              text("Cancel", font-size=12, font-weight=600, white-space="nowrap")
+            button(
+              commandfor="new-entry-sheet", command="close", press=createEntry, appearance="none",
+              height=30, padding="0px 14px", border-radius=7,
+              background-color="light-dark(#1F6FEB, #2F81F7)",
+              color="light-dark(#FFFFFF, #FFFFFF)",
+              display="flex", align-items="center", justify-content="center",
+              testId="sheet-create"
+            ):
+              text("Create Note", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #FFFFFF)")
+
+      // ── Alert Dialog: Confirm Delete ─────────────────────────────────────
+      dialog(id="delete-confirm", role="alertdialog", aria-label="Delete this note?", testId="delete-confirm"):
+        text("This permanently removes the note from Fieldbook.")
+        button(commandfor="delete-confirm", command="close", testId="delete-cancel"):
+          text("Cancel")
+        button(commandfor="delete-confirm", command="close", press=confirmDelete, destructive=true, testId="delete-confirm-btn"):
+          text("Delete")
+
+component FolderIcon(name: string, size: number):
+  view:
+    svg(
+      width=size, height=size, viewBox="0 0 24 24", fill="none",
+      stroke="currentColor", stroke-width=1.75,
+      stroke-linecap="round", stroke-linejoin="round", flex-shrink=0
+    ):
+      if name == "all":
+        path(d="M4 6h16M4 12h16M4 18h16")
+      elif name == "pinned":
+        path(d="M12 17v5")
+        path(d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z")
+      elif name == "inbox":
+        path(d="M22 12h-6l-2 3h-4l-2-3H2")
+        path(d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z")
+      elif name == "work":
+        rect(x=2, y=7, width=20, height=14, rx=2)
+        path(d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2")
+      elif name == "ideas":
+        path(d="M9 18h6")
+        path(d="M10 22h4")
+        path(d="M12 2a7 7 0 0 0-4 12.74V17h8v-2.26A7 7 0 0 0 12 2z")
+      elif name == "journal":
+        path(d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20")
+      elif name == "done":
+        path(d="M21 8v13H3V8")
+        path(d="M1 3h22v5H1z")
+        path(d="M10 12h4")
+      elif name == "plus":
+        path(d="M12 5v14M5 12h14")
+      elif name == "trash":
+        path(d="M3 6h18")
+        path(d="M8 6V4h8v2")
+        path(d="M6 6l1 14h10l1-14")
+      elif name == "play":
+        path(d="M6 4l14 8-14 8z")
+      elif name == "pause":
+        path(d="M6 4h4v16H6zM14 4h4v16h-4z")
+      elif name == "reset":
+        path(d="M3 12a9 9 0 1 0 3-6.7L3 8")
+        path(d="M3 3v5h5")
+      elif name == "eye":
+        path(d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z")
+        circle(cx=12, cy=12, r=3)
+      elif name == "check":
+        path(d="M20 6 9 17l-5-5")

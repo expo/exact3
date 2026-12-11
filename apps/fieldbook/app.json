@@ -1,0 +1,24 @@
+{
+  "name": "Fieldbook",
+  "short_name": "Fieldbook",
+  "id": "com.exact.fieldbook",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#f6f5f2",
+  "background_color": "#f6f5f2",
+  "app": {
+    "id": "com.exact.fieldbook",
+    "name": "Fieldbook"
+  },
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 1160,
+        "height": 760,
+        "minWidth": 820,
+        "minHeight": 540
+      }
+    }
+  }
+}
