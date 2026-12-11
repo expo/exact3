@@ -380,6 +380,13 @@ async function hasAssetInput(dir) {
   }
   return false;
 }
+// The cache can hold records from older bakes. Only the baker knows which digests are current.
+export async function currentAssets(cache) {
+  const list = join(cache, 'runtime-files'), files = (await readFile(list, 'utf8')).split('\n');
+  assert(files.every(name => /^(?:catalogue(?:\.paths)?|facts|model-clips|records\/[0-9a-f]{16})$/.test(name)),
+    `${list} contains an invalid asset path; fix: rebuild the asset cache`);
+  return files;
+}
 export async function runtimeAssets(dist, at = 'assets') {
   const entries = await readdir(join(dist, at), { withFileTypes: true });
   return (await Promise.all(entries.map(e => { const path = at ? `${at}/${e.name}` : e.name; return e.isDirectory() ? runtimeAssets(dist, path) : path; }))).flat().sort();
@@ -538,7 +545,8 @@ export async function build(argv = process.argv) {
   // Page render scale controls (`maxPixelRatio`, `renderScale`, live `renderScale(...)`) add 19 shipped JS lines and 2 build comment lines.
   // Re-queuing a session's unprocessed events before a recoverable refusal (#355) adds 10 Rust lines and 1 build comment line.
   // Sharing one checked description between page assets and looks, with separate Cargo manifests for standalone games, adds 3 build lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3];
+  // Publishing the current bake and reporting its bytes separately from the page adds 14 build lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -580,6 +588,7 @@ export async function build(argv = process.argv) {
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
   const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', place.manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development);
+  const assetFiles = [];
   const description = (game.looks || game.assets) && resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (description) {
     const from = game.assets && join(game.dir, game.assets), cache = resolve(target, 'asset-cache', game.wasm);
@@ -603,7 +612,11 @@ export async function build(argv = process.argv) {
       env[`EXACT_LOOK_DESCRIPTION_${key}`] = bytes.readBigUInt64LE(bytes.length - 8).toString();
       if (development) written.add('looks');
     }
-    if (from) for (const name of await runtimeAssets(cache, '')) if (name !== 'memo' && name !== '.lock') await copyFile(join(cache, name), join(dist, 'assets', name));
+    if (from) for (const name of await currentAssets(cache)) {
+      const file = `assets/${name}`;
+      await copyFile(join(cache, name), join(dist, file));
+      assetFiles.push({ file, raw: (await stat(join(dist, file))).size });
+    }
   }
   const sourcePath = await ownCopy(await wasmBuild(game.entry));
   const profile = development ? 'debug' : 'release';
@@ -785,6 +798,7 @@ export async function build(argv = process.argv) {
   const ledgerDelta = compareLedger(wasmLedger, ledgers[ledgerKind], ledgerKind, recordCommand);
   await writeFile(`${dist}/ledger.json`, JSON.stringify({ ...wasmLedger, delta: ledgerDelta }, null, 2) + '\n');
   const byteTable = { directory: Bun.hash(dist).toString(16), game: game.name, profile, toolchain: { name: toolchain.name, version: toolchain.version }, optimizer: development ? null : OPTIMIZER_VERSION, seed: seed || null, files: bytes, total, onRefusal, ...(sourceModules ? { sourceModules } : {}), ...(mixer ? { mixer } : {}), ceiling: game.ceiling, within: total.brotli <= game.ceiling, shaders: game.shaders, ledger: { file: 'ledger.json', total: wasmLedger.total, rows: wasmLedger.rows, delta: ledgerDelta }, functionBodies: kinds, codeBytes: accounting.codeBodies, dataBytes: accounting.dataBytes, compressor };
+  if (assetFiles.length) byteTable.assets = { files: assetFiles, raw: assetFiles.reduce((sum, row) => sum + row.raw, 0) };
   await verifyByteTable(dist, byteTable);
   await writeDisk(claim + '.next', JSON.stringify(byteTable, null, 2) + '\n');
   await rename(claim + '.next', claim);

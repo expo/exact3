@@ -1151,6 +1151,7 @@ interface = "game/asset-bake/src/lib.rs"
 ceiling = 6663
 grow = [
   [48, "Decode EXAR v2 animated models via AnimatedModel::read in baked_model_facts instead of reading v1 header offsets."],
+  [11, "Publish the current bake's sorted file list alongside its memo so old records stay in the cache (LLP 1183.006 B6)."],
 ]
 
 [[piece]]
@@ -1166,6 +1167,7 @@ grow = [
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
     [3, "Check assets and looks together with the game's locked description and the linked engine's checker (LLP 1183.009 O4)."],
+    [14, "Copy only the files named by the bake and account for their bytes outside the page tier (LLP 1183 D12)."],
 ]
 
 [[piece]]

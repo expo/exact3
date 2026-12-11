@@ -184,8 +184,17 @@ test.skipIf(process.env.GAME_COPIES !== 'ship')('a standalone page checks assets
   assert(!existsSync(join(dir, 'outside')));
   const first = await frame(dist, true);
   assert(first.includes(Buffer.from([80, 180, 240, 255])));
+  const cache = join(dir, 'target/web/asset-cache/painted_game');
+  writeFileSync(join(cache, 'records/0000000000000000'), 'left by an earlier bake');
   const release = build('--toolchain', 'stable', '--record', '--check');
   assert(!existsSync(join(dist, 'looks')));
   assert.deepEqual(await frame(dist, false), first);
+  assert.deepEqual(release.assets, dev.assets);
+  assert.deepEqual(readdirSync(join(dist, 'assets')).sort(), ['catalogue', 'catalogue.paths', 'facts', 'records']);
+  const records = readdirSync(join(dist, 'assets/records'));
+  assert.equal(records.length, 1);
+  const files = ['catalogue', 'catalogue.paths', 'facts', `records/${records[0]}`];
+  assert.equal(release.assets.raw, files.reduce((sum, file) => sum + readFileSync(join(dist, 'assets', file)).length, 0));
+  assert(!release.files.some(row => row.file.startsWith('assets/')));
   assert.equal(JSON.parse(read(dir, 'page-records.json'))['painted-game-stable'].total, release.total.brotli);
 }, 1_200_000);
