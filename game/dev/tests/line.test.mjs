@@ -8,7 +8,7 @@
 // and a lock made fresh, whose other version `new` refuses before it leaves a game behind.
 import { afterAll, describe, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BODIES, main as command, NAMES } from '../tool.mjs';
 import { assertLock, cargoEnv, engineState, holds, INPUTS, OUTPUTS, readGame, Refusal } from '../line.mjs';
@@ -235,6 +235,9 @@ describe('law 2: the engine line holds', () => {
     assert.throws(() => holds(readGame(game), undefined, { home }), { message: `${join(home, 'config.toml')} states build.target, which changes what Cargo builds for this game; fix: remove build.target from ${join(home, 'config.toml')}, or give CARGO_HOME a directory whose configuration states none` });
     assert.throws(() => holds(readGame(game), undefined, { env: { CARGO_HOME: home } }), /cargo-home\/config\.toml states build\.target/, 'Cargo\'s home is read from the environment');
     assert.throws(() => holds(readGame(game), undefined, { env: { CARGO_HOME: '../cargo-home' } }), /cargo-home\/config\.toml states build\.target/, 'relative to the directory where Cargo runs');
+    const alias = join(root.dir, 'game-link');
+    symlinkSync(game, alias, 'dir');
+    assert.throws(() => holds(readGame(alias), undefined, { env: { CARGO_HOME: '../cargo-home' } }), /cargo-home\/config\.toml states build\.target/, 'Cargo runs in the physical game directory');
     // What a command sets over a file, and what changes no build, are not refused.
     stating(join(home, 'config.toml'), '[build]\njobs = 2\nrustflags = ["-C", "target-cpu=native"]\ntarget-dir = "/elsewhere"\n\n[target.aarch64-apple-darwin]\nrustflags = ["-C", "link-arg=-s"]\n\n[net]\noffline = false\n\n[registries.mirror]\nindex = "sparse+https://mirror.invalid/"\n\n[alias]\nt = "test"\n');
     stating(join(at, '.cargo/config.toml'), '[term]\ncolor = "never"\n');

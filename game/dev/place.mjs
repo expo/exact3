@@ -51,7 +51,7 @@ export function placeOf(game, engineRecord) {
   const rows = file => () => JSON.parse(readFileSync(file, 'utf8')), grown = file => (kind, row) => appended(existsSync(file) ? readFileSync(file, 'utf8') : '', kind, row, file);
   const engine = 'game/Cargo.toml';
   if (!game.own) return { manifest: engine, checker: engine, scratch: 'game/target', target: engine => engine, record: engineRecord, records: rows(engineRecord), appended: grown(engineRecord), remap: [], command: null };
-  const dir = resolve(game.dir), record = join(dir, 'page-records.json');
+  const dir = existsSync(game.dir) ? realpathSync(game.dir) : resolve(game.dir), record = join(dir, 'page-records.json');
   for (const field of ['looks', 'assets']) {
     const path = game[field];
     assert(path === undefined || (typeof path === 'string' && path.trim() && !isAbsolute(path)),

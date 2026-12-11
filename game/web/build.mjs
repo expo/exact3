@@ -585,7 +585,7 @@ async function buildPage(argv, game, place) {
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
   const toolchain = development ? { name: 'stable', nightly: false, kind: null } : selectToolchain(argv, process.env);
   if (!development) await resolveOptimizer(); // Before anything is compiled: a delivery with no pinned optimizer is refused here.
-  if (game.own) game = { ...game, dir: resolve(game.dir) };
+  if (game.own) game = { ...game, dir: dirname(place.manifest) };
   const cwd = game.own ? game.dir : undefined, run = commandsFrom(cwd);
   const { native, wasm: base } = toolchainEnv(toolchain, cargoEnv(game));
   const stable = await run(['rustc', '--version'], native);

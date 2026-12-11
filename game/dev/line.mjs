@@ -45,7 +45,7 @@ const within = (root, path) => { const to = relative(root, path); return !!to &&
 /** A game's directory as its manifest states it: a workspace of its own with an engine line,
  * or a member of the engine workspace it is in, whose engine is its checkout. */
 export function readGame(dir) {
-  dir = resolve(dir);
+  dir = existsSync(dir) ? realpathSync(dir) : resolve(dir);
   const file = join(dir, 'Cargo.toml');
   if (!existsSync(file)) throw new Refusal(`${dir} holds no Cargo.toml, so it is no game`, 'run this from a game\'s directory, or make one with game new <dir>');
   const manifest = toml(file), name = manifest.package?.name, line = manifest.package?.metadata?.['exact-game']?.engine;
