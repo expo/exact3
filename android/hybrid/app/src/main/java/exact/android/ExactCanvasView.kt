@@ -128,7 +128,7 @@ class ExactCanvasView(
             lastGesturesVersion = scene.gesturesVersion
             gestures.syncFromScene()
         }
-        if (rippleNodeId != 0 && !isRippleTargetLive(scene, rippleNodeId, rippleNodeGen)) {
+        if (rippleNodeId != 0 && !isRippleTargetLive(scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
             clearPressRipple()
         }
         invalidate()
@@ -335,11 +335,15 @@ class ExactCanvasView(
     }
 
     private fun drawPressRipple(canvas: Canvas) {
-        if (rippleNodeId != 0 && !isRippleTargetLive(scene, rippleNodeId, rippleNodeGen)) {
+        if (rippleNodeId == 0) return
+        if (!isRippleTargetLive(scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
             clearPressRipple()
             return
         }
-        ripple.draw(canvas)
+        if (!ripple.draw(canvas)) {
+            rippleNodeId = 0
+            rippleNodeGen = 0
+        }
     }
 
     /**
@@ -349,12 +353,18 @@ class ExactCanvasView(
      * text or symbol, the scheme's ink.
      */
     private fun contentColour(node: SceneNode, depth: Int = 0): Int {
-        if (node.kind == KIND_TEXT && node.text.isNotEmpty()) return if (node.textColor != 0) node.textColor else ink()
-        if (node.kind == KIND_IMAGE && node.imageUrl.startsWith("exact-vec:") && node.textColor != 0) return node.textColor
-        if (depth < 8) {
+        if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
+            if (node.textColor == 0) return ink()
+            if ((node.textColor ushr 24) != 0) return node.textColor
+        }
+        if (node.kind == KIND_IMAGE && node.imageUrl.startsWith("exact-vec:") && node.width > 0f && node.height > 0f) {
+            if ((node.textColor ushr 24) != 0) return node.textColor
+            if (node.textColor == 0) return ink()
+        }
+        if (depth < MAX_SCENE_DEPTH) {
             for (id in node.children) {
                 val child = scene.nodes[id] ?: continue
-                if (child.opacity == 0f || (child.bgColor ushr 24) != 0) continue
+                if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0) continue
                 val colour = contentColour(child, depth + 1)
                 if (colour != 0) return colour
             }
@@ -1190,7 +1200,7 @@ class ExactCanvasView(
                 ) {
                     ripple.release()
                     onPress(downTargetRev, downTargetId, downTargetGen)
-                } else if (rippleNodeId != 0) {
+                } else if (downTargetId != 0 && rippleNodeId == downTargetId) {
                     clearPressRipple()
                 }
                 dragging = false
@@ -1346,6 +1356,7 @@ class ExactCanvasView(
     }
 
     override fun onDetachedFromWindow() {
+        clearPressRipple()
         super.onDetachedFromWindow()
         symbols.clear()
     }
@@ -1377,12 +1388,27 @@ class ExactCanvasView(
             yPx >= topPx - slopPx &&
             yPx <= bottomPx + slopPx
 
-        /** Walks the ancestors too: a covered route turns only its root inert. */
-        fun isRippleTargetLive(scene: SceneState, nodeId: Int, generation: Int): Boolean {
+        /** Walks ancestors up to [rootOverride] (if set) so covered routes and hidden dialog roots end the wave. */
+        fun isRippleTargetLive(
+            scene: SceneState,
+            nodeId: Int,
+            generation: Int,
+            rootOverride: Int = 0,
+        ): Boolean {
+            if (nodeId == 0) return false
             var node = scene.nodes[nodeId] ?: return false
             if (node.generation != generation) return false
-            while (!node.inert && node.opacity > 0f) {
-                node = scene.nodes[node.parentId] ?: return true
+            var steps = 0
+            while (steps < MAX_SCENE_DEPTH) {
+                val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
+                if (node.inert || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f) {
+                    return false
+                }
+                if (allowDialogRoot) return true
+                val pid = node.parentId
+                if (pid == 0) return rootOverride == 0
+                node = scene.nodes[pid] ?: return rootOverride == 0
+                steps++
             }
             return false
         }
