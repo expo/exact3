@@ -62,8 +62,27 @@ extension SessionView {
       var set = Set(revision.nodes.map(\.node))
       set.formUnion(revision.presented)
       set.formUnion(revision.raising)
+      // Side-table removals (e.g. a field's `Text` row clearing to `""`, or `Paint`/`TextColour`/
+      // `TextStyle`/`ClipRect`/`Effect` being removed) must reconfigure the owning node (`B4`).
+      for r in revision.removals
+      where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
+        set.insert(UInt32(truncatingIfNeeded: r.key))
+      }
       addGlyphTextTouched(&set, revision)
       addVectorTouched(&set, revision, snapshot)
+      // Also touch enclosing button views when a descendant text node updates (e.g. unstyled
+      // button title faces whose child text changed).
+      for id in Array(set) {
+        var at = snapshot.parent(id)
+        while at >= 0 {
+          let aid = UInt32(at)
+          if let pn = snapshot.node(aid), pn.kind == SceneKind.button.rawValue {
+            set.insert(aid)
+            break
+          }
+          at = snapshot.parent(aid)
+        }
+      }
       touched = snapshot.all.filter { set.contains($0) }
     }
 
@@ -335,12 +354,13 @@ extension SessionView {
       let alignRaw = ts?.alignment ?? 0
       let alignment: NSTextAlignment = alignRaw == 0 ? .natural : textAlignment(alignRaw - 1)
       let lh: CGFloat? = clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil
+      let paint: ExactScenePaint? = snapshot.row(id, .paint)
       textView.configure(
         text: snapshot.text(id), font: font,
         lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil,
         alignment: alignment, decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: lh, clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
-        whitespace: clampInfo.whitespace)
+        whitespace: clampInfo.whitespace, paint: paint)
       if let tid = testIds[id] { textView.setAccessibilityIdentifier(tid) }
       return
     }
@@ -359,6 +379,11 @@ extension SessionView {
       box.isFocusableNode = focusable || pressable
       box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
       box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
+      // When an authored control is disabled and sets no explicit opacity row, dim slightly to
+      // match macOS native disabled affordance (`B11`).
+      if disabled && opacity == 1 && (pressable || node.kind == SceneKind.button.rawValue) {
+        view.alphaValue = 0.45
+      }
       if let slop: ExactSceneSlop = snapshot.row(id, .slop) {
         box.hitSlop = NSEdgeInsets(
           top: CGFloat(slop.top), left: CGFloat(slop.left),
@@ -386,6 +411,28 @@ extension SessionView {
       if let control = box as? SceneControlView {
         control.onPress = { [weak self] in
           _ = self?.performAccessiblePress(id)
+        }
+        // Native `button`s without authored `Paint` or child views (`SceneKind.button`, where child
+        // `text` nodes are `tier == .nothing` on Apple) render a native macOS button face directly
+        // on `SceneControlView` (`B12`, matching iOS `SceneButton.buttonFace`).
+        let isNativeButton = node.kind == SceneKind.button.rawValue
+        let hasRenderedChild = snapshot.children(id).contains { cid in
+          snapshot.node(cid).map { snapshot.tier($0) != .nothing } ?? false
+        }
+        if isNativeButton && !hasRenderedChild {
+          let ids = snapshot.subtree([id])
+          let title = ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " ")
+          let size = CGFloat(
+            ids.compactMap { snapshot.font($0) }.first ?? Float(NSFont.systemFontSize))
+          let ts: ExactSceneTextStyle? = ids.compactMap { snapshot.row($0, .textstyle) }.first
+          let ink: ExactSceneTextColour? = ids.compactMap { snapshot.row($0, .textcolour) }.first
+          let font = resolveMacFont(
+            size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0, family: 0)
+          control.applyNativeButtonTitle(
+            title: title, font: font, lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0,
+            hasInk: ink != nil, drawBezel: paint == nil)
+        } else {
+          control.clearNativeButtonTitle()
         }
       }
     }
@@ -480,6 +527,8 @@ extension SessionView {
             slant: clampInfo.slant, numeric: clampInfo.numeric, family: clampInfo.family)
         textView.refreshAppearance(
           font: font, decoration: clampInfo.decoration, spacing: clampInfo.spacing)
+      } else if let node = snapshot.node(id) {
+        configureView(view, id: id, node: node, snapshot: snapshot)
       }
     }
   }

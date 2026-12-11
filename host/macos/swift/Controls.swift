@@ -499,6 +499,8 @@ class SceneBoxView: NSView {
 final class SceneControlView: SceneBoxView {
   var onPress: (() -> Void)?
   private var pressed = false
+  private var nativeTitleLabel: SceneTextView?
+  private var drawsNativeBezel = false
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
@@ -508,6 +510,59 @@ final class SceneControlView: SceneBoxView {
 
   required init?(coder: NSCoder) {
     preconditionFailure("create SceneControlView programmatically")
+  }
+
+  func applyNativeButtonTitle(
+    title: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool, drawBezel: Bool
+  ) {
+    drawsNativeBezel = drawBezel
+    let label = nativeTitleLabel ?? SceneTextView(frame: bounds)
+    if label.superview !== self {
+      addSubview(label)
+      nativeTitleLabel = label
+    }
+    label.configure(
+      text: title, font: font, lightInk: lightInk, darkInk: darkInk, hasInk: hasInk,
+      alignment: .center, decoration: 0, spacing: 0, lineHeight: nil, clamp: 1, ellipsis: true,
+      whitespace: 0, paint: nil)
+    layoutNativeTitleLabel()
+    needsDisplay = true
+  }
+
+  func clearNativeButtonTitle() {
+    drawsNativeBezel = false
+    nativeTitleLabel?.removeFromSuperview()
+    nativeTitleLabel = nil
+  }
+
+  private func layoutNativeTitleLabel() {
+    guard let label = nativeTitleLabel else { return }
+    let insetX: CGFloat = drawsNativeBezel ? 10 : 0
+    let w = max(0, bounds.width - insetX * 2)
+    let h = min(bounds.height, max(16, ceil(label.intrinsicLineHeight)))
+    let y = floor((bounds.height - h) * 0.5)
+    let target = NSRect(x: insetX, y: max(0, y), width: w, height: h)
+    if label.frame != target { label.frame = target }
+  }
+
+  override func layout() {
+    super.layout()
+    layoutNativeTitleLabel()
+  }
+
+  override func updateLayer() {
+    super.updateLayer()
+    guard drawsNativeBezel, !hasAuthoredPaint, let layer else { return }
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    layer.backgroundColor =
+      (dark
+      ? NSColor(white: pressed ? 0.34 : 0.26, alpha: 1)
+      : NSColor(white: pressed ? 0.88 : 0.96, alpha: 1)).cgColor
+    layer.cornerRadius = min(6, min(bounds.width, bounds.height) * 0.5)
+    layer.cornerCurve = .continuous
+    layer.borderWidth = 1
+    layer.borderColor =
+      (dark ? NSColor(white: 0.42, alpha: 1) : NSColor(white: 0.78, alpha: 1)).cgColor
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -545,6 +600,7 @@ final class SceneControlView: SceneBoxView {
     super.resetForRecycle(newId: newId)
     onPress = nil
     pressed = false
+    clearNativeButtonTitle()
     isPressable = true
     isFocusableNode = true
   }

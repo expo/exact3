@@ -283,16 +283,14 @@ fn set(
             ColorValue::Fixed(c) => StyleValue::Color(c.0),
             ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
             ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
-            ColorValue::Role(id) if !binding.written => {
-                match exact_kernel_style::style::roles::role_pair(
-                    id,
-                    exact_kernel_style::style::roles::Column::Apple,
-                ) {
-                    ColorValue::Fixed(c) => StyleValue::Color(c.0),
-                    ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
-                    _ => return None,
-                }
-            }
+            ColorValue::Role(id) => match exact_kernel_style::style::roles::role_pair(
+                id,
+                exact_kernel_style::style::roles::Column::Apple,
+            ) {
+                ColorValue::Fixed(c) => StyleValue::Color(c.0),
+                ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
+                _ => return None,
+            },
             ColorValue::Wide(_) => match patch.text_color.fallback() {
                 ColorValue::Fixed(c) => StyleValue::Color(c.0),
                 ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),

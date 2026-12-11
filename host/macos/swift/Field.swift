@@ -189,6 +189,7 @@ final class SceneTextAreaView: NSTextView {
   var writingValue = false
   var pendingValue: String?
   var lastAuthoredValue: String = ""
+  private let placeholderField = NSTextField(labelWithString: "")
 
   /// Construct on macOS 14+ TextKit 2 (`NSTextLayoutManager` + `NSTextContentStorage`, NEVER
   /// touching `.layoutManager` or overriding `draw(_:)`; `Exact2 Trap 12`).
@@ -210,6 +211,39 @@ final class SceneTextAreaView: NSTextView {
     isVerticallyResizable = true
     isHorizontallyResizable = false
     autoresizingMask = [.width]
+    placeholderField.isEditable = false
+    placeholderField.isSelectable = false
+    placeholderField.isBordered = false
+    placeholderField.drawsBackground = false
+    placeholderField.textColor = .placeholderTextColor
+    placeholderField.lineBreakMode = .byWordWrapping
+    placeholderField.maximumNumberOfLines = 0
+    placeholderField.isHidden = true
+    addSubview(placeholderField)
+  }
+
+  func applyPlaceholder(_ text: String, colour: NSColor?) {
+    if placeholderField.stringValue != text { placeholderField.stringValue = text }
+    placeholderField.textColor = colour ?? .placeholderTextColor
+    placeholderField.font = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    syncPlaceholderVisibility()
+  }
+
+  func syncPlaceholderVisibility() {
+    let show = string.isEmpty && !placeholderField.stringValue.isEmpty
+    if placeholderField.isHidden != !show { placeholderField.isHidden = !show }
+    if show {
+      let padX = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 5)
+      let padY = textContainerInset.height
+      let availW = max(20, bounds.width - padX * 2)
+      let availH = max(22, bounds.height - padY * 2)
+      placeholderField.frame = NSRect(x: padX, y: padY, width: availW, height: availH)
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    syncPlaceholderVisibility()
   }
 
   required init?(coder: NSCoder) {
@@ -253,10 +287,12 @@ final class SceneTextAreaView: NSTextView {
     let loc = min(prev.location, len)
     setSelectedRange(NSRange(location: loc, length: min(prev.length, len - loc)))
     writingValue = false
+    syncPlaceholderVisibility()
   }
 
   override func didChangeText() {
     super.didChangeText()
+    syncPlaceholderVisibility()
     guard !writingValue, !hasMarkedText() else { return }
     lastAuthoredValue = string
     host?.deliverFieldText(nodeId: nodeId, value: string)
@@ -307,6 +343,16 @@ final class SceneTextAreaScroll: NSScrollView {
 
   required init?(coder: NSCoder) {
     preconditionFailure("create SceneTextAreaScroll programmatically")
+  }
+
+  override func layout() {
+    super.layout()
+    let clipSize = contentView.bounds.size
+    if clipSize.width > 0 && textArea.frame.width != clipSize.width {
+      textArea.setFrameSize(
+        NSSize(width: clipSize.width, height: max(clipSize.height, textArea.frame.height)))
+    }
+    textArea.syncPlaceholderVisibility()
   }
 }
 

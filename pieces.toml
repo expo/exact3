@@ -563,6 +563,7 @@ grow = [
   [172, "Admit schema-metric form control leaves, textarea rows sizing, fixed Forma length/number theme tokens, inline SVG shape nodes/attrs, implied -exact-separator Apple fallback for literal-colour targets, and exact_core_link::admit_ios across engine/{core,core-layout,core-plan,core-link}."],
   [8, "Share exact_core_plan::needs_dialogs between core-engine and core-link and add plan_uses_dialogs / --has-dialogs CLI check so Android hybrid links dialog support only when declared (P9, P11)."],
   [92, "Add text-transform across engine/core, core-plan, core-layout, and core-engine, admit cursor as UIKit metadata, project outer Table::BoxShadow rows, and add exact_core_link::plan_uses_box_shadow."],
+  [14, "Resolve authored named colour roles (e.g. AccentColor, AccentColorText) to Apple light-dark literal pairs under literal_colours emission in engine/core-link/src/{style,paint_values}.rs (Wave 1 macOS dogfood)."],
 ]
 
 [[piece]]
@@ -1584,6 +1585,7 @@ grow = [
   [2100, "Implement Slice 1c (links.rs split, Images.swift CGImage+EXIC/SF Symbols, Vectors.swift CAShapeLayer, TransportHost.swift URLCarrier, Wake.swift, Fonts.swift, Router.swift, and stampable dynamic-core dev host; LLP 1252)."],
   [1200, "Implement Slices 2 & 3 (Menus.swift O(1) chord index + CFRunLoop popup, Dialogs.swift serialized SheetTransitions, Chrome.swift toolbar/split/material/window registry, OriginStartup.swift, ControlServer.swift AF_UNIX host, DragDrop.swift, VideoView.swift, WorldView.swift Metal, and package.rs .dmg/.dSYM; LLP 1252)."],
   [700, "Hardening pass: CoreText tall-path framing + line-clamp ellipsis + CSS half-leading, per-side CSS borders/radii/z-index/hitSlop, true TextKit 2 NSTextLayoutManager + SceneSecureTextField + custom-painted fields, wheel latching/chaining, real hover/key/focusout/href/dialog preventDefault wiring, and P9 optional-host link stripping in links_optional.rs (LLP 1252)."],
+  [350, "Wave 1 macOS dogfood fixes: side-table removal dirtying (fixes stale empty fields), native button titles/bezels, text node box paint, CoreText measurement/drawing width parity, textarea placeholder/chrome, borderless inputs, disabled dimming, foreground sheet termination, and --exact-appearance/resize/scheme/empty-type script ops."],
 ]
 
 [[piece]]

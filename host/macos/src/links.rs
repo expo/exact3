@@ -678,6 +678,16 @@ func configureMacFieldView(
       field.layer?.borderWidth = bw
       let bcRgba = dark ? paint.top_dark : paint.top_light
       field.layer?.borderColor = (bw > 0 && (bcRgba & 255) != 0) ? packedNSColor(bcRgba).cgColor : nil
+    } else if (node.flags & SceneFlag.fieldPolicy) != 0 || snapshot.row(id, .textstyle) as ExactSceneTextStyle? != nil {
+      // An input with authored typography (e.g. borderless title field with `border-width=0` and
+      // `background-color="transparent"` emits no `Paint` row) stays borderless rather than
+      // forcing a stock AppKit rounded bezel (`B9`).
+      field.isBezeled = false
+      field.isBordered = false
+      field.drawsBackground = false
+      field.layer?.backgroundColor = nil
+      field.layer?.cornerRadius = 0
+      field.layer?.borderWidth = 0
     } else {
       field.isBezeled = true
       field.bezelStyle = .roundedBezel
@@ -689,6 +699,8 @@ func configureMacFieldView(
     if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
       let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
       field.textColor = packedNSColor(dark ? ink.dark : ink.light)
+    } else {
+      field.textColor = .labelColor
     }
     field.applyControlledValue(snapshot.text(id))
     if let hints = snapshotFieldHints(snapshot, id) {
@@ -725,8 +737,48 @@ func configureMacFieldView(
     area.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
     area.isSelectable = !disabled && !inert
     let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
-    area.font = NSFont.systemFont(ofSize: fontSize)
+    let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+    let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
+    if area.font != font { area.font = font }
+    let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
+      area.textColor = packedNSColor(dark ? ink.dark : ink.light)
+    } else {
+      area.textColor = .labelColor
+    }
+    if let paint: ExactScenePaint = snapshot.row(id, .paint) {
+      let bgRgba = dark ? paint.background_dark : paint.background_light
+      let hasBg = (bgRgba & 255) != 0
+      let bw = CGFloat(max(paint.top, max(paint.right, max(paint.bottom, paint.left))))
+      let radius = CGFloat(paint.top_left_x)
+      areaScroll.borderType = .noBorder
+      areaScroll.drawsBackground = false
+      areaScroll.wantsLayer = true
+      areaScroll.layer?.backgroundColor = hasBg ? packedNSColor(bgRgba).cgColor : nil
+      areaScroll.layer?.cornerRadius = radius
+      areaScroll.layer?.cornerCurve = .continuous
+      areaScroll.layer?.borderWidth = bw
+      let bcRgba = dark ? paint.top_dark : paint.top_light
+      areaScroll.layer?.borderColor =
+        (bw > 0 && (bcRgba & 255) != 0) ? packedNSColor(bcRgba).cgColor : nil
+    } else {
+      areaScroll.borderType = .bezelBorder
+      areaScroll.drawsBackground = true
+      areaScroll.backgroundColor = .textBackgroundColor
+      areaScroll.layer?.backgroundColor = nil
+      areaScroll.layer?.cornerRadius = 0
+      areaScroll.layer?.borderWidth = 0
+    }
     area.applyControlledValue(snapshot.text(id))
+    if let hints = snapshotFieldHints(snapshot, id) {
+      let phColor: NSColor? =
+        hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
+      area.applyPlaceholder(hints.placeholder, colour: phColor)
+    } else {
+      area.applyPlaceholder("", colour: nil)
+    }
+    let name = snapshot.name(id)
+    area.setAccessibilityLabel(name.isEmpty ? nil : name)
     if let testId { areaScroll.setAccessibilityIdentifier(testId) }
     return true
   }

@@ -296,6 +296,11 @@ final class SessionView: NSView {
     }
     if args.contains("--exact-exit-after-probe") {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        // Dismiss any active foreground modal sheet before terminating so `NSApp.terminate`
+        // cannot stall waiting on a modal sheet run loop (`B7`).
+        if let win = self.window {
+          for sheet in win.sheets { win.endSheet(sheet) }
+        }
         NSApp.terminate(nil)
       }
     }
@@ -333,8 +338,10 @@ final class SessionView: NSView {
     var timingsMs: [Double] = []
     var stepsRun = 0
     for rawStep in spec.split(separator: ";") {
-      let parts = rawStep.split(separator: ":", maxSplits: 2).map(String.init)
-      guard let op = parts.first else { continue }
+      // `omittingEmptySubsequences: false` preserves trailing empty arguments such as `type:search:`.
+      let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        .map(String.init)
+      guard let op = parts.first, !op.isEmpty else { continue }
       switch op {
       case "press":
         if parts.count >= 2, let id = nodeByTestId(parts[1]) {
@@ -355,14 +362,35 @@ final class SessionView: NSView {
           }
         }
       case "type":
-        if parts.count >= 3, let id = nodeByTestId(parts[1]),
+        if parts.count >= 2, let id = nodeByTestId(parts[1]),
           let session, let snapshot, let node = snapshot.node(id)
         {
+          // Allow empty value (`type:<testId>:`) so scripts can clear fields and verify
+          // empty-state transitions (`B16`).
+          let val = parts.count >= 3 ? parts[2] : ""
           let t0 = CFAbsoluteTimeGetCurrent()
           let target = ExactSceneTarget(
             revision: snapshot.header.revision, node: id, generation: node.generation)
-          if postAppText(session, target, parts[2], snapshot) { take() }
+          if postAppText(session, target, val, snapshot) { take() }
           timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+          stepsRun += 1
+        }
+      case "resize":
+        if parts.count >= 3, let w = Double(parts[1]), let h = Double(parts[2]), w > 0, h > 0,
+          let win = window
+        {
+          win.setContentSize(NSSize(width: w, height: h))
+          layoutSubtreeIfNeeded()
+          stepsRun += 1
+        }
+      case "scheme":
+        if parts.count >= 2 {
+          let name = parts[1].lowercased()
+          window?.appearance =
+            name == "dark"
+            ? NSAppearance(named: .darkAqua)
+            : (name == "light" ? NSAppearance(named: .aqua) : nil)
+          refreshAllAppearances()
           stepsRun += 1
         }
       case "scroll":

@@ -136,9 +136,25 @@ pub(super) fn parse(
         (PaintField::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
             if let ColorValue::Role(role) = colour {
-                return (allow_roles
-                    && matches!(field, PaintField::Background | PaintField::Border(_)))
-                .then(|| PaintOp::role(field, role + 1));
+                if allow_roles && matches!(field, PaintField::Background | PaintField::Border(_)) {
+                    return Some(PaintOp::role(field, role + 1));
+                }
+                if !matches!(field, PaintField::Background | PaintField::Border(_)) {
+                    return None;
+                }
+                let pair = match exact_kernel_style::style::roles::role_pair(
+                    role,
+                    exact_kernel_style::style::roles::Column::Apple,
+                ) {
+                    ColorValue::Fixed(c) => [c.0; 2],
+                    ColorValue::LightDark(a, b) => [a.0, b.0],
+                    _ => return None,
+                };
+                return match field {
+                    PaintField::Background => Some(PaintOp::background(pair)),
+                    PaintField::Border(i) => Some(PaintOp::border(i, pair)),
+                    _ => None,
+                };
             }
             let pair = match colour {
                 ColorValue::Fixed(c) => [c.0; 2],

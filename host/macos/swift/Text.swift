@@ -130,13 +130,19 @@ func measureStyledTextMac(
       slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
     let text = sliceUTF8(arena, run.text_offset, run.text_count, whitespace: whitespace)
     if !text.contains("\n") && !text.contains("\t") {
-      let sz = (text as NSString).size(withAttributes: [.font: font])
-      if !effectiveWidth.isFinite || ceil(sz.width) <= CGFloat(effectiveWidth) {
-        let h = ceil(lineHeight ?? sz.height)
-        let base =
-          font.ascender + (lineHeight.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
+      // Measure with CoreText (`CTLineGetTypographicBounds`) so measurement width matches
+      // `SceneTextView`'s CoreText drawing width identically across all weights/sizes (`B5`).
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: text, attributes: [.font: font]))
+      var asc: CGFloat = 0
+      var desc: CGFloat = 0
+      var lead: CGFloat = 0
+      let lineW = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
+      if !effectiveWidth.isFinite || ceil(lineW) <= CGFloat(effectiveWidth) {
+        let h = ceil(lineHeight ?? (asc + desc + lead))
+        let base = asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0)
         out.pointee = ExactSceneMetrics(
-          width: Float(ceil(sz.width)), height: Float(h),
+          width: Float(ceil(lineW)), height: Float(h),
           baseline: clampBaselineMac(base, height: Float(h)))
         return
       }
@@ -258,9 +264,17 @@ final class SceneTextView: NSView {
   private var hasAuthoredInk: Bool = false
   private var lastKey: String = ""
 
+  // Optional authored box paint directly on a `<text>` node (e.g. badge/pill with
+  // `background-color` + `border-radius` + `border`; Wave 1 `B10`).
+  private var boxPaint: ExactScenePaint?
+  private var boxBgLayer: CALayer?
+  private var lastFontHeight: CGFloat = 17
+
   private var cachedImage: CGImage?
   private var cachedImageKey: String = ""
   private var cachedScale: CGFloat = 0
+
+  var intrinsicLineHeight: CGFloat { lastFontHeight }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -280,19 +294,30 @@ final class SceneTextView: NSView {
     lastKey = ""
     plainText = ""
     attributed = NSAttributedString()
+    boxPaint = nil
+    boxBgLayer?.removeFromSuperlayer()
+    boxBgLayer = nil
     cachedImage = nil
     cachedImageKey = ""
     layer?.contents = nil
+    layer?.backgroundColor = nil
+    layer?.borderWidth = 0
+    layer?.borderColor = nil
+    layer?.cornerRadius = 0
   }
 
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32
+    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint? = nil
   ) {
     let displayed = macWhitespaceIsPre(whitespace) ? text : collapseWhitespace(text)
+    let pKey =
+      paint.map {
+        "\($0.background_light)|\($0.background_dark)|\($0.top_left_x)|\($0.top)|\($0.top_light)|\($0.top_dark)"
+      } ?? ""
     let key =
-      "\(displayed)|\(font.fontName)|\(font.pointSize)|\(lightInk)|\(darkInk)|\(hasInk)|\(alignment.rawValue)|\(decoration)|\(spacing)|\(lineHeight ?? -1)|\(clamp)|\(ellipsis)"
+      "\(displayed)|\(font.fontName)|\(font.pointSize)|\(lightInk)|\(darkInk)|\(hasInk)|\(alignment.rawValue)|\(decoration)|\(spacing)|\(lineHeight ?? -1)|\(clamp)|\(ellipsis)|\(pKey)"
     if key == lastKey { return }
     lastKey = key
     self.plainText = displayed
@@ -303,6 +328,8 @@ final class SceneTextView: NSView {
     self.lightInk = lightInk
     self.darkInk = darkInk
     self.hasAuthoredInk = hasInk
+    self.boxPaint = paint
+    self.lastFontHeight = lineHeight ?? ceil(font.ascender - font.descender + font.leading)
     rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
     cachedImage = nil
     cachedImageKey = ""
@@ -372,6 +399,23 @@ final class SceneTextView: NSView {
   /// scrolling an enclosing clip view performs ZERO glyph redraws (`Exact2 #1762`, `#3603`, `Trap 30`).
   override func updateLayer() {
     guard let layer else { return }
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    if let p = boxPaint {
+      let bg = dark ? p.background_dark : p.background_light
+      layer.backgroundColor = (bg & 255) != 0 ? packedNSColor(bg).cgColor : nil
+      let r = min(CGFloat(max(0, p.top_left_x)), min(bounds.width, bounds.height) * 0.5)
+      layer.cornerRadius = r
+      layer.cornerCurve = .continuous
+      let bw = CGFloat(max(p.top, max(p.right, max(p.bottom, p.left))))
+      layer.borderWidth = bw
+      let bc = dark ? p.top_dark : p.top_light
+      layer.borderColor = (bw > 0 && (bc & 255) != 0) ? packedNSColor(bc).cgColor : nil
+    } else {
+      layer.backgroundColor = nil
+      layer.cornerRadius = 0
+      layer.borderWidth = 0
+      layer.borderColor = nil
+    }
     guard attributed.length > 0, bounds.width > 0.5, bounds.height > 0.5 else {
       layer.contents = nil
       cachedImage = nil
@@ -379,7 +423,6 @@ final class SceneTextView: NSView {
       return
     }
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let pw = max(1, Int(ceil(bounds.width * scale)))
     let ph = max(1, Int(ceil(bounds.height * scale)))
     let renderKey = "\(lastKey)|\(pw)x\(ph)|\(dark ? 1 : 0)"

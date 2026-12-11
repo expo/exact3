@@ -438,4 +438,34 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "apps/shop must admit whole under literal-colour macOS emission: {:?}",
         emitted_shop.err()
     );
+
+    // Wave 1 B1/B2 regression: static and computed named role colours (`AccentColor`,
+    // `AccentColorText`) on text `color` and `background-color` must admit whole on macOS.
+    let role_plan = contract::compile(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%":
+      button press=flip background-color="AccentColor":
+        text "Flip" color=(on ? "AccentColorText" : "light-dark(#1D1D1F, #F5F5F7)")
+      text "Role" color="AccentColor"
+"##,
+    )
+    .unwrap();
+    let sel_role = select_for_plan(&role_plan, &cfg, false);
+    let emitted_role = exact_core_link::emit_native_with_colours(
+        &role_plan,
+        sel_role.archive_plan.images,
+        sel_role.archive_plan.tier2,
+        sel_role.native_hints,
+        sel_role.scene_admission,
+        true,
+    );
+    assert!(
+        emitted_role.is_ok(),
+        "named role colours (static and ternary) must admit whole on macOS: {:?}",
+        emitted_role.err()
+    );
 }

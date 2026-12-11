@@ -51,6 +51,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       defer: false)
     win.title = title
     win.minSize = NSSize(width: minWidth, height: minHeight)
+    // Optional `--exact-appearance light|dark` flag so automated screenshots can verify both
+    // `light-dark(...)` colour schemes cleanly.
+    let cliArgs = ProcessInfo.processInfo.arguments
+    if let idx = cliArgs.firstIndex(of: "--exact-appearance"), idx + 1 < cliArgs.count {
+      switch cliArgs[idx + 1].lowercased() {
+      case "dark": win.appearance = NSAppearance(named: .darkAqua)
+      case "light": win.appearance = NSAppearance(named: .aqua)
+      default: break
+      }
+    }
     // Opt out of AppKit automatic restoration unless configured; avoids scroll-time window-server stalls (`D3.4`).
     win.isRestorable = false
     // Prevent AppKit from over-releasing ARC-owned NSWindow on close (`Exact2 Trap 27`).
