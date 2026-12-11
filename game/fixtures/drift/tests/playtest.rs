@@ -1,0 +1,61 @@
+//! A reversed steering input moves the first body the wrong way for one tick.
+//! A correction hides it from a comparison of the two final worlds.
+#![cfg(not(target_arch = "wasm32"))]
+
+use exact_game_drift::{
+    interactive::{Args, Drift, IDENTITY},
+    SEED,
+};
+use exact_game_playtest::{handle_json_line, NoopAdapter, PlaytestSession};
+use serde_json::{json, Value};
+
+#[test]
+fn seeded_reversed_steering_is_located_even_after_the_worlds_rejoin() {
+    let args = Args {
+        bodies: 4,
+        rest: true,
+        ..Args::default()
+    };
+    let mut session = PlaytestSession::<Drift, _>::new(args, SEED, IDENTITY, NoopAdapter).unwrap();
+    let mut run = |request: Value| {
+        let reply = handle_json_line(&mut session, &request.to_string());
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["data"].clone()
+    };
+    run(json!({"op":"step", "ticks":4}));
+    run(json!({"op":"checkpoint", "name":"turn"}));
+    let mut record = |actions: [&str; 2]| {
+        run(json!({"op":"restore", "name":"turn"}));
+        for action in actions {
+            run(json!({"op":"input", "kind":"press", "action":action}));
+            run(json!({"op":"step", "ticks":1}));
+            run(json!({"op":"input", "kind":"release", "action":action}));
+        }
+        // Let both buffered presses expire after their 60-tick window.
+        let end = run(json!({"op":"step", "ticks":64}));
+        let export = run(json!({"op":"export_capsule"}));
+        (end["world_hash"].clone(), export["capsule_b64"].clone())
+    };
+    let (expected, baseline) = record(["right", "left"]);
+    let (actual, buggy) = record(["left", "right"]);
+    assert_eq!(expected, actual);
+
+    run(json!({"op":"restore", "name":"turn"}));
+    let replay = run(json!({"op":"replay_capsule", "capsule_b64":buggy}));
+    assert_eq!(replay["matched"], true);
+    assert_eq!(replay["final_hash"], actual);
+    let diff = run(json!({
+        "op":"replay_capsule", "capsule_b64":buggy, "baseline_capsule_b64":baseline
+    }));
+    assert_eq!(diff["matched"], false, "{diff}");
+    assert_eq!(diff["first_divergence_tick"], "4");
+    assert_eq!(diff["end_tick"], "70");
+    assert_eq!(diff["final_hash"], actual);
+    assert_eq!(diff["baseline_hash"], expected);
+    assert_eq!(
+        diff["detail"],
+        "component `Transform` of entity 0v0, field `0.translation.x`: -15.25 against -15.75"
+    );
+    assert_eq!(session.tick().0, 4);
+}

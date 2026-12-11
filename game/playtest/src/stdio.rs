@@ -10,7 +10,7 @@ use exact_game_core::{
     ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
-use exact_game_replay::{Capsule, Recorder, Replay};
+use exact_game_replay::{first_divergence, Capsule, Recorder, Replay};
 use std::io::{self, BufRead, Write};
 
 /// `LLP 1183.009` reload classification for a held save opened by a candidate build.
@@ -41,7 +41,9 @@ pub struct CapsuleReplayReport {
     /// Boundary of the replay state whose hash follows.
     pub end_tick: u64,
     pub final_hash: u64,
-    /// Zero-based tick that failed, which can precede the state boundary.
+    /// Final hash of the reference run when comparing two recordings.
+    pub baseline_hash: Option<u64>,
+    /// First differing tick, or the start tick for a starting-save difference.
     pub first_divergence_tick: Option<u64>,
     pub detail: Option<String>,
 }
@@ -193,6 +195,54 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     /// Replays a canonical `exact_game_replay::Capsule` under this build's identity.
     /// Refuses mismatched identities cleanly (`LLP 1183.009`, `LLP 1226.003 D1`).
     pub fn replay_capsule_bytes(&self, bytes: &[u8]) -> Result<CapsuleReplayReport, PlaytestError> {
+        self.run_capsule(&self.decode_capsule(bytes)?)
+    }
+
+    /// Replay each recording within the session step budget and compare the
+    /// first differing saves or input frames in baseline, candidate order.
+    /// Equal recorded chains alone cannot establish that either run reproduces.
+    pub fn compare_capsule_bytes(
+        &self,
+        baseline: &[u8],
+        candidate: &[u8],
+    ) -> Result<CapsuleReplayReport, PlaytestError> {
+        let verify = |bytes: &[u8], side: &str| {
+            let capsule = self.decode_capsule(bytes)?;
+            let ticks = capsule.end_tick().0 - capsule.header().start_tick.0;
+            if ticks > self.max_step_budget {
+                return Err(PlaytestError::BudgetExceeded {
+                    requested: ticks,
+                    limit: self.max_step_budget,
+                });
+            }
+            let report = self.run_capsule(&capsule)?;
+            if let Some(detail) = report.detail {
+                return Err(PlaytestError::InputRefused(format!(
+                    "{side} failed replay: {detail}"
+                )));
+            }
+            Ok((capsule, report))
+        };
+        let (baseline, reference) = verify(baseline, "baseline")?;
+        let (candidate, mut report) = verify(candidate, "candidate")?;
+        report.baseline_hash = Some(reference.final_hash);
+        if let Some(diff) = first_divergence::<G>(&baseline, &candidate, self.identity)
+            .map_err(|e| PlaytestError::InputRefused(format!("{} {e}", e.code())))?
+        {
+            report.matched = false;
+            report.first_divergence_tick = Some(diff.tick.0);
+            report.detail = Some(match (diff.difference, diff.frames) {
+                (Some(state), _) => state.describe(&G::registration()),
+                (_, Some((a, b))) => {
+                    format!("Input frames from baseline {a:?} against candidate {b:?}")
+                }
+                _ => "Recorded prefixes differ".into(),
+            });
+        }
+        Ok(report)
+    }
+
+    fn decode_capsule(&self, bytes: &[u8]) -> Result<Capsule, PlaytestError> {
         let capsule = Capsule::decode(bytes).map_err(|e| {
             PlaytestError::InputRefused(format!("invalid capsule: {} {e}", e.code()))
         })?;
@@ -203,7 +253,17 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 self.identity
             )));
         }
-        let mut replay = Replay::open::<G>(&capsule, self.identity)
+        if capsule.crashed() {
+            return Err(PlaytestError::InputRefused(
+                "recording ends in a panic. Use Replay::step_pending to replay the unfinished tick"
+                    .into(),
+            ));
+        }
+        Ok(capsule)
+    }
+
+    fn run_capsule(&self, capsule: &Capsule) -> Result<CapsuleReplayReport, PlaytestError> {
+        let mut replay = Replay::open::<G>(capsule, self.identity)
             .map_err(|e| PlaytestError::InputRefused(format!("{} {e}", e.code())))?;
         // A hash refusal leaves the next boundary installed. A panic restores an
         // earlier checkpoint. In both cases the attempted tick identifies the fault.
@@ -227,6 +287,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             matched: first_divergence_tick.is_none(),
             end_tick: replay.sim().tick().0,
             final_hash: replay.sim().hash(),
+            baseline_hash: None,
             first_divergence_tick,
             detail,
         })

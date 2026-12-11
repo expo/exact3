@@ -219,7 +219,8 @@ fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
     let capsule = recorder.finish().unwrap();
     let mut session =
         PlaytestSession::<CounterGame, _>::new(args, 7, id_v1(), CounterAdapter).unwrap();
-    let report = session.replay_capsule_bytes(&capsule.encode()).unwrap();
+    let bytes = capsule.encode();
+    let report = session.replay_capsule_bytes(&bytes).unwrap();
     assert!(!report.matched);
     assert_eq!(report.first_divergence_tick, Some(3));
     assert_eq!(report.end_tick, 4);
@@ -227,6 +228,80 @@ fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
     let detail = report.detail.unwrap();
     assert!(detail.contains("tick 3"), "{detail}");
     assert!(detail.contains(&format!("{:#018x}", capsule.records()[3].hash.unwrap())));
+    // Identical chains cannot turn an unreproducible pair into a match.
+    let error = session.compare_capsule_bytes(&bytes, &bytes).unwrap_err();
+    assert!(error.to_string().contains("baseline failed replay"));
+}
+
+#[test]
+fn seeded_capsule_comparison_checks_each_span_and_rejects_an_unfinished_tick() {
+    let args = CounterArgs::default();
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(args, 7, id_v1(), CounterAdapter).unwrap();
+    session.step(2).unwrap();
+    let bytes = session.export_capsule_bytes().unwrap();
+    session.set_max_step_budget(1).unwrap();
+    let refused = session.compare_capsule_bytes(&bytes, &bytes).unwrap_err();
+    assert_eq!(refused.code(), "budget_exceeded");
+    // The single-run replay API still accepts a recording made across several steps.
+    assert!(session.replay_capsule_bytes(&bytes).unwrap().matched);
+    let sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    let crash = Recorder::start(&sim, 1)
+        .unwrap()
+        .crashed()
+        .unwrap()
+        .encode();
+    let refused = session.compare_capsule_bytes(&crash, &crash).unwrap_err();
+    assert!(refused.to_string().contains("step_pending"));
+}
+
+#[test]
+fn seeded_capsule_comparison_explains_input_only_changes_and_refuses_bad_baselines() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session.save_checkpoint("start").unwrap();
+    let mut record = |action: &str, ticks| {
+        session.restore_checkpoint("start").unwrap();
+        session.release(exact_game_core::Player(0), action).unwrap();
+        session.step(ticks).unwrap();
+        base64_encode(&session.export_capsule_bytes().unwrap())
+    };
+    let baseline = record("left", 2);
+    let candidate = record("right", 2);
+    let longer = record("right", 3);
+    let before = session.save_bytes();
+    let mut compare = |against: &str| {
+        handle_json_line(
+            &mut session,
+            &format!(
+                r#"{{"op":"replay_capsule","capsule_b64":"{candidate}","baseline_capsule_b64":"{against}"}}"#
+            ),
+        )
+    };
+    let same = compare(&candidate);
+    assert!(same.contains(r#""matched":true"#) && same.contains(r#""first_divergence_tick":null"#));
+    let changed = compare(&baseline);
+    assert!(
+        changed.contains(r#""first_divergence_tick":"0""#),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("left") && changed.contains("right"),
+        "{changed}"
+    );
+    for (bad, reason) in [
+        (&longer[..], "equal tick ranges"),
+        ("AAAA", "invalid capsule"),
+    ] {
+        let reply = compare(bad);
+        assert!(
+            reply.contains(r#""ok":false"#) && reply.contains(reason),
+            "{reply}"
+        );
+        assert!(reply.contains(r#""may_have_applied":false"#));
+    }
+    assert_eq!(session.save_bytes(), before);
 }
 
 #[test]
