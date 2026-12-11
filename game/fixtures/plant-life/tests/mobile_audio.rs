@@ -69,28 +69,38 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     let watered = advance(Some("water"), 6);
     assert_eq!(watered.water, balance::WATER - 1);
 
+    let peak = |samples: &[f32]| {
+        samples.iter().fold(0.0_f32, |peak, &s| {
+            assert!(s.is_finite(), "audio sample must be finite");
+            peak.max(s.abs())
+        })
+    };
+    let assert_audible = |peaks: [f32; 2], cue: &str| {
+        assert!(
+            peaks.iter().all(|&p| p > 1e-3),
+            "expected {cue} in both channels, peaks={peaks:?}"
+        );
+    };
+
     // Pull interleaved stereo PCM (Android AAudio layout).
     let mut interleaved = vec![0.0f32; 2048 * 2];
-    let mut peak = 0.0f32;
+    let mut interleaved_peak = 0.0f32;
     for _ in 0..4 {
         assert_eq!(
             audio.render_interleaved_realtime(&mut interleaved, 48_000),
             0
         );
-        for &s in &interleaved {
-            assert!(s.is_finite(), "audio sample must be finite");
-            peak = peak.max(s.abs());
-        }
+        interleaved_peak = interleaved_peak.max(peak(&interleaved));
     }
     assert!(
-        peak > 1e-3,
-        "expected audible Plant Life gameplay audio at 48 kHz, peak={peak}"
+        interleaved_peak > 1e-3,
+        "expected audible Plant Life gameplay audio at 48 kHz, peak={interleaved_peak}"
     );
 
     // Pause bit fades smoothly to exact silence.
     audio.set_pause_bit(PAUSE_OS_AUDIO, true);
-    let mut left = vec![0.0f32; 512];
-    let mut right = vec![0.0f32; 512];
+    let mut left = [f32::NAN; 512];
+    let mut right = [f32::NAN; 512];
     for _ in 0..3 {
         assert_eq!(
             audio.render_planar_realtime(&mut left, &mut right, 48_000),
@@ -106,7 +116,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         audio.render_planar_realtime(&mut left, &mut right, 48_000),
         0
     );
-    assert!(left.iter().any(|s| s.abs() > 1e-3), "watering must resume");
+    assert_audible([peak(&left), peak(&right)], "watering on resume");
 
     // A callback at the new hardware rate must request reconfiguration and write silence.
     assert_eq!(
@@ -127,20 +137,10 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
                 audio.render_planar_realtime(&mut left, &mut right, 44_100),
                 0
             );
-            for (peak, channel) in peaks.iter_mut().zip([&left, &right]) {
-                for &sample in channel {
-                    assert!(sample.is_finite());
-                    *peak = peak.max(sample.abs());
-                }
-            }
+            peaks[0] = peaks[0].max(peak(&left));
+            peaks[1] = peaks[1].max(peak(&right));
         }
         peaks
-    };
-    let assert_audible = |peaks: [f32; 2], cue: &str| {
-        assert!(
-            peaks.iter().all(|&p| p > 1e-3),
-            "expected {cue} in both channels, peaks={peaks:?}"
-        );
     };
 
     // The starting plot is within reach of the barrel.
@@ -162,20 +162,23 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     assert_eq!(advance(Some("act"), 6).bag, 1);
     assert_audible(planar_peaks(6), "harvest after same-rate reconnect");
 
-    // Drop a real sale cue while the ring is full. Empty batches alone
-    // would leave no gap in the audio command sequence.
+    // Repeat the audible plant, water and refill sequence into a full ring.
+    // Dropping empty batches alone would leave no gap in the command sequence.
     advance(None, MAX_HANDOFF_BATCHES);
-    assert!(advance(Some("sell_all"), 8).earned > 0);
+    assert_eq!(advance(Some("buy 0"), 2).held, Some(0));
+    assert_eq!(advance(Some("act"), 2).held, None);
+    assert_eq!(advance(Some("water"), 2).water, balance::WATER - 1);
+    assert_eq!(advance(Some("refill"), 2).water, balance::WATER);
     planar_peaks(8); // Drain the tail of the harvest.
     assert_eq!(planar_peaks(8), [0.0; 2], "expected silence after the drop");
-    assert_eq!(advance(Some("buy 0"), 6).held, Some(0));
+    advance(None, 6);
     assert_eq!(
         planar_peaks(6),
         [0.0; 2],
-        "expected silence before planting"
+        "expected silence before the sale"
     );
-    assert_eq!(advance(Some("act"), 6).held, None);
-    assert_audible(planar_peaks(8), "planting after full-ring drop");
+    assert!(advance(Some("sell_all"), 6).earned > 0);
+    assert_audible(planar_peaks(8), "sale after full-ring drop");
 }
 
 #[cfg(not(target_os = "android"))]
