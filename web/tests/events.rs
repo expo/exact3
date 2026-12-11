@@ -442,7 +442,10 @@ impl exact_data_seam::DataSource for Held {
 fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
     let k = r.kernel();
     let node = k.node_by_key(k.find_by_test_id("state")[0]).unwrap();
-    node.props.str(exact_kernel_style::PropId::Text).unwrap().into()
+    node.props
+        .str(exact_kernel_style::PropId::Text)
+        .unwrap()
+        .into()
 }
 fn cases() -> serde_json::Value {
     use core_engine::{ControlValue as C, KeyboardEvent as K, ScrollEvent, TestEvent as V};
@@ -526,6 +529,35 @@ fn cases() -> serde_json::Value {
     assert_eq!(extra_result.exit_code, 0, "{:?}", extra_result.findings);
     actual.extend(
         contract::compile(extra_gestures)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
+    let media_events = include_str!("fixtures/media-events.contract");
+    let media_temp = tempfile::tempdir().unwrap();
+    let media_app = media_temp.path().join("app");
+    std::fs::create_dir_all(media_app.join("modules/web")).unwrap();
+    std::fs::write(
+        media_app.join("app.json"),
+        r#"{"name":"MediaEvents","app":{"id":"dev.exact.mediaevents","name":"MediaEvents"},"modules":["demo-view"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        media_app.join("modules/web/index.js"),
+        "export const abi = 1;\nexport const roster = { 'demo-view': {} };\nexport function create(tag, el, props, emit) { return { el }; }\nexport function setProps() {}\nexport function destroy() {}\n",
+    )
+    .unwrap();
+    std::fs::write(media_app.join("app.contract"), media_events).unwrap();
+    let media_result = exact_static_web::build(&exact_static_web::Build {
+        app: media_app.clone(),
+        out: media_temp.path().join("site"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(media_result.exit_code, 0, "{:?}", media_result.findings);
+    actual.extend(
+        contract::compile_path(&media_app.join("app.contract"))
             .unwrap()
             .handlers
             .iter()

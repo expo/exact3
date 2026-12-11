@@ -160,6 +160,8 @@ admission! {
         ("node.Canvas", Node(LayoutKind::Canvas)),
         ("node.WebView", Node(LayoutKind::WebView)),
         ("node.Video", Node(LayoutKind::Video)),
+        ("node.NativeView", Node(LayoutKind::NativeView)),
+        ("table.views", Metadata),
         ("node.Svg", Node(LayoutKind::Svg)),
         ("node.SvgCircle", Node(LayoutKind::Metadata)),
         ("node.SvgEllipse", Node(LayoutKind::Metadata)),

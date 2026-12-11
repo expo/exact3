@@ -37,6 +37,7 @@ const FIELD_KIND: u32 = Kind::Field as u32;
 const CANVAS_KIND: u32 = Kind::Canvas as u32;
 const WEBVIEW_KIND: u32 = Kind::WebView as u32;
 const VIDEO_KIND: u32 = Kind::Video as u32;
+const NATIVE_VIEW_KIND: u32 = Kind::NativeView as u32;
 const LISTITEM_ROLE: u32 = Role::Listitem as u32;
 
 /// Test-only fault seeds for W1 negative-control verification.
@@ -452,7 +453,7 @@ fn make_shape_node(node: &Node, children: usize, #[cfg(test)] seed: PairSeed) ->
     #[cfg(not(test))]
     let allow_fields = false;
     if (!allow_fields && node.kind == FIELD_KIND)
-        || matches!(node.kind, CANVAS_KIND | WEBVIEW_KIND | VIDEO_KIND)
+        || matches!(node.kind, CANVAS_KIND | WEBVIEW_KIND | VIDEO_KIND | NATIVE_VIEW_KIND)
     {
         return None;
     }

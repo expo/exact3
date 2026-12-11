@@ -77,6 +77,14 @@ pub fn image_runtime_js() -> String {
     )
 }
 
+/// Emits the live `$media` guard from the shared cross-host scheme table.
+pub fn media_runtime_js() -> String {
+    let schemes = allowed_schemes_pattern(UrlSink::MediaSrc, &[]);
+    format!(
+        r#"function $media(s){{if(typeof s!='string'||/\p{{Cc}}|^ *[/\\]{{2}}/u.test(s)||/^ *[^/?#\\:]*:/.test(s)&&!/^ *(?:{schemes}):/i.test(s))throw Error('media src needs http, https or a relative browser URL');return s;}}"#
+    )
+}
+
 /// Emits the live `$href` guard from the shared cross-host scheme table.
 pub fn href_runtime_js(declared_custom_schemes: &[&str]) -> String {
     let schemes = allowed_schemes_pattern(UrlSink::Href, declared_custom_schemes);

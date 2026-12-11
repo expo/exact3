@@ -1221,7 +1221,13 @@ pub(crate) fn collect(
     for (site, node) in plan.view_nodes() {
         for bid in node.bindings.iter() {
             let binding = plan.binding(bid);
-            if binding.kind != BindingKind::Prop || binding.id != PropId::ImageSource as u16 {
+            let is_media_src = binding.id == PropId::Src as u16
+                && node.node_type == exact_kernel_style::NodeType::Video as u8;
+            if binding.kind != BindingKind::Prop
+                || !(binding.id == PropId::ImageSource as u16
+                    || binding.id == PropId::Poster as u16
+                    || is_media_src)
+            {
                 continue;
             }
             match crate::lowering::lower(plan, binding.expr) {

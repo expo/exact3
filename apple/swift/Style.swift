@@ -380,6 +380,7 @@ extension SessionView {
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
     #endif
     clipVideoCornersHook(self, id, layer)
+    clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
     boxShadowFaceHook(self, id)
@@ -617,6 +618,8 @@ private func roundedBoxPath(
 }
 @inline(__always)
 private func clipVideoCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
+@inline(__always)
+private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)

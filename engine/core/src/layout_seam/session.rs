@@ -336,7 +336,7 @@ impl Turn<'_> {
             };
             if !matches!(
                 row.kind,
-                LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
+                LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::NativeView
             ) {
                 return Err(CoreFault::TypeMismatch);
             }

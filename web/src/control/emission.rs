@@ -74,6 +74,8 @@ pub(crate) struct RowHooks {
     pub(crate) route_blur: bool,
     /// A removed row retires the managed controls inside it.
     pub(crate) control_drop: bool,
+    /// Page contains admitted native views that forward events by name into handlers.
+    pub(crate) native_views: bool,
     pub after_patch: &'static str,
     pub mount: &'static str,
     pub(crate) stable_focus: bool,
@@ -107,6 +109,7 @@ impl Default for RowHooks {
             ordered: false,
             route_blur: false,
             control_drop: false,
+            native_views: false,
             after_patch: "",
             mount: "",
             stable_focus: false,

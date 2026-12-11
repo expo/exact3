@@ -170,6 +170,7 @@ fn swift_files_are_formatted() {
         "row-raster",
         "image-pipeline",
         "video",
+        "native-views",
         "glass",
         "shadow",
         "tabs",
