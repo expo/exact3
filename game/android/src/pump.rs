@@ -501,14 +501,10 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         continue;
                     }
                 }
-                Out::Input(value @ Posted::Focus { focused: false, .. }) => {
-                    if let Err(unsent) = handle.input(value) {
-                        self.outbox.push_front(Out::Input(unsent.value));
-                        return Ok(());
-                    }
-                    self.saves -= 1;
-                }
                 Out::Input(value) => {
+                    // A restored queue may already hold the reserved loss.
+                    // Only a later save can supersede this one while active.
+                    let loss = usize::from(matches!(value, Posted::Focus { focused: false, .. }));
                     let pad = match value {
                         Posted::Device {
                             event: DeviceEvent::Pad(id, _),
@@ -517,7 +513,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         _ => None,
                     };
                     if let Err(Unsent { value, .. }) = handle.input(value) {
-                        if !self.idle() && self.saves == 0 {
+                        if !self.idle() && self.saves == loss {
                             self.outbox.push_front(Out::Input(value));
                             return Ok(());
                         }
@@ -529,6 +525,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                     } else if let Some(id) = pad {
                         self.pads.insert(id);
                     }
+                    self.saves -= loss;
                 }
                 Out::Size(id, facts) => handle.size(id, facts)?,
                 Out::Start(at) => {

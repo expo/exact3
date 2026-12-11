@@ -7,7 +7,9 @@ use exact_android_shell::{
 use exact_game_android::{
     AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, AtomicSaveWriter, Lease, Pump,
 };
-use exact_game_host::{Refusal, WallTime, MAX_INPUTS};
+use exact_game_host::{
+    HostTime, Input as WorldInput, Made, Refusal, WallTime, World, MAX_INPUTS, MAX_INPUTS_WITH_LOSS,
+};
 use exact_game_mount::{channel, Closure, Forecast, Launch, Mount};
 use exact_game_session::Held;
 use exact_gpu_device::{Capabilities, Recorder, SurfaceId};
@@ -64,6 +66,23 @@ enum Pause {
     ThenStop,
     AfterRemoval,
     NextBatch,
+    Restored(Lifecycle),
+}
+
+fn full_save() -> Vec<u8> {
+    let (mut driver, ..) = AndroidSoakDriver::new();
+    let at = HostTime(0);
+    for _ in 0..MAX_INPUTS {
+        driver
+            .world
+            .admit(WorldInput::Post { at, text: "burst" })
+            .unwrap();
+    }
+    driver
+        .world
+        .admit(WorldInput::Focus { at, focused: false })
+        .unwrap();
+    driver.world.save(WallTime(0)).unwrap()
 }
 
 fn full_world(pause: Pause) {
@@ -109,11 +128,23 @@ fn full_world(pause: Pause) {
         observed.set(session.held().iter().any(|h| matches!(h, Held::Pad(7, _))));
         Ok(None)
     });
+    let kept = matches!(pause, Pause::Restored(_)).then(full_save);
+    if kept.is_some() {
+        pump = pump.restoring();
+    }
     let launch = Launch {
-        make: move |_: &str, _: Option<&[u8]>, now| world.into_made(None, now),
+        make: move |_: &str, kept: Option<&[u8]>, now| {
+            let made = world.into_made(kept, now)?;
+            if kept.is_some() {
+                assert!(
+                    matches!(&made, Made::Ready { occupancy, .. } if occupancy.entries == MAX_INPUTS_WITH_LOSS)
+                );
+            }
+            Ok(made)
+        },
         args: "{}",
         at,
-        kept: None,
+        kept: kept.as_deref(),
         window,
         facts,
     };
@@ -123,6 +154,17 @@ fn full_world(pause: Pause) {
     let bound = Duration::from_secs(1);
     assert!(main.lifecycle(Lifecycle::Resume, 1, 1));
     assert!(main.lifecycle(Lifecycle::WindowFocus(true), 2, 2));
+    if let Pause::Restored(end) = pause {
+        assert!(main.lifecycle(Lifecycle::Pause, 3, 3));
+        assert!(main.lifecycle(end, 4, 4));
+        pump.apply(frame.drain(), &mut handle).unwrap();
+        mount.turn(bound).unwrap();
+        let saved = mount.host().saves().last_written().seq;
+        drop(mount);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!((saved, pump.waiting()), (1, 0));
+        return;
+    }
     assert!(main.input(Input::PadButton(PadButtonSample {
         device: 7,
         button: 0,
@@ -217,4 +259,14 @@ fn full_world_after_removal_allows_pause_past_a_blocked_key_release() {
 #[test]
 fn full_world_allows_pause_in_a_later_batch_past_a_blocked_key_release() {
     full_world(Pause::NextBatch);
+}
+
+#[test]
+fn full_world_restored_with_a_focus_loss_can_stop_before_a_tick() {
+    full_world(Pause::Restored(Lifecycle::Stop));
+}
+
+#[test]
+fn full_world_restored_with_a_focus_loss_can_end_before_a_tick() {
+    full_world(Pause::Restored(Lifecycle::Destroy));
 }
