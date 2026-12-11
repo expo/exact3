@@ -110,6 +110,8 @@ pub(super) fn engine(
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(exact_host_appkit)]
+    engine.set_native_button_sizing(true);
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -133,6 +135,8 @@ pub(super) fn engine_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(exact_host_appkit)]
+    engine.set_native_button_sizing(true);
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -156,6 +160,8 @@ pub(super) fn engine_styled_in_app(
     };
     #[allow(unused_mut)]
     let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(exact_host_appkit)]
+    engine.set_native_button_sizing(true);
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -185,6 +191,8 @@ pub(super) fn engine_styled(
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(exact_host_appkit)]
+    engine.set_native_button_sizing(true);
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]

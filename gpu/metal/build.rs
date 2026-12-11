@@ -81,6 +81,7 @@ fn compile_clamp_kernel(os: &str, sim: bool, macabi: bool) {
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(exact_baked_shaders)");
+    println!("cargo::rustc-check-cfg=cfg(exact_world_snapshot)");
     println!("cargo:rerun-if-changed=shim/availability.c");
     println!("cargo:rerun-if-changed=shim/clamp_indirect.metal");
     println!("cargo:rerun-if-env-changed=EXACT_METAL_TOOLCHAIN");

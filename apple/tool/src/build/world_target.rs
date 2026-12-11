@@ -1,7 +1,6 @@
 //! Shared Apple Metal world archive builder for non-iOS Apple targets (`aarch64-apple-darwin`,
 //! `LLP 1252` Slice 3, `P11`).
 
-use super::world::build_archive;
 use crate::{root, Result};
 use std::{
     collections::BTreeMap,
@@ -15,6 +14,18 @@ pub fn build_target_world_archive(
     app_dir: &Path,
     target: &str,
     out: &Path,
+) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
+    build_target_world_archive_with_options(app_dir, target, out, false, false)
+}
+
+/// Like [`build_target_world_archive`], with optional macOS release DWARF line tables
+/// (`LLP 1258.002` D3) and dev-only `--cfg exact_world_snapshot` readback (`LLP 1258.000` D3).
+pub fn build_target_world_archive_with_options(
+    app_dir: &Path,
+    target: &str,
+    out: &Path,
+    debug_info: bool,
+    snapshot_capture: bool,
 ) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
     let manifest_path = app_dir.join("app.json");
     if !manifest_path.is_file() {
@@ -34,6 +45,14 @@ pub fn build_target_world_archive(
     if worlds.is_empty() {
         return Ok(None);
     }
-    let archive = build_archive(&root(), app_dir, &worlds, target, out)?;
+    let archive = super::world::build_archive_with_options(
+        &root(),
+        app_dir,
+        &worlds,
+        target,
+        out,
+        debug_info,
+        snapshot_capture,
+    )?;
     Ok(Some((archive, worlds)))
 }

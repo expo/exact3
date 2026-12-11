@@ -29,7 +29,11 @@ final class MacWorldView: NSView {
   private var handle: OpaquePointer?
   private let audio = WorldAudioController()
   private var lifecycleObservers: [NSObjectProtocol] = []
+  private var workspaceObservers: [NSObjectProtocol] = []
   private var suspended = false
+  private var visible = false
+  private var snapshotStillLayer: CALayer?
+  private var snapshotBuffer: [UInt8] = []
   private var lastRefusal: String?
   private var terminalFailureReported = false
   private var recordBuffer = [UInt8](repeating: 0, count: 65_536)
@@ -40,6 +44,68 @@ final class MacWorldView: NSView {
   var frameCount: UInt64 {
     guard let handle else { return 0 }
     return exact_world_frame_count(handle)
+  }
+
+  /// Current completed snapshot generation (`0` until frame 1 completes in dev snapshot mode).
+  func snapshotGeneration() -> UInt64 {
+    guard let handle else { return 0 }
+    var w: UInt32 = 0
+    var h: UInt32 = 0
+    var gen: UInt64 = 0
+    _ = readMacWorldSnapshot(handle, &w, &h, &gen, nil, 0)
+    return gen
+  }
+
+  /// Installs a temporary BGRA8 `CALayer` snapshot over the `CAMetalLayer` so AppKit
+  /// `cacheDisplay` captures live Metal pixels without Screen Recording permission (`LLP 1258.000` D3).
+  func installSnapshotStillLayer() -> Bool {
+    removeSnapshotStillLayer()
+    guard let handle, let metalLayer else { return false }
+    var w: UInt32 = 0
+    var h: UInt32 = 0
+    var gen: UInt64 = 0
+    _ = readMacWorldSnapshot(handle, &w, &h, &gen, nil, 0)
+    guard gen > 0, w > 0, h > 0 else { return false }
+    let byteCount = Int(w) * Int(h) * 4
+    if snapshotBuffer.count < byteCount {
+      snapshotBuffer = [UInt8](repeating: 0, count: byteCount)
+    }
+    let copied = snapshotBuffer.withUnsafeMutableBufferPointer { buf in
+      readMacWorldSnapshot(handle, &w, &h, &gen, buf.baseAddress, byteCount)
+    }
+    guard copied == byteCount else { return false }
+    let data = Data(bytes: snapshotBuffer, count: byteCount)
+    guard let provider = CGDataProvider(data: data as CFData),
+      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+      let image = CGImage(
+        width: Int(w),
+        height: Int(h),
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: Int(w) * 4,
+        space: colorSpace,
+        bitmapInfo: CGBitmapInfo(
+          rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+            | CGImageAlphaInfo.premultipliedFirst.rawValue),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent)
+    else { return false }
+    let still = CALayer()
+    still.frame = metalLayer.bounds
+    still.contentsScale = metalLayer.contentsScale
+    still.contentsGravity = .resize
+    still.isGeometryFlipped = false
+    still.contents = image
+    metalLayer.addSublayer(still)
+    snapshotStillLayer = still
+    return true
+  }
+
+  func removeSnapshotStillLayer() {
+    snapshotStillLayer?.removeFromSuperlayer()
+    snapshotStillLayer = nil
   }
 
   override init(frame: NSRect) {
@@ -54,6 +120,7 @@ final class MacWorldView: NSView {
   }
 
   func closeHandle() {
+    removeSnapshotStillLayer()
     removeLifecycleObservers()
     audio.stopSync()
     if let h = handle {
@@ -64,6 +131,7 @@ final class MacWorldView: NSView {
 
   deinit {
     for tok in lifecycleObservers { NotificationCenter.default.removeObserver(tok) }
+    for tok in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(tok) }
     audio.stopSync()
     if let h = handle { exact_world_close(h) }
   }
@@ -72,6 +140,21 @@ final class MacWorldView: NSView {
   override var acceptsFirstResponder: Bool { true }
   override func makeBackingLayer() -> CALayer { CAMetalLayer() }
   private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
+
+  private var isOffscreenBackgroundProbe: Bool {
+    let args = ProcessInfo.processInfo.arguments
+    return args.contains("--exact-background") && args.contains("--exact-snapshot-png")
+  }
+
+  private var wantsSnapshotCapture: Bool {
+    ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png")
+  }
+
+  private func computedVisible(for window: NSWindow?) -> Bool {
+    guard let window else { return false }
+    if isOffscreenBackgroundProbe { return true }
+    return window.occlusionState.contains(.visible)
+  }
 
   func mountIfNeeded() {
     guard handle == nil, failure == nil, bounds.width > 1, bounds.height > 1 else { return }
@@ -129,8 +212,13 @@ final class MacWorldView: NSView {
       return
     }
     handle = mounted
-    if window != nil {
-      exact_world_set_visible(mounted, true)
+    if wantsSnapshotCapture {
+      enableMacWorldSnapshot(mounted, offscreenProbe: isOffscreenBackgroundProbe)
+    }
+    if let window {
+      visible = computedVisible(for: window)
+      exact_world_set_visible(mounted, visible)
+      exact_world_set_focus(mounted, window.isKeyWindow)
       if suspended { exact_world_set_suspended(mounted, true) }
     }
     drainOutputs()
@@ -157,54 +245,124 @@ final class MacWorldView: NSView {
     exact_world_resize(handle, wPx, hPx, Float(scale))
   }
 
+  private func syncAudioActive() {
+    audio.setActive(window != nil && !suspended && visible)
+  }
+
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
     if let handle {
       exact_world_set_suspended(handle, next)
     }
-    audio.setActive(window != nil && !next)
+    syncAudioActive()
+  }
+
+  private func setVisible(_ next: Bool) {
+    guard visible != next else { return }
+    visible = next
+    if let handle {
+      exact_world_set_visible(handle, next)
+    }
+    syncAudioActive()
+  }
+
+  /// Non-polling recovery wake after display sleep or screen change (`LLP 1258.000` D1).
+  private func wakeAfterDisplayChange() {
+    guard let window, let handle else { return }
+    let nextVisible = computedVisible(for: window)
+    visible = nextVisible
+    exact_world_set_visible(handle, nextVisible)
+    syncAudioActive()
+    if nextVisible, bounds.width > 1, bounds.height > 1 {
+      let scale = max(window.backingScaleFactor, 1.0)
+      let wPx = max(UInt32((bounds.width * scale).rounded()), 1)
+      let hPx = max(UInt32((bounds.height * scale).rounded()), 1)
+      exact_world_resize(handle, wPx, hPx, Float(scale))
+    }
   }
 
   private func removeLifecycleObservers() {
     for tok in lifecycleObservers { NotificationCenter.default.removeObserver(tok) }
     lifecycleObservers.removeAll(keepingCapacity: true)
+    for tok in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(tok) }
+    workspaceObservers.removeAll(keepingCapacity: true)
   }
 
   private func installLifecycleObservers(for window: NSWindow) {
     removeLifecycleObservers()
     let center = NotificationCenter.default
-    let entries: [(Notification.Name, Any?, Bool)] = [
-      (NSApplication.willResignActiveNotification, nil, true),
+    // Desktop macOS lifecycle (`LLP 1258.000` D1): suspend strictly on hide/miniaturize, drive
+    // rendering visibility from `didChangeOcclusionStateNotification`, and release held keys via
+    // `exact_world_set_focus` on resign/become-key without halting visible unfocused windows.
+    let suspendEntries: [(Notification.Name, Any?, Bool)] = [
       (NSApplication.didHideNotification, nil, true),
       (NSWindow.didMiniaturizeNotification, window, true),
-      (NSApplication.didBecomeActiveNotification, nil, false),
       (NSApplication.didUnhideNotification, nil, false),
       (NSWindow.didDeminiaturizeNotification, window, false),
     ]
-    lifecycleObservers = entries.map { name, obj, shouldSuspend in
+    lifecycleObservers = suspendEntries.map { name, obj, shouldSuspend in
       center.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.setSuspended(shouldSuspend) }
       }
     }
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.setVisible(self.computedVisible(for: self.window))
+        }
+      })
+    lifecycleObservers.append(
+      center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
+        [weak self] _ in
+        MainActor.assumeIsolated {
+          if let h = self?.handle { exact_world_set_focus(h, false) }
+        }
+      })
+    lifecycleObservers.append(
+      center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) {
+        [weak self] _ in
+        MainActor.assumeIsolated {
+          if let h = self?.handle { exact_world_set_focus(h, true) }
+        }
+      })
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.wakeAfterDisplayChange() }
+      })
+    workspaceObservers.append(
+      NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.wakeAfterDisplayChange() }
+      })
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if let window {
       mountIfNeeded()
+      visible = computedVisible(for: window)
       if let handle {
-        exact_world_set_visible(handle, true)
+        exact_world_set_visible(handle, visible)
+        exact_world_set_focus(handle, window.isKeyWindow)
         if suspended { exact_world_set_suspended(handle, true) }
       }
       installLifecycleObservers(for: window)
-      audio.setActive(!suspended)
+      syncAudioActive()
       syncDrawableSize()
     } else {
       removeLifecycleObservers()
+      visible = false
       audio.setActive(false)
       if let handle {
         exact_world_set_visible(handle, false)
+        exact_world_set_focus(handle, false)
       }
     }
   }
@@ -290,7 +448,7 @@ final class MacWorldView: NSView {
 
   func drainOutputs() {
     guard let handle else { return }
-    audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended)
+    audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended && visible)
     let n = recordBuffer.withUnsafeMutableBufferPointer {
       exact_world_take_record(handle, $0.baseAddress, $0.count)
     }

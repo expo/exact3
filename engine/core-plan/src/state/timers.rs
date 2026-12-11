@@ -36,6 +36,13 @@ impl TimerKey {
     }
 }
 
+/// Virtual 60 Hz frame beat matching Lean's `virtualFrame base k = base + k * 1000 / 60`
+/// (`semantics/Contract/Runtime.lean:669`, `LLP 1258.003` D3): multiply before dividing so
+/// 6 frames land at exact `base + 100.0 ms` and 60 frames land at exact `base + 1000.0 ms`.
+pub(super) fn virtual_frame(base: f64, k: u64) -> f64 {
+    base + (k as f64) * 1000.0 / 60.0
+}
+
 #[derive(Clone)]
 pub(super) struct TimerSlot {
     gate: Vec<Step>,
@@ -43,6 +50,9 @@ pub(super) struct TimerSlot {
     pub(super) armed: bool,
     pub(super) current_key: Option<TimerKey>,
     pub(super) next_ms: f64,
+    /// Virtual-frame anchor and beat counter (`k >= 1`) for `every(frame)` timers.
+    pub(super) frame_base: f64,
+    pub(super) frame_k: u64,
     /// True when the last live firing re-keyed or re-armed this timer so live completion
     /// rescheduling anchors at `done + interval` rather than the discarded `nominal` phase.
     pub(super) rearmed_live: bool,
@@ -54,6 +64,8 @@ pub(super) struct TimerUpdate {
     armed: bool,
     key: Option<TimerKey>,
     next_ms: f64,
+    frame_base: f64,
+    frame_k: u64,
 }
 
 pub(super) fn init<const DATA: bool>(
@@ -85,10 +97,16 @@ pub(super) fn init<const DATA: bool>(
             armed: immediate,
             current_key: None,
             next_ms: if immediate {
-                now + row_interval(row)
+                if row.frame {
+                    virtual_frame(now, 1)
+                } else {
+                    now + row_interval(row)
+                }
             } else {
                 f64::INFINITY
             },
+            frame_base: now,
+            frame_k: 1,
             rearmed_live: false,
         });
     }
@@ -149,9 +167,13 @@ pub(super) fn gate_step<const DATA: bool>(
                     f64::INFINITY
                 } else if row.change && row.interval_ms == 0 {
                     state.change_key.unwrap_or(now_ms)
+                } else if row.frame {
+                    virtual_frame(now_ms, 1)
                 } else {
                     now_ms + row_interval(row)
                 },
+                frame_base: now_ms,
+                frame_k: 1,
             });
         }
     }
@@ -164,6 +186,8 @@ pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
         slot.armed = u.armed;
         slot.current_key = u.key;
         slot.next_ms = u.next_ms;
+        slot.frame_base = u.frame_base;
+        slot.frame_k = u.frame_k;
         slot.rearmed_live = false;
     }
 }
@@ -211,16 +235,30 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     cutoff: f64,
 ) -> Result<Vec<SlotsId>, ActionError> {
     let row = &session.plan.timers[index];
-    let (once, interval, action) = (row.once || row.change, row_interval(row), row.action);
-    let (nominal, old_key, old_change_key) = {
+    let (once, is_frame, interval, action) = (
+        row.once || row.change,
+        row.frame,
+        row_interval(row),
+        row.action,
+    );
+    let (nominal, old_key, old_change_key, frame_base, frame_k) = {
         let state = session.state.as_ref().ok_or(ActionError::MissingRouter)?;
         let slot = &state.timers[index];
-        (slot.next_ms, slot.current_key.clone(), state.change_key)
+        (
+            slot.next_ms,
+            slot.current_key.clone(),
+            state.change_key,
+            slot.frame_base,
+            slot.frame_k,
+        )
     };
+    let next_k = frame_k.saturating_add(1);
     let next_ms = if once {
         f64::INFINITY
     } else if live {
         beat_after(nominal, interval, session.now_ms.max(cutoff))
+    } else if is_frame {
+        virtual_frame(frame_base, next_k)
     } else {
         nominal + interval
     };
@@ -230,6 +268,9 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
     {
         let state = session.state.as_mut().ok_or(ActionError::MissingRouter)?;
         state.timers[index].next_ms = next_ms;
+        if is_frame && !live {
+            state.timers[index].frame_k = next_k;
+        }
         state.timers[index].rearmed_live = false;
         state.change_key = Some(nominal);
     }
@@ -370,6 +411,45 @@ mod tests {
             due(&state.timers[..1], &session.plan),
             Some((rescheduled, 0))
         );
+    }
+
+    #[test]
+    fn virtual_frame_hits_exact_100ms_and_1000ms_boundaries_matching_lean() {
+        // Lean `virtualFrame base k = base + k * 1000 / 60`: 6 virtual frames land at exact
+        // `base + 100.0 ms` and 60 virtual frames land at exact `base + 1000.0 ms`, with zero
+        // accumulated drift unlike repeated `+= 1000.0 / 60.0` (`LLP 1258.003` D3).
+        assert_eq!(virtual_frame(0.0, 6), 100.0);
+        assert_eq!(virtual_frame(0.0, 60), 1000.0);
+        assert_eq!(virtual_frame(125.0, 6), 225.0);
+        assert_eq!(virtual_frame(125.0, 60), 1125.0);
+        assert!(virtual_frame(0.0, 1) > 16.666 && virtual_frame(0.0, 1) < 16.667);
+
+        // `every(frame)` admission remains withdrawn until live display-link pacing and full
+        // Lean difftest timer parity land (`LLP 1258.003` D3 keep-or-withdraw rule).
+        let compiled = contract::compile(
+            r#"component App:
+  state frames = 0
+  action tick:
+    frames = frames + 1
+  task f mount:
+    every(frame, tick)
+  view:
+    text `${frames}` testId="out"
+"#,
+        )
+        .unwrap();
+        let plan = Plan::decode(&compiled.encode()).unwrap();
+        let err = boot_linked::<true, { u32::MAX }>(
+            &plan,
+            1,
+            Constraints::new(320, 240),
+            "/",
+            0.0,
+            DYNAMIC,
+        )
+        .err()
+        .expect("every(frame) stays refused until display-link pacing lands");
+        assert!(err.contains("timers.frame"), "{err}");
     }
 
     #[test]

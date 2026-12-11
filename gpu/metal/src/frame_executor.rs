@@ -98,6 +98,8 @@ pub struct MetalFrameExecutor {
     binding_live: Arc<AtomicBool>,
     host: Option<HostLayer>,
     requested_capabilities: Capabilities,
+    #[cfg(exact_world_snapshot)]
+    snapshot_sink: Option<Arc<surface::SnapshotSink>>,
     #[cfg(all(test, debug_assertions))]
     seed: ExecutorSeed,
 }
@@ -118,9 +120,19 @@ impl MetalFrameExecutor {
             binding_live: Arc::new(AtomicBool::new(false)),
             host: None,
             requested_capabilities: Capabilities::default(),
+            #[cfg(exact_world_snapshot)]
+            snapshot_sink: None,
             #[cfg(all(test, debug_assertions))]
             seed: ExecutorSeed::None,
         }
+    }
+
+    /// Attaches a session-owned snapshot mailbox so offscreen background probes pace via forecast
+    /// without waiting on a hidden window's `CAMetalDisplayLink` (`LLP 1258.000` D3).
+    #[cfg(exact_world_snapshot)]
+    pub fn with_snapshot_sink(mut self, sink: Arc<surface::SnapshotSink>) -> Self {
+        self.snapshot_sink = Some(sink);
+        self
     }
 
     /// Configures `CAMetalDisplayLink.preferredFrameLatency` (`1.0..=2.0`) when pacing starts.
@@ -338,6 +350,56 @@ impl FrameExecutor<MetalDevice> for MetalFrameExecutor {
             }
         }
         if let Some(source) = &self.source {
+            #[cfg(exact_world_snapshot)]
+            if self
+                .snapshot_sink
+                .as_ref()
+                .is_some_and(|s| s.is_offscreen_probe())
+            {
+                // Offscreen `--exact-background` probe mode uses forecast pacing cleanly
+                // without waiting on a window server display link (`LLP 1258.000` D3).
+                let period = self.forecast_period_ns();
+                let update_at = *self
+                    .forecast_target
+                    .get_or_insert_with(|| call_ns.saturating_add(period));
+                let rest_at = call_ns.saturating_add(bound_ns);
+                loop {
+                    if wake.interrupted() {
+                        return Ok(Wait::Wake);
+                    }
+                    let now = ffi::host_time_ns();
+                    if deadline.is_some_and(|d| d <= now) {
+                        return Ok(Wait::Deadline);
+                    }
+                    if update_at <= now {
+                        let next = update_at.saturating_add(period);
+                        self.forecast_target = Some(if next > now {
+                            next
+                        } else {
+                            now.saturating_add(period)
+                        });
+                        self.binding_live.store(true, Ordering::Release);
+                        return Ok(Wait::Update {
+                            target: update_at,
+                            period,
+                            kind: TargetKind::Forecast,
+                            binding: MetalFrameBinding {
+                                pending: None,
+                                live: self.binding_live.clone(),
+                            },
+                        });
+                    }
+                    if now >= rest_at {
+                        return Ok(Wait::Rest);
+                    }
+                    let due = deadline
+                        .into_iter()
+                        .chain([update_at, rest_at])
+                        .min()
+                        .unwrap();
+                    thread::park_timeout(Duration::from_nanos(due.saturating_sub(now)));
+                }
+            }
             let frame_thread = wake.frame_thread();
             let need_resume = {
                 let mut slot = source.shared.slot();
@@ -362,10 +424,15 @@ impl FrameExecutor<MetalDevice> for MetalFrameExecutor {
                 if deadline.is_some_and(|d| d <= now) {
                     return Ok(Wait::Deadline);
                 }
-                let (fault, pending, rest_at) = {
+                let (fault, pending, rest_at, need_resume) = {
                     let mut slot = source.shared.slot();
                     if let Some(reason) = slot.fault.take() {
-                        (Some(reason), None, u64::MAX)
+                        (Some(reason), None, u64::MAX, false)
+                    } else if slot.paused {
+                        // The pacing thread auto-paused after `IDLE_UPDATES` missed callbacks
+                        // while updates remain enabled (`LLP 1258.000` D2); resume instead of
+                        // mistaking self-pause silence for `Wait::Rest`.
+                        (None, None, u64::MAX, true)
                     } else {
                         let silence_from =
                             call_ns.max(slot.last_update_ns).max(slot.last_resumed_ns);
@@ -375,11 +442,15 @@ impl FrameExecutor<MetalDevice> for MetalFrameExecutor {
                         } else {
                             None
                         };
-                        (None, pending, rest_at)
+                        (None, pending, rest_at, false)
                     }
                 };
                 if let Some(reason) = fault {
                     return Err(reason);
+                }
+                if need_resume {
+                    resume_source(source, now)?;
+                    continue;
                 }
                 if let Some(pending) = pending {
                     let target = secs_to_ns(pending.update.target_presentation)
@@ -1057,6 +1128,54 @@ mod tests {
         assert_eq!(
             cap_after_recovery(ExecutorSeed::KeepRateAcrossRecovery),
             (Some(30.0), 33_333_334)
+        );
+    }
+
+    #[test]
+    fn wait_resumes_in_loop_auto_paused_source_instead_of_resting() {
+        let mut d = attached(PacingSeed::None);
+        if !pacing::link_class_available() {
+            return;
+        }
+        let mut exec = MetalFrameExecutor::new(SURFACE);
+        assert_eq!(
+            exec.attach_and_pace(&mut d, SURFACE).unwrap(),
+            Pacing::DisplayLink
+        );
+        exec.updates(true).unwrap();
+        let source = exec.source.as_ref().unwrap();
+        // Simulate IDLE_UPDATES auto-pause happening concurrently while updates remain enabled:
+        // the executor must resume the source inside its wait loop instead of misclassifying
+        // self-pause silence as `Wait::Rest` (`LLP 1258.000` D2).
+        {
+            let mut slot = source.shared.slot();
+            slot.paused = true;
+            slot.last_resumed_ns = 0;
+            slot.last_update_ns = 0;
+        }
+        let shared = source.shared.clone();
+        let feeder = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline {
+                if !shared.slot().paused {
+                    let generation = shared.begin_update();
+                    let _ = shared.deliver(None, update(1.0), generation);
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            false
+        });
+        let wake = NoticeWake::default();
+        wake.bind();
+        let res = exec
+            .wait(&wake.arm(), None, 250_000_000)
+            .expect("wait succeeds");
+        let resumed = feeder.join().unwrap();
+        assert!(resumed, "wait must resume an auto-paused source");
+        assert!(
+            matches!(res, Wait::Update { .. }),
+            "expected Wait::Update after in-loop resume, got {res:?}"
         );
     }
 

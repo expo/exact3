@@ -7,6 +7,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var sessionView: SessionView?
   private var sigtermSource: DispatchSourceSignal?
   var windowRegistryStorage: AnyObject?
+  var appHandle: UnsafeMutableRawPointer?
+  var planData: Data = Data()
   var mainMenuControllerStorage: AnyObject?
 
   static func main() {
@@ -33,6 +35,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         return
       }
       planData = loaded
+    }
+    self.planData = planData
+    if macosHasMultiWindow && !macosUsesOrigin {
+      self.appHandle = createMacExactApp(planData)
     }
     let info = Bundle.main.infoDictionary ?? [:]
     let title =
@@ -70,7 +76,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.autorecalculatesKeyViewLoop = false
     win.center()
 
-    let view = SessionView(planData: planData, startURL: startURL, frame: contentRect)
+    let view = SessionView(
+      planData: planData, startURL: startURL, frame: contentRect,
+      appHandle: appHandle, sessionId: 1, isPrimary: true, rooted: true)
     view.autoresizingMask = [.width, .height]
     if let explicitAppearance = win.appearance {
       view.appearance = explicitAppearance
@@ -80,7 +88,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.initialFirstResponder = view
     self.window = win
     self.sessionView = view
-    registerAppWindow(self, win)
+    registerAppWindow(self, win, sessionId: 1)
 
     view.bootIfNeeded()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {
@@ -108,6 +116,22 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
     // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).
     sessionView?.teardownForTermination()
+    if let app = appHandle {
+      destroyMacExactApp(app)
+      appHandle = nil
+    }
+  }
+
+  @objc private func openSettingsMenuAction(_ sender: Any?) {
+    let targetView = (NSApp.keyWindow as? ExactWindow)?.sessionView ?? sessionView
+    if let targetView, dispatchAppSettingsShortcut(targetView) {
+      return
+    }
+    if macosHasMultiWindow {
+      _ = openAuxiliaryAppWindow(
+        self, url: "/settings", title: "Settings", size: NSSize(width: 560, height: 420),
+        targetId: "exact.settings", reuse: true)
+    }
   }
 
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
@@ -129,6 +153,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     mainMenu.addItem(appItem)
     let appMenu = NSMenu()
     let name = ProcessInfo.processInfo.processName
+    if macosHasShortcuts || macosHasMultiWindow {
+      let settingsItem = NSMenuItem(
+        title: "Settings…", action: #selector(openSettingsMenuAction(_:)), keyEquivalent: ",")
+      settingsItem.target = self
+      appMenu.addItem(settingsItem)
+      appMenu.addItem(.separator())
+    }
     appMenu.addItem(
       withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu

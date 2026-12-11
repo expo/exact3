@@ -496,7 +496,12 @@ impl Dialogs {
                 popover: has_popover,
             });
         }
-        if links.is_some_and(|l| l.dialog_part.is_some()) {
+        if links.is_some_and(|l| l.dialog_part.is_some())
+            || props.carried().is_some_and(|c| {
+                c.get(PropId::ContextPopover as u16).is_some()
+                    || c.get(PropId::Popover as u16).is_some()
+            })
+        {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
@@ -546,21 +551,25 @@ impl Dialogs {
         }
     }
 
-    /// The dialog, part and command invocation rows, replacing those the tables held.
+    /// The dialog, part, context-menu, and command invocation rows, replacing those the tables held.
     pub fn publish(
         &self,
         tables: &mut exact_scene::Tables,
         links: Option<NativeTables>,
     ) -> Result<(), String> {
-        use exact_scene::{Dialog, DialogPart, Invocation};
+        use exact_scene::{ContextMenu, Dialog, DialogPart, Invocation};
         tables.sides.dialogs.clear();
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
+        tables.sides.context_menus.clear();
+        let popovers_presented = cfg!(exact_host_appkit);
         const POPOVER_ERR: &str =
             "popover commands are not presented by UIKit; use a dialog with show-modal or close";
-        for root in self.roots.values() {
-            if root.popover && root.kind == 3 {
-                return Err(POPOVER_ERR.into());
+        if !popovers_presented {
+            for root in self.roots.values() {
+                if root.popover && root.kind == 3 {
+                    return Err(POPOVER_ERR.into());
+                }
             }
         }
         let popover_close_of = |props: &Properties| -> Option<u32> {
@@ -584,33 +593,83 @@ impl Dialogs {
             })?;
             self.roots
                 .get(&target)
-                .is_some_and(|r| r.popover && r.kind != 3)
+                .is_some_and(|r| r.popover && (popovers_presented || r.kind != 3))
                 .then_some(target)
         };
+        let popover_target_cmd = |props: &Properties| -> Option<(u32, &'static str)> {
+            let columns = props.carried()?;
+            if columns.get(PropId::Commandfor as u16).is_some() {
+                return None;
+            }
+            let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
+                return None;
+            };
+            let target = target_name.with_str(|id| {
+                self.targets
+                    .get(id)
+                    .and_then(|nodes| nodes.first().copied())
+            })?;
+            let action = match columns.get(PropId::Popovertargetaction as u16) {
+                Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
+                    "show" => "show-popover",
+                    "hide" => "hide-popover",
+                    _ => "toggle-popover",
+                }),
+                _ => "toggle-popover",
+            };
+            Some((target, action))
+        };
         for (&node, (props, _)) in &self.parts {
+            // Resolve `contextPopover` -> `Table::ContextMenu` (`LLP 1258.001` D2).
+            if let Some(columns) = props.carried() {
+                if let Some(Value::Str(target_id)) = columns.get(PropId::ContextPopover as u16) {
+                    if let Some(target) = target_id.with_str(|id| {
+                        self.targets
+                            .get(id)
+                            .and_then(|nodes| nodes.first().copied())
+                    }) {
+                        side(&mut tables.sides, ContextMenu::new(node, target));
+                    }
+                }
+            }
             let has_popovertarget = props
                 .carried()
                 .is_some_and(|c| c.get(PropId::Popovertarget as u16).is_some());
             let popover_close = popover_close_of(props);
-            if has_popovertarget && popover_close.is_none() {
+            if !popovers_presented && has_popovertarget && popover_close.is_none() {
                 return Err(POPOVER_ERR.into());
             }
-            if let Some(columns) = props.carried() {
-                if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
-                    if cmd.with_str(|s| s.to_ascii_lowercase().ends_with("-popover")) {
-                        return Err(POPOVER_ERR.into());
+            if !popovers_presented {
+                if let Some(columns) = props.carried() {
+                    if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
+                        if cmd.with_str(|s| s.to_ascii_lowercase().ends_with("-popover")) {
+                            return Err(POPOVER_ERR.into());
+                        }
                     }
                 }
             }
             if let Some(target) = popover_close {
+                let cmd_name =
+                    if popovers_presented && self.roots.get(&target).is_some_and(|r| r.kind == 3) {
+                        "hide-popover"
+                    } else {
+                        "close"
+                    };
                 side(
                     &mut tables.sides,
-                    Invocation::new(node, target, exact_scene::native_command("close")?),
+                    Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
                 );
+            } else if popovers_presented && has_popovertarget {
+                if let Some((target, cmd_name)) = popover_target_cmd(props) {
+                    side(
+                        &mut tables.sides,
+                        Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
+                    );
+                }
             } else if let Some((cmd, id)) = command_of(props) {
                 let command = match cmd {
                     Some(text) => text.with_str(|s| {
-                        if s.to_ascii_lowercase().ends_with("-popover") {
+                        if !popovers_presented && s.to_ascii_lowercase().ends_with("-popover") {
                             Err(POPOVER_ERR.into())
                         } else {
                             exact_scene::native_command(s)

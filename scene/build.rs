@@ -127,11 +127,34 @@ fn record(rust: &mut String, c: &mut String, name: &str, fields: &[Value], extra
     w!(c, "typedef struct ExactScene{name} {{\n{fields}}} ExactScene{name};\n");
 }
 
-/// A UIKit mapping can require a catalogue whose typed records carry its intent.
+/// A UIKit/AppKit mapping can require a catalogue whose typed records carry its intent.
 fn uikit_catalogue(table: &Value, row: &Value) -> bool {
     row["uikit_catalogue"]
         .as_str()
         .is_none_or(|feature| list(&table["tables"]).iter().any(|t| t["feature"] == feature))
+}
+
+/// Resolve a host's inherited base host (`"inherits"` in `scene.json`, `LLP 1258.001` D1).
+fn host_inherits(host: &Value) -> Option<&str> {
+    host["inherits"].as_str()
+}
+
+/// Resolve a host's tier in a tier/raises object, asserting no divergent override on inherited
+/// hosts while Swift emits one shared UIKit/AppKit tier column (`P11`).
+fn resolve_host_tier<'a>(map: &'a Value, host: &'a Value, context: &str) -> &'a str {
+    let name = s(host);
+    if let Some(base) = host_inherits(host) {
+        let base_tier = s(&map[base]);
+        if let Some(own) = map.get(name).and_then(Value::as_str) {
+            assert_eq!(
+                own, base_tier,
+                "{context}: derived host `{name}` cannot override tier (`{own}` != `{base}` `{base_tier}`) while Swift shares one tier column"
+            );
+        }
+        base_tier
+    } else {
+        s(&map[name])
+    }
 }
 
 /// Each kind's role, flags, kernel node types and tier per host; its UIKit tier in Swift.
@@ -146,9 +169,11 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
     });
     let unnamed_images = lines(kinds, |k| format!("Self::{} => {},", s(k), k["role"] == "image"));
     let hosts = list(&table["hosts"]);
-    let pairs = kinds.iter().flat_map(|k| hosts.iter().map(move |h| (s(k), s(h), &k["tier"])));
-    let tier =
-        lines(pairs, |(k, h, t)| format!("(Self::{k}, Host::{}) => Tier::{},", camel(h), s(&t[h])));
+    let pairs = kinds.iter().flat_map(|k| hosts.iter().map(move |h| (s(k), h, &k["tier"])));
+    let tier = lines(pairs, |(k, h, t)| {
+        let resolved = resolve_host_tier(t, h, &format!("kind `{k}`"));
+        format!("(Self::{k}, Host::{}) => Tier::{resolved},", camel(s(h)))
+    });
     let from_names = kinds.iter().flat_map(|k| list(&k["from"]).iter().map(move |f| (s(k), s(f))));
     let from_names = lines(from_names, |(k, f)| {
         let guard = |(t, c)| (t, format!("Some({c:?})"));
@@ -161,11 +186,15 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
         let (node_type, guard) = f.split_once(':').map_or((f, "_".into()), guard);
         format!("(NodeType::{node_type}, {guard}) => Some(Kind::{k}),")
     });
-    let presented = kinds.iter().flat_map(|k| hosts.iter().map(move |h| (k, s(h))));
+    let presented = kinds.iter().flat_map(|k| hosts.iter().map(move |h| (k, h)));
     let presented = lines(presented, |(k, h)| {
-        let on = list(&k["presented"]).iter().any(|p| s(p) == h)
-            && (h != "uikit" || uikit_catalogue(table, k));
-        format!("(Self::{}, Host::{}) => {on},", s(k), camel(h))
+        let name = s(h);
+        let base = host_inherits(h);
+        let listed =
+            list(&k["presented"]).iter().any(|p| s(p) == name || base.is_some_and(|b| s(p) == b));
+        let catalogue_ok = !matches!(name, "uikit" | "appkit") || uikit_catalogue(table, k);
+        let on = listed && catalogue_ok;
+        format!("(Self::{}, Host::{}) => {on},", s(k), camel(name))
     });
     let floor = |h: &Value| format!("Host::{} => Tier::{},", camel(s(h)), s(&h["focusable"]));
     let floor = lines(hosts, floor);
@@ -214,7 +243,10 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
     }) {
         let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
         let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
-        let tier = lines(hosts, |h| format!("Host::{} => Tier::{},", camel(s(h)), s(&r[s(h)])));
+        let tier = lines(hosts, |h| {
+            let resolved = resolve_host_tier(r, h, &format!("table `{name}` raises"));
+            format!("Host::{} => Tier::{resolved},", camel(s(h)))
+        });
         if name == "PaintOrder" {
             // Only an isolating or non-level-0 PaintOrder row (|rank| > 1, e.g. explicit z-index,
             // or isolated == 1) raises a transparent box to a view boundary; level-0 rank == 1
@@ -455,6 +487,7 @@ fn access(table: &Value, rust: &mut String) -> String {
 mod codegen_exgl;
 mod codegen_kotlin;
 mod codegen_layout;
+mod codegen_shadow;
 mod native_build;
 mod vector_build;
 fn main() {
@@ -487,10 +520,12 @@ fn main() {
         "codegen_exgl.rs",
         "codegen_kotlin.rs",
         "codegen_layout.rs",
+        "codegen_shadow.rs",
         "native_build.rs",
         "vector_build.rs",
         "src/revision.rs",
         "tables/exgl.json",
+        "tables/shadows.json",
         "tables/scene.json",
         "../kernel/tables/schema.json",
     ] {
@@ -505,6 +540,11 @@ fn main() {
     fs::write(out.join("exgl.rs"), exgl_rust).unwrap();
     fs::write(out.join("ExglWire.swift"), exgl_swift).unwrap();
     fs::write(out.join("ExglWire.kt"), exgl_kotlin).unwrap();
+    let shadow_table = read_table("tables/shadows.json");
+    let (shadow_rust, shadow_swift, shadow_kotlin) = codegen_shadow::generate(&shadow_table);
+    fs::write(out.join("shadow.rs"), shadow_rust).unwrap();
+    fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
+    fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
     table["uikit_styles"]["native"] = Value::Array(
@@ -895,7 +935,11 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let presented = lines(presented, |(r, h)| {
         let on = match s(&h["roles"]) {
             "every" => true,
-            column => !r[column].is_null() && uikit_catalogue(table, r),
+            column => {
+                let present_own = !r[column].is_null();
+                let present_base = host_inherits(h).is_some_and(|base| !r[base].is_null());
+                (present_own || present_base) && uikit_catalogue(table, r)
+            }
         };
         format!("(Self::{}, Host::{}) => {on},", role(r), camel(s(h)))
     });
@@ -995,7 +1039,10 @@ extension ExactSceneNode {
     let drawn = if drawers.is_empty() {
         "false".into()
     } else {
-        format!("host == Host::Uikit && matches!(k, {})", drawers.join(" | "))
+        format!(
+            "matches!(host, Host::Uikit | Host::Appkit) && matches!(k, {})",
+            drawers.join(" | ")
+        )
     };
     w!(
         rust,

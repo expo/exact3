@@ -1,5 +1,5 @@
 //! Release packaging for macOS: `.dmg` creation via `hdiutil`, hardened-runtime codesigning,
-//! and digest-keyed `.dSYM` / `.tar.zst` symbol archive emission (`LLP 1209.004`, `LLP 1252` Slice 3).
+//! and pre-strip `.dSYM.zip` reuse (`LLP 1209.004`, `LLP 1252` Slice 3, `LLP 1258.002` D3).
 
 use crate::MacosProduct;
 use serde::{Deserialize, Serialize};
@@ -14,14 +14,15 @@ use std::{
 pub struct MacosPackage {
     pub dmg: PathBuf,
     pub dmg_bytes: u64,
-    pub symbols_archive: Option<PathBuf>,
+    pub dsym_archive: Option<PathBuf>,
     pub hardened_runtime: bool,
 }
 
-/// Optionally re-sign `product.bundle` with hardened runtime (`--options runtime`) when a signing
-/// identity is provided, package `<name>.dmg` via `/usr/bin/hdiutil`, and extract digest-keyed
-/// `.dSYM` symbols if `dsymutil` succeeds.
-pub fn package_release(
+/// Package `product.bundle` into `<out_dir>/<Stem>.dmg` via `/usr/bin/hdiutil` (staging the
+/// `.app` alongside an `/Applications` symlink), reusing the pre-strip `product.dsym_archive`
+/// emitted by `build_app` (`LLP 1258.002` D3). When `signing_identity` is provided, re-signs the
+/// bundle if not already hardened-runtime signed and signs the resulting `.dmg` with `--timestamp`.
+pub fn package_dmg(
     product: &MacosProduct,
     out_dir: &Path,
     signing_identity: Option<&str>,
@@ -31,61 +32,39 @@ pub fn package_release(
     }
     fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
 
-    let mut hardened_runtime = false;
-    if let Some(identity) = signing_identity.filter(|s| !s.trim().is_empty()) {
-        let sign = Command::new("/usr/bin/codesign")
-            .args([
-                "--force",
-                "--deep",
-                "--options",
-                "runtime",
-                "--sign",
-                identity,
-            ])
-            .arg(&product.bundle)
-            .output()
-            .map_err(|e| format!("invoke codesign: {e}"))?;
-        if !sign.status.success() {
-            return Err(format!(
-                "hardened-runtime codesign failed ({}): {}",
-                sign.status,
-                String::from_utf8_lossy(&sign.stderr)
-            ));
+    let identity = signing_identity.map(str::trim).filter(|s| !s.is_empty());
+    let mut hardened_runtime = product.hardened_runtime;
+    if let Some(id) = identity {
+        if !hardened_runtime {
+            let sign = Command::new("/usr/bin/codesign")
+                .args([
+                    "--force",
+                    "--deep",
+                    "--options",
+                    "runtime",
+                    "--timestamp",
+                    "--sign",
+                    id,
+                ])
+                .arg(&product.bundle)
+                .output()
+                .map_err(|e| format!("invoke codesign: {e}"))?;
+            if !sign.status.success() {
+                return Err(format!(
+                    "hardened-runtime codesign failed ({}): {}",
+                    sign.status,
+                    String::from_utf8_lossy(&sign.stderr).trim()
+                ));
+            }
+            hardened_runtime = true;
         }
-        hardened_runtime = true;
     }
 
-    // Extract `.dSYM` symbol archive keyed by `plan_digest` (`LLP 1209.004`).
     let stem = product
         .bundle
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("ExactApp");
-    let digest_prefix = &product.plan_digest[..product.plan_digest.len().min(12)];
-    let dsym_dir = out_dir.join(format!("{stem}-{digest_prefix}.app.dSYM"));
-    let _ = fs::remove_dir_all(&dsym_dir);
-    let dsym_status = Command::new("/usr/bin/dsymutil")
-        .arg(&product.executable)
-        .arg("-o")
-        .arg(&dsym_dir)
-        .output()
-        .ok();
-    let symbols_archive = if dsym_status.is_some_and(|o| o.status.success()) && dsym_dir.is_dir() {
-        let zip_path = out_dir.join(format!("{stem}-{digest_prefix}.dSYM.zip"));
-        let _ = fs::remove_file(&zip_path);
-        let st = Command::new("/usr/bin/ditto")
-            .args(["-c", "-k", "--keepParent"])
-            .arg(&dsym_dir)
-            .arg(&zip_path)
-            .status()
-            .map_err(|e| format!("archive dSYM: {e}"))?;
-        let _ = fs::remove_dir_all(&dsym_dir);
-        st.success().then_some(zip_path)
-    } else {
-        None
-    };
-
-    // Assemble a clean staging folder containing the `.app` and `/Applications` symlink, then run `hdiutil`.
     let stage = out_dir.join(format!(".dmg-stage-{stem}-{}", std::process::id()));
     if stage.exists() {
         let _ = fs::remove_dir_all(&stage);
@@ -108,7 +87,10 @@ pub fn package_release(
     }
     #[cfg(unix)]
     {
-        let _ = std::os::unix::fs::symlink("/Applications", stage.join("Applications"));
+        if let Err(e) = std::os::unix::fs::symlink("/Applications", stage.join("Applications")) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!("create /Applications symlink for dmg: {e}"));
+        }
     }
 
     let dmg = out_dir.join(format!("{stem}.dmg"));
@@ -132,14 +114,40 @@ pub fn package_release(
         return Err(format!(
             "hdiutil create failed ({}): {}",
             hdi.status,
-            String::from_utf8_lossy(&hdi.stderr)
+            String::from_utf8_lossy(&hdi.stderr).trim()
         ));
     }
+
+    if let Some(id) = identity {
+        let sign_dmg = Command::new("/usr/bin/codesign")
+            .args(["--force", "--timestamp", "--sign", id])
+            .arg(&dmg)
+            .output()
+            .map_err(|e| format!("invoke codesign on dmg: {e}"))?;
+        if !sign_dmg.status.success() {
+            let _ = fs::remove_file(&dmg);
+            return Err(format!(
+                "codesign on .dmg failed ({}): {}",
+                sign_dmg.status,
+                String::from_utf8_lossy(&sign_dmg.stderr).trim()
+            ));
+        }
+    }
+
     let dmg_bytes = fs::metadata(&dmg).map_err(|e| e.to_string())?.len();
     Ok(MacosPackage {
         dmg,
         dmg_bytes,
-        symbols_archive,
+        dsym_archive: product.dsym_archive.clone(),
         hardened_runtime,
     })
+}
+
+/// Compatibility alias for [`package_dmg`].
+pub fn package_release(
+    product: &MacosProduct,
+    out_dir: &Path,
+    signing_identity: Option<&str>,
+) -> Result<MacosPackage, String> {
+    package_dmg(product, out_dir, signing_identity)
 }

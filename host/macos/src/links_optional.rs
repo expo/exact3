@@ -16,7 +16,7 @@ pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut Stri
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
     let mut init_body = String::new();
-    if selected.dialogs || selected.menus {
+    if selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus {
         init_body.push_str("  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n");
     }
     if selected.dialogs {
@@ -53,21 +53,6 @@ func performAppDrop(_ host: SessionView, _ sender: NSDraggingInfo) -> Bool {
             r#"@inline(__always) func validateAppDrag(_ host: SessionView, _ sender: NSDraggingInfo) -> NSDragOperation { [] }
 @inline(__always) func performAppDrop(_ host: SessionView, _ sender: NSDraggingInfo) -> Bool { false }
 "#,
-        );
-    }
-
-    if selected.nav_chrome || selected.material || selected.router {
-        swift.push_str(
-            r#"func registerAppWindow(_ app: ExactMacAppDelegate, _ win: ExactWindow) {
-  let reg = (app.windowRegistryStorage as? MacWindowRegistry) ?? MacWindowRegistry()
-  app.windowRegistryStorage = reg
-  _ = reg.register(win)
-}
-"#,
-        );
-    } else {
-        swift.push_str(
-            "@inline(__always) func registerAppWindow(_ app: ExactMacAppDelegate, _ win: ExactWindow) {}\n",
         );
     }
 }
@@ -231,12 +216,11 @@ fn emit_router_and_href_links(selected: &SelectedPlan, swift: &mut String) {
 }
 
 fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
-    if (selected.dialogs || selected.menus) && selected.native_hints {
+    if (selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus)
+        && selected.native_hints
+    {
         swift.push_str(
-            r#"func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
-  (host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false
-}
-@MainActor func activateAppWindowMenus(_ host: SessionView) {
+            r#"@MainActor func activateAppWindowMenus(_ host: SessionView) {
   guard let menuHost = host.menuHostStorage as? MacMenuHost,
     let delegate = NSApp?.delegate as? ExactMacAppDelegate
   else { return }
@@ -355,15 +339,16 @@ private func macMenuTitleForPlacement(_ raw: String) -> String? {
           toolTip: ""))
     }
   }
-  menuHost.rebuildShortcutIndex(items: shortcuts)
+  if !shortcuts.isEmpty {
+    menuHost.rebuildShortcutIndex(items: shortcuts)
+  }
   menuHost.setProjectedMenuItems(projected)
 }
 "#,
         );
     } else {
         swift.push_str(
-            r#"@inline(__always) func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
-@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
+            r#"@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool) {}
 "#,
@@ -635,37 +620,6 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
              @inline(__always) func removeAppMaterialFromBox(_ box: SceneBoxView) {}\n\
              @inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n\
              @inline(__always) func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {}\n",
-        );
-    }
-
-    if selected.box_shadow && selected.native_hints {
-        swift.push_str(
-            r#"func applyAppBoxShadow(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView) {
-  guard let layer = view.layer else { return }
-  guard let row: ExactSceneBoxShadow = snapshot.row(id, .boxshadow) else {
-    layer.shadowOpacity = 0
-    layer.shadowPath = nil
-    return
-  }
-  let color = packedNSColor(macViewIsDark(view) ? row.dark : row.light)
-  var alpha: CGFloat = 0
-  color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
-  layer.shadowColor = color.withAlphaComponent(1).cgColor
-  layer.shadowOpacity = Float(max(0, min(1, alpha)))
-  // AppKit flipped views invert vertical shadowOffset relative to CSS +Y downward.
-  layer.shadowOffset = CGSize(width: CGFloat(row.offset_x), height: CGFloat(-row.offset_y))
-  layer.shadowRadius = CGFloat(max(0, row.blur)) * 0.5
-  let spread = CGFloat(row.spread)
-  let rect = view.bounds.insetBy(dx: -spread, dy: -spread)
-  let r = CGFloat((snapshot.row(id, .paint) as ExactScenePaint?)?.top_left_x ?? 0)
-  let clampedR = min(max(0, r + spread), min(rect.width, rect.height) * 0.5)
-  layer.shadowPath = CGPath(roundedRect: rect, cornerWidth: clampedR, cornerHeight: clampedR, transform: nil)
-}
-"#,
-        );
-    } else {
-        swift.push_str(
-            "@inline(__always) func applyAppBoxShadow(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView) {}\n",
         );
     }
 

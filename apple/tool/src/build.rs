@@ -130,7 +130,7 @@ mod sdui;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
-pub use world_target::build_target_world_archive;
+pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 mod captured_inputs;
 pub use captured_inputs::{CapturedInputs, LinkSelection};
 mod catalogue;
@@ -146,6 +146,7 @@ mod origin;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+    build_target_origin_archive_with_options,
 };
 mod products;
 use products::app_product;
@@ -1295,6 +1296,11 @@ fn build_at(
             fs::write(out.join("ExglWire.swift"), exact_scene::EXGL_SWIFT)
                 .map_err(|e| e.to_string())?;
             sources.push(out.join("ExglWire.swift"));
+        }
+        if box_shadow {
+            fs::write(out.join("ShadowWire.swift"), exact_scene::SHADOW_SWIFT)
+                .map_err(|e| e.to_string())?;
+            sources.push(out.join("ShadowWire.swift"));
         }
         sources.extend([
             out.join("Scene.swift"),

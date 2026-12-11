@@ -117,6 +117,83 @@ extension SessionView {
     updatePointerTarget(windowPoint: event.locationInWindow)
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    flushPendingFocusOut()
+    let local = convert(event.locationInWindow, from: nil)
+    let inSuper = superview.map { $0.convert(event.locationInWindow, from: nil) } ?? local
+    let hit = bounds.contains(local) ? hitTest(inSuper) : nil
+    var cur: NSView? = hit
+    var targetId: UInt32?
+    while let v = cur {
+      if let box = v as? SceneBoxView {
+        targetId = box.nodeId
+        break
+      }
+      if let fid = macFieldNodeId(v) {
+        targetId = fid
+        break
+      }
+      if let cid = macFormControlNodeId(v) {
+        targetId = cid
+        break
+      }
+      cur = v.superview
+    }
+    if let targetId, triggerContextMenu(for: targetId, at: local) {
+      return
+    }
+    super.rightMouseDown(with: event)
+  }
+
+  /// Dispatches `NativeEvent.contextmenu (18)` on `nodeId` (or nearest listening ancestor), runs
+  /// `take()`, and opens a native `NSMenu` for any bound `Table::ContextMenu` target (`LLP 1258.001` D2).
+  @discardableResult
+  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
+    guard let session, let snapshot else { return false }
+    var handled = false
+    // Walk up to find the nearest live non-inert node with a `contextmenu=` handler or bound `Table::ContextMenu`.
+    var at = Int64(nodeId)
+    var menuOwner: UInt32?
+    var listenerId: UInt32?
+    while at >= 0 {
+      let cur = UInt32(at)
+      if let n = snapshot.node(cur), !snapshot.inert(cur), (n.flags & SceneFlag.disabled) == 0 {
+        if listenerId == nil {
+          listenerId = cur
+        }
+        if macosHasContextMenus && snapshotContextMenuTarget(snapshot, cur) != nil {
+          menuOwner = cur
+          break
+        }
+      }
+      at = snapshot.parent(cur)
+    }
+    if let lid = menuOwner ?? listenerId, let node = snapshot.node(lid),
+      !snapshot.inert(lid), (node.flags & SceneFlag.disabled) == 0
+    {
+      let target = ExactSceneTarget(
+        revision: snapshot.header.revision, node: lid, generation: node.generation)
+      // Native event wire: contextmenu = 18.
+      if postAppNativeEvent(session, target, 18, "", snapshot) {
+        take()
+        handled = true
+      }
+    }
+    if macosHasContextMenus, let latest = self.snapshot, let owner = menuOwner ?? listenerId,
+      let menuId = snapshotContextMenuTarget(latest, owner)
+    {
+      let items = collectAppContextMenuItems(latest, menuId)
+      lastContextMenuItems = items
+      if !items.isEmpty {
+        if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
+          showAppContextMenu(self, items: items, at: localPoint)
+        }
+        return true
+      }
+    }
+    return handled
+  }
+
   /// Deliver real keyboard events (`SceneNativeEvent.key = 6`) from `SessionView` or focused
   /// controls with canonical W3C `key\ncode\nrepeated\ncomposing` payload (`apple/swift/FieldKeys.swift`).
   override func keyDown(with event: NSEvent) {

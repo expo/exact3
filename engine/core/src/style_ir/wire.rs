@@ -77,6 +77,10 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         ]),
         25 => V::Math(u32::from_le_bytes(bytes(input)?)),
         26 => V::Rem(u32::from_le_bytes(bytes(input)?)),
+        27 => V::GridPlacement([
+            u32::from_le_bytes(bytes(input)?),
+            u32::from_le_bytes(bytes(input)?),
+        ]),
         13 => V::Factor(u32::from_le_bytes(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32::from_le_bytes(bytes(input)?),
@@ -205,6 +209,11 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::Rem(bits) => {
             out.push(26);
             out.extend_from_slice(&bits.to_le_bytes());
+        }
+        V::GridPlacement([a, b]) => {
+            out.push(27);
+            out.extend_from_slice(&a.to_le_bytes());
+            out.extend_from_slice(&b.to_le_bytes());
         }
     }
 }

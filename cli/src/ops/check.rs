@@ -99,10 +99,11 @@ pub fn run(request: &Request) -> Outcome {
         contract::check_path(&path)
     };
 
-    let error_count = report.error_count();
+    let mut error_count = report.error_count();
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
     let mut text_lines = Vec::with_capacity(report.diagnostics.len());
+    let mut overall_ok = report.ok;
 
     for item in &report.diagnostics {
         let err = &item.error;
@@ -161,13 +162,81 @@ pub fn run(request: &Request) -> Outcome {
         findings.push(diag);
     }
 
-    let text = if report.ok && findings.is_empty() {
-        format!("{target}: ok")
+    // When an explicit target host is supplied (`exact check macos` / `exact check ios` / ...),
+    // also run that host's shared pure target-admission check without spawning Cargo or SDKs
+    // (`LLP 1258.003` D4.2/D4.3).
+    if overall_ok {
+        if let Some(host) = request.host.as_deref() {
+            let app_dir = path.parent().unwrap_or(&request.cwd);
+            let target_key = match host {
+                "ios" | "macos" => "ios",
+                other => other,
+            };
+            let compiled = if request.flag("stdin") {
+                None
+            } else {
+                Some(contract::compile_path_ported_for_target(&path, target_key))
+            };
+            if let Some(Ok(ported)) = compiled {
+                let (plan, is_origin) = match ported {
+                    contract::PortCompiled::Ordinary(plan, _) => (plan, false),
+                    contract::PortCompiled::Collection(coll) => (coll.plan.into_plan(), true),
+                };
+                match host {
+                    "macos" => {
+                        if let Err(refusals) = exact_macos::admit_plan(&plan, app_dir, is_origin) {
+                            overall_ok = false;
+                            for r in refusals {
+                                error_count += 1;
+                                let mut diag =
+                                    Diagnostic::new(ids::CHECK_FINDING, r.message.clone());
+                                if let Some(key) = r.key {
+                                    diag = diag.actual(key);
+                                }
+                                if let Some(hint) = r.guidance {
+                                    diag = diag.expected(hint);
+                                }
+                                text_lines.push(format!("{target} ({host}): {}", r.message));
+                                findings.push(diag);
+                            }
+                        }
+                    }
+                    "ios" => {
+                        if let Err(refusals) =
+                            exact_apple_tool::admit_ios_plan(&plan, app_dir, is_origin)
+                        {
+                            overall_ok = false;
+                            for r in refusals {
+                                error_count += 1;
+                                let mut diag =
+                                    Diagnostic::new(ids::CHECK_FINDING, r.message.clone());
+                                if let Some(key) = r.key {
+                                    diag = diag.actual(key);
+                                }
+                                if let Some(hint) = r.guidance {
+                                    diag = diag.expected(hint);
+                                }
+                                text_lines.push(format!("{target} ({host}): {}", r.message));
+                                findings.push(diag);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let text = if overall_ok && findings.is_empty() {
+        match request.host.as_deref() {
+            Some(host) => format!("{target} ({host}): ok"),
+            None => format!("{target}: ok"),
+        }
     } else {
         text_lines.join("\n")
     };
     let mut out = Outcome::new(
-        json!({ "file": target, "ok": report.ok, "errors": error_count, "holes": holes, "grammar": null }),
+        json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null }),
         text,
     );
     out.findings = findings;

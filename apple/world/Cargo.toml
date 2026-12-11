@@ -44,3 +44,6 @@ exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
 exact-game-render-core = { path = "../../game/render-core" }
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-manifest = { path = "../../gpu/manifest" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_world_snapshot)'] }

@@ -139,13 +139,16 @@ pub(super) fn native_flags<const SELECT: u32>(
         {
             flags |= flag::NATIVEHOVER;
         }
-        // Emit `FIELDKEY` for any node declaring a `keydown=` handler (not only `EDITABLE` fields)
-        // so desktop/native hosts can dispatch app-level and container keyboard shortcuts (`Wave 5c K1`, `Wave 5d Bug #4`).
-        if handlers
-            .iter()
-            .any(|id| sites.plan.handler(id).event == EventKind::Key)
-        {
-            flags |= flag::FIELDKEY;
+        // Emit `FIELDKEY`, `FIELDFOCUS`, and `FIELDBLUR` for any node declaring those handlers
+        // (not only `EDITABLE` fields) so desktop/native hosts can dispatch shortcuts and
+        // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
+        for id in handlers.iter() {
+            match sites.plan.handler(id).event {
+                EventKind::Key => flags |= flag::FIELDKEY,
+                EventKind::Focus => flags |= flag::FIELDFOCUS,
+                EventKind::Blur => flags |= flag::FIELDBLUR,
+                _ => {}
+            }
         }
     }
     flags
@@ -409,6 +412,8 @@ where
                         | exact_scene::NativeEvent::Activate
                         | exact_scene::NativeEvent::Close
                         | exact_scene::NativeEvent::RequestClose
+                        | exact_scene::NativeEvent::Focus
+                        | exact_scene::NativeEvent::Blur
                         | exact_scene::NativeEvent::Key
                         | exact_scene::NativeEvent::HoverEnter
                         | exact_scene::NativeEvent::HoverLeave
@@ -421,6 +426,9 @@ where
                         | exact_scene::NativeEvent::LongPress
                         | exact_scene::NativeEvent::PanRelease
                         | exact_scene::NativeEvent::ReorderDrop
+                        | exact_scene::NativeEvent::Contextmenu
+                        | exact_scene::NativeEvent::ControlInput
+                        | exact_scene::NativeEvent::ControlChange
                 ) || field_event(kind);
                 if revision != target.revision
                     || generation != target.generation

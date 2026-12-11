@@ -23,6 +23,7 @@ pub enum PaintField {
 }
 
 impl PaintField {
+    #[allow(dead_code)]
     pub fn supports_open_scalar(self) -> bool {
         matches!(
             self,

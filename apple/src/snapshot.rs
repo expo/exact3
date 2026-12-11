@@ -490,6 +490,16 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .scene
             .row::<exact_scene::TabBarItem>(node as u32)
             .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::BoxShadow) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::BoxShadow>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
+        Some(exact_scene::Table::Shortcut) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::Shortcut>(node as u32)
+            .map(|(_, s)| s.as_str()),
         #[cfg(exact_canvas_images)]
         Some(exact_scene::Table::ImageSource) => (*raw.cast::<Held>())
             .scene
@@ -558,10 +568,14 @@ pub unsafe extern "C" fn exact_snapshot_apply_measured(
 }
 
 fn uikit_presentation(r: &Revision) -> Result<(), String> {
+    #[cfg(exact_host_appkit)]
+    let host = exact_scene::Host::Appkit;
+    #[cfg(not(exact_host_appkit))]
+    let host = exact_scene::Host::Uikit;
     #[cfg(any(exact_apple_canvas, exact_apple_world))]
-    return r.presentable_with_canvas(exact_scene::Host::Uikit);
+    return r.presentable_with_canvas(host);
     #[cfg(not(any(exact_apple_canvas, exact_apple_world)))]
-    r.presentable(exact_scene::Host::Uikit)
+    r.presentable(host)
 }
 
 #[cfg(exact_apple_canvas)]

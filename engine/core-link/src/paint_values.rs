@@ -110,6 +110,14 @@ pub(super) fn parse(
             Some(ColorValue::Fixed(c)) => Tint::Pair([c.0; 2]),
             Some(ColorValue::LightDark(l, d)) => Tint::Pair([l.0, d.0]),
             Some(ColorValue::Role(id)) if allow_roles => Tint::Role(id + 1),
+            Some(ColorValue::Role(id)) => Tint::Pair(super::resolve_role_pair(p, id)?),
+            Some(ColorValue::Platform(pid)) if !allow_roles => {
+                match exact_kernel_style::style::roles::platform(pid)?.fallback {
+                    ColorValue::Fixed(c) => Tint::Pair([c.0; 2]),
+                    ColorValue::LightDark(l, d) => Tint::Pair([l.0, d.0]),
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         return Some(PaintOp::tint(tint));
@@ -126,6 +134,9 @@ pub(super) fn parse(
             SvgPaint::Color(ColorValue::Fixed(c)) => VectorColor::Pair([c.0; 2]),
             SvgPaint::Color(ColorValue::LightDark(l, d)) => VectorColor::Pair([l.0, d.0]),
             SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
+            SvgPaint::Color(ColorValue::Role(id)) => {
+                VectorColor::Pair(super::resolve_role_pair(p, *id)?)
+            }
             _ => return None,
         };
         return Some(if f == PaintField::Fill {
@@ -203,10 +214,18 @@ pub(super) fn parse(
                 if !matches!(field, PaintField::Background | PaintField::Border(_)) {
                     return None;
                 }
-                let pair = match exact_kernel_style::style::roles::role_pair(
-                    role,
-                    exact_kernel_style::style::roles::Column::Apple,
-                ) {
+                let pair = super::resolve_role_pair(p, role)?;
+                return match field {
+                    PaintField::Background => Some(PaintOp::background(pair)),
+                    PaintField::Border(i) => Some(PaintOp::border(i, pair)),
+                    _ => None,
+                };
+            }
+            if let ColorValue::Platform(pid) = colour {
+                if allow_roles || !matches!(field, PaintField::Background | PaintField::Border(_)) {
+                    return None;
+                }
+                let pair = match exact_kernel_style::style::roles::platform(pid)?.fallback {
                     ColorValue::Fixed(c) => [c.0; 2],
                     ColorValue::LightDark(a, b) => [a.0, b.0],
                     _ => return None,

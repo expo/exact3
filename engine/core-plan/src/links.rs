@@ -407,6 +407,8 @@ pub const DECODE_COMPONENTS: u32 = 1 << 19;
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
 pub const CONTROLS: u32 = 1 << 21;
+/// Opt-in host command draining (`setScheme`, `focus`, `blur`) so `apps/hello` pays `+0 B` (`LLP 1258.001` D3).
+pub const HOST_COMMANDS: u32 = 1 << 22;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -435,7 +437,8 @@ const _: () = assert!(
         | TIMERS
         | DECODE_COMPONENTS
         | COMPONENTS
-        | CONTROLS)
+        | CONTROLS
+        | HOST_COMMANDS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -456,6 +459,7 @@ const _: () = assert!(
                 | TIMERS
                 | DECODE_COMPONENTS
                 | COMPONENTS
-                | CONTROLS)
+                | CONTROLS
+                | HOST_COMMANDS)
             == 0
 );

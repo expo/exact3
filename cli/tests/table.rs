@@ -299,3 +299,49 @@ fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
         "non-engine host_optional verb must not suggest session's engine:\n{rendered}"
     );
 }
+
+#[test]
+fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
+    let app: &[(&str, &[u8])] = &[("app.contract", b"component App\n  view\n    text \"hi\"\n")];
+
+    // `--dmg` on non-macos host is refused loudly.
+    let (web_dmg, _) = run("exact build web --release --dmg", app);
+    assert_eq!(web_dmg.verdict, Verdict::Usage);
+    assert_eq!(web_dmg.findings[0].id, "cli.host-unsupported");
+
+    // `--sign-identity` on non-macos host is refused loudly.
+    let (ios_sign, _) = run("exact build ios --release --sign-identity DevID", app);
+    assert_eq!(ios_sign.verdict, Verdict::Usage);
+    assert_eq!(ios_sign.findings[0].id, "cli.host-unsupported");
+
+    // `--dmg` without `--release` on macOS is refused loudly.
+    let (dev_dmg, _) = run("exact build macos --dmg", app);
+    assert_eq!(dev_dmg.verdict, Verdict::Usage);
+    assert_eq!(dev_dmg.findings[0].id, "cli.argument-malformed");
+
+    // `--sign-identity` without `--release` on macOS is refused loudly.
+    let (dev_sign, _) = run("exact build macos --sign-identity DevID", app);
+    assert_eq!(dev_sign.verdict, Verdict::Usage);
+    assert_eq!(dev_sign.findings[0].id, "cli.argument-malformed");
+
+    // `--sign-identity` combined with `--unsigned` is refused loudly.
+    let (both, _) = run(
+        "exact build macos --release --unsigned --sign-identity DevID",
+        app,
+    );
+    assert_eq!(both.verdict, Verdict::Usage);
+    assert_eq!(both.findings[0].id, "cli.argument-malformed");
+
+    // `--plan` dry-run with `--dmg` passes with schema-valid null packaging fields and `distributable: false`.
+    let (plan, _) = run("exact build macos --release --dmg --plan", app);
+    assert_eq!(plan.verdict, Verdict::Pass, "{:#?}", plan.findings);
+    assert_eq!(plan.result["dmg"], serde_json::Value::Null);
+    assert_eq!(plan.result["dsym_archive"], serde_json::Value::Null);
+    assert_eq!(plan.result["symbol_archive"], serde_json::Value::Null);
+    assert_eq!(plan.result["distributable"], serde_json::json!(false));
+
+    // `exact dev macos --pick` is refused loudly.
+    let (pick_mac, _) = run("exact dev macos --pick --once", app);
+    assert_eq!(pick_mac.verdict, Verdict::Environment);
+    assert_eq!(pick_mac.findings[0].id, "dev.refused");
+}

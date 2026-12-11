@@ -254,6 +254,19 @@ impl CoreLayoutDriver {
         }
         // The block solver reads a positioned box's own alignment from the item's.
         out.grid_item.align_self = GridAlignment::Standard(out.align_self);
+        let decode_grid_line = |code: u32| -> GridLine {
+            match code >> 30 {
+                1 => GridLine::Line(i32::from((code & 0xffff) as i16)),
+                2 => GridLine::Span(u32::from((code & 0xffff) as u16)),
+                _ => GridLine::Auto,
+            }
+        };
+        if let Some([s, e]) = style.grid_column() {
+            out.grid_item.placement[0] = [decode_grid_line(s), decode_grid_line(e)];
+        }
+        if let Some([s, e]) = style.grid_row() {
+            out.grid_item.placement[1] = [decode_grid_line(s), decode_grid_line(e)];
+        }
         if kind == LayoutKind::ButtonBox && self.buttons.is_some() {
             exact_layout_block::configure_button_content(&mut out)
                 .map_err(|_| CoreFault::MalformedStyle)?;

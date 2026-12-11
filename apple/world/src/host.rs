@@ -69,6 +69,8 @@ pub(crate) struct Status {
     saved: Mutex<Option<Vec<u8>>>,
     aside: Mutex<Option<Vec<u8>>>,
     fault_sink: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+    pub(crate) snapshot_sink: Arc<exact_gpu_metal::SnapshotSink>,
 }
 
 impl Status {
@@ -189,6 +191,10 @@ impl AppleMetalHost {
         if let Some(host_layer) = host {
             executor = executor.with_host(host_layer, capabilities);
         }
+        #[cfg(exact_world_snapshot)]
+        {
+            executor = executor.with_snapshot_sink(status.snapshot_sink.clone());
+        }
         Self {
             executor,
             clocks,
@@ -249,6 +255,11 @@ impl FrameHost<exact_gpu_metal::MetalDevice> for AppleMetalHost {
             }
         }
         self.executor.attach_and_pace(d, SURFACE).map_err(Refusal)?;
+        #[cfg(exact_world_snapshot)]
+        {
+            d.set_surface_snapshot_sink(SURFACE, self.status.snapshot_sink.clone())
+                .map_err(Refusal)?;
+        }
         Ok(SURFACE)
     }
 

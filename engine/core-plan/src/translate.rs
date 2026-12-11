@@ -127,7 +127,11 @@ fn binding_in<const SELECT: u32>(
         (Lower::Paint(_), _) if SELECT & crate::STYLED != 0 => {
             let value = crate::literal_value(plan, binding)?;
             let value = resolve_theme_literal(plan, links.theme, value);
-            match styles?(plan, binding, &value)? {
+            let decl = links
+                .styles
+                .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
+                .or_else(|| styles?(plan, binding, &value))?;
+            match decl {
                 crate::Declaration::Shadows(_) => {
                     Some(Binding::Paint(crate::paint::PaintField::Shadows, false))
                 }
@@ -199,13 +203,11 @@ fn binding_in<const SELECT: u32>(
                 resolve_theme_literal(plan, links.theme, crate::literal_value(plan, binding)?);
             // What the session's metric column decides: a metric the compiler named, or
             // a base length an author did.
-            if let Some(value) = links
+            let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &original, links.style_column?))
-            {
-                return Some(Binding::Linked(id, value));
-            }
-            match styles?(plan, binding, &original)? {
+                .or_else(|| styles?(plan, binding, &original))?;
+            match decl {
                 crate::Declaration::Set(StyleValue::Inset(_)) if links.styles?.insets.is_none() => {
                     None
                 }
@@ -322,7 +324,7 @@ pub(super) fn with_support(
     crate::require_supported::<{ u32::MAX }>(&report)?;
     if links
         .styles
-        .and_then(|s| (s.paint?.prepare)(p, s.parse))
+        .and_then(|s| (s.paint?.prepare)(p, s.parse, s.metric, links.style_column))
         .is_some()
     {
         return Err("host style rows require a Contract session; use boot".into());

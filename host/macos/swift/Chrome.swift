@@ -116,23 +116,65 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
 }
 
 /// Multi-window manager for `ExactApp` + `exact_session_take_window_intent` (`LLP 1212.000`,
-/// `LLP 1252` Slice 2). Sets `isReleasedWhenClosed = false` on every window and re-resolves
-/// active entries after nested closes (`Trap 27`).
+/// `LLP 1252` Slice 2, `LLP 1258.001` D2/D3). Owns zero process-wide globals (`P12`), sets
+/// `isReleasedWhenClosed = false`, reuses windows by `targetId`, and syncs app-level scheme
+/// across all live windows.
 final class MacWindowRegistry: NSObject, NSWindowDelegate {
   private var windows: [UInt64: ExactWindow] = [:]
+  private var sessionWindows: [UInt64: ExactWindow] = [:]
+  private var targetWindows: [String: ExactWindow] = [:]
   private var nextId: UInt64 = 1
+  var appHandle: UnsafeMutableRawPointer?
 
-  func register(_ window: ExactWindow) -> UInt64 {
-    let id = nextId
-    nextId += 1
+  func register(_ window: ExactWindow, sessionId: UInt64 = 0, targetId: String? = nil) -> UInt64 {
+    let id = sessionId != 0 ? sessionId : nextId
+    nextId = max(nextId, id + 1)
     window.isReleasedWhenClosed = false
     window.delegate = self
     windows[id] = window
+    if sessionId != 0 {
+      sessionWindows[sessionId] = window
+    }
+    if let targetId, !targetId.isEmpty {
+      targetWindows[targetId] = window
+    }
     return id
   }
 
-  func openAuxiliaryWindow(planData: Data, url: String, title: String, size: NSSize) -> ExactWindow
-  {
+  func findWindow(sessionId: UInt64, targetId: String?) -> ExactWindow? {
+    if sessionId != 0, let w = sessionWindows[sessionId] { return w }
+    if let targetId, !targetId.isEmpty, let w = targetWindows[targetId] { return w }
+    return nil
+  }
+
+  func applyAppSchemeToAllWindows(_ scheme: UInt8) {
+    let nextAp: NSAppearance? =
+      scheme == 2
+      ? NSAppearance(named: .darkAqua)
+      : (scheme == 1 ? NSAppearance(named: .aqua) : nil)
+    for win in windows.values {
+      win.appearance = nextAp
+      win.sessionView?.appearance = nextAp
+      win.sessionView?.refreshAllAppearances()
+    }
+  }
+
+  func openAuxiliaryWindow(
+    planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
+    reuse: Bool = false
+  ) -> ExactWindow {
+    if reuse, let targetId, !targetId.isEmpty {
+      let existingSid = findAppWindowByTarget(appHandle, targetId)
+      if let existing = findWindow(sessionId: existingSid, targetId: targetId) {
+        if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
+          existing.makeKeyAndOrderFront(nil)
+          NSApp.activate(ignoringOtherApps: true)
+        }
+        return existing
+      }
+    }
+    let sessionId = nextId
+    nextId += 1
     let rect = NSRect(origin: .zero, size: size)
     let win = ExactWindow(
       contentRect: rect,
@@ -144,12 +186,18 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     win.isReleasedWhenClosed = false
     win.autorecalculatesKeyViewLoop = false
     win.center()
-    let view = SessionView(planData: planData, startURL: url, frame: rect)
+    let view = SessionView(
+      planData: planData, startURL: url, frame: rect, appHandle: appHandle, sessionId: sessionId,
+      isPrimary: false, rooted: true)
     view.autoresizingMask = [.width, .height]
+    if let firstWin = windows.values.first, let ap = firstWin.appearance {
+      win.appearance = ap
+      view.appearance = ap
+    }
     win.contentView = view
     win.sessionView = view
     win.initialFirstResponder = view
-    _ = register(win)
+    _ = register(win, sessionId: sessionId, targetId: targetId)
     view.bootIfNeeded()
     if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
       win.makeKeyAndOrderFront(nil)
@@ -165,6 +213,10 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     // Re-resolve key safely without retaining a stale array index (`Exact2 Trap 27`).
     if let pair = windows.first(where: { $0.value === win }) {
       windows.removeValue(forKey: pair.key)
+      sessionWindows.removeValue(forKey: pair.key)
+    }
+    for (k, v) in targetWindows where v === win {
+      targetWindows.removeValue(forKey: k)
     }
   }
 
@@ -223,30 +275,5 @@ final class MacMaterialView: NSView {
     effectView.layer?.cornerRadius = cornerRadius
     effectView.layer?.cornerCurve = .continuous
     effectView.layer?.masksToBounds = cornerRadius > 0
-  }
-}
-
-/// Split-view host helper enforcing Exact 2's `.fullSizeContentView` ordering rule (`Trap 29`)
-/// and minimum sidebar/list column width guard (`#3642`).
-enum MacSplitChrome {
-  static func configureSplitWindow(
-    _ window: NSWindow, sidebar: NSViewController, content: NSViewController,
-    sidebarMinWidth: CGFloat = 200, sidebarMaxWidth: CGFloat = 360
-  ) -> NSSplitViewController {
-    // CRITICAL (`Exact2 Trap 29`): `.fullSizeContentView` MUST be set BEFORE assigning
-    // `window.contentViewController = splitVC` so AppKit lays out safe-area titlebar insets.
-    window.styleMask.insert(.fullSizeContentView)
-    window.titlebarAppearsTransparent = true
-    let split = NSSplitViewController()
-    let sideItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-    sideItem.minimumThickness = sidebarMinWidth
-    sideItem.maximumThickness = sidebarMaxWidth
-    sideItem.canCollapse = true
-    let mainItem = NSSplitViewItem(viewController: content)
-    mainItem.minimumThickness = 320
-    split.addSplitViewItem(sideItem)
-    split.addSplitViewItem(mainItem)
-    window.contentViewController = split
-    return split
   }
 }

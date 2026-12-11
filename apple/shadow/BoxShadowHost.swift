@@ -5,15 +5,21 @@ private final class ShadowHostAssocKey {
   static let token = ShadowHostAssocKey()
 }
 
-/// Opt-in UIKit outer `box-shadow` presenter (`P9` opt-in link unit, `P12` session-scoped via
-/// associated object on `SessionView`).
+/// Opt-in UIKit multi-layer & `inset` `box-shadow` presenter (`P9` opt-in link unit,
+/// `P12` session-scoped via associated object on `SessionView`, `LLP 1258.003` D2).
 ///
-/// Renders `Table::BoxShadow` rows onto dedicated `CALayer` shadow carriers placed directly behind
-/// the target view or paint layer so `masksToBounds` / corner-clip masks on the target never clip
-/// its outer shadow, and non-shadow apps link zero shadow symbols (`0 B` on `apps/hello`).
+/// Decodes `Table::BoxShadow` via schema-generated `ShadowWire.decode(...)` and renders outer
+/// layers onto dedicated sibling `CALayer` carriers placed directly behind the target view or
+/// paint layer (unclipped by `masksToBounds`), plus inset layers inside the target using an
+/// even-odd inverse rounded-rect shadow path clipped to the inner padding box.
 @MainActor
 final class BoxShadowHost {
-  private var layers: [UInt32: CALayer] = [:]
+  private struct Carriers {
+    var outer: [CALayer] = []
+    var inset: [CALayer] = []
+  }
+
+  private var entries: [UInt32: Carriers] = [:]
 
   private static func assocKey() -> UnsafeRawPointer {
     UnsafeRawPointer(Unmanaged.passUnretained(ShadowHostAssocKey.token).toOpaque())
@@ -32,60 +38,143 @@ final class BoxShadowHost {
 
   static func detach(from view: SessionView) {
     guard let host = attached(to: view) else { return }
-    for layer in host.layers.values {
-      layer.removeFromSuperlayer()
+    for entry in host.entries.values {
+      for l in entry.outer { l.removeFromSuperlayer() }
+      for l in entry.inset { l.removeFromSuperlayer() }
     }
-    host.layers.removeAll()
+    host.entries.removeAll()
     objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   func sync(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot, let node = snapshot.node(id),
-      let row: ExactSceneBoxShadow = snapshot.row(id, .boxshadow)
+      snapshot.row(id, .boxshadow) as ExactSceneBoxShadow? != nil
     else {
       retire(id)
       return
     }
-    let layer = layers[id] ?? CALayer()
-    suppressLayerActions(layer)
-    layers[id] = layer
+    let wire = stringBytes {
+      exact_snapshot_side_text(snapshot.raw, SceneTable.boxshadow.rawValue, UInt64(id), $0)
+    }
+    guard let parsed = ShadowWire.decode(wire), !parsed.isEmpty else {
+      retire(id)
+      return
+    }
+    let outerSpecs = parsed.filter { !$0.inset }
+    let insetSpecs = parsed.filter { $0.inset }
+
+    var entry = entries[id] ?? Carriers()
+    while entry.outer.count > outerSpecs.count {
+      entry.outer.removeLast().removeFromSuperlayer()
+    }
+    while entry.outer.count < outerSpecs.count {
+      let l = CALayer()
+      suppressLayerActions(l)
+      entry.outer.append(l)
+    }
+    while entry.inset.count > insetSpecs.count {
+      entry.inset.removeLast().removeFromSuperlayer()
+    }
+    while entry.inset.count < insetSpecs.count {
+      let l = CALayer()
+      suppressLayerActions(l)
+      entry.inset.append(l)
+    }
 
     let frame = session.placement(id)?.1 ?? node.frame
     let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
-    session.frameLayer(layer, frame)
-    if let view = session.views[id] {
-      if !CATransform3DEqualToTransform(layer.transform, view.layer.transform) {
-        layer.transform = view.layer.transform
+    let paint: ExactScenePaint? = snapshot.row(id, .paint)
+
+    // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
+    for (idx, spec) in outerSpecs.reversed().enumerated() {
+      let layer = entry.outer[idx]
+      suppressLayerActions(layer)
+      session.frameLayer(layer, frame)
+      if let view = session.views[id] {
+        if !CATransform3DEqualToTransform(layer.transform, view.layer.transform) {
+          layer.transform = view.layer.transform
+        }
+      }
+      if layer.zPosition != z { layer.zPosition = z }
+      layer.backgroundColor = nil
+      layer.masksToBounds = false
+      let color = session.packedColour(spec.lightRgba, spec.darkRgba)
+      var alpha: CGFloat = 0
+      color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
+      layer.shadowColor = color.withAlphaComponent(1).cgColor
+      layer.shadowOpacity = Float(max(0, min(1, alpha)))
+      layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
+      layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+      let spread = CGFloat(spec.spread)
+      let shadowBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -spread, dy: -spread)
+      let corner = maxCornerRadius(paint, for: shadowBounds.size, spread: spread)
+      layer.shadowPath = UIBezierPath(roundedRect: shadowBounds, cornerRadius: corner).cgPath
+      if let paintLayer = session.layers[id], let parent = paintLayer.superlayer {
+        session.placeLayer(layer, below: paintLayer, in: parent)
+      } else if let view = session.views[id], let parent = view.layer.superlayer {
+        session.placeLayer(layer, below: view.layer, in: parent)
+      } else if let (target, _) = session.placement(id) {
+        if layer.superlayer !== target.layer {
+          target.layer.insertSublayer(layer, at: 0)
+        }
       }
     }
-    if layer.zPosition != z { layer.zPosition = z }
-    layer.backgroundColor = nil
-    layer.masksToBounds = false
 
-    let color = session.packedColour(row.light, row.dark)
-    var alpha: CGFloat = 0
-    color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
-    let opaque = color.withAlphaComponent(1).cgColor
-    layer.shadowColor = opaque
-    layer.shadowOpacity = Float(max(0, min(1, alpha)))
-    layer.shadowOffset = CGSize(width: CGFloat(row.offset_x), height: CGFloat(row.offset_y))
-    // CSS blur radius is roughly 2x Core Animation's Gaussian sigma (`shadowRadius`).
-    layer.shadowRadius = CGFloat(max(0, row.blur)) * 0.5
-
-    let spread = CGFloat(row.spread)
-    let shadowBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -spread, dy: -spread)
-    let corner = maxCornerRadius(snapshot.row(id, .paint), for: shadowBounds.size, spread: spread)
-    layer.shadowPath = UIBezierPath(roundedRect: shadowBounds, cornerRadius: corner).cgPath
-
-    if let paintLayer = session.layers[id], let parent = paintLayer.superlayer {
-      session.placeLayer(layer, below: paintLayer, in: parent)
-    } else if let view = session.views[id], let parent = view.layer.superlayer {
-      session.placeLayer(layer, below: view.layer, in: parent)
-    } else if let (target, _) = session.placement(id) {
-      if layer.superlayer !== target.layer {
-        target.layer.insertSublayer(layer, at: 0)
+    // Render inset layers inside the target box above fill and below children using an even-odd
+    // inverse rounded-rect shadow path clipped to the box's rounded inner rect.
+    let targetHostLayer: CALayer? = session.layers[id] ?? session.views[id]?.layer
+    if let hostLayer = targetHostLayer, !insetSpecs.isEmpty {
+      let localBounds = CGRect(origin: .zero, size: frame.size)
+      let baseCorner = maxCornerRadius(paint, for: localBounds.size, spread: 0)
+      for (idx, spec) in insetSpecs.reversed().enumerated() {
+        let shape: CAShapeLayer
+        if let existing = entry.inset[idx] as? CAShapeLayer {
+          shape = existing
+        } else {
+          let created = CAShapeLayer()
+          suppressLayerActions(created)
+          entry.inset[idx].removeFromSuperlayer()
+          entry.inset[idx] = created
+          shape = created
+        }
+        suppressLayerActions(shape)
+        shape.frame = localBounds
+        shape.backgroundColor = nil
+        shape.masksToBounds = true
+        shape.cornerRadius = baseCorner
+        shape.cornerCurve = .continuous
+        let color = session.packedColour(spec.lightRgba, spec.darkRgba)
+        var alpha: CGFloat = 0
+        color.getRed(nil, green: nil, blue: nil, alpha: &alpha)
+        let opaqueColor = color.withAlphaComponent(1).cgColor
+        shape.fillRule = .evenOdd
+        shape.fillColor = opaqueColor
+        shape.shadowColor = opaqueColor
+        shape.shadowOpacity = Float(max(0, min(1, alpha)))
+        shape.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
+        shape.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+        let spread = CGFloat(spec.spread)
+        let pad = max(CGFloat(spec.blur) * 2 + abs(spread) + 16, 32)
+        let outerRect = localBounds.insetBy(dx: -pad, dy: -pad)
+        let cutoutRect = localBounds.insetBy(dx: spread, dy: spread)
+        let cutoutCorner = max(
+          0, min(baseCorner - spread, min(cutoutRect.width, cutoutRect.height) * 0.5))
+        let path = CGMutablePath()
+        path.addRect(outerRect)
+        if cutoutRect.width > 0 && cutoutRect.height > 0 {
+          path.addPath(UIBezierPath(roundedRect: cutoutRect, cornerRadius: cutoutCorner).cgPath)
+        }
+        shape.path = path
+        shape.shadowPath = nil
+        if shape.superlayer !== hostLayer {
+          hostLayer.insertSublayer(shape, at: 0)
+        }
       }
+    } else {
+      for l in entry.inset { l.removeFromSuperlayer() }
     }
+
+    entries[id] = entry
   }
 
   func layer(for id: UInt32) -> CALayer? {
@@ -93,11 +182,13 @@ final class BoxShadowHost {
   }
 
   func retire(_ id: UInt32) {
-    layers.removeValue(forKey: id)?.removeFromSuperlayer()
+    guard let entry = entries.removeValue(forKey: id) else { return }
+    for l in entry.outer { l.removeFromSuperlayer() }
+    for l in entry.inset { l.removeFromSuperlayer() }
   }
 
   func refreshAppearance(on session: SessionView) {
-    for id in Array(layers.keys) {
+    for id in Array(entries.keys) {
       sync(id, on: session)
     }
   }

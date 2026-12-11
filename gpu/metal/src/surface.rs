@@ -8,6 +8,62 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Present-time BGRA8 frame capture published by `MetalSurface` under `--cfg exact_world_snapshot`
+/// (`LLP 1258.000` D3). Compiled out completely in shipping `--release` builds (`P9`).
+#[cfg(exact_world_snapshot)]
+#[derive(Clone, Debug)]
+pub struct CapturedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub generation: u64,
+    pub bgra8: Vec<u8>,
+}
+
+/// Session-owned mailbox connecting `MetalSurface` present-time capture and `exact_world_take_snapshot`
+/// (`P12`, `LLP 1258.000` D3).
+#[cfg(exact_world_snapshot)]
+#[derive(Default)]
+pub struct SnapshotSink {
+    pub offscreen_probe: AtomicBool,
+    pub enabled: AtomicBool,
+    pub latest: std::sync::Mutex<Option<CapturedFrame>>,
+}
+
+#[cfg(exact_world_snapshot)]
+impl SnapshotSink {
+    pub fn enable(&self, offscreen_probe: bool) {
+        self.offscreen_probe
+            .store(offscreen_probe, Ordering::Release);
+        self.enabled.store(true, Ordering::Release);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
+    pub fn is_offscreen_probe(&self) -> bool {
+        self.enabled.load(Ordering::Acquire) && self.offscreen_probe.load(Ordering::Acquire)
+    }
+
+    pub fn publish(&self, width: u32, height: u32, bgra8: Vec<u8>) {
+        let mut slot = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let next_gen = slot.as_ref().map_or(1, |f| f.generation.saturating_add(1));
+        *slot = Some(CapturedFrame {
+            width,
+            height,
+            generation: next_gen,
+            bgra8,
+        });
+    }
+
+    pub fn read(&self) -> Option<CapturedFrame> {
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MetalSurfaceConfig {
     pub width: u32,
@@ -41,6 +97,11 @@ pub struct MetalSurface {
     claim: Option<pacing::Claim>,
     /// The readback the next present takes of its drawable.
     pub(super) read: Option<ReadbackId>,
+    /// Optional present-time snapshot sink & offscreen render target (`LLP 1258.000` D3).
+    #[cfg(exact_world_snapshot)]
+    pub(super) snapshot_sink: Option<Arc<SnapshotSink>>,
+    #[cfg(exact_world_snapshot)]
+    pub(super) offscreen_target: Option<Obj<dyn MTLTexture>>,
     /// A drawable held across a resize is presented, whatever its extent.
     #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
     pub(super) stale: bool,
@@ -91,6 +152,14 @@ impl MetalSurface {
     pub(super) fn drawable_known_missing(&self) -> bool {
         if !self.visible() {
             return true;
+        }
+        #[cfg(exact_world_snapshot)]
+        if self
+            .snapshot_sink
+            .as_ref()
+            .is_some_and(|s| s.is_offscreen_probe())
+        {
+            return false;
         }
         if self.held(|held| held.is_some()) == Some(true) {
             return false;
@@ -515,6 +584,10 @@ impl MetalDevice {
                 presentations: None,
                 claim: Some(claim),
                 read: None,
+                #[cfg(exact_world_snapshot)]
+                snapshot_sink: None,
+                #[cfg(exact_world_snapshot)]
+                offscreen_target: None,
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
                 stale: false,
             },
@@ -590,6 +663,25 @@ impl MetalDevice {
             s.source = held;
         }
         s.snapshot = None;
+        #[cfg(exact_world_snapshot)]
+        {
+            s.offscreen_target = None;
+        }
+        Ok(())
+    }
+
+    /// Attaches a session-owned present-time snapshot mailbox to `surface` (`LLP 1258.000` D3).
+    #[cfg(exact_world_snapshot)]
+    pub fn set_surface_snapshot_sink(
+        &mut self,
+        surface: SurfaceId,
+        sink: Arc<SnapshotSink>,
+    ) -> Result<(), String> {
+        let s = self
+            .layers
+            .get_mut(&surface)
+            .ok_or("Metal layer is not attached")?;
+        s.snapshot_sink = Some(sink);
         Ok(())
     }
     /// Supply the next drawable of a host's own display link, on the GPU

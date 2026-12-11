@@ -808,8 +808,9 @@ component Detail:
     assert!(wake.contains("self.timer === source"));
     assert!(wake.contains("sameAppDeadlineArm(armedToken, token)"));
     assert!(wake.contains("clampedMicros"));
-    assert!(world
-        .contains("audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended)"));
+    assert!(world.contains(
+        "audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended && visible)"
+    ));
     assert!(!world.contains("?? CAMetalLayer()"));
     assert!(!world.contains("layer = CAMetalLayer()"));
     assert!(world.contains("exact_world_set_visible"));
@@ -829,10 +830,12 @@ component Detail:
     assert!(transport.contains("Bundle.main.bundleIdentifier"));
     assert!(transport.contains("carrier.openKept(location: location, kept: kept)"));
     assert!(session.contains("openAppSession(self, raw, startURL)"));
-    assert!(build_rs.contains("if needs_tier2 {"));
-    assert!(build_rs.contains("video: true,"));
+    let select_rs =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
+    assert!(build_rs.contains("if needs_tier2 || origin_envelope.is_some() || has_worlds {"));
+    assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("remove_dir_all(&assets_dst)"));
-    assert!(build_rs.contains("host_bundle.join(\"Contents/Info.plist\")"));
+    assert!(build_rs.contains("candidate_bundle.join(\"Contents/Info.plist\")"));
     assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
 }
 
@@ -865,7 +868,7 @@ fn macos_wave4_dogfood_regressions_hold() {
     // 4. `MacMaterialView` stays behind scene children and passes hits through; `z-index` sorts siblings.
     assert!(applier
         .contains("let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }"));
-    assert!(applier.contains("let za = a.element.layer?.zPosition ?? 0"));
+    assert!(applier.contains("let za = a.element.1.layer?.zPosition ?? 0"));
     assert!(chrome.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 
     // 5. Rounded multi-color border wedges clip to `own[side]` with `masksToBounds = true`.
@@ -1013,7 +1016,7 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(links_opt.contains("func activateAppWindowMenus(_ host: SessionView)"));
     assert!(links_opt.contains("func deactivateAppWindowMenus(_ host: SessionView)"));
 
-    // 6. `@exact/webview` AppKit slice, async policy decider, and isolated WKContentWorld height (`LLP 1253.002`).
+    // 6. WebView package AppKit slice, async policy decider, and isolated WKContentWorld height (`LLP 1253.002`).
     let ws_root = manifest_dir.join("../..");
     let webview_swift =
         fs::read_to_string(ws_root.join("modules/packages/webview/swift/ExactWebView.swift"))
@@ -1263,4 +1266,107 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(links_all.contains(
         "func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool"
     ));
+}
+
+#[test]
+fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build_rs = fs::read_to_string(manifest_dir.join("src/build.rs")).unwrap();
+    let package_rs = fs::read_to_string(manifest_dir.join("src/package.rs")).unwrap();
+
+    // Release builds pass explicit macOS-only `debug_info: release`, run `dsymutil` before
+    // checked `/usr/bin/strip -S -x`, and swap `.app` atomically via `.prev` backup.
+    let hello = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let cfg = MacosAppConfig::defaults_for("hello");
+    let (sel_rel, args_rel) = preview_recipe_args(&hello, &cfg, true).unwrap();
+    let (sel_dev, args_dev) = preview_recipe_args(&hello, &cfg, false).unwrap();
+    assert!(sel_rel.archive_plan.debug_info);
+    assert!(!sel_dev.archive_plan.debug_info);
+    assert!(args_rel
+        .iter()
+        .any(|a| a == "profile.release.debug=\"line-tables-only\""));
+    assert!(!args_dev.iter().any(|a| a.contains("profile.release.debug")));
+
+    let dsym_idx = build_rs.find("\"/usr/bin/dsymutil\"").unwrap();
+    let strip_idx = build_rs.find("args([\"-S\", \"-x\"").unwrap();
+    assert!(
+        dsym_idx < strip_idx,
+        "dsymutil must run strictly before strip -S -x"
+    );
+    let select_rs =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
+    assert!(build_rs.contains("if !strip.status.success()"));
+    assert!(select_rs.contains("dialog_commands: true,"));
+    assert!(select_rs.contains("appkit_host: true,"));
+    assert!(build_rs.contains("dev_host_cache_key("));
+    assert!(build_rs.contains("args([\"-cR\"])"));
+    assert!(build_rs.contains("if !sign.status.success()"));
+    assert!(package_rs.contains("pub fn package_dmg("));
+    assert!(package_rs.contains("\"--timestamp\""));
+
+    // Cache key changes deterministically when minimumOS or Swift source content changes.
+    let tmp = std::env::temp_dir().join(format!("exact-dev-key-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    fs::write(tmp.join("App.swift"), "// v1\n").unwrap();
+    let k1 = exact_macos::build::dev_host_cache_key("14.0", &tmp).unwrap();
+    let k2 = exact_macos::build::dev_host_cache_key("15.0", &tmp).unwrap();
+    assert_ne!(k1, k2, "minimumOS change must invalidate .host-key");
+    fs::write(tmp.join("App.swift"), "// v2\n").unwrap();
+    let k3 = exact_macos::build::dev_host_cache_key("14.0", &tmp).unwrap();
+    assert_ne!(k1, k3, "Swift source change must invalidate .host-key");
+
+    // `app_has_worlds` detects declared Metal worlds in app.json and ignores absent worlds.
+    assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
+    fs::write(tmp.join("app.json"), r#"{"worlds":{"stage":"demo"}}"#).unwrap();
+    assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
+
+    // Fail-fast on `app.ts` inside `build_or_stamp_dev_host`.
+    fs::write(tmp.join("app.ts"), "export const x = 1;\n").unwrap();
+    let err = exact_macos::build::build_or_stamp_dev_host(&tmp, &tmp.join("cache")).unwrap_err();
+    assert!(err.contains("app.ts") || err.contains("macOS"), "{err}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn llp_1258_000_macos_world_lifecycle_and_snapshot_links_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let world_swift = fs::read_to_string(manifest_dir.join("swift/WorldView.swift")).unwrap();
+    let session_swift = fs::read_to_string(manifest_dir.join("swift/SessionView.swift")).unwrap();
+
+    // D1: No resign-active suspension; occlusion + focus + display-wake observers present.
+    assert!(
+        !world_swift.contains("willResignActiveNotification"),
+        "MacWorldView must not suspend rendering on NSApplication.willResignActiveNotification"
+    );
+    assert!(world_swift.contains("didChangeOcclusionStateNotification"));
+    assert!(world_swift.contains("didResignKeyNotification"));
+    assert!(world_swift.contains("didBecomeKeyNotification"));
+    assert!(world_swift.contains("exact_world_set_focus"));
+    assert!(world_swift.contains("didChangeScreenNotification"));
+    assert!(world_swift.contains("screensDidWakeNotification"));
+    assert!(world_swift.contains("window.occlusionState.contains(.visible)"));
+
+    // D3: Dev builds emit snapshot bridge + header; release builds emit zero snapshot symbols (`P9`).
+    let hello = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    let cfg = MacosAppConfig::defaults_for("world");
+    let mut sel_dev = select_for_plan(&hello, &cfg, false);
+    sel_dev.worlds = true;
+    let (h_dev, s_dev) = emit_links(&sel_dev);
+    assert!(h_dev.contains("#include \"exact_world_snapshot.h\""));
+    assert!(s_dev.contains("exact_world_enable_snapshot("));
+    assert!(s_dev.contains("exact_world_take_snapshot("));
+    assert!(s_dev.contains("func macWorldSnapshotSupported() -> Bool { true }"));
+
+    let mut sel_rel = select_for_plan(&hello, &cfg, true);
+    sel_rel.worlds = true;
+    let (h_rel, s_rel) = emit_links(&sel_rel);
+    assert!(!h_rel.contains("exact_world_snapshot.h"));
+    assert!(!s_rel.contains("exact_world_enable_snapshot("));
+    assert!(!s_rel.contains("exact_world_take_snapshot("));
+    assert!(s_rel.contains("func macWorldSnapshotSupported() -> Bool { false }"));
+
+    assert!(session_swift.contains("\"world_snapshot_captured\""));
+    assert!(session_swift.contains("cleanupMacWorldSnapshot"));
 }

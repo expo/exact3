@@ -85,7 +85,9 @@ impl StylePropId {
     pub const HYPHENS: Self = Self(69);
     pub const TEXT_WRAP_STYLE: Self = Self(70);
     pub const TEXT_TRANSFORM: Self = Self(71);
-    const LAST: Self = Self::TEXT_TRANSFORM;
+    pub const GRID_COLUMN: Self = Self(72);
+    pub const GRID_ROW: Self = Self(73);
+    const LAST: Self = Self::GRID_ROW;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -191,6 +193,26 @@ impl StylePropId {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_)),
             Self::GRID_COLUMNS => matches!(v, GridColumns(1..)),
+            Self::GRID_COLUMN | Self::GRID_ROW => match v {
+                GridPlacement([start, end]) => {
+                    let valid = |code: u32| -> bool {
+                        match code >> 30 {
+                            0 => (code & 0x3fff_ffff) == 0,
+                            1 => {
+                                let line = (code & 0xffff) as i16;
+                                line != 0
+                            }
+                            2 => {
+                                let span = (code & 0xffff) as u16;
+                                span != 0
+                            }
+                            _ => false,
+                        }
+                    };
+                    valid(start) && valid(end)
+                }
+                _ => false,
+            },
             Self::LETTER_SPACING => matches!(v, Factor(bits) if f32::from_bits(bits).is_finite()),
             Self::LINE_CLAMP => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
@@ -364,6 +386,8 @@ pub enum StyleValue {
     Math(u32),
     /// Root-font-relative length (`rem`), stored as `f32` bits.
     Rem(u32),
+    /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
+    GridPlacement([u32; 2]),
 }
 impl StyleValue {
     /// The scene identity of a closed border width or style, preserved at equal geometry.
@@ -1109,6 +1133,8 @@ impl ComputedStyle {
             && self.grow_bits == other.grow_bits
             && self.flex_basis == other.flex_basis
             && self.grid_columns() == other.grid_columns()
+            && self.grid_column() == other.grid_column()
+            && self.grid_row() == other.grid_row()
             && self.grid_rem().to_bits() == other.grid_rem().to_bits()
             && self.extension(StylePropId::ASPECT_RATIO)
                 == other.extension(StylePropId::ASPECT_RATIO)
@@ -1163,6 +1189,20 @@ impl ComputedStyle {
     pub fn grid_columns(&self) -> Option<u32> {
         match self.extension(StylePropId::GRID_COLUMNS) {
             Some(StyleValue::GridColumns(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn grid_column(&self) -> Option<[u32; 2]> {
+        match self.extension(StylePropId::GRID_COLUMN) {
+            Some(StyleValue::GridPlacement(pair)) => Some(pair),
+            _ => None,
+        }
+    }
+
+    pub fn grid_row(&self) -> Option<[u32; 2]> {
+        match self.extension(StylePropId::GRID_ROW) {
+            Some(StyleValue::GridPlacement(pair)) => Some(pair),
             _ => None,
         }
     }
@@ -1362,6 +1402,8 @@ impl ComputedStyle {
             }
             (
                 P::GRID_COLUMNS
+                | P::GRID_COLUMN
+                | P::GRID_ROW
                 | P::LETTER_SPACING
                 | P::LINE_CLAMP
                 | P::WHITE_SPACE

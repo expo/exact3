@@ -22,6 +22,10 @@ pub(crate) struct CoreLeaf {
     reservation: Option<Rc<str>>,
     font: FontSize,
     natural: Option<(f32, f32)>,
+    /// Native button caption sizing policy (`LLP 1258.003` D1): when `Some(chrome_w)` (`20*64` for
+    /// bezeled buttons matching `Controls.swift`'s `insetX = 10 pt`, `0` for `appearance="none"`),
+    /// non-empty button captions measure via `TextSource::unwrapped` in 1/64 px layout units.
+    button_chrome_x: Option<i32>,
     measurer: Rc<RefCell<TextSource>>,
     asked: Rc<Cell<u64>>,
     at_width: Cell<Option<(i32, Measurement)>>,
@@ -40,15 +44,17 @@ impl CoreLeaf {
         measurer: Rc<RefCell<TextSource>>,
         asked: Rc<Cell<u64>>,
     ) -> Self {
-        Self::with_natural(kind, text, None, font, None, measurer, asked)
+        Self::with_natural(kind, text, None, font, None, None, measurer, asked)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_natural(
         kind: LayoutKind,
         text: DriverText,
         reservation: Option<Rc<str>>,
         font: FontSize,
         natural: Option<(f32, f32)>,
+        button_chrome_x: Option<i32>,
         measurer: Rc<RefCell<TextSource>>,
         asked: Rc<Cell<u64>>,
     ) -> Self {
@@ -58,6 +64,7 @@ impl CoreLeaf {
             reservation,
             font,
             natural,
+            button_chrome_x,
             measurer,
             asked,
             at_width: Cell::new(None),
@@ -110,7 +117,54 @@ impl CoreLeaf {
         let u = LayoutUnit::from_raw;
         match self.kind {
             LayoutKind::Button => {
-                let [w, h] = native_button_size();
+                let [def_w, def_h] = native_button_size();
+                if let Some(chrome_x) = self.button_chrome_x {
+                    let label = self.text.trim();
+                    if !label.is_empty() {
+                        let measurer = self.measurer.borrow();
+                        if let Ok((measured, pts)) = measurer.unwrapped(label, font, i32::MAX) {
+                            let mut text_w = measured.width.max(0);
+                            let mut text_h = measured.height.max(0);
+                            if let Some(p) = pts {
+                                if p[0] >= 0.0 {
+                                    if let Ok(rw) =
+                                        LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil)
+                                    {
+                                        text_w = text_w.max(rw.raw());
+                                    }
+                                }
+                                if p[1] >= 0.0 {
+                                    if let Ok(rh) =
+                                        LayoutUnit::from_f64(f64::from(p[1]), Rounding::Ceil)
+                                    {
+                                        text_h = text_h.max(rh.raw());
+                                    }
+                                }
+                            }
+                            let chrome_y = if chrome_x > 0 { 12 * 64 } else { 0 };
+                            let max_w = text_w
+                                .saturating_add(chrome_x)
+                                .max(def_w.min(text_w.saturating_add(chrome_x)));
+                            let min_w = max_w.min(def_w);
+                            let h = text_h.saturating_add(chrome_y).max(def_h);
+                            let mut m = LeafMetrics::fixed([
+                                known[0].unwrap_or(u(max_w)),
+                                known[1].unwrap_or(u(h)),
+                            ]);
+                            m.baseline = Some(u(h).min(m.size[1]));
+                            m.contributions[0] = MinMaxSizes {
+                                min_content: u(min_w),
+                                max_content: u(max_w),
+                            };
+                            m.contributions[1] = MinMaxSizes {
+                                min_content: u(h),
+                                max_content: u(h),
+                            };
+                            return Ok(m);
+                        }
+                    }
+                }
+                let [w, h] = [def_w, def_h];
                 let mut m =
                     LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
                 m.baseline = Some(u(h).min(m.size[1]));
@@ -494,6 +548,7 @@ impl super::CoreLayoutDriver {
             reservation,
             font_size(kind, style),
             natural,
+            None,
             self.measurer.clone(),
             self.asked.clone(),
         );
@@ -777,6 +832,10 @@ impl super::CoreLayoutDriver {
         } else {
             None
         };
+        let dirty_btn = meta
+            .is_caption
+            .then(|| self.owning_button_slot(id))
+            .flatten();
         self.save_meta(id);
         let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
         meta.text = changed;
@@ -789,6 +848,9 @@ impl super::CoreLayoutDriver {
             meta.leaf_stale = true;
         } else {
             self.sync_slot_inline_text(id)?;
+        }
+        if let Some(btn) = dirty_btn {
+            self.mark_button_dirty(btn);
         }
         Ok(())
     }
@@ -1248,6 +1310,92 @@ mod tests {
         let before_basis = seen.borrow().len();
         session.turn(|turn| turn.set_text(text_id, "800")).unwrap();
         assert!(seen.borrow().len() > before_basis);
+    }
+
+    #[test]
+    fn native_button_caption_sizing_fits_label_when_policy_enabled_and_preserves_default_off() {
+        use exact_core::{
+            layout_seam::{Constraints, LayoutKind},
+            style_ir::{
+                Display, FlexDirection, StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite,
+                StyleValue,
+            },
+            CoreSession,
+        };
+        let row_site = StyleSite::new(
+            StyleIr::compile(&[
+                StyleRule {
+                    selector: Default::default(),
+                    specificity: 0,
+                    order: 0,
+                    property: StylePropId::DISPLAY,
+                    operand: StyleOperand::Value(StyleValue::Display(Display::Flex)),
+                },
+                StyleRule {
+                    selector: Default::default(),
+                    specificity: 0,
+                    order: 1,
+                    property: StylePropId::FLEX_DIRECTION,
+                    operand: StyleOperand::Value(StyleValue::FlexDirection(FlexDirection::Row)),
+                },
+            ])
+            .unwrap(),
+        );
+        let run = |policy: bool| -> i32 {
+            let mut s = CoreSession::new(1);
+            s.set_layout_driver(Some(crate::driver_all_without_inline()));
+            s.set_native_button_sizing(policy);
+            let (_, btn, caption) = s
+                .turn(|t| {
+                    let root = t.layout_node(
+                        "",
+                        None,
+                        LayoutKind::Container,
+                        Constraints::new(600 * 64, 200 * 64),
+                        row_site.clone(),
+                    )?;
+                    let btn = t.layout_node(
+                        "",
+                        Some(root),
+                        LayoutKind::Button,
+                        Constraints::default(),
+                        StyleSite::default(),
+                    )?;
+                    let cap = t.layout_node(
+                        "Save Changes to Workspace",
+                        Some(btn),
+                        LayoutKind::Text,
+                        Constraints::default(),
+                        StyleSite::default(),
+                    )?;
+                    Ok((root, btn, cap))
+                })
+                .unwrap();
+            let w1 = s.reader().get(btn).unwrap().layout.unwrap().rect.width;
+            // Updating caption text dirties and resizes the button when policy is enabled.
+            s.turn(|t| t.set_text(caption, "OK")).unwrap();
+            let w2 = s.reader().get(btn).unwrap().layout.unwrap().rect.width;
+            if policy {
+                assert!(
+                    w1 > 160 * 64,
+                    "long native button caption should exceed 64pt: {w1}"
+                );
+                assert!(
+                    w2 < w1,
+                    "shortening caption should shrink button: {w1} -> {w2}"
+                );
+            } else {
+                assert_eq!(
+                    w1,
+                    64 * 64,
+                    "policy-off must preserve 64pt native_button_size"
+                );
+                assert_eq!(w2, 64 * 64);
+            }
+            w1
+        };
+        assert_eq!(run(false), 64 * 64);
+        assert!(run(true) > 160 * 64);
     }
 
     #[test]

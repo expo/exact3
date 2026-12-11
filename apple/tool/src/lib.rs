@@ -1,4 +1,5 @@
 //! SDK build operations for the walking skeleton (LLP 1177 §5).
+pub mod admit;
 pub mod build;
 pub mod failure;
 pub mod interactive;
@@ -8,6 +9,7 @@ pub mod ratchets;
 pub mod selection;
 pub mod simulator;
 
+pub use admit::{admit_ios_plan, IosAdmissionRefusal};
 pub use failure::{Failure, Result};
 
 use exact_diag::ids;

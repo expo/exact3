@@ -31,6 +31,7 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
             if b.id == PropId::Commandfor as u16
                 || b.id == PropId::Popover as u16
                 || b.id == PropId::Popovertarget as u16
+                || b.id == PropId::ContextPopover as u16
             {
                 return true;
             }

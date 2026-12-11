@@ -430,10 +430,11 @@ where
                     exact_scene::NativeEvent::LongPress => EventKind::Longpress,
                     exact_scene::NativeEvent::PanRelease => EventKind::Panrelease,
                     exact_scene::NativeEvent::ReorderDrop => EventKind::Reorderdrop,
-                    #[cfg(exact_canvas_field_events)]
                     exact_scene::NativeEvent::Focus => EventKind::Focus,
-                    #[cfg(exact_canvas_field_events)]
                     exact_scene::NativeEvent::Blur => EventKind::Blur,
+                    exact_scene::NativeEvent::Contextmenu => EventKind::Contextmenu,
+                    exact_scene::NativeEvent::ControlInput => EventKind::Input,
+                    exact_scene::NativeEvent::ControlChange => EventKind::Change,
                 },
             ),
             Event::Press { node } => (*node, EventKind::Press),

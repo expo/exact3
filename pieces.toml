@@ -173,6 +173,7 @@ grow = [
   [90, "Add MacosRunner live reload and exact dev macos --once support in cli/src/ops/dev.rs (LLP 1252 Slice 1c)."],
   [12, "Gate verbose result.closure behind --closure in cli/src/static_web.rs and omit generic Explain check.finding/check.warning boilerplate in cli/src/ops/{check,fmt}.rs."],
   [578, "Harden feedback sessionId/endpoint/curl-config/O_EXCL, dev server Host/Origin/symlink/concurrency/deadlines, atomic fmt writes, and bounded fix/check stdin reads."],
+  [260, "Decouple exact dev macos [--once] from static-web with non-destructive reload, expose --dmg/--sign-identity/dsym_archive on exact build macos --release, and add shared target-admission exact check [host] (LLP 1258.002, LLP 1258.003)."],
 ]
 
 [[piece]]
@@ -391,6 +392,7 @@ grow = [
   [72, "Defer off-screen loading=lazy UIKit image fetches via SceneFlag.imageLazy with scroll rebalance hook, gate SafariServices launchLink to device builds, invalidate FrameObserver without --tree, and add opt-in prebuild --ibex-carrier."],
   [82, "Enable off-main CoreEngine worker for release device translate+clock apps and add pure-pixel TransformHost.applyPixelOnlyDelta fast path."],
   [79, "Add bounded priority-split network fetch gate in ImageLoader (24 visible / 6 lookahead), velocity-gated remote warming in RasterRowHostView, and wider RowRaster guard band for 48k-96k pt/s scroll."],
+  [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
 ]
 
 [[piece]]
@@ -609,6 +611,7 @@ grow = [
   [58, "Admit LayoutKind::WebView in set_intrinsic_size and update auto-height WebView leaf sizing in engine/core and engine/core-layout (LLP 1253.002)."],
   [36, "Project carried PropId::MenuPlacement and PropId::AccessibilityKeyShortcuts into Table::MenuCommand rows in engine/core-engine/src/publication.rs (LLP 1253.001)."],
   [39, "Unwrap direct LoadDerive chains in core-plan code::domain::values, track PaintValue::Current per side in fixed_border_colours, and project PropId::Loading=lazy onto flag::IMAGELAZY / ImageNodeRow::lazy."],
+  [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
 ]
 
 [[piece]]
@@ -1685,6 +1688,7 @@ grow = [
   [131, "Add session-owned MacProjectedMenuItem and MacMainMenuController switching NSApp.mainMenu on ExactWindow activation and closure (LLP 1253.001 D2)."],
   [138, "Select Table::MenuCommand plans in host/macos/src/build.rs and project MenuCommand rows into MacMenuHost shortcutIndex and NSApp.mainMenu in links_optional.rs and Applier.swift (LLP 1253.001 D1)."],
   [9, "Include enclosing scroll containers in incremental placementSet in Applier.swift so dynamic child growth updates SceneScrollView document extent (LLP 1253.000)."],
+  [2310, "Implement LLP 1258.000-1258.003 in host/macos: MacWorldView occlusion/focus-loss lifecycle and dev snapshot still layer, opt-in FormControls.swift (Select/Checkbox/Switch/Range), BoxShadow.swift multi-layer outer + inset presenter, Dialogs/Menus/Chrome/App/SessionView/Input/ControlServer popover/contextmenu/shortcut/ExactApp multi-window/host-command wiring, APFS CoW gen reload + pre-strip Swift+Rust dSYM + DMG packaging, pure admit_plan, and select.rs/links_desktop.rs splits."],
 ]
 
 [[piece]]

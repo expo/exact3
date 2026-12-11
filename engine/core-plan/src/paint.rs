@@ -646,8 +646,16 @@ impl PaintRows {
     }
 }
 
+pub type MetricLink = fn(
+    &Plan,
+    &exact_plan::BindingsRow,
+    &exact_plan::Value,
+    crate::StyleColumn,
+) -> Option<Declaration>;
+
 pub struct PaintUnit {
-    pub prepare: fn(&Plan, StyleLink) -> Option<PaintRows>,
+    pub prepare:
+        fn(&Plan, StyleLink, Option<MetricLink>, Option<crate::StyleColumn>) -> Option<PaintRows>,
     pub(crate) bind: Option<crate::computed::Bind>,
 }
 pub const FIXED: PaintUnit = fixed_with::<0>();
@@ -974,6 +982,8 @@ fn bind_dynamic<const ROWS: u32>(
 fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
     p: &Plan,
     parse: StyleLink,
+    metric: Option<MetricLink>,
+    column: Option<crate::StyleColumn>,
 ) -> Option<PaintRows> {
     let mut rows = HashMap::new();
     let mut regional = None::<Box<Regional>>;
@@ -992,7 +1002,11 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                     .as_str()
                     .and_then(|name| crate::theme::any_token(p, name))
                     .map(exact_plan::Value::str);
-                parse(p, &b, resolved.as_ref().unwrap_or(&v))
+                let effective = resolved.as_ref().unwrap_or(&v);
+                metric
+                    .zip(column)
+                    .and_then(|(m, col)| m(p, &b, effective, col))
+                    .or_else(|| parse(p, &b, effective))
                     .and_then(Op::from)
                     .map(Source::Fixed)
             } else if BOUND {

@@ -1,12 +1,16 @@
 //! Core-product selection, Swift compilation, and atomic `.app` assembly for macOS (`LLP 1252` D1).
 
 pub use crate::links::emit_links;
-use crate::{plist::render_info_plist_with_fonts, MacosAppConfig, MacosBuildOptions, MacosProduct};
+pub use crate::select::{macos_target_triple, select_for_plan, swift_target_triple, SelectedPlan};
+use crate::{
+    admit::format_refusal_guidance, plist::render_info_plist_with_fonts, select, MacosAppConfig,
+    MacosBuildOptions, MacosProduct,
+};
 use exact_apple_tool::{
     build::{
-        build_target_core_archive, build_target_dynamic_core_archive, build_target_origin_archive,
-        build_target_world_archive, core_archive_recipe, scene_catalogue, scene_headers,
-        CapturedInputs, CoreArchivePlan,
+        build_target_core_archive, build_target_dynamic_core_archive,
+        build_target_origin_archive_with_options, build_target_world_archive_with_options,
+        core_archive_recipe, scene_headers,
     },
     root, run_swift, sdk_tool, selection, strings,
 };
@@ -16,219 +20,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-/// Resolved single-archive build selection for a macOS Core product (`P11`).
-#[derive(Clone, Debug)]
-pub struct SelectedPlan {
-    pub archive_plan: CoreArchivePlan,
-    pub typography: bool,
-    pub custom_fonts: bool,
-    pub native_hints: bool,
-    pub scene_admission: bool,
-    pub appearance: bool,
-    pub visual_effects: bool,
-    pub snap: bool,
-    pub scroll: bool,
-    pub field: bool,
-    pub textarea: bool,
-    pub vectors: bool,
-    pub transport: bool,
-    pub clock: bool,
-    pub heading: bool,
-    pub test_identifiers: bool,
-    pub router: bool,
-    pub menus: bool,
-    pub dialogs: bool,
-    pub dialog_commands: bool,
-    pub nav_chrome: bool,
-    pub hrefs: bool,
-    pub material: bool,
-    pub box_shadow: bool,
-    pub hover: bool,
-    pub field_keys: bool,
-    pub video: bool,
-    pub worlds: bool,
-    pub origin: bool,
-    pub captured: Option<CapturedInputs>,
-    pub styled_measure: bool,
-    pub no_std: bool,
-    pub tier2: bool,
-}
-
-/// Target triple for native Apple Silicon / Intel macOS builds.
-pub fn macos_target_triple() -> &'static str {
-    if cfg!(target_arch = "x86_64") {
-        "x86_64-apple-darwin"
-    } else {
-        "aarch64-apple-darwin"
-    }
-}
-
-/// Swift target triple for `xcrun --sdk macosx swiftc`.
-pub fn swift_target_triple(minimum_os: &str) -> String {
-    let arch = if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else {
-        "arm64"
-    };
-    format!("{arch}-apple-macos{minimum_os}")
-}
-
-/// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
-pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
-    let vectors = selection::native(plan, "Svg");
-    // `scene_headers(..., vectors=true, ...)` always selects `exact_scene_images::VECTORS_*`
-    // headers which include `Images`/`Imagery` tables (2 table ordinals). Keep Rust's
-    // `exact_canvas_images` cfg aligned whenever `vectors` is enabled so `SceneTable` and
-    // `SceneArray` discriminants never drift between Rust and Swift (`Wave 3b Bug #1`).
-    let images = selection::native(plan, "Image") || vectors;
-    let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
-    let typography =
-        selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
-    let scene_admission = selection::native(plan, "Head")
-        || selection::landmarks(plan)
-        || selection::colour_scopes(plan);
-    let appearance = selection::appearance(plan);
-    let visual_effects = selection::visual_effects(plan);
-    let snap = selection::snap(plan);
-    let dialog_commands = exact_core_link::dialog_commands_required(plan);
-    let dialogs = selection::alerts(plan) || dialog_commands;
-    let nav_chrome = selection::navigation_chrome(plan);
-    let hrefs = selection::hrefs(plan);
-    let material = exact_core_link::plan_uses_material(plan);
-    let box_shadow = exact_core_link::plan_uses_box_shadow(plan);
-    let video = exact_core_link::plan_uses_video(plan);
-    let viewport = selection::viewport(plan);
-    let hover = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Hover);
-    let field_keys = plan.handlers.iter().any(|h| {
-        matches!(
-            h.event,
-            exact_plan::EventKind::Key | exact_plan::EventKind::Focus | exact_plan::EventKind::Blur
-        )
-    });
-    // Also include `input type="password"` fields (static or dynamic) so `FieldHints.secure`
-    // is always linked and password fields never leak plaintext when an app has no placeholders
-    // or other field hints (`Wave 6a B8`).
-    let has_secure_field = plan.nodes.iter().any(|n| {
-        n.node_type == exact_schema::NodeType::TextInput as u8
-            && n.bindings.iter().any(|id| {
-                let b = plan.binding(id);
-                b.kind == exact_plan::BindingKind::Prop
-                    && exact_schema::PropId::from_wire(b.id) == Some(exact_schema::PropId::Type)
-            })
-    });
-    let menus = plan.nodes.iter().any(|n| {
-        n.bindings.iter().any(|id| {
-            let b = plan.binding(id);
-            b.kind == exact_plan::BindingKind::Prop
-                && matches!(
-                    exact_schema::PropId::from_wire(b.id),
-                    Some(
-                        exact_schema::PropId::MenuPlacement
-                            | exact_schema::PropId::AccessibilityKeyShortcuts
-                    )
-                )
-        })
-    });
-    let native_hints = selection::native_hints(plan)
-        || has_secure_field
-        || menus
-        || scene_admission
-        || dialogs
-        || visual_effects
-        || snap
-        || nav_chrome
-        || hrefs
-        || material
-        || box_shadow
-        || video
-        || viewport
-        || hover
-        || field_keys;
-    let scroll = selection::native(plan, "Scroll");
-    let field = selection::native(plan, "Field");
-    let textarea = selection::textarea(plan);
-    let tier2 = selection::needs_tier2_text(plan);
-    let heading = selection::heading(plan);
-    let test_identifiers = selection::test_identifiers(plan);
-    let router = plan.router.is_some();
-    let clock = selection::clock(plan);
-    let captured = CapturedInputs::for_plan(
-        plan,
-        clock || dialog_commands,
-        scroll,
-        false,
-        dialogs || hover || field_keys || hrefs,
-    );
-    let transport = !plan.fetches.is_empty();
-    let piece = match captured {
-        Some(c) if c.clock || scroll || hover || field_keys || dialog_commands => "inputs",
-        Some(_) => "shown",
-        None if transport => "transport",
-        None => "session",
-    };
-    let catalogue = scene_catalogue(vectors, scene_admission, native_hints, typography, images);
-    let development = !release;
-    let no_std = !development
-        && !images
-        && !vectors
-        && !tier2
-        && !custom_fonts
-        && catalogue == "rust"
-        && piece == "session";
-    let styled_measure = !no_std;
-    let archive_plan = CoreArchivePlan {
-        target: macos_target_triple().to_owned(),
-        deployment_target: Some(config.minimum_os.clone()),
-        development,
-        catalogue,
-        piece: piece.to_owned(),
-        images,
-        worlds: false,
-        tier2,
-        gestures: false,
-        tier2_stress_lab: false,
-        literal_colours: true,
-    };
-    SelectedPlan {
-        archive_plan,
-        typography,
-        custom_fonts,
-        native_hints,
-        scene_admission,
-        appearance,
-        visual_effects,
-        snap,
-        scroll,
-        field,
-        textarea,
-        vectors,
-        transport,
-        clock,
-        heading,
-        test_identifiers,
-        router,
-        menus,
-        dialogs,
-        dialog_commands,
-        nav_chrome,
-        hrefs,
-        material,
-        box_shadow,
-        hover,
-        field_keys,
-        video,
-        worlds: false,
-        origin: false,
-        captured,
-        styled_measure,
-        no_std,
-        tier2,
-    }
-}
 
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
 /// collection envelope (`apps/notebook`, `LLP 1172.026.006`).
@@ -439,8 +230,14 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     fs::create_dir_all(&work_dir).map_err(|e| format!("create {}: {e}", work_dir.display()))?;
 
     let world_build = if !selected.origin {
-        build_target_world_archive(&app_dir, macos_target_triple(), &work_dir)
-            .map_err(|e| format!("build macOS Metal world archive: {e:?}"))?
+        build_target_world_archive_with_options(
+            &app_dir,
+            macos_target_triple(),
+            &work_dir,
+            options.release,
+            !options.release,
+        )
+        .map_err(|e| format!("build macOS Metal world archive: {e:?}"))?
     } else {
         None
     };
@@ -455,7 +252,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
 
     // 1. Build the single Rust staticlib (`exact-apple-origin` for Origin apps, or Core-product).
     let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = &origin_envelope {
-        let (arc, rh, rs) = build_target_origin_archive(
+        let (arc, rh, rs) = build_target_origin_archive_with_options(
             &work_dir,
             macos_target_triple(),
             Some(&config.minimum_os),
@@ -464,6 +261,8 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             &selected.archive_plan.catalogue,
             selected.archive_plan.images,
             selected.archive_plan.literal_colours,
+            options.release,
+            false,
         )
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
         (arc, Some(rh), Some(rs))
@@ -476,7 +275,15 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             selected.scene_admission,
             true,
         )
-        .map_err(|e| format!("exact-core-link did not admit plan whole: {e}"))?;
+        .map_err(|e| {
+            let raw = e.to_string();
+            match format_refusal_guidance(&raw).1 {
+                Some(hint) => {
+                    format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}")
+                }
+                None => format!("exact-core-link did not admit plan whole: {raw}"),
+            }
+        })?;
         let arc = build_target_core_archive(&work_dir, &selected.archive_plan, &links_source)
             .map_err(|e| format!("build macOS Rust staticlib: {e:?}"))?;
         (arc, None, None)
@@ -497,6 +304,10 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         fs::write(work_dir.join("ExglWire.swift"), exact_scene::EXGL_SWIFT)
             .map_err(|e| e.to_string())?;
     }
+    if selected.box_shadow && selected.native_hints {
+        fs::write(work_dir.join("ShadowWire.swift"), exact_scene::SHADOW_SWIFT)
+            .map_err(|e| e.to_string())?;
+    }
     let ws = root();
     if selected.worlds {
         fs::copy(
@@ -504,6 +315,13 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             work_dir.join("exact_world.h"),
         )
         .map_err(|e| format!("copy exact_world.h: {e}"))?;
+        if selected.archive_plan.development {
+            fs::copy(
+                ws.join("apple/world/include/exact_world_snapshot.h"),
+                work_dir.join("exact_world_snapshot.h"),
+            )
+            .map_err(|e| format!("copy exact_world_snapshot.h: {e}"))?;
+        }
     }
     if selected.transport {
         fs::copy(
@@ -602,10 +420,17 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     if selected.dialogs {
         swift_sources.push(swift_dir.join("Dialogs.swift"));
     }
-    if selected.dialogs || selected.menus {
+    if selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus {
         swift_sources.push(swift_dir.join("Menus.swift"));
     }
-    if selected.nav_chrome || selected.material || selected.router {
+    if selected.form_controls && selected.native_hints {
+        swift_sources.push(swift_dir.join("FormControls.swift"));
+    }
+    if selected.box_shadow && selected.native_hints {
+        swift_sources.push(swift_dir.join("BoxShadow.swift"));
+        swift_sources.push(work_dir.join("ShadowWire.swift"));
+    }
+    if selected.nav_chrome || selected.material || selected.router || selected.multi_window {
         swift_sources.push(swift_dir.join("Chrome.swift"));
     }
     if selected.field {
@@ -700,38 +525,177 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         ]));
     }
     if options.release {
-        swift_args.extend(strings(&["-Osize", "-whole-module-optimization"]));
+        // Compile Swift to persistent `.o` object(s) with `-g` so `dsymutil` can read both Swift
+        // and Rust DWARF debug maps before `/usr/bin/strip -S -x` strips the shipping executable
+        // (`LLP 1258.002` D3).
+        let obj_dir = work_dir.join("obj");
+        let _ = fs::remove_dir_all(&obj_dir);
+        fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+        let swift_obj = obj_dir.join("host_swift.o");
+        let mut compile_args = strings(&[
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "-Osize",
+            "-whole-module-optimization",
+            "-g",
+            "-emit-object",
+            "-target",
+            &swift_triple,
+            "-sdk",
+            &sdk,
+            "-import-objc-header",
+            work_dir.join("Bridge.h").to_str().unwrap(),
+            "-I",
+            work_dir.to_str().unwrap(),
+            "-I",
+            ws.join("apple/include").to_str().unwrap(),
+        ]);
+        if selected.captured.is_some_and(|c| c.shown) {
+            compile_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
+        }
+        for src in &swift_sources {
+            compile_args.push(src.display().to_string());
+        }
+        compile_args.extend(strings(&["-o", swift_obj.to_str().unwrap()]));
+        run_swift(&compile_args, &work_dir)
+            .map_err(|e| format!("compile macOS Swift release object: {e:?}"))?;
+
+        let mut link_args = strings(&[
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-target",
+            &swift_triple,
+            "-sdk",
+            &sdk,
+            "-framework",
+            "AppKit",
+            "-framework",
+            "CoreText",
+            "-framework",
+            "QuartzCore",
+            "-framework",
+            "Security",
+            "-Xlinker",
+            "-dead_strip",
+        ]);
+        if selected.archive_plan.images {
+            link_args.extend(strings(&["-framework", "ImageIO"]));
+        }
+        if selected.video || selected.worlds {
+            link_args.extend(strings(&["-framework", "AVFoundation"]));
+        }
+        if selected.worlds {
+            link_args.extend(strings(&[
+                "-framework",
+                "Metal",
+                "-framework",
+                "MetalPerformanceShaders",
+                "-framework",
+                "GameController",
+                "-Xlinker",
+                "-u",
+                "-Xlinker",
+                "_exact_snapshot_admits_canvas",
+            ]));
+        }
+        if selected.origin {
+            link_args.extend(strings(&[
+                "-Xlinker",
+                "-u",
+                "-Xlinker",
+                "_exact_apple_origin_start",
+            ]));
+        }
+        link_args.push(swift_obj.display().to_string());
+        link_args.push(clock_o.display().to_string());
+        link_args.push(archive.display().to_string());
+        if let Some(w_arc) = &world_archive {
+            link_args.push(w_arc.display().to_string());
+        }
+        link_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
+        run_swift(&link_args, &work_dir)
+            .map_err(|e| format!("link macOS Swift release host: {e:?}"))?;
     } else {
         swift_args.extend(strings(&["-Onone", "-D", "DEVELOPMENT"]));
+        if selected.origin {
+            swift_args.extend(strings(&[
+                "-Xlinker",
+                "-u",
+                "-Xlinker",
+                "_exact_apple_origin_start",
+            ]));
+        }
+        if selected.captured.is_some_and(|c| c.shown) {
+            swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
+        }
+        for src in &swift_sources {
+            swift_args.push(src.display().to_string());
+        }
+        swift_args.push(clock_o.display().to_string());
+        swift_args.push(archive.display().to_string());
+        if let Some(w_arc) = &world_archive {
+            swift_args.push(w_arc.display().to_string());
+        }
+        swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
+        run_swift(&swift_args, &work_dir)
+            .map_err(|e| format!("compile/link macOS Swift host: {e:?}"))?;
     }
-    if selected.origin {
-        swift_args.extend(strings(&[
-            "-Xlinker",
-            "-u",
-            "-Xlinker",
-            "_exact_apple_origin_start",
-        ]));
-    }
-    if selected.captured.is_some_and(|c| c.shown) {
-        swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
-    }
-    for src in &swift_sources {
-        swift_args.push(src.display().to_string());
-    }
-    swift_args.push(clock_o.display().to_string());
-    swift_args.push(archive.display().to_string());
-    if let Some(w_arc) = &world_archive {
-        swift_args.push(w_arc.display().to_string());
-    }
-    swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
-    run_swift(&swift_args, &work_dir)
-        .map_err(|e| format!("compile/link macOS Swift host: {e:?}"))?;
 
-    if options.release {
-        let _ = Command::new("/usr/bin/strip")
-            .args(["-x", stage_exec.to_str().unwrap()])
-            .status();
-    }
+    let dsym_archive = if options.release {
+        let digest_prefix = &plan_digest[..plan_digest.len().min(12)];
+        let dsym_dir = out_dir.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
+        let _ = fs::remove_dir_all(&dsym_dir);
+        let dsym_out = Command::new("/usr/bin/dsymutil")
+            .arg(&stage_exec)
+            .arg("-o")
+            .arg(&dsym_dir)
+            .output()
+            .map_err(|e| format!("invoke dsymutil: {e}"))?;
+        if !dsym_out.status.success() || !dsym_dir.is_dir() {
+            return Err(format!(
+                "dsymutil failed ({}): {}",
+                dsym_out.status,
+                String::from_utf8_lossy(&dsym_out.stderr).trim()
+            ));
+        }
+        let zip_path = out_dir.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
+        let _ = fs::remove_file(&zip_path);
+        let ditto = Command::new("/usr/bin/ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&dsym_dir)
+            .arg(&zip_path)
+            .output()
+            .map_err(|e| format!("archive dSYM: {e}"))?;
+        let _ = fs::remove_dir_all(&dsym_dir);
+        if !ditto.status.success() {
+            return Err(format!(
+                "ditto dSYM archive failed ({}): {}",
+                ditto.status,
+                String::from_utf8_lossy(&ditto.stderr).trim()
+            ));
+        }
+        // Strip both DWARF debugging symbols (`-S`) and local symbols (`-x`) after `dsymutil`
+        // extracts the sidecar bundle, checking exit status (`P13`, `LLP 1258.002` D3).
+        let strip = Command::new("/usr/bin/strip")
+            .args(["-S", "-x", stage_exec.to_str().unwrap()])
+            .output()
+            .map_err(|e| format!("invoke strip: {e}"))?;
+        if !strip.status.success() {
+            return Err(format!(
+                "strip -S -x failed ({}): {}",
+                strip.status,
+                String::from_utf8_lossy(&strip.stderr).trim()
+            ));
+        }
+        Some(zip_path)
+    } else {
+        None
+    };
 
     // 4. Write Resources (`plan.bin` or `origin.plan`, `vectors.bin`, `font-stacks.json`, `assets/`).
     if let Some(envelope) = origin_envelope {
@@ -753,9 +717,28 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     let plist_xml = render_info_plist_with_fonts(&config, has_bundled_fonts)?;
     fs::write(contents_dir.join("Info.plist"), plist_xml).map_err(|e| e.to_string())?;
 
+    let mut hardened_runtime = false;
     let signed = if !options.unsigned {
-        let sign = Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-"])
+        let mut sign_cmd = Command::new("/usr/bin/codesign");
+        if let Some(identity) = options
+            .signing_identity
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            sign_cmd.args([
+                "--force",
+                "--options",
+                "runtime",
+                "--timestamp",
+                "--sign",
+                identity,
+            ]);
+            hardened_runtime = true;
+        } else {
+            sign_cmd.args(["--force", "--sign", "-"]);
+        }
+        let sign = sign_cmd
             .arg(&stage_bundle)
             .output()
             .map_err(|e| format!("invoke codesign: {e}"))?;
@@ -771,14 +754,27 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         false
     };
 
-    // 5. Atomic swap into final `<out_dir>/<ExecName>.app`.
+    // 5. Non-destructive swap into final `<out_dir>/<ExecName>.app`: keep previous bundle under
+    //    `.prev` until rename succeeds so a failed install never destroys the last good app (`P13`).
     let final_bundle = out_dir.join(format!("{exec_name}.app"));
-    if final_bundle.exists() {
-        fs::remove_dir_all(&final_bundle)
-            .map_err(|e| format!("replace {}: {e}", final_bundle.display()))?;
+    let backup_bundle = out_dir.join(format!(".{exec_name}.app.prev-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&backup_bundle);
+    let moved_backup = if final_bundle.exists() {
+        fs::rename(&final_bundle, &backup_bundle)
+            .map_err(|e| format!("stage previous {}: {e}", final_bundle.display()))?;
+        true
+    } else {
+        false
+    };
+    if let Err(e) = fs::rename(&stage_bundle, &final_bundle) {
+        if moved_backup {
+            let _ = fs::rename(&backup_bundle, &final_bundle);
+        }
+        return Err(format!("install {}: {e}", final_bundle.display()));
     }
-    fs::rename(&stage_bundle, &final_bundle)
-        .map_err(|e| format!("install {}: {e}", final_bundle.display()))?;
+    if moved_backup {
+        let _ = fs::remove_dir_all(&backup_bundle);
+    }
     let _ = fs::remove_dir_all(&stage_root);
 
     let final_exec = final_bundle.join("Contents/MacOS").join(&exec_name);
@@ -792,16 +788,73 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         piece: selected.archive_plan.piece,
         no_std: selected.no_std,
         signed,
+        hardened_runtime,
+        dsym_archive,
         executable_bytes,
         bundle_bytes,
         plan_digest,
     })
 }
 
-/// Build or reuse a cached stampable dynamic-core macOS dev host (`LLP 1252` D1.3),
-/// then stamp `plan.bin`, `vectors.bin`, `font-stacks.json`, and `assets/` into
-/// `<cache_dir>/ExactDevHost.app` in ~50–150 ms.
-pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<MacosProduct, String> {
+/// Check whether `app_dir/app.json` declares any Metal `worlds`.
+pub fn app_has_worlds(app_dir: &Path) -> Result<bool, String> {
+    let manifest_path = app_dir.join("app.json");
+    if !manifest_path.is_file() {
+        return Ok(false);
+    }
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+    let val: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+    Ok(val
+        .get("worlds")
+        .and_then(|w| w.as_object())
+        .is_some_and(|obj| obj.values().any(|v| v.is_string())))
+}
+
+/// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
+pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, String> {
+    let mut material = Vec::new();
+    material.extend_from_slice(env!("CARGO_PKG_VERSION").as_bytes());
+    material.push(0);
+    if let Some(rev) = option_env!("EXACT_SOURCE_REVISION") {
+        material.extend_from_slice(rev.as_bytes());
+    }
+    material.push(0);
+    material.extend_from_slice(minimum_os.as_bytes());
+    material.push(0);
+    material.extend_from_slice(macos_target_triple().as_bytes());
+    material.push(0);
+    if swift_dir.is_dir() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(swift_dir)
+            .map_err(|e| format!("read {}: {e}", swift_dir.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|ext| ext == "swift"))
+            .collect();
+        entries.sort();
+        for path in entries {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                material.extend_from_slice(name.as_bytes());
+                material.push(0);
+            }
+            let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            material.extend_from_slice(&bytes);
+            material.push(0);
+        }
+    }
+    Ok(sha256_hex(&material))
+}
+
+/// Stage a fresh stamped candidate `.app` bundle (without clobbering any running generation)
+/// for `app_dir` (`LLP 1258.002` D2). When `generation` is `Some(n)`, stamps into
+/// `<cache_dir>/ExactDevHost.app.gen-<n>` using APFS copy-on-write cloning (`/bin/cp -cR`) so
+/// the previous running app and its bundle remain untouched until the new candidate launches.
+/// When `generation` is `None`, stages atomically into `<cache_dir>/ExactDevHost.app`.
+pub fn build_or_stamp_dev_host_generation(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+) -> Result<MacosProduct, String> {
     if !cfg!(target_os = "macos") {
         return Err(
             "building a native macOS dev host requires macOS with the Xcode macOS SDK".into(),
@@ -810,94 +863,66 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
     let app_dir = app_dir
         .canonicalize()
         .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
+    if app_dir.join("app.ts").is_file() {
+        return Err(
+            "macOS native host does not yet link app.ts (ibex3); remove app.ts or target web/iOS"
+                .into(),
+        );
+    }
     let config = MacosAppConfig::load(&app_dir)?;
-    let (plan, plan_bytes) = compile_app_plan(&app_dir)?;
-    let plan_digest = sha256_hex(&plan_bytes);
+    let (plan, plan_bytes, origin_envelope) = compile_app_or_origin(&app_dir)?;
+    let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
     let needs_tier2 = selection::needs_tier2_text(&plan);
-    let host_bundle = cache_dir.join("ExactDevHost.app");
-    let host_exec = host_bundle.join("Contents/MacOS/ExactDevHost");
+    let has_worlds = app_has_worlds(&app_dir)?;
 
-    // If the app promotes to Tier-2 inline text (which requires `--features tier2-text` not
-    // compiled into the shared dynamic archive), fall back to a full per-app dev build so
-    // `exact dev macos` never drops Tier-2 glyphs (`LLP 1252` D1.3).
-    if needs_tier2 {
+    // Tier-2 inline text, Origin collections, and Metal `worlds` require capabilities not linked
+    // into the shared dynamic dev archive; fall back to an isolated per-app dev build (`LLP 1258.002` D2).
+    if needs_tier2 || origin_envelope.is_some() || has_worlds {
+        let fallback_out = match generation {
+            Some(gen_id) => cache_dir.join(format!("app-gen-{gen_id}")),
+            None => cache_dir.to_path_buf(),
+        };
         return build_app(
             &app_dir,
             &MacosBuildOptions {
                 release: false,
                 unsigned: false,
-                out_dir: Some(cache_dir.to_path_buf()),
+                out_dir: Some(fallback_out),
                 bundle_id_override: None,
                 version_override: None,
                 build_number_override: None,
+                signing_identity: None,
             },
         );
     }
 
-    // Compile the cached dynamic-core host once per cache directory.
-    if !host_exec.is_file() {
+    fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
+    let ws = root();
+    let swift_dir = ws.join("host/macos/swift");
+    let host_key = dev_host_cache_key(&config.minimum_os, &swift_dir)?;
+    let key_path = cache_dir.join(".host-key");
+    let template_bundle = cache_dir.join("ExactDevHost.template.app");
+    let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
+    let cached_key = fs::read_to_string(&key_path).ok();
+    let cache_fresh =
+        template_exec.is_file() && cached_key.as_deref().map(str::trim) == Some(host_key.as_str());
+
+    // Compile the cached dynamic-core host template once per cache key.
+    if !cache_fresh {
         let work_dir = cache_dir.join("work");
         fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
-        let ws = root();
         let archive = build_target_dynamic_core_archive(
             &work_dir,
             macos_target_triple(),
             Some(&config.minimum_os),
         )
         .map_err(|e| format!("build dynamic macOS core archive: {e:?}"))?;
-        let dynamic_selected = SelectedPlan {
-            archive_plan: CoreArchivePlan {
-                target: macos_target_triple().to_owned(),
-                deployment_target: Some(config.minimum_os.clone()),
-                development: true,
-                catalogue: "rust-vectors-admission-images".to_owned(),
-                piece: "inputs".to_owned(),
-                images: true,
-                worlds: false,
-                tier2: false,
-                gestures: false,
-                tier2_stress_lab: false,
-                literal_colours: true,
-            },
-            typography: true,
-            custom_fonts: true,
-            native_hints: true,
-            scene_admission: true,
-            appearance: true,
-            visual_effects: true,
-            snap: true,
-            scroll: true,
-            field: true,
-            textarea: true,
-            vectors: true,
-            transport: true,
-            clock: true,
-            heading: true,
-            test_identifiers: true,
-            router: true,
-            menus: true,
-            dialogs: true,
-            dialog_commands: false,
-            nav_chrome: true,
-            hrefs: true,
-            material: true,
-            box_shadow: true,
-            hover: true,
-            field_keys: true,
-            video: true,
-            worlds: false,
-            origin: false,
-            captured: Some(CapturedInputs {
-                clock: true,
-                shown: true,
-            }),
-            styled_measure: true,
-            no_std: false,
-            tier2: false,
-        };
+        let dynamic_selected = select::dynamic_dev_selection(&config.minimum_os);
         let (scene_h, scene_swift) = scene_headers(true, true, true, true, true, false);
         fs::write(work_dir.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(work_dir.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
+        fs::write(work_dir.join("ShadowWire.swift"), exact_scene::SHADOW_SWIFT)
+            .map_err(|e| e.to_string())?;
         fs::copy(
             ws.join("apple/transport/Carrier.h"),
             work_dir.join("Carrier.h"),
@@ -939,13 +964,12 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
         }
         let stage = cache_dir.join(format!(".stage-dev-{}", std::process::id()));
         let _ = fs::remove_dir_all(&stage);
-        let stage_app = stage.join("ExactDevHost.app");
+        let stage_app = stage.join("ExactDevHost.template.app");
         let stage_macos = stage_app.join("Contents/MacOS");
         let stage_res = stage_app.join("Contents/Resources");
         fs::create_dir_all(&stage_macos).map_err(|e| e.to_string())?;
         fs::create_dir_all(&stage_res).map_err(|e| e.to_string())?;
         let stage_exec = stage_macos.join("ExactDevHost");
-        let swift_dir = ws.join("host/macos/swift");
         let mut sources: Vec<PathBuf> = [
             "App.swift",
             "Snapshot.swift",
@@ -953,6 +977,8 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             "Applier.swift",
             "Text.swift",
             "Controls.swift",
+            "FormControls.swift",
+            "BoxShadow.swift",
             "Scroll.swift",
             "RowRecycle.swift",
             "Router.swift",
@@ -975,6 +1001,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
         .collect();
         sources.push(ws.join("apple/vectors/swift/VectorRecord.swift"));
         sources.push(ws.join("apple/transport/Carrier.swift"));
+        sources.push(work_dir.join("ShadowWire.swift"));
         sources.push(work_dir.join("Scene.swift"));
         sources.push(work_dir.join("Links.swift"));
 
@@ -1025,62 +1052,165 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
         dev_cfg.name = "ExactDevHost".to_owned();
         let plist = render_info_plist_with_fonts(&dev_cfg, false)?;
         fs::write(stage_app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
-        if host_bundle.exists() {
-            let _ = fs::remove_dir_all(&host_bundle);
+        let backup = cache_dir.join(format!(".template.prev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&backup);
+        let moved = if template_bundle.exists() {
+            fs::rename(&template_bundle, &backup).map_err(|e| e.to_string())?;
+            true
+        } else {
+            false
+        };
+        if let Err(e) = fs::rename(&stage_app, &template_bundle) {
+            if moved {
+                let _ = fs::rename(&backup, &template_bundle);
+            }
+            return Err(e.to_string());
         }
-        fs::rename(&stage_app, &host_bundle).map_err(|e| e.to_string())?;
+        if moved {
+            let _ = fs::remove_dir_all(&backup);
+        }
         let _ = fs::remove_dir_all(&stage);
+        fs::write(&key_path, &host_key).map_err(|e| e.to_string())?;
     }
 
-    // Fast stamp: overwrite `Contents/Resources/` (`plan.bin`, `vectors.bin`, `font-stacks.json`,
-    // clean `assets/`) and refresh `Contents/Info.plist` for the stamped app's metadata & fonts.
-    let res_dir = host_bundle.join("Contents/Resources");
-    fs::create_dir_all(&res_dir).map_err(|e| e.to_string())?;
-    fs::write(res_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
-    if selection::native(&plan, "Svg") {
-        let vec_bytes = exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?;
-        fs::write(res_dir.join("vectors.bin"), vec_bytes).map_err(|e| e.to_string())?;
+    // Prepare baked resources before mutating any destination bundle (`P13`).
+    let baked_vectors = if selection::native(&plan, "Svg") {
+        Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {
-        let _ = fs::remove_file(res_dir.join("vectors.bin"));
-    }
-    if let Some(font_json) = exact_core_link::serialize_custom_font_stacks(&plan) {
-        fs::write(res_dir.join("font-stacks.json"), font_json).map_err(|e| e.to_string())?;
-    } else {
-        let _ = fs::remove_file(res_dir.join("font-stacks.json"));
-    }
-    let assets_dst = res_dir.join("assets");
-    if assets_dst.exists() {
-        let _ = fs::remove_dir_all(&assets_dst);
-    }
-    let assets_src = app_dir.join("assets");
-    if assets_src.is_dir() {
-        copy_dir_recursive(&assets_src, &assets_dst)?;
-    }
-    let mut stamped_cfg = config.clone();
-    stamped_cfg.name = "ExactDevHost".to_owned();
-    let has_bundled_fonts =
-        exact_core_link::plan_uses_custom_fonts(&plan) && assets_dst.join("fonts").is_dir();
-    let stamped_plist = render_info_plist_with_fonts(&stamped_cfg, has_bundled_fonts)?;
-    fs::write(host_bundle.join("Contents/Info.plist"), stamped_plist).map_err(|e| e.to_string())?;
-    let _ = Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-"])
-        .arg(&host_bundle)
-        .output();
+        None
+    };
+    let font_json = exact_core_link::serialize_custom_font_stacks(&plan);
 
+    // Clone the cached template into a fresh candidate bundle using APFS copy-on-write (`/bin/cp -cR`)
+    // with regular copy fallback on non-APFS volumes, so the running generation is never touched.
+    let target_bundle = match generation {
+        Some(gen_id) => cache_dir.join(format!("ExactDevHost.app.gen-{gen_id}")),
+        None => cache_dir.join("ExactDevHost.app"),
+    };
+    let candidate_bundle = if generation.is_some() {
+        let _ = fs::remove_dir_all(&target_bundle);
+        target_bundle.clone()
+    } else {
+        let p = cache_dir.join(format!(".ExactDevHost.stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        p
+    };
+    let clone_ok = Command::new("/bin/cp")
+        .args(["-cR"])
+        .arg(&template_bundle)
+        .arg(&candidate_bundle)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !clone_ok {
+        let _ = fs::remove_dir_all(&candidate_bundle);
+        let cp = Command::new("/bin/cp")
+            .args(["-R"])
+            .arg(&template_bundle)
+            .arg(&candidate_bundle)
+            .output()
+            .map_err(|e| format!("copy ExactDevHost template: {e}"))?;
+        if !cp.status.success() {
+            return Err(format!(
+                "copy ExactDevHost template failed ({}): {}",
+                cp.status,
+                String::from_utf8_lossy(&cp.stderr).trim()
+            ));
+        }
+    }
+
+    let stamp_result: Result<(), String> = (|| {
+        let res_dir = candidate_bundle.join("Contents/Resources");
+        fs::create_dir_all(&res_dir).map_err(|e| e.to_string())?;
+        fs::write(res_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
+        if let Some(vec_bytes) = &baked_vectors {
+            fs::write(res_dir.join("vectors.bin"), vec_bytes).map_err(|e| e.to_string())?;
+        } else {
+            let _ = fs::remove_file(res_dir.join("vectors.bin"));
+        }
+        if let Some(json) = &font_json {
+            fs::write(res_dir.join("font-stacks.json"), json).map_err(|e| e.to_string())?;
+        } else {
+            let _ = fs::remove_file(res_dir.join("font-stacks.json"));
+        }
+        let assets_dst = res_dir.join("assets");
+        if assets_dst.exists() {
+            let _ = fs::remove_dir_all(&assets_dst);
+        }
+        let assets_src = app_dir.join("assets");
+        if assets_src.is_dir() {
+            copy_dir_recursive(&assets_src, &assets_dst)?;
+        }
+        let mut stamped_cfg = config.clone();
+        stamped_cfg.name = "ExactDevHost".to_owned();
+        let has_bundled_fonts =
+            exact_core_link::plan_uses_custom_fonts(&plan) && assets_dst.join("fonts").is_dir();
+        let stamped_plist = render_info_plist_with_fonts(&stamped_cfg, has_bundled_fonts)?;
+        fs::write(candidate_bundle.join("Contents/Info.plist"), stamped_plist)
+            .map_err(|e| e.to_string())?;
+        let sign = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&candidate_bundle)
+            .output()
+            .map_err(|e| format!("invoke codesign on dev host: {e}"))?;
+        if !sign.status.success() {
+            return Err(format!(
+                "codesign failed on dev host ({}): {}",
+                sign.status,
+                String::from_utf8_lossy(&sign.stderr).trim()
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(err) = stamp_result {
+        let _ = fs::remove_dir_all(&candidate_bundle);
+        return Err(err);
+    }
+
+    if generation.is_none() {
+        let backup = cache_dir.join(format!(".ExactDevHost.prev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&backup);
+        let moved = if target_bundle.exists() {
+            fs::rename(&target_bundle, &backup).map_err(|e| e.to_string())?;
+            true
+        } else {
+            false
+        };
+        if let Err(e) = fs::rename(&candidate_bundle, &target_bundle) {
+            if moved {
+                let _ = fs::rename(&backup, &target_bundle);
+            }
+            let _ = fs::remove_dir_all(&candidate_bundle);
+            return Err(format!("install {}: {e}", target_bundle.display()));
+        }
+        if moved {
+            let _ = fs::remove_dir_all(&backup);
+        }
+    }
+
+    let host_exec = target_bundle.join("Contents/MacOS/ExactDevHost");
     let executable_bytes = fs::metadata(&host_exec).map_err(|e| e.to_string())?.len();
-    let bundle_bytes = directory_bytes(&host_bundle).map_err(|e| e.to_string())?;
+    let bundle_bytes = directory_bytes(&target_bundle).map_err(|e| e.to_string())?;
     Ok(MacosProduct {
-        bundle: host_bundle,
+        bundle: target_bundle,
         executable: host_exec,
         identifier: config.bundle_id,
         catalogue: "rust-vectors-admission-images".to_owned(),
         piece: "inputs".to_owned(),
         no_std: false,
         signed: true,
+        hardened_runtime: false,
+        dsym_archive: None,
         executable_bytes,
         bundle_bytes,
         plan_digest,
     })
+}
+
+/// Build or reuse a cached stampable dynamic-core macOS dev host (`LLP 1252` D1.3, `LLP 1258.002` D2),
+/// then stamp `plan.bin`, `vectors.bin`, `font-stacks.json`, and `assets/` atomically into
+/// `<cache_dir>/ExactDevHost.app`.
+pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<MacosProduct, String> {
+    build_or_stamp_dev_host_generation(app_dir, cache_dir, None)
 }
 
 /// Expose the underlying Cargo command line for unit tests verifying single-archive selection.

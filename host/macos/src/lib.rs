@@ -3,11 +3,16 @@
 //! Host-neutral configuration, plist emission, and Core-product recipe selection run on any
 //! platform; `swiftc` linking and `.app` assembly require macOS with the Xcode macOS SDK.
 
+pub mod admit;
 pub mod build;
 pub mod links;
+mod links_desktop;
 mod links_optional;
 pub mod package;
 pub mod plist;
+pub mod select;
+
+pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -253,6 +258,8 @@ pub struct MacosBuildOptions {
     pub bundle_id_override: Option<String>,
     pub version_override: Option<String>,
     pub build_number_override: Option<String>,
+    /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
+    pub signing_identity: Option<String>,
 }
 
 impl Default for MacosBuildOptions {
@@ -264,6 +271,7 @@ impl Default for MacosBuildOptions {
             bundle_id_override: None,
             version_override: None,
             build_number_override: None,
+            signing_identity: None,
         }
     }
 }
@@ -278,6 +286,8 @@ pub struct MacosProduct {
     pub piece: String,
     pub no_std: bool,
     pub signed: bool,
+    pub hardened_runtime: bool,
+    pub dsym_archive: Option<PathBuf>,
     pub executable_bytes: u64,
     pub bundle_bytes: u64,
     pub plan_digest: String,

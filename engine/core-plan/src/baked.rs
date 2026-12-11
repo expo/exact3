@@ -84,7 +84,9 @@ pub(crate) fn mount_operands(
     stateful: bool,
 ) -> Option<Box<dyn Operands>> {
     let unit = links.styles?;
-    let paint = unit.paint.and_then(|paint| (paint.prepare)(p, unit.parse));
+    let paint = unit
+        .paint
+        .and_then(|paint| (paint.prepare)(p, unit.parse, unit.metric, links.style_column));
     let values = if stateful {
         unit.baked.and_then(|prepare| prepare(p, links))
     } else {

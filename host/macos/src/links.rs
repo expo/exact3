@@ -14,6 +14,9 @@ pub fn emit_links(selected: &SelectedPlan) -> (String, String) {
     }
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
+        if selected.archive_plan.development {
+            header.push_str("#include \"exact_world_snapshot.h\"\n");
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(&mut header, &mut swift);
         } else {
@@ -37,8 +40,8 @@ pub fn emit_links(selected: &SelectedPlan) -> (String, String) {
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
-    emit_video_and_world_links(selected, &mut swift);
     crate::links_optional::emit_optional_host_links(selected, &mut swift);
+    crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
     (header, swift)
 }
 
@@ -221,8 +224,8 @@ func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32])
                 inspect: false,
                 companion: false,
                 accessible: false,
-                navigation: selected.router,
-                core_in_app: false,
+                navigation: selected.router || selected.multi_window,
+                core_in_app: selected.multi_window,
                 styled: selected.styled_measure,
                 worker: false,
             },
@@ -584,6 +587,9 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
          let macosHasNavChrome: Bool = {}\n\
          let macosHasHrefs: Bool = {}\n\
          let macosHasMaterial: Bool = {}\n\
+         let macosHasShortcuts: Bool = {}\n\
+         let macosHasContextMenus: Bool = {}\n\
+         let macosHasMultiWindow: Bool = {}\n\
          let macosUsesOrigin: Bool = {}\n",
         selected.typography,
         selected.native_hints,
@@ -598,6 +604,9 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
         selected.nav_chrome,
         selected.hrefs,
         selected.material,
+        selected.shortcuts,
+        selected.context_menus,
+        selected.multi_window,
         selected.origin,
     ));
 
@@ -1337,119 +1346,6 @@ func stopMacControlServer(_ host: SessionView) {
     } else {
         swift.push_str(
             "@inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> NSFont? { nil }\n",
-        );
-    }
-}
-
-fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
-    if selected.video {
-        swift.push_str(
-            r#"@inline(__always) func isVideoSceneKind(_ kind: UInt32) -> Bool { kind == SceneKind.video.rawValue }
-func makeMacVideoView(_ id: UInt32) -> NSView { SceneVideoView(nodeId: id, frame: .zero) }
-func isMacVideoView(_ view: NSView) -> Bool { view is SceneVideoView }
-func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
-  (view as? SceneVideoView)?.resetForRecycle(newId: newId)
-}
-func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool {
-  guard let vid = view as? SceneVideoView else { return false }
-  let row: ExactSceneVideoMedia? = snapshot.row(id, .videomedia)
-  let src = row == nil ? "" : stringBytes {
-    exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
-  }
-  let paint: ExactScenePaint? = snapshot.row(id, .paint)
-  vid.axHidden = snapshot.isAccessibilityHidden(id)
-  vid.configure(
-    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint)
-  vid.setAccessibilityIdentifier(testId ?? "")
-  return true
-}
-func prepareMacVideoSnapshot(_ view: NSView) {
-  (view as? SceneVideoView)?.prepareForSnapshot()
-}
-"#,
-        );
-    } else {
-        swift.push_str(
-            r#"@inline(__always) func isVideoSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func makeMacVideoView(_ id: UInt32) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
-@inline(__always) func isMacVideoView(_ view: NSView) -> Bool { false }
-@inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
-@inline(__always) func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool { false }
-@inline(__always) func prepareMacVideoSnapshot(_ view: NSView) {}
-"#,
-        );
-    }
-
-    if selected.worlds {
-        swift.push_str(
-            r#"@inline(__always) func isWorldSceneKind(_ kind: UInt32) -> Bool { kind == SceneKind.canvas.rawValue }
-@MainActor func makeMacWorldView() -> NSView { MacWorldView(frame: .zero) }
-@MainActor func isMacWorldView(_ view: NSView) -> Bool { view is MacWorldView }
-@MainActor func configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool {
-  guard let wv = view as? MacWorldView else { return false }
-  if wv.onRecord == nil {
-    let rawName = snapshot.name(id)
-    let surface = rawName.isEmpty ? "world" : rawName
-    wv.surfaceName = surface
-    wv.onRecord = { [weak host] json in
-      guard let host, let s = host.session else { return }
-      let nb = Array(surface.utf8)
-      let jb = Array(json.utf8)
-      let ok = nb.withUnsafeBufferPointer { np in
-        jb.withUnsafeBufferPointer { jp in
-          exact_session_set_surface_record(s, np.baseAddress, np.count, jp.baseAddress, jp.count)
-        }
-      }
-      if ok { host.take() }
-    }
-    wv.onRefusal = { msg in fputs("exact-macos world refusal: \(msg)\n", stderr) }
-  }
-  if wv.window != nil { wv.mountIfNeeded() }
-  if let testId { wv.setAccessibilityIdentifier(testId) }
-  return true
-}
-@MainActor func drainMacWorldCommands(_ host: SessionView) {
-  guard let s = host.session else { return }
-  while true {
-    var tPtr: UnsafePointer<UInt8>?
-    var mPtr: UnsafePointer<UInt8>?
-    var tLen = 0
-    var mLen = 0
-    if !exact_session_take_surface_message(s, &tPtr, &tLen, &mPtr, &mLen) { break }
-    let target = tPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: tLen), as: UTF8.self) } ?? "world"
-    let msg = mPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: mLen), as: UTF8.self) } ?? ""
-    for v in host.views.values {
-      if let wv = v as? MacWorldView, wv.surfaceName == target {
-        wv.sendCommand(msg)
-      }
-    }
-  }
-}
-@MainActor func closeMacWorldViews(_ host: SessionView) {
-  for v in host.views.values {
-    (v as? MacWorldView)?.closeHandle()
-  }
-}
-@MainActor func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool {
-  for v in host.views.values {
-    if let wv = v as? MacWorldView, !wv.isHiddenOrHasHiddenAncestor, wv.sendKeyEvent(event, down: down) {
-      return true
-    }
-  }
-  return false
-}
-"#,
-        );
-    } else {
-        swift.push_str(
-            r#"@inline(__always) func isWorldSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func makeMacWorldView() -> NSView { SceneBoxView(nodeId: 0, frame: .zero) }
-@inline(__always) func isMacWorldView(_ view: NSView) -> Bool { false }
-@inline(__always) func configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
-@inline(__always) func drainMacWorldCommands(_ host: SessionView) {}
-@inline(__always) func closeMacWorldViews(_ host: SessionView) {}
-@inline(__always) func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool { false }
-"#,
         );
     }
 }

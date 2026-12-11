@@ -116,6 +116,29 @@ impl BufferReadback {
         })
     }
 }
+#[cfg(exact_world_snapshot)]
+pub(super) struct PresentSnapshotReadback {
+    pub buffer: Obj<dyn MTLBuffer>,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub sink: std::sync::Arc<surface::SnapshotSink>,
+}
+
+#[cfg(exact_world_snapshot)]
+impl PresentSnapshotReadback {
+    pub fn finish(&self) {
+        if let Ok(bytes) = ffi::read(
+            &self.buffer,
+            (self.width as usize) * 4,
+            self.pitch,
+            self.height as usize,
+        ) {
+            self.sink.publish(self.width, self.height, bytes);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Transfers {
     pub chunks: Vec<Chunk>,
@@ -124,6 +147,8 @@ pub(super) struct Transfers {
     pub indirect_scratch: Vec<Obj<dyn MTLBuffer>>,
     pub indirect_cursor: usize,
     pub reads: Vec<PendingReadback>,
+    #[cfg(exact_world_snapshot)]
+    pub present_snapshots: Vec<PresentSnapshotReadback>,
     pub skipped: Vec<SurfaceId>,
     pub acquired: Vec<(SurfaceId, bool)>,
     pub ticket: Option<feedback::Ticket>,
@@ -662,6 +687,8 @@ impl Transfers {
         // Drawable acquisition follows every offscreen encoder, even for interleaved presents.
         blit.end();
         let mut drawables = Vec::new();
+        #[cfg(exact_world_snapshot)]
+        let mut offscreen_presents: Vec<SurfaceId> = Vec::new();
         for (id, src, missing) in surfaces {
             let surface = device.layers.get_mut(&id).expect("attached surface");
             #[cfg(debug_assertions)]
@@ -669,6 +696,85 @@ impl Transfers {
                 .frame_record
                 .encoders_before_first_drawable
                 .get_or_insert(device.count.encoders_opened - initial_encoders);
+
+            #[cfg(exact_world_snapshot)]
+            let offscreen_probe = surface
+                .snapshot_sink
+                .as_ref()
+                .is_some_and(|s| s.is_offscreen_probe());
+
+            #[cfg(exact_world_snapshot)]
+            if !missing && offscreen_probe {
+                let (cfg_w, cfg_h) = surface.config_size();
+                let format = surface.format();
+                let need_alloc = surface.offscreen_target.as_ref().is_none_or(|t| {
+                    t.width() != cfg_w as usize
+                        || t.height() != cfg_h as usize
+                        || t.pixelFormat() != pixel_format(format)
+                });
+                if need_alloc {
+                    let desc = TextureDesc {
+                        size: Size {
+                            width: cfg_w.max(1),
+                            height: cfg_h.max(1),
+                        },
+                        format,
+                        usage: TextureUsage::RENDER_ATTACHMENT
+                            | TextureUsage::COPY_DST
+                            | TextureUsage::COPY_SRC
+                            | TextureUsage::STORAGE_BINDING,
+                        samples: SampleCount::One,
+                        layers: 0,
+                    };
+                    let tex = ffi::texture(&device.raw, &desc, 1)
+                        .ok_or("offscreen snapshot target allocation failed")?;
+                    device.count.allocations(1);
+                    surface.offscreen_target = Some(tex);
+                }
+                let dst = surface
+                    .offscreen_target
+                    .as_ref()
+                    .expect("allocated offscreen target")
+                    .clone();
+                let same_size = src.width() == dst.width() && src.height() == dst.height();
+                if same_size && src.pixelFormat() == dst.pixelFormat() {
+                    ffi::copy_image(blit.get(scope, &mut device.count)?, &src, &dst);
+                } else if !same_size {
+                    blit.end();
+                    if device.scaler.is_none() {
+                        device.scaler = ffi::native("make the present scaler", || {
+                            ffi::bilinear_scale(&device.raw)
+                        })?;
+                    }
+                    let scaler = device
+                        .scaler
+                        .as_deref()
+                        .ok_or("no present scaler; fix: present at drawable extent")?;
+                    ffi::scale_image(scaler, scope.cmd, &src, &dst);
+                    device.count.encoders_opened(1);
+                } else {
+                    blit.end();
+                    let conversion = device
+                        .conversion
+                        .as_deref()
+                        .ok_or("no present conversion; fix: attach the layer as a window")?;
+                    ffi::convert_image(conversion, scope.cmd, &src, &dst);
+                    device.count.encoders_opened(1);
+                }
+                if let Some(sink) = surface.snapshot_sink.clone() {
+                    self.capture_present_snapshot(
+                        (&device.raw, &mut device.count),
+                        &mut blit,
+                        scope,
+                        &dst,
+                        sink,
+                    )?;
+                }
+                self.acquired.push((id, true));
+                offscreen_presents.push(id);
+                continue;
+            }
+
             if !missing
                 && let Some((drawable, dst)) = surface.acquire()?
                 && std::ptr::eq(
@@ -678,6 +784,12 @@ impl Transfers {
                 )
             {
                 let (read, format) = (surface.read, surface.format());
+                #[cfg(exact_world_snapshot)]
+                let snap_sink = surface
+                    .snapshot_sink
+                    .as_ref()
+                    .filter(|s| s.is_enabled())
+                    .cloned();
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
                 let seed = device.seed;
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -742,6 +854,16 @@ impl Transfers {
                         into,
                     )?;
                 }
+                #[cfg(exact_world_snapshot)]
+                if let Some(sink) = snap_sink {
+                    self.capture_present_snapshot(
+                        (&device.raw, &mut device.count),
+                        &mut blit,
+                        scope,
+                        &dst,
+                        sink,
+                    )?;
+                }
                 self.acquired.push((id, true));
                 drawables.push((id, drawable));
             } else {
@@ -757,6 +879,20 @@ impl Transfers {
                 None
             };
             device.layers[&id].present(scope.cmd, &drawable, device.submitting, ticket);
+            device.count.presents(1);
+        }
+        #[cfg(exact_world_snapshot)]
+        for id in offscreen_presents {
+            if picture == Some(id) {
+                let cb = self.ticket.insert(device.feedback.ticket()).callback();
+                ffi::on_completed(scope.cmd, move |ok| {
+                    if ok {
+                        cb(Some(objc2_quartz_core::CACurrentMediaTime()));
+                    } else {
+                        cb(Some(0.0));
+                    }
+                });
+            }
             device.count.presents(1);
         }
         device.discarded = discarded;
@@ -801,6 +937,47 @@ impl Transfers {
             id: into,
             pitch,
         }));
+        Ok(())
+    }
+
+    #[cfg(exact_world_snapshot)]
+    fn capture_present_snapshot<'a>(
+        &mut self,
+        (raw, count): (&ProtocolObject<dyn MTLDevice>, &mut MetalCounters),
+        blit: &mut Blit<'a>,
+        scope: &'a ffi::EncoderScope<'a>,
+        dst: &ProtocolObject<dyn MTLTexture>,
+        sink: std::sync::Arc<surface::SnapshotSink>,
+    ) -> Result<(), String> {
+        let (width, height) = (dst.width() as u32, dst.height() as u32);
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let pitch = (width as usize * 4).next_multiple_of(256);
+        count.allocations(1);
+        let buffer = shared(raw, pitch * height as usize)?;
+        ffi::TextureCopy {
+            buffer: &buffer,
+            offset: 0,
+            pitch,
+            texture: dst,
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+            layer: 0,
+            level: 0,
+        }
+        .encode(blit.get(scope, count)?, true);
+        self.present_snapshots.push(PresentSnapshotReadback {
+            buffer,
+            width,
+            height,
+            pitch,
+            sink,
+        });
         Ok(())
     }
 }

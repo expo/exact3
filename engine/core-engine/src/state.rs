@@ -14,6 +14,24 @@ pub(super) struct BoxedEnv {
     pub(super) font: f32,
 }
 
+/// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
+/// Wire kind: `1 = setScheme(arg = 0|1|2)`, `2 = focus(node)`, `3 = blur(0)`.
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCommand {
+    SetScheme(u8),
+    Focus(u32),
+    Blur,
+}
+
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PendingHostCommand {
+    SetScheme(u8),
+    FocusId(String),
+    Blur,
+}
+
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 pub(super) struct WindowState {
     pub(super) viewport: Constraints,
@@ -28,6 +46,18 @@ pub(super) struct WindowState {
     pub(super) seen_auth_epoch: u64,
     #[cfg(not(exact_core_no_std))]
     pub(super) is_primary: bool,
+    /// Single-window app-level color-scheme preference (`0=system, 1=light, 2=dark`) when not
+    /// attached to a shared `ExactApp` (`LLP 1258.001` D3).
+    #[cfg(not(exact_core_no_std))]
+    pub(super) local_app_scheme: u8,
+    /// Ordered unresolved host commands (`setScheme`, `focus`, `blur`) drained in authored action order.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) pending_host_commands: Vec<PendingHostCommand>,
+    /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) resolved_host_commands: Vec<HostCommand>,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -49,6 +79,14 @@ impl WindowState {
             seen_auth_epoch: 0,
             #[cfg(not(exact_core_no_std))]
             is_primary: true,
+            #[cfg(not(exact_core_no_std))]
+            local_app_scheme: 0,
+            #[cfg(not(exact_core_no_std))]
+            pending_host_commands: Vec::new(),
+            #[cfg(not(exact_core_no_std))]
+            resolved_host_commands: Vec::new(),
+            #[cfg(not(exact_core_no_std))]
+            in_flight_host_commands: None,
             points,
             insets: [0; 4],
             body,
@@ -67,6 +105,10 @@ impl WindowState {
             app: self.app.clone(),
             seen_auth_epoch: self.seen_auth_epoch,
             is_primary: self.is_primary,
+            local_app_scheme: self.local_app_scheme,
+            pending_host_commands: Vec::new(),
+            resolved_host_commands: Vec::new(),
+            in_flight_host_commands: None,
             points: self.points,
             insets: self.insets,
             body: self.body,
@@ -142,6 +184,7 @@ pub(super) struct HostConfig {
     pub(super) image_intrinsics: alloc::collections::BTreeMap<(u32, u32), Option<(f32, f32)>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) platform_dark: bool,
+    pub(super) native_button_sizing: bool,
 }
 
 impl HostConfig {
@@ -158,6 +201,7 @@ impl HostConfig {
             image_intrinsics: Default::default(),
             #[cfg(not(exact_core_no_std))]
             platform_dark: false,
+            native_button_sizing: false,
         }
     }
 
@@ -173,6 +217,7 @@ impl HostConfig {
             column: self.column,
             image_intrinsics: Default::default(),
             platform_dark: self.platform_dark,
+            native_button_sizing: self.native_button_sizing,
         }
     }
 
@@ -188,6 +233,7 @@ impl HostConfig {
         inputs.viewport_points = window.points;
         inputs.insets = window.insets;
         inputs.layout_env = window.env.as_deref().map(|b| b.env);
+        inputs.native_button_sizing = self.native_button_sizing;
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
             hook.apply(&mut inputs);

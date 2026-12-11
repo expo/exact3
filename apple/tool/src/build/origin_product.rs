@@ -71,6 +71,33 @@ pub fn build_target_origin_archive(
     images: bool,
     literal_colours: bool,
 ) -> Result<(PathBuf, String, String)> {
+    build_target_origin_archive_with_options(
+        out,
+        target,
+        deployment_target,
+        envelope,
+        timer,
+        catalogue,
+        images,
+        literal_colours,
+        false,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_target_origin_archive_with_options(
+    out: &Path,
+    target: &str,
+    deployment_target: Option<&str>,
+    envelope: &[u8],
+    timer: bool,
+    catalogue: &str,
+    images: bool,
+    literal_colours: bool,
+    debug_info: bool,
+    appkit_host: bool,
+) -> Result<(PathBuf, String, String)> {
     let collection = OriginCollection::for_envelope(envelope)?;
     let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
     let is_vectors = base_catalogue.starts_with("rust-vectors");
@@ -105,14 +132,19 @@ pub fn build_target_origin_archive(
     if literal_colours {
         flags.extend(["--cfg", "exact_no_scene_colours"]);
     }
-    let dir_suffix = if flags.is_empty() {
+    if appkit_host {
+        flags.extend(["--cfg", "exact_host_appkit"]);
+    }
+    let dir_suffix = if flags.is_empty() && !debug_info {
         String::new()
     } else {
         format!(
-            "-{}{}{}",
+            "-{}{}{}{}{}",
             catalogue,
             if images { "-img" } else { "" },
-            if literal_colours { "-lit" } else { "" }
+            if literal_colours { "-lit" } else { "" },
+            if appkit_host { "-mac" } else { "" },
+            if debug_info { "-dbg" } else { "" }
         )
     };
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
@@ -131,6 +163,10 @@ pub fn build_target_origin_archive(
     args.extend(strings(collection.features()));
     if timer {
         args.extend(strings(&["--features", "timer"]));
+    }
+    if debug_info {
+        args.push("--config".into());
+        args.push("profile.release.debug=\"line-tables-only\"".into());
     }
     if !flags.is_empty() {
         let joined = flags

@@ -35,11 +35,22 @@ pub mod exgl {
     include!(concat!(env!("OUT_DIR"), "/exgl.rs"));
 }
 
+#[cfg(any(exact_native, feature = "native_headers", test))]
+pub mod shadow {
+    include!(concat!(env!("OUT_DIR"), "/shadow.rs"));
+}
+
 #[cfg(feature = "native_headers")]
 pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.swift"));
 
+#[cfg(feature = "native_headers")]
+pub const SHADOW_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWire.swift"));
+
 #[cfg(not(exact_core_no_std))]
 pub const EXGL_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.kt"));
+
+#[cfg(not(exact_core_no_std))]
+pub const SHADOW_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWire.kt"));
 
 #[cfg(test)]
 #[path = "apply_work_tests.rs"]

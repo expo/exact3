@@ -807,6 +807,11 @@ pub struct CoreArchivePlan {
     pub gestures: bool,
     pub tier2_stress_lab: bool,
     pub literal_colours: bool,
+    /// Emit DWARF line tables inside the release staticlib so macOS `dsymutil` captures Rust
+    /// symbols before `strip -S -x` strips the shipping executable (`LLP 1258.002` D3).
+    pub debug_info: bool,
+    /// Enable `Host::Appkit` snapshot validation in `apple/src/snapshot.rs` (`LLP 1258.001` D1).
+    pub appkit_host: bool,
 }
 
 /// Build the exact `cargo rustc` arguments for a single Apple Core-product staticlib
@@ -831,16 +836,32 @@ pub fn core_archive_recipe(
         plan.tier2_stress_lab,
         links_path,
     );
+    if plan.debug_info {
+        args.push("--config".into());
+        args.push("profile.release.debug=\"line-tables-only\"".into());
+    }
+    let mut extra_cfgs = Vec::new();
     if plan.literal_colours {
+        extra_cfgs.push("exact_no_scene_colours");
+    }
+    if plan.appkit_host {
+        extra_cfgs.push("exact_host_appkit");
+    }
+    if !extra_cfgs.is_empty() {
+        let extra = extra_cfgs
+            .iter()
+            .map(|c| format!("'--cfg','{c}'"))
+            .collect::<Vec<_>>()
+            .join(",");
         if let Some(last) = args
             .last_mut()
             .filter(|a| a.starts_with("build.rustflags=["))
         {
             let trimmed = last.trim_end_matches(']');
-            *last = format!("{trimmed},'--cfg','exact_no_scene_colours']");
+            *last = format!("{trimmed},{extra}]");
         } else {
             args.push("--config".into());
-            args.push("build.rustflags=['--cfg','exact_no_scene_colours']".into());
+            args.push(format!("build.rustflags=[{extra}]"));
         }
     }
     Ok(args)
@@ -864,13 +885,18 @@ pub fn build_target_dynamic_core_archive(
         .into_string()
         .map_err(|_| "the dynamic macOS archive output path is not UTF-8")?;
     let mut args = dynamic_recipe(&dir_str, target, catalogue, piece);
+    let appkit = if target.ends_with("-darwin") {
+        ",'--cfg','exact_host_appkit'"
+    } else {
+        ""
+    };
     if let Some(last) = args
         .last_mut()
         .filter(|a| a.starts_with("build.rustflags=["))
     {
         let trimmed = last.trim_end_matches(']');
         *last = format!(
-            "{trimmed},'--cfg','exact_vectors','--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission','--cfg','exact_canvas_images','--cfg','exact_vector_images','--cfg','exact_no_scene_colours']"
+            "{trimmed},'--cfg','exact_vectors','--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission','--cfg','exact_canvas_images','--cfg','exact_vector_images','--cfg','exact_no_scene_colours'{appkit}]"
         );
     }
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;

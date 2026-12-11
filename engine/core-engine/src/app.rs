@@ -6,7 +6,7 @@
 
 use exact_plan::Plan;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Wire schema version for serialized per-window navigation snapshots (`LLP 1212.000` D4).
@@ -59,6 +59,9 @@ struct WindowRegistration {
 pub struct ExactApp {
     plan: Arc<Plan>,
     auth_epoch: AtomicU64,
+    /// Shared app-level color-scheme preference (`0 = system`, `1 = light`, `2 = dark`) owned once
+    /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
+    app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
     windows: Mutex<BTreeMap<u64, WindowRegistration>>,
 }
@@ -69,12 +72,35 @@ impl ExactApp {
         Arc::new(Self {
             plan: plan.into(),
             auth_epoch: AtomicU64::new(0),
+            app_scheme: AtomicU8::new(0),
             fence: Mutex::new(AuthFence {
                 epoch: 0,
                 url: "/".into(),
             }),
             windows: Mutex::new(BTreeMap::new()),
         })
+    }
+
+    /// Read the shared app-level scheme preference (`0 = system`, `1 = light`, `2 = dark`).
+    pub fn app_scheme(&self) -> u8 {
+        self.app_scheme.load(Ordering::Acquire)
+    }
+
+    /// Update the shared app-level scheme preference (`0 = system`, `1 = light`, `2 = dark`)
+    /// and wake all sibling windows using collect-unlock-wake (`LLP 1258.001` D3, `P12`).
+    pub fn set_app_scheme(&self, origin_session: u64, scheme: u8) {
+        self.app_scheme.store(scheme, Ordering::Release);
+        let siblings: Vec<Arc<WindowWaker>> = {
+            let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+            windows
+                .iter()
+                .filter(|(&sid, reg)| sid != origin_session && !reg.waker.is_closed())
+                .map(|(_, reg)| reg.waker.clone())
+                .collect()
+        };
+        for waker in siblings {
+            waker.wake();
+        }
     }
 
     /// The read-only shared plan owned by this app handle (`LLP 1172.017` E4).

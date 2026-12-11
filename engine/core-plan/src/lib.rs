@@ -70,10 +70,10 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS, HTTP_SENDS,
-    IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER,
-    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
-    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
+    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE,
+    NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
+    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -172,6 +172,7 @@ impl Links {
                     | IMAGES
                     | TIMERS
                     | CONTROLS
+                    | HOST_COMMANDS
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
@@ -434,17 +435,21 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped(key.into(), n);
         }
     }
-    // An entry that varies by app tuple, overrides a role or names a value the core
-    // reads as no literal changes what every node shows; fixed colour, family, length,
-    // and number entries translate.
+    // An entry that varies by app tuple or names a value the core reads as no literal
+    // changes what every node shows; fixed colour (including fixed literal role overrides
+    // such as `AccentColor` in `app.forma`, `LLP 1258.003` D3), family, length, and number
+    // entries translate.
     if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
         if !theme.contextual {
             let contextual = |r: &exact_plan::ThemeRow| {
                 r.slices.len != 0
-                    || !p.str(r.role).is_empty()
-                    || ((theme.colour)(p, p.str(r.name)).is_none()
-                        && theme::family(p, p.str(r.name)).is_none()
-                        && theme::fixed_scalar(p, p.str(r.name)).is_none())
+                    || if !p.str(r.role).is_empty() {
+                        (theme.colour)(p, p.str(r.name)).is_none()
+                    } else {
+                        (theme.colour)(p, p.str(r.name)).is_none()
+                            && theme::family(p, p.str(r.name)).is_none()
+                            && theme::fixed_scalar(p, p.str(r.name)).is_none()
+                    }
             };
             if !p.axes.is_empty() || p.theme.iter().any(contextual) {
                 mapped("theme.contextual".into(), 1);

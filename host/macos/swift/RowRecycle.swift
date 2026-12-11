@@ -105,6 +105,9 @@ extension SessionView {
       resetRecycledMacVideo(view, newId: newId)
     } else if isMacScrollView(view) {
       resetRecycledMacScroll(view, oldId: oldId, newId: newId, host: self)
+    } else if isMacFormControlView(view) {
+      resetRecycledMacFormControl(view, newId: newId)
     }
+    retireAppBoxShadow(self, oldId)
   }
 }

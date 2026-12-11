@@ -125,6 +125,11 @@ impl CoreLayoutDriver {
         // A caption leaves its button's list; the captions of a box removed become
         // roots, as the core makes them.
         if old.is_caption {
+            if let Some(p) = old.parent {
+                if let Some(btn) = self.owning_button_slot(p) {
+                    self.mark_button_dirty(btn);
+                }
+            }
             self.captions_mut().retain(|&(_, c)| c != id);
         }
         self.clear_intrinsic(id);

@@ -139,6 +139,7 @@ uint64_t exact_world_frame_count(ExactWorldHandle *handle);
 
 void exact_world_set_visible(ExactWorldHandle *handle, bool visible);
 void exact_world_set_suspended(ExactWorldHandle *handle, bool suspended);
+void exact_world_set_focus(ExactWorldHandle *handle, bool focused);
 
 /* Reports host memory and thermal pressure levels (0..=3: Nominal..Critical)
    to the world's rate governor; returns false on out-of-range level or closed handle. */

@@ -53,6 +53,8 @@ use std::{
     collections::{BTreeMap, VecDeque},
     panic::AssertUnwindSafe,
 };
+#[cfg(exact_world_snapshot)]
+pub use surface::{CapturedFrame, SnapshotSink};
 pub use surface::{MetalSurface, MetalSurfaceConfig};
 use transfer::Transfers;
 pub use window::{Session, ShownAs, UNSEEN_CAUSES, WINDOW_FORMAT, WindowLayer};
@@ -1063,6 +1065,10 @@ impl MetalDevice {
                 .iter()
                 .map(|read| read.finish())
                 .collect::<Result<Vec<_>, _>>()?;
+            #[cfg(exact_world_snapshot)]
+            for snap in &f.transfers.present_snapshots {
+                snap.finish();
+            }
             let flight = self.flight.pop_front().unwrap();
             for read in reads {
                 self.reply(id, read);

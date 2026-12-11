@@ -211,6 +211,9 @@ pub trait LayoutDriver: core::any::Any {
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so
+    /// hostless comparison tests and kernel previews keep exact `64×34 pt` geometry.
+    fn set_native_button_sizing(&mut self, _enabled: bool) {}
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
 
     /// Revalidate dirty subtrees and invoke `emit` only for nodes whose settled

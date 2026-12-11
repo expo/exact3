@@ -594,6 +594,128 @@ pub unsafe extern "C" fn exact_app_auth_epoch(raw: *mut c_void) -> u64 {
     }
 }
 
+/// # Safety
+/// `raw` was returned by `exact_app_create`. Returns the shared app-level scheme preference
+/// (`0 = system`, `1 = light`, `2 = dark`).
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_scheme(raw: *mut c_void) -> u8 {
+    if raw.is_null() {
+        return 0;
+    }
+    let handle = &*raw.cast::<AppHandle>();
+    #[cfg(exact_core_product)]
+    {
+        handle.app.app_scheme()
+    }
+    #[cfg(not(exact_core_product))]
+    {
+        let _ = handle;
+        0
+    }
+}
+
+/// # Safety
+/// `raw` was returned by `exact_session_create*`. Drains resolved ordered host commands
+/// (`1=setScheme`, `2=focus`, `3=blur`) on command-only turns (`LLP 1258.001` D3).
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_take_host_commands(
+    raw: *mut c_void,
+    context: *mut c_void,
+    receive: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+) -> u32 {
+    if raw.is_null() {
+        return 0;
+    }
+    let s = &mut *raw.cast::<Session>();
+    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+    {
+        let cmds = s
+            .engine()
+            .ok()
+            .map(|loaded| loaded.engine.take_host_commands())
+            .unwrap_or_default();
+        let count = cmds.len() as u32;
+        if let Some(cb) = receive {
+            for cmd in cmds {
+                let (kind, arg) = match cmd {
+                    exact_core_engine::HostCommand::SetScheme(v) => (1u32, u32::from(v)),
+                    exact_core_engine::HostCommand::Focus(n) => (2u32, n),
+                    exact_core_engine::HostCommand::Blur => (3u32, 0u32),
+                };
+                cb(context, kind, arg);
+            }
+        }
+        count
+    }
+    #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+    {
+        let _ = (s, context, receive);
+        0
+    }
+}
+
+/// # Safety
+/// `raw` was returned by `exact_session_create*`; `shown` points to a valid `Acknowledgement`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_acknowledge_host_commands(
+    raw: *mut c_void,
+    shown: *const exact_scene::Acknowledgement,
+    context: *mut c_void,
+    receive: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+) -> u32 {
+    if raw.is_null() || shown.is_null() {
+        return 0;
+    }
+    let s = &mut *raw.cast::<Session>();
+    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+    {
+        let ack = *shown;
+        let cmds = s
+            .engine()
+            .ok()
+            .map(|loaded| loaded.engine.take_acknowledged_host_commands(ack))
+            .unwrap_or_default();
+        let count = cmds.len() as u32;
+        if let Some(cb) = receive {
+            for cmd in cmds {
+                let (kind, arg) = match cmd {
+                    exact_core_engine::HostCommand::SetScheme(v) => (1u32, u32::from(v)),
+                    exact_core_engine::HostCommand::Focus(n) => (2u32, n),
+                    exact_core_engine::HostCommand::Blur => (3u32, 0u32),
+                };
+                cb(context, kind, arg);
+            }
+        }
+        count
+    }
+    #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+    {
+        let _ = (s, shown, context, receive);
+        0
+    }
+}
+
+/// # Safety
+/// `raw` was returned by `exact_session_create*`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_app_scheme(raw: *mut c_void) -> u8 {
+    if raw.is_null() {
+        return 0;
+    }
+    let s = &mut *raw.cast::<Session>();
+    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+    {
+        s.engine()
+            .ok()
+            .map_or(0, |loaded| loaded.engine.app_scheme())
+    }
+    #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+    {
+        let _ = s;
+        0
+    }
+}
+
 #[cfg(not(exact_core_product))]
 unsafe fn create_non_core_in_app(
     app_raw: *mut c_void,
@@ -836,6 +958,10 @@ pub unsafe extern "C" fn exact_session_take_surface_message(
     )
 }
 
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub use exact_core_engine::HostCommand;
+
 /// Multi-window, split/fold geometry, auth-fence, and NavSnapshot C ABI exports for
 /// captured-input Apple sessions (`LLP 1212.003` D1/D2).
 #[macro_export]
@@ -992,6 +1118,95 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        #[export_name = concat!($prefix, "take_host_commands")]
+        pub unsafe extern "C" fn exact_session_take_host_commands(
+            raw: *mut c_void,
+            context: *mut c_void,
+            receive: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+        ) -> u32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+            {
+                let cmds = s
+                    .engine()
+                    .ok()
+                    .map(|loaded| loaded.engine.take_host_commands())
+                    .unwrap_or_default();
+                let count = cmds.len() as u32;
+                if let Some(cb) = receive {
+                    for cmd in cmds {
+                        let (kind, arg) = match cmd {
+                            $crate::window::HostCommand::SetScheme(v) => (1u32, u32::from(v)),
+                            $crate::window::HostCommand::Focus(n) => (2u32, n),
+                            $crate::window::HostCommand::Blur => (3u32, 0u32),
+                        };
+                        cb(context, kind, arg);
+                    }
+                }
+                count
+            }
+            #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+            {
+                let _ = (s, context, receive);
+                0
+            }
+        }
+
+        #[export_name = concat!($prefix, "acknowledge_host_commands")]
+        pub unsafe extern "C" fn exact_session_acknowledge_host_commands(
+            raw: *mut c_void,
+            shown: *const exact_scene::Acknowledgement,
+            context: *mut c_void,
+            receive: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+        ) -> u32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+            {
+                if shown.is_null() {
+                    return 0;
+                }
+                let ack = *shown;
+                let cmds = s
+                    .engine()
+                    .ok()
+                    .map(|loaded| loaded.engine.take_acknowledged_host_commands(ack))
+                    .unwrap_or_default();
+                let count = cmds.len() as u32;
+                if let Some(cb) = receive {
+                    for cmd in cmds {
+                        let (kind, arg) = match cmd {
+                            $crate::window::HostCommand::SetScheme(v) => (1u32, u32::from(v)),
+                            $crate::window::HostCommand::Focus(n) => (2u32, n),
+                            $crate::window::HostCommand::Blur => (3u32, 0u32),
+                        };
+                        cb(context, kind, arg);
+                    }
+                }
+                count
+            }
+            #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+            {
+                let _ = (s, shown, context, receive);
+                0
+            }
+        }
+
+        #[export_name = concat!($prefix, "app_scheme")]
+        pub unsafe extern "C" fn exact_session_app_scheme(raw: *mut c_void) -> u8 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+            {
+                s.engine()
+                    .ok()
+                    .map_or(0, |loaded| loaded.engine.app_scheme())
+            }
+            #[cfg(not(all(exact_core_product, not(exact_core_no_std))))]
+            {
+                let _ = s;
+                0
+            }
         }
 
         #[export_name = concat!($prefix, "take_window_intent")]

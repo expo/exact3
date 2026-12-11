@@ -171,6 +171,7 @@ final class MacControlServer {
     close(clientFd)
   }
 
+  @MainActor
   private func handleCommand(_ cmd: [String: Any]) -> [String: Any] {
     guard let host else { return ["ok": false, "error": "host closed"] }
     let op = (cmd["op"] as? String) ?? ""
@@ -255,6 +256,48 @@ final class MacControlServer {
       }
       deliverAppFieldSubmit(host, id)
       return showPayload(host, ok: true)
+    case "contextmenu":
+      guard let testId = cmd["testId"] as? String,
+        let id = host.testIds.first(where: { $0.value == testId })?.key,
+        let v = host.views[id]
+      else {
+        return ["ok": false, "error": "unknown testId"]
+      }
+      let pt = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: host)
+      let ok = host.triggerContextMenu(for: id, at: pt)
+      var res = showPayload(host, ok: ok)
+      res["items"] = host.lastContextMenuItems.map(\.title)
+      return res
+    case "select":
+      guard let testId = cmd["testId"] as? String,
+        let value = cmd["value"] as? String,
+        let id = host.testIds.first(where: { $0.value == testId })?.key,
+        let v = host.views[id]
+      else {
+        return ["ok": false, "error": "unknown select testId"]
+      }
+      let ok = scriptMacSelectControl(v, value)
+      return showPayload(host, ok: ok)
+    case "toggle":
+      guard let testId = cmd["testId"] as? String,
+        let id = host.testIds.first(where: { $0.value == testId })?.key,
+        let v = host.views[id]
+      else {
+        return ["ok": false, "error": "unknown control testId"]
+      }
+      let ok = scriptMacToggleControl(v)
+      return showPayload(host, ok: ok)
+    case "range":
+      guard let testId = cmd["testId"] as? String,
+        let value = (cmd["value"] as? String)
+          ?? (cmd["value"] as? NSNumber).map({ String($0.doubleValue) }),
+        let id = host.testIds.first(where: { $0.value == testId })?.key,
+        let v = host.views[id]
+      else {
+        return ["ok": false, "error": "unknown range testId"]
+      }
+      let ok = scriptMacRangeControl(v, value)
+      return showPayload(host, ok: ok)
     case "back":
       let ok = host.performNavigationBack()
       return showPayload(host, ok: ok)

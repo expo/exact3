@@ -34,6 +34,7 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
         "_exact_world_frame_count",
         "_exact_world_set_visible",
         "_exact_world_set_suspended",
+        "_exact_world_set_focus",
         "_exact_world_set_pressure",
         "_exact_world_audio_retain",
         "_exact_world_audio_configure",
@@ -47,7 +48,7 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
             "header-derived set missing {required}: {exports:?}"
         );
     }
-    assert_eq!(exports.len(), 24, "unexpected export drift: {exports:?}");
+    assert_eq!(exports.len(), 25, "unexpected export drift: {exports:?}");
     assert!(expected_world_exports("/* exact_world_mount() */").is_err());
 }
 

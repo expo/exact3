@@ -225,6 +225,8 @@ pub struct CoreEngine<
 }
 
 pub use data::SurfaceMessage;
+#[cfg(not(exact_core_no_std))]
+pub use state::HostCommand;
 
 /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).
 /// Installed only by Apple list constructors so `CoreEngine` never statically references
@@ -491,6 +493,14 @@ where
                 secure,
             });
             Verdict::Queued
+        }
+    }
+
+    /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
+    pub fn set_native_button_sizing(&mut self, enabled: bool) {
+        self.host.native_button_sizing = enabled;
+        if let Some(session) = self.session.as_mut() {
+            session.set_native_button_sizing(enabled);
         }
     }
 

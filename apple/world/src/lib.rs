@@ -811,6 +811,26 @@ impl WorldSession {
         }
     }
 
+    /// Updates window keyboard focus so losing focus releases held keys without
+    /// suspending desktop rendering (`LLP 1258.000` D1).
+    pub fn set_focus(&self, focused: bool) -> bool {
+        let at = self.clocks.monotonic();
+        let wall = self.clocks.wall();
+        self.handle().focus(at, wall, focused).is_ok()
+    }
+
+    /// Enables present-time BGRA8 snapshot capture (`LLP 1258.000` D3).
+    #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+    pub fn enable_snapshot(&self, offscreen_probe: bool) {
+        self.status.snapshot_sink.enable(offscreen_probe);
+    }
+
+    /// Reads the latest completed BGRA8 snapshot frame on main (non-blocking, `LLP 1258.000` D3).
+    #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+    pub fn read_snapshot(&self) -> Option<exact_gpu_metal::CapturedFrame> {
+        self.status.snapshot_sink.read()
+    }
+
     /// Reports host memory and thermal pressure to the world's rate governor (A9).
     pub fn set_pressure(&self, memory: Level, thermal: Level) -> bool {
         self.handle().pressure(memory, thermal).is_ok()

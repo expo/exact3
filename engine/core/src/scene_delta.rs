@@ -59,10 +59,8 @@ impl fmt::Debug for Text {
 pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
-pub(crate) use properties::{
-    Choice, ChoicePair, ClearChoice, ClearChoicePair, PropertyStorage, PropertyWrite,
-};
 pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
+pub(crate) use properties::{PropertyStorage, PropertyWrite};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNode {

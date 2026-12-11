@@ -54,11 +54,19 @@ pub fn run(request: &Request) -> Outcome {
     let sim_arg = request.string("sim").map(str::to_string);
     let can_tty = !no_interactive && !once && !json_flag && terminal::interactive_tty();
 
-    if pick && (once || json_flag || no_interactive || host == Some("web") || !can_tty) {
-        let reason = if host == Some("web") {
-            "`--pick` selects an iOS Simulator and cannot be combined with host `web`"
-        } else {
-            "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)"
+    if pick
+        && (once
+            || json_flag
+            || no_interactive
+            || matches!(host, Some("web") | Some("macos"))
+            || !can_tty)
+    {
+        let reason = match host {
+            Some("web") => "`--pick` selects an iOS Simulator and cannot be combined with host `web`",
+            Some("macos") => {
+                "`--pick` selects an iOS Simulator and cannot be combined with host `macos`"
+            }
+            _ => "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)",
         };
         return Outcome::refused(vec![refused(reason, Some("--sim <udid|name>"))]);
     }
@@ -67,15 +75,21 @@ pub fn run(request: &Request) -> Outcome {
         return run_once(&app, host, sim_arg.as_deref());
     }
 
-    let mut server = match DevServer::bind(app.clone(), port) {
-        Ok(s) => s,
-        Err(err) => return Outcome::refused(vec![refused(err, None)]),
+    // `exact dev macos` runs strictly native without starting `DevServer` or invoking
+    // `exact-static-web` unless the user explicitly presses `w` (`LLP 1258.002` D1).
+    let mut server: Option<DevServer> = if host == Some("macos") {
+        None
+    } else {
+        let mut s = match DevServer::bind(app.clone(), port) {
+            Ok(s) => s,
+            Err(err) => return Outcome::refused(vec![refused(err, None)]),
+        };
+        let first = s.rebuild();
+        let url = s.url();
+        eprintln!("exact dev: serving {url}");
+        report_build(&first);
+        Some(s)
     };
-
-    let first = server.rebuild();
-    let url = server.url();
-    eprintln!("exact dev: serving {url}");
-    report_build(&first);
 
     let mut term = if can_tty {
         match TerminalGuard::enter() {
@@ -94,13 +108,17 @@ pub fn run(request: &Request) -> Outcome {
     let mut ios = IosRunner::new(app.clone());
     let mut macos = MacosRunner::new(app.clone());
     if host == Some("web") {
-        open_browser(&url);
+        if let Some(s) = server.as_ref() {
+            open_browser(&s.url());
+        }
     } else if host == Some("ios") {
         if let Err(err) = ios.launch(sim_arg.as_deref(), pick, &mut term) {
             if let Some(mut guard) = term.take() {
                 guard.restore();
             }
-            server.shutdown();
+            if let Some(mut s) = server.take() {
+                s.shutdown();
+            }
             return Outcome::refused(vec![refused(err, None)]);
         }
     } else if host == Some("macos") {
@@ -108,7 +126,9 @@ pub fn run(request: &Request) -> Outcome {
             if let Some(mut guard) = term.take() {
                 guard.restore();
             }
-            server.shutdown();
+            if let Some(mut s) = server.take() {
+                s.shutdown();
+            }
             return Outcome::refused(vec![refused(err, None)]);
         }
     }
@@ -131,13 +151,30 @@ pub fn run(request: &Request) -> Outcome {
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
-                        eprintln!("exact dev: opening {url}");
-                        open_browser(&url);
+                        if server.is_none() {
+                            match DevServer::bind(app.clone(), port) {
+                                Ok(mut s) => {
+                                    let first = s.rebuild();
+                                    let url = s.url();
+                                    eprintln!("exact dev: serving {url}");
+                                    report_build(&first);
+                                    server = Some(s);
+                                }
+                                Err(err) => eprintln!("exact dev (web): {err}"),
+                            }
+                        }
+                        if let Some(s) = server.as_ref() {
+                            let url = s.url();
+                            eprintln!("exact dev: opening {url}");
+                            open_browser(&url);
+                        }
                     }
                     b'r' => {
                         eprintln!("exact dev: rebuilding...");
-                        let out = server.rebuild();
-                        report_build(&out);
+                        if let Some(s) = server.as_mut() {
+                            let out = s.rebuild();
+                            report_build(&out);
+                        }
                         if ios.is_active() {
                             if let Err(err) = ios.reload() {
                                 eprintln!("exact dev (iOS): {err}");
@@ -187,8 +224,10 @@ pub fn run(request: &Request) -> Outcome {
                 last_snapshot = next;
                 eprintln!("exact dev: change detected, rebuilding...");
                 loop {
-                    let out = server.rebuild();
-                    report_build(&out);
+                    if let Some(s) = server.as_mut() {
+                        let out = s.rebuild();
+                        report_build(&out);
+                    }
                     if ios.is_active() {
                         if let Err(err) = ios.reload() {
                             eprintln!("exact dev (iOS): {err}");
@@ -214,22 +253,47 @@ pub fn run(request: &Request) -> Outcome {
     if let Some(mut guard) = term.take() {
         guard.restore();
     }
-    let rebuilds = server.rebuilds();
     let sim_value = ios.active_sim.as_ref().map(simulator_json);
-    server.shutdown();
+    let (url_value, rebuilds, url_note) = match server.take() {
+        Some(mut s) => {
+            let u = s.url();
+            let r = s.rebuilds();
+            s.shutdown();
+            (json!(u.clone()), r, format!(" ({u})"))
+        }
+        None => (Value::Null, macos.rebuilds(), String::new()),
+    };
 
     let result = json!({
-        "url": url,
+        "url": url_value,
         "host": host,
         "rebuilds": rebuilds,
         "simulator": sim_value,
         "interactive": interactive,
     });
-    let text = format!("exact dev: stopped after {rebuilds} build(s) ({url})\n");
+    let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
     Outcome::new(result, text)
 }
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
+    // Pure native `exact dev macos --once`: never invokes `exact-static-web` (`LLP 1258.002` D1).
+    if host == Some("macos") {
+        let cache = app.join(".exact/dev-macos");
+        if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
+            return Outcome::refused(vec![refused(err, None)]);
+        }
+        return Outcome::new(
+            json!({
+                "url": Value::Null,
+                "host": host,
+                "rebuilds": 1,
+                "simulator": Value::Null,
+                "interactive": false,
+            }),
+            "exact dev --once: macOS dev host build passed\n".to_string(),
+        );
+    }
+
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -263,25 +327,15 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         None
     };
 
-    if host == Some("macos") {
-        let cache = app.join(".exact/dev-macos");
-        if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
-            return Outcome::refused(vec![refused(err, None)]);
-        }
-    }
-
     let sim_json = simulator.as_ref().map(simulator_json);
-    let text = match (&simulator, host) {
-        (Some(sim), _) => format!(
+    let text = match &simulator {
+        Some(sim) => format!(
             "exact dev --once: web build passed; target simulator {} ({}, {})\n",
             sim.name,
             sim.os_label(),
             sim.udid
         ),
-        (None, Some("macos")) => {
-            "exact dev --once: web and macOS dev host builds passed\n".to_string()
-        }
-        (None, _) => "exact dev --once: web build passed\n".to_string(),
+        None => "exact dev --once: web build passed\n".to_string(),
     };
     Outcome::new(
         json!({
@@ -523,6 +577,9 @@ impl Drop for IosRunner {
 struct MacosRunner {
     app: PathBuf,
     cache_dir: PathBuf,
+    generation: u64,
+    rebuilds: u64,
+    current_bundle: Option<PathBuf>,
     child: Option<Child>,
     active: bool,
 }
@@ -533,6 +590,9 @@ impl MacosRunner {
         Self {
             app,
             cache_dir,
+            generation: 0,
+            rebuilds: 0,
+            current_bundle: None,
             child: None,
             active: false,
         }
@@ -542,30 +602,82 @@ impl MacosRunner {
         self.active
     }
 
+    fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+
     fn launch(&mut self) -> Result<(), String> {
         self.active = true;
         self.reload()
     }
 
+    /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
+    /// next generation bundle BEFORE terminating the running app or deleting the prior bundle.
     fn reload(&mut self) -> Result<(), String> {
         if !self.active {
             return Ok(());
         }
-        self.stop();
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
-        let product = exact_macos::build::build_or_stamp_dev_host(&self.app, &self.cache_dir)?;
-        let child = Command::new(&product.executable)
+        let next_gen = self.generation + 1;
+        let product = exact_macos::build::build_or_stamp_dev_host_generation(
+            &self.app,
+            &self.cache_dir,
+            Some(next_gen),
+        )?;
+        let child = match Command::new(&product.executable)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| format!("launch {}: {e}", product.executable.display()))?;
+        {
+            Ok(c) => c,
+            Err(e) => {
+                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                return Err(format!("launch {}: {e}", product.executable.display()));
+            }
+        };
         let pid = child.id();
-        self.child = Some(child);
+        // New generation is live: now stop the old process and clean up its generation directory.
+        let prev_child = self.child.replace(child);
+        let prev_bundle = self.current_bundle.replace(product.bundle.clone());
+        self.generation = next_gen;
+        self.rebuilds += 1;
+        if let Some(mut old) = prev_child {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        if let Some(old_bundle) = prev_bundle {
+            if old_bundle != product.bundle {
+                Self::prune_generation_bundle(&self.cache_dir, &old_bundle);
+            }
+        }
         eprintln!(
             "exact dev (macOS): running {} [pid {pid}]",
             product.bundle.display()
         );
         Ok(())
+    }
+
+    fn prune_generation_bundle(cache_dir: &Path, bundle: &Path) {
+        if let Some(parent) = bundle.parent() {
+            if parent != cache_dir
+                && parent.parent() == Some(cache_dir)
+                && parent
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.starts_with("app-gen-"))
+            {
+                let _ = fs::remove_dir_all(parent);
+                return;
+            }
+        }
+        if bundle.parent() == Some(cache_dir)
+            && bundle
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.starts_with("ExactDevHost.app.gen-"))
+        {
+            let _ = fs::remove_dir_all(bundle);
+        }
     }
 
     fn stop(&mut self) {
@@ -775,7 +887,7 @@ fn report_build(outcome: &server::BuildOutcome) {
 }
 
 fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · r reload · l logs · ? keys · q quit");
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · l logs · ? keys · q quit");
 }
 
 fn simulator_json(sim: &HumanSimulator) -> Value {

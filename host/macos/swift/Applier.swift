@@ -62,6 +62,7 @@ extension SessionView {
       for (id, view) in views where snapshot.node(id) == nil {
         if hoveredNode == id { hoveredNode = nil }
         if pendingFocusOutNode == id { pendingFocusOutNode = nil }
+        retireAppBoxShadow(self, id)
         view.removeFromSuperview()
         views.removeValue(forKey: id)
       }
@@ -69,6 +70,7 @@ extension SessionView {
       for id in removed {
         if hoveredNode == id { hoveredNode = nil }
         if pendingFocusOutNode == id { pendingFocusOutNode = nil }
+        retireAppBoxShadow(self, id)
         if keyListenerSet.remove(id) != nil {
           keyListenerIds.removeAll { $0 == id }
         }
@@ -133,6 +135,7 @@ extension SessionView {
     }
 
     var focusTopologyChanged = whole || !removed.isEmpty
+    var newlyMountedIds: [UInt32] = []
     let grid = PixelGrid(
       scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
 
@@ -144,6 +147,7 @@ extension SessionView {
           keyListenerIds.removeAll { $0 == id }
         }
         if let old = views.removeValue(forKey: id) {
+          retireAppBoxShadow(self, id)
           if let oldParent = old.superview {
             dirtyParentViews[ObjectIdentifier(oldParent)] = oldParent
           }
@@ -152,8 +156,12 @@ extension SessionView {
         }
         continue
       }
+      let existed = views[id] != nil
       let prevZ = views[id]?.layer?.zPosition ?? 0
       let view = ensureView(for: id, node: node, focusChanged: &focusTopologyChanged)
+      if !existed {
+        newlyMountedIds.append(id)
+      }
       configureView(view, id: id, node: node, snapshot: snapshot)
       let nextZ = view.layer?.zPosition ?? 0
       if prevZ != nextZ, let parent = view.superview {
@@ -180,6 +188,7 @@ extension SessionView {
       }
       let (targetParent, frame, absOrigin) = placement(id, in: snapshot)
       let snapped = grid.snapRect(frame, origin: absOrigin)
+      var attachedOrMoved = false
       if view.superview !== targetParent {
         if let oldParent = view.superview {
           dirtyParentViews[ObjectIdentifier(oldParent)] = oldParent
@@ -187,9 +196,13 @@ extension SessionView {
         targetParent.addSubview(view)
         dirtyParentViews[ObjectIdentifier(targetParent)] = targetParent
         focusTopologyChanged = true
+        attachedOrMoved = true
       }
       if view.frame != snapped {
         view.frame = snapped
+        attachedOrMoved = true
+      }
+      if attachedOrMoved || touched.contains(id) {
         if let box = view as? SceneBoxView {
           applyAppBoxShadow(box, id, snapshot, self)
         }
@@ -214,6 +227,10 @@ extension SessionView {
       syncAppDialogs(self, snapshot)
     }
     syncAppMenuCommands(self, snapshot, revision, whole: whole)
+    if macosHasShortcuts {
+      syncAppShortcuts(
+        self, snapshot, whole: whole, revision: revision, topologyChanged: focusTopologyChanged)
+    }
     if macosHasNavChrome {
       syncAppToolbarChrome(self, snapshot)
     }
@@ -221,6 +238,18 @@ extension SessionView {
       applyAppColourScopes(self, snapshot)
     }
     drainMacWorldCommands(self)
+
+    // Honor `autofocus` (`SceneFlag.autofocus`, `LLP 1258.001` D3) on freshly mounted eligible
+    // nodes without stealing focus from an already-focused descendant on later revisions.
+    for id in newlyMountedIds {
+      guard let node = snapshot.node(id),
+        (node.flags & SceneFlag.autofocus) != 0,
+        (node.flags & SceneFlag.disabled) == 0,
+        !snapshot.inert(id)
+      else { continue }
+      focusMacNodeById(id, notifyEngine: true)
+      break
+    }
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
@@ -280,6 +309,20 @@ extension SessionView {
         focusChanged = true
       }
       let created = makeMacWorldView()
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    }
+    if isFormControlSceneKind(node.kind) {
+      if let existing = views[id], matchesMacFormControlView(existing, kind: node.kind) {
+        return existing
+      }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacFormControlView(id, kind: node.kind, host: self)
       views[id] = created
       createdViewCount += 1
       focusChanged = true
@@ -430,6 +473,10 @@ extension SessionView {
     }
 
     if configureMacFieldView(view, id, node, snapshot, self, disabled, inert, testIds[id]) {
+      return
+    }
+
+    if configureMacFormControlView(view, id, node, snapshot, self, disabled, inert, testIds[id]) {
       return
     }
 
@@ -659,7 +706,7 @@ extension SessionView {
   private func reorderSubviews(
     in snapshot: Snapshot, onlyParents: [ObjectIdentifier: NSView]?
   ) -> Int {
-    var byParent: [ObjectIdentifier: (NSView, [NSView])] = [:]
+    var byParent: [ObjectIdentifier: (NSView, [(UInt32, NSView)])] = [:]
     if let onlyParents {
       for (key, parent) in onlyParents {
         let ordered = orderedDirectChildren(of: parent, in: snapshot)
@@ -672,28 +719,37 @@ extension SessionView {
         guard let view = views[id], let parent = view.superview else { continue }
         let key = ObjectIdentifier(parent)
         if byParent[key] == nil {
-          byParent[key] = (parent, [view])
+          byParent[key] = (parent, [(id, view)])
         } else {
-          byParent[key]?.1.append(view)
+          byParent[key]?.1.append((id, view))
         }
       }
     }
     var reordered = 0
     // Reorder in place via `sortSubviews` instead of `parent.subviews = desired` so AppKit never
     // resigns `firstResponder` on an active text field during sibling reorder (`Exact2 Trap 23`).
-    // Keep non-scene backdrop views (such as `MacMaterialView`) behind all scene children, and
-    // sort scene siblings stably by `(zPosition, documentOrder)` so AppKit visual compositing,
+    // Keep non-scene backdrop views (such as `MacMaterialView`) behind all scene children, place
+    // each node's outer `box-shadow` carriers immediately behind that node, and sort scene
+    // siblings stably by `(zPosition, documentOrder)` so AppKit visual compositing,
     // `cacheDisplay` snapshots, and `hitTest` honor CSS `z-index` (`Wave 4a B1`, `Wave 4b B3`).
     for (_, (parent, rawDesired)) in byParent {
-      let desired: [NSView]
-      if rawDesired.count > 1 && rawDesired.contains(where: { ($0.layer?.zPosition ?? 0) != 0 }) {
-        desired = rawDesired.enumerated().sorted { a, b in
-          let za = a.element.layer?.zPosition ?? 0
-          let zb = b.element.layer?.zPosition ?? 0
+      let orderedNodes: [(UInt32, NSView)]
+      if rawDesired.count > 1 && rawDesired.contains(where: { ($0.1.layer?.zPosition ?? 0) != 0 }) {
+        orderedNodes = rawDesired.enumerated().sorted { a, b in
+          let za = a.element.1.layer?.zPosition ?? 0
+          let zb = b.element.1.layer?.zPosition ?? 0
           return za == zb ? a.offset < b.offset : za < zb
         }.map(\.element)
       } else {
-        desired = rawDesired
+        orderedNodes = rawDesired
+      }
+      var desired: [NSView] = []
+      desired.reserveCapacity(orderedNodes.count)
+      for (nid, v) in orderedNodes {
+        for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
+          desired.append(carrier)
+        }
+        desired.append(v)
       }
       let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }
       let fullDesired = existingBackdrop + desired
@@ -728,19 +784,14 @@ extension SessionView {
 
   /// Collect direct mounted scene children of `parent` in deterministic document preorder
   /// without walking `snapshot.all` (`LLP 1253.000` D1).
-  private func orderedDirectChildren(of parent: NSView, in snapshot: Snapshot) -> [NSView] {
-    var mountedIds: Set<UInt32> = []
-    for sub in parent.subviews {
-      if let box = sub as? SceneBoxView {
-        mountedIds.insert(box.nodeId)
-      }
-    }
+  private func orderedDirectChildren(of parent: NSView, in snapshot: Snapshot) -> [(UInt32, NSView)]
+  {
     if let box = parent as? SceneBoxView {
-      var out: [NSView] = []
+      var out: [(UInt32, NSView)] = []
       func collect(_ pid: UInt32) {
         for cid in snapshot.children(pid) {
           if let v = views[cid], v.superview === parent {
-            out.append(v)
+            out.append((cid, v))
           } else if views[cid] == nil {
             collect(cid)
           }
@@ -751,7 +802,7 @@ extension SessionView {
     }
     return snapshot.all.compactMap { id in
       guard let v = views[id], v.superview === parent else { return nil }
-      return v
+      return (id, v)
     }
   }
 

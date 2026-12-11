@@ -61,7 +61,9 @@ fn parts() -> exact_toolchain::Result<()> {
     let own = opening.as_ref().map(|(_, r)| r.cwd.clone());
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
-        || opening.as_ref().is_some_and(|(_, r)| r.verb == "dev")
+        || opening
+            .as_ref()
+            .is_some_and(|(_, r)| r.verb == "dev" && r.host != Some("macos"))
     {
         Use::WebBuild
     } else if opening.is_some_and(|(_, r)| r.host == Some("web")) {

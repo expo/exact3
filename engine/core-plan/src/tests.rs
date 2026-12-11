@@ -272,7 +272,8 @@ component App:
   task changed key=1:
     change(tick)
   view:
-    text `${count}/${reading.timestamp}`
+    column contextmenu=tick:
+      text `${count}/${reading.timestamp}`
 "#;
     let mut poll_plan = Plan::decode(&contract::compile(poll_src).unwrap().encode()).unwrap();
     poll_plan.slots[0].persist = true;

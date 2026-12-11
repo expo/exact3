@@ -923,7 +923,7 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
         pl_probe["tracking_areas"],
         pkg.dmg.display(),
         pkg.dmg_bytes,
-        pkg.symbols_archive.is_some(),
+        pkg.dsym_archive.is_some(),
     );
 }
 

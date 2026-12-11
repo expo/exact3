@@ -470,11 +470,24 @@ pub fn build(request: &Request) -> Outcome {
         }
     };
     let release = request.flag("release");
+    let dmg = request.flag("dmg");
+    let sign_identity = request
+        .string("sign-identity")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if (dmg || sign_identity.is_some()) && platform != ReleasePlatform::Macos {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_HOST_UNSUPPORTED,
+            "`--dmg` and `--sign-identity` are only supported for host `macos`",
+        )
+        .lost("No build was started.")
+        .expected("`exact build macos --release [--dmg] [--sign-identity <identity>]`")]);
+    }
     if platform == ReleasePlatform::Ios {
         return build_ios(request, profile, release);
     }
     if platform == ReleasePlatform::Macos {
-        return build_macos(request, profile, release);
+        return build_macos(request, profile, release, dmg, sign_identity);
     }
     let env = detect_host_env();
     let mode = match plan_host_target(current_target(), platform, env) {
@@ -499,7 +512,13 @@ pub fn build(request: &Request) -> Outcome {
     )
 }
 
-fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+fn build_macos(
+    request: &Request,
+    profile: DistributionProfile,
+    release: bool,
+    dmg: bool,
+    sign_identity: Option<&str>,
+) -> Outcome {
     let host_target = current_target();
     let env = detect_host_env();
     let mode = match plan_host_target(host_target, ReleasePlatform::Macos, env) {
@@ -510,6 +529,22 @@ fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -
     };
     let plan_only = request.flag("plan");
     let unsigned = request.flag("unsigned");
+    if (dmg || sign_identity.is_some()) && !release {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_ARGUMENT_MALFORMED,
+            "`--dmg` and `--sign-identity` require `--release` on macOS",
+        )
+        .lost("No macOS .app bundle was built.")
+        .expected("`exact build macos --release [--dmg] [--sign-identity <identity>]`")]);
+    }
+    if sign_identity.is_some() && unsigned {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_ARGUMENT_MALFORMED,
+            "`--sign-identity` cannot be combined with `--unsigned`",
+        )
+        .lost("No macOS .app bundle was built.")
+        .expected("remove `--unsigned` or omit `--sign-identity`")]);
+    }
     let flavor = if release { "release" } else { "development" };
     if plan_only {
         return Outcome::new(
@@ -521,8 +556,13 @@ fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -
                 "profile": profile.as_str(),
                 "build_mode": mode,
                 "permits_native_code_ota": profile.permits_native_code_ota(),
+                "distributable": false,
                 "privacy_manifest": null,
                 "symbol_archive": null,
+                "dsym_archive": null,
+                "dmg": null,
+                "dmg_bytes": null,
+                "hardened_runtime": sign_identity.is_some(),
                 "signed": null,
                 "bundle": null,
             }),
@@ -536,10 +576,11 @@ fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -
     let options = exact_macos::MacosBuildOptions {
         release,
         unsigned,
-        out_dir,
+        out_dir: out_dir.clone(),
         bundle_id_override: request.string("bundle-id").map(str::to_owned),
         version_override: request.string("version").map(str::to_owned),
         build_number_override: request.string("build-number").map(str::to_owned),
+        signing_identity: sign_identity.map(str::to_owned),
     };
     let product = match exact_macos::build_app(&request.cwd, &options) {
         Ok(p) => p,
@@ -548,6 +589,52 @@ fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -
                 Diagnostic::new(ids::CLI_INTERNAL, e).lost("No macOS .app bundle was built.")
             ]);
         }
+    };
+    let packaged = if dmg {
+        let dmg_out = out_dir.unwrap_or_else(|| {
+            product
+                .bundle
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| request.cwd.join(".exact/build/macos"))
+        });
+        match exact_macos::package::package_dmg(&product, &dmg_out, sign_identity) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                return Outcome::refused(vec![
+                    Diagnostic::new(ids::CLI_INTERNAL, e).lost("No macOS .dmg was packaged.")
+                ]);
+            }
+        }
+    } else {
+        None
+    };
+    let dsym_path = product
+        .dsym_archive
+        .as_ref()
+        .map(|p| p.display().to_string());
+    let dmg_path = packaged.as_ref().map(|p| p.dmg.display().to_string());
+    let dmg_bytes = packaged.as_ref().map(|p| p.dmg_bytes);
+    let hardened_runtime = packaged
+        .as_ref()
+        .map(|p| p.hardened_runtime)
+        .unwrap_or(product.hardened_runtime);
+    // Signed Developer ID bundles/DMGs still require Apple notarization before general
+    // distribution; report `distributable: false` honestly until notarization is wired (`LLP 1258.002` D3).
+    let summary = match &dmg_path {
+        Some(dmg_file) => format!(
+            "build macos ({}, {}): {} + {}",
+            flavor,
+            if product.signed { "signed" } else { "unsigned" },
+            product.bundle.display(),
+            dmg_file
+        ),
+        None => format!(
+            "build macos ({}, {}): {}",
+            flavor,
+            if product.signed { "signed" } else { "unsigned" },
+            product.bundle.display()
+        ),
     };
     Outcome::new(
         json!({
@@ -558,18 +645,18 @@ fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -
             "profile": profile.as_str(),
             "build_mode": mode,
             "permits_native_code_ota": profile.permits_native_code_ota(),
+            "distributable": false,
             "plan_digest": product.plan_digest,
             "privacy_manifest": null,
             "symbol_archive": null,
+            "dsym_archive": dsym_path,
+            "dmg": dmg_path,
+            "dmg_bytes": dmg_bytes,
+            "hardened_runtime": hardened_runtime,
             "signed": product.signed,
             "bundle": product.bundle.display().to_string(),
         }),
-        format!(
-            "build macos ({}, {}): {}",
-            flavor,
-            if product.signed { "signed" } else { "unsigned" },
-            product.bundle.display()
-        ),
+        summary,
     )
 }
 

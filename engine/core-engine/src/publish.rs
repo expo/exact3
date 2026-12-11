@@ -76,6 +76,17 @@ where
             }
             #[cfg(all(exact_native, not(exact_core_no_std)))]
             self.clear_dialog_flight(shown);
+            #[cfg(not(exact_core_no_std))]
+            if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
+                if self
+                    .window
+                    .in_flight_host_commands
+                    .as_ref()
+                    .is_some_and(|(ack, _)| *ack == shown)
+                {
+                    self.window.in_flight_host_commands = None;
+                }
+            }
         } else if self.view.scene.acknowledge(&shown).is_err() {
             return Verdict::OutOfOrder;
         }
@@ -403,6 +414,8 @@ where
         };
         #[cfg(not(exact_core_no_std))]
         self.resolve_dialog_commands(&numbers);
+        #[cfg(not(exact_core_no_std))]
+        self.resolve_host_commands(&numbers);
         #[allow(unused_mut)]
         let mut next = self.view.scene.walked(tables)?;
         #[cfg(not(target_os = "android"))]
@@ -432,6 +445,17 @@ where
         };
         #[cfg(not(exact_core_no_std))]
         self.bind_dialog_revision(next.as_ref());
+        #[cfg(not(exact_core_no_std))]
+        if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
+            if let Some(rev) = next.as_ref() {
+                let h = rev.header;
+                let ack = exact_scene::Acknowledgement::new(h.session, h.revision, h.generation);
+                let cmds = core::mem::take(&mut self.window.resolved_host_commands);
+                if !cmds.is_empty() {
+                    self.window.in_flight_host_commands = Some((ack, cmds));
+                }
+            }
+        }
         self.view.numbers = numbers;
         self.view.last = Some(projection);
         let revision = next.as_ref().map(|r| r.header.revision);

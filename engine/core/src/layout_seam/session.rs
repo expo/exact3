@@ -113,6 +113,8 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub driver: Option<LayoutDriverFactory>,
+    /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
+    pub native_button_sizing: bool,
     #[cfg(exact_tier2_text)]
     pub driver_instance: Option<Box<dyn LayoutDriver>>,
     #[cfg(exact_tier2_text)]
@@ -129,6 +131,7 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             driver: None,
+            native_button_sizing: false,
             #[cfg(exact_tier2_text)]
             driver_instance: None,
             #[cfg(exact_tier2_text)]
@@ -147,6 +150,7 @@ impl SessionInputs {
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
             driver: None,
+            native_button_sizing: false,
             #[cfg(exact_tier2_text)]
             driver_instance: None,
             #[cfg(exact_tier2_text)]
@@ -172,10 +176,20 @@ impl SessionInputs {
             .measure
             .map(|f| Rc::new(HostText::Platform(points::PlatformText(f))));
         result.set_layout_factory(self.driver);
+        if self.native_button_sizing {
+            result.set_native_button_sizing(true);
+        }
         result
     }
 }
 impl CoreSession {
+    /// Enable native button caption sizing on the active layout driver (`LLP 1258.003` D1).
+    pub fn set_native_button_sizing(&mut self, enabled: bool) {
+        if let Some(driver) = self.layout_links.driver.as_mut() {
+            driver.set_native_button_sizing(enabled);
+        }
+    }
+
     /// Detach the current and displaced layout drivers so a closing host can poll their storage.
     pub fn take_layout_retirement(&mut self) -> Option<LayoutRetirement> {
         let links = &mut self.layout_links;

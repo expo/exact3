@@ -40,7 +40,7 @@ pub struct StyleUnit {
     /// the product's own `parse`, which lists a named one only beside this reader, so a
     /// session asked for one without it has another plan's links and refuses the turn.
     pub named: Option<exact_core::style_ir::named::NamedStyles>,
-    pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<StyleValue>>,
+    pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<Declaration>>,
     pub baked: Option<crate::baked::Prepare>,
     pub paint: Option<&'static crate::paint::PaintUnit>,
     pub parse: StyleLink,

@@ -102,6 +102,21 @@ pub(crate) fn presenting_completion(
     })
 }
 
+/// Registers a completion callback invoked when `cmd` finishes on the GPU (`LLP 1258.000` D3).
+#[cfg(exact_world_snapshot)]
+pub(crate) fn on_completed(
+    cmd: &ProtocolObject<dyn MTLCommandBuffer>,
+    finish: impl Fn(bool) + Send + Sync + 'static,
+) {
+    let block = block2::RcBlock::new(move |buf: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+        // SAFETY: Metal invokes the block with the live command buffer it was registered on.
+        let ok = unsafe { buf.as_ref() }.status() == MTLCommandBufferStatus::Completed;
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| finish(ok)));
+    });
+    // SAFETY: Metal copies the live block before `commit()`; all captures are `Send + Sync + 'static`.
+    unsafe { cmd.addCompletedHandler(block2::RcBlock::as_ptr(&block)) }
+}
+
 /// A window's layer: the view's own `CAMetalLayer`, or one made as a sublayer of
 /// the view's layer that follows its bounds and scale. On the main thread only.
 #[cfg(target_os = "macos")]

@@ -1,0 +1,326 @@
+//! Plan-level capability selection for macOS Core products (`LLP 1252`, `LLP 1258.001`, `P9`).
+
+use crate::MacosAppConfig;
+use exact_apple_tool::{
+    build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
+    selection,
+};
+use exact_plan::Plan;
+use exact_schema::{NodeType, PropId};
+
+/// Resolved single-archive build selection for a macOS Core product (`P11`).
+#[derive(Clone, Debug)]
+pub struct SelectedPlan {
+    pub archive_plan: CoreArchivePlan,
+    pub typography: bool,
+    pub custom_fonts: bool,
+    pub native_hints: bool,
+    pub scene_admission: bool,
+    pub appearance: bool,
+    pub visual_effects: bool,
+    pub snap: bool,
+    pub scroll: bool,
+    pub field: bool,
+    pub textarea: bool,
+    pub form_controls: bool,
+    pub vectors: bool,
+    pub transport: bool,
+    pub clock: bool,
+    pub heading: bool,
+    pub test_identifiers: bool,
+    pub router: bool,
+    pub menus: bool,
+    pub dialogs: bool,
+    pub dialog_commands: bool,
+    pub shortcuts: bool,
+    pub context_menus: bool,
+    pub multi_window: bool,
+    pub host_commands: bool,
+    pub nav_chrome: bool,
+    pub hrefs: bool,
+    pub material: bool,
+    pub box_shadow: bool,
+    pub hover: bool,
+    pub field_keys: bool,
+    pub video: bool,
+    pub worlds: bool,
+    pub origin: bool,
+    pub captured: Option<CapturedInputs>,
+    pub styled_measure: bool,
+    pub no_std: bool,
+    pub tier2: bool,
+}
+
+/// Target triple for native Apple Silicon / Intel macOS builds.
+pub fn macos_target_triple() -> &'static str {
+    if cfg!(target_arch = "x86_64") {
+        "x86_64-apple-darwin"
+    } else {
+        "aarch64-apple-darwin"
+    }
+}
+
+/// Swift target triple for `xcrun --sdk macosx swiftc`.
+pub fn swift_target_triple(minimum_os: &str) -> String {
+    let arch = if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else {
+        "arm64"
+    };
+    format!("{arch}-apple-macos{minimum_os}")
+}
+
+fn plan_uses_form_controls(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        if n.node_type != NodeType::Control as u8 {
+            return false;
+        }
+        let ty = n
+            .bindings
+            .iter()
+            .map(|id| plan.binding(id))
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Type as u16)
+            .last()
+            .and_then(|b| {
+                let (bytes, _) = plan.read_code(plan.code(b.expr));
+                let mut r = exact_plan::bytes::Reader::new(bytes);
+                let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
+                if op == exact_plan::Opcode::Str {
+                    r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
+                } else {
+                    None
+                }
+            });
+        !matches!(ty, Some("button" | "progress"))
+    })
+}
+
+fn plan_uses_prop(plan: &Plan, prop: PropId) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == prop as u16)
+}
+
+/// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
+pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
+    let vectors = selection::native(plan, "Svg");
+    let images = selection::native(plan, "Image") || vectors;
+    let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
+    let typography =
+        selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
+    let host_commands = exact_core_link::plan_uses_host_commands(plan);
+    let multi_window =
+        exact_core_link::plan_uses_open_window(plan) || !plan.route_windows.is_empty();
+    let scene_admission = selection::native(plan, "Head")
+        || selection::landmarks(plan)
+        || selection::colour_scopes(plan)
+        || exact_core_link::plan_uses_set_scheme(plan);
+    let appearance = selection::appearance(plan);
+    let visual_effects = selection::visual_effects(plan);
+    let snap = selection::snap(plan);
+    let dialog_commands = exact_core_link::dialog_commands_required(plan);
+    let context_popover = plan_uses_prop(plan, PropId::ContextPopover);
+    let context_menus = context_popover
+        || plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Contextmenu);
+    let menus = plan_uses_prop(plan, PropId::MenuPlacement)
+        || plan_uses_prop(plan, PropId::AccessibilityKeyShortcuts);
+    let shortcuts = plan_uses_prop(plan, PropId::AccessibilityKeyShortcuts);
+    let dialogs = selection::alerts(plan) || dialog_commands || context_popover;
+    let form_controls = plan_uses_form_controls(plan);
+    let nav_chrome = selection::navigation_chrome(plan);
+    let hrefs = selection::hrefs(plan);
+    let material = exact_core_link::plan_uses_material(plan);
+    let box_shadow = exact_core_link::plan_uses_box_shadow(plan);
+    let video = exact_core_link::plan_uses_video(plan);
+    let viewport = selection::viewport(plan);
+    let hover = plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Hover);
+    let field_keys = plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            exact_plan::EventKind::Key | exact_plan::EventKind::Focus | exact_plan::EventKind::Blur
+        )
+    });
+    let has_secure_field = plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::TextInput as u8
+            && n.bindings.iter().any(|id| {
+                let b = plan.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && PropId::from_wire(b.id) == Some(PropId::Type)
+            })
+    });
+    let native_hints = selection::native_hints(plan)
+        || has_secure_field
+        || menus
+        || scene_admission
+        || dialogs
+        || form_controls
+        || shortcuts
+        || context_menus
+        || host_commands
+        || visual_effects
+        || snap
+        || nav_chrome
+        || hrefs
+        || material
+        || box_shadow
+        || video
+        || viewport
+        || hover
+        || field_keys;
+    let scroll = selection::native(plan, "Scroll");
+    let field = selection::native(plan, "Field");
+    let textarea = selection::textarea(plan);
+    let tier2 = selection::needs_tier2_text(plan);
+    let heading = selection::heading(plan);
+    let test_identifiers = selection::test_identifiers(plan);
+    let router = plan.router.is_some();
+    let clock = selection::clock(plan);
+    let captured = CapturedInputs::for_plan(
+        plan,
+        clock || dialog_commands,
+        scroll,
+        false,
+        dialogs || form_controls || context_menus || hover || field_keys || hrefs,
+    );
+    let transport = !plan.fetches.is_empty();
+    let piece = match captured {
+        Some(c) if c.clock || scroll || hover || field_keys || dialog_commands => "inputs",
+        Some(_) => "shown",
+        None if transport => "transport",
+        None => "session",
+    };
+    let catalogue = scene_catalogue(vectors, scene_admission, native_hints, typography, images);
+    let development = !release;
+    let no_std = !development
+        && !images
+        && !vectors
+        && !tier2
+        && !custom_fonts
+        && !multi_window
+        && !host_commands
+        && catalogue == "rust"
+        && piece == "session";
+    let styled_measure = !no_std;
+    let archive_plan = CoreArchivePlan {
+        target: macos_target_triple().to_owned(),
+        deployment_target: Some(config.minimum_os.clone()),
+        development,
+        catalogue,
+        piece: piece.to_owned(),
+        images,
+        worlds: false,
+        tier2,
+        gestures: false,
+        tier2_stress_lab: false,
+        literal_colours: true,
+        debug_info: release,
+        appkit_host: true,
+    };
+    SelectedPlan {
+        archive_plan,
+        typography,
+        custom_fonts,
+        native_hints,
+        scene_admission,
+        appearance,
+        visual_effects,
+        snap,
+        scroll,
+        field,
+        textarea,
+        form_controls,
+        vectors,
+        transport,
+        clock,
+        heading,
+        test_identifiers,
+        router,
+        menus,
+        dialogs,
+        dialog_commands,
+        shortcuts,
+        context_menus,
+        multi_window,
+        host_commands,
+        nav_chrome,
+        hrefs,
+        material,
+        box_shadow,
+        hover,
+        field_keys,
+        video,
+        worlds: false,
+        origin: false,
+        captured,
+        styled_measure,
+        no_std,
+        tier2,
+    }
+}
+
+/// Full-capability selection for the cached dynamic-core `ExactDevHost.app` template.
+pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
+    SelectedPlan {
+        archive_plan: CoreArchivePlan {
+            target: macos_target_triple().to_owned(),
+            deployment_target: Some(minimum_os.to_owned()),
+            development: true,
+            catalogue: "rust-vectors-admission-images".to_owned(),
+            piece: "inputs".to_owned(),
+            images: true,
+            worlds: false,
+            tier2: false,
+            gestures: false,
+            tier2_stress_lab: false,
+            literal_colours: true,
+            debug_info: false,
+            appkit_host: true,
+        },
+        typography: true,
+        custom_fonts: true,
+        native_hints: true,
+        scene_admission: true,
+        appearance: true,
+        visual_effects: true,
+        snap: true,
+        scroll: true,
+        field: true,
+        textarea: true,
+        form_controls: true,
+        vectors: true,
+        transport: true,
+        clock: true,
+        heading: true,
+        test_identifiers: true,
+        router: true,
+        menus: true,
+        dialogs: true,
+        dialog_commands: true,
+        shortcuts: true,
+        context_menus: true,
+        multi_window: true,
+        host_commands: true,
+        nav_chrome: true,
+        hrefs: true,
+        material: true,
+        box_shadow: true,
+        hover: true,
+        field_keys: true,
+        video: true,
+        worlds: false,
+        origin: false,
+        captured: Some(CapturedInputs {
+            clock: true,
+            shown: true,
+        }),
+        styled_measure: true,
+        no_std: false,
+        tier2: false,
+    }
+}

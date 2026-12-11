@@ -204,7 +204,8 @@ mod rows {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
                     Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
                         let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                            !s.to_ascii_lowercase().ends_with("-popover")
+                            (cfg!(exact_host_appkit)
+                                || !s.to_ascii_lowercase().ends_with("-popover"))
                                 && exact_scene::native_command(s).is_ok()
                         });
                         if !ok {

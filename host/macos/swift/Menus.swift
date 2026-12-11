@@ -33,6 +33,45 @@ struct MacKeyChord: Hashable {
       key: raw.lowercased(), command: cmd, shift: shift, option: opt, control: ctrl)
   }
 
+  /// Parse an authored `aria-keyshortcuts` token such as `"Meta+,"`, `"Meta+Shift+K"`,
+  /// `"Control+S"`, `"Alt+Enter"` into a normalized `MacKeyChord` (`LLP 1258.001` D2).
+  static func parse(_ spec: String) -> MacKeyChord? {
+    let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let parts = trimmed.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+    var cmd = false
+    var shift = false
+    var opt = false
+    var ctrl = false
+    var key = ""
+    for (idx, raw) in parts.enumerated() {
+      let isLast = idx == parts.count - 1
+      let lower = raw.lowercased()
+      if !isLast {
+        switch lower {
+        case "meta", "cmd", "command": cmd = true
+        case "shift": shift = true
+        case "alt", "option": opt = true
+        case "control", "ctrl": ctrl = true
+        default: key = lower
+        }
+      } else {
+        switch lower {
+        case "space", "spacebar": key = " "
+        case "enter", "return": key = "\r"
+        case "escape", "esc": key = "\u{1B}"
+        case "tab": key = "\t"
+        case "backspace": key = "\u{7F}"
+        case "plus": key = "+"
+        case "comma": key = ","
+        default: key = lower
+        }
+      }
+    }
+    guard !key.isEmpty else { return nil }
+    return MacKeyChord(key: key, command: cmd, shift: shift, option: opt, control: ctrl)
+  }
+
   /// Read physical modifier device bits directly (`NX_DEVICE*` via `modifierFlags`) instead of
   /// toggling booleans across missed `flagsChanged` events (`Exact2 Trap 19`).
   static func activeModifiers(from event: NSEvent) -> NSEvent.ModifierFlags {
@@ -204,8 +243,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   /// Schedule a context menu popup on the main CFRunLoop in `.commonModes` — never via
   /// `DispatchQueue.main.async`, which deadlocks during synchronous AppKit menu tracking (`Trap 25`).
+  /// Supports plain items, separators (`title == "-"`), and checkmarked state (`checked == true`).
   func popUpContextMenu(
-    items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool)],
+    items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)],
     at point: NSPoint, in view: NSView
   ) {
     guard !items.isEmpty else { return }
@@ -213,11 +253,18 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     menu.autoenablesItems = false
     menu.delegate = self
     for entry in items {
+      if entry.title == "-" && entry.nodeId == 0 {
+        menu.addItem(.separator())
+        continue
+      }
       let item = NSMenuItem(
         title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
       item.target = self
       item.tag = Int(entry.nodeId)
       item.isEnabled = entry.enabled
+      if entry.checked {
+        item.state = .on
+      }
       menu.addItem(item)
     }
     activeContextMenu = menu

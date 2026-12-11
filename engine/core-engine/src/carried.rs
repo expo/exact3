@@ -268,35 +268,174 @@ pub(super) fn material_row(
     ))
 }
 
-/// First visible outer `box-shadow` layer projected onto `Table::BoxShadow` for UIKit `CALayer`.
+/// All visible outer & `inset` `box-shadow` layers (1..=8) encoded via schema-generated `EXSH`
+/// wire payload (`Table::BoxShadow`, `LLP 1258.003` D2, `P11`).
 #[cfg(exact_native)]
 pub(super) fn box_shadow_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-) -> Option<exact_scene::BoxShadow> {
+) -> Option<(exact_scene::BoxShadow, String)> {
     let paint = paint?;
     let layers = paint
         .owned_shadows
         .as_ref()
         .map_or(paint.shadows, |list| list.layers());
-    let layer = layers.iter().find(|s| !s.inset)?;
-    let [light, dark] = match layer.colour {
-        exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
-        exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
-    };
-    if (light | dark) & 0xff == 0 {
+    let mut out = Vec::new();
+    for layer in layers.iter().take(exact_scene::shadow::SHADOW_MAX_LAYERS) {
+        let [light, dark] = match layer.colour {
+            exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
+            exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
+        };
+        if (light | dark) & 0xff == 0 {
+            continue;
+        }
+        let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
+        out.push(exact_scene::shadow::ShadowLayer {
+            inset: layer.inset,
+            offset_x: if x.is_finite() { x } else { 0.0 },
+            offset_y: if y.is_finite() { y } else { 0.0 },
+            blur: if blur.is_finite() { blur.max(0.0) } else { 0.0 },
+            spread: if spread.is_finite() { spread } else { 0.0 },
+            light_rgba: light,
+            dark_rgba: dark,
+        });
+    }
+    if out.is_empty() {
         return None;
     }
-    let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
-    Some(exact_scene::BoxShadow::new(
-        node,
-        if x.is_finite() { x } else { 0.0 },
-        if y.is_finite() { y } else { 0.0 },
-        if blur.is_finite() { blur.max(0.0) } else { 0.0 },
-        if spread.is_finite() { spread } else { 0.0 },
-        light,
-        dark,
-    ))
+    let wire = exact_scene::shadow::encode_base64_wire(&out).ok()?;
+    Some((exact_scene::BoxShadow::new(node), wire))
+}
+
+/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
+#[cfg(exact_native)]
+pub(super) fn range_bounds_from_props(
+    properties: &exact_core::scene_delta::Properties,
+) -> (f64, f64, Option<f64>) {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core_plan::vocab::PropId;
+    let read_str = |id: PropId| -> Option<String> {
+        let set = properties.carried()?;
+        match set.get(id as u16)? {
+            Value::Str(s) => s.try_string().ok(),
+            Value::Int(n) => Some(n.to_string()),
+            Value::Float(bits) => {
+                let n = f64::from_bits(*bits);
+                n.is_finite().then(|| format!("{n}"))
+            }
+            _ => None,
+        }
+    };
+    let num = |s: Option<String>| -> Option<f64> {
+        s.and_then(|t| t.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+    };
+    let min = num(read_str(PropId::Min)).unwrap_or(0.0);
+    let max = num(read_str(PropId::Max)).unwrap_or(100.0).max(min);
+    let step_raw = read_str(PropId::Step);
+    let step = match step_raw.as_deref().map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("any") => None,
+        _ => Some(num(step_raw).filter(|n| *n > 0.0).unwrap_or(1.0)),
+    };
+    (min, max, step)
+}
+
+#[cfg(exact_native)]
+pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value: f64) -> f64 {
+    let clamped = value.clamp(min, max);
+    let Some(step) = step else {
+        return clamped;
+    };
+    #[cfg(not(exact_core_no_std))]
+    let floor = |x: f64| x.floor();
+    #[cfg(exact_core_no_std)]
+    let floor = |x: f64| libm::floor(x);
+    #[cfg(not(exact_core_no_std))]
+    let round = |x: f64| x.round();
+    #[cfg(exact_core_no_std)]
+    let round = |x: f64| libm::round(x);
+    let mut snapped = min + floor((clamped - min) / step + 0.5) * step;
+    if snapped > max {
+        snapped -= step;
+    }
+    let tidy = round(snapped * 1e9) / 1e9;
+    tidy.clamp(min, max)
+}
+
+/// Shared form-control row + `Authored` state helper for `Checkbox`, `Switch`, and `Range`
+/// (`LLP 1258.001` D1, `P11`). Emits nothing for unpresented `Radio`.
+#[cfg(exact_native)]
+pub(super) fn form_control_row(
+    node: u32,
+    kind: exact_scene::Kind,
+    properties: &exact_core::scene_delta::Properties,
+    authored_state: &mut (u32, u32),
+) -> Option<exact_scene::FormControl> {
+    use exact_core::scene_delta::{columns::Value, StringProperty};
+    use exact_core_plan::vocab::PropId;
+    match kind {
+        exact_scene::Kind::Checkbox | exact_scene::Kind::Switch => {
+            let set = properties.carried();
+            let checked = set
+                .as_ref()
+                .is_some_and(|c| matches!(c.get(PropId::Checked as u16), Some(Value::Bool(true))));
+            let indeterminate = kind == exact_scene::Kind::Checkbox
+                && set.as_ref().is_some_and(|c| {
+                    matches!(
+                        c.get(PropId::AccessibilityChecked as u16),
+                        Some(Value::Str(text)) if *text == "mixed"
+                    )
+                });
+            if checked {
+                authored_state.0 |= exact_scene::state::CHECKED;
+            }
+            let flags = u32::from(checked) | (u32::from(indeterminate) << 1);
+            Some(exact_scene::FormControl::new(
+                node, flags, 0.0, 0.0, 1.0, 1.0,
+            ))
+        }
+        exact_scene::Kind::Range => {
+            let (min, max, step) = range_bounds_from_props(properties);
+            let raw_val = properties
+                .owned(StringProperty::Value)
+                .ok()
+                .flatten()
+                .and_then(|t| t.trim().parse::<f64>().ok())
+                .filter(|n| n.is_finite())
+                .unwrap_or(min + (max - min) / 2.0);
+            let shown = sanitize_range_value(min, max, step, raw_val);
+            let span = (max - min).max(0.0);
+            if span > 0.0 {
+                let frac = ((shown - min) / span).clamp(0.0, 1.0);
+                authored_state.0 |= exact_scene::state::VALUED;
+                authored_state.1 = (frac * 1e6 + 0.5) as u32;
+            }
+            let flags = 1u32 << 2; // bit 2 = has_range_bounds
+            Some(exact_scene::FormControl::new(
+                node,
+                flags,
+                shown as f32,
+                min as f32,
+                max as f32,
+                step.unwrap_or(0.0) as f32,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Carried `PropId::AccessibilityKeyShortcuts` string (`Table::Shortcut`, `LLP 1258.001` D2).
+#[cfg(exact_native)]
+pub(super) fn shortcut_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core_plan::vocab::PropId;
+    match properties
+        .carried()?
+        .get(PropId::AccessibilityKeyShortcuts as u16)
+    {
+        Some(Value::Str(s)) => s.try_string().ok().filter(|v| !v.trim().is_empty()),
+        _ => None,
+    }
 }
 
 /// Compositor `translate` (`tx`, `ty`, `tx_pct`, `ty_pct`, `tz`) projected onto `Table::Transform`.
@@ -575,6 +714,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 /// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).
+#[cfg_attr(not(any(exact_canvas_images, feature = "ssr")), allow(dead_code))]
 pub(crate) fn image_is_lazy(props: &exact_core::scene_delta::Properties) -> bool {
     props.carried().is_some_and(|set| {
         matches!(

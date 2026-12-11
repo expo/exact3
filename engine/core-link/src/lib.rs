@@ -16,10 +16,19 @@ use exact_core_plan::{
 };
 mod fonts;
 mod grid;
+mod predicates;
 mod style;
 pub mod tier2;
 
-pub use fonts::{plan_uses_custom_fonts, plan_uses_font_typography, serialize_custom_font_stacks};
+pub use fonts::{
+    plan_uses_custom_fonts, plan_uses_font_typography, plan_uses_select,
+    serialize_custom_font_stacks,
+};
+pub use predicates::{
+    plan_uses_color_scheme, plan_uses_dialogs, plan_uses_host_commands, plan_uses_material,
+    plan_uses_open_window, plan_uses_set_scheme, plan_uses_video,
+};
+pub use style::paint_values::{plan_uses_box_shadow, plan_uses_translate};
 
 pub use tier2::{
     format_tier2_promotion_diagnostic, plan_needs_tier2_text, plan_tier2_text_promotions,
@@ -86,7 +95,8 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
-        | exact_core_plan::COMPONENTS,
+        | exact_core_plan::COMPONENTS
+        | exact_core_plan::HOST_COMMANDS,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -517,115 +527,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-/// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,
-/// `-exact-glass-tint`, or `buttonStyle` binding (`LLP 1053.000`, `LLP 1069.011`).
-///
-/// Bindings whose compile-time values are statically known to be inactive (such as
-/// `backgroundMaterial="none"` or `""`, or `glassInteractive=false` without an active
-/// material) do not require native material support. Dynamic bindings whose values cannot
-/// be proved statically inactive remain conservatively treated as active.
-pub fn plan_uses_material(p: &Plan) -> bool {
-    use exact_kernel_style::generated::{PropId, StyleId};
-    use exact_plan::BindingKind;
-    let is_active_material = |name: &str| exact_kernel_style::generated::material(name).is_some();
-    let is_active_button_style =
-        |name: &str| exact_kernel_style::generated::button_style(name).is_some();
-    let is_active_glass_tint = |text: &str| {
-        let t = text.trim();
-        !t.is_empty()
-            && !t.eq_ignore_ascii_case("none")
-            && !t.eq_ignore_ascii_case("unset")
-            && !t.eq_ignore_ascii_case("initial")
-    };
-    let is_literal_none = |b: &exact_plan::BindingsRow| {
-        p.code(b.expr)
-            == [
-                exact_plan::Opcode::None as u8,
-                exact_plan::Opcode::Return as u8,
-            ]
-    };
-    let word_binding_active = |b: &exact_plan::BindingsRow, pred: fn(&str) -> bool| -> bool {
-        if is_literal_none(b) {
-            return false;
-        }
-        if let Some(val) = exact_core_plan::literal_value(p, b) {
-            return val.as_str().is_some_and(pred);
-        }
-        let mut active = false;
-        let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
-        !closed || active
-    };
-    p.bindings.iter().any(|b| match b.kind {
-        BindingKind::Prop => match PropId::from_wire(b.id) {
-            Some(PropId::BackgroundMaterial) => word_binding_active(&b, is_active_material),
-            Some(PropId::GlassGroup) => {
-                if is_literal_none(&b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Number(n)) => n.is_finite(),
-                        Some(_) => false,
-                        None => true,
-                    }
-                }
-            }
-            Some(PropId::GlassInteractive) => {
-                if is_literal_none(&b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Bool(v)) => v,
-                        Some(_) => false,
-                        None => true,
-                    }
-                }
-            }
-            Some(PropId::ButtonStyle) => word_binding_active(&b, is_active_button_style),
-            _ => false,
-        },
-        BindingKind::Style => {
-            b.id == StyleId::GlassTint as u16 && word_binding_active(&b, is_active_glass_tint)
-        }
-    })
-}
-
 pub(crate) use exact_core_plan::literal_value;
-pub use style::paint_values::{plan_uses_box_shadow, plan_uses_translate};
-
-/// Whether `p` declares any `color-scheme` binding (`Table::ColourScope` scheme override).
-pub fn plan_uses_color_scheme(p: &Plan) -> bool {
-    let color_scheme = exact_kernel_style::StyleId::ColorScheme as u16;
-    p.bindings
-        .iter()
-        .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == color_scheme)
-}
-
-/// Whether `p` declares any `<dialog>`, `role="alertdialog"`, `popover`, `commandfor`,
-/// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
-pub fn plan_uses_dialogs(p: &Plan) -> bool {
-    exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
-}
-
-pub use fonts::plan_uses_select;
-
-/// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
-pub fn plan_uses_video(p: &Plan) -> bool {
-    let video_type = exact_kernel_style::generated::NodeType::Video as u8;
-    let semantic_tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
-    p.nodes.iter().any(|n| {
-        if n.node_type != video_type {
-            return false;
-        }
-        let is_audio = n.bindings.iter().any(|id| {
-            let b = p.binding(id);
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == semantic_tag
-                && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
-                    .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
-        });
-        !is_audio
-    })
-}
 
 pub fn emit(p: &Plan) -> Result<String, String> {
     emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None, false).map(|(src, _)| src)
@@ -733,7 +635,10 @@ fn emit_for(
     let mut base_links = if terminal_surface {
         terminal()
     } else if literal_colours {
-        DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios)
+        // Align Apple literal-colour admission on `StyleColumn::Web` to match live Apple
+        // `apple/src/core_product.rs:49` so build-time admission and live runtime agree
+        // (`LLP 1258.003` D4).
+        DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Web)
     } else {
         DYNAMIC.in_column(exact_kernel_style::style::metrics::column())
     };
@@ -991,6 +896,9 @@ fn emit_for(
     if has_components {
         property_mask |= exact_core_plan::COMPONENTS;
     }
+    if plan_uses_host_commands(p) {
+        property_mask |= exact_core_plan::HOST_COMMANDS;
+    }
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
@@ -1074,7 +982,7 @@ fn style_entries(
             styled = true;
             continue;
         }
-        let mut arm = |guard: String, d: Declaration| -> Option<()> {
+        let mut render_decl = |d: Declaration| -> Option<String> {
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
                 Declaration::Set(StyleValue::FlexDirection(d)) => {
@@ -1192,11 +1100,7 @@ fn style_entries(
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::Invalid(s) => format!("Invalid({s:?}.into())"),
             };
-            arms.insert(format!(
-                "{} if b.written == {} && {guard} => Some({expr}),",
-                b.id, b.written
-            ));
-            Some(())
+            Some(expr)
         };
         let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
         if exact_core_plan::unread_style(id) {
@@ -1211,10 +1115,15 @@ fn style_entries(
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
             let mut decided = false;
             for &col in metric_cols {
-                if let Some(value) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
-                    named |= matches!(value, StyleValue::NamedFont(_));
+                if let Some(decl) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
+                    named |= matches!(decl, Declaration::Set(StyleValue::NamedFont(_)));
+                    paints |= paint && matches!(decl, Declaration::Paint(_));
+                    let expr = render_decl(decl)?;
                     let (guard, not) = (style_guard_for(p, &v)?, if b.written { "" } else { "!" });
-                    metrics.insert(format!("({}, {col:?}) if {not}b.written && {guard} => Some(exact_core_plan::StyleValue::{value:?}),", b.id));
+                    metrics.insert(format!(
+                        "({}, {col:?}) if {not}b.written && {guard} => Some({expr}),",
+                        b.id
+                    ));
                     decided = true;
                 }
             }
@@ -1223,6 +1132,14 @@ fn style_entries(
                 continue;
             }
         }
+        let mut arm = |guard: String, d: Declaration| -> Option<()> {
+            let expr = render_decl(d)?;
+            arms.insert(format!(
+                "{} if b.written == {} && {guard} => Some({expr}),",
+                b.id, b.written
+            ));
+            Some(())
+        };
         if let Some(value) = exact_core_plan::linked_literal(p, &b, base_links) {
             let v = exact_core_plan::literal_value(p, &b)?;
             arm(style_guard_for(p, &v)?, Declaration::Set(value))?;
@@ -1369,7 +1286,7 @@ fn style_entries(
     if metrics.is_empty() {
         out.push_str(", metric: None");
     } else {
-        out.push_str(", metric: Some(|_, b, v, column| { use exact_core_plan::StyleColumn::*; match (b.id, column) {\n");
+        out.push_str(", metric: Some(|_, b, v, column| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleColumn::*, StyleValue::*, Direction as Dir}; match (b.id, column) {\n");
         for arm in metrics {
             writeln!(out, "        {arm}").unwrap();
         }

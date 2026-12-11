@@ -99,7 +99,9 @@ verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, a
 # +450 buys `update` read-only signed release catalog flags and `--trust-root` (LLP 1242 D5).
 # +2772 buys `feedback` Authoring Diaries v2 page, flags, arguments, refusal, and list entry.
 # +48 buys `dev macos` host entry and `m` key description (`LLP 1252` Slice 1c).
-help_bytes = 44558
+# +260 buys `build` macOS `--dmg`, `--sign-identity`, and `dev macos` native-only note (`LLP 1258.002`).
+# +255 buys `check [host]` optional target-admission host list and description (`LLP 1258.003` D4.2).
+help_bytes = 45073
 
 [[flag]]
 name = "json"
@@ -2008,11 +2010,12 @@ output = '''
 verb = "dev"
 summary = "Serve the app locally with live reload and interactive platform launch keys."
 description = """
-Watches the app in the current directory, serves its development web build on
-loopback HTTP with live reload, and offers single-key interactive shortcuts on
-a TTY (w web, i iOS Simulator, Shift+I pick simulator, m macOS, r rebuild,
-l logs, q quit). Pass `web`, `ios`, or `macos` to launch immediately, or
-`--once` to build once and return."""
+Watches the app in the current directory and rebuilds with live reload. For
+web or iOS, serves its development web build on loopback HTTP and offers
+single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
+m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
+native macOS dev host without starting the web server unless `w` is pressed.
+Pass `--once` to build once and return."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos"]
 host_optional = true
@@ -2094,15 +2097,19 @@ output = '''
 
 [[operation]]
 verb = "check"
-summary = "Check a Contract file or emit table-generated editor syntax grammars."
+summary = "Check a Contract file (and optional target host admission) or emit editor grammars."
 description = """
 Runs the full multi-file Contract compiler (`parse`, `types`, `analyze`, `assert`,
 `lower`) on a Contract source file (default `app.contract`) and reports structured
 diagnostics with `exact fix`-compatible edits (LLP 1209.009 D3, LLP 1223.003 D2).
-Pass `--stdin` (optionally with `--stdin-as <path>`) to check unsaved editor text,
-or `--grammar-textmate` / `--grammar-treesitter` to emit compiler-table grammars."""
+When given an optional host (`web`, `ios`, `macos`, `android`), also runs that
+host's pure target-admission check without invoking Cargo or platform SDKs
+(LLP 1258.003 D4.2). Pass `--stdin` (optionally with `--stdin-as <path>`) to check
+unsaved editor text, or `--grammar-textmate` / `--grammar-treesitter` to emit
+compiler-table grammars."""
 handler = "crate::ops::check::run"
-hosts = []
+hosts = ["web", "ios", "macos", "android"]
+host_optional = true
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
   { name = "stdin", help = "Read the root Contract file from stdin." },
@@ -2174,15 +2181,17 @@ flags = [
   { name = "plan", help = "Classify stampability, target host template, and native blockers without building or downloading hosts." },
   { name = "unsigned", help = "Emit an unsigned .app bundle and entitlements.plist without running codesign." },
   { name = "allow-unpinned-host-pack", help = "Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
+  { name = "dmg", help = "Package a macOS --release .app bundle into a UDZO .dmg image." },
 ]
 args = [
   { name = "profile", type = "string", required = false, help = "E7 distribution profile: app-store, play, enterprise, app-drop, or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS SDK family: device (default) or simulator." },
-  { name = "out", type = "string", required = false, help = "Output directory for stamped artifacts (default .exact/build/ios/<sdk>)." },
+  { name = "out", type = "string", required = false, help = "Output directory for built or stamped artifacts." },
   { name = "host-pack", type = "string", required = false, help = "Path to an unpacked prebuilt iOS host pack directory." },
   { name = "bundle-id", type = "string", required = false, help = "Override CFBundleIdentifier without mutating app.json." },
   { name = "version", type = "string", required = false, help = "Override CFBundleShortVersionString without mutating app.json." },
   { name = "build-number", type = "string", required = false, help = "Override CFBundleVersion without mutating app.json." },
+  { name = "sign-identity", type = "string", required = false, help = "Codesign identity for macOS --release hardened-runtime signing." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
@@ -2214,6 +2223,10 @@ output = '''
     "entitlements": { "type": ["string", "null"] },
     "privacy_manifest": { "type": ["string", "null"] },
     "symbol_archive": { "type": ["string", "null"] },
+    "dsym_archive": { "type": ["string", "null"] },
+    "dmg": { "type": ["string", "null"] },
+    "dmg_bytes": { "type": ["integer", "null"] },
+    "hardened_runtime": { "type": ["boolean", "null"] },
     "signed": { "type": ["boolean", "null"] },
     "unpinned_host_pack": { "type": ["boolean", "null"] },
     "bundle": { "type": ["string", "null"] },

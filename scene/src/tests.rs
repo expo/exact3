@@ -172,12 +172,76 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
         "uikit does not present Canvas (node 4); see scene/tables/scene.json"
     );
     assert_eq!(fixture.presentable_with_canvas(Host::Uikit), Ok(()));
+    assert_eq!(fixture.presentable_with_canvas(Host::Appkit), Ok(()));
     assert_eq!(fixture.presentable_with_canvas(Host::Painted), fixture.presentable(Host::Painted));
     fixture.roles.push(Authored::new(4, Role::Feed as u32, 0, 0));
     assert_eq!(
         fixture.presentable_with_canvas(Host::Uikit).unwrap_err(),
         "uikit does not present feed (node 4); see scene/tables/scene.json"
     );
+}
+
+#[test]
+fn appkit_host_inherits_uikit_and_presents_desktop_controls_while_uikit_refuses() {
+    assert!(!Kind::Checkbox.presented(Host::Uikit));
+    assert!(!Kind::Switch.presented(Host::Uikit));
+    assert!(!Kind::Range.presented(Host::Uikit));
+    assert!(Kind::Checkbox.presented(Host::Appkit));
+    assert!(Kind::Switch.presented(Host::Appkit));
+    assert!(Kind::Range.presented(Host::Appkit));
+    assert!(!Kind::Radio.presented(Host::Appkit));
+    assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
+    assert!(Role::Switch.presented(Host::Appkit) && !Role::Switch.presented(Host::Uikit));
+    assert!(Role::Slider.presented(Host::Appkit) && !Role::Slider.presented(Host::Uikit));
+    assert!(Role::Menu.presented(Host::Appkit) && !Role::Menu.presented(Host::Uikit));
+    assert!(Role::Menuitem.presented(Host::Appkit) && !Role::Menuitem.presented(Host::Uikit));
+    // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
+    for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
+        assert_eq!(kind.tier(Host::Appkit, 0), kind.tier(Host::Uikit, 0));
+    }
+}
+
+#[test]
+fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire() {
+    use crate::shadow::{decode_base64_wire, encode_base64_wire, ShadowLayer};
+    let layers = vec![
+        ShadowLayer {
+            inset: false,
+            offset_x: 0.0,
+            offset_y: 4.0,
+            blur: 12.0,
+            spread: -2.0,
+            light_rgba: 0x0000_0040,
+            dark_rgba: 0x0000_0080,
+        },
+        ShadowLayer {
+            inset: true,
+            offset_x: 1.5,
+            offset_y: 2.0,
+            blur: 6.0,
+            spread: 1.0,
+            light_rgba: 0xffff_ff30,
+            dark_rgba: 0x1122_3344,
+        },
+    ];
+    let wire = encode_base64_wire(&layers).expect("encode 2 shadow layers");
+    let decoded = decode_base64_wire(&wire).expect("decode 2 shadow layers");
+    assert_eq!(decoded, layers);
+
+    // W1 seeds: empty, >8 layers, bad magic, bad version, trailing garbage, negative blur.
+    assert!(encode_base64_wire(&[]).is_err());
+    assert!(encode_base64_wire(&vec![layers[0]; 9]).is_err());
+    assert!(decode_base64_wire("").is_err());
+    assert!(decode_base64_wire("AAAA").is_err());
+    let mut bad_bytes = crate::shadow::encode_bytes(&layers).unwrap();
+    bad_bytes[0] = b'X';
+    assert!(crate::shadow::decode_bytes(&bad_bytes).is_err());
+    let mut bad_ver = crate::shadow::encode_bytes(&layers).unwrap();
+    bad_ver[4] = 99;
+    assert!(crate::shadow::decode_bytes(&bad_ver).is_err());
+    let mut bad_flags = crate::shadow::encode_bytes(&layers).unwrap();
+    bad_flags[6] = 0x02;
+    assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
 }
 
 #[test]

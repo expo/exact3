@@ -103,6 +103,58 @@ pub(super) fn in_column(
         .map(|text| Value::str(&text))
 }
 
+/// Resolve `ColorValue::Role(id)` under literal-colour Apple links (`!allow_roles`),
+/// checking fixed literal `plan.theme` role overrides first (e.g. `AccentColor` in `app.forma`,
+/// `LLP 1258.003` D3) before falling back to `roles::role_pair(id, Column::Apple)`.
+pub(super) fn resolve_role_pair(plan: &Plan, role_id: u8) -> Option<[u32; 2]> {
+    use exact_kernel_style::{style::roles, ColorValue, StyleId, StyleProps};
+    if let Some(info) = roles::role_of(role_id) {
+        if let Some(row) = plan
+            .theme
+            .iter()
+            .find(|r| r.slices.len == 0 && plan.str(r.role).eq_ignore_ascii_case(info.name))
+        {
+            if let Some(lit) = (super::THEME.colour)(plan, plan.str(row.name)) {
+                let mut patch = StyleProps::default();
+                let b = BindingsRow {
+                    kind: exact_plan::BindingKind::Style,
+                    id: StyleId::TextColor as u16,
+                    expr: exact_plan::Code { offset: 0, len: 0 },
+                    written: true,
+                };
+                if set_binding_style(&mut patch, &b, &Value::str(lit), plan).is_ok() {
+                    match patch.text_color {
+                        ColorValue::Fixed(c) => return Some([c.0, c.0]),
+                        ColorValue::LightDark(l, d) => return Some([l.0, d.0]),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    match roles::role_pair(role_id, roles::Column::Apple) {
+        ColorValue::Fixed(c) => Some([c.0, c.0]),
+        ColorValue::LightDark(l, d) => Some([l.0, d.0]),
+        _ => None,
+    }
+}
+
+/// Pack a CSS `grid-column` / `grid-row` placement (`GridPlacement`) into two `u32` words
+/// (`0 = Auto`, `(1<<30) | (line as u16)`, `(2<<30) | span`), refusing named lines (`LLP 1258.003` D3).
+fn pack_grid_placement(text: &str) -> Option<[u32; 2]> {
+    use exact_kernel_style::style::grid::{GridLine, GridPlacement};
+    let parsed = GridPlacement::parse(text)?;
+    let pack_line = |line: &GridLine| -> Option<u32> {
+        match *line {
+            GridLine::Auto => Some(0),
+            GridLine::Line(n) if n != 0 => Some((1u32 << 30) | u32::from(n as u16)),
+            GridLine::Span(n) if n != 0 => Some((2u32 << 30) | u32::from(n)),
+            _ => None,
+        }
+    };
+    Some([pack_line(&parsed.start)?, pack_line(&parsed.end)?])
+}
+
 /// The row setter's answer for one declaration, read in whatever column the process
 /// shows: only [`parse`] calls it, for a value no column decides.
 fn set(
@@ -115,6 +167,13 @@ fn set(
         style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps,
     };
     let id = K::from_bit(u32::from(binding.id))?;
+    if matches!(id, K::GridColumn | K::GridRow) {
+        if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
+            return Some(Declaration::Clear);
+        }
+        let pair = pack_grid_placement(value.as_str()?)?;
+        return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
+    }
     if matches!(id, K::Width | K::Height) {
         if let Some(word) = value.as_str().map(str::trim) {
             if word.eq_ignore_ascii_case("min-content") {
@@ -154,6 +213,17 @@ fn set(
                     colour: match s.color {
                         ColorValue::Fixed(c) => ShadowColour::Fixed(c.0),
                         ColorValue::LightDark(l, d) => ShadowColour::Pair([l.0, d.0]),
+                        ColorValue::Role(role_id) if !allow_roles => {
+                            ShadowColour::Pair(resolve_role_pair(plan, role_id)?)
+                        }
+                        ColorValue::Platform(pid) if !allow_roles => {
+                            let fb = exact_kernel_style::style::roles::platform(pid)?.fallback;
+                            match fb {
+                                ColorValue::Fixed(c) => ShadowColour::Fixed(c.0),
+                                ColorValue::LightDark(l, d) => ShadowColour::Pair([l.0, d.0]),
+                                _ => return None,
+                            }
+                        }
                         _ => return None,
                     },
                     geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
@@ -283,14 +353,14 @@ fn set(
             ColorValue::Fixed(c) => StyleValue::Color(c.0),
             ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
             ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
-            ColorValue::Role(id) => match exact_kernel_style::style::roles::role_pair(
-                id,
-                exact_kernel_style::style::roles::Column::Apple,
-            ) {
-                ColorValue::Fixed(c) => StyleValue::Color(c.0),
-                ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
-                _ => return None,
-            },
+            ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
+            ColorValue::Platform(pid) if !allow_roles => {
+                match exact_kernel_style::style::roles::platform(pid)?.fallback {
+                    ColorValue::Fixed(c) => StyleValue::Color(c.0),
+                    ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
+                    _ => return None,
+                }
+            }
             ColorValue::Wide(_) => match patch.text_color.fallback() {
                 ColorValue::Fixed(c) => StyleValue::Color(c.0),
                 ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
@@ -382,7 +452,7 @@ fn set(
 /// What a column decides, for a session in `column`: a metric the compiler names or a
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
-pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<StyleValue> {
+pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<Declaration> {
     metric_with_roles(plan, b, value, column, DEFAULT_ALLOW_ROLES)
 }
 
@@ -391,7 +461,7 @@ pub(super) fn metric_literal_colours(
     b: &BindingsRow,
     value: &Value,
     column: Column,
-) -> Option<StyleValue> {
+) -> Option<Declaration> {
     metric_with_roles(plan, b, value, column, false)
 }
 
@@ -401,14 +471,20 @@ pub(super) fn metric_with_roles(
     value: &Value,
     column: Column,
     allow_roles: bool,
-) -> Option<StyleValue> {
-    super::style_operand(exact_kernel_style::StyleId::from_bit(u32::from(b.id))?)?;
+) -> Option<Declaration> {
+    let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
+    let is_paint = super::paint::field(id.name()).is_some();
+    if !is_paint {
+        super::style_operand(id)?;
+    }
     let written = in_column(plan, b, value, column)?;
-    // Enum variants have compound Rust constructors. The metric product table
-    // contains only the scalar operands.
     match parse_with_roles(plan, b, &written, allow_roles)? {
+        d @ Declaration::Clear => Some(d),
+        d @ Declaration::Paint(_) if is_paint => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
+            | StyleValue::Points(_)
+            | StyleValue::Calc(_)
             | StyleValue::Percent(_)
             | StyleValue::Auto
             | StyleValue::Keyword(_)
@@ -417,7 +493,7 @@ pub(super) fn metric_with_roles(
             | StyleValue::Color(_)
             | StyleValue::ColorPair(_)
             | StyleValue::ColorRole(_)),
-        ) => Some(v),
+        ) => Some(Declaration::Set(v)),
         _ => None,
     }
 }

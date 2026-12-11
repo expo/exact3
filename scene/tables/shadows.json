@@ -1,0 +1,29 @@
+{
+  "magic_ascii": "EXSH",
+  "magic_bytes": [69, 88, 83, 72],
+  "version": 1,
+  "max_layers": 8,
+  "flags": {
+    "inset": 1
+  },
+  "header": {
+    "bytes": 6,
+    "fields": [
+      ["magic", "u8[4]"],
+      ["version", "u8"],
+      ["layer_count", "u8"]
+    ]
+  },
+  "layer": {
+    "bytes": 25,
+    "fields": [
+      ["flags", "u8"],
+      ["offset_x", "f32"],
+      ["offset_y", "f32"],
+      ["blur", "f32"],
+      ["spread", "f32"],
+      ["light_rgba", "u32"],
+      ["dark_rgba", "u32"]
+    ]
+  }
+}

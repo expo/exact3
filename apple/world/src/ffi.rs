@@ -703,6 +703,76 @@ pub unsafe extern "C" fn exact_world_set_suspended(handle: *mut ExactWorldHandle
     }
 }
 
+/// Reports window keyboard focus (`didResignKey` / `didBecomeKey`) so held keys
+/// release cleanly without suspending desktop rendering (`LLP 1258.000` D1).
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_set_focus(handle: *mut ExactWorldHandle, focused: bool) {
+    if let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session) {
+        session.set_focus(focused);
+    }
+}
+
+/// Enables present-time BGRA8 snapshot readback (`LLP 1258.000` D3).
+/// Compiled strictly under `--cfg exact_world_snapshot` (`P9`).
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_enable_snapshot(
+    handle: *mut ExactWorldHandle,
+    offscreen_probe: bool,
+) {
+    if let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session) {
+        session.enable_snapshot(offscreen_probe);
+    }
+}
+
+/// Copies the newest completed BGRA8 snapshot frame into `out_buf` on main without blocking
+/// (`LLP 1258.000` D3). Returns the number of bytes copied, or `0` before frame 1 completes
+/// or if `out_cap` is too small.
+///
+/// # Safety
+/// `handle` must be null or live; non-null output pointers must be writable (`out_buf` for `out_cap` bytes).
+#[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_take_snapshot(
+    handle: *mut ExactWorldHandle,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_gen: *mut u64,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return 0;
+    };
+    let Some(frame) = session.read_snapshot() else {
+        return 0;
+    };
+    if !out_w.is_null() {
+        unsafe { *out_w = frame.width };
+    }
+    if !out_h.is_null() {
+        unsafe { *out_h = frame.height };
+    }
+    if !out_gen.is_null() {
+        unsafe { *out_gen = frame.generation };
+    }
+    let len = frame.bgra8.len();
+    if out_buf.is_null() || out_cap < len || len == 0 {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(frame.bgra8.as_ptr(), out_buf, len);
+    }
+    len
+}
+
 /// Reports independent host memory and thermal pressure levels (`0..=3`) to
 /// the world's rate governor (LLP 1225.004 D2). Returns `false` if either level
 /// is out of range or the handle is null/ended.
@@ -1066,5 +1136,89 @@ mod tests {
             ends_after_a_refusal(Seed::SilentEnd),
             (false, Some("refused".into()))
         );
+    }
+
+    #[test]
+    fn set_focus_and_null_guards_succeed_without_panicking() {
+        let handle = mounted(&FIXTURE, Seed::None, None);
+        let bound = Duration::from_secs(3);
+        until(bound, || record(handle)).expect("ready");
+        unsafe {
+            exact_world_set_focus(std::ptr::null_mut(), false);
+            exact_world_set_focus(handle, false);
+            exact_world_set_focus(handle, true);
+        }
+        assert!(!unsafe { exact_world_ended(handle) });
+        close_joined(handle);
+    }
+
+    #[cfg(all(target_vendor = "apple", exact_world_snapshot))]
+    #[test]
+    fn offscreen_snapshot_captures_bgra8_frame_and_reads_on_main() {
+        let mut sides = Sides::new(Arc::new(|| {}));
+        sides.seed = Seed::None;
+        let facts = crate::view_facts([64, 64], 1.0);
+        let session =
+            WorldSession::start_row_with(&FIXTURE, AppleWindow::Standalone, facts, sides, None)
+                .unwrap();
+        let handle = Box::into_raw(Box::new(ExactWorldHandle {
+            inner: HandleInner::Live {
+                session,
+                host_layer: None,
+                _wake: Arc::new(WakeCallback {
+                    context: 0,
+                    signal: None,
+                    release: None,
+                }),
+            },
+        }));
+        let mut w = 0u32;
+        let mut h = 0u32;
+        let mut gen = 0u64;
+        // Before frame 1 completes, take_snapshot returns 0 cleanly (non-blocking).
+        assert_eq!(
+            unsafe {
+                exact_world_take_snapshot(handle, &mut w, &mut h, &mut gen, std::ptr::null_mut(), 0)
+            },
+            0
+        );
+        unsafe {
+            exact_world_enable_snapshot(handle, true);
+            exact_world_set_visible(handle, true);
+        }
+        let bound = Duration::from_secs(5);
+        let got_gen = until(bound, || {
+            let mut lw = 0u32;
+            let mut lh = 0u32;
+            let mut lgen = 0u64;
+            unsafe {
+                exact_world_take_snapshot(
+                    handle,
+                    &mut lw,
+                    &mut lh,
+                    &mut lgen,
+                    std::ptr::null_mut(),
+                    0,
+                );
+            }
+            (lgen > 0 && lw == 64 && lh == 64).then_some(lgen)
+        })
+        .expect("offscreen Metal snapshot completed");
+        assert!(got_gen >= 1);
+        let mut buf = vec![0u8; 64 * 64 * 4];
+        let copied = unsafe {
+            exact_world_take_snapshot(
+                handle,
+                &mut w,
+                &mut h,
+                &mut gen,
+                buf.as_mut_ptr(),
+                buf.len(),
+            )
+        };
+        assert_eq!(copied, 64 * 64 * 4);
+        assert_eq!((w, h), (64, 64));
+        assert!(unsafe { exact_world_frame_count(handle) } >= 1);
+        close_joined(handle);
     }
 }

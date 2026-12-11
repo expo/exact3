@@ -246,14 +246,46 @@ final class MacDialogHost {
       return
     }
 
-    if spec.kind == 3, let invoker, let invView = host.views[invoker],
-      let content = host.views[dialogId]
-    {
+    if spec.kind == 3, let content = host.views[dialogId] {
+      let anchorView = invoker.flatMap { host.views[$0] } ?? host
+      let invokerId = invoker ?? 0
       openPopovers.insert(dialogId)
       content.isHidden = false
       presentedCount += 1
-      if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
-        showAppPopover(host, dialogId, invoker, content, invView) { [weak self] closedId in
+      reportPresentedStack()
+      if ProcessInfo.processInfo.arguments.contains("--exact-background") {
+        let w = max(180, spec.width > 0 ? spec.width : 280)
+        let h = max(80, spec.height > 0 ? spec.height : 180)
+        let anchorRect =
+          anchorView === host
+          ? NSRect(
+            x: floor(max(0, (host.bounds.width - w) * 0.5)),
+            y: floor(max(0, (host.bounds.height - h) * 0.5)), width: 0, height: 0)
+          : anchorView.convert(anchorView.bounds, to: host)
+        let x = floor(max(8, min(host.bounds.width - w - 8, anchorRect.minX)))
+        let y = floor(max(8, min(host.bounds.height - h - 8, anchorRect.maxY + 6)))
+        let cardFrame = NSRect(x: x, y: y, width: w, height: h)
+        let overlay = NSView(frame: cardFrame)
+        overlay.wantsLayer = true
+        overlay.layer?.zPosition = 9_998
+        overlay.layer?.shadowColor = NSColor.black.cgColor
+        overlay.layer?.shadowOpacity = 0.22
+        overlay.layer?.shadowRadius = 12
+        overlay.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        overlay.layer?.shadowPath = CGPath(
+          roundedRect: CGRect(origin: .zero, size: cardFrame.size), cornerWidth: 10,
+          cornerHeight: 10, transform: nil)
+        content.removeFromSuperview()
+        content.isHidden = false
+        content.frame = NSRect(origin: .zero, size: cardFrame.size)
+        content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, 10)
+        content.layer?.cornerCurve = .continuous
+        content.layer?.masksToBounds = true
+        overlay.addSubview(content)
+        host.addSubview(overlay)
+        openBackgroundOverlays[dialogId] = overlay
+      } else {
+        showAppPopover(host, dialogId, invokerId, content, anchorView) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
@@ -345,8 +377,11 @@ final class MacDialogHost {
   func popoverClosedByPlatform(_ dialogId: UInt32) {
     guard openPopovers.remove(dialogId) != nil else { return }
     if let content = host?.views[dialogId] {
+      content.removeFromSuperview()
       content.isHidden = true
+      host?.addSubview(content)
     }
+    reportPresentedStack()
     notifyDialogClosed(dialogId)
   }
 
@@ -413,11 +448,22 @@ final class MacDialogHost {
       }
     }
     if hadPopover {
-      if !background, let host {
-        closeAppPopover(host, dialogId)
-      }
-      if let content = host?.views[dialogId] {
-        content.isHidden = true
+      if let overlay = openBackgroundOverlays.removeValue(forKey: dialogId) {
+        if let content = host?.views[dialogId] {
+          content.removeFromSuperview()
+          content.isHidden = true
+          host?.addSubview(content)
+        }
+        overlay.removeFromSuperview()
+      } else {
+        if !background, let host {
+          closeAppPopover(host, dialogId)
+        }
+        if let content = host?.views[dialogId] {
+          content.removeFromSuperview()
+          content.isHidden = true
+          host?.addSubview(content)
+        }
       }
     }
     if notifyClose && (hadAlert || sheetWin != nil || hadPopover) {

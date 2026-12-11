@@ -299,6 +299,12 @@ pub struct CoreLayoutDriver {
     tables: Option<Box<table::Tables>>,
     tables_before: Option<Option<Box<table::Tables>>>,
     terminal_tables: bool,
+    /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
+    native_button_sizing: bool,
+    /// Button owners whose caption subtree or style changed and need one coalesced leaf rebuild
+    /// inside `flush_at` after `TextSource` is installed.
+    dirty_buttons: BTreeSet<SlotId>,
+    dirty_buttons_before: Option<BTreeSet<SlotId>>,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<Box<unmount::Unmounting>>,
     columns: Option<templates::Columns>,
@@ -380,6 +386,7 @@ impl CoreLayoutDriver {
         self.env_before = None;
         self.covered_before = None;
         self.tables_before = None;
+        self.dirty_buttons_before = None;
         self.commit_inline();
         self.meta_saved.reclaim(self.job.arena());
         self.undo.settle();
@@ -435,6 +442,9 @@ impl CoreLayoutDriver {
         }
         if let Some(tables) = self.tables_before.take() {
             self.tables = tables;
+        }
+        if let Some(dirty_buttons) = self.dirty_buttons_before.take() {
+            self.dirty_buttons = dirty_buttons;
         }
         self.rollback_inline();
         self.undo.settle();
@@ -567,11 +577,120 @@ impl CoreLayoutDriver {
             tables: None,
             tables_before: None,
             terminal_tables: false,
+            native_button_sizing: false,
+            dirty_buttons: BTreeSet::new(),
+            dirty_buttons_before: None,
             unmounting: None,
             columns: None,
             typography: None,
             late_shaper: None,
             inline: None,
+        }
+    }
+
+    /// Walk upward from `slot` to its owning `LayoutKind::Button` ancestor (if any).
+    pub(crate) fn owning_button_slot(&self, mut slot: SlotId) -> Option<SlotId> {
+        let mut depth = 0usize;
+        while depth < 64 {
+            let meta = self.nodes.find(&slot_key(slot))?;
+            if meta.kind == LayoutKind::Button && !meta.is_caption {
+                return Some(slot);
+            }
+            slot = meta.parent?;
+            depth += 1;
+        }
+        None
+    }
+
+    /// Record a native button owner whose caption text or style changed (`LLP 1258.003` D1).
+    pub(crate) fn mark_button_dirty(&mut self, button: SlotId) {
+        if !self.native_button_sizing {
+            return;
+        }
+        if self.txn_active && self.dirty_buttons_before.is_none() {
+            self.dirty_buttons_before = Some(self.dirty_buttons.clone());
+        }
+        self.dirty_buttons.insert(button);
+    }
+
+    fn collect_button_caption(
+        &self,
+        owner: SlotId,
+        parts: &mut Vec<String>,
+        first_caption_font: &mut Option<exact_core::layout_seam::FontSize>,
+    ) {
+        for &(holder, child) in &self.captions {
+            if holder != owner {
+                continue;
+            }
+            let Some(meta) = self.nodes.find(&slot_key(child)) else {
+                continue;
+            };
+            if meta.style.display == exact_core::style_ir::Display::None {
+                continue;
+            }
+            if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+                let text = meta.text.trim();
+                if !text.is_empty() {
+                    if first_caption_font.is_none() {
+                        *first_caption_font = Some(font_size(meta.kind, &meta.style));
+                    }
+                    parts.push(text.to_owned());
+                }
+            }
+            self.collect_button_caption(child, parts, first_caption_font);
+        }
+    }
+
+    /// Coalesced once-per-flush rebuild of dirty native `LayoutKind::Button` leaves after
+    /// `TextSource` is installed (`LLP 1258.003` D1).
+    fn flush_dirty_buttons(&mut self) {
+        if !self.native_button_sizing || self.dirty_buttons.is_empty() {
+            return;
+        }
+        let buttons: Vec<SlotId> = core::mem::take(&mut self.dirty_buttons)
+            .into_iter()
+            .collect();
+        for id in buttons {
+            let Some((key, style)) = self
+                .nodes
+                .find(&slot_key(id))
+                .filter(|m| m.kind == LayoutKind::Button && !m.is_caption)
+                .and_then(|m| Some((m.key?, m.style.clone())))
+            else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            let mut caption_font = None;
+            self.collect_button_caption(id, &mut parts, &mut caption_font);
+            let joined = parts.join(" ");
+            let effective_font =
+                caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, &style));
+            // Single-source horizontal chrome in 1/64 px units: `20 * 64` = `1280` matching
+            // `Controls.swift`'s `insetX = 10 pt` per side (`0` for `appearance="none"`).
+            let chrome_x = if style.appearance == 2 { 0 } else { 20 * 64 };
+            let leaf = leaf::CoreLeaf::with_natural(
+                LayoutKind::Button,
+                DriverText::from_owned(joined),
+                None,
+                effective_font,
+                None,
+                Some(chrome_x),
+                self.measurer.clone(),
+                self.asked.clone(),
+            );
+            let cell = leaf.first_line.clone();
+            let leaf: Rc<dyn MeasureLeaf> = match self.typography {
+                Some(attach) => attach(leaf, &style),
+                None => Rc::new(leaf),
+            };
+            self.save_meta(id);
+            self.job.txn_set_leaf(key, Some(leaf));
+            if let Some(meta) = self.nodes.find_mut(&slot_key(id)) {
+                meta.first_line = Some(cell);
+                meta.leaf_stale = false;
+            }
+            self.releafed.push(id);
         }
     }
 
@@ -908,6 +1027,9 @@ impl LayoutDriver for CoreLayoutDriver {
             }
             if let Some(p) = parent {
                 self.captions_mut().push((p, id));
+                if let Some(btn) = self.owning_button_slot(p) {
+                    self.mark_button_dirty(btn);
+                }
             }
             return Ok(true);
         }
@@ -962,6 +1084,9 @@ impl LayoutDriver for CoreLayoutDriver {
                 was_abs: false,
             });
         }
+        if kind == LayoutKind::Button {
+            self.mark_button_dirty(id);
+        }
         self.table_on_mount(id, parent, kind);
         Ok(true)
     }
@@ -986,6 +1111,9 @@ impl LayoutDriver for CoreLayoutDriver {
                 list.retain(|&pair| pair != (parent, id));
                 let at = before.and_then(|b| list.iter().position(|&pair| pair == (parent, b)));
                 list.insert(at.unwrap_or(list.len()), (parent, id));
+                if let Some(btn) = self.owning_button_slot(parent) {
+                    self.mark_button_dirty(btn);
+                }
             }
             return Ok(());
         };
@@ -1035,8 +1163,12 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         };
         if meta.is_caption {
+            let dirty_btn = self.owning_button_slot(id);
             self.save_meta(id);
             self.nodes.find_mut(&slot_key(id)).unwrap().style = Rc::new(style.clone());
+            if let Some(btn) = dirty_btn {
+                self.mark_button_dirty(btn);
+            }
             return Ok(());
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
@@ -1083,6 +1215,9 @@ impl LayoutDriver for CoreLayoutDriver {
             self.releafed.push(id);
         } else {
             self.sync_inline_style(id, key, kind, style);
+        }
+        if kind == LayoutKind::Button {
+            self.mark_button_dirty(id);
         }
         self.table_on_style(id, kind);
         Ok(())
@@ -1209,6 +1344,10 @@ impl LayoutDriver for CoreLayoutDriver {
         self.apply_covered(id, covered)
     }
 
+    fn set_native_button_sizing(&mut self, enabled: bool) {
+        self.native_button_sizing = enabled;
+    }
+
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         unmounted!(self, "constrain_root");
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
@@ -1277,185 +1416,7 @@ impl LayoutDriver for CoreLayoutDriver {
     }
 }
 
-impl CoreLayoutDriver {
-    pub async fn flush_at(
-        &mut self,
-        text: &TextSource,
-        emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
-        slices: &LayoutCheckpoints,
-    ) -> Result<DriverStats, CoreFault> {
-        unmounted!(self, "flush");
-        self.poll_releases();
-        self.refresh_tables()?;
-        *self.measurer.borrow_mut() = text.clone();
-        self.summarize_measured_text(slices).await?;
-        self.asked.set(0);
-        let mut root_specs = Vec::with_capacity(self.roots.len());
-        for &slot in &self.roots {
-            slices.charge().await;
-            let Some(meta) = self.nodes.find(&slot_key(slot)) else {
-                continue;
-            };
-            let Some(viewport) = meta.viewport() else {
-                continue;
-            };
-            let space = meta.root_space().unwrap_or_default();
-            let w = LayoutUnit::from_raw(space.width);
-            let h = LayoutUnit::from_raw(space.height);
-            let cs = ConstraintSpace {
-                available: [Available::Definite(w), Available::Definite(h)],
-                percent_basis: [Some(w), Some(h)],
-                writing: self.job.tree().style(viewport).writing,
-                env: self.inline_env_revision(),
-                ..Default::default()
-            };
-            root_specs.push((viewport, cs, Solver::Block));
-        }
-        let mut res = self
-            .job
-            .txn_revalidate_roots(&root_specs, slices)
-            .await
-            .map_err(refused)?;
-        // One receipt for each root and each boundary that held: however the flush
-        // ends, the arena frees them one a step.
-        let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
-
-        let mut dirty_emit: Vec<SlotId> = core::mem::take(&mut self.releafed);
-        let mut dirty_seen = FlushMarks(NodeMarks::default(), self.job.arena().clone());
-        for index in 0..dirty_emit.len() {
-            // A replaced leaf was measured again: its first line is read anew.
-            if index % 32 == 0 {
-                slices.charge().await;
-            }
-            let slot = dirty_emit[index];
-            dirty_seen.0.insert(slot_key(slot));
-            let first = self
-                .nodes
-                .get(&slot_key(slot))
-                .and_then(|meta| meta.first_line.as_ref());
-            if let Some(first) = first.map(|cell| cell.get()) {
-                if self.nodes.find(&slot_key(slot)).unwrap().first_baseline != first {
-                    self.save_meta(slot);
-                    self.nodes.find_mut(&slot_key(slot)).unwrap().first_baseline = first;
-                }
-            }
-        }
-        let mut any_moved = false;
-        // Every removal first, of every receipt and of every layout that lost its
-        // root: a box that left one layout for another is inserted by the other's
-        // receipt, whichever comes first.
-        let removals = receipts.0.iter().flat_map(|(_, _, receipt)| &receipt.ops);
-        let removals = removals.map(|op| match *op {
-            ReceiptOp::Remove { key } => Some(key),
-            _ => None,
-        });
-        for (i, key) in res
-            .retired
-            .iter()
-            .copied()
-            .map(Some)
-            .chain(removals)
-            .enumerate()
-        {
-            if i % 32 == 0 {
-                slices.charge().await;
-            }
-            let Some(key) = key else { continue };
-            let Some(slot) = self.scene_slot(key) else {
-                continue;
-            };
-            self.save_meta(slot);
-            if let Some(meta) = self.nodes.find_mut(&slot_key(slot)) {
-                meta.participates = false;
-                meta.size = LayoutSize::default();
-                meta.placed_offset = LayoutPoint::default();
-                meta.placed_parent = None;
-                meta.baseline = LayoutUnit::ZERO;
-                meta.scroll = None;
-            }
-            self.clear_inline_lines(slot);
-            self.set_abs(slot, false);
-            if dirty_seen.0.insert(slot_key(slot)) {
-                dirty_emit.push(slot);
-            }
-        }
-        for (receipt_root, is_layout_root, receipt) in &receipts.0 {
-            let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
-            // Inserts, updates, replacements.
-            for (i, op) in receipt.ops.iter().enumerate() {
-                if i % 32 == 0 {
-                    slices.charge().await;
-                }
-                let (slot, moved) = self.apply_geometry_op(op, receipt_root, is_layout_root);
-                any_moved |= moved;
-                if let Some(slot) = slot {
-                    if dirty_seen.0.insert(slot_key(slot)) {
-                        dirty_emit.push(slot);
-                    }
-                }
-            }
-        }
-        if any_moved {
-            for (i, &slot) in self.abs_nodes.iter().enumerate() {
-                if i % 32 == 0 {
-                    slices.charge().await;
-                }
-                if dirty_seen.0.insert(slot_key(slot)) {
-                    dirty_emit.push(slot);
-                }
-            }
-        }
-        for (i, slot) in dirty_emit.into_iter().enumerate() {
-            if i % 32 == 0 {
-                slices.charge().await;
-            }
-            let offset = self.dom_offset(slot);
-            let Some(meta) = self.nodes.find(&slot_key(slot)) else {
-                continue;
-            };
-            // A box that is not laid out is published as a row begins: no frame.
-            let delta = if meta.participates {
-                LayoutDelta {
-                    id: slot,
-                    rect: Rect {
-                        x: offset.x.raw(),
-                        y: offset.y.raw(),
-                        width: meta.size.width.raw(),
-                        height: meta.size.height.raw(),
-                    },
-                    baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
-                    first_line: meta.first_baseline,
-                    participates: true,
-                    scroll: meta.scroll.as_deref().copied(),
-                }
-            } else {
-                LayoutDelta {
-                    id: slot,
-                    rect: Rect::default(),
-                    baseline: 0,
-                    first_line: 0,
-                    participates: false,
-                    scroll: None,
-                }
-            };
-            if meta.last_delta != Some(delta) {
-                self.save_meta(slot);
-                self.nodes.find_mut(&slot_key(slot)).unwrap().last_delta = Some(delta);
-                emit(delta)?;
-            }
-        }
-        Ok(DriverStats {
-            solver_work: u64::from(res.spent),
-            nodes_revalidated: u64::from(res.nodes_revalidated),
-            full_roots: u64::from(res.full_roots),
-            short_circuits: u64::from(res.short_circuits),
-            child_questions: u64::from(res.child_questions),
-            #[cfg(debug_assertions)]
-            measured_leaf_questions: u64::from(res.measured_leaf_questions),
-            host_measurements: self.asked.get(),
-        })
-    }
-}
+mod flush;
 
 impl Drop for CoreLayoutDriver {
     fn drop(&mut self) {

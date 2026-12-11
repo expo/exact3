@@ -54,7 +54,7 @@ Verbs:
   update           Move the app's toolchain pin to the qualified release.
   dev              Serve the app locally with live reload and interactive platform launch keys.
   fmt              Format a Contract source file without changing literal spelling.
-  check            Check a Contract file or emit table-generated editor syntax grammars.
+  check            Check a Contract file (and optional target host admission) or emit editor grammars.
   setup            Check host triple and Web, iOS, and Android build readiness.
   build            Build a target app or stamp an iOS development host.
   push             Publish an E4-checked signed OTA update for a distribution profile.
@@ -4012,11 +4012,12 @@ exact dev: Serve the app locally with live reload and interactive platform launc
 
 Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once]
 
-Watches the app in the current directory, serves its development web build on
-loopback HTTP with live reload, and offers single-key interactive shortcuts on
-a TTY (w web, i iOS Simulator, Shift+I pick simulator, m macOS, r rebuild,
-l logs, q quit). Pass `web`, `ios`, or `macos` to launch immediately, or
-`--once` to build once and return.
+Watches the app in the current directory and rebuilds with live reload. For
+web or iOS, serves its development web build on loopback HTTP and offers
+single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
+m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
+native macOS dev host without starting the web server unless `w` is pressed.
+Pass `--once` to build once and return.
 
 Hosts: web, ios, macos; optional (with none, serves the app interactively).
 Target: none.
@@ -4161,17 +4162,20 @@ Its result, when it passes:
 ## `check`
 
 ```text
-exact check: Check a Contract file or emit table-generated editor syntax grammars.
+exact check: Check a Contract file (and optional target host admission) or emit editor grammars.
 
-Usage: exact check [path] [--stdin-as <string>] [--stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--stdin-as <string>] [--stdin] [--grammar-textmate] [--grammar-treesitter]
 
 Runs the full multi-file Contract compiler (`parse`, `types`, `analyze`, `assert`,
 `lower`) on a Contract source file (default `app.contract`) and reports structured
 diagnostics with `exact fix`-compatible edits (LLP 1209.009 D3, LLP 1223.003 D2).
-Pass `--stdin` (optionally with `--stdin-as <path>`) to check unsaved editor text,
-or `--grammar-textmate` / `--grammar-treesitter` to emit compiler-table grammars.
+When given an optional host (`web`, `ios`, `macos`, `android`), also runs that
+host's pure target-admission check without invoking Cargo or platform SDKs
+(LLP 1258.003 D4.2). Pass `--stdin` (optionally with `--stdin-as <path>`) to check
+unsaved editor text, or `--grammar-textmate` / `--grammar-treesitter` to emit
+compiler-table grammars.
 
-Hosts: none; it takes no host.
+Hosts: web, ios, macos, android; optional (with none, serves the app interactively).
 Target: <path>, optional. Contract file to check (default app.contract).
 Arguments:
   --stdin-as <string>  optional. Virtual path for resolving relative `use` imports with `--stdin`.
@@ -4272,7 +4276,7 @@ Its result, when it passes:
 ```text
 exact build: Build a target app or stamp an iOS development host.
 
-Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack]
+Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--dmg]
 
 Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
 On iOS, `--plan` classifies stampability and native blockers in-process with
@@ -4285,16 +4289,18 @@ Target: none.
 Arguments:
   --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
   --sdk <string>  optional. iOS SDK family: device (default) or simulator.
-  --out <string>  optional. Output directory for stamped artifacts (default .exact/build/ios/<sdk>).
+  --out <string>  optional. Output directory for built or stamped artifacts.
   --host-pack <string>  optional. Path to an unpacked prebuilt iOS host pack directory.
   --bundle-id <string>  optional. Override CFBundleIdentifier without mutating app.json.
   --version <string>  optional. Override CFBundleShortVersionString without mutating app.json.
   --build-number <string>  optional. Override CFBundleVersion without mutating app.json.
+  --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
 Flags:
   --release                   Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols).
   --plan                      Classify stampability, target host template, and native blockers without building or downloading hosts.
   --unsigned                  Emit an unsigned .app bundle and entitlements.plist without running codesign.
   --allow-unpinned-host-pack  Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
+  --dmg                       Package a macOS --release .app bundle into a UDZO .dmg image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
@@ -4338,6 +4344,24 @@ Its result, when it passes:
         "null"
       ]
     },
+    "dmg": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "dmg_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "dsym_archive": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "entitlements": {
       "type": [
         "string",
@@ -4358,6 +4382,12 @@ Its result, when it passes:
     },
     "grants": {
       "type": "array"
+    },
+    "hardened_runtime": {
+      "type": [
+        "boolean",
+        "null"
+      ]
     },
     "host": {
       "type": [
