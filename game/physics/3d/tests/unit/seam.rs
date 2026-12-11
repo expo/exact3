@@ -217,14 +217,16 @@ fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
 fn a_split_crease_keeps_the_entry_through_its_vertex() {
     for split in [Split::None, Split::Crease] {
         let mesh = flat_fold(Some(0.125), split);
-        for (travel, enters) in [
-            (V::new(-0.5, -0.09375, 0.), true),
-            (V::new(-0.5, -0.125, 0.), true),
-            (V::new(-0.5, -0.125, 4.), false), // grazes the corner
+        for (z, travel, enters) in [
+            (0., V::new(-0.5, -0.09375, 0.), true),
+            (0.2, V::new(-0.5, -0.09375, -0.4), true),
+            (-0.2, V::new(-0.5, -0.09375, 0.4), true),
+            (0., V::new(-0.5, -0.125, 0.), true),
+            (0., V::new(-0.5, -0.125, 4.), false), // grazes the corner
         ] {
             let (p, _) = approach(
                 &mesh,
-                V::new(0.5, 0.1875, 0.),
+                V::new(0.5, 0.1875, z),
                 V::X,
                 (0.125, 0.25),
                 travel,
@@ -233,6 +235,27 @@ fn a_split_crease_keeps_the_entry_through_its_vertex() {
             let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
             assert_eq!(face, enters, "{split:?} {travel:?}");
         }
+    }
+}
+
+/// The leading end reaches the band on the diagonal of two coplanar
+/// triangles. Clipping either winding has to give the same crossing time.
+#[test]
+fn the_contact_band_has_no_gap_at_an_internal_edge() {
+    for split in [Split::None, Split::Face] {
+        let mesh = flat_fold(Some(0.125), split);
+        let (p, _) = approach(
+            &mesh,
+            V::new(0.5, 0.1875, -0.53),
+            V::X,
+            (0.125, 0.25),
+            V::new(-0.38, -0.07666667, 0.),
+            false,
+        );
+        assert!(
+            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
+            "{split:?}"
+        );
     }
 }
 

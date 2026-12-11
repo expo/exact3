@@ -642,19 +642,32 @@ impl Crossing {
     }
 
     fn visit(&mut self, m: &TriMesh3D, i: usize, tri: [V; 3], normal: V) {
-        let mut times = [None; 3];
+        // Orient each edge about the same path point in binary64. Reversing
+        // a shared edge negates both areas exactly, so the two triangles
+        // agree on the crossing time. Round only the final ratio.
+        let vertices = tri.map(Point::from);
+        let path = self.path.map(Point::from);
+        let n = Point::from(normal);
+        let mut times = [Some(0.); 3];
         let (mut enter, mut leave, mut edge) = (0.0f32, 1.0f32, 0);
         for j in 0..3 {
-            let inward = normal.cross(tri[(j + 1) % 3] - tri[j]);
-            let sides = self.path.map(|p| inward.dot(p - tri[j]));
-            let mut interval = [0., 1.];
-            rounded::clip_interval(&mut interval, sides);
-            times[j] = (sides != [0., 0.]).then_some(interval[0]);
-            if interval[0] > enter {
-                enter = interval[0];
-                edge = j;
+            let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
+            let [from, to] = path.map(|p| n.dot((a - p).cross(b - p)));
+            if from < 0. && to < 0. {
+                return;
             }
-            leave = leave.min(interval[1]);
+            if from < 0. {
+                let t = (from / (from - to)) as f32;
+                times[j] = Some(t);
+                if t > enter {
+                    enter = t;
+                    edge = j;
+                }
+            } else if to < 0. {
+                leave = leave.min((from / (from - to)) as f32);
+            } else if from == 0. && to == 0. {
+                times[j] = None;
+            }
             if enter >= leave {
                 return;
             }
