@@ -25,6 +25,7 @@ void *exact_session_create_in_app(void *, uint64_t, bool, bool, float, float, fl
 void exact_session_set_webpage_origin(void *, const uint8_t *, size_t);
 void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
+int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
 uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);

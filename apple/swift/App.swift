@@ -387,6 +387,16 @@ final class ScreenController: LaunchScreen {
         sceneHit(self, point, event)
       }
     #endif
+    #if NAVIGATION
+      override func layoutSubviews() {
+        super.layoutSubviews()
+        if let host { sceneContentDidLayoutHook(host, self) }
+      }
+      override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        if let host { sceneContentDidLayoutHook(host, self) }
+      }
+    #endif
     override var accessibilityElements: [Any]? {
       get {
         #if ALERTS
@@ -425,3 +435,5 @@ private func ensureSharedExactApp<T: UIResponder>(
 private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMutableRawPointer?) {}
 @inline(__always)
 private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }
+@inline(__always)
+private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}

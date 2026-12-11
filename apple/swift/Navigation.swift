@@ -1,6 +1,6 @@
 import UIKit
 
-extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationControllerDelegate {
+extension SessionView: UINavigationControllerDelegate, UISheetPresentationControllerDelegate {
   /// The outlet whose top controller sets the viewport: the first in the scene's order
   /// that has a stack. An outlet's id says which node it is and never which outlet comes
   /// first.
@@ -269,6 +269,64 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     modals.present(
       desired.map { (group: $0.group, outlet: $0.outlet) }, above: modalPresenter(), make: make,
       retry: { [weak self] in self?.presentWaitingModals() })
+    scheduleModalBoundsSyncHook(self)
+  }
+  func sceneContentDidLayout(_ content: SceneContent) {
+    let node = UInt32(clamping: content.tag)
+    guard let entry = entryByNode[node], entry.modal_group != 0,
+      entry.presentation != ScenePresentation.fullscreen.rawValue,
+      modals.navigation[entry.modal_group] != nil
+    else { return }
+    let size = entryContent(entry).size
+    guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+      modals.reportedBounds[entry.modal_group] != size
+    else { return }
+    scheduleModalBoundsSyncHook(self)
+  }
+  func sheetPresentationControllerDidChangeSelectedDetentIdentifier(
+    _ sheetPresentationController: UISheetPresentationController
+  ) {
+    if modalGroup(for: sheetPresentationController) != nil { scheduleModalBoundsSyncHook(self) }
+  }
+  func scheduleModalBoundsSync() {
+    guard !modals.navigation.isEmpty, !modals.boundsUpdatePending else { return }
+    modals.boundsUpdatePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.modals.boundsUpdatePending = false
+      self.syncModalContainerBounds()
+    }
+  }
+  func syncModalContainerBounds() {
+    guard let session else { return }
+    var changedGroups: [UInt32] = []
+    var failure: String?
+    for item in modalEntryGroups() {
+      guard item.presentation != .fullscreen,
+        let nav = modals.navigation[item.group], nav.viewIfLoaded?.window != nil,
+        !nav.isBeingDismissed,
+        let top = item.entries.last, let c = controllers[top.visit], c.isViewLoaded
+      else { continue }
+      let size = entryContent(top).size
+      guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+        modals.reportedBounds[item.group] != size
+      else { continue }
+      let status = exact_session_set_modal_bounds(
+        session, item.group, Float(size.width), Float(size.height))
+      if status < 0 {
+        failure = sessionError()
+        break
+      }
+      modals.reportedBounds[item.group] = size
+      if status > 0 { changedGroups.append(item.group) }
+    }
+    if !changedGroups.isEmpty {
+      take()
+      for group in changedGroups {
+        modals.navigation[group]?.sheetPresentationController?.invalidateDetents()
+      }
+    }
+    if let failure { refuse(failure) }
   }
   /// Presents the snapshot's modal groups UIKit has not presented in their place: after a
   /// presenter's transition ends or its view enters a window.
@@ -301,6 +359,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     let rootVisit = rows.first?.visit ?? (group > 0 ? UInt64(group - 1) : 0)
     modals.navigation.removeValue(forKey: group)
     modals.order.removeAll { $0 == group }
+    modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
     if !installing { postBack(outlet, dismissModal: (rootVisit, UInt32(max(1, rows.count)))) }
   }
@@ -769,6 +828,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
 private func tabBarOwnsOutletHook<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always)
 private func layoutTabBarHostHook<T: UIView>(_: T) {}
+@inline(__always)
+private func scheduleModalBoundsSyncHook<T: UIView>(_: T) {}
 
 #if BACK_GUARDS
   private final class GuardedNavigationController: UINavigationController {

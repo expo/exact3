@@ -421,3 +421,31 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
     assert!(!crate::selection::textarea(&single));
     assert!(crate::selection::native(&single, "Field"));
 }
+
+#[test]
+fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
+    let push_only = contract::compile(
+        "routes nav\n  home \"/\" Home\n    detail \"/detail\" Detail\n  notfound NotFound\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Detail\n  view\n    text \"Detail\"\ncomponent NotFound\n  view\n    text \"404\"\n",
+    )
+    .unwrap();
+    let mut push_hooks = SwiftHooks::default();
+    push_hooks.configure_window_hosts(&push_only, true, false, false, false, false);
+    assert!(!push_hooks.modal_sheets);
+    let mut push_out = String::new();
+    push_hooks.emit(&mut push_out);
+    assert!(!push_out.contains("func sceneContentDidLayoutHook("));
+    assert!(!push_out.contains("func scheduleModalBoundsSyncHook("));
+
+    let with_sheet = contract::compile(
+        "routes nav\n  home \"/\" Home\n    edit \"/edit\" modal Edit\n  notfound NotFound\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Edit\n  view\n    text \"Edit\"\ncomponent NotFound\n  view\n    text \"404\"\n",
+    )
+    .unwrap();
+    let mut sheet_hooks = SwiftHooks::default();
+    sheet_hooks.configure_window_hosts(&with_sheet, true, false, false, false, false);
+    assert!(sheet_hooks.modal_sheets);
+    let mut sheet_out = String::new();
+    sheet_hooks.emit(&mut sheet_out);
+    assert!(sheet_out
+        .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
+    assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
+}

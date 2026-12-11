@@ -32,6 +32,69 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(), exact_core::CoreVerdict> {
         self.core.resize_roots(roots, space)
     }
+    /// Set or clear host-reported container bounds (in points) for a presented modal group
+    /// (`modal_group != 0`), re-applying modal pane layout constraints in one turn (`P1`).
+    /// Passing `None` clears the override and restores authored pane styles.
+    /// Returns `Err(CoreVerdict::Refused(InvalidPlan))` when `bounds` are not representable as
+    /// positive layout constraints (`P13`), and rolls back pane bookkeeping on turn refusal.
+    pub fn set_modal_container_bounds(
+        &mut self,
+        modal_group: u32,
+        bounds: Option<(f32, f32)>,
+    ) -> Result<bool, exact_core::CoreVerdict> {
+        if modal_group == 0 || self.plan.router.is_none() {
+            return Ok(false);
+        }
+        let next = match bounds {
+            Some((w, h)) => {
+                let Some(c) = Constraints::from_points(w, h) else {
+                    return Err(exact_core::CoreVerdict::Refused(
+                        exact_core::RefusalCause::Fault(exact_core::CoreFault::InvalidPlan),
+                    ));
+                };
+                if c.width <= 0 || c.height <= 0 {
+                    return Err(exact_core::CoreVerdict::Refused(
+                        exact_core::RefusalCause::Fault(exact_core::CoreFault::InvalidPlan),
+                    ));
+                }
+                Some((c.width, c.height))
+            }
+            None => None,
+        };
+        let Some(state) = self.state.as_mut() else {
+            return Ok(false);
+        };
+        let prev_entry = state
+            .split_saved_styles
+            .modal_bounds
+            .get(&modal_group)
+            .copied();
+        if prev_entry == next {
+            return Ok(false);
+        }
+        let snapshot = state.split_saved_styles.clone();
+        match next {
+            Some(pair) => {
+                state
+                    .split_saved_styles
+                    .modal_bounds
+                    .insert(modal_group, pair);
+            }
+            None => {
+                state.split_saved_styles.modal_bounds.remove(&modal_group);
+            }
+        }
+        let geom = state.split_geometry.unwrap_or_default();
+        let plan = &self.plan;
+        let result = self
+            .core
+            .turn(|turn| super::splits::apply_column_styles(plan, state, None, turn, geom));
+        if result.is_err() {
+            state.split_saved_styles = snapshot;
+            return result.map(|()| false);
+        }
+        Ok(true)
+    }
     /// Constrain every root to a new viewport at a new body font in one layout turn.
     pub fn resize_session(
         &mut self,
@@ -78,7 +141,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .try_for_each(|&id| turn.constrain_root(id, space))
         };
         let next_width_px = u32::try_from((space.width / 64).max(0)).unwrap_or(0);
-        let prev_split_geom = if !self.plan.route_splits.is_empty() {
+        let prev_split_geom = if self.plan.router.is_some() {
             self.state.as_mut().and_then(|s| {
                 let prev = s.split_geometry?;
                 let next_geom = match prev.hinge {
@@ -111,6 +174,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(previous) = previous else {
             let plan = &self.plan;
             let mut state_ref = self.state.as_mut();
+            let pane_before = prev_split_geom
+                .as_ref()
+                .and_then(|_| state_ref.as_deref().map(|s| s.split_saved_styles.clone()));
             let result = self
                 .core
                 .turn(|turn| {
@@ -126,6 +192,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if result.is_err() {
                 if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
                     state.split_geometry = Some(prev);
+                    if let Some(saved) = pane_before {
+                        state.split_saved_styles = saved;
+                    }
                 }
             }
             return result;
@@ -183,7 +252,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .iter()
                 .try_for_each(|&id| turn.constrain_root(id, space))
         };
-        let prev_split_geom = if !self.plan.route_splits.is_empty() {
+        let prev_split_geom = if self.plan.router.is_some() {
             split_geom.and_then(|next_geom| {
                 let state = self.state.as_mut()?;
                 let prev = state.split_geometry.replace(next_geom);
@@ -203,6 +272,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(previous) = previous else {
             let plan = &self.plan;
             let mut state_ref = self.state.as_mut();
+            let pane_before = prev_split_geom
+                .as_ref()
+                .and_then(|_| state_ref.as_deref().map(|s| s.split_saved_styles.clone()));
             let result = self
                 .core
                 .turn(|turn| {
@@ -218,6 +290,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if result.is_err() {
                 if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
                     state.split_geometry = prev;
+                    if let Some(saved) = pane_before {
+                        state.split_saved_styles = saved;
+                    }
                 }
             }
             return result;

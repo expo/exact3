@@ -139,7 +139,7 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     .unwrap();
     assert!(publication::supports_multiple_scenes(&multi_plan));
     let mut split_hooks = swift_hooks::SwiftHooks::default();
-    split_hooks.configure_window_hosts(&multi_plan, true, true, false, false);
+    split_hooks.configure_window_hosts(&multi_plan, true, true, false, false, false);
     let emitted = emit(split_hooks);
     assert!(emitted.contains("exact_session_create_in_app"));
     assert!(emitted.contains("WeakSessionBox"));

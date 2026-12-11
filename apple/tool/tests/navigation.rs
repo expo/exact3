@@ -1,6 +1,8 @@
 //! Route input, native navigation chrome and safe-area viewport selection.
 #[path = "hourly/mod.rs"]
 mod hourly;
+#[path = "navigation/modal_sheet_bounds.rs"]
+mod modal_sheet_bounds;
 use exact_apple_tool::{
     build::{self, Options, Product},
     root,

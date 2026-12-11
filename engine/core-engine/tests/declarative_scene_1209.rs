@@ -761,3 +761,473 @@ component NoteDetail:
     // New Visit 3 has fresh empty draft (Visit 1's "Draft 1" was retired)!
     assert_eq!(text_of(&mut engine, "note-draft-3"), "");
 }
+
+#[test]
+fn modal_container_bounds_lay_out_sheet_subtree_at_sheet_size_without_shrinking_document() {
+    let src = r#"
+routes nav
+  home "/" Home
+    edit "/edit" modal detents="92%,large" EditPlan
+      step2 "/edit/step2" StepTwo
+  notfound NotFound
+
+component App
+  action openEdit
+    nav = push(nav, "/edit")
+  view
+    column width="100%" height="100%"
+      button "Open Edit" press=openEdit testId="open-edit"
+      outlet
+
+component Home
+  view
+    column width="100%" testId="home-root"
+      text "Home Screen"
+
+component EditPlan
+  action nextStep
+    nav = push(nav, "/edit/step2")
+  view
+    column width="100%" height="100%" testId="sheet-root"
+      row width="100%" justify-content="space-between" testId="sheet-bar"
+        text "This Week" testId="sheet-title"
+        button "Done" press=nextStep testId="sheet-done"
+
+component StepTwo
+  view
+    column width="100%" height="100%" testId="step2-root"
+      text "Step Two"
+
+component NotFound
+  view
+    text "404"
+"#;
+
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    // Unfolded Duo / regular-width viewport: 951x669.
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 951.0,
+            height: 669.0,
+            font: 16.0,
+        },
+        platform: Box::new(Measured),
+        column: Column::Web,
+    };
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    assert_eq!(engine.open("/").unwrap(), "/");
+    let r0 = engine.take_revision().unwrap().expect("initial revision");
+    ack(&mut engine, &r0);
+
+    let find = |eng: &mut CoreEngine, id: &str| match eng
+        .sync(Question::Find { test_id: id.into() })
+        .unwrap()
+    {
+        Answered::Node(Some(n)) => n,
+        other => panic!("expected node for {id:?}, got {other:?}"),
+    };
+
+    // Open modal sheet `/edit`.
+    let open_btn = find(&mut engine, "open-edit");
+    assert_eq!(
+        engine.post(Event::Press { node: open_btn }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine
+        .take_revision()
+        .unwrap()
+        .expect("modal open revision");
+    let sheet_entry = r1
+        .entries
+        .iter()
+        .find(|e| e.modal_group != 0)
+        .copied()
+        .expect("modal sheet entry");
+    let modal_group = sheet_entry.modal_group;
+    let sheet_root_id = find(&mut engine, "sheet-root");
+    let sheet_done_id = find(&mut engine, "sheet-done");
+    let home_root_id = find(&mut engine, "home-root");
+    let find_node = |rev: &exact_engine_api::Revision, id: u32| {
+        rev.nodes.iter().find(|n| n.node == id).copied()
+    };
+    let before_sheet = find_node(&r1, sheet_root_id).expect("sheet root in r1");
+    assert_eq!(
+        before_sheet.width, 951.0,
+        "before sheet container reports bounds, modal lays out at full viewport width"
+    );
+    ack(&mut engine, &r1);
+
+    // Host reports UIKit .pageSheet container bounds: 653x385.
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 653.0, 385.0),
+        Verdict::Accepted
+    );
+    let r2 = engine
+        .take_revision()
+        .unwrap()
+        .expect("modal bounds revision");
+    let after_sheet = find_node(&r2, sheet_root_id).expect("sheet root updated in r2");
+    assert_eq!(after_sheet.width, 653.0);
+    assert_eq!(after_sheet.height, 385.0);
+    let after_done = find_node(&r2, sheet_done_id).expect("trailing button updated in r2");
+    assert!(
+        after_done.x + after_done.width <= 653.5,
+        "trailing control must fit inside 653pt sheet width, got x={} w={}",
+        after_done.x,
+        after_done.width
+    );
+    // Underlying document viewport / home route must remain untouched (P1: no full-viewport resize).
+    assert!(
+        find_node(&r2, home_root_id).is_none(),
+        "setting modal sheet bounds must not relayout the underlying home route"
+    );
+    ack(&mut engine, &r2);
+
+    // P1: repeating the same modal bounds is a no-op (Verdict::Idle, no revision).
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 653.0, 385.0),
+        Verdict::Idle
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+
+    // Detent drag updates live container height (653x615) and relayouts modal subtree.
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 653.0, 615.0),
+        Verdict::Accepted
+    );
+    let r3 = engine
+        .take_revision()
+        .unwrap()
+        .expect("detent drag revision");
+    let dragged_sheet = find_node(&r3, sheet_root_id).expect("sheet root updated on detent drag");
+    assert_eq!(dragged_sheet.width, 653.0);
+    assert_eq!(dragged_sheet.height, 615.0);
+    ack(&mut engine, &r3);
+
+    // Pushing a second route inside the same modal group inherits the group's sheet bounds
+    // immediately inside the navigation settlement turn (no second layout pass).
+    assert_eq!(
+        engine.post(Event::Press {
+            node: sheet_done_id
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r4 = engine
+        .take_revision()
+        .unwrap()
+        .expect("step2 push revision");
+    let step2_id = find(&mut engine, "step2-root");
+    let step2_node = find_node(&r4, step2_id).expect("step2 root in r4");
+    assert_eq!(step2_node.width, 653.0);
+    assert_eq!(step2_node.height, 615.0);
+    ack(&mut engine, &r4);
+
+    // Invalid or unrepresentable bounds are refused (P13).
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, -10.0, 385.0),
+        Verdict::AppRefused
+    );
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 0.001, 385.0),
+        Verdict::AppRefused
+    );
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, f32::MAX, 385.0),
+        Verdict::AppRefused
+    );
+
+    // Ordering behind earlier posted input: posting DismissModal without running first,
+    // then calling set_modal_container_bounds must drain the dismiss first and become Idle.
+    assert_eq!(
+        engine.post(Event::DismissModal {
+            modal_root_visit: sheet_entry.visit
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 500.0, 300.0),
+        Verdict::Idle,
+        "modal resize must drain earlier posted dismiss before applying bounds"
+    );
+    let r5 = engine.take_revision().unwrap().expect("dismiss revision");
+    assert!(r5.entries.iter().all(|e| e.modal_group == 0));
+    ack(&mut engine, &r5);
+    assert_eq!(
+        engine.set_modal_container_bounds(modal_group, 0.0, 0.0),
+        Verdict::Idle,
+        "dismissing the modal group must prune its stored container bounds"
+    );
+}
+
+#[test]
+fn fit_content_detent_keeps_intrinsic_height_and_modal_on_compact_restores_styles_on_widen() {
+    let src = r#"
+routes nav
+  home "/" Home
+    fit "/fit" modal detents="fit-content,large" FitSheet
+    inspector "/inspect" modal-on-compact Inspector
+  notfound NotFound
+
+component App
+  action openFit
+    nav = push(nav, "/fit")
+  action openInspector
+    nav = push(nav, "/inspect")
+  view
+    column width="100%" height="100%"
+      button "Open Fit" press=openFit testId="open-fit"
+      button "Open Inspector" press=openInspector testId="open-inspect"
+      outlet
+
+component Home
+  view
+    text "Home"
+
+component FitSheet
+  view
+    column width="100%" testId="fit-root"
+      view width="100%" height=140
+        text "Compact content"
+
+component Inspector
+  view
+    column width="100%" height="100%" testId="inspect-root"
+      text "Inspector"
+
+component NotFound
+  view
+    text "404"
+"#;
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(Measured),
+        column: Column::Web,
+    };
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    assert_eq!(engine.open("/").unwrap(), "/");
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+
+    let find = |eng: &mut CoreEngine, id: &str| match eng
+        .sync(Question::Find { test_id: id.into() })
+        .unwrap()
+    {
+        Answered::Node(Some(n)) => n,
+        other => panic!("expected node for {id:?}, got {other:?}"),
+    };
+    let find_node = |rev: &exact_engine_api::Revision, id: u32| {
+        rev.nodes.iter().find(|n| n.node == id).copied()
+    };
+
+    // 1. Fit-content sheet: reporting large container bounds (320x700) constrains width to 320
+    //    but leaves intrinsic content height (~140) intact so fit-content detent never locks to 700.
+    let fit_btn = find(&mut engine, "open-fit");
+    assert_eq!(engine.post(Event::Press { node: fit_btn }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    let fit_entry = r1
+        .entries
+        .iter()
+        .find(|e| e.modal_group != 0)
+        .copied()
+        .unwrap();
+    let fit_root = find(&mut engine, "fit-root");
+    ack(&mut engine, &r1);
+
+    assert_eq!(
+        engine.set_modal_container_bounds(fit_entry.modal_group, 320.0, 700.0),
+        Verdict::Accepted
+    );
+    let r2 = engine.take_revision().unwrap().unwrap();
+    let fit_node = find_node(&r2, fit_root).expect("fit root updated");
+    assert_eq!(fit_node.width, 320.0);
+    assert!(
+        fit_node.height < 200.0,
+        "fit-content sheet must retain intrinsic content height (~140), not large container height 700; got {}",
+        fit_node.height
+    );
+    ack(&mut engine, &r2);
+    assert_eq!(engine.dismiss_modal(fit_entry.visit), Verdict::Accepted);
+    let r3 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r3);
+
+    // 2. ModalOnCompact: sheet at compact width (390) accepts modal bounds (360x420); widening
+    //    to regular tablet width (900 >= 600) re-projects to Push and restores full 900pt width.
+    let insp_btn = find(&mut engine, "open-inspect");
+    assert_eq!(
+        engine.post(Event::Press { node: insp_btn }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r4 = engine.take_revision().unwrap().unwrap();
+    let insp_entry = r4
+        .entries
+        .iter()
+        .find(|e| e.modal_group != 0)
+        .copied()
+        .unwrap();
+    let insp_root = find(&mut engine, "inspect-root");
+    ack(&mut engine, &r4);
+
+    assert_eq!(
+        engine.set_modal_container_bounds(insp_entry.modal_group, 360.0, 420.0),
+        Verdict::Accepted
+    );
+    let r5 = engine.take_revision().unwrap().unwrap();
+    let insp_sheet = find_node(&r5, insp_root).expect("inspector at sheet bounds");
+    assert_eq!(insp_sheet.width, 360.0);
+    assert_eq!(insp_sheet.height, 420.0);
+    ack(&mut engine, &r5);
+
+    assert_eq!(
+        engine.resize(Viewport {
+            width: 900.0,
+            height: 700.0,
+            font: 16.0,
+        }),
+        Verdict::Accepted
+    );
+    let r6 = engine.take_revision().unwrap().unwrap();
+    assert!(r6.entries.iter().all(|e| e.modal_group == 0));
+    let insp_push = find_node(&r6, insp_root).expect("inspector restored at regular width");
+    assert_eq!(
+        insp_push.width, 900.0,
+        "ModalOnCompact widening to Push must restore full width instead of keeping 360pt sheet width"
+    );
+    ack(&mut engine, &r6);
+}
+
+#[test]
+fn sheet_bounds_survive_reactive_root_style_update_and_restore_vertical_style_in_split_column() {
+    let src = r#"
+routes nav
+  inbox "/" split Inbox width=280 minWidth=600 empty=Empty
+    item "/item" Item
+    inspector "/inspect" modal-on-compact Inspector
+  notfound NotFound
+
+component App
+  action openInspector
+    nav = push(nav, "/inspect")
+  view
+    column width="100%" height="100%"
+      button "Open" press=openInspector testId="open-insp"
+      outlet
+
+component Inbox
+  view
+    column width="100%" height="100%"
+      text "Inbox"
+
+component Item
+  view
+    text "Item"
+
+component Empty
+  view
+    text "Empty"
+
+component Inspector
+  state wide = false
+  action toggle
+    wide = !wide
+  view
+    column width=(wide ? "95%" : "100%") height=(wide ? "90%" : "100%") testId="insp-root"
+      button "Toggle" press=toggle testId="insp-toggle"
+
+component NotFound
+  view
+    text "404"
+"#;
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(Measured),
+        column: Column::Web,
+    };
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    assert_eq!(engine.open("/").unwrap(), "/");
+    let r0 = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &r0);
+
+    let find = |eng: &mut CoreEngine, id: &str| match eng
+        .sync(Question::Find { test_id: id.into() })
+        .unwrap()
+    {
+        Answered::Node(Some(n)) => n,
+        other => panic!("expected node for {id:?}, got {other:?}"),
+    };
+    let find_node = |rev: &exact_engine_api::Revision, id: u32| {
+        rev.nodes.iter().find(|n| n.node == id).copied()
+    };
+
+    let open = find(&mut engine, "open-insp");
+    assert_eq!(engine.post(Event::Press { node: open }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let r1 = engine.take_revision().unwrap().unwrap();
+    let entry = r1
+        .entries
+        .iter()
+        .find(|e| e.modal_group != 0)
+        .copied()
+        .unwrap();
+    let insp_root = find(&mut engine, "insp-root");
+    ack(&mut engine, &r1);
+
+    // Apply compact sheet bounds (350x400).
+    assert_eq!(
+        engine.set_modal_container_bounds(entry.modal_group, 350.0, 400.0),
+        Verdict::Accepted
+    );
+    let r2 = engine.take_revision().unwrap().unwrap();
+    let n2 = find_node(&r2, insp_root).unwrap();
+    assert_eq!((n2.width, n2.height), (350.0, 400.0));
+    ack(&mut engine, &r2);
+
+    // Reactive state update writes bound width/height on the keyed route root:
+    // sheet override must stay in force (350x400), not revert to 95%/90% of 390x844!
+    let toggle = find(&mut engine, "insp-toggle");
+    assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    if let Some(r3) = engine.take_revision().unwrap() {
+        if let Some(n3) = find_node(&r3, insp_root) {
+            assert_eq!(
+                (n3.width, n3.height),
+                (350.0, 400.0),
+                "reactive root style update must not clobber sheet bounds"
+            );
+        }
+        ack(&mut engine, &r3);
+    }
+
+    // Widen to 900x700 so modal-on-compact transitions directly from sheet (350x400) to
+    // split column 1 (width = 900 - 280 = 620, height restored from latest authored 90% = 630, NOT stuck at 400!).
+    assert_eq!(
+        engine.resize(Viewport {
+            width: 900.0,
+            height: 700.0,
+            font: 16.0,
+        }),
+        Verdict::Accepted
+    );
+    let r4 = engine.take_revision().unwrap().unwrap();
+    let n4 = find_node(&r4, insp_root).expect("inspector laid out in split column 1");
+    assert_eq!(n4.width, 620.0);
+    assert!(
+        n4.height > 550.0,
+        "sheet -> split-column transition must restore vertical style instead of keeping 400pt sheet height; got {}",
+        n4.height
+    );
+    ack(&mut engine, &r4);
+}

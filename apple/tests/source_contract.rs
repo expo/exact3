@@ -461,9 +461,10 @@ fn origin_startup_has_the_next_swift_ceiling_without_applier_credit() {
     let table = include_str!("../ratchets.toml");
     let limits: toml::Value = toml::from_str(table).unwrap();
     assert!(limits["swift_lines"].as_integer().unwrap() >= 9500);
-    // LLP 1245.000 S2 + LLP 1042/1053/1059/1250: revision-applying Swift stays honestly counted in
-    // applier_lines (not NON_APPLIER), taking the planned +500 step 8,500 -> 9,000.
-    assert_eq!(limits["applier_lines"].as_integer(), Some(9000));
+    // LLP 1245.000 S2 + LLP 1042/1053/1059/1250 + native chrome/dialog/label/modal-sheet fixes:
+    // revision-applying Swift stays honestly counted in applier_lines (not NON_APPLIER), taking
+    // the planned +500 step 9,000 -> 9,500.
+    assert_eq!(limits["applier_lines"].as_integer(), Some(9500));
     assert!(NON_APPLIER.contains(&"OriginStartup.swift"));
     assert!(!NON_APPLIER.contains(&"TextArea.swift"));
 }

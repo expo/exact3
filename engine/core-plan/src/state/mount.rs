@@ -240,7 +240,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         now_ms,
         routes,
         router: check,
-        split_geometry: (!p.route_splits.is_empty()).then_some(split_geom),
+        split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
         theme: links.theme,
         columns: links.selected_columns::<SELECT>(),

@@ -355,6 +355,7 @@ grow = [
   [18, "Key exact-schema kernel/tables/scale-measured.md in apple/tool/src/build/catalogue_inputs.rs, admit TextInput fixed overflow_wrap in apple/tool/src/selection.rs, and fail closed on unadmitted plans in apple/tool/src/build.rs (P13)."],
   [175, "Export build_target_dynamic_core_archive, build_target_origin_archive, build_target_world_archive, and captured image_sizes in apple/{tool,inputs,src} for macOS host reuse (P11, LLP 1252)."],
   [74, "Clear UILabel attributedText, TypographyApplied cache, and rounded layer clipping on recycle and before textAlignment/lineBreakMode/plain-text updates across apple/swift/{RowRecycle,Typography,TextStyle,Button,Href,Style}.swift with generated Links.swift hooks."],
+  [153, "Propagate live UIKit .pageSheet container bounds via exact_session_set_modal_bounds from SceneContent layout, modal chrome, and detent changes through sheet-selected Links.swift hooks across apple/{include,src,swift,tool}."],
 ]
 
 [[piece]]
@@ -548,6 +549,7 @@ grow = [
   [8, "Add plan_uses_color_scheme and --has-color-scheme CLI check in engine/core-link so Android hybrid enables exact_scene_admission only when a plan declares color-scheme."],
   [146, "Emit Table::ChromeItem rows with length-prefixed specs, ancestor outlet navigationBack resolution, modal-stack pushed tracking, commandfor/popovertarget opens detection, and multi-text label joining in engine/core-engine."],
   [12, "Gate structural row-pair emission on self.view.row_pairs.is_some() in engine/core-engine/src/publish.rs, and support StyleValue::Rem and -exact-hairline in engine/core/src/style_ir/."],
+  [196, "Support per-modal-group host container bounds (set_modal_container_bounds) with fit-content height preservation, reactive root style tracking, split-column restoration, input draining, and transactional pane-style rollback in engine/core-plan and engine/core-engine."],
 ]
 
 [[piece]]

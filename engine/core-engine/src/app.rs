@@ -350,6 +350,54 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: crate::DataPath,
 {
+    /// Set or clear host-reported container bounds (in points) for a presented modal group
+    /// (`modal_group != 0`), laying out that modal route subtree inside its sheet container
+    /// without resizing the underlying document viewport (`P1`). Passing `(0.0, 0.0)` clears
+    /// the override and restores authored pane sizing.
+    pub fn set_modal_container_bounds(
+        &mut self,
+        modal_group: u32,
+        width: f32,
+        height: f32,
+    ) -> exact_engine_api::Verdict {
+        use exact_engine_api::Verdict;
+        if !ROUTES || modal_group == 0 {
+            return Verdict::Idle;
+        }
+        let bounds = if width == 0.0 && height == 0.0 {
+            None
+        } else if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Verdict::AppRefused;
+        } else {
+            let Some(c) = exact_core::layout_seam::Constraints::from_points(width, height) else {
+                return Verdict::AppRefused;
+            };
+            if c.width <= 0 || c.height <= 0 {
+                return Verdict::AppRefused;
+            }
+            Some((width, height))
+        };
+        // Order modal resizes behind earlier posted input (e.g. a queued dismiss) just like
+        // `resize_with_sample` (`LLP 1172.005` synchronous-order invariant).
+        self.drain();
+        let Some(session) = &mut self.session else {
+            return Verdict::Idle;
+        };
+        let epoch = session.reader().epoch();
+        match session.set_modal_container_bounds(modal_group, bounds) {
+            Ok(false) => Verdict::Idle,
+            Ok(true) => {
+                if epoch != session.reader().epoch() {
+                    self.view.status.changed(false);
+                    Verdict::Accepted
+                } else {
+                    Verdict::Idle
+                }
+            }
+            Err(_) => Verdict::CommitRefused,
+        }
+    }
+
     /// Set dual-screen foldable posture (`horizontal-viewport-segments: 2`), reprojecting
     /// adaptive `split` columns without mutating `Router` or minting `VisitId`s (`LLP 1212.000` D2).
     /// Thin delegate to [`Self::set_fold_geometry`] with `(0, 0)` hinge normalized to `None`.

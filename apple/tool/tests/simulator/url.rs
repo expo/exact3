@@ -455,6 +455,7 @@ bool exact_session_back(void *s) { (void)s; return true; }
 bool exact_session_dismiss_modal(void *s, uint64_t v, uint32_t c) { (void)s; (void)v; (void)c; return true; }
 void exact_session_set_webpage_origin(void *s, const uint8_t *b, size_t n) { (void)s; (void)b; (void)n; }
 void exact_session_set_dual_screen(void *s, bool d) { (void)s; (void)d; }
+int32_t exact_session_set_modal_bounds(void *s, uint32_t g, float w, float h) { (void)s; (void)g; (void)w; (void)h; return 0; }
 const uint8_t *exact_session_target_id(void *s, size_t *n) { (void)s; *n = 0; return NULL; }
 bool exact_session_sync_auth_fence(void *s) { (void)s; return false; }
 uint32_t exact_session_take_window_intent(void *s, const uint8_t **u, size_t *ul, const uint8_t **t, size_t *tl, bool *f, uint64_t *e) { (void)s; if(u)*u=NULL; if(ul)*ul=0; if(t)*t=NULL; if(tl)*tl=0; if(f)*f=false; if(e)*e=0; return 0; }

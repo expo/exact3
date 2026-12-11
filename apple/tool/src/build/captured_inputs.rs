@@ -161,6 +161,12 @@ impl CapturedInputs {
         );
         emit(
             navigation,
+            "set_modal_bounds",
+            "int32_t",
+            "void *, uint32_t, float, float",
+        );
+        emit(
+            navigation,
             "target_id",
             "const uint8_t *",
             "void *, size_t *",
@@ -1209,6 +1215,7 @@ mod turn_record_selection {
         );
         for sym in [
             "exact_session_target_id",
+            "exact_session_set_modal_bounds",
             "exact_session_take_window_intent",
             "exact_session_sync_auth_fence",
             "exact_session_export_nav",

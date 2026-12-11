@@ -235,6 +235,7 @@ extension SessionView {
       nav.setNavigationBarHidden(hidden, animated: false)
       nav.view.layoutIfNeeded()
     }
+    scheduleModalBoundsSyncHook(self)
   }
   func applyNavigationChrome(changed: Bool, coverage: Set<UInt32>, itemRoutes: Set<UInt32> = []) {
     guard let s = snapshot else { return }
@@ -301,3 +302,5 @@ extension SessionView {
 }
 @inline(__always)
 private func tabBarContentRectHook<T: UIView>(_: T) -> CGRect? { nil }
+@inline(__always)
+private func scheduleModalBoundsSyncHook<T: UIView>(_: T) {}
