@@ -16,11 +16,18 @@ final class SessionView: NSView {
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let scrollReports = MacScrollReports()
+  let menuHost = MacMenuHost()
+  let popoverHost = MacPopoverHost()
+  let dialogHost = MacDialogHost()
+  let dragDropHost = MacDragDropHost()
   var transportStorage: AnyObject?
   var wakeStorage: AnyObject?
   var imageLoaderStorage: AnyObject?
   var vectorStoreStorage: AnyObject?
   var fontRegistryStorage: AnyObject?
+  var originStartupStorage: AnyObject?
+  var toolbarHostStorage: AnyObject?
+  var controlServerStorage: AnyObject?
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
@@ -40,6 +47,10 @@ final class SessionView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
+    menuHost.host = self
+    dialogHost.host = self
+    dragDropHost.host = self
+    dragDropHost.register(on: self)
     installRootTrackingArea()
     installInputMonitor()
   }
@@ -52,6 +63,7 @@ final class SessionView: NSView {
     scrollReports.cancel()
     cancelAppClock(self)
     closeAppTransport(self)
+    stopMacControlServer(self)
     if let mon = localEventMonitor { NSEvent.removeMonitor(mon) }
     localEventMonitor = nil
     freeTestIdentifierCursor(identifierCursor)
@@ -76,6 +88,26 @@ final class SessionView: NSView {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
 
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    dragDropHost.validateDrag(sender, in: self)
+  }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    dragDropHost.performDrop(sender, in: self)
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if menuHost.dispatchKeyEquivalent(event) { return true }
+    // Standard macOS Back shortcut `⌘[` when router is active.
+    if macosHasRouter,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      event.charactersIgnoringModifiers == "["
+    {
+      if performNavigationBack() { return true }
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+
   private func installRootTrackingArea() {
     let area = NSTrackingArea(
       rect: .zero,
@@ -90,6 +122,12 @@ final class SessionView: NSView {
 
   func bootIfNeeded() {
     guard session == nil else { return }
+    if macosUsesOrigin {
+      if originStartupStorage == nil {
+        startAppOriginSession(self)
+      }
+      return
+    }
     let w = Float(max(1, bounds.width))
     let h = Float(max(1, bounds.height))
     let font = Float(NSFont.systemFontSize)
@@ -103,13 +141,7 @@ final class SessionView: NSView {
       return
     }
     session = raw
-    let args = ProcessInfo.processInfo.arguments
-    if let fIdx = args.firstIndex(of: "--exact-fixtures"), fIdx + 1 < args.count {
-      let fixtureBytes = Array(args[fIdx + 1].utf8)
-      _ = fixtureBytes.withUnsafeBufferPointer {
-        exact_session_fixtures(raw, $0.baseAddress, $0.count)
-      }
-    }
+    applyAppFixturesIfRequested(raw)
     let urlBytes = Array(startURL.utf8)
     let opened = urlBytes.withUnsafeBufferPointer {
       exact_session_open(raw, $0.baseAddress, $0.count)
@@ -120,6 +152,22 @@ final class SessionView: NSView {
     }
     installAppClock(self, raw)
     attachAppTransport(self, raw)
+    startMacControlServerIfRequested(self)
+    take()
+  }
+
+  func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
+    session = raw
+    lastViewportSize = bounds.size
+    installAppClock(self, raw)
+    let urlBytes = Array(startURL.utf8)
+    let opened = urlBytes.withUnsafeBufferPointer {
+      exact_session_open(raw, $0.baseAddress, $0.count)
+    }
+    if !opened {
+      presentRefusal(sessionError())
+      return
+    }
     take()
   }
 
@@ -224,6 +272,7 @@ final class SessionView: NSView {
       "recycled_views": recycledViewCount,
       "scroll_quiet_hits": scrollReports.quietHitCount,
       "scroll_posted": scrollReports.postedCount,
+      "dialogs_presented": dialogHost.presentedCount,
       "tracking_areas": appOwnedTrackingAreas,
       "total_tracking_areas": trackingAreas,
       "key_loop_rebuilds": keyLoopRebuildCount,

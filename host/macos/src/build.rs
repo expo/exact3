@@ -4,8 +4,9 @@ pub use crate::links::emit_links;
 use crate::{plist::render_info_plist_with_fonts, MacosAppConfig, MacosBuildOptions, MacosProduct};
 use exact_apple_tool::{
     build::{
-        build_target_core_archive, build_target_dynamic_core_archive, core_archive_recipe,
-        scene_catalogue, scene_headers, CapturedInputs, CoreArchivePlan,
+        build_target_core_archive, build_target_dynamic_core_archive, build_target_origin_archive,
+        build_target_world_archive, core_archive_recipe, scene_catalogue, scene_headers,
+        CapturedInputs, CoreArchivePlan,
     },
     root, run_swift, sdk_tool, selection, strings,
 };
@@ -36,6 +37,10 @@ pub struct SelectedPlan {
     pub heading: bool,
     pub test_identifiers: bool,
     pub router: bool,
+    pub dialogs: bool,
+    pub video: bool,
+    pub worlds: bool,
+    pub origin: bool,
     pub captured: Option<CapturedInputs>,
     pub styled_measure: bool,
     pub no_std: bool,
@@ -75,6 +80,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let visual_effects = selection::visual_effects(plan);
     let snap = selection::snap(plan);
     let dialogs = selection::alerts(plan);
+    let video = exact_core_link::plan_uses_video(plan);
     let nav_chrome = selection::navigation_chrome(plan);
     let hrefs = selection::hrefs(plan);
     let viewport = selection::viewport(plan);
@@ -143,6 +149,10 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         heading,
         test_identifiers,
         router,
+        dialogs,
+        video,
+        worlds: false,
+        origin: false,
         captured,
         styled_measure,
         no_std,
@@ -150,8 +160,9 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     }
 }
 
-/// Compile `app_dir/app.contract` (resolving sibling `.forma` / `.contract` files via `contract`).
-pub fn compile_app_plan(app_dir: &Path) -> Result<(Plan, Vec<u8>), String> {
+/// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
+/// collection envelope (`apps/notebook`, `LLP 1172.026.006`).
+pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
     let entry = app_dir.join("app.contract");
     if !entry.is_file() {
         return Err(format!(
@@ -159,9 +170,29 @@ pub fn compile_app_plan(app_dir: &Path) -> Result<(Plan, Vec<u8>), String> {
             entry.display()
         ));
     }
-    let plan =
-        contract::compile_path(&entry).map_err(|e| format!("compile {}: {e}", entry.display()))?;
-    let bytes = plan.encode();
+    match contract::compile_path_ported_for_target(&entry, "ios")
+        .map_err(|errs| format!("compile {}: {errs:?}", entry.display()))?
+    {
+        contract::PortCompiled::Ordinary(plan, _) => {
+            let bytes = plan.encode();
+            Ok((plan, bytes, None))
+        }
+        contract::PortCompiled::Collection(coll) => {
+            let envelope = exact_plan::collection::CollectionPlan::encode(
+                coll.plan.plan(),
+                std::slice::from_ref(coll.plan.declaration()),
+            )
+            .map_err(|e| format!("encode origin envelope: {e}"))?;
+            let plan = coll.plan.into_plan();
+            let bytes = plan.encode();
+            Ok((plan, bytes, Some(envelope)))
+        }
+    }
+}
+
+/// Compile `app_dir/app.contract` (resolving sibling `.forma` / `.contract` files via `contract`).
+pub fn compile_app_plan(app_dir: &Path) -> Result<(Plan, Vec<u8>), String> {
+    let (plan, bytes, _) = compile_app_or_origin(app_dir)?;
     Ok((plan, bytes))
 }
 
@@ -296,25 +327,25 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     config.validate()?;
 
-    let (plan, plan_bytes) = compile_app_plan(&app_dir)?;
-    let plan_digest = sha256_hex(&plan_bytes);
-    let selected = select_for_plan(&plan, &config, options.release);
-    let links_source = exact_core_link::emit_native_with_colours(
-        &plan,
-        selected.archive_plan.images,
-        selected.archive_plan.tier2,
-        selected.native_hints,
-        selected.scene_admission,
-        true,
-    )
-    .map_err(|e| format!("exact-core-link did not admit plan whole: {e}"))?;
+    let (plan, plan_bytes, origin_envelope) = compile_app_or_origin(&app_dir)?;
+    let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
+    let mut selected = select_for_plan(&plan, &config, options.release);
+    if origin_envelope.is_some() {
+        selected.origin = true;
+        selected.no_std = false;
+        selected.styled_measure = true;
+        selected.captured = None;
+        selected.archive_plan.catalogue = "rust".to_owned();
+        selected.archive_plan.piece = "origin".to_owned();
+        selected.archive_plan.literal_colours = false;
+    }
 
-    let baked_vectors = if selected.vectors {
+    let baked_vectors = if selected.vectors && !selected.origin {
         Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {
         None
     };
-    let font_stacks_json = if selected.custom_fonts {
+    let font_stacks_json = if selected.custom_fonts && !selected.origin {
         exact_core_link::serialize_custom_font_stacks(&plan)
     } else {
         None
@@ -327,19 +358,60 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     let work_dir = out_dir.join("work");
     fs::create_dir_all(&work_dir).map_err(|e| format!("create {}: {e}", work_dir.display()))?;
 
-    // 1. Build the single Rust Core-product staticlib for macOS.
-    let archive = build_target_core_archive(&work_dir, &selected.archive_plan, &links_source)
-        .map_err(|e| format!("build macOS Rust staticlib: {e:?}"))?;
+    let world_build = if !selected.origin {
+        build_target_world_archive(&app_dir, macos_target_triple(), &work_dir)
+            .map_err(|e| format!("build macOS Metal world archive: {e:?}"))?
+    } else {
+        None
+    };
+    let mut world_archive: Option<PathBuf> = None;
+    if let Some((w_arc, _)) = world_build {
+        selected.worlds = true;
+        selected.archive_plan.worlds = true;
+        selected.no_std = false;
+        selected.styled_measure = true;
+        world_archive = Some(w_arc);
+    }
+
+    // 1. Build the single Rust staticlib (`exact-apple-origin` for Origin apps, or Core-product).
+    let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = &origin_envelope {
+        let (arc, rh, rs) = build_target_origin_archive(
+            &work_dir,
+            macos_target_triple(),
+            Some(&config.minimum_os),
+            envelope,
+            selected.clock,
+        )
+        .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
+        (arc, Some(rh), Some(rs))
+    } else {
+        let links_source = exact_core_link::emit_native_with_colours(
+            &plan,
+            selected.archive_plan.images,
+            selected.archive_plan.tier2,
+            selected.native_hints,
+            selected.scene_admission,
+            true,
+        )
+        .map_err(|e| format!("exact-core-link did not admit plan whole: {e}"))?;
+        let arc = build_target_core_archive(&work_dir, &selected.archive_plan, &links_source)
+            .map_err(|e| format!("build macOS Rust staticlib: {e:?}"))?;
+        (arc, None, None)
+    };
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
-    let (scene_h, scene_swift) = scene_headers(
-        selected.scene_admission,
-        selected.archive_plan.catalogue.starts_with("rust-vectors"),
-        selected.native_hints,
-        selected.typography,
-        selected.archive_plan.images,
-        selected.archive_plan.tier2,
-    );
+    let (scene_h, scene_swift) = if selected.origin {
+        scene_headers(false, false, false, false, false, false)
+    } else {
+        scene_headers(
+            selected.scene_admission,
+            selected.archive_plan.catalogue.starts_with("rust-vectors"),
+            selected.native_hints,
+            selected.typography,
+            selected.archive_plan.images,
+            selected.archive_plan.tier2,
+        )
+    };
     fs::write(work_dir.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
     fs::write(work_dir.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
     if selected.tier2 {
@@ -347,6 +419,13 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             .map_err(|e| e.to_string())?;
     }
     let ws = root();
+    if selected.worlds {
+        fs::copy(
+            ws.join("apple/world/include/exact_world.h"),
+            work_dir.join("exact_world.h"),
+        )
+        .map_err(|e| format!("copy exact_world.h: {e}"))?;
+    }
     if selected.transport {
         fs::copy(
             ws.join("apple/transport/Carrier.h"),
@@ -354,7 +433,14 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         )
         .map_err(|e| format!("copy Carrier.h: {e}"))?;
     }
-    let (links_h, links_swift) = emit_links(&selected);
+    let (mut links_h, mut links_swift) = emit_links(&selected);
+    if let Some(rh) = origin_reg_h {
+        links_h.push_str(&rh);
+    }
+    if let Some(rs) = origin_reg_swift {
+        links_swift.push_str("\n// Origin link registry\n");
+        links_swift.push_str(&rs.replace("import AppKit\n", ""));
+    }
     fs::write(work_dir.join("Links.h"), links_h).map_err(|e| e.to_string())?;
     fs::write(work_dir.join("Links.swift"), links_swift).map_err(|e| e.to_string())?;
     let mut bridge = String::from("#pragma once\n");
@@ -425,11 +511,25 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         "Scroll.swift",
         "RowRecycle.swift",
         "Router.swift",
+        "Menus.swift",
+        "Dialogs.swift",
+        "Chrome.swift",
+        "DragDrop.swift",
         "Input.swift",
     ]
     .iter()
     .map(|f| swift_dir.join(f))
     .collect();
+    if selected.origin {
+        swift_sources.push(swift_dir.join("OriginStartup.swift"));
+    }
+    if selected.video {
+        swift_sources.push(swift_dir.join("VideoView.swift"));
+    }
+    if selected.worlds {
+        swift_sources.push(ws.join("apple/world/swift/WorldAudio.swift"));
+        swift_sources.push(swift_dir.join("WorldView.swift"));
+    }
     if selected.field {
         swift_sources.push(swift_dir.join("Field.swift"));
     }
@@ -453,6 +553,9 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     if selected.custom_fonts {
         swift_sources.push(swift_dir.join("Fonts.swift"));
+    }
+    if selected.archive_plan.development {
+        swift_sources.push(swift_dir.join("ControlServer.swift"));
     }
     swift_sources.push(work_dir.join("Scene.swift"));
     swift_sources.push(work_dir.join("Links.swift"));
@@ -488,10 +591,35 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     if selected.archive_plan.images {
         swift_args.extend(strings(&["-framework", "ImageIO"]));
     }
+    if selected.video || selected.worlds {
+        swift_args.extend(strings(&["-framework", "AVFoundation"]));
+    }
+    if selected.worlds {
+        swift_args.extend(strings(&[
+            "-framework",
+            "Metal",
+            "-framework",
+            "MetalPerformanceShaders",
+            "-framework",
+            "GameController",
+            "-Xlinker",
+            "-u",
+            "-Xlinker",
+            "_exact_snapshot_admits_canvas",
+        ]));
+    }
     if options.release {
         swift_args.extend(strings(&["-Osize", "-whole-module-optimization"]));
     } else {
         swift_args.extend(strings(&["-Onone", "-D", "DEVELOPMENT"]));
+    }
+    if selected.origin {
+        swift_args.extend(strings(&[
+            "-Xlinker",
+            "-u",
+            "-Xlinker",
+            "_exact_apple_origin_start",
+        ]));
     }
     if selected.captured.is_some_and(|c| c.shown) {
         swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
@@ -501,6 +629,9 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     swift_args.push(clock_o.display().to_string());
     swift_args.push(archive.display().to_string());
+    if let Some(w_arc) = &world_archive {
+        swift_args.push(w_arc.display().to_string());
+    }
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
     run_swift(&swift_args, &work_dir)
         .map_err(|e| format!("compile/link macOS Swift host: {e:?}"))?;
@@ -511,8 +642,12 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             .status();
     }
 
-    // 4. Write Resources (`plan.bin`, `vectors.bin`, `font-stacks.json`, `assets/`) and `Info.plist`.
-    fs::write(resources_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
+    // 4. Write Resources (`plan.bin` or `origin.plan`, `vectors.bin`, `font-stacks.json`, `assets/`).
+    if let Some(envelope) = origin_envelope {
+        fs::write(resources_dir.join("origin.plan"), envelope).map_err(|e| e.to_string())?;
+    } else {
+        fs::write(resources_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
+    }
     if let Some(vec_bytes) = baked_vectors {
         fs::write(resources_dir.join("vectors.bin"), vec_bytes).map_err(|e| e.to_string())?;
     }
@@ -631,6 +766,10 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             heading: true,
             test_identifiers: true,
             router: true,
+            dialogs: true,
+            video: false,
+            worlds: false,
+            origin: false,
             captured: Some(CapturedInputs {
                 clock: true,
                 shown: true,
@@ -700,12 +839,17 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             "Scroll.swift",
             "RowRecycle.swift",
             "Router.swift",
+            "Menus.swift",
+            "Dialogs.swift",
+            "Chrome.swift",
+            "DragDrop.swift",
             "Field.swift",
             "Images.swift",
             "Vectors.swift",
             "TransportHost.swift",
             "Wake.swift",
             "Fonts.swift",
+            "ControlServer.swift",
             "Input.swift",
         ]
         .iter()

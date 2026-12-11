@@ -107,6 +107,10 @@ extension SessionView {
     if macosHasRouter {
       syncEntryVisibility(in: snapshot)
     }
+    if macosHasDialogs {
+      dialogHost.syncDialogs(in: snapshot)
+    }
+    drainMacWorldCommands(self)
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
@@ -147,6 +151,30 @@ extension SessionView {
         focusChanged = true
       }
       let created = makeMacVectorView(id)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    }
+    if isVideoSceneKind(node.kind) {
+      if let existing = views[id], isMacVideoView(existing) { return existing }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacVideoView(id)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    }
+    if isWorldSceneKind(node.kind) {
+      if let existing = views[id], isMacWorldView(existing) { return existing }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacWorldView()
       views[id] = created
       createdViewCount += 1
       focusChanged = true
@@ -249,6 +277,14 @@ extension SessionView {
     }
 
     if configureMacVectorView(view, id, snapshot, self, testIds[id]) {
+      return
+    }
+
+    if configureMacVideoView(view, id, snapshot, testIds[id]) {
+      return
+    }
+
+    if configureMacWorldView(view, id, snapshot, self, testIds[id]) {
       return
     }
 

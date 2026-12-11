@@ -46,7 +46,7 @@ extension SessionView {
   func performNavigationBack() -> Bool {
     guard let session else { return false }
     flushPendingFocusOut()
-    guard exact_session_back(session) else { return false }
+    guard postAppBack(session) else { return false }
     take()
     return true
   }

@@ -114,7 +114,9 @@ mod canvas;
 mod delivery;
 mod sdui;
 mod world;
+mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
+pub use world_target::build_target_world_archive;
 mod captured_inputs;
 pub use captured_inputs::{CapturedInputs, LinkSelection};
 mod catalogue;
@@ -128,7 +130,9 @@ pub mod dev_host;
 mod images;
 mod origin;
 mod origin_product;
-pub use origin_product::{build as build_origin_product, build_probe as build_origin_probe};
+pub use origin_product::{
+    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+};
 mod products;
 use products::app_product;
 pub use products::{

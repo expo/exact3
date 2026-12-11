@@ -152,6 +152,7 @@ grow = [
   [2353, "Add exact feedback verb (start, note, audit, diff-check, stage, status, send, clear) with secret redaction, identifier-free Contract surface summaries, CLI exit telemetry hook, and conformance tests."],
   [106, "Fix exact feedback PEM redaction after public certs, atomic locked sent.json and telemetry writes, outbox error propagation, monotonic receipt IDs past 500 records, and NUL-delimited git status parsing."],
   [77, "Wire exact build macos and macOS setup probe into cli/src/ops/release.rs delegating to exact-macos (LLP 1252)."],
+  [90, "Add MacosRunner live reload and exact dev macos --once support in cli/src/ops/dev.rs (LLP 1252 Slice 1c)."],
 ]
 
 [[piece]]
@@ -347,6 +348,7 @@ grow = [
   [264, "Project Table::ChromeItem leading/trailing header buttons into cached UINavigationItem bar buttons with exact_snapshot_accepts_target eligibility gating, scoped route invalidation, modal retry sync, length-prefixed wire decoding, and TestIdentifiers propagation across apple/{swift,src}."],
   [48, "Use sRGB color space in RowRasterPainter, size RowRasterShelf dynamically to 4.5x screen bytes, and keep refusedPinnedBudget offscreen rows off-main so 3k-6k flings lock at 119.9 fps / 8.3 ms max dt (LLP 1250.002)."],
   [61, "Skip popoverPresentationController anchoring for .alert UIAlertController and anchor .actionSheet and .popover in owner-container coordinates with generation-checked ancestor-clipped invoker bounds or centered 1x1 fallback in apple/swift/Dialogs.swift."],
+  [175, "Export build_target_dynamic_core_archive, build_target_origin_archive, build_target_world_archive, and captured image_sizes in apple/{tool,inputs,src} for macOS host reuse (P11, LLP 1252)."],
 ]
 
 [[piece]]
@@ -979,6 +981,7 @@ grow = [
     [624, "Add AssetBakeSpec::compute_shaders in game/bake and native-only compute-culled DrawIndexedIndirect ambient firefly/pollen FrameOverlay in game/fixtures/plant-life."],
     [349, "Add vector-swarm-contract-web sibling WASM entry (SwarmSession compute+painter+WebCanvas2D overlay, ContractTold hud_json bridge, and schema/page/HTML)."],
     [32, "Enforce foresight page-copy budget in release builds and preserve expired JSONL waiter slots across timeouts in game/dev."],
+    [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
 ]
 
 [[piece]]
@@ -1553,6 +1556,11 @@ check = "cargo test -p exact-macos"
 seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
+grow = [
+  [1600, "Implement Slice 1b (Scroll.swift quiet-band/knob-drag/rounded-clip, RowRecycle.swift, Field.swift IME/TextKit 2, GlyphText.swift Tier-2 EXGL, and cached CoreText CGImage rendering; LLP 1252)."],
+  [2100, "Implement Slice 1c (links.rs split, Images.swift CGImage+EXIC/SF Symbols, Vectors.swift CAShapeLayer, TransportHost.swift URLCarrier, Wake.swift, Fonts.swift, Router.swift, and stampable dynamic-core dev host; LLP 1252)."],
+  [1200, "Implement Slices 2 & 3 (Menus.swift O(1) chord index + CFRunLoop popup, Dialogs.swift serialized SheetTransitions, Chrome.swift toolbar/split/material/window registry, OriginStartup.swift, ControlServer.swift AF_UNIX host, DragDrop.swift, VideoView.swift, WorldView.swift Metal, and package.rs .dmg/.dSYM; LLP 1252)."],
+]
 
 [[piece]]
 path = "host/terminal"

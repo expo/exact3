@@ -5,6 +5,7 @@
 
 pub mod build;
 pub mod links;
+pub mod package;
 pub mod plist;
 
 use serde::{Deserialize, Serialize};

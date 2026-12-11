@@ -6,6 +6,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
   private var sessionView: SessionView?
   private var sigtermSource: DispatchSourceSignal?
+  let windowRegistry = MacWindowRegistry()
 
   static func main() {
     let app = NSApplication.shared
@@ -19,12 +20,18 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     installSigtermHandler()
     installStandardMenuBar()
-    guard let planURL = Bundle.main.url(forResource: "plan", withExtension: "bin"),
-      let planData = try? Data(contentsOf: planURL)
-    else {
-      fputs("exact-macos: missing Resources/plan.bin\n", stderr)
-      NSApp.terminate(nil)
-      return
+    let planData: Data
+    if macosUsesOrigin {
+      planData = Data()
+    } else {
+      guard let planURL = Bundle.main.url(forResource: "plan", withExtension: "bin"),
+        let loaded = try? Data(contentsOf: planURL)
+      else {
+        fputs("exact-macos: missing Resources/plan.bin\n", stderr)
+        NSApp.terminate(nil)
+        return
+      }
+      planData = loaded
     }
     let info = Bundle.main.infoDictionary ?? [:]
     let title =
@@ -59,6 +66,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.initialFirstResponder = view
     self.window = win
     self.sessionView = view
+    _ = windowRegistry.register(win)
 
     view.bootIfNeeded()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {

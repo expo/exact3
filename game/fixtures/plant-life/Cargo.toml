@@ -9,8 +9,9 @@ license.workspace = true
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = ["standalone-web-export"]
+default = ["standalone-web-export", "native-window"]
 standalone-web-export = []
+native-window = ["dep:exact-game-native", "dep:exact-game-native-sound"]
 
 [dependencies]
 exact-game-2d = { workspace = true }
@@ -39,8 +40,8 @@ exact-gpu-device = { workspace = true }
 exact-apple-world = { path = "../../../apple/world" }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-exact-game-native = { workspace = true }
-exact-game-native-sound = { path = "../../native/sound" }
+exact-game-native = { workspace = true, optional = true }
+exact-game-native-sound = { path = "../../native/sound", optional = true }
 
 [dev-dependencies]
 exact-game-playtest = { path = "../../playtest" }

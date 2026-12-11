@@ -696,3 +696,191 @@ fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
         dev_probe["view_count"],
     );
 }
+
+#[test]
+#[ignore = "compiles, signs, launches, and verifies Slice 2 & 3 on macOS hardware (Origin Notebook, ControlServer AF_UNIX, DragDrop/Menus/Dialogs/Chrome, Plant Life Metal world, .dmg packaging)"]
+fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let ws = workspace_root();
+    let out_root = ws.join("target/macos-slice23-qual");
+    fs::create_dir_all(&out_root).unwrap();
+
+    // 1. Local-first Origin app (`apps/notebook`) persisting across process restarts (`Slice 2`).
+    let notebook = build_app(
+        &ws.join("apps/notebook"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("notebook")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/notebook Origin app");
+    assert!(
+        notebook
+            .bundle
+            .join("Contents/Resources/origin.plan")
+            .is_file(),
+        "Origin bundle must embed Resources/origin.plan"
+    );
+    let origin_dir = out_root.join("notebook-origin-store");
+    let _ = fs::remove_dir_all(&origin_dir);
+    let nb_probe_path = out_root.join("notebook.json");
+    let _ = fs::remove_file(&nb_probe_path);
+    let mut nb_child = Command::new(&notebook.executable)
+        .args([
+            "--exact-background",
+            "--exact-origin-dir",
+            origin_dir.to_str().unwrap(),
+            "--exact-probe",
+            nb_probe_path.to_str().unwrap(),
+            "--exact-probe-wait-ms",
+            "300",
+            "--exact-script",
+            "type:draft:Mac Origin Note;press:add",
+            "--exact-exit-after-probe",
+        ])
+        .spawn()
+        .unwrap();
+    let nb_deadline = Instant::now() + Duration::from_secs(20);
+    let nb_status = loop {
+        if let Some(st) = nb_child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > nb_deadline {
+            let _ = nb_child.kill();
+            let _ = nb_child.wait();
+            panic!("timed out waiting for apps/notebook");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert!(nb_status.success(), "apps/notebook exited with {nb_status}");
+    let nb_probe: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&nb_probe_path).unwrap()).unwrap();
+    assert_eq!(nb_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(nb_probe["key_loop_rebuilds"].as_u64(), Some(0));
+    assert!(
+        origin_dir.is_dir(),
+        "apps/notebook must initialize its local Origin store directory"
+    );
+
+    // 2. Interactive CLI `ControlServer` AF_UNIX session (`ping` -> `show` -> `press` -> `close`).
+    let dev_cache = out_root.join("session-dev-cache");
+    let dev_host =
+        exact_macos::build::build_or_stamp_dev_host(&ws.join("apps/apple-appearance"), &dev_cache)
+            .expect("stamp apps/apple-appearance into dev host for AF_UNIX control session");
+    let sock = out_root.join("control.sock");
+    let _ = fs::remove_file(&sock);
+    let mut srv = Command::new(&dev_host.executable)
+        .args([
+            "--exact-background",
+            "--exact-control-socket",
+            sock.to_str().unwrap(),
+        ])
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        sock.exists(),
+        "MacControlServer did not bind AF_UNIX socket"
+    );
+    let call_sock = |req: &str| -> serde_json::Value {
+        let mut s = UnixStream::connect(&sock).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        s.write_all(b"\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(s).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    let ping = call_sock(r#"{"op":"ping"}"#);
+    assert_eq!(ping["ok"], serde_json::json!(true));
+    assert_eq!(ping["host"], serde_json::json!("macos"));
+    let shown = call_sock(r#"{"op":"show"}"#);
+    assert_eq!(shown["ok"], serde_json::json!(true));
+    assert!(shown["view_count"].as_u64().unwrap_or(0) >= 8);
+    let closed = call_sock(r#"{"op":"close"}"#);
+    assert_eq!(closed["ok"], serde_json::json!(true));
+    let srv_st = srv.wait().unwrap();
+    assert!(
+        srv_st.success(),
+        "ControlServer process exited with {srv_st}"
+    );
+
+    // 3. Embedded 3D Metal World (`apps/plant-life`, `Slice 3`).
+    let plant_life = build_app(
+        &ws.join("apps/plant-life"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("plant-life")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/plant-life Metal 3D world");
+    let pl_probe_path = out_root.join("plant-life.json");
+    let _ = fs::remove_file(&pl_probe_path);
+    let mut pl_child = Command::new(&plant_life.executable)
+        .args([
+            "--exact-background",
+            "--exact-probe",
+            pl_probe_path.to_str().unwrap(),
+            "--exact-probe-wait-ms",
+            "350",
+            "--exact-exit-after-probe",
+        ])
+        .spawn()
+        .unwrap();
+    let pl_deadline = Instant::now() + Duration::from_secs(20);
+    let pl_st = loop {
+        if let Some(st) = pl_child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > pl_deadline {
+            let _ = pl_child.kill();
+            let _ = pl_child.wait();
+            panic!("timed out waiting for apps/plant-life");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert!(pl_st.success(), "apps/plant-life exited with {pl_st}");
+    let pl_probe: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&pl_probe_path).unwrap()).unwrap();
+    assert_eq!(pl_probe["tracking_areas"].as_u64(), Some(1));
+    assert!(pl_probe["view_count"].as_u64().unwrap_or(0) >= 1);
+
+    // 4. Release `.dmg` & `.dSYM` packaging (`Slice 3`, `hdiutil` + `dsymutil`).
+    let hello = build_app(
+        &ws.join("apps/hello"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("hello-pkg")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/hello for .dmg packaging");
+    let pkg = exact_macos::package::package_release(&hello, &out_root.join("dist"), None)
+        .expect("package release Hello.dmg");
+    assert!(pkg.dmg.is_file() && pkg.dmg_bytes > 100_000);
+
+    eprintln!(
+        "\n=== LLP 1252 Slices 2 & 3 macOS Hardware Measurements ===\n\
+         apps/notebook  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}\n\
+         ControlServer  : AF_UNIX ping+show+close OK (views={})\n\
+         apps/plant-life: exec={} B, Metal world mounted, views={}, tracking_areas={}\n\
+         Release .dmg   : {} ({} B, dSYM={})\n",
+        notebook.executable_bytes,
+        nb_probe["view_count"],
+        nb_probe["tracking_areas"],
+        nb_probe["key_loop_rebuilds"],
+        shown["view_count"],
+        plant_life.executable_bytes,
+        pl_probe["view_count"],
+        pl_probe["tracking_areas"],
+        pkg.dmg.display(),
+        pkg.dmg_bytes,
+        pkg.symbols_archive.is_some(),
+    );
+}

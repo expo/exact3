@@ -426,7 +426,10 @@ fn table_crate_with_dirs(
                 })?
         };
         world_dirs.insert(surface.clone(), dir.clone());
-        dependencies.insert(package.clone(), entry(dir));
+        let mut dep = toml::map::Map::new();
+        dep.insert("path".into(), dir.display().to_string().into());
+        dep.insert("default-features".into(), toml::Value::Boolean(false));
+        dependencies.insert(package.clone(), toml::Value::Table(dep));
     }
     let mut patches = toml::map::Map::new();
     for (registry, table) in app

@@ -229,8 +229,8 @@ final class SceneTextAreaView: NSTextView {
   }
 
   override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-    if item.action == Selector(("undo:")) { return editorUndo.canUndo }
-    if item.action == Selector(("redo:")) { return editorUndo.canRedo }
+    if item.action == #selector(undo(_:)) { return editorUndo.canUndo }
+    if item.action == #selector(redo(_:)) { return editorUndo.canRedo }
     return super.validateUserInterfaceItem(item)
   }
 
