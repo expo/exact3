@@ -7,6 +7,8 @@ private final class World: WorldGamepadHost {
   var ready = false
   var checks = 0
   var full = false
+  var refuseFocus = false
+  var focused = false
   var buttons: [UInt32: Set<UInt8>] = [:]
   var axes: [UInt32: [UInt8: Float]] = [:]
   var departures: [UInt32] = []
@@ -23,6 +25,13 @@ private func world(_ handle: OpaquePointer) -> World {
   w.checks += 1
   enabled = w.enabled
   return w.ready
+}
+
+@MainActor func exact_world_set_focus(_ handle: OpaquePointer, _ focused: Bool) -> Bool {
+  let w = world(handle)
+  if w.refuseFocus { return false }
+  w.focused = focused
+  return true
 }
 
 @MainActor func exact_world_gamepad_button(
@@ -62,6 +71,14 @@ private func world(_ handle: OpaquePointer) -> World {
 
 @main
 struct WorldGamepadsTests {
+  @MainActor static func until(_ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(2)
+    while !condition() && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(condition())
+  }
+
   @MainActor static func main() {
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()
@@ -107,19 +124,24 @@ struct WorldGamepadsTests {
     a.extendedGamepad!.buttonX.setValue(1)
     center.post(name: .GCControllerDidConnect, object: a)
     precondition(first.buttons.count == 2 && first.buttons.values.contains([2]))
+    first.full = true
     observer!.setActive(false)
-    precondition(first.buttons.isEmpty)
+    precondition(!first.buttons.isEmpty)
+    first.full = false
+    until { first.buttons.isEmpty }
     let calls = first.calls
     b.extendedGamepad!.buttonB.setValue(0)
     b.extendedGamepad!.buttonY.setValue(1)
     center.post(name: .GCControllerDidConnect, object: b)
-    let deadline = Date().addingTimeInterval(2)
-    while second.buttons[1] != [3] && Date() < deadline {
-      _ = RunLoop.main.run(mode: .default, before: deadline)
-    }
-    precondition(first.calls == calls && second.buttons[1] == [3])
+    until { second.buttons[1] == [3] }
+    precondition(first.calls == calls)
+    first.focused = false
+    first.refuseFocus = true
     observer!.setActive(true) { [b] }
-    precondition(first.buttons.count == 1 && first.buttons.values.contains([3]))
+    precondition(first.calls == calls)
+    first.refuseFocus = false
+    until { first.focused && first.buttons.values.contains([3]) }
+    precondition(first.buttons.count == 1)
     let released = { [weak observer] in observer == nil }
     observer = nil
     precondition(released())

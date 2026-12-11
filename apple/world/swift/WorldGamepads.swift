@@ -34,6 +34,8 @@ final class WorldGamepads {
   private var timer: Timer?
   private var pads: [Pad] = []
   private var nextID: UInt32 = 0
+  private var needsFocus = false
+  private var running = true
 
   fileprivate init(_ host: WorldGamepadHost, center: NotificationCenter) {
     self.host = host
@@ -45,9 +47,16 @@ final class WorldGamepads {
     for token in tokens { center.removeObserver(token) }
   }
 
-  func setActive(_ active: Bool, controllers: () -> [GCController] = GCController.controllers) {
-    let observing = !tokens.isEmpty
-    guard active != observing else { return }
+  func setActive(
+    _ active: Bool, running: Bool = true,
+    controllers: () -> [GCController] = GCController.controllers
+  ) {
+    self.running = running
+    if active == !tokens.isEmpty {
+      if !active { sample() }
+      return
+    }
+    needsFocus = active
     if active {
       tokens = [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect].map { name in
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -83,6 +92,7 @@ final class WorldGamepads {
   func sample() {
     guard let host, let handle = host.handle else { return }
     defer { withExtendedLifetime(host) {} }
+    if needsFocus { needsFocus = !exact_world_set_focus(handle, true) }
     let now = ProcessInfo.processInfo.systemUptime
     // Retain a refused leave until the mount has room. A reconnect gets a
     // fresh id so that retry can never release the replacement's controls.
@@ -90,10 +100,12 @@ final class WorldGamepads {
       guard pad.controller != nil else {
         return exact_world_gamepad_left(handle, pad.id, now)
       }
-      pad.sendChanges(handle, now)
+      if !needsFocus { pad.sendChanges(handle, now) }
       return false
     }
-    if pads.isEmpty || tokens.isEmpty {
+    // A visible world can still tick after losing key-window focus. Keep
+    // retrying departures there, and defer retries while the world sleeps.
+    if !running || (pads.isEmpty && !needsFocus) {
       timer?.invalidate()
       timer = nil
     } else if timer == nil {

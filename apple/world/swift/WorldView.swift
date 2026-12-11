@@ -89,6 +89,7 @@ final class WorldView: UIView, WorldGamepadHost {
   private var lifecycleObservers: LifecycleObservers?
   private var gamepads = WorldGamepadMount()
   private var gamepadFocus: LifecycleObservers?
+  private var gamepadVisibility: [NSKeyValueObservation] = []
   private var suspended: Bool = false
   private var lastRefusal: String?
   private var terminalFailureReported: Bool = false
@@ -284,6 +285,7 @@ final class WorldView: UIView, WorldGamepadHost {
       self.handle = nil
       lifecycleObservers = nil
       gamepadFocus = nil
+      gamepadVisibility.removeAll()
       gamepads = WorldGamepadMount()
       activeTouch = nil
       exact_world_close(handle)
@@ -451,6 +453,7 @@ final class WorldView: UIView, WorldGamepadHost {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     gamepadFocus = nil
+    gamepadVisibility.removeAll()
     defer { syncGamepads() }
     lifecycleObservers = nil
     if let window {
@@ -551,6 +554,12 @@ final class WorldView: UIView, WorldGamepadHost {
   private func syncGamepads() {
     guard let input = gamepads.input else { return }
     if gamepadFocus == nil, let window {
+      for view in sequence(first: self as UIView, next: { $0.superview }) {
+        gamepadVisibility.append(
+          view.observe(\.isHidden) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.syncGamepads() }
+          })
+      }
       let names = [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification]
       gamepadFocus = LifecycleObservers(
         names.map { name in
@@ -560,9 +569,11 @@ final class WorldView: UIView, WorldGamepadHost {
           }
         })
     }
+    let running = window != nil && !suspended
     let active =
-      window?.isKeyWindow == true && !suspended
+      running && window?.isKeyWindow == true
       && (window?.windowScene?.activationState ?? .foregroundActive) == .foregroundActive
-    input.setActive(active)
+      && !sequence(first: self as UIView, next: { $0.superview }).contains { $0.isHidden }
+    input.setActive(active, running: running)
   }
 }
