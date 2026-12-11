@@ -582,6 +582,7 @@ grow = [
   [5, "Record open computed border-width/border-style bindings in painted_edges in engine/core-link/src/lib.rs so conditional border bindings do not refuse at launch with style.border-binding-unlinked (Wave 3b macOS dogfood)."],
   [222, "Preserve landed list delivery current() state, settle CoreDrawing::take_cancelled, skip lists::VIEW in terminal_companion, fix polls::beat_after overflow/hang, and emit resolved fixed Forma token guards in core-link."],
   [13, "Add Worker::stop_and_join in engine/worker so WorkerSession joins the worker thread before dropping HostWake."],
+  [8, "Allow arithmetic opcodes (Add/Sub/Mul/Div/Rem/Neg) in style ternary guards in core-plan/src/code.rs and re-export dialog_commands_required from core-link (Wave 4 macOS dogfood)."],
 ]
 
 [[piece]]
@@ -1648,6 +1649,7 @@ grow = [
   [78, "Fix macOS P0 video/origin/image-only links, postAppBack turn execution, and Dialogs.swift sheet dismiss deadlock and popover tracking."],
   [58, "Reconcile host/macos ceiling after Wave 3 macOS dogfood fixes (99adc0ea07) grew host/macos past 9648 lines."],
   [1072, "Fix 4 macOS AppKit P1 suites: incremental removal/recycle resets, hit-testing/modality/nowrap/dark-mode, IME pendingValue/take recovery, and ControlServer/Images/Wake/World/Video/Scroll/Toolbar/Transport/OriginStartup hardening (LLP 1252)."],
+  [405, "Wave 4 macOS dogfood fixes: launch-dark text ink, NSFont.systemFontSize parity, default native button face, MacMaterialView backdrop order + z-index subview sorting, rounded multi-color border wedge clipping, SceneProgressView, showModal() dialog command bridging, background sheet scrim, muted unbezeled placeholders, async probe script stepping, and transport probe metrics (LLP 1252)."],
 ]
 
 [[piece]]

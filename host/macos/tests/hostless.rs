@@ -777,12 +777,12 @@ component Detail:
         "Applier.apply must not call updatePointerTarget before exact_session_acknowledge"
     );
     let ack_idx = session
-        .find("exact_session_acknowledge(session, &ack)")
+        .find("acknowledgeAppRevision(self, session, &ack)")
         .unwrap();
     let ptr_idx = session.find("updatePointerTarget(windowPoint:").unwrap();
     assert!(
         ack_idx < ptr_idx,
-        "SessionView.take must run updatePointerTarget after exact_session_acknowledge"
+        "SessionView.take must run updatePointerTarget after acknowledgeAppRevision"
     );
     assert!(
         session.contains("if revision.header.whole == 0 && refused {\n        take()"),
@@ -828,4 +828,100 @@ component Detail:
     assert!(build_rs.contains("remove_dir_all(&assets_dst)"));
     assert!(build_rs.contains("host_bundle.join(\"Contents/Info.plist\")"));
     assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
+}
+
+#[test]
+fn macos_wave4_dogfood_regressions_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
+    let app = read("swift/App.swift");
+    let applier = read("swift/Applier.swift");
+    let chrome = read("swift/Chrome.swift");
+    let controls = read("swift/Controls.swift");
+    let dialogs = read("swift/Dialogs.swift");
+    let field = read("swift/Field.swift");
+    let session = read("swift/SessionView.swift");
+    let text = read("swift/Text.swift");
+    let transport = read("swift/TransportHost.swift");
+
+    // 1. Launch-dark appearance + SceneTextView live dark-arm ink resolution.
+    assert!(app.contains("view.appearance = explicitAppearance"));
+    assert!(text.contains("override func viewDidMoveToWindow()"));
+    assert!(text.contains("let liveColor = packedNSColor(dark ? darkInk : lightInk).cgColor"));
+
+    // 2. Default font size parity (`NSFont.systemFontSize`, never hardcoded 15pt).
+    assert!(!applier.contains("snapshot.font(id) ?? 15"));
+    assert!(applier.contains("snapshot.font(id) ?? Float(NSFont.systemFontSize)"));
+
+    // 3. Native `<button>` face detection ignores zero-sized child text nodes.
+    assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
+
+    // 4. `MacMaterialView` stays behind scene children and passes hits through; `z-index` sorts siblings.
+    assert!(applier
+        .contains("let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }"));
+    assert!(applier.contains("let za = a.element.layer?.zPosition ?? 0"));
+    assert!(chrome.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
+
+    // 5. Rounded multi-color border wedges clip to `own[side]` with `masksToBounds = true`.
+    assert!(controls.contains("let own: [CGRect] = ["));
+    assert!(controls.contains("edge.masksToBounds = true"));
+
+    // 6. Native `<progress>` view (determinate bar + indeterminate spinner).
+    assert!(controls.contains("final class SceneProgressView: SceneBoxView"));
+    assert!(applier.contains("case .progress:\n      wantedType = SceneProgressView.self"));
+
+    // 7. Imperative `showModal()` dialog command selector & acknowledgment link generation.
+    let show_modal_src = r#"component App:
+  state status = "closed"
+  action openDlg:
+    showModal("confirm")
+  action confirmAction:
+    status = "confirmed"
+  view:
+    column width="100%" height="100%":
+      text status
+      button press=openDlg:
+        text "Open"
+      dialog id="confirm" role="alertdialog" aria-label="Confirm":
+        text "Proceed?"
+        button press=confirmAction commandfor="confirm" command="close":
+          text "OK"
+        button commandfor="confirm" command="close":
+          text "Cancel"
+"#;
+    let plan = contract::compile(show_modal_src).expect("compile showModal contract");
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("modal"), false);
+    assert!(
+        selected.dialog_commands,
+        "showModal() must enable dialog_commands"
+    );
+    let (h, s) = emit_links(&selected);
+    assert!(h.contains("acknowledge_dialogs"));
+    assert!(h.contains("set_presented_dialogs"));
+    assert!(s.contains("create_styled_dialogs"));
+    assert!(s.contains("applyAppDialogCommands(host, commands)"));
+    assert!(dialogs.contains("func applyDialogCommands("));
+    assert!(dialogs.contains("openBackgroundOverlays[dialogId] = scrim"));
+
+    // 8. Async probe script stepping (`runProbeScriptAsync`) + transport probe metrics + muted placeholders.
+    assert!(session.contains("private func runProbeScriptAsync("));
+    assert!(session.contains("payload[\"transport\"] = transportMetrics"));
+    assert!(transport.contains("func probeMetrics() -> [String: Any]?"));
+    assert!(field.contains("else if !isBezeled && !isBordered"));
+
+    // 9. Modulo (`%`) in a style ternary guard + bare `<hr>` compile cleanly and emit literal-colour links.
+    let mod_hr_src = r##"component App:
+  state items = ["a", "b", "c"]
+  view:
+    column width="100%" height="100%":
+      hr
+      for x, idx in items key=x:
+        view background-color=(idx % 2 == 1 ? "#f0f0f0" : "#ffffff"):
+          text x
+"##;
+    let mod_hr_plan = contract::compile(mod_hr_src).expect("compile mod+hr contract");
+    let emitted =
+        exact_core_link::emit_native_with_colours(&mod_hr_plan, false, false, false, false, true)
+            .expect("mod style guard and bare hr must admit cleanly");
+    assert!(emitted.contains("-exact-separator"));
 }

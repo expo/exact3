@@ -38,6 +38,7 @@ pub struct SelectedPlan {
     pub test_identifiers: bool,
     pub router: bool,
     pub dialogs: bool,
+    pub dialog_commands: bool,
     pub nav_chrome: bool,
     pub hrefs: bool,
     pub material: bool,
@@ -89,7 +90,8 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let appearance = selection::appearance(plan);
     let visual_effects = selection::visual_effects(plan);
     let snap = selection::snap(plan);
-    let dialogs = selection::alerts(plan);
+    let dialog_commands = exact_core_link::dialog_commands_required(plan);
+    let dialogs = selection::alerts(plan) || dialog_commands;
     let nav_chrome = selection::navigation_chrome(plan);
     let hrefs = selection::hrefs(plan);
     let material = exact_core_link::plan_uses_material(plan);
@@ -129,14 +131,14 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     let clock = selection::clock(plan);
     let captured = CapturedInputs::for_plan(
         plan,
-        clock,
+        clock || dialog_commands,
         scroll,
         false,
         dialogs || hover || field_keys || hrefs,
     );
     let transport = !plan.fetches.is_empty();
     let piece = match captured {
-        Some(c) if c.clock || scroll || hover || field_keys => "inputs",
+        Some(c) if c.clock || scroll || hover || field_keys || dialog_commands => "inputs",
         Some(_) => "shown",
         None if transport => "transport",
         None => "session",
@@ -183,6 +185,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         test_identifiers,
         router,
         dialogs,
+        dialog_commands,
         nav_chrome,
         hrefs,
         material,
@@ -834,6 +837,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             test_identifiers: true,
             router: true,
             dialogs: true,
+            dialog_commands: false,
             nav_chrome: true,
             hrefs: true,
             material: true,

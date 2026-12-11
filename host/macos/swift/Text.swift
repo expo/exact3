@@ -304,7 +304,7 @@ final class SceneTextView: NSView {
   private var hasAuthoredInk: Bool = false
   private var lastKey: String = ""
 
-  private var lastTextFont: NSFont = NSFont.systemFont(ofSize: 15)
+  private var lastTextFont: NSFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
   private var lastDecoration: UInt32 = 0
   private var lastSpacing: Float = 0
   var axHidden: Bool = false
@@ -434,6 +434,18 @@ final class SceneTextView: NSView {
     attributed = NSAttributedString(string: plainText, attributes: attrs)
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Re-resolve authored `light-dark(...)` ink once attached to a window carrying an explicit
+    // appearance (e.g. `--exact-appearance dark`), since `configure()` runs before `addSubview`.
+    if hasAuthoredInk {
+      rebuildAttributed(font: lastTextFont, decoration: lastDecoration, spacing: lastSpacing)
+      cachedImage = nil
+      cachedImageKey = ""
+      needsDisplay = true
+    }
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     let scale = window?.backingScaleFactor ?? 2.0
@@ -510,10 +522,22 @@ final class SceneTextView: NSView {
     ctx.scaleBy(x: scale, y: scale)
     ctx.textMatrix = .identity
 
-    // Resolve dynamic `NSColor.labelColor` inside the view's effective appearance (`Trap 21`).
+    // Resolve foreground colour for the live appearance on every render pass so `SceneTextView`
+    // never draws stale light-arm ink when configured before mounting into a dark window (`Wave 4a B5` / `Wave 4c B3`).
     var resolvedAttr = attributed
-    if !hasAuthoredInk {
-      effectiveAppearance.performAsCurrentDrawingAppearance {
+    if hasAuthoredInk {
+      let liveColor = packedNSColor(dark ? darkInk : lightInk).cgColor
+      let mut = NSMutableAttributedString(attributedString: attributed)
+      mut.addAttribute(
+        .foregroundColor, value: liveColor,
+        range: NSRange(location: 0, length: mut.length))
+      resolvedAttr = mut
+    } else {
+      let ap =
+        appearance
+        ?? (dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua))
+        ?? effectiveAppearance
+      ap.performAsCurrentDrawingAppearance {
         let mut = NSMutableAttributedString(attributedString: attributed)
         mut.addAttribute(
           .foregroundColor, value: NSColor.labelColor.cgColor,

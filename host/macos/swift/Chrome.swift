@@ -191,6 +191,11 @@ final class MacMaterialView: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Backdrop material views never intercept pointer hits meant for sibling/parent controls.
+    nil
+  }
+
   func syncAppearance(_ ap: NSAppearance?) {
     appearance = ap
     effectView.appearance = ap

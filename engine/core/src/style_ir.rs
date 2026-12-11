@@ -1014,8 +1014,9 @@ impl ComputedStyle {
     }
     /// The border a host paints, resolved as a paint is built from it: each painted side's
     /// width and its light and dark colour. A side in the current colour takes the box's
-    /// colour, or its pair, where its author wrote one and is a role otherwise; an inset
-    /// side takes its shade, which is the same whatever the box's colour.
+    /// colour, or its pair, where a concrete colour was resolved (authored or implied, e.g.
+    /// `<hr>`'s implied `-exact-separator` resolved to a literal light/dark pair), and is a
+    /// role otherwise; an inset side takes its shade, which is the same whatever the box's colour.
     pub fn border_paint(&self) -> BorderPaint {
         let mut paint = BorderPaint::default();
         for (i, w) in self.painted_border().into_iter().enumerate() {
@@ -1025,7 +1026,7 @@ impl ComputedStyle {
             paint.widths[i] = w.to_bits();
             if self.border_style[i] == 3 {
                 paint.colours[i] = named::INSET_SHADES[i];
-            } else if self.text.colour() && !self.text.role_ink() {
+            } else if !self.text.role_ink() && (self.text.colour() || self.text.paired_ink()) {
                 let [light, dark] = self.text.ink(self.color, self.dark);
                 paint.colours[i] = (light, dark);
             } else {

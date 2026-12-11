@@ -63,6 +63,7 @@ final class MacDialogHost {
   weak var host: SessionView?
   private let transitions = MacSheetTransitions()
   private var openSheets: [UInt32: NSWindow] = [:]
+  private var openBackgroundOverlays: [UInt32: NSView] = [:]
   private var openAlerts: [UInt32: NSWindow] = [:]
   private var openAlertTargets: [UInt32: ExactSceneTarget] = [:]
   private var openPopovers: Set<UInt32> = []
@@ -76,6 +77,7 @@ final class MacDialogHost {
   /// Whether `dialogId` is currently hosted in an external modal sheet or popover container
   /// so `Applier.apply()` must preserve its superview instead of reparenting it into `SessionView`.
   func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {
+    if openBackgroundOverlays[dialogId] != nil { return true }
     if ProcessInfo.processInfo.arguments.contains("--exact-background") { return false }
     return openSheets[dialogId] != nil || openPopovers.contains(dialogId)
   }
@@ -84,6 +86,24 @@ final class MacDialogHost {
   func ownsWindow(_ window: NSWindow) -> Bool {
     if openSheets.values.contains(where: { $0 === window }) { return true }
     return openPopovers.contains { id in host?.views[id]?.window === window }
+  }
+
+  /// Apply imperative `showModal(...)` / `close(...)` dialog commands returned by
+  /// `exact_clock_shown_acknowledge_dialogs` (`Wave 4a B7`).
+  func applyDialogCommands(_ commands: [(UInt32, Bool)]) {
+    for (nodeId, opens) in commands {
+      if opens {
+        showDialog(nodeId, invoker: nil)
+      } else {
+        dismissDialog(nodeId, notifyClose: true)
+      }
+    }
+    reportPresentedStack()
+  }
+
+  private func reportPresentedStack() {
+    guard let session = host?.session else { return }
+    publishAppDialogStack(session, Array(openDialogIds).sorted())
   }
 
   /// Sync dialog visibility when revisions retire a dialog node.
@@ -164,6 +184,7 @@ final class MacDialogHost {
       // Alert / action sheet -> native `NSAlert` sheet (or immediate non-blocking record in headless probe).
       openAlertTargets[dialogId] = dTarget
       presentedCount += 1
+      reportPresentedStack()
       if ProcessInfo.processInfo.arguments.contains("--exact-background") {
         // In `--exact-background` probe mode, keep logical alert open so scripted tests can
         // invoke actions or `request-close` without blocking on a modal window sheet.
@@ -194,7 +215,8 @@ final class MacDialogHost {
         alert.beginSheetModal(for: window) { response in
           self.openAlerts.removeValue(forKey: dialogId)
           if self.openAlertTargets[dialogId] != nil {
-            let idx = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            let idx =
+              response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             if idx >= 0 && idx < spec.actions.count {
               _ = host.performAccessiblePress(spec.actions[idx].node)
             } else {
@@ -234,10 +256,28 @@ final class MacDialogHost {
     sheetWin.title = spec.title
     openSheets[dialogId] = sheetWin
     presentedCount += 1
+    reportPresentedStack()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {
-      // Keep `content` mounted in `SessionView` during headless probes so it isn't orphaned
-      // when dismissed without an active `beginSheet` run-loop transition.
+      // Present the modal `<dialog>` centered over a dimmed backdrop scrim inside `SessionView`
+      // so headless/background PNG captures reflect sheet geometry and elevation (`Wave 4b B4`).
+      let scrim = NSView(frame: host.bounds)
+      scrim.wantsLayer = true
+      scrim.autoresizingMask = [.width, .height]
+      scrim.layer?.backgroundColor = NSColor(white: 0, alpha: 0.36).cgColor
+      scrim.layer?.zPosition = 9_999
+      let x = floor(max(0, (host.bounds.width - w) * 0.5))
+      let y = floor(max(0, (host.bounds.height - h) * 0.5))
+      content.removeFromSuperview()
       content.isHidden = false
+      content.frame = NSRect(x: x, y: y, width: w, height: h)
+      content.layer?.cornerRadius = max(content.layer?.cornerRadius ?? 0, 12)
+      content.layer?.shadowColor = NSColor.black.cgColor
+      content.layer?.shadowOpacity = 0.28
+      content.layer?.shadowRadius = 18
+      content.layer?.shadowOffset = CGSize(width: 0, height: -8)
+      scrim.addSubview(content)
+      host.addSubview(scrim)
+      openBackgroundOverlays[dialogId] = scrim
       return
     }
     content.removeFromSuperview()
@@ -310,15 +350,24 @@ final class MacDialogHost {
       }
     }
     if let sheetWin {
-      if !background, let parentWin = sheetWin.sheetParent ?? host?.window {
-        transitions.performImmediate {
-          if sheetWin.sheetParent != nil {
-            parentWin.endSheet(sheetWin)
+      if let overlay = openBackgroundOverlays.removeValue(forKey: dialogId) {
+        if let content = host?.views[dialogId] {
+          content.removeFromSuperview()
+          content.isHidden = true
+          host?.addSubview(content)
+        }
+        overlay.removeFromSuperview()
+      } else {
+        if !background, let parentWin = sheetWin.sheetParent ?? host?.window {
+          transitions.performImmediate {
+            if sheetWin.sheetParent != nil {
+              parentWin.endSheet(sheetWin)
+            }
           }
         }
-      }
-      if let content = host?.views[dialogId] {
-        content.isHidden = true
+        if let content = host?.views[dialogId] {
+          content.isHidden = true
+        }
       }
     }
     if hadPopover {
@@ -330,7 +379,10 @@ final class MacDialogHost {
       }
     }
     if notifyClose && (hadAlert || sheetWin != nil || hadPopover) {
+      reportPresentedStack()
       notifyDialogClosed(dialogId)
+    } else if hadAlert || sheetWin != nil || hadPopover {
+      reportPresentedStack()
     }
   }
 

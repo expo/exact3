@@ -254,6 +254,9 @@ func requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) {
 func syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot) {
   (host.dialogHostStorage as? MacDialogHost)?.syncDialogs(in: snapshot)
 }
+func applyAppDialogCommands(_ host: SessionView, _ commands: [(UInt32, Bool)]) {
+  (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
+}
 func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
   guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.commanded != 0 else { return false }
   let open = (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? []
@@ -319,6 +322,7 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
 @inline(__always) func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) {}
 @inline(__always) func syncAppDialogs(_ host: SessionView, _ snapshot: Snapshot) {}
+@inline(__always) func applyAppDialogCommands(_ host: SessionView, _ commands: [(UInt32, Bool)]) {}
 @inline(__always) func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: UInt64, _ nodeId: UInt32) -> Bool { true }
@@ -417,7 +421,8 @@ func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot) {
 
     if selected.material && selected.native_hints {
         swift.push_str(
-            r#"func removeAppMaterialFromBox(_ box: SceneBoxView) {
+            r#"@inline(__always) func isAppBackdropSubview(_ view: NSView) -> Bool { view is MacMaterialView }
+func removeAppMaterialFromBox(_ box: SceneBoxView) {
   for sub in box.subviews where sub is MacMaterialView {
     sub.removeFromSuperview()
   }
@@ -452,7 +457,8 @@ func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {
         );
     } else {
         swift.push_str(
-            "@inline(__always) func removeAppMaterialFromBox(_ box: SceneBoxView) {}\n\
+            "@inline(__always) func isAppBackdropSubview(_ view: NSView) -> Bool { false }\n\
+             @inline(__always) func removeAppMaterialFromBox(_ box: SceneBoxView) {}\n\
              @inline(__always) func applyAppMaterialOnBox(_ box: SceneBoxView, _ id: UInt32, _ snapshot: Snapshot) {}\n\
              @inline(__always) func refreshAppMaterialAppearance(_ box: SceneBoxView, _ ap: NSAppearance?) {}\n",
         );

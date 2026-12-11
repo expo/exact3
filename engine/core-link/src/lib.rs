@@ -52,7 +52,9 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 /// Shared Tier-2 promotion predicate re-exported from `exact-core-plan` (`LLP 1236.000` D1/D4).
-pub use exact_core_plan::{needs_tier2_text, tier2_carried_style, tier2_text_promotions};
+pub use exact_core_plan::{
+    dialog_commands_required, needs_tier2_text, tier2_carried_style, tier2_text_promotions,
+};
 /// The current engine's rule for a binding written as a literal: a field's value policy.
 pub use exact_plan::is_literal;
 /// Lower a sequence of interned `StyleValue::Math` IDs into `#![no_std]` `MathTable` buffers.

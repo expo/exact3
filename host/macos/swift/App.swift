@@ -71,6 +71,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
     let view = SessionView(planData: planData, startURL: startURL, frame: contentRect)
     view.autoresizingMask = [.width, .height]
+    if let explicitAppearance = win.appearance {
+      view.appearance = explicitAppearance
+    }
     win.contentView = view
     win.sessionView = view
     win.initialFirstResponder = view

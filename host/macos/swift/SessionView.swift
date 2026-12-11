@@ -221,7 +221,7 @@ final class SessionView: NSView {
       generation: revision.header.generation)
     do {
       try apply(revision)
-      _ = exact_session_acknowledge(session, &ack)
+      _ = acknowledgeAppRevision(self, session, &ack)
       rearmAppClock(self)
       // Refresh hover/cursor AFTER `exact_session_acknowledge` so hover events never re-enter
       // `take()` while a revision is still in flight under the one-in-flight rule.
@@ -230,15 +230,27 @@ final class SessionView: NSView {
       }
       if firstFrameTime == nil {
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
-        if let waitIdx = ProcessInfo.processInfo.arguments.firstIndex(of: "--exact-probe-wait-ms"),
-          waitIdx + 1 < ProcessInfo.processInfo.arguments.count,
-          let delayMs = Int(ProcessInfo.processInfo.arguments[waitIdx + 1]), delayMs > 0
-        {
+        let delayMs: Int = {
+          if let waitIdx = ProcessInfo.processInfo.arguments.firstIndex(
+            of: "--exact-probe-wait-ms"),
+            waitIdx + 1 < ProcessInfo.processInfo.arguments.count,
+            let parsed = Int(ProcessInfo.processInfo.arguments[waitIdx + 1]), parsed > 0
+          {
+            return parsed
+          }
+          return 0
+        }()
+        // Defer probe script execution to the next main-queue turn so `take()` unwinds cleanly
+        // and the `beforeWaiting` transport observer / GCD completions never re-enter `take()`
+        // or block behind nested `RunLoop.main.run` (`Wave 4c B6`).
+        if delayMs > 0 {
           DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
             self?.emitProbeIfRequested()
           }
         } else {
-          emitProbeIfRequested()
+          DispatchQueue.main.async { [weak self] in
+            self?.emitProbeIfRequested()
+          }
         }
       }
     } catch {
@@ -263,17 +275,26 @@ final class SessionView: NSView {
 
   /// Optional outside-process verification probe (`--exact-probe <path>`), emitting launch time,
   /// work-law counters, and mounted node summary once the first frame has presented (`P16`).
-  /// Supports optional `--exact-script <ops>` (comma-separated: `press:<testId>`, `type:<testId>:<val>`,
-  /// `scroll:<testId>:<y>`, `tab`, `key:<chars>:<keyCode>`, `bench-press:<testId>:<count>`) to run
-  /// deterministic AppKit hardware checks and latency benchmarks inside the live window.
+  /// Supports optional `--exact-script <ops>` (semicolon-separated: `press:<testId>`,
+  /// `type:<testId>:<val>`, `scroll:<testId>:<y>`, `scroll-settle:<testId>`, `hover:<testId>`,
+  /// `scheme:light|dark`, `resize:<w>:<h>`, `wait:<ms>`, `tab`, `key:<chars>:<keyCode>`,
+  /// `request-close:<testId>`, `bench-press:<testId>:<count>`) executed asynchronously across
+  /// main-queue turns so `URLCarrier` deliveries and timers dispatch naturally (`Wave 4c B6`).
   private func emitProbeIfRequested() {
     let args = ProcessInfo.processInfo.arguments
     guard let idx = args.firstIndex(of: "--exact-probe"), idx + 1 < args.count else { return }
     let outPath = args[idx + 1]
-    var scriptMetrics: [String: Any] = [:]
     if let sIdx = args.firstIndex(of: "--exact-script"), sIdx + 1 < args.count {
-      scriptMetrics = runProbeScript(args[sIdx + 1])
+      runProbeScriptAsync(args[sIdx + 1]) { [weak self] scriptMetrics in
+        self?.finishProbeEmission(outPath: outPath, scriptMetrics: scriptMetrics)
+      }
+    } else {
+      finishProbeEmission(outPath: outPath, scriptMetrics: [:])
     }
+  }
+
+  private func finishProbeEmission(outPath: String, scriptMetrics: [String: Any]) {
+    let args = ProcessInfo.processInfo.arguments
     let start = exact_process_start()
     let now = firstFrameTime ?? (CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
     let launchMs = start > 0 ? max(0, (now - start) * 1000.0) : -1
@@ -313,6 +334,9 @@ final class SessionView: NSView {
     if !scriptMetrics.isEmpty {
       payload["script"] = scriptMetrics
     }
+    if let transportMetrics = appTransportProbeMetrics(self) {
+      payload["transport"] = transportMetrics
+    }
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       try? data.write(to: URL(fileURLWithPath: outPath))
     }
@@ -351,6 +375,16 @@ final class SessionView: NSView {
     }
     flushLayers(self)
     CATransaction.flush()
+    let prevBg = layer?.backgroundColor
+    if prevBg == nil {
+      let ap = window?.appearance ?? appearance ?? effectiveAppearance
+      ap.performAsCurrentDrawingAppearance {
+        self.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+      }
+    }
+    defer {
+      if prevBg == nil { layer?.backgroundColor = nil }
+    }
     guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return }
     cacheDisplay(in: bounds, to: rep)
     if let png = rep.representation(using: .png, properties: [:]) {
@@ -365,143 +399,165 @@ final class SessionView: NSView {
     return nil
   }
 
-  private func runProbeScript(_ spec: String) -> [String: Any] {
+  private func runProbeScriptAsync(
+    _ spec: String, completion: @escaping ([String: Any]) -> Void
+  ) {
+    let rawSteps = spec.split(separator: ";").map(String.init)
     var timingsMs: [Double] = []
     var stepsRun = 0
     var missedSteps: [String] = []
-    for rawStep in spec.split(separator: ";") {
-      // `omittingEmptySubsequences: false` preserves trailing empty arguments such as `type:search:`.
-      let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        .map(String.init)
-      guard let op = parts.first, !op.isEmpty else { continue }
-      switch op {
-      case "press":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
-          let t0 = CFAbsoluteTimeGetCurrent()
-          _ = performAccessiblePress(id)
-          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
-          stepsRun += 1
-        } else {
-          missedSteps.append(String(rawStep))
-        }
-      case "bench-press":
-        if parts.count >= 3, let count = Int(parts[2]) {
-          for _ in 0..<count {
-            if let id = nodeByTestId(parts[1]) {
-              let t0 = CFAbsoluteTimeGetCurrent()
-              _ = performAccessiblePress(id)
+
+    func executeNext(_ index: Int) {
+      var i = index
+      while i < rawSteps.count {
+        let rawStep = rawSteps[i]
+        i += 1
+        // `omittingEmptySubsequences: false` preserves trailing empty arguments such as `type:search:`.
+        let parts = rawStep.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+          .map(String.init)
+        guard let op = parts.first, !op.isEmpty else { continue }
+        switch op {
+        case "wait":
+          if parts.count >= 2, let ms = Double(parts[1]), ms > 0 {
+            // Yield back to the top-level main run loop via `asyncAfter` instead of nesting
+            // `RunLoop.main.run`, so `DispatchQueue.main` transport deliveries (`URLCarrier`)
+            // and `CFRunLoopObserver(.beforeWaiting)` fire cleanly (`Wave 4c B6`).
+            pumpAppTransport(self)
+            stepsRun += 1
+            let resumeIndex = i
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(ms.rounded()))) {
+              [weak self] in
+              guard self != nil else { return }
+              executeNext(resumeIndex)
+            }
+            return
+          }
+        case "press":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            _ = performAccessiblePress(id)
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+            stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
+          }
+        case "bench-press":
+          if parts.count >= 3, let count = Int(parts[2]) {
+            for _ in 0..<count {
+              if let id = nodeByTestId(parts[1]) {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                _ = performAccessiblePress(id)
+                timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+                stepsRun += 1
+              }
+            }
+          }
+        case "type":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]),
+            let session, let snapshot, let node = snapshot.node(id)
+          {
+            // Allow empty value (`type:<testId>:`) so scripts can clear fields and verify
+            // empty-state transitions (`B16`).
+            let val = parts.count >= 3 ? parts[2] : ""
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let target = ExactSceneTarget(
+              revision: snapshot.header.revision, node: id, generation: node.generation)
+            if postAppText(session, target, val, snapshot) { take() }
+            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+            stepsRun += 1
+          } else {
+            missedSteps.append(rawStep)
+          }
+        case "resize":
+          if parts.count >= 3, let w = Double(parts[1]), let h = Double(parts[2]), w > 0, h > 0,
+            let win = window
+          {
+            win.setContentSize(NSSize(width: w, height: h))
+            layoutSubtreeIfNeeded()
+            stepsRun += 1
+          }
+        case "scheme":
+          if parts.count >= 2 {
+            let name = parts[1].lowercased()
+            let nextAp: NSAppearance? =
+              name == "dark"
+              ? NSAppearance(named: .darkAqua)
+              : (name == "light" ? NSAppearance(named: .aqua) : nil)
+            window?.appearance = nextAp
+            self.appearance = nextAp
+            refreshAllAppearances()
+            stepsRun += 1
+          }
+        case "scroll":
+          if parts.count >= 3, let id = nodeByTestId(parts[1]), let y = Double(parts[2]) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if scriptAppScroll(self, id, y) {
               timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
               stepsRun += 1
             }
           }
-        }
-      case "type":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]),
-          let session, let snapshot, let node = snapshot.node(id)
-        {
-          // Allow empty value (`type:<testId>:`) so scripts can clear fields and verify
-          // empty-state transitions (`B16`).
-          let val = parts.count >= 3 ? parts[2] : ""
-          let t0 = CFAbsoluteTimeGetCurrent()
-          let target = ExactSceneTarget(
-            revision: snapshot.header.revision, node: id, generation: node.generation)
-          if postAppText(session, target, val, snapshot) { take() }
-          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
-          stepsRun += 1
-        } else {
-          missedSteps.append(String(rawStep))
-        }
-      case "resize":
-        if parts.count >= 3, let w = Double(parts[1]), let h = Double(parts[2]), w > 0, h > 0,
-          let win = window
-        {
-          win.setContentSize(NSSize(width: w, height: h))
-          layoutSubtreeIfNeeded()
-          stepsRun += 1
-        }
-      case "scheme":
-        if parts.count >= 2 {
-          let name = parts[1].lowercased()
-          let nextAp: NSAppearance? =
-            name == "dark"
-            ? NSAppearance(named: .darkAqua)
-            : (name == "light" ? NSAppearance(named: .aqua) : nil)
-          window?.appearance = nextAp
-          self.appearance = nextAp
-          refreshAllAppearances()
-          stepsRun += 1
-        }
-      case "scroll":
-        if parts.count >= 3, let id = nodeByTestId(parts[1]), let y = Double(parts[2]) {
-          let t0 = CFAbsoluteTimeGetCurrent()
-          if scriptAppScroll(self, id, y) {
-            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+        case "scroll-settle":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+            if scriptAppScrollSettle(self, id) {
+              stepsRun += 1
+            }
+          }
+        case "hover":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]), let v = views[id] {
+            let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+            updatePointerTarget(windowPoint: mid)
             stepsRun += 1
           }
-        }
-      case "scroll-settle":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
-          if scriptAppScrollSettle(self, id) {
+        case "key":
+          if parts.count >= 2 {
+            let chars = parts[1]
+            let code: UInt16 = parts.count >= 3 ? (UInt16(parts[2]) ?? 0) : 0
+            if let ev = NSEvent.keyEvent(
+              with: .keyDown, location: .zero, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: window?.windowNumber ?? 0, context: nil, characters: chars,
+              charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+            {
+              let t0 = CFAbsoluteTimeGetCurrent()
+              _ = dispatchMacKeyEvent(ev)
+              timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+              stepsRun += 1
+            }
+          }
+        case "request-close":
+          if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+            requestCloseAppDialog(self, id)
             stepsRun += 1
           }
-        }
-      case "hover":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]), let v = views[id] {
-          let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
-          updatePointerTarget(windowPoint: mid)
+        case "tab":
+          window?.selectNextKeyView(nil)
           stepsRun += 1
+        default:
+          break
         }
-      case "key":
-        if parts.count >= 2 {
-          let chars = parts[1]
-          let code: UInt16 = parts.count >= 3 ? (UInt16(parts[2]) ?? 0) : 0
-          if let ev = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window?.windowNumber ?? 0, context: nil, characters: chars,
-            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
-          {
-            let t0 = CFAbsoluteTimeGetCurrent()
-            _ = dispatchMacKeyEvent(ev)
-            timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
-            stepsRun += 1
-          }
-        }
-      case "request-close":
-        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
-          requestCloseAppDialog(self, id)
-          stepsRun += 1
-        }
-      case "wait":
-        if parts.count >= 2, let ms = Double(parts[1]), ms > 0 {
-          RunLoop.main.run(until: Date(timeIntervalSinceNow: ms / 1000.0))
-          stepsRun += 1
-        }
-      case "tab":
-        window?.selectNextKeyView(nil)
-        stepsRun += 1
-      default:
-        break
       }
+
+      let sorted = timingsMs.sorted()
+      let median = sorted.isEmpty ? 0.0 : sorted[sorted.count / 2]
+      let p95 = sorted.isEmpty ? 0.0 : sorted[min(sorted.count - 1, (sorted.count * 95) / 100)]
+      completion([
+        "steps": stepsRun,
+        "missed": missedSteps,
+        "median_ms": median,
+        "p95_ms": p95,
+        "max_ms": sorted.last ?? 0.0,
+        "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
+        "scroll_views": views.values.filter { isMacScrollView($0) }.count,
+        "field_views": views.values.filter {
+          matchesMacFieldView($0, multiline: false, secure: false)
+            || matchesMacFieldView($0, multiline: false, secure: true)
+            || matchesMacFieldView($0, multiline: true, secure: false)
+        }.count,
+        "image_views": views.values.filter { isMacImageView($0) }.count,
+        "vector_views": views.values.filter { isMacVectorView($0) }.count,
+      ])
     }
-    let sorted = timingsMs.sorted()
-    let median = sorted.isEmpty ? 0.0 : sorted[sorted.count / 2]
-    let p95 = sorted.isEmpty ? 0.0 : sorted[min(sorted.count - 1, (sorted.count * 95) / 100)]
-    return [
-      "steps": stepsRun,
-      "missed": missedSteps,
-      "median_ms": median,
-      "p95_ms": p95,
-      "max_ms": sorted.last ?? 0.0,
-      "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
-      "scroll_views": views.values.filter { isMacScrollView($0) }.count,
-      "field_views": views.values.filter {
-        matchesMacFieldView($0, multiline: false, secure: false)
-          || matchesMacFieldView($0, multiline: false, secure: true)
-          || matchesMacFieldView($0, multiline: true, secure: false)
-      }.count,
-      "image_views": views.values.filter { isMacImageView($0) }.count,
-      "vector_views": views.values.filter { isMacVectorView($0) }.count,
-    ]
+
+    executeNext(0)
   }
 }

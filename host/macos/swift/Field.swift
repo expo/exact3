@@ -120,16 +120,33 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
   }
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
-    if let colour, !text.isEmpty {
+    if !text.isEmpty {
+      let resolved: NSColor
+      if let colour {
+        resolved = colour
+      } else if !isBezeled && !isBordered {
+        // Unbezeled custom-styled `NSTextField` renders plain `placeholderString` at near-full
+        // foreground contrast; supply a muted adaptive placeholder colour matching `SceneTextAreaView`
+        // (`Wave 4b B5`).
+        let dark = host?.isDarkAppearance ?? macViewIsDark(self)
+        resolved =
+          dark
+          ? NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.78)
+          : NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.78)
+      } else {
+        if placeholderAttributedString != nil { placeholderAttributedString = nil }
+        if placeholderString != text { placeholderString = text }
+        return
+      }
       let attrs: [NSAttributedString.Key: Any] = [
-        .foregroundColor: colour,
+        .foregroundColor: resolved,
         .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
       ]
       let next = NSAttributedString(string: text, attributes: attrs)
       if placeholderAttributedString != next { placeholderAttributedString = next }
     } else {
       if placeholderAttributedString != nil { placeholderAttributedString = nil }
-      if placeholderString != text { placeholderString = text }
+      if placeholderString != "" { placeholderString = "" }
     }
   }
 
@@ -433,16 +450,33 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate {
   }
 
   func applyPlaceholder(_ text: String, colour: NSColor?) {
-    if let colour, !text.isEmpty {
+    if !text.isEmpty {
+      let resolved: NSColor
+      if let colour {
+        resolved = colour
+      } else if !isBezeled && !isBordered {
+        // Unbezeled custom-styled `NSTextField` renders plain `placeholderString` at near-full
+        // foreground contrast; supply a muted adaptive placeholder colour matching `SceneTextAreaView`
+        // (`Wave 4b B5`).
+        let dark = host?.isDarkAppearance ?? macViewIsDark(self)
+        resolved =
+          dark
+          ? NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.78)
+          : NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.78)
+      } else {
+        if placeholderAttributedString != nil { placeholderAttributedString = nil }
+        if placeholderString != text { placeholderString = text }
+        return
+      }
       let attrs: [NSAttributedString.Key: Any] = [
-        .foregroundColor: colour,
+        .foregroundColor: resolved,
         .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
       ]
       let next = NSAttributedString(string: text, attributes: attrs)
       if placeholderAttributedString != next { placeholderAttributedString = next }
     } else {
       if placeholderAttributedString != nil { placeholderAttributedString = nil }
-      if placeholderString != text { placeholderString = text }
+      if placeholderString != "" { placeholderString = "" }
     }
   }
 

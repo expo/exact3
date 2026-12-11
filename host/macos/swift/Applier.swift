@@ -268,6 +268,8 @@ extension SessionView {
       createdViewCount += 1
       focusChanged = true
       return created
+    case .progress:
+      wantedType = SceneProgressView.self
     case .pressable, .button:
       wantedType = SceneControlView.self
     default:
@@ -290,6 +292,8 @@ extension SessionView {
       created = SceneBoxView(nodeId: id, frame: .zero)
     case .scroll:
       created = makeMacScrollView(id, host: self)
+    case .progress:
+      created = SceneProgressView(nodeId: id, frame: .zero)
     case .pressable, .button:
       created = SceneControlView(nodeId: id, frame: .zero)
     default:
@@ -354,7 +358,7 @@ extension SessionView {
     }
 
     if let linkText = view as? SceneLinkTextView {
-      let fontSize = CGFloat(snapshot.font(id) ?? 15)
+      let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
       let weight = ts?.weight ?? headingRow?.weight ?? 0
@@ -413,7 +417,7 @@ extension SessionView {
     }
 
     if let textView = view as? SceneTextView {
-      let fontSize = CGFloat(snapshot.font(id) ?? 15)
+      let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
       let weight = ts?.weight ?? headingRow?.weight ?? 0
@@ -491,16 +495,25 @@ extension SessionView {
       box.syncAccessibility(
         role: role, label: name, identifier: tid, enabled: !disabled && !inert, hidden: axHidden)
 
+      if let progress = box as? SceneProgressView {
+        let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
+        // `SceneState.valued` is bit 5 (`1 << 5`) in `scene/tables/scene.json`.
+        let determinate = ((authored?.state ?? 0) & (1 << 5)) != 0
+        let fraction = Double(authored?.value ?? 0) / 1_000_000.0
+        progress.configureProgress(determinate: determinate, fraction: fraction)
+      }
+
       if let control = box as? SceneControlView {
         control.onPress = { [weak self] in
           _ = self?.performAccessiblePress(id)
         }
-        // Native `button`s without authored `Paint` or child views (`SceneKind.button`, where child
-        // `text` nodes are `tier == .nothing` on Apple) render a native macOS button face directly
-        // on `SceneControlView` (`B12`, matching iOS `SceneButton.buttonFace`).
+        // Native `button`s (`SceneKind.button`, where `LayoutKind::Button` leaves child `text`
+        // frames at zero width/height because the platform button draws the title directly) render
+        // a native macOS button face directly on `SceneControlView` (`Wave 1 B12`, `Wave 4c B2`).
         let isNativeButton = node.kind == SceneKind.button.rawValue
         let hasRenderedChild = snapshot.children(id).contains { cid in
-          snapshot.node(cid).map { snapshot.tier($0) != .nothing } ?? false
+          guard let cn = snapshot.node(cid) else { return false }
+          return snapshot.tier(cn) != .nothing && cn.width > 0.5 && cn.height > 0.5
         }
         if isNativeButton && !hasRenderedChild {
           let ids = snapshot.subtree([id])
@@ -557,15 +570,30 @@ extension SessionView {
     }
     // Reorder in place via `sortSubviews` instead of `parent.subviews = desired` so AppKit never
     // resigns `firstResponder` on an active text field during sibling reorder (`Exact2 Trap 23`).
-    for (_, (parent, desired)) in byParent {
-      if parent.subviews.count == desired.count
-        && zip(parent.subviews, desired).allSatisfy({ $0 === $1 })
+    // Keep non-scene backdrop views (such as `MacMaterialView`) behind all scene children, and
+    // sort scene siblings stably by `(zPosition, documentOrder)` so AppKit visual compositing,
+    // `cacheDisplay` snapshots, and `hitTest` honor CSS `z-index` (`Wave 4a B1`, `Wave 4b B3`).
+    for (_, (parent, rawDesired)) in byParent {
+      let desired: [NSView]
+      if rawDesired.count > 1 && rawDesired.contains(where: { ($0.layer?.zPosition ?? 0) != 0 }) {
+        desired = rawDesired.enumerated().sorted { a, b in
+          let za = a.element.layer?.zPosition ?? 0
+          let zb = b.element.layer?.zPosition ?? 0
+          return za == zb ? a.offset < b.offset : za < zb
+        }.map(\.element)
+      } else {
+        desired = rawDesired
+      }
+      let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }
+      let fullDesired = existingBackdrop + desired
+      if parent.subviews.count == fullDesired.count
+        && zip(parent.subviews, fullDesired).allSatisfy({ $0 === $1 })
       {
         continue
       }
       var rank: [ObjectIdentifier: Int] = [:]
-      rank.reserveCapacity(desired.count)
-      for (i, v) in desired.enumerated() { rank[ObjectIdentifier(v)] = i }
+      rank.reserveCapacity(fullDesired.count)
+      for (i, v) in fullDesired.enumerated() { rank[ObjectIdentifier(v)] = i }
       final class RankBox {
         let rank: [ObjectIdentifier: Int]
         init(_ r: [ObjectIdentifier: Int]) { rank = r }
@@ -598,7 +626,7 @@ extension SessionView {
         applyAppBoxShadow(box, id, snapshot, self)
         refreshAppMaterialAppearance(box, ap)
       } else if let textView = view as? SceneTextView {
-        let fontSize = CGFloat(snapshot.font(id) ?? 15)
+        let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
         let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
         let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
         let clampInfo =

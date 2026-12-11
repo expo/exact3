@@ -65,6 +65,21 @@ final class MacTransportHost {
     carrier.close()
   }
 
+  func probeMetrics() -> [String: Any]? {
+    #if DEVELOPMENT
+      return [
+        "released": carrier.released.count,
+        "delivered": carrier.delivered,
+        "deliveries": carrier.deliveries,
+        "answers": carrier.answers,
+        "cancelled": carrier.cancelled.count,
+        "violations": carrier.violations,
+      ]
+    #else
+      return nil
+    #endif
+  }
+
   deinit {
     carrier.close()
   }

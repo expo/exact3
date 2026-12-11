@@ -100,6 +100,10 @@ func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pub
 @inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
 @inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }
+func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
+  exact_session_acknowledge(session, &ack)
+}
+@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {}
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#,
         );
@@ -107,18 +111,57 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
     }
     if let Some(captured) = selected.captured {
         let prefix = captured.prefix();
+        let create_suffix = if selected.dialog_commands && selected.archive_plan.piece == "inputs" {
+            "_dialogs"
+        } else {
+            ""
+        };
         if selected.styled_measure {
             header.push_str(&format!(
-                "void *{prefix}create_styled(const uint8_t *, size_t, uint64_t, float, float, float, ExactStyledMeasure, void *);\n"
+                "void *{prefix}create_styled{create_suffix}(const uint8_t *, size_t, uint64_t, float, float, float, ExactStyledMeasure, void *);\n"
             ));
             swift.push_str(&format!(
-                "let exact_session_create_styled = {prefix}create_styled\n"
+                "let exact_session_create_styled = {prefix}create_styled{create_suffix}\n"
             ));
         } else {
             header.push_str(&format!(
-                "void *{prefix}create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);\n"
+                "void *{prefix}create{create_suffix}(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);\n"
             ));
-            swift.push_str(&format!("let exact_session_create = {prefix}create\n"));
+            swift.push_str(&format!(
+                "let exact_session_create = {prefix}create{create_suffix}\n"
+            ));
+        }
+        if selected.dialog_commands && selected.archive_plan.piece == "inputs" {
+            header.push_str(&format!(
+                "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, bool));\n\
+                 void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t);\n"
+            ));
+            swift.push_str(&format!(
+                r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
+  var commands: [(UInt32, Bool)] = []
+  let ok = withUnsafeMutablePointer(to: &commands) {{ buf in
+    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, show in
+      ctx!.assumingMemoryBound(to: [(UInt32, Bool)].self).pointee.append((node, show))
+    }}
+  }}
+  if ok && !commands.isEmpty {{
+    applyAppDialogCommands(host, commands)
+  }}
+  return ok
+}}
+func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {{
+  open.withUnsafeBufferPointer {{ {prefix}set_presented_dialogs(session, $0.baseAddress, $0.count) }}
+}}
+"#
+            ));
+        } else {
+            swift.push_str(
+                r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
+  exact_session_acknowledge(session, &ack)
+}
+@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {}
+"#,
+            );
         }
         captured.emit(
             header,
@@ -229,6 +272,10 @@ func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
 @inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
+func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
+  exact_session_acknowledge(session, &ack)
+}
+@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) {}
 "#,
         );
     }
@@ -378,6 +425,12 @@ func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ s
     exact_session_open(session, $0.baseAddress, $0.count)
   }
 }
+func pumpAppTransport(_ host: SessionView) {
+  (host.transportStorage as? MacTransportHost)?.carrier.pump()
+}
+func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? {
+  (host.transportStorage as? MacTransportHost)?.probeMetrics()
+}
 func closeAppTransport(_ host: SessionView) {
   (host.transportStorage as? MacTransportHost)?.close()
   host.transportStorage = nil
@@ -393,6 +446,8 @@ func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ s
     exact_session_open(session, $0.baseAddress, $0.count)
   }
 }
+@inline(__always) func pumpAppTransport(_ host: SessionView) {}
+@inline(__always) func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? { nil }
 @inline(__always) func closeAppTransport(_ host: SessionView) {}
 "#,
         );

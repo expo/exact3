@@ -235,6 +235,12 @@ mod domain {
                         | Opcode::Bool
                         | Opcode::Some
                         | Opcode::None
+                        | Opcode::Add
+                        | Opcode::Sub
+                        | Opcode::Mul
+                        | Opcode::Div
+                        | Opcode::Rem
+                        | Opcode::Neg
                         | Opcode::Eq
                         | Opcode::Ne
                         | Opcode::Lt

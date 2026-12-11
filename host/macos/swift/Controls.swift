@@ -353,6 +353,14 @@ class SceneBoxView: NSView {
         ? fullRect
         : [CGPoint(x: 0, y: h), CGPoint(x: 0, y: 0), CGPoint(x: l * h / down, y: t * h / down)],
     ]
+    // A wedge reaches past the box's middle when it is wider than tall; clip each side layer to
+    // its own opposite-band region matching iOS `apple/swift/Style.swift` (`Wave 4b B2`).
+    let own: [CGRect] = [
+      CGRect(x: 0, y: 0, width: w, height: max(0, h - b)),
+      CGRect(x: min(l, w), y: 0, width: max(0, w - l), height: h),
+      CGRect(x: 0, y: min(t, h), width: w, height: max(0, h - t)),
+      CGRect(x: 0, y: 0, width: max(0, w - rt), height: h),
+    ]
     for side in activeSides {
       let rgba = sideRgba[side]
       guard (rgba & 255) != 0 else { continue }
@@ -363,12 +371,16 @@ class SceneBoxView: NSView {
       let g = CGMutablePath()
       g.addLines(between: quads[side])
       g.closeSubpath()
-      edge.frame = bounds
+      let clip = own[side]
+      edge.frame = clip
+      edge.bounds = clip
+      edge.masksToBounds = true
       edge.contentsScale = scale
       edge.path = ring
       edge.fillRule = .evenOdd
       edge.fillColor = packedNSColor(rgba).cgColor
-      wedgeMask.frame = bounds
+      wedgeMask.frame = clip
+      wedgeMask.bounds = clip
       wedgeMask.contentsScale = scale
       wedgeMask.path = g
       edge.mask = wedgeMask
@@ -646,5 +658,116 @@ class SceneControlView: SceneBoxView {
     clearNativeButtonTitle()
     isPressable = true
     isFocusableNode = true
+  }
+}
+
+/// Native macOS progress indicator (`Kind::Progress`: determinate bar when `SceneState.valued` is
+/// set, indeterminate spinning wheel otherwise; `Wave 4a B4`, `Wave 4c B5`).
+final class SceneProgressView: SceneBoxView {
+  private let indicator = NSProgressIndicator(frame: .zero)
+  private let trackLayer = CALayer()
+  private let fillLayerBar = CALayer()
+  private var isDeterminate = false
+  private var progressFraction: Double = 0
+
+  override init(nodeId: UInt32, frame: NSRect = .zero) {
+    super.init(nodeId: nodeId, frame: frame)
+    wantsLayer = true
+    indicator.controlSize = .regular
+    indicator.isDisplayedWhenStopped = true
+    indicator.minValue = 0
+    indicator.maxValue = 1
+    addSubview(indicator)
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneProgressView programmatically")
+  }
+
+  func configureProgress(determinate: Bool, fraction: Double) {
+    let clamped = max(0, min(1, fraction))
+    isDeterminate = determinate
+    progressFraction = clamped
+    let desiredStyle: NSProgressIndicator.Style = determinate ? .bar : .spinning
+    if indicator.style != desiredStyle {
+      indicator.style = desiredStyle
+    }
+    if indicator.isIndeterminate != !determinate {
+      indicator.isIndeterminate = !determinate
+    }
+    if determinate {
+      indicator.stopAnimation(nil)
+      indicator.isHidden = true
+      indicator.doubleValue = clamped
+    } else {
+      indicator.isHidden = false
+      indicator.startAnimation(nil)
+    }
+    layoutIndicator()
+    needsDisplay = true
+  }
+
+  private func layoutIndicator() {
+    if isDeterminate {
+      let h = max(4, min(bounds.height, 8))
+      let y = floor((bounds.height - h) * 0.5)
+      let r = h * 0.5
+      let trackFrame = NSRect(x: 0, y: max(0, y), width: bounds.width, height: h)
+      let fillW = max(0, bounds.width * CGFloat(progressFraction))
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      trackLayer.frame = trackFrame
+      trackLayer.cornerRadius = r
+      fillLayerBar.frame = NSRect(x: 0, y: 0, width: fillW, height: h)
+      fillLayerBar.cornerRadius = r
+      CATransaction.commit()
+    } else {
+      let side = max(16, min(bounds.width, bounds.height))
+      let x = floor((bounds.width - side) * 0.5)
+      let y = floor((bounds.height - side) * 0.5)
+      let target = NSRect(x: max(0, x), y: max(0, y), width: side, height: side)
+      if indicator.frame != target { indicator.frame = target }
+    }
+  }
+
+  override func updateLayer() {
+    super.updateLayer()
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if isDeterminate {
+      let dark = macViewIsDark(self)
+      if trackLayer.superlayer !== layer {
+        layer.addSublayer(trackLayer)
+      }
+      if fillLayerBar.superlayer !== trackLayer {
+        trackLayer.addSublayer(fillLayerBar)
+      }
+      trackLayer.masksToBounds = true
+      trackLayer.backgroundColor =
+        hasAuthoredPaint
+        ? NSColor.clear.cgColor
+        : (dark
+          ? NSColor(white: 1, alpha: 0.16).cgColor
+          : NSColor(white: 0, alpha: 0.10).cgColor)
+      fillLayerBar.backgroundColor = NSColor.controlAccentColor.cgColor
+      layoutIndicator()
+    } else {
+      trackLayer.removeFromSuperlayer()
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    layoutIndicator()
+  }
+
+  override func resetForRecycle(newId: UInt32) {
+    super.resetForRecycle(newId: newId)
+    indicator.stopAnimation(nil)
+    trackLayer.removeFromSuperlayer()
+    isDeterminate = false
+    progressFraction = 0
   }
 }
