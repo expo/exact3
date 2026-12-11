@@ -31,6 +31,10 @@ describe('a page links none of the device rules', () => {
     // The last is a library function named for a closure of the rules: not theirs, and a
     // name the compiler may keep for a body it shares with one a page does link.
     assertNoDeviceRules('drift', ['<exact_game_session::Session>::load', '<exact_game_session::Session>::replaced', 'exact_game_core::input::Input::held', '<core::array::drain::Drain<exact_game_session::Seed, <core::ops::try_trait::NeverShortCircuit<bool>>::wrap_mut_1<exact_game_session::Seed, <exact_game_session::devices::Devices>::reconcile::{closure#4}>::{closure#0}> as core::ops::drop::Drop>::drop']);
+    for (const method of ['host_pad', 'resume_physical', 'resume_controls', 'admit_controls']) {
+      const symbol = `<exact_game_session::Session<()>>::${method}`;
+      assert.throws(() => assertNoDeviceRules('drift', [symbol]), /links the device rules/);
+    }
     for (const name of ['<exact_game_input::hub::Hub>::raw_into', 'core::ptr::drop_glue::<exact_game_input::hub::Hub>', '<exact_game_session::devices::Devices as exact_game_session::devices::Rules>::replaced', 'exact_game_session::devices::units', '<exact_game_session::Session>::held', '<exact_game_session::Session>::device', '<exact_game_session::Session<()>>::device', '<exact_game_session::Session<()>>::device_epoch', '<exact_game_session::Session<()>>::wants_pointer', '<exact_game_session::Session<()>>::device_bindings', '<exact_game_session::Session<()>>::wheel_scaled']) {
       assert.throws(() => assertNoDeviceRules('drift', [name]), /drift takes no device events and its wasm links the device rules \(1 functions\)/);
     }
