@@ -391,13 +391,8 @@ pub(crate) fn wire(
     if !extended(plan) {
         return spent(plan, runtime, true, instances, late);
     }
-    runtime = spent(
-        plan,
-        runtime,
-        request_helpers(plan) || keyed(plan),
-        instances,
-        late,
-    )?;
+    let reuse = request_helpers(plan) || keyed(plan);
+    runtime = spent(plan, runtime, reuse, instances, late)?;
     replace_section(&mut runtime, "function scalar(", "function snapshot(", "")?;
     if plan.fetches.iter().any(|f| !plan.str(f.pointer).is_empty()) {
         let pointers = plan
