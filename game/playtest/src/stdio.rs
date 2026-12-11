@@ -6,8 +6,8 @@ use crate::json::handle_json_line;
 use crate::session::PlaytestSession;
 use crate::types::{PlaytestAdapter, PlaytestError, MAX_JSON_LINE_BYTES};
 use exact_game_core::{
-    first_difference, AdoptOutcome, Game, InputEvent, InputKind, Owner, Player, Section, Sim, Tick,
-    ViewId,
+    first_difference, AdoptOutcome, Difference, Game, InputEvent, InputKind, Owner, Player,
+    Section, Sim, Tick, ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
 use exact_game_replay::{first_divergence, Capsule, Frame, Recorder, Replay};
@@ -160,26 +160,6 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
-// Leave room for names and JSON escaping in the 4 KiB report (LLP 1183.001 A18).
-// Keep the changed text visible even when the values share a long prefix.
-fn narrow_values(a: &mut String, b: &mut String) {
-    const SIDE: usize = 768;
-    if a.len().max(b.len()) <= SIDE {
-        return;
-    }
-    let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
-    for value in [a, b] {
-        let start = value.floor_char_boundary(common.saturating_sub(64));
-        if start > 0 {
-            value.replace_range(..start, "…");
-        }
-        if value.len() > SIDE {
-            value.truncate(value.floor_char_boundary(SIDE));
-            value.push('…');
-        }
-    }
-}
-
 fn input_difference(a: &[Frame], b: &[Frame]) -> String {
     fn events(frames: &[Frame], ordinal: u64) -> &[InputEvent] {
         frames
@@ -201,9 +181,11 @@ fn input_difference(a: &[Frame], b: &[Frame]) -> String {
         Some(e) => format!("player {} at tick {} {:?}", e.player.0, e.at.0, e.kind),
         None => "absent".into(),
     };
-    let (mut left, mut right) = (describe(a), describe(b));
-    narrow_values(&mut left, &mut right);
-    format!("Input frame {ordinal}, event {index}. Baseline {left} against candidate {right}")
+    let values = Difference::at(Section::Input, describe(a), describe(b));
+    format!(
+        "Input frame {ordinal}, event {index}. Baseline {} against candidate {}",
+        values.a, values.b
+    )
 }
 
 impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
@@ -278,10 +260,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             report.matched = false;
             report.first_divergence_tick = Some(diff.tick.0);
             report.detail = Some(match (diff.difference, diff.frames) {
-                (Some(mut state), _) => {
-                    narrow_values(&mut state.a, &mut state.b);
-                    state.describe(&G::registration())
-                }
+                (Some(state), _) => state.describe(&G::registration()),
                 (_, Some((a, b))) => input_difference(&a, &b),
                 _ => "Recorded prefixes differ".into(),
             });

@@ -47,18 +47,32 @@ pub struct Difference {
 }
 
 impl Difference {
-    fn at(section: Section, a: impl ToString, b: impl ToString) -> Difference {
-        let clip = |text: String| match text.char_indices().nth(1024) {
-            Some((end, _)) => format!("{}…", &text[..end]),
-            None => text,
+    /// Describe a pair of values in a section. Keep the first change visible
+    /// and leave room for field names and JSON escaping within 4 KiB (LLP 1183.001 A18).
+    pub fn at(section: Section, a: impl Into<String>, b: impl Into<String>) -> Difference {
+        const SIDE: usize = 768;
+        let (a, b) = (a.into(), b.into());
+        let start = if a.len().max(b.len()) > SIDE {
+            let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+            a.floor_char_boundary(common.saturating_sub(64))
+        } else {
+            0
         };
-        let (a, b) = (clip(a.to_string()), clip(b.to_string()));
+        let clip = |value: String| {
+            if start == 0 && value.len() <= SIDE {
+                return value;
+            }
+            let end = value.floor_char_boundary(start + SIDE);
+            let prefix = if start > 0 { "…" } else { "" };
+            let suffix = if end < value.len() { "…" } else { "" };
+            format!("{prefix}{}{suffix}", &value[start..end])
+        };
         Difference {
             section,
             entity: None,
             field: Vec::new(),
-            a,
-            b,
+            a: clip(a),
+            b: clip(b),
         }
     }
 

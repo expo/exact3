@@ -281,6 +281,37 @@ fn seeded_capsule_comparison_checks_each_span_and_rejects_an_unfinished_tick() {
 }
 
 #[test]
+fn seeded_saved_input_difference_keeps_the_changed_action_suffix() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session.save_checkpoint("start").unwrap();
+    let mut record = |side| {
+        session.restore_checkpoint("start").unwrap();
+        session
+            .press(
+                exact_game_core::Player(0),
+                format!("{}{side}", "x".repeat(1100)),
+            )
+            .unwrap();
+        session.step(1).unwrap();
+        session.export_capsule_bytes().unwrap()
+    };
+    let (baseline, candidate) = (record("left"), record("right"));
+    let report = session
+        .compare_capsule_bytes(&baseline, &candidate)
+        .unwrap();
+    assert_eq!(report.first_divergence_tick, Some(0));
+    let detail = report.detail.unwrap();
+    assert!(detail.len() <= 4096, "{} bytes", detail.len());
+    assert!(detail.contains("Input"), "{detail}");
+    assert!(
+        detail.contains("left") && detail.contains("right"),
+        "{detail}"
+    );
+}
+
+#[test]
 fn seeded_capsule_comparison_explains_input_only_changes_and_refuses_bad_baselines() {
     let mut session =
         PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)

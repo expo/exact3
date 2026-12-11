@@ -1076,6 +1076,7 @@ grow = [
   [83, "Resolve Cargo 1.100 fine-grained build/<pkg>/<hash>/{out,fingerprint} rlib and dependency paths in development_items_have_no_release_exports."],
   [15, "Propagate storage read refusals in autosave recovery without rolling back committed generations, and expose Sim::pages_copied in release."],
   [115, "Harden autosave baseline verification, missing-delta compaction refusal, checked span decoding, wire-size preallocation bounds, and latched BackgroundSaver write errors."],
+  [12, "Clip both saved values around the first change so a long common prefix cannot hide it (LLP 1183.001 A18)."],
 ]
 
 [[piece]]
@@ -1251,6 +1252,7 @@ grow = [
     [48, "Account for mod/use submodule headers from splitting game/playtest/src/{session,json}.rs strictly below 1,100 lines (LLP 1233.000 D3.1)."],
     [62, "Replay two playtest capsules and report the earliest differing state or input frames in Drift (LLP 1226.003 D1)."],
     [47, "Show the first changed input event within 4 KiB and compare replay digests only at matching tick boundaries (LLP 1183.001 A18)."],
+    [-18, "Share the core's bounded value comparison between saved fields and input events (LLP 1183.001 A18)."],
 ]
 
 [[piece]]
