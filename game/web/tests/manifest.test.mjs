@@ -9,6 +9,8 @@ import { instrument, probing } from './inject.mjs';
 test('both check workers fetch the main page’s development look part', async () => {
   const worker = (await Bun.file('game/web/worker.mjs').text()).replace('PAGE_START', '{}');
   for (const check of [instrument('', worker, ''), probing('', worker, '')]) {
+    const start = check.worker.indexOf('const { canvas, facts, options } = data;');
+    assert(start > 0 && check.worker.indexOf('options.wasm') > start, 'only the start message can select the probe module');
     const url = check.worker.match(/new URL\('([^']*\/looks)', import.meta.url\)/)?.[1];
     assert.equal(new URL(url, 'https://page.invalid/game/check/worker.mjs').pathname, '/game/looks');
   }
@@ -21,6 +23,7 @@ test('content pages require the exports the worker uses at startup', () => {
   assertContentExports(game, [...pictures, 'looks'], true);
   assertContentExports({ looks: 'styles' }, ['looks'], true);
   assertContentExports({}, [], true);
+  assert.throws(() => assertContentExports({ name: game.name }, ['looks'], true), /looks.*directory.*fix:/);
   for (const development of [false, true]) {
     assert.throws(() => assertContentExports({ name: game.name }, pictures, development), /pictures.*assets.*fix:/);
   }

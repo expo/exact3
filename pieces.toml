@@ -1174,6 +1174,7 @@ grow = [
     [10, "Refuse missing content, picture and development look exports before page startup (LLP 1183.009 O4)."],
     [3, "Build with Cargo in the game directory whose configuration the engine line checks (LLP 1183.009 O2)."],
     [3, "Refuse a pictured game with no configured asset directory before startup (LLP 1183.006 B6)."],
+    [2, "Reject development look exports without their authored rows (LLP 1183.009 O4)."],
 ]
 
 [[piece]]

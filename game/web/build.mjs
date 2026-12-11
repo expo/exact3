@@ -388,7 +388,8 @@ export function assertContentExports(game, exports, development) {
     const missing = ['pictures_facts', 'shelve', 'record', 'absent', 'upload', 'arrived'].filter(name => !exports.includes(name));
     assert(!missing.length, `${game.name} lacks picture exports ${missing.join(', ')}; fix: add exact_game_web_pictures::export!(TheGame)`);
   }
-  if (game.looks && development) assert(exports.includes('looks'), `${game.name} lacks the looks export; fix: add exact_game_web::export_looks!(Listed)`);
+  if (development && exports.includes('looks')) assert(game.looks, `${game.name} exports looks without a directory; fix: set looks in page.mjs to the directory holding the authored rows`);
+  else if (development && game.looks) assert.fail(`${game.name} lacks the looks export; fix: add exact_game_web::export_looks!(Listed)`);
 }
 // The cache can hold records from older bakes. Only the baker knows which digests are current.
 export async function currentAssets(cache) {
@@ -574,7 +575,8 @@ async function buildPage(argv, game, place) {
   // Checking the content exports that page startup calls adds 10 build lines.
   // Running native and Wasm Cargo in the directory checked for standalone configuration adds 3 build lines.
   // Refusing a pictured page without its asset directory adds 3 build lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10 + 3 + 3];
+  // Checking for the directory a development look export requires adds 2 build lines.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122 + 272 + 9 + 31 + 10, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1 + 2 + 39 + 28 + 7 + 7 + 2 + 1 + 3 + 14 + 5 + 10 + 10 + 3 + 3 + 2];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
