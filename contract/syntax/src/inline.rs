@@ -510,6 +510,7 @@ fn expand_prepared(
     }
     let mut ctx = Ctx {
         file,
+        clock_readers: std::cell::OnceCell::new(),
         component_index,
         resolved_derives_cache: HashMap::new(),
         records: &records,
@@ -622,6 +623,7 @@ fn expand_prepared(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
+    clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     file: &'a File,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
