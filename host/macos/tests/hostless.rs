@@ -984,6 +984,7 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     // 1. `O(changed)` incremental apply: no `snapshot.all.filter`, no unconditional `for id in snapshot.all` placement.
     assert!(!applier.contains("snapshot.all.filter { set.contains($0) }"));
     assert!(applier.contains("for id in placementIds {"));
+    assert!(applier.contains("touched: Set<UInt32>"));
     assert!(applier.contains("reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)"));
     assert!(applier.contains("dirtyScrollIds.insert(aid)"));
     assert!(applier.contains("placementSet.formUnion(dirtyScrollIds)"));
