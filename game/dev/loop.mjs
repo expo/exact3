@@ -2,6 +2,7 @@
 // superseding, immutable generation directories, live O8/O14 whole-instance transactions,
 // post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -860,6 +861,7 @@ export function createWebBuildLoop({
   webServer,
   compileWasm,
   generateSchema,
+  singleBuild = false,
   env = process.env,
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
@@ -909,7 +911,9 @@ export function createWebBuildLoop({
       if (pending) return;
       published = null;
       const detail = String(error?.message ?? error).trim().replaceAll(snapshotDir, game.dir);
-      const message = `${stage} failed: ${detail}\nfix: correct the error and save again to retry`;
+      const problem = `${stage} failed: ${detail}`;
+      if (singleBuild) throw new Refusal(problem, 'correct the error and run ./game dev --once again');
+      const message = `${problem}\nfix: correct the error and save again to retry`;
       console.error(`game dev: ${message}`);
       webServer.broadcast('diagnostic', { stage, message });
       return { ok: false, stage, message };
@@ -935,7 +939,7 @@ export function createWebBuildLoop({
     return currentRun;
   }
 
-  return { trigger };
+  return { trigger, idle: () => currentRun };
 }
 
 /** CLI entry for `game dev [--window] [--port N] [--once]`. */
@@ -990,55 +994,36 @@ export async function dev(game, args = [], seams = {}) {
     return;
   }
 
-  // Default: web dev loop over loopback HTTP + SSE.
-  const wasmKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'wasm32' });
-  const wasmTargetDir = join(cacheRoot, 'target', wasmKey);
-  const hostKey = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'host' });
-  const hostTargetDir = join(cacheRoot, 'target', hostKey);
-  const { keyMap, defaultArgs } = await loadPageShellOptions(game.dir);
-  const webServer = startWebReloadServer({
-    game,
-    cacheRoot,
-    port: opts.port,
-    keyMap,
-    defaultArgs,
-  });
-  console.log(`game dev: serving ${webServer.url}`);
-
+  const forTarget = (target, compile) => {
+    const key = buildCacheKey({ engineCommit: commit, target });
+    const targetDir = join(cacheRoot, 'target', key);
+    return inputs => compile({ ...inputs, targetDir });
+  };
+  const page = await loadPageShellOptions(game.dir);
+  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port, ...page });
   const buildLoop = createWebBuildLoop({
     game,
     cacheRoot,
     engineCommit: commit,
     webServer,
     env,
-    compileWasm:
-      seams.compileWasm ??
-      (({ game: g, snapshotDir, env: e }) =>
-        compileWasmCandidate({ game: g, snapshotDir, targetDir: wasmTargetDir, env: e })),
-    generateSchema:
-      seams.generateSchema ??
-      (({ game: g, snapshotDir, env: e }) =>
-        generateSchemaSource({ game: g, snapshotDir, targetDir: hostTargetDir, env: e })),
+    singleBuild: opts.once,
+    compileWasm: seams.compileWasm ?? forTarget('wasm32', compileWasmCandidate),
+    generateSchema: seams.generateSchema ?? forTarget('host', generateSchemaSource),
   });
 
-  const first = await buildLoop.trigger();
-  if (!first.ok) {
-    webServer.stop();
-    throw new Refusal(first.message, 'fix the compile error above');
-  }
-  if (opts.once) {
-    webServer.stop();
-    return first;
-  }
-  const watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
-    if (!filename || IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) return;
-    buildLoop.trigger().catch(() => {});
-  });
-  await new Promise(resolveQuit => {
-    process.on('SIGINT', () => {
-      watcher.close();
-      webServer.stop();
-      resolveQuit();
+  let watcher;
+  try {
+    if (opts.once) return await buildLoop.trigger();
+    watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
+      if (!filename || !IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) buildLoop.trigger();
     });
-  });
+    console.log(`game dev: serving ${webServer.url}`);
+    await buildLoop.trigger();
+    await (seams.stopped ?? once(process, 'SIGINT'));
+  } finally {
+    watcher?.close();
+    webServer.stop();
+    await buildLoop.idle();
+  }
 }

@@ -6,13 +6,18 @@ import { cargoArtifact } from '../../scripts/artifact.mjs';
 import {
   createLoopController,
   createWebBuildLoop,
+  dev,
   loadPageShellOptions,
   parseDevArgs,
   spawnNativeInstance,
   startWebReloadServer,
 } from '../loop.mjs';
+import { devCacheRoot } from '../build-cache.mjs';
+import { readGame } from '../line.mjs';
+import { scaffold } from '../new.mjs';
 import { copyGenerationArtifacts } from '../snapshot.mjs';
 import { compactHoldQueue } from '../web-shell.mjs';
+import { apart, copiedLock } from './games.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
 const temps = [];
@@ -673,6 +678,57 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(readFileSync(join(cacheRoot, 'gen/2', file), 'utf8')).toBe('newest');
     }
   });
+
+  test('web dev watches a standalone starter during the first broken build, while --once refuses it', async () => {
+    const root = makeTemp('exact-web-watch-');
+    const env = { EXACT_GAME_DEV_CACHE: join(root, 'cache') };
+    const dir = join(root, 'skiff');
+    scaffold({
+      ...apart,
+      engine: ENGINE,
+      dir,
+      env,
+      state: () => ({ commit: '0'.repeat(40), changed: [] }),
+      lock: copiedLock,
+      resolved: () => [],
+    });
+    const game = readGame(dir);
+    const source = join(dir, 'src/lib.rs');
+    const original = readFileSync(source, 'utf8');
+    writeFileSync(source, 'broken');
+    const refusal = { ok: false, stderr: 'src/lib.rs:1: expected item' };
+    await expect(dev(game, ['--port', '0', '--once'], {
+      env,
+      compileWasm: async () => refusal,
+    })).rejects.toThrow(/src\/lib.rs:1: expected item; fix: .*\.\/game dev --once/);
+
+    const stopped = Promise.withResolvers();
+    const artifactPath = join(root, 'compiled.wasm');
+    const cache = devCacheRoot(dir, env);
+    const timeout = setTimeout(() => stopped.reject(new Error('missed the startup edit')), 10_000);
+    try {
+      await dev(game, ['--port', '0'], {
+        env,
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => {
+          const frozen = readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8');
+          if (frozen === 'broken') {
+            writeFileSync(source, original);
+            return refusal;
+          }
+          writeFileSync(artifactPath, frozen);
+          return { ok: true, artifactPath };
+        },
+        generateSchema: async () => {
+          stopped.resolve();
+          return { ok: true, schemaSource: 'export const seed = 1n;' };
+        },
+      });
+      expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe(original);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, 15_000);
 
   test('createLoopController serializes close() and restart() against in-flight reload without TypeError or leaked instances', async () => {
     const game = makeFakeGame();
