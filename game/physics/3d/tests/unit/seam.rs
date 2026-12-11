@@ -92,46 +92,86 @@ fn seeded_unadmitted_span_end_is_refused() {
     );
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Split {
+    None,
+    Face,
+    Crease,
+}
+
+fn flat_fold(rise: Option<f32>, split: Split) -> Geometry {
+    let mut vertices = vec![
+        V::new(0., 0., -2.),
+        V::new(0., 0., 2.),
+        V::new(-2., 0., 0.),
+        V::new(2., rise.unwrap_or_default(), 0.),
+    ];
+    let mut faces = match split {
+        Split::None => vec![[1, 0, 2]],
+        Split::Face => {
+            vertices.push(V::new(-0.05, 0., 0.1));
+            vec![[1, 0, 4], [0, 2, 4], [2, 1, 4]]
+        }
+        Split::Crease => {
+            vertices.extend([V::ZERO, V::new(-1., 0., -1.), V::new(-1., 0., 1.)]);
+            vec![[4, 0, 5], [4, 5, 6], [1, 4, 6], [5, 2, 6]]
+        }
+    };
+    if rise.is_some() {
+        match split {
+            Split::Crease => faces.extend([[0, 4, 3], [4, 1, 3]]),
+            _ => faces.push([0, 1, 3]),
+        }
+    }
+    surface(vertices, faces)
+}
+
+fn surface(vertices: Vec<V>, faces: Vec<[u32; 3]>) -> Geometry {
+    Geometry {
+        kind: Kind::Mesh(Shared::new(TriMesh3D::seal(vertices, faces).unwrap())),
+        centre: V::ZERO,
+        axes: [V::X, V::Y, V::Z],
+    }
+}
+
+fn approach(
+    mesh: &Geometry,
+    centre: V,
+    axis: V,
+    (radius, half): (f32, f32),
+    travel: V,
+    flip: bool,
+) -> (Patch, u64) {
+    let capsule = Geometry {
+        kind: Kind::Round { radius, half },
+        centre,
+        axes: [axis.cross(V::Z), axis, V::Z],
+    };
+    let (a, b) = (mesh.part(0), capsule.part(0));
+    let mut s = GeoScratch {
+        capsule_travel: Some([travel; 2]),
+        ..Default::default()
+    };
+    let p = if flip {
+        contact(&b, &a, V::ZERO, 0.005, &mut s).flip()
+    } else {
+        contact(&a, &b, V::ZERO, 0.005, &mut s)
+    };
+    (p, s.triangle_tests)
+}
+
 /// Only the incoming end reaches the flat triangle at the foot of the fold.
 /// Neither reversing the core nor swapping the colliders changes its anchor.
 #[test]
 fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
     for (rise, split) in [
-        (None, false),
-        (Some(-0.4), false),
-        (Some(0.4), false),
-        (Some(0.4), true),
+        (None, Split::None),
+        (Some(-0.4), Split::None),
+        (Some(0.4), Split::None),
+        (Some(0.4), Split::Face),
     ] {
-        let mut vertices = vec![
-            V::new(0., 0., -2.),
-            V::new(0., 0., 2.),
-            V::new(-2., 0., 0.),
-            V::new(2., rise.unwrap_or_default(), 0.),
-        ];
-        let mut faces = if split {
-            vertices.push(V::new(-0.05, 0., 0.1));
-            vec![[1, 0, 4], [0, 2, 4], [2, 1, 4]]
-        } else {
-            vec![[1, 0, 2]]
-        };
-        if rise.is_some() {
-            faces.push([0, 1, 3]);
-        }
-        let mesh = Geometry {
-            kind: Kind::Mesh(Shared::new(TriMesh3D::seal(vertices, faces).unwrap())),
-            centre: V::ZERO,
-            axes: [V::X, V::Y, V::Z],
-        };
+        let mesh = flat_fold(rise, split);
         for axis in [V::X, -V::X] {
-            let capsule = Geometry {
-                kind: Kind::Round {
-                    radius: 0.1,
-                    half: 0.3,
-                },
-                centre: V::new(0.45, 0.15, 0.),
-                axes: [axis.cross(V::Z), axis, V::Z],
-            };
-            let (a, b) = (mesh.part(0), capsule.part(0));
             for (travel, reaches) in [
                 (V::new(-0.3, -0.05, 0.), true),
                 (V::new(-0.3, -0.095, 0.), true), // enters the triangle within the band
@@ -143,20 +183,19 @@ fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
                 (V::new(-0.3, -0.05, 5.), false), // beyond the finite triangle
             ] {
                 for flip in [false, true] {
-                    let mut s = GeoScratch {
-                        capsule_travel: Some([travel; 2]),
-                        ..Default::default()
-                    };
-                    let p = if flip {
-                        contact(&b, &a, V::ZERO, 0.005, &mut s).flip()
-                    } else {
-                        contact(&a, &b, V::ZERO, 0.005, &mut s)
-                    };
+                    let (p, _) = approach(
+                        &mesh,
+                        V::new(0.45, 0.15, 0.),
+                        axis,
+                        (0.1, 0.3),
+                        travel,
+                        flip,
+                    );
                     let face = p.points[..p.count].iter().find(|pt| pt.feature[0] == 6);
                     assert_eq!(
                         face.is_some(),
                         reaches && rise == Some(0.4),
-                        "rise {rise:?}, split {split}, travel {travel:?}"
+                        "rise {rise:?}, split {split:?}, travel {travel:?}"
                     );
                     if let Some(pt) = face {
                         assert_eq!(p.n, V::Y);
@@ -168,6 +207,53 @@ fn only_an_end_entering_across_a_concave_edge_gets_face_support() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The path through the middle vertex touches both crease triangles for
+/// only an instant. A third triangle holds the end after entry.
+#[test]
+fn a_split_crease_keeps_the_entry_through_its_vertex() {
+    for split in [Split::None, Split::Crease] {
+        let mesh = flat_fold(Some(0.125), split);
+        for (travel, enters) in [
+            (V::new(-0.5, -0.09375, 0.), true),
+            (V::new(-0.5, -0.125, 0.), true),
+            (V::new(-0.5, -0.125, 4.), false), // grazes the corner
+        ] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0.5, 0.1875, 0.),
+                V::X,
+                (0.125, 0.25),
+                travel,
+                false,
+            );
+            let face = p.points[..p.count].iter().any(|pt| pt.feature[0] == 6);
+            assert_eq!(face, enters, "{split:?} {travel:?}");
+        }
+    }
+}
+
+#[test]
+fn coincident_mesh_projections_keep_both_capsule_arms() {
+    let mesh = flat_fold(Some(0.4), Split::None);
+    for axis in [V::X, -V::X] {
+        for flip in [false, true] {
+            let (p, _) = approach(
+                &mesh,
+                V::new(0., 0.1875, 0.),
+                axis,
+                (0.125, 0.25),
+                V::new(-1., -0.115, 0.),
+                flip,
+            );
+            assert_eq!(p.count, 2);
+            assert_eq!(p.n, V::Y);
+            let [a, b, ..] = p.points;
+            assert_eq!(a.a, b.a);
+            assert_eq!(b.b - a.b, axis * 0.5);
         }
     }
 }

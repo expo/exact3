@@ -604,31 +604,61 @@ impl Crossing {
         })
     }
 
+    // On a split crease the triangle entered through the vertex can be
+    // entirely internal. Follow its fan in each direction to the two
+    // boundary edges. A rim or motion along the boundary is not an entry.
+    fn through_vertex(&self, m: &TriMesh3D, i: usize, vertex: u32, n: V) -> bool {
+        [0, 2].into_iter().all(|offset| {
+            let mut face = i;
+            for _ in &m.incident[vertex as usize] {
+                let ids = m.triangles[face];
+                let j = (ids.iter().position(|&v| v == vertex).unwrap() + offset) % 3;
+                if m.interior[face] & (8 << j) == 0 {
+                    let a = m.vertices[ids[j] as usize];
+                    let b = m.vertices[ids[(j + 1) % 3] as usize];
+                    return n.cross(b - a).dot(self.path[1] - self.path[0]) > 0.
+                        && !admits(m, face, 3 + j, a, n);
+                }
+                face = m.neighbors[face][j] as usize;
+            }
+            false
+        })
+    }
+
     fn visit(&mut self, m: &TriMesh3D, i: usize, tri: [V; 3], normal: V) {
-        let mut interval = [0., 1.];
-        let mut edge = 0;
+        let mut times = [None; 3];
+        let (mut enter, mut leave, mut edge) = (0.0f32, 1.0f32, 0);
         for j in 0..3 {
             let inward = normal.cross(tri[(j + 1) % 3] - tri[j]);
-            let before = interval[0];
-            rounded::clip_interval(&mut interval, self.path.map(|p| inward.dot(p - tri[j])));
-            if interval[0] >= interval[1] {
-                return;
-            }
-            if interval[0] > before {
+            let sides = self.path.map(|p| inward.dot(p - tri[j]));
+            let mut interval = [0., 1.];
+            rounded::clip_interval(&mut interval, sides);
+            times[j] = (sides != [0., 0.]).then_some(interval[0]);
+            if interval[0] > enter {
+                enter = interval[0];
                 edge = j;
             }
+            leave = leave.min(interval[1]);
+            if enter >= leave {
+                return;
+            }
         }
-        let [enter, leave] = interval;
         let [near, far] = self.band;
-        let internal = m.interior[i] & (8 << edge) != 0;
+        // At a vertex two edge constraints tie, or the path lies on one.
+        let vertex = [edge, (edge + 1) % 3].into_iter().find(|&v| {
+            let other = if v == edge { (edge + 2) % 3 } else { v };
+            times[other].is_none_or(|t| t == enter)
+        });
+        let internal = m.interior[i] & (1 << vertex.unwrap_or(3 + edge)) != 0;
         self.covered |= (enter < near || (internal && enter == near)) && near < leave;
         if enter <= 0. || enter >= far || internal {
             return;
         }
-        // A concave neighbour excludes the face normal at the edge itself.
-        // Only the last entry before the band matters across a hole. The
-        // internal edges of a coplanar cluster never change the entry.
-        let concave = !admits(m, i, 3 + edge, tri[edge], normal);
+        // The last entry before the band matters across a hole.
+        let concave = match vertex {
+            Some(v) => self.through_vertex(m, i, m.triangles[i][v], normal),
+            None => !admits(m, i, 3 + edge, tri[edge], normal),
+        };
         if enter < near {
             if enter > self.entry {
                 self.entry = enter;
@@ -941,6 +971,7 @@ pub(super) fn contact<const SOURCE: bool>(
             }
         }
     }
+    let mut extended = false;
     if let Some((seg, r)) = core {
         for (end, crossing) in crossings.into_iter().enumerate() {
             let Some(hit) = crossing.and_then(|c| c.point()) else {
@@ -960,6 +991,7 @@ pub(super) fn contact<const SOURCE: bool>(
             if gap <= 0. && nearest > 0. {
                 continue;
             }
+            extended = true;
             span[end] = Some((end as f32, point));
             if gap < nearest {
                 nearest = gap;
@@ -971,7 +1003,10 @@ pub(super) fn contact<const SOURCE: bool>(
     }
     if let [Some((_, mut a)), Some((_, mut b))] = span {
         let depth = (a.b - a.a).dot(n).min((b.b - b.a).dot(n));
-        if (b.a - a.a).length_squared() > 1e-10 && nearest >= depth - 1e-5 {
+        // Projected mesh points can coincide at different times. The two
+        // capsule arms are both measured at the start of the tick.
+        let extent = if extended { b.b - a.b } else { b.a - a.a };
+        if extent.length_squared() > 1e-10 && nearest >= depth - 1e-5 {
             a.feature[1] = rounded::SPAN_END;
             b.feature[1] = rounded::SPAN_END | 1;
             return Patch::two(n, [a, b]);
