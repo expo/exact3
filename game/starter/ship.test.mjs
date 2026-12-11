@@ -17,11 +17,20 @@ const read = (...path) => readFileSync(join(...path), 'utf8'), status = () => gi
 const root = scratch('ship'), state = stateOf(), commands = { ...BODIES, ship }, { commit } = state(ENGINE);
 afterAll(root.remove);
 
-test('a 3D copy takes the selected starter’s stable allowance', async () => {
+test.serial('a 3D copy takes the stable allowance for each quality', async () => {
   const starter = (await import('./3d/page.mjs')).default;
-  const key = process.env.EXACT_3D_QUALITY === 'low' ? 'starter-3d-low-stable' : 'starter-3d-stable';
-  const expected = JSON.parse(read(ENGINE, 'game/web/bytes-recorded.json'))[key].tierAllowance;
-  assert.deepEqual(await stableAllowance(ENGINE, starter.tier), ['--record-allowance', String(expected.bytes), expected.for]);
+  const records = JSON.parse(read(ENGINE, 'game/web/bytes-recorded.json'));
+  const before = process.env.EXACT_3D_QUALITY;
+  try {
+    for (const [quality, key] of [['high', 'starter-3d-stable'], ['low', 'starter-3d-low-stable']]) {
+      process.env.EXACT_3D_QUALITY = quality;
+      const expected = records[key].tierAllowance;
+      assert.deepEqual(await stableAllowance(ENGINE, starter.tier), ['--record-allowance', String(expected.bytes), expected.for]);
+    }
+  } finally {
+    if (before === undefined) delete process.env.EXACT_3D_QUALITY;
+    else process.env.EXACT_3D_QUALITY = before;
+  }
 });
 
 describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ships with no file edited', () => {
