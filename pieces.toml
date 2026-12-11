@@ -1250,6 +1250,7 @@ grow = [
     [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
     [48, "Account for mod/use submodule headers from splitting game/playtest/src/{session,json}.rs strictly below 1,100 lines (LLP 1233.000 D3.1)."],
     [62, "Replay two playtest capsules and report the earliest differing state or input frames in Drift (LLP 1226.003 D1)."],
+    [47, "Show the first changed input event within 4 KiB and compare replay digests only at matching tick boundaries (LLP 1183.001 A18)."],
 ]
 
 [[piece]]

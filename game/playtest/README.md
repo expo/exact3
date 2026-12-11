@@ -27,9 +27,10 @@ returns `ok: true` even when the recordings differ.
 
 At `first_divergence_tick: "4"`, entity `0v0` moved in opposite directions.
 `detail` names its `Transform` field `0.translation.x` and gives the baseline
-value first. For a difference confined to inputs it shows the changed frames
-instead. Even if a later turn corrects the position and the final hashes agree,
-the recorded prefixes still locate the first difference.
+value first. For a difference confined to inputs it shows the first changed
+frame and event, both numbered from zero. Even if a later turn corrects the
+position and the final hashes agree, the recorded prefixes still locate the
+first difference.
 
 For JSONL, send the run in `capsule_b64` and the optional reference in
 `baseline_capsule_b64` to `replay_capsule`. Both runs must replay on this build

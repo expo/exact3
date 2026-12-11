@@ -10,7 +10,7 @@ use exact_game_core::{
     ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
-use exact_game_replay::{first_divergence, Capsule, Recorder, Replay};
+use exact_game_replay::{first_divergence, Capsule, Frame, Recorder, Replay};
 use std::io::{self, BufRead, Write};
 
 /// `LLP 1183.009` reload classification for a held save opened by a candidate build.
@@ -160,6 +160,52 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
+// Leave room for names and JSON escaping in the 4 KiB report (LLP 1183.001 A18).
+// Keep the changed text visible even when the values share a long prefix.
+fn narrow_values(a: &mut String, b: &mut String) {
+    const SIDE: usize = 768;
+    if a.len().max(b.len()) <= SIDE {
+        return;
+    }
+    let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    for value in [a, b] {
+        let start = value.floor_char_boundary(common.saturating_sub(64));
+        if start > 0 {
+            value.replace_range(..start, "…");
+        }
+        if value.len() > SIDE {
+            value.truncate(value.floor_char_boundary(SIDE));
+            value.push('…');
+        }
+    }
+}
+
+fn input_difference(a: &[Frame], b: &[Frame]) -> String {
+    fn events(frames: &[Frame], ordinal: u64) -> &[InputEvent] {
+        frames
+            .first()
+            .filter(|f| f.ordinal() == ordinal)
+            .map_or(&[], Frame::events)
+    }
+    let Some(ordinal) = a.iter().chain(b).map(Frame::ordinal).min() else {
+        return "Recorded prefixes differ".into();
+    };
+    let (a, b) = (events(a, ordinal), events(b, ordinal));
+    // Compare canonical events, including the sign of zero in an axis.
+    let index = a
+        .iter()
+        .zip(b)
+        .take_while(|(x, y)| exact_game_data::encode(*x) == exact_game_data::encode(*y))
+        .count();
+    let describe = |events: &[InputEvent]| match events.get(index) {
+        Some(e) => format!("player {} at tick {} {:?}", e.player.0, e.at.0, e.kind),
+        None => "absent".into(),
+    };
+    let (mut left, mut right) = (describe(a), describe(b));
+    narrow_values(&mut left, &mut right);
+    format!("Input frame {ordinal}, event {index}. Baseline {left} against candidate {right}")
+}
+
 impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     /// Exports the current session's recorded history (initial save + ordered inputs +
     /// periodic state hashes) as canonical `exact_game_replay::Capsule` bytes (`LLP 1226.003 D1`).
@@ -232,10 +278,11 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             report.matched = false;
             report.first_divergence_tick = Some(diff.tick.0);
             report.detail = Some(match (diff.difference, diff.frames) {
-                (Some(state), _) => state.describe(&G::registration()),
-                (_, Some((a, b))) => {
-                    format!("Input frames from baseline {a:?} against candidate {b:?}")
+                (Some(mut state), _) => {
+                    narrow_values(&mut state.a, &mut state.b);
+                    state.describe(&G::registration())
                 }
+                (_, Some((a, b))) => input_difference(&a, &b),
                 _ => "Recorded prefixes differ".into(),
             });
         }
@@ -271,8 +318,13 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         for tick in capsule.header().start_tick.0..capsule.end_tick().0 {
             if let Err(err) = replay.step_to(Tick(tick + 1)) {
                 let mut detail = format!("{} {err}", err.code());
-                let record = capsule.records().iter().find(|r| r.tick.0 == tick);
-                if let Some((hash, emitted)) = record.and_then(|r| r.hash.zip(r.emitted)) {
+                let expected = capsule
+                    .records()
+                    .iter()
+                    .find(|r| r.tick.0 == tick)
+                    .filter(|_| replay.sim().tick() == Tick(tick + 1))
+                    .and_then(|r| r.hash.zip(r.emitted));
+                if let Some((hash, emitted)) = expected {
                     detail.push_str(&format!(
                         ". Recorded hash {hash:#018x}, emitted {emitted:#018x}. Replay emitted {:#018x}",
                         replay.sim().emitted_digest()

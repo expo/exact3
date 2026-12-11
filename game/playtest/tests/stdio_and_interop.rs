@@ -8,8 +8,8 @@ use exact_game_core::{
 use exact_game_data::OrderedMap;
 use exact_game_id_pass::{IdDrawItem, IdScene, IdVertex, ProducerIdTable};
 use exact_game_playtest::{
-    base64_encode, handle_json_line, run_stdio_jsonl, FactValue, PlaytestAdapter, PlaytestSession,
-    ReloadOutcome,
+    base64_encode, handle_json_line, run_stdio_jsonl, FactValue, NoopAdapter, PlaytestAdapter,
+    PlaytestSession, ReloadOutcome,
 };
 use exact_game_replay::Recorder;
 use std::io::Cursor;
@@ -28,9 +28,9 @@ exact_game_core::components! {
     resources: [Counter],
 }
 
-struct CounterGame;
+struct CounterGame<const PANIC: bool = false>;
 
-impl Game for CounterGame {
+impl<const PANIC: bool> Game for CounterGame<PANIC> {
     type Args = CounterArgs;
 
     fn registration() -> Registration {
@@ -42,6 +42,7 @@ impl Game for CounterGame {
     }
 
     fn tick(w: &mut World, input: &SimInput, _: &Self::Args) {
+        assert!(!PANIC || w.tick().0 != 5, "seeded replay panic");
         let mut add = 1u32;
         if input.player(exact_game_core::Player(0)).pressed("boost") {
             add += 10;
@@ -234,6 +235,30 @@ fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
 }
 
 #[test]
+fn seeded_replay_panic_does_not_compare_digests_across_checkpoints() {
+    let args = CounterArgs::default();
+    let mut sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    sim.step(3);
+    let start = sim.hash();
+    let mut recorder = Recorder::start(&sim, 3).unwrap();
+    for _ in 0..3 {
+        sim.step(1);
+        recorder.observe(&sim).unwrap();
+    }
+    let bytes = recorder.finish().unwrap().encode();
+    let session =
+        PlaytestSession::<CounterGame<true>, _>::new(args, 7, id_v1(), NoopAdapter).unwrap();
+    let report = session.replay_capsule_bytes(&bytes).unwrap();
+    assert_eq!(report.first_divergence_tick, Some(5));
+    assert_eq!((report.end_tick, report.final_hash), (3, start));
+    let detail = report.detail.unwrap();
+    assert!(
+        detail.contains("E0980") && !detail.contains("emitted"),
+        "{detail}"
+    );
+}
+
+#[test]
 fn seeded_capsule_comparison_checks_each_span_and_rejects_an_unfinished_tick() {
     let args = CounterArgs::default();
     let mut session =
@@ -263,7 +288,18 @@ fn seeded_capsule_comparison_explains_input_only_changes_and_refuses_bad_baselin
     session.save_checkpoint("start").unwrap();
     let mut record = |action: &str, ticks| {
         session.restore_checkpoint("start").unwrap();
-        session.release(exact_game_core::Player(0), action).unwrap();
+        for _ in 0..200 {
+            session
+                .release(exact_game_core::Player(0), "common")
+                .unwrap();
+        }
+        let padding = "雪".repeat(400);
+        session
+            .release(
+                exact_game_core::Player(0),
+                format!("{padding}{action}{padding}"),
+            )
+            .unwrap();
         session.step(ticks).unwrap();
         base64_encode(&session.export_capsule_bytes().unwrap())
     };
@@ -282,6 +318,8 @@ fn seeded_capsule_comparison_explains_input_only_changes_and_refuses_bad_baselin
     let same = compare(&candidate);
     assert!(same.contains(r#""matched":true"#) && same.contains(r#""first_divergence_tick":null"#));
     let changed = compare(&baseline);
+    assert!(changed.len() <= 4096, "{} bytes", changed.len());
+    assert!(changed.contains("event 200") && !changed.contains("common"));
     assert!(
         changed.contains(r#""first_divergence_tick":"0""#),
         "{changed}"
