@@ -57,6 +57,8 @@ extension SessionView {
 
     let detachedRecycled = detachAppRecycledViews(self, recyclePlan)
     if whole {
+      keyListenerIds.removeAll(keepingCapacity: true)
+      keyListenerSet.removeAll(keepingCapacity: true)
       for (id, view) in views where snapshot.node(id) == nil {
         if hoveredNode == id { hoveredNode = nil }
         if pendingFocusOutNode == id { pendingFocusOutNode = nil }
@@ -67,6 +69,9 @@ extension SessionView {
       for id in removed {
         if hoveredNode == id { hoveredNode = nil }
         if pendingFocusOutNode == id { pendingFocusOutNode = nil }
+        if keyListenerSet.remove(id) != nil {
+          keyListenerIds.removeAll { $0 == id }
+        }
         if let view = views.removeValue(forKey: id) {
           view.removeFromSuperview()
         }
@@ -74,9 +79,12 @@ extension SessionView {
     }
     adoptAppRecycledViews(self, detachedRecycled)
 
-    let touched: [UInt32]
+    var dirtyParentViews: [ObjectIdentifier: NSView] = [:]
+    var placementIds: [UInt32] = []
+    var touched: [UInt32]
     if whole {
       touched = snapshot.all
+      placementIds = touched
     } else {
       var set = Set(revision.nodes.map(\.node))
       set.formUnion(revision.presented)
@@ -102,7 +110,17 @@ extension SessionView {
           at = snapshot.parent(aid)
         }
       }
-      touched = snapshot.all.filter { set.contains($0) }
+      // `O(changed)` incremental touched list — never scan `snapshot.all` (`LLP 1253.000` D1).
+      touched = Array(set)
+      // Include direct children of any touched node whose parent container may have moved or
+      // had its child list altered, plus recycled nodes whose frames need updating.
+      var placementSet = set
+      for id in set {
+        for cid in snapshot.children(id) {
+          placementSet.insert(cid)
+        }
+      }
+      placementIds = Array(placementSet)
     }
 
     var focusTopologyChanged = whole || !removed.isEmpty
@@ -113,19 +131,40 @@ extension SessionView {
       guard let node = snapshot.node(id) else { continue }
       let tier = snapshot.tier(node)
       if tier == .nothing {
+        if keyListenerSet.remove(id) != nil {
+          keyListenerIds.removeAll { $0 == id }
+        }
         if let old = views.removeValue(forKey: id) {
+          if let oldParent = old.superview {
+            dirtyParentViews[ObjectIdentifier(oldParent)] = oldParent
+          }
           old.removeFromSuperview()
           focusTopologyChanged = true
         }
         continue
       }
+      let prevZ = views[id]?.layer?.zPosition ?? 0
       let view = ensureView(for: id, node: node, focusChanged: &focusTopologyChanged)
       configureView(view, id: id, node: node, snapshot: snapshot)
+      let nextZ = view.layer?.zPosition ?? 0
+      if prevZ != nextZ, let parent = view.superview {
+        dirtyParentViews[ObjectIdentifier(parent)] = parent
+      }
+      let listensKey = (node.flags & SceneFlag.fieldKey) != 0
+      if listensKey {
+        if keyListenerSet.insert(id).inserted {
+          keyListenerIds.append(id)
+        }
+      } else if keyListenerSet.remove(id) != nil {
+        keyListenerIds.removeAll { $0 == id }
+      }
     }
 
-    // Mount and frame views in deterministic document preorder.
-    for id in snapshot.all {
+    // Mount and frame strictly `placementIds` (`O(changed)` on incremental revisions; `LLP 1253.000` D1).
+    var placedCount = 0
+    for id in placementIds {
       guard let view = views[id], snapshot.node(id) != nil else { continue }
+      placedCount += 1
       if macosHasDialogs && isExternallyHostedAppDialog(self, id) {
         updateAppScrollExtent(view, snapshot.scrollExtent(id))
         continue
@@ -133,7 +172,11 @@ extension SessionView {
       let (targetParent, frame, absOrigin) = placement(id, in: snapshot)
       let snapped = grid.snapRect(frame, origin: absOrigin)
       if view.superview !== targetParent {
+        if let oldParent = view.superview {
+          dirtyParentViews[ObjectIdentifier(oldParent)] = oldParent
+        }
         targetParent.addSubview(view)
+        dirtyParentViews[ObjectIdentifier(targetParent)] = targetParent
         focusTopologyChanged = true
       }
       if view.frame != snapped {
@@ -144,9 +187,17 @@ extension SessionView {
       }
       updateAppScrollExtent(view, snapshot.scrollExtent(id))
     }
+    lastApplyPlacementCount = placedCount
 
-    // Preserve z-order / document sibling order for containers with updated children.
-    reorderSubviews(in: snapshot)
+    // Preserve z-order / document sibling order: whole revisions reorder all parents; incremental
+    // revisions reorder strictly `dirtyParentViews` (`LLP 1253.000` D1).
+    if whole {
+      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: nil)
+    } else if !dirtyParentViews.isEmpty {
+      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)
+    } else {
+      lastApplyReorderParentCount = 0
+    }
     if macosHasRouter {
       syncEntryVisibility(in: snapshot)
     }
@@ -594,17 +645,30 @@ extension SessionView {
     return (parent ?? self, frame, absOrigin)
   }
 
-  private func reorderSubviews(in snapshot: Snapshot) {
+  @discardableResult
+  private func reorderSubviews(
+    in snapshot: Snapshot, onlyParents: [ObjectIdentifier: NSView]?
+  ) -> Int {
     var byParent: [ObjectIdentifier: (NSView, [NSView])] = [:]
-    for id in snapshot.all {
-      guard let view = views[id], let parent = view.superview else { continue }
-      let key = ObjectIdentifier(parent)
-      if byParent[key] == nil {
-        byParent[key] = (parent, [view])
-      } else {
-        byParent[key]?.1.append(view)
+    if let onlyParents {
+      for (key, parent) in onlyParents {
+        let ordered = orderedDirectChildren(of: parent, in: snapshot)
+        if !ordered.isEmpty {
+          byParent[key] = (parent, ordered)
+        }
+      }
+    } else {
+      for id in snapshot.all {
+        guard let view = views[id], let parent = view.superview else { continue }
+        let key = ObjectIdentifier(parent)
+        if byParent[key] == nil {
+          byParent[key] = (parent, [view])
+        } else {
+          byParent[key]?.1.append(view)
+        }
       }
     }
+    var reordered = 0
     // Reorder in place via `sortSubviews` instead of `parent.subviews = desired` so AppKit never
     // resigns `firstResponder` on an active text field during sibling reorder (`Exact2 Trap 23`).
     // Keep non-scene backdrop views (such as `MacMaterialView`) behind all scene children, and
@@ -628,6 +692,7 @@ extension SessionView {
       {
         continue
       }
+      reordered += 1
       var rank: [ObjectIdentifier: Int] = [:]
       rank.reserveCapacity(fullDesired.count)
       for (i, v) in fullDesired.enumerated() { rank[ObjectIdentifier(v)] = i }
@@ -647,6 +712,36 @@ extension SessionView {
           if ra > rb { return .orderedDescending }
           return .orderedSame
         }, context: ctx)
+    }
+    return reordered
+  }
+
+  /// Collect direct mounted scene children of `parent` in deterministic document preorder
+  /// without walking `snapshot.all` (`LLP 1253.000` D1).
+  private func orderedDirectChildren(of parent: NSView, in snapshot: Snapshot) -> [NSView] {
+    var mountedIds: Set<UInt32> = []
+    for sub in parent.subviews {
+      if let box = sub as? SceneBoxView {
+        mountedIds.insert(box.nodeId)
+      }
+    }
+    if let box = parent as? SceneBoxView {
+      var out: [NSView] = []
+      func collect(_ pid: UInt32) {
+        for cid in snapshot.children(pid) {
+          if let v = views[cid], v.superview === parent {
+            out.append(v)
+          } else if views[cid] == nil {
+            collect(cid)
+          }
+        }
+      }
+      collect(box.nodeId)
+      return out
+    }
+    return snapshot.all.compactMap { id in
+      guard let v = views[id], v.superview === parent else { return nil }
+      return v
     }
   }
 

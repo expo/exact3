@@ -57,6 +57,8 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
   var lastAuthoredValue: String = ""
   var changeOnly = false
   var editingStartValue: String = ""
+  var correctionOff = false
+  var spellingOff = false
   private var deferredAlignment: NSTextAlignment?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -150,7 +152,20 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate {
     }
   }
 
+  func applyEditorSubstitutionHints(to editor: NSTextView) {
+    let allowCorrection = !correctionOff
+    let allowSpelling = !spellingOff
+    editor.isAutomaticTextReplacementEnabled = allowCorrection
+    editor.isAutomaticQuoteSubstitutionEnabled = allowCorrection
+    editor.isAutomaticDashSubstitutionEnabled = allowCorrection
+    editor.isAutomaticSpellingCorrectionEnabled = allowCorrection && allowSpelling
+    editor.isContinuousSpellCheckingEnabled = allowSpelling
+  }
+
   func controlTextDidBeginEditing(_ obj: Notification) {
+    if let editor = currentEditor() as? NSTextView {
+      applyEditorSubstitutionHints(to: editor)
+    }
     editingStartValue = activeEditor?.string ?? stringValue
     host?.flushPendingFocusOut()
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -266,6 +281,16 @@ final class SceneTextAreaView: NSTextView {
     placeholderField.textColor = resolved
     placeholderField.font = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     syncPlaceholderVisibility()
+  }
+
+  func applySubstitutionHints(correctionOff: Bool, spellingOff: Bool) {
+    let allowCorrection = !correctionOff
+    let allowSpelling = !spellingOff
+    isAutomaticTextReplacementEnabled = allowCorrection
+    isAutomaticQuoteSubstitutionEnabled = allowCorrection
+    isAutomaticDashSubstitutionEnabled = allowCorrection
+    isAutomaticSpellingCorrectionEnabled = allowCorrection && allowSpelling
+    isContinuousSpellCheckingEnabled = allowSpelling
   }
 
   func syncPlaceholderVisibility() {

@@ -969,6 +969,38 @@ fn macos_wave4_dogfood_regressions_hold() {
 }
 
 #[test]
+fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
+    let applier = read("swift/Applier.swift");
+    let input = read("swift/Input.swift");
+    let field = read("swift/Field.swift");
+    let session = read("swift/SessionView.swift");
+    let links = read("src/links.rs");
+
+    // 1. `O(changed)` incremental apply: no `snapshot.all.filter`, no unconditional `for id in snapshot.all` placement.
+    assert!(!applier.contains("snapshot.all.filter { set.contains($0) }"));
+    assert!(applier.contains("for id in placementIds {"));
+    assert!(applier.contains("reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)"));
+    assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
+    assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
+
+    // 2. `O(key listeners)` key dispatch: `dispatchMacKeyEvent` never scans `snapshot.all`.
+    assert!(input.contains("for id in keyListenerIds {"));
+    assert!(!input.contains("for id in snapshot.all {"));
+
+    // 3. `ExactWindow` tracks `becomeKey` / `resignKey` onto `SessionView.isWindowKey` without blurring focus.
+    assert!(input.contains("override func becomeKey()"));
+    assert!(input.contains("override func resignKey()"));
+    assert!(input.contains("sessionView?.isWindowKey = false"));
+
+    // 4. `FieldHints.correction_off` & `spelling_off` wired to `SceneTextField` field editor and `SceneTextAreaView`.
+    assert!(field.contains("func applyEditorSubstitutionHints(to editor: NSTextView)"));
+    assert!(field.contains("func applySubstitutionHints(correctionOff: Bool, spellingOff: Bool)"));
+    assert!(links.contains("correctionOff: row.correction_off, spellingOff: row.spelling_off"));
+}
+
+#[test]
 fn macos_wave5_dogfood_regressions_hold() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();

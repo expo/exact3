@@ -29,11 +29,16 @@ final class SessionView: NSView {
   var dialogHostStorage: AnyObject?
   var dragDropHostStorage: AnyObject?
   var installedColourScopes: Set<UInt32> = []
+  var keyListenerIds: [UInt32] = []
+  var keyListenerSet: Set<UInt32> = []
+  var isWindowKey = true
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
   var createdViewCount = 0
   var recycledViewCount = 0
+  var lastApplyPlacementCount = 0
+  var lastApplyReorderParentCount = 0
   var firstFrameTime: Double?
   private var localEventMonitor: Any?
 
@@ -336,6 +341,8 @@ final class SessionView: NSView {
       "tracking_areas": appOwnedTrackingAreas,
       "total_tracking_areas": trackingAreas,
       "key_loop_rebuilds": keyLoopRebuildCount,
+      "last_apply_placements": lastApplyPlacementCount,
+      "last_apply_reorder_parents": lastApplyReorderParentCount,
       "window_width": bounds.width,
       "window_height": bounds.height,
       "texts": (snapshot?.all ?? []).compactMap { id -> String? in

@@ -170,7 +170,8 @@ extension SessionView {
     }
     if targetId == nil {
       let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
-      for id in snapshot.all {
+      // `O(key listeners)` lookup — zero `snapshot.all` scan on plain or unhandled keys (`LLP 1253.000` D2).
+      for id in keyListenerIds {
         if let node = snapshot.node(id), (node.flags & SceneFlag.fieldKey) != 0,
           (node.flags & SceneFlag.disabled) == 0, !snapshot.inert(id)
         {
@@ -349,5 +350,16 @@ final class ExactWindow: NSWindow {
   override func selectPreviousKeyView(_ sender: Any?) {
     sessionView?.rebuildKeyViewLoopIfNeeded()
     super.selectPreviousKeyView(sender)
+  }
+
+  override func becomeKey() {
+    super.becomeKey()
+    sessionView?.isWindowKey = true
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    // Update visual window key state without blurring logical text-field focus (`LLP 1252` D3.3).
+    sessionView?.isWindowKey = false
   }
 }

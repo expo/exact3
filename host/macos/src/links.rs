@@ -773,6 +773,8 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   let light: UInt32
   let dark: UInt32
   let secure: UInt32
+  let correctionOff: UInt32
+  let spellingOff: UInt32
 }
 "#,
     );
@@ -785,7 +787,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   }
   return MacFieldHints(
     placeholder: placeholder, coloured: row.coloured, light: row.light, dark: row.dark,
-    secure: row.secure)
+    secure: row.secure, correctionOff: row.correction_off, spellingOff: row.spelling_off)
 }
 "#,
         );
@@ -899,8 +901,15 @@ func configureMacFieldView(
       let phColor: NSColor? =
         hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
       field.applyPlaceholder(hints.placeholder, colour: phColor)
+      field.correctionOff = hints.correctionOff != 0
+      field.spellingOff = hints.spellingOff != 0
+      if let editor = field.activeEditor {
+        field.applyEditorSubstitutionHints(to: editor)
+      }
     } else {
       field.applyPlaceholder("", colour: nil)
+      field.correctionOff = false
+      field.spellingOff = false
     }
     let name = snapshot.name(id)
     field.setAccessibilityLabel(name.isEmpty ? nil : name)
@@ -982,8 +991,11 @@ func configureMacFieldView(
       let phColor: NSColor? =
         hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
       area.applyPlaceholder(hints.placeholder, colour: phColor)
+      area.applySubstitutionHints(
+        correctionOff: hints.correctionOff != 0, spellingOff: hints.spellingOff != 0)
     } else {
       area.applyPlaceholder("", colour: nil)
+      area.applySubstitutionHints(correctionOff: false, spellingOff: false)
     }
     let name = snapshot.name(id)
     area.setAccessibilityLabel(name.isEmpty ? nil : name)
