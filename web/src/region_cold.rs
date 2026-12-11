@@ -279,7 +279,12 @@ fn emit(
     let local_url = local_url.filter(|_| !plan.facts.publication_work.inline_timer_tables);
     let mut prelude = if reads_url {
         let split = crate::routes::split::active(plan, census);
-        let cover = || crate::output::covering_script_if(crate::routes::joined(plan) && !split);
+        let cover = || {
+            crate::output::covering_script_if(
+                crate::routes::joined(plan) && !split,
+                crate::output::plan_has_tabpanel(plan),
+            )
+        };
         if let Some(index) = local_url {
             cover() + &shared_prelude.timer_route(plan, index)
         } else {

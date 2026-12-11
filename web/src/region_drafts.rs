@@ -403,6 +403,7 @@ pub(super) fn split_drafts(
                 redirects,
                 timers: carries_timers,
                 covering,
+                tabpanel_covering: crate::output::plan_has_tabpanel(plan),
                 keep_covering,
                 route_url: shared_url.unwrap_or_default(),
                 paths: &paths,

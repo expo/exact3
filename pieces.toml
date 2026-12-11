@@ -127,6 +127,7 @@ grow = [
   [21, "Add pitch-scaled velocity-adaptive overscan and synchronous large-wheel materialization in web/src/list-window.js to eliminate fast-wheel blanking (LLP 1250.003 D3)."],
   [24, "Match concrete pages= prerendered route URLs in web/serve/static-publication.mjs and give bare <hr> default width:100% via LayoutDefaults in web/src/styles.rs."],
   [1, "Prevent inactive position:absolute role=tabpanel wrappers from intercepting pointer events over active tabs in web/src/output.rs."],
+  [33, "Scope inactive tabpanel covering CSS to plans containing role=tabpanel (P9) across web/src/{output,lib,mutation,region_cold,region_drafts,regions,routes}.rs."],
 ]
 
 [[piece]]

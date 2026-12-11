@@ -1,9 +1,10 @@
 # `web/serve/static-publication.mjs` refuses to serve `pages=` prerendered routes with interactive state
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Static web server (`web/serve/static-publication.mjs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Matched concrete `pages=` prerendered route URLs directly against their declared route pattern in `web/serve/static-publication.mjs::servesPattern`, covered by `static_publication_serves_interactive_pages_prerendered_routes`.
 **Severity:** P1
 
 ### Summary

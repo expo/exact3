@@ -745,7 +745,10 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                 } else {
                     let style_const = in_style
                         && file_name == "output.rs"
-                        && matches!(name, "COVERING_CSS" | "DOCUMENT_BASE_CSS");
+                        && matches!(
+                            name,
+                            "COVERING_CSS" | "TABPANEL_COVERING_CSS" | "DOCUMENT_BASE_CSS"
+                        );
                     let route_launch_js = in_script
                         && file_name == "route_requests.rs"
                         && matches!(

@@ -275,6 +275,7 @@ pub(crate) fn script(
         let split_active = crate::routes::split::active(plan, census);
         let cover = crate::output::covering_script_if(
             crate::routes::joined(plan) && !page.covered && !split_active,
+            crate::output::plan_has_tabpanel(plan),
         );
         if census.split_regions && !cover.is_empty() {
             page.region_edits.push(Edit::covering(js.len(), &cover));

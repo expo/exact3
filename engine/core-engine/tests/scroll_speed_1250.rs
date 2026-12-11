@@ -22,6 +22,8 @@ fn boot(source: &str) -> (CoreEngine, u32) {
         column: exact_kernel_style::style::metrics::Column::Web,
     };
     let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+    #[cfg(not(target_os = "android"))]
+    engine.set_row_pairs(Some(exact_core_engine::RowPairConfig::DEFAULT));
     engine.open("/").unwrap();
     let rev = engine
         .take_revision()

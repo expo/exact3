@@ -141,6 +141,7 @@ struct Handoff<'a> {
     redirects: bool,
     timers: bool,
     covering: bool,
+    tabpanel_covering: bool,
     keep_covering: bool,
     route_url: &'a str,
     /// The route-to-template manifest, the module's first statement: the host reads it
@@ -186,6 +187,7 @@ fn continuation(
         redirects,
         timers,
         covering,
+        tabpanel_covering,
         keep_covering: _,
         route_url,
         paths,
@@ -275,7 +277,7 @@ fn continuation(
     });
     if covering {
         js.push_str("if(verdict==='Accepted'&&regionState.needsCover)");
-        js.push_str(&crate::output::covering_script_if(true));
+        js.push_str(&crate::output::covering_script_if(true, tabpanel_covering));
     }
     js.push_str(if redirects {
         "}finally{traversing=false;}};};}"

@@ -1,9 +1,10 @@
 # `exact check` refuses `apps/notebook/app.contract` (and any app using `collection`) with `[lower-collection-port]`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** `cli/src/ops/check.rs`, `contract/lower`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Enabled the collection port in `contract::compile_path_warned_with_holes_in` (`contract/cli/src/lowered.rs`) so `exact check` accepts valid `collection` apps including `apps/notebook/app.contract` while keeping non-ported compile entries rejecting `lower-collection-port`.
 **Severity:** P2
 
 ### Summary

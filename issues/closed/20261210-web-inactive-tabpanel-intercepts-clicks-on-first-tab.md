@@ -1,9 +1,10 @@
 # Inactive `role="tabpanel"` sibling intercepts all pointer clicks on active tab in static web (`COVERING_CSS` hides only `[data-route-pane][inert]`, not its `position:absolute` wrapper)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Static web emitter (`web/src/output.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Added P9-scoped `TABPANEL_COVERING_CSS` (`[role=tabpanel]:has(>[data-route-pane][inert]):not(:has(>[data-route-pane]:not([inert]))){pointer-events:none}`) in `web/src/output.rs` only for plans containing `role="tabpanel"`, covered by `bare_hr_emits_layout_default_rule_and_tabpanel_covering_css_is_scoped`.
 **Severity:** P1
 
 ### Summary

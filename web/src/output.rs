@@ -12,15 +12,38 @@ use std::{
     path::Path,
 };
 
-pub(crate) const COVERING_CSS: &str =
-    "[data-route-pane][inert]{visibility:hidden}[role=tabpanel]:has(>[data-route-pane][inert]):not(:has(>[data-route-pane]:not([inert]))){pointer-events:none}";
+pub(crate) const COVERING_CSS: &str = "[data-route-pane][inert]{visibility:hidden}";
+pub(crate) const TABPANEL_COVERING_CSS: &str = concat!(
+    "[data-route-pane][inert]{visibility:hidden}",
+    "[role=tabpanel]:has(>[data-route-pane][inert]):not(:has(>[data-route-pane]:not([inert]))){pointer-events:none}"
+);
 pub(crate) const DOCUMENT_END: &str = "</body></html>";
 
-pub(crate) fn covering_script_if(needed: bool) -> String {
+pub(crate) fn plan_has_tabpanel(plan: &crate::plan::Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(site, _)| {
+        crate::projection::props::literal(plan, site, exact_kernel_style::PropId::AccessibilityRole)
+            .as_deref()
+            == Some("tabpanel")
+    })
+}
+
+pub(crate) fn covering_css(tabpanel: bool) -> &'static str {
+    if tabpanel {
+        TABPANEL_COVERING_CSS
+    } else {
+        COVERING_CSS
+    }
+}
+
+pub(crate) fn covering_script_if(needed: bool, tabpanel: bool) -> String {
     if !needed {
         return String::new();
     }
-    format!("document.head.insertAdjacentHTML('beforeend','<style>{COVERING_CSS}</style>');")
+    if tabpanel {
+        format!("document.head.insertAdjacentHTML('beforeend','<style>{TABPANEL_COVERING_CSS}</style>');")
+    } else {
+        format!("document.head.insertAdjacentHTML('beforeend','<style>{COVERING_CSS}</style>');")
+    }
 }
 
 pub(crate) fn append_scheme(css: &mut String, scheme: &str) {

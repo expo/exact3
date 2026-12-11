@@ -535,3 +535,176 @@ console.log(JSON.stringify(out));
         ]
     );
 }
+
+#[test]
+fn static_publication_serves_interactive_pages_prerendered_routes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let out = tmp.path().join("dist");
+
+    write(
+        &app,
+        "app.json",
+        r#"{"name":"Recipes","lang":"en","app":{"id":"dev.exact.recipes","name":"Recipes"}}"#,
+    );
+    write(
+        &app,
+        "recipes.json",
+        r#"[{"slug":"miso-ramen","title":"Miso Ramen"},{"slug":"overnight-oats","title":"Overnight Oats"}]"#,
+    );
+    write(
+        &app,
+        "app.contract",
+        r#"type Recipe = { slug: string, title: string }
+data recipes: Recipe[] from "./recipes.json"
+routes nav:
+  home "/" render=build
+  recipe "/recipes/:slug" render=build pages=recipes.map(r => r.slug)
+  notfound render=build
+
+component App:
+  state scale = 1
+  action double:
+    scale = scale * 2
+  derive active = recipes.find(r => r.slug == top(nav).params.slug)
+  view:
+    column:
+      if top(nav).name == "home":
+        h1("Recipes")
+        for r in recipes key=r.slug:
+          link(href=path("recipe", r.slug)):
+            text(r.title)
+      elif top(nav).name == "recipe":
+        match active:
+          some(r):
+            h1(r.title)
+            text(`${scale}x`)
+            button("Double", press=double)
+          none:
+            h1("Missing")
+      else:
+        h1("Not found")
+"#,
+    );
+
+    let env = build(&Build {
+        app,
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
+    let envelope_path = tmp.path().join("dist.json");
+    fs::write(&envelope_path, serde_json::to_string(&env).unwrap()).unwrap();
+
+    let serve_mod = Path::new(env!("CARGO_MANIFEST_DIR")).join("serve/static-publication.mjs");
+    let check = format!(
+        r#"import {{ staticPublication }} from {mod_path};
+const resolveRoute = staticPublication({dist});
+const hit = await resolveRoute('/recipes/miso-ramen');
+if (!hit || hit.status !== 200 || hit.found?.route !== '/recipes/miso-ramen/index.html') throw Error('expected 200 for /recipes/miso-ramen: ' + JSON.stringify(hit));
+const miss = await resolveRoute('/recipes/nonexistent');
+if (!miss || miss.status !== 404) throw Error('expected 404 for unknown slug: ' + JSON.stringify(miss));
+"#,
+        mod_path = serde_json::to_string(serve_mod.to_str().unwrap()).unwrap(),
+        dist = serde_json::to_string(out.to_str().unwrap()).unwrap(),
+    );
+    let run = std::process::Command::new("bun")
+        .args(["-e", &check])
+        .output()
+        .expect("run bun staticPublication check");
+    assert!(
+        run.status.success(),
+        "staticPublication failed on interactive pages= publication:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn bare_hr_emits_layout_default_rule_and_tabpanel_covering_css_is_scoped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let out = tmp.path().join("dist");
+    write(
+        &app,
+        "app.json",
+        r#"{"name":"HrTest","lang":"en","app":{"id":"dev.exact.hr","name":"HrTest"}}"#,
+    );
+    write(
+        &app,
+        "app.contract",
+        r#"routes nav:
+  home "/" render=build
+
+component App:
+  view:
+    column:
+      text("Above")
+      hr
+      text("Below")
+"#,
+    );
+    let env = build(&Build {
+        app,
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
+    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(
+        html.contains("data-exact-layout=\"r\"")
+            && html.contains(":where([data-exact-layout=r]){width:100%}"),
+        "bare <hr> must emit LayoutDefaults rule r: {html}"
+    );
+    assert!(
+        !html.contains("[role=tabpanel]:has"),
+        "non-tabpanel page must pay 0 B for tabpanel covering CSS"
+    );
+
+    // Tabpanel app gets the pointer-events:none covering CSS rule.
+    let tab_app = tmp.path().join("tabs");
+    let tab_out = tmp.path().join("tabs-dist");
+    write(
+        &tab_app,
+        "app.json",
+        r#"{"name":"Tabs","lang":"en","app":{"id":"dev.exact.tabs","name":"Tabs"}}"#,
+    );
+    write(
+        &tab_app,
+        "app.contract",
+        r#"routes nav:
+  tab first "/"
+  tab second "/second"
+
+component App:
+  action pick(t: string):
+    nav = select(nav, t)
+  view:
+    column position="relative" height=300:
+      row role="tablist":
+        button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first"):
+          text("First")
+        button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second"):
+          text("Second")
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:
+          for entry in tab.stack key=entry.id:
+            column navigationKey=`${entry.id}`:
+              text(entry.name)
+"#,
+    );
+    let tab_env = build(&Build {
+        app: tab_app,
+        out: tab_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(tab_env.exit_code, 0, "{:?}", tab_env.findings);
+    let tab_html = fs::read_to_string(tab_out.join("index.html")).unwrap();
+    assert!(
+        tab_html.contains("[role=tabpanel]:has(>[data-route-pane][inert])"),
+        "tabpanel page must emit inactive tabpanel pointer-events:none covering CSS: {tab_html}"
+    );
+}

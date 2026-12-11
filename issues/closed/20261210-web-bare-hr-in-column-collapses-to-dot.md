@@ -1,9 +1,10 @@
 # Bare `<hr>` inside a `column` collapses to a ~2px centered dot on static web
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Static web emitter (`web/src/`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Added `LayoutDefaults` rule `"r"` (`:where([data-exact-layout=r]){width:100%}`) in `web/src/styles.rs` for bare `<hr>` elements without an authored `width`, covered by `bare_hr_emits_layout_default_rule_and_tabpanel_covering_css_is_scoped`.
 **Severity:** P3
 
 ### Summary

@@ -1,9 +1,10 @@
 # Any app using `textarea` fails to build for iOS with `UIKit cannot present overflow_wrap`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Contract lowering (`contract/lower/src/tags.rs`), Apple scene admission & UIKit applier (`apple/tool/src/selection.rs`, `apple/stamp/src/classify.rs`, `apple/swift/TextInput.swift`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Admitted fixed `StyleId::OverflowWrap` on `NodeType::TextInput` in `apple/tool/src/selection.rs::style_refusals_for_tier`, covered by `textarea_fixed_overflow_wrap_is_admitted_on_uikit`.
 **Severity:** P1
 
 ### Summary

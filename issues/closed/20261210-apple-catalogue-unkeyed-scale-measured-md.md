@@ -1,9 +1,10 @@
 # `exact-apple-tool prebuild simulator` always publishes a private catalogue because `kernel/tables/scale-measured.md` is an unkeyed Cargo input
 
-**Status:** Open
+**Status:** Closed
 **Systems:** Apple simulator/device catalogue prebuild (`apple/tool/src/build/catalogue_inputs.rs`, `kernel/schema/build/scale.rs`)
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Keyed `kernel/tables/schema.json` and `kernel/tables/scale-measured.md` for `exact-schema` in `apple/tool/src/build/catalogue_inputs.rs::declared_sources`, with regression test `exact_schema_declares_scale_measured_markdown_as_keyed_input`.
 **Severity:** P1
 
 ### Summary

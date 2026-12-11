@@ -1133,7 +1133,7 @@ fn prepare_inner(
             );
         }
         let covering = if page.covered && page.split_style.is_empty() {
-            output::COVERING_CSS
+            output::covering_css(output::plan_has_tabpanel(&plan))
         } else {
             ""
         };

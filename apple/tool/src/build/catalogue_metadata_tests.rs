@@ -9,6 +9,19 @@ fn prepared() -> std::path::PathBuf {
 }
 
 #[test]
+fn exact_schema_declares_scale_measured_markdown_as_keyed_input() {
+    let sources = declared_sources("exact-schema");
+    assert!(
+        sources.contains(&"kernel/tables/schema.json"),
+        "exact-schema must key kernel/tables/schema.json: {sources:?}"
+    );
+    assert!(
+        sources.contains(&"kernel/tables/scale-measured.md"),
+        "exact-schema must key kernel/tables/scale-measured.md: {sources:?}"
+    );
+}
+
+#[test]
 fn dispatched_test_loader_prefix_leaves_explicit_overrides_keyed() {
     let workspace = root();
     let directory = workspace.join(prepared());
