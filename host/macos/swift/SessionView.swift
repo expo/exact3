@@ -16,6 +16,11 @@ final class SessionView: NSView {
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let scrollReports = MacScrollReports()
+  var transportStorage: AnyObject?
+  var wakeStorage: AnyObject?
+  var imageLoaderStorage: AnyObject?
+  var vectorStoreStorage: AnyObject?
+  var fontRegistryStorage: AnyObject?
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
@@ -45,6 +50,8 @@ final class SessionView: NSView {
 
   deinit {
     scrollReports.cancel()
+    cancelAppClock(self)
+    closeAppTransport(self)
     if let mon = localEventMonitor { NSEvent.removeMonitor(mon) }
     localEventMonitor = nil
     freeTestIdentifierCursor(identifierCursor)
@@ -96,6 +103,13 @@ final class SessionView: NSView {
       return
     }
     session = raw
+    let args = ProcessInfo.processInfo.arguments
+    if let fIdx = args.firstIndex(of: "--exact-fixtures"), fIdx + 1 < args.count {
+      let fixtureBytes = Array(args[fIdx + 1].utf8)
+      _ = fixtureBytes.withUnsafeBufferPointer {
+        exact_session_fixtures(raw, $0.baseAddress, $0.count)
+      }
+    }
     let urlBytes = Array(startURL.utf8)
     let opened = urlBytes.withUnsafeBufferPointer {
       exact_session_open(raw, $0.baseAddress, $0.count)
@@ -104,6 +118,8 @@ final class SessionView: NSView {
       presentRefusal(sessionError())
       return
     }
+    installAppClock(self, raw)
+    attachAppTransport(self, raw)
     take()
   }
 
@@ -147,9 +163,19 @@ final class SessionView: NSView {
     do {
       try apply(revision)
       _ = exact_session_acknowledge(session, &ack)
+      rearmAppClock(self)
       if firstFrameTime == nil {
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
-        emitProbeIfRequested()
+        if let waitIdx = ProcessInfo.processInfo.arguments.firstIndex(of: "--exact-probe-wait-ms"),
+          waitIdx + 1 < ProcessInfo.processInfo.arguments.count,
+          let delayMs = Int(ProcessInfo.processInfo.arguments[waitIdx + 1]), delayMs > 0
+        {
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+            self?.emitProbeIfRequested()
+          }
+        } else {
+          emitProbeIfRequested()
+        }
       }
     } catch {
       _ = exact_session_refuse(session, &ack)
@@ -303,6 +329,8 @@ final class SessionView: NSView {
       "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
       "scroll_views": views.values.filter { $0 is SceneScrollView }.count,
       "field_views": views.values.filter { matchesMacFieldView($0, multiline: false) }.count,
+      "image_views": views.values.filter { isMacImageView($0) }.count,
+      "vector_views": views.values.filter { isMacVectorView($0) }.count,
     ]
   }
 }

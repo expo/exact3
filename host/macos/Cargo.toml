@@ -16,6 +16,7 @@ exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene", features = ["native_headers"] }
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-schema = { path = "../../kernel/schema" }
+exact-vector = { path = "../../vector" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -98,7 +98,8 @@ verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, a
 # +1355 buys `build` iOS plan/stamp flags, arguments, events, and refusals (LLP 1242 D3/D4/D6).
 # +450 buys `update` read-only signed release catalog flags and `--trust-root` (LLP 1242 D5).
 # +2772 buys `feedback` Authoring Diaries v2 page, flags, arguments, refusal, and list entry.
-help_bytes = 44510
+# +48 buys `dev macos` host entry and `m` key description (`LLP 1252` Slice 1c).
+help_bytes = 44558
 
 [[flag]]
 name = "json"
@@ -2009,11 +2010,11 @@ summary = "Serve the app locally with live reload and interactive platform launc
 description = """
 Watches the app in the current directory, serves its development web build on
 loopback HTTP with live reload, and offers single-key interactive shortcuts on
-a TTY (w web, i iOS Simulator, Shift+I pick simulator, r rebuild, l logs,
-q quit). Pass `web` or `ios` to launch immediately, or `--once` to build once
-and return."""
+a TTY (w web, i iOS Simulator, Shift+I pick simulator, m macOS, r rebuild,
+l logs, q quit). Pass `web`, `ios`, or `macos` to launch immediately, or
+`--once` to build once and return."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 host_optional = true
 flags = [
   { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
@@ -2035,7 +2036,7 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
-    "host": { "enum": ["web", "ios", null], "description": "Requested immediate launch host, or null." },
+    "host": { "enum": ["web", "ios", "macos", null], "description": "Requested immediate launch host, or null." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of web builds completed." },
     "simulator": {
       "anyOf": [

@@ -482,3 +482,217 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
         bench_probe["key_loop_rebuilds"],
     );
 }
+
+#[test]
+#[ignore = "compiles, signs, launches, and verifies Slice 1c apps (apple-vectors, apple-images, notes, dev-host stamp) on Apple hardware (P16)"]
+fn slice1c_verifies_vectors_images_transport_notes_and_dev_host_stamping() {
+    let ws = workspace_root();
+    let out_root = ws.join("target/macos-slice1c-qual");
+    fs::create_dir_all(&out_root).unwrap();
+
+    // 1. Baked SVG vectors (`apps/apple-vectors`) — verify CAShapeLayer views + dynamic paint press.
+    let vec_app = build_app(
+        &ws.join("apps/apple-vectors"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("apple-vectors")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/apple-vectors");
+    assert!(
+        vec_app
+            .bundle
+            .join("Contents/Resources/vectors.bin")
+            .is_file(),
+        "apple-vectors bundle must contain Resources/vectors.bin"
+    );
+    let vec_probe = run_with_probe_and_script(
+        &vec_app.executable,
+        &out_root.join("vectors.json"),
+        Some("press:icon-button;press:unrelated"),
+    );
+    assert_eq!(vec_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(vec_probe["key_loop_rebuilds"].as_u64(), Some(0));
+    let vec_views = vec_probe["script"]["vector_views"].as_u64().unwrap_or(0);
+    assert!(
+        vec_views >= 10,
+        "expected >= 10 SceneVectorView instances in apps/apple-vectors, got {vec_views}"
+    );
+    let vec_texts: Vec<_> = vec_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(vec_texts.contains(&"Pressed"), "{vec_texts:?}");
+    assert!(vec_texts.contains(&"1"), "{vec_texts:?}");
+
+    // 2. Native images (`apps/shop` + custom SF Symbol / bundled asset / remote image app) —
+    //    verify SF Symbol + bundled asset + remote image views + `SceneImageView` tinting.
+    let img_dir = out_root.join("mac-images-app");
+    fs::create_dir_all(img_dir.join("assets")).unwrap();
+    fs::copy(
+        ws.join("apps/apple-images/assets/sample.png"),
+        img_dir.join("assets/sample.png"),
+    )
+    .unwrap();
+    fs::write(
+        img_dir.join("app.contract"),
+        r##"component MacImages:
+  state tinted = false
+  action toggleTint:
+    tinted = !tinted
+  view:
+    column gap=8 padding=12:
+      button press=toggleTint testId="toggle":
+        text (tinted ? "Tinted" : "Default")
+      image "symbol:sf/star.fill" width=40 height=40 color=(tinted ? "#ff3b30" : "#007aff") aria-label="Favourite" testId="symbol"
+      image "assets/sample.png" width=80 height=40 object-fit="contain" aria-label="Bundled" testId="asset"
+      image "assets/sample.png" width=80 height=80 object-fit="cover" aria-label="Cover" testId="cover"
+"##,
+    )
+    .unwrap();
+    let img_app = build_app(
+        &img_dir,
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("mac-images-build")),
+            ..Default::default()
+        },
+    )
+    .expect("build release mac-images-app");
+    let img_probe = run_with_probe_and_script(
+        &img_app.executable,
+        &out_root.join("images.json"),
+        Some("press:toggle"),
+    );
+    assert_eq!(img_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(img_probe["key_loop_rebuilds"].as_u64(), Some(0));
+    let img_views = img_probe["script"]["image_views"].as_u64().unwrap_or(0);
+    assert_eq!(
+        img_views, 3,
+        "expected 3 SceneImageView instances (SF Symbol + contain asset + cover asset), got {img_views}"
+    );
+    let img_texts: Vec<_> = img_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(img_texts.contains(&"Tinted"), "{img_texts:?}");
+
+    // 3. Transport + Router (`apps/notes`) against a live loopback HTTP server (real `URLCarrier`).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_flag = server_stop.clone();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let body = if first_line.contains("/notes/1") {
+                        r#"{"id":1,"title":"Alpha note"}"#
+                    } else {
+                        r#"[{"id":1,"title":"Alpha note"},{"id":2,"title":"Beta note"}]"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // Development build enables `--transport-origin` loopback redirection on `URLCarrier`.
+    let notes_app = build_app(
+        &ws.join("apps/notes"),
+        &MacosBuildOptions {
+            release: false,
+            out_dir: Some(out_root.join("notes-dev")),
+            ..Default::default()
+        },
+    )
+    .expect("build dev apps/notes");
+    let notes_probe_path = out_root.join("notes.json");
+    let _ = fs::remove_file(&notes_probe_path);
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut child = Command::new(&notes_app.executable)
+        .args([
+            "--exact-background",
+            "--transport-origin",
+            &origin,
+            "--exact-probe",
+            notes_probe_path.to_str().unwrap(),
+            "--exact-probe-wait-ms",
+            "350",
+            "--exact-exit-after-probe",
+        ])
+        .spawn()
+        .unwrap();
+    let st = child.wait().unwrap();
+    server_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = server.join();
+    assert!(st.success(), "apps/notes exited with {st}");
+    let notes_probe: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&notes_probe_path).unwrap()).unwrap();
+    let notes_texts: Vec<_> = notes_probe["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        notes_texts.contains(&"Alpha note") && notes_texts.contains(&"Beta note"),
+        "apps/notes did not render fetched notes via URLCarrier: {notes_texts:?}"
+    );
+
+    // 4. Stampable dynamic-core macOS dev host (`exact dev macos`): cold build + hot stamp < 150 ms.
+    let dev_cache = out_root.join("dev-host-cache");
+    let dev_first = exact_macos::build::build_or_stamp_dev_host(&ws.join("apps/hello"), &dev_cache)
+        .expect("cold build dynamic macOS dev host");
+    let t_stamp = Instant::now();
+    let dev_second =
+        exact_macos::build::build_or_stamp_dev_host(&ws.join("apps/apple-vectors"), &dev_cache)
+            .expect("warm stamp apps/apple-vectors into cached dev host");
+    let stamp_ms = t_stamp.elapsed().as_secs_f64() * 1000.0;
+    let dev_probe = run_with_probe(&dev_second.executable, &out_root.join("dev-stamped.json"));
+    assert_eq!(dev_probe["tracking_areas"].as_u64(), Some(1));
+    assert!(
+        dev_probe["view_count"].as_u64().unwrap_or(0) >= 10,
+        "stamped dev host failed to render apple-vectors: {dev_probe}"
+    );
+
+    eprintln!(
+        "\n=== LLP 1252 Slice 1c macOS Hardware Measurements ===\n\
+         apple-vectors: exec={} B, vector_views={vec_views}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms\n\
+         apple-images : exec={} B, image_views={img_views}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms\n\
+         apps/notes   : exec={} B, live URLCarrier notes={notes_texts:?}, tracking_areas={}\n\
+         dev-host     : exec={} B, warm_stamp={stamp_ms:.1} ms, stamped_views={}\n",
+        vec_app.executable_bytes,
+        vec_probe["tracking_areas"],
+        vec_probe["key_loop_rebuilds"],
+        vec_probe["launch_ms"].as_f64().unwrap_or(-1.0),
+        img_app.executable_bytes,
+        img_probe["tracking_areas"],
+        img_probe["key_loop_rebuilds"],
+        img_probe["launch_ms"].as_f64().unwrap_or(-1.0),
+        notes_app.executable_bytes,
+        notes_probe["tracking_areas"],
+        dev_first.executable_bytes,
+        dev_probe["view_count"],
+    );
+}

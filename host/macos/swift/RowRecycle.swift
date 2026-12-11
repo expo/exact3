@@ -93,6 +93,10 @@ extension SessionView {
       text.resetForRecycle()
     } else if isMacGlyphTextView(view) {
       resetRecycledMacGlyphText(view)
+    } else if isMacImageView(view) {
+      resetRecycledMacImage(view, newId: newId)
+    } else if isMacVectorView(view) {
+      resetRecycledMacVector(view, newId: newId)
     } else if let scroll = view as? SceneScrollView {
       scroll.resetForRecycle(newId: newId)
     }

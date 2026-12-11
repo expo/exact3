@@ -63,6 +63,7 @@ extension SessionView {
       set.formUnion(revision.presented)
       set.formUnion(revision.raising)
       addGlyphTextTouched(&set, revision)
+      addVectorTouched(&set, revision, snapshot)
       touched = snapshot.all.filter { set.contains($0) }
     }
 
@@ -103,6 +104,9 @@ extension SessionView {
 
     // Preserve z-order / document sibling order for containers with updated children.
     reorderSubviews(in: snapshot)
+    if macosHasRouter {
+      syncEntryVisibility(in: snapshot)
+    }
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
@@ -124,6 +128,30 @@ extension SessionView {
   private func ensureView(
     for id: UInt32, node: ExactSceneNode, focusChanged: inout Bool
   ) -> NSView {
+    if isImageSceneKind(node.kind) {
+      if let existing = views[id], isMacImageView(existing) { return existing }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacImageView(id)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    }
+    if isSvgSceneKind(node.kind) {
+      if let existing = views[id], isMacVectorView(existing) { return existing }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacVectorView(id)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    }
     let kind = SceneKind(rawValue: node.kind) ?? .box
     let wantedType: NSView.Type
     switch kind {
@@ -216,6 +244,14 @@ extension SessionView {
       return
     }
 
+    if configureMacImageView(view, id, node, snapshot, self, testIds[id]) {
+      return
+    }
+
+    if configureMacVectorView(view, id, snapshot, self, testIds[id]) {
+      return
+    }
+
     if configureMacFieldView(view, id, node, snapshot, self, disabled, inert, testIds[id]) {
       return
     }
@@ -229,10 +265,14 @@ extension SessionView {
         ts.map(snapshotTextStyleExtra)
         ?? MacTextStyleExtra(
           clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
-          lineHeight: 0, slant: 0, whitespace: 0)
-      let font = resolveMacFont(
-        size: headingRow.map { CGFloat($0.size) } ?? fontSize,
-        weight: weight, slant: clampInfo.slant, numeric: clampInfo.numeric)
+          lineHeight: 0, slant: 0, whitespace: 0, family: 0)
+      let fontSizePt = headingRow.map { CGFloat($0.size) } ?? fontSize
+      let font =
+        resolveMacCustomFont(
+          self, clampInfo.family, fontSizePt, weight, clampInfo.slant)
+        ?? resolveMacFont(
+          size: fontSizePt, weight: weight, slant: clampInfo.slant, numeric: clampInfo.numeric,
+          family: clampInfo.family)
       let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
       let alignRaw = ts?.alignment ?? 0
       let alignment: NSTextAlignment = alignRaw == 0 ? .natural : textAlignment(alignRaw - 1)
@@ -365,11 +405,16 @@ extension SessionView {
           ts.map(snapshotTextStyleExtra)
           ?? MacTextStyleExtra(
             clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
-            lineHeight: 0, slant: 0, whitespace: 0)
-        let font = resolveMacFont(
-          size: headingRow.map { CGFloat($0.size) } ?? fontSize,
-          weight: ts?.weight ?? headingRow?.weight ?? 0,
-          slant: clampInfo.slant, numeric: clampInfo.numeric)
+            lineHeight: 0, slant: 0, whitespace: 0, family: 0)
+        let fontSizePt = headingRow.map { CGFloat($0.size) } ?? fontSize
+        let font =
+          resolveMacCustomFont(
+            self, clampInfo.family, fontSizePt, ts?.weight ?? headingRow?.weight ?? 0,
+            clampInfo.slant)
+          ?? resolveMacFont(
+            size: fontSizePt,
+            weight: ts?.weight ?? headingRow?.weight ?? 0,
+            slant: clampInfo.slant, numeric: clampInfo.numeric, family: clampInfo.family)
         textView.refreshAppearance(
           font: font, decoration: clampInfo.decoration, spacing: clampInfo.spacing)
       }

@@ -2358,6 +2358,7 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "exact-schema",
+ "exact-vector",
  "serde",
  "serde_json",
  "tempfile",

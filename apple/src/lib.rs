@@ -27,6 +27,8 @@ use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
+pub use exact_image_api::ImageSize;
+#[cfg(not(exact_core_no_std))]
 pub use text::*;
 #[cfg(not(exact_core_product))]
 pub mod accessibility;
