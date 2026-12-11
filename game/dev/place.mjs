@@ -14,9 +14,9 @@ export async function withPageContent(game, place, build) {
   if (!game.assets && !game.looks) return build();
   if (game.own) {
     const project = readGame(game.dir), engine = realpathSync(resolve(import.meta.dir, '../..'));
-    assert(existsSync(place.checker) && realpathSync(project.engine) === engine && realpathSync('.') === engine,
-      `${game.dir} needs its linked engine for the checker and the page; fix: from the linked engine checkout run bun game/web/build.mjs --game ${JSON.stringify(project.dir)} --development`);
     holds(project);
+    assert(realpathSync(project.engine) === engine && realpathSync('.') === engine,
+      `${game.dir} needs its linked engine for the checker and the page; fix: from the linked engine checkout run bun game/web/build.mjs --game ${JSON.stringify(project.dir)} --development`);
     sourced(project, resolvedPackages(project));
   }
   const lock = join(place.scratch, `${game.wasm}.web-building`);

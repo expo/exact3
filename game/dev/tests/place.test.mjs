@@ -3,7 +3,7 @@
 // records, with the seed its description states.
 import { afterAll, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appended, placeOf, seedHeld, withPageContent } from '../place.mjs';
 import { scaffold } from '../new.mjs';
@@ -46,6 +46,8 @@ test('a direct content build refuses a different engine before opening its outpu
   scaffold({ engine, dir, lock: copiedLock, ...scratched });
   const game = { dir, own: true, wasm: 'with_link', assets: 'pictures' };
   await assert.rejects(withPageContent(game, placeOf(game, ENGINE_RECORD), () => assert.fail('started')), /linked engine.*fix:.*game\/web\/build.mjs/);
+  unlinkSync(join(dir, 'engine'));
+  await assert.rejects(withPageContent(game, placeOf(game, ENGINE_RECORD), () => assert.fail('started')), /fix: .*game engine --at/);
 });
 
 test('another page build cannot replace content in use, and a refusal releases the directory', async () => {

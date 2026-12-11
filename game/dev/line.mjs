@@ -121,7 +121,7 @@ function changing(stated) {
 /** Refuses what would make Cargo build `game` otherwise than its line says and that a command
  * cannot set back (`cargoEnv`): a variable of the environment, or a key of a configuration
  * file in the game's directory, a directory above it or Cargo's home. */
-function configured(game, env, home = env.CARGO_HOME || join(env.HOME ?? homedir(), '.cargo')) {
+function configured(game, env, home = env.CARGO_HOME ? resolve(game.dir, env.CARGO_HOME) : join(env.HOME ?? homedir(), '.cargo')) {
   const name = Object.keys(env).sort().find(changes);
   if (name) throw new Refusal(`the environment sets ${name}, which changes what Cargo builds for this game`, `unset ${name}`);
   const above = [];

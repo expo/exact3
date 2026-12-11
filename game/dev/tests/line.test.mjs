@@ -234,6 +234,7 @@ describe('law 2: the engine line holds', () => {
     stating(join(home, 'config.toml'), '[build]\ntarget = "wasm32-unknown-unknown"\n');
     assert.throws(() => holds(readGame(game), undefined, { home }), { message: `${join(home, 'config.toml')} states build.target, which changes what Cargo builds for this game; fix: remove build.target from ${join(home, 'config.toml')}, or give CARGO_HOME a directory whose configuration states none` });
     assert.throws(() => holds(readGame(game), undefined, { env: { CARGO_HOME: home } }), /cargo-home\/config\.toml states build\.target/, 'Cargo\'s home is read from the environment');
+    assert.throws(() => holds(readGame(game), undefined, { env: { CARGO_HOME: '../cargo-home' } }), /cargo-home\/config\.toml states build\.target/, 'relative to the directory where Cargo runs');
     // What a command sets over a file, and what changes no build, are not refused.
     stating(join(home, 'config.toml'), '[build]\njobs = 2\nrustflags = ["-C", "target-cpu=native"]\ntarget-dir = "/elsewhere"\n\n[target.aarch64-apple-darwin]\nrustflags = ["-C", "link-arg=-s"]\n\n[net]\noffline = false\n\n[registries.mirror]\nindex = "sparse+https://mirror.invalid/"\n\n[alias]\nt = "test"\n');
     stating(join(at, '.cargo/config.toml'), '[term]\ncolor = "never"\n');
