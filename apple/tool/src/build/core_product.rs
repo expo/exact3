@@ -346,15 +346,20 @@ impl Selected {
         &self,
         images: bool,
         selected_inputs: Option<captured_inputs::CapturedInputs>,
+        worker_engine: bool,
         header: &mut String,
         registry: &mut String,
     ) {
         if !images || !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return;
         }
-        let symbol = match selected_inputs {
-            Some(selected) => format!("{}image_sizes", selected.prefix()),
-            None => "exact_session_image_sizes".to_owned(),
+        let symbol = if worker_engine {
+            "exact_worker_image_sizes".to_owned()
+        } else {
+            match selected_inputs {
+                Some(selected) => format!("{}image_sizes", selected.prefix()),
+                None => "exact_session_image_sizes".to_owned(),
+            }
         };
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n"

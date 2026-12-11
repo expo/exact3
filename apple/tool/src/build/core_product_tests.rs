@@ -242,7 +242,7 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
         );
 
         let (mut plain_h, mut plain_r) = (header.clone(), registry.clone());
-        selected.emit_image_sizes(true, None, &mut plain_h, &mut plain_r);
+        selected.emit_image_sizes(true, None, false, &mut plain_h, &mut plain_r);
         assert!(plain_h.contains("bool exact_session_image_sizes("));
         assert!(plain_r.contains("let exact_images_sizes = exact_session_image_sizes\n"));
 
@@ -251,12 +251,17 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
             clock: true,
             shown: true,
         });
-        selected.emit_image_sizes(true, captured, &mut cap_h, &mut cap_r);
+        selected.emit_image_sizes(true, captured, false, &mut cap_h, &mut cap_r);
         assert!(cap_h.contains("bool exact_clock_shown_image_sizes("));
         assert!(cap_r.contains("let exact_images_sizes = exact_clock_shown_image_sizes\n"));
 
+        let (mut worker_h, mut worker_r) = (header.clone(), registry.clone());
+        selected.emit_image_sizes(true, captured, true, &mut worker_h, &mut worker_r);
+        assert!(worker_h.contains("bool exact_worker_image_sizes("));
+        assert!(worker_r.contains("let exact_images_sizes = exact_worker_image_sizes\n"));
+
         let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
-        selected.emit_image_sizes(false, captured, &mut no_img_h, &mut no_img_r);
+        selected.emit_image_sizes(false, captured, false, &mut no_img_h, &mut no_img_r);
         assert!(no_img_h.is_empty() && no_img_r.is_empty());
     }
 }

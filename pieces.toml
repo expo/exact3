@@ -385,6 +385,7 @@ grow = [
   [128, "Add opt-in UIKit SceneSelect UIMenu pop-up presenter (apple/swift/Select.swift) with Links.swift hooks (0 B when unused under P9) and subtype-aware Control kind_refusals for unpresented form controls."],
   [210, "Add opt-in UIKit TransformHost compositor translate presenter (Table::Transform), batched CATransaction fast path, 3D-safe frameView/frameLayer, BoxShadowHost and RowRecycle transform sync, and Links.swift hooks."],
   [55, "Refine TransformHost fast-path pixel-only transform check and avoid redundant layer comparisons."],
+  [103, "Enable off-main CoreEngine worker for image-bearing virtualized lists via exact_worker_image_sizes and add velocity-scaled RowRaster guard band + in-place live tile refresh during active scrolling."],
 ]
 
 [[piece]]

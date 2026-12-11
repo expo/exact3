@@ -148,6 +148,8 @@ struct WorkerCore {
     pending_wakes: Arc<Mutex<VecDeque<(ArmedDeadline, f64)>>>,
     pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>>,
     pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
+    #[cfg(exact_canvas_images)]
+    pending_image_sizes: Arc<Mutex<VecDeque<Vec<exact_apple_session::ImageSize>>>>,
     live_scroll_nodes: Vec<u32>,
     live_exchanges: BTreeMap<Ticket, Exchange>,
 }
@@ -195,6 +197,20 @@ impl WorkerCore {
         }
     }
 
+    #[cfg(exact_canvas_images)]
+    fn apply_pending_image_sizes(&mut self) -> Verdict {
+        let mut out = Verdict::Idle;
+        loop {
+            let next = self.pending_image_sizes.lock().unwrap().pop_front();
+            let Some(batch) = next else { break };
+            let v = CoreEngine::image_sizes(&mut self.loaded.engine, &batch);
+            if v == Verdict::Accepted {
+                out = Verdict::Accepted;
+            }
+        }
+        out
+    }
+
     fn post_event(&mut self, event: Event) -> Verdict {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
@@ -202,6 +218,13 @@ impl WorkerCore {
             Event::Clock { by_ms: None } => {
                 if let Some((arm, now_ms)) = self.pending_wakes.lock().unwrap().pop_front() {
                     return self.loaded.engine.post_deadline(arm, now_ms);
+                }
+                #[cfg(exact_canvas_images)]
+                {
+                    let v = self.apply_pending_image_sizes();
+                    if v == Verdict::Accepted {
+                        return v;
+                    }
                 }
                 return Verdict::Dropped;
             }
@@ -421,6 +444,8 @@ pub struct WorkerSession {
     pending_wakes: Arc<Mutex<VecDeque<(ArmedDeadline, f64)>>>,
     pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>>,
     pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
+    #[cfg(exact_canvas_images)]
+    pending_image_sizes: Arc<Mutex<VecDeque<Vec<exact_apple_session::ImageSize>>>>,
     output: String,
     error: String,
     work_queue: VecDeque<Work<WorkerCapability>>,
@@ -440,6 +465,8 @@ impl WorkerSession {
             pending_wakes: Arc::new(Mutex::new(VecDeque::new())),
             pending_shown: Arc::new(Mutex::new(VecDeque::new())),
             pending_kept_seed: Arc::new(Mutex::new(None)),
+            #[cfg(exact_canvas_images)]
+            pending_image_sizes: Arc::new(Mutex::new(VecDeque::new())),
             output: String::new(),
             error,
             work_queue: VecDeque::new(),
@@ -463,6 +490,9 @@ impl WorkerSession {
         let pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>> =
             Arc::new(Mutex::new(VecDeque::new()));
         let pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        #[cfg(exact_canvas_images)]
+        let pending_image_sizes: Arc<Mutex<VecDeque<Vec<exact_apple_session::ImageSize>>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
         let meta_construct = meta.clone();
         let fixtures_construct = fixtures_rx.clone();
         let clock_construct = clock.clone();
@@ -470,6 +500,8 @@ impl WorkerSession {
         let wakes_construct = pending_wakes.clone();
         let shown_construct = pending_shown.clone();
         let kept_construct = pending_kept_seed.clone();
+        #[cfg(exact_canvas_images)]
+        let image_sizes_construct = pending_image_sizes.clone();
         let meta_wake = meta.clone();
 
         let started = Worker::start(
@@ -524,6 +556,8 @@ impl WorkerSession {
                     pending_wakes: wakes_construct,
                     pending_shown: shown_construct,
                     pending_kept_seed: kept_construct,
+                    #[cfg(exact_canvas_images)]
+                    pending_image_sizes: image_sizes_construct,
                     live_scroll_nodes: Vec::new(),
                     live_exchanges: BTreeMap::new(),
                 };
@@ -561,6 +595,8 @@ impl WorkerSession {
                 pending_wakes,
                 pending_shown,
                 pending_kept_seed,
+                #[cfg(exact_canvas_images)]
+                pending_image_sizes,
                 output: String::new(),
                 error: String::new(),
                 work_queue: VecDeque::new(),

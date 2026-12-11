@@ -259,3 +259,61 @@ pub unsafe extern "C" fn exact_worker_wake(
         }
     }
 }
+
+#[cfg(exact_canvas_images)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_image_sizes(
+    raw: *mut c_void,
+    records: *const exact_scene::NaturalImageSize,
+    n: usize,
+    arena: *const u8,
+    len: usize,
+) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if raw.is_null() {
+        return false;
+    }
+    let s = &mut *raw.cast::<WorkerSession>();
+    if records.is_null() || (arena.is_null() && len != 0) {
+        s.error =
+            "image size records and source arena must be present; report the shown source".into();
+        return false;
+    }
+    let Some(ref worker) = s.worker else {
+        return false;
+    };
+    let recs = slice::from_raw_parts(records, n);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(arena, len)
+    };
+    let mut decoded = Vec::with_capacity(n);
+    for r in recs {
+        let Some(source) = bytes
+            .get(r.source_offset as usize..)
+            .and_then(|b| b.get(..r.source_count as usize))
+            .and_then(|b| core::str::from_utf8(b).ok())
+        else {
+            s.error =
+                "image size source is outside its UTF-8 arena; report the shown source".into();
+            return false;
+        };
+        decoded.push(exact_apple_session::ImageSize {
+            session: r.session,
+            revision: r.revision,
+            node: r.node,
+            generation: r.generation,
+            width: r.width,
+            height: r.height,
+            source: source.into(),
+        });
+    }
+    let mut queue = s.pending_image_sizes.lock().unwrap();
+    queue.push_back(decoded);
+    drop(queue);
+    let _ = worker.post_reserving_slot(Event::Clock { by_ms: None });
+    true
+}

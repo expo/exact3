@@ -860,14 +860,19 @@ fn build_at(
             && origin.is_none()
             && !canvas
             && !companion
-            && !images
             && dialogs.is_none()
             && selected_inputs.is_some();
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        own.emit_image_sizes(images, selected_inputs, &mut header, &mut registry);
+        own.emit_image_sizes(
+            images,
+            selected_inputs,
+            worker_engine,
+            &mut header,
+            &mut registry,
+        );
         input_catalogue = selected_inputs.is_some();
         if let Some(selected) = selected_inputs.filter(|_| origin.is_none()) {
             if !app_worlds.is_empty() {

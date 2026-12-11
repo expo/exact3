@@ -191,9 +191,15 @@ final class RowRasterHost {
     host.materializeApproaching(view: view, scroll: scroll)
   }
 
+  private func currentScrollVelocity(_ scrollId: UInt32) -> CGFloat {
+    guard let sample = lastScrollSample[scrollId], CACurrentMediaTime() - sample.t < 0.15 else {
+      return 0
+    }
+    return sample.vel
+  }
+
   private func isExtremeScrollVelocity(_ scrollId: UInt32) -> Bool {
-    guard let sample = lastScrollSample[scrollId] else { return false }
-    return CACurrentMediaTime() - sample.t < 0.15 && sample.vel >= 20_000
+    currentScrollVelocity(scrollId) >= 20_000
   }
 
   private func rasterScaleForRow(
@@ -422,7 +428,8 @@ final class RowRasterHost {
     let scrollId = UInt32(clamping: scroll.tag)
     let port = scroll.bounds.height
     guard port > 0 else { return }
-    let guardBand: CGFloat = isExtremeScrollVelocity(scrollId) ? 240 : 48
+    let vel = currentScrollVelocity(scrollId)
+    let guardBand: CGFloat = max(48, min(640, vel * 0.03))
     let visMin = scroll.contentOffset.y - guardBand
     let visMax = scroll.contentOffset.y + port + guardBand
     var urgent: [UInt32] = []
@@ -663,13 +670,19 @@ final class RowRasterHost {
           }
           skipped.formUnion(captured.subtree)
         } else if activeTiles[rowId] != nil {
-          // Stale installed tile must be retired and native views restored before acknowledgement,
-          // and a fresh off-main raster job enqueued for the updated content!
+          // Row content changed while an active tile is already installed (e.g. live 1 Hz clock).
+          // During active scrolling, keep the existing tile visible and re-rasterize off-main so
+          // we never churn native views mid-fling; while resting, retire & restore immediately.
           pendingOffscreenRows.removeValue(forKey: rowId)
-          let oldSubtree = retireTile(rowId)
-          for id in oldSubtree where snapshot.node(id) != nil { restored.append(id) }
-          restored.append(contentsOf: captured.subtree)
-          _ = enqueueRaster(rowId: rowId, nodeGeneration: rowNode.generation, captured: captured)
+          if shelf.isScrolling {
+            _ = enqueueRaster(rowId: rowId, nodeGeneration: rowNode.generation, captured: captured)
+            skipped.formUnion(captured.subtree)
+          } else {
+            let oldSubtree = retireTile(rowId)
+            for id in oldSubtree where snapshot.node(id) != nil { restored.append(id) }
+            restored.append(contentsOf: captured.subtree)
+            _ = enqueueRaster(rowId: rowId, nodeGeneration: rowNode.generation, captured: captured)
+          }
         } else if scroll != nil && scroll!.bounds.height > 0 {
           // Visible cold row during a jump landing or fast-scroll refill: batch for parallel P-core raster.
           jumpVisibleBatch.append((rowId, rowNode.generation, captured))
