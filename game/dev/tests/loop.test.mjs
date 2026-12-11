@@ -354,11 +354,12 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
       const tuneRes = await (await fetch(`${server.url}/tune/status`)).json();
       expect(tuneRes).toEqual({ ok: true, revision: 1 });
 
-      async function reconnect(lastId, count = 1) {
+      async function reconnect(lastId, count = 1, onOpen) {
         const stream = await fetch(`${server.url}/dev/reload/stream`, {
           headers: lastId ? { 'Last-Event-ID': lastId } : {},
           signal: AbortSignal.timeout(5_000),
         });
+        onOpen?.();
         let text = '';
         for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
           text += chunk;
@@ -375,6 +376,7 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
       expect(id).toBeTruthy();
       // Receipt can precede a failed Wasm fetch. Only the shell knows whether a swap succeeded.
       expect(await reconnect(id)).toEqual([first]);
+      expect(await reconnect(id, 2, () => server.broadcast('retry'))).toEqual([first, first]);
       server.broadcast('diagnostic', { message: 'src/lib.rs:1: expected item' });
       const [replayed, diagnostic] = await reconnect(id, 2);
       expect(replayed).toBe(first);
@@ -655,12 +657,13 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(maxConcurrentBuilds).toBe(1);
       expect(compiled).toEqual([original, newest]);
       expect(broadcasts.map(b => b.payload.gen)).toEqual([1]);
+      expect(broadcasts[0].payload.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(schemas).toEqual([newest]);
       expect(result.gen).toBe(1);
       // A duplicate file notification after publication needs no compile or second swap.
       expect(await buildLoop.trigger()).toEqual(result);
       expect(compiled).toHaveLength(2);
-      expect(broadcasts).toHaveLength(1);
+      expect(broadcasts.map(b => b.name)).toEqual(['generation', 'retry']);
 
       const wasmRes = await fetch(`${server.url}/gen/1/fixture.wasm`);
       expect(wasmRes.status).toBe(200);
@@ -722,8 +725,9 @@ for await (const chunk of Bun.stdin.stream()) {
     const refused = await save('bad schema');
     expect(refused.stage).toBe('schema');
     expect(refused.message).toContain('examples/schema.rs:3');
-    expect(broadcasts.map(b => b.name)).toEqual(['generation', 'diagnostic', 'diagnostic']);
-    expect(broadcasts[2].payload.message).toBe(refused.message);
+    expect(refused.schemaMs).toBeGreaterThanOrEqual(0);
+    expect(broadcasts.map(b => b.name)).toEqual(['generation', 'retry', 'diagnostic', 'diagnostic']);
+    expect(broadcasts.at(-1).payload.message).toBe(refused.message);
     expect(existsSync(join(cacheRoot, 'gen/2'))).toBe(false);
 
     const recovered = await save('stale');

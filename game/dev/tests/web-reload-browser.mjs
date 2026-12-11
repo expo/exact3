@@ -166,6 +166,7 @@ try {
   // 3. Broadcast generation 2 over SSE and verify zero-blank stacked canvas swap + state carry.
   server.broadcast('generation', {
     gen: 2,
+    digest: 'second source snapshot',
     wasmUrl: '/gen/2/fixture.wasm',
     schemaUrl: '/gen/2/schema.mjs',
   });
@@ -214,6 +215,16 @@ try {
   const afterBroken = await page.evaluate(() => window.__exactReload.status());
   assert.equal(afterBroken.generation, 2);
   assert(afterBroken.tick >= gen2Event.tick);
+
+  // Reverting the broken source to the live inputs must preserve the rollback save from gen 1.
+  const reverted = await page.evaluate(() => window.__exactReload.applyGeneration({
+    gen: 4,
+    digest: 'second source snapshot',
+    wasmUrl: '/gen/2/fixture.wasm',
+    schemaUrl: '/gen/2/schema.mjs',
+  }));
+  assert.equal(reverted.outcome, 'unchanged');
+  assert.equal(await page.evaluate(() => window.__exactReload.activeGen()), 2);
 
   // 5. `back` (O11/O15): roll back immediately to kept gen 1 at its carried tick without rebuild.
   const rolled = await page.evaluate(() => window.__exactReload.back());

@@ -235,8 +235,17 @@ export async function mountReloadShell(
     }
   }
 
+  function adopt(client, { save, argsBytes, seed }, allowRestart) {
+    const payload = { save, argsBytes, seed, allowRestart, stillHeld: stillHeldActions() };
+    return client.call('adopt', payload, { timeoutMs: HOLD_BUDGET_MS });
+  }
+
   async function applyGenerationNow(genInfo) {
     if (closed) return record({ ok: false, gen: genInfo.gen, stage: 'closed', error: 'shell closed' });
+    if (genInfo.digest && active?.genInfo.digest === genInfo.digest) {
+      setStatus(`gen ${active.gen} kept (inputs unchanged)`);
+      return { ok: true, gen: active.gen, outcome: 'unchanged' };
+    }
     const t0 = performance.now();
     const cand = await warmCandidate(genInfo);
     if (closed) {
@@ -283,17 +292,7 @@ export async function mountReloadShell(
     try {
       await old.client.call('hold', {}, { timeoutMs: HOLD_BUDGET_MS });
       const carried = await old.client.call('carry', {}, { timeoutMs: HOLD_BUDGET_MS });
-      const adopted = await client.call(
-        'adopt',
-        {
-          save: carried.save,
-          argsBytes: carried.argsBytes,
-          seed: carried.seed,
-          allowRestart: genInfo.allowRestart !== false,
-          stillHeld: stillHeldActions(),
-        },
-        { timeoutMs: HOLD_BUDGET_MS },
-      );
+      const adopted = await adopt(client, carried, genInfo.allowRestart !== false);
       const drawn = await client.call('draw', {}, { timeoutMs: HOLD_BUDGET_MS });
       if (performance.now() - holdStart > HOLD_BUDGET_MS) {
         throw new Error(`hold exceeded ${HOLD_BUDGET_MS} ms budget`);
@@ -356,17 +355,7 @@ export async function mountReloadShell(
       }
       const { canvas, client, warmed } = cand;
       try {
-        const adopted = await client.call(
-          'adopt',
-          {
-            save: target.carried.save,
-            argsBytes: target.carried.argsBytes,
-            seed: target.carried.seed,
-            allowRestart: false,
-            stillHeld: stillHeldActions(),
-          },
-          { timeoutMs: HOLD_BUDGET_MS },
-        );
+        const adopted = await adopt(client, target.carried, false);
         const drawn = await client.call('draw', {}, { timeoutMs: HOLD_BUDGET_MS });
         await client.call('show', {}, { timeoutMs: HOLD_BUDGET_MS });
         canvas.style.visibility = 'visible';

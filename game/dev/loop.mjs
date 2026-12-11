@@ -745,7 +745,8 @@ export function startWebReloadServer({
       chunk = `id: ${crypto.randomUUID()}\n${chunk}`;
       generation = chunk;
       diagnostic = null;
-    } else if (eventName === 'diagnostic') diagnostic = chunk;
+    } else if (eventName === 'retry') chunk = generation;
+    else if (eventName === 'diagnostic') diagnostic = chunk;
     for (const c of streams) {
       try {
         c.enqueue(chunk);
@@ -869,26 +870,32 @@ export function createWebBuildLoop({
   async function runOnce() {
     let stage = 'snapshot';
     const timings = {};
+    async function timed(run, key) {
+      const started = performance.now();
+      let result;
+      try {
+        result = await run(inputs);
+        if (!result?.ok) throw new Error(result?.stderr || result?.message || `no output from ${stage}`);
+        return result;
+      } finally {
+        timings[key] = result?.[key] ?? Math.round(performance.now() - started);
+      }
+    }
     try {
       const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit });
       if (digest === published?.digest) {
+        webServer.broadcast('retry');
         if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
         published.failedEdit = false;
         return published.result;
       }
 
       stage = 'build';
-      const built = await compileWasm(inputs);
+      const built = await timed(compileWasm, 'compileMs');
       if (pending) return;
-      timings.compileMs = built?.compileMs ?? 0;
-      if (!built?.ok) throw new Error(built?.stderr || built?.message || 'Wasm build failed');
-
       stage = 'schema';
-      const schema = await generateSchema(inputs);
+      const schema = await timed(generateSchema, 'schemaMs');
       if (pending) return;
-      timings.schemaMs = schema?.schemaMs ?? 0;
-      if (!schema?.ok) throw new Error(schema?.stderr || schema?.message || 'schema generation failed');
-
       stage = 'publish';
       const id = (published?.result.gen ?? 0) + 1;
       const genDir = join(cacheRoot, 'gen', String(id));
@@ -896,6 +903,7 @@ export function createWebBuildLoop({
       writeFileSync(join(genDir, 'schema.mjs'), schema.schemaSource);
       const info = {
         gen: id,
+        digest,
         wasmUrl: `/gen/${id}/fixture.wasm`,
         schemaUrl: `/gen/${id}/schema.mjs`,
         snapshotMs,
