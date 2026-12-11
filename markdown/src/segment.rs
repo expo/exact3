@@ -487,13 +487,21 @@ fn plain_in(source: &str, within: std::ops::Range<usize>, atoms: &crate::Atoms) 
             },
         )
     }));
-    // A fence line goes with its newline, so code does not gain blank lines.
+    // A fence line goes with its line ending, so code does not gain blank lines.
     for block in analysis
         .blocks
         .iter()
         .filter(|b| b.kind == BlockKind::Fence)
     {
-        let end = (block.range.end + 1).min(source.len());
+        let after = &source[block.range.end..];
+        let eol = if after.starts_with("\r\n") {
+            2
+        } else if after.starts_with('\n') {
+            1
+        } else {
+            0
+        };
+        let end = block.range.end + eol;
         skips.push((block.range.start..end, ""));
     }
     skips.sort_by_key(|s| (s.0.start, s.0.end));

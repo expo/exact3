@@ -1091,6 +1091,7 @@ impl Staged {
         drop(file);
         rename(&self.parent, &self.temp, &self.parent, &self.leaf).map_err(io_error)?;
         self.temp.clear();
+        self.parent.sync_all().map_err(io_error)?;
         Ok(())
     }
 }

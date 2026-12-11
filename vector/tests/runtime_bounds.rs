@@ -110,3 +110,59 @@ fn seeded_apple_vector_record_decoder_enforces_runtime_guards() {
         assert!(src.contains(needle), "VectorRecord.swift missing runtime safety guard `{needle}`");
     }
 }
+
+#[test]
+fn seeded_dash_period_overflow_and_decode_runtime_header_tree_row_guards() {
+    let g = Geometry::Path(vec![Seg::Move(0.0, 0.0), Seg::Line(100.0, 0.0)]);
+    assert!(check_dash_budget(&g, &[f32::MAX, f32::MAX]).is_err());
+
+    let mut overflow_dash = base_shape(g);
+    overflow_dash.dashes = vec![f32::MAX, f32::MAX];
+    assert!(validate_runtime_wire(&encode(&single_node_record(overflow_dash))).is_err());
+
+    // Valid empty record baseline: flags=0, align=0, count=0, row_count=0.
+    let valid_empty = encode(&Record {
+        view_box: None,
+        align: Align::None,
+        slice: false,
+        label: None,
+        nodes: Vec::new(),
+        rows: Vec::new(),
+    });
+    assert!(validate_runtime_wire(&valid_empty).is_ok());
+
+    // Out-of-range align_byte (> 9).
+    let mut bad_align = valid_empty.clone();
+    bad_align[1] = 10;
+    assert!(validate_runtime_wire(&bad_align).is_err());
+    bad_align[1] = 250;
+    assert!(validate_runtime_wire(&bad_align).is_err());
+
+    // Non-group (shape) node referenced as parent.
+    let shape_parent = Record {
+        view_box: None,
+        align: Align::None,
+        slice: false,
+        label: None,
+        nodes: vec![
+            Node {
+                parent: None,
+                transform: None,
+                opacity: 1.0,
+                shape: Some(base_shape(Geometry::Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, rx: 0.0, ry: 0.0 })),
+            },
+            Node { parent: Some(0), transform: None, opacity: 1.0, shape: None },
+        ],
+        rows: Vec::new(),
+    };
+    assert!(validate_runtime_wire(&encode(&shape_parent)).is_err());
+
+    // Short payload claiming row_count = u16::MAX must fail before allocating.
+    let bad_rows = [0u8, 0, 0, 0, 0xFF, 0xFF];
+    assert!(validate_runtime_wire(&bad_rows).is_err());
+
+    // Trailing bytes after a valid record must be refused.
+    let mut with_trailing = valid_empty;
+    with_trailing.push(0);
+    assert!(validate_runtime_wire(&with_trailing).is_err());
+}

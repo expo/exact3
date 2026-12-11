@@ -1,9 +1,10 @@
 # `markdown`: `Command::Footnote` panics on `u64::MAX` label and CRLF input corrupts `Command::CodeBlock` unwrap and `plain()`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** markdown (`markdown/src/edit.rs`, `markdown/src/segment.rs`, `markdown/src/block.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Selected the next footnote number without `u64` overflow in `markdown/src/edit.rs::footnote` (picking the smallest unused positive integer when `u64::MAX` is present) and consumed full `\r\n` or `\n` line endings symmetrically in `markdown/src/edit.rs::code_block` and `markdown/src/segment.rs::plain_in`, covered by `footnote_u64_max_and_crlf_fenced_code_block_boundaries`.
 **Severity:** P2
 **Related:** LLP 1184 (boundaries, integer overflow, asymmetric line-ending handling)
 

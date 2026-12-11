@@ -383,6 +383,8 @@ fn each<'a>(
 /// this generation, and finite enum operands in range. `ids` carries the
 /// ids created by earlier lists of the generation.
 pub fn check(bytes: &[u8], ids: &mut Vec<u32>) -> Result<usize, Malformed> {
+    let valid_enum =
+        |v: f64, bound: usize| v.is_finite() && v >= 0.0 && v < bound as f64 && v.fract() == 0.0;
     each(bytes, |r| {
         let known = |id: f64, g: &Vec<u32>| g.contains(&(id as u32));
         let unknown = |at: usize| {
@@ -400,14 +402,14 @@ pub fn check(bytes: &[u8], ids: &mut Vec<u32>) -> Result<usize, Malformed> {
                 ids.push(r.at(0) as u32)
             }
             Op::Pattern if !known(r.at(1), ids) => return unknown(1),
-            Op::Pattern if r.at(2) > 3.0 => {
+            Op::Pattern if !valid_enum(r.at(2), 4) => {
                 return Err(Malformed(format!(
                     "Pattern repetition {}",
                     Shortest(r.at(2))
                 )))
             }
             Op::Pattern => ids.push(r.at(0) as u32),
-            Op::ImageSmoothing if r.at(0) > 1.0 || r.at(1) > 2.0 => {
+            Op::ImageSmoothing if !valid_enum(r.at(0), 2) || !valid_enum(r.at(1), 3) => {
                 return Err(Malformed(format!(
                     "ImageSmoothing {} {}",
                     Shortest(r.at(0)),
@@ -439,13 +441,17 @@ pub fn check(bytes: &[u8], ids: &mut Vec<u32>) -> Result<usize, Malformed> {
             {
                 return Err(Malformed(format!("PutImageData with {} operands", r.len())))
             }
-            Op::Composite if r.at(0) as usize >= crate::COMPOSITE.len() => {
+            Op::Composite if !valid_enum(r.at(0), crate::COMPOSITE.len()) => {
                 return Err(Malformed(format!("composite {}", Shortest(r.at(0)))))
             }
-            Op::LineCap | Op::LineJoin | Op::Fill | Op::Clip | Op::FillPath | Op::ClipPath
-                if r.at(0) > 2.0 =>
-            {
+            Op::LineCap | Op::LineJoin if !valid_enum(r.at(0), 3) => {
                 return Err(Malformed(format!("{} {}", r.op.name(), Shortest(r.at(0)))))
+            }
+            Op::Fill | Op::Clip | Op::FillPath | Op::ClipPath if !valid_enum(r.at(0), 2) => {
+                return Err(Malformed(format!("{} {}", r.op.name(), Shortest(r.at(0)))))
+            }
+            Op::ShadowBlur if r.at(0) < 0.0 => {
+                return Err(Malformed(format!("ShadowBlur {}", Shortest(r.at(0)))))
             }
             _ => {}
         }
@@ -573,6 +579,38 @@ mod tests {
             .unwrap_err()
             .0
             .contains("MoveTo with 3"));
+
+        // Negative shadowBlur and negative, fractional, or out-of-range enum floats are refused.
+        let bad_cases: &[(&[(Op, &[f64])], &[u32])] = &[
+            (&[(Op::ShadowBlur, &[-4.0])], &[]),
+            (&[(Op::Pattern, &[2.0, 1.0, -5.0])], &[1]),
+            (&[(Op::Pattern, &[2.0, 1.0, 1.5])], &[1]),
+            (&[(Op::ImageSmoothing, &[-1.0, 0.0])], &[]),
+            (&[(Op::ImageSmoothing, &[1.0, -1.0])], &[]),
+            (&[(Op::ImageSmoothing, &[0.5, 0.0])], &[]),
+            (&[(Op::ImageSmoothing, &[1.0, 1.5])], &[]),
+            (&[(Op::LineCap, &[-1.0])], &[]),
+            (&[(Op::LineCap, &[0.5])], &[]),
+            (&[(Op::LineJoin, &[-1.0])], &[]),
+            (&[(Op::Fill, &[2.0])], &[]),
+            (&[(Op::Fill, &[-1.0])], &[]),
+            (&[(Op::Clip, &[2.0])], &[]),
+            (&[(Op::FillPath, &[2.0])], &[]),
+            (&[(Op::ClipPath, &[0.5])], &[]),
+            (&[(Op::Composite, &[-1.0])], &[]),
+            (&[(Op::Composite, &[1.5])], &[]),
+        ];
+        for (ops, seed_ids) in bad_cases {
+            let mut w = Writer::new();
+            for (op, args) in *ops {
+                w.op(*op, args);
+            }
+            let mut ids = seed_ids.to_vec();
+            assert!(
+                check(&w.finish(), &mut ids).is_err(),
+                "expected check to refuse {ops:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! @ref LLP 0068#proposed-windows-native-filesystem-grants — admit names, then retain parents.
 use super::{
     fs::{FsOp, FsResult, Stat},
-    windows_directory::{identity, Directory},
+    windows_directory::{identity, Directory, OPEN_APPEND, OPEN_CREAT, OPEN_RDONLY, OPEN_WRONLY},
     windows_path::NativePath,
 };
 use crate::FsError;
@@ -146,13 +146,11 @@ pub(super) fn perform(
         }
         FsOp::CopyFile => {
             let (from, name) = path.entry()?;
-            let mut source = from.file(name, libc::O_RDONLY).map_err(error)?;
+            let mut source = from.file(name, OPEN_RDONLY).map_err(error)?;
             let (to, leaf) = destination
                 .ok_or_else(|| error("copy needs destination"))?
                 .entry()?;
-            let mut target = to
-                .file(leaf, libc::O_WRONLY | libc::O_CREAT)
-                .map_err(error)?;
+            let mut target = to.file(leaf, OPEN_WRONLY | OPEN_CREAT).map_err(error)?;
             if identity(&source).map_err(error)? == identity(&target).map_err(error)? {
                 return Err(error("copy requires distinct regular files"));
             }
@@ -165,10 +163,10 @@ pub(super) fn perform(
             let mut file = parent
                 .file(
                     leaf,
-                    libc::O_WRONLY
-                        | libc::O_CREAT
+                    OPEN_WRONLY
+                        | OPEN_CREAT
                         | if op == FsOp::AppendFile {
-                            libc::O_APPEND
+                            OPEN_APPEND
                         } else {
                             0
                         },
@@ -245,6 +243,7 @@ pub(super) fn perform(
 
 pub(super) fn run_native(
     grants: &GrantSet,
+    _locks: Option<&crate::fs_more::LockTable>,
     op: FsOp,
     path: &str,
     destination: Option<&str>,

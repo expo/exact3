@@ -25,8 +25,9 @@ fn atomic_using(
     })();
     if result.is_err() {
         let _ = unlink(dir, &temp, false);
+        return result;
     }
-    result
+    dir.sync_all()
 }
 
 fn rename_new(from: &File, source: &str, to: &File, target: &str) -> io::Result<()> {

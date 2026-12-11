@@ -1,9 +1,10 @@
 # `text/android`: `decode_packed_run` passes untrusted wire `face_count` and `glyph_count` into `Vec::with_capacity` before bounds-checking
 
-**Status:** Open
+**Status:** Closed
 **Systems:** text (`text/android/src/lib.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Bounded `face_count` (`<= remaining / 2`) and `glyph_count` (`<= remaining / 22`) before calling `Vec::with_capacity`, converted wire counts with `usize::try_from`, and used `checked_add` for every slice read in `decode_packed_run`, covered by `decode_packed_run_rejects_unbounded_counts_and_truncated_buffers_without_allocating`.
 **Severity:** P2
 **Related:** LLP 1184 (trust boundaries, unbounded allocation before validation)
 

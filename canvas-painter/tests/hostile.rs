@@ -326,3 +326,34 @@ fn hostile_dashed_cubics_are_refused_within_the_allowance() {
     assert!(peaks[1] <= peaks[0] + (1 << 20), "{peaks:?}");
     assert!(peaks.iter().all(|&b| b <= PEAK_BYTES * 2), "{peaks:?}");
 }
+
+#[test]
+fn negative_shadow_blur_and_bad_enum_floats_are_refused_as_malformed() {
+    let mut cx = setup(SIZE);
+    let cases: &[&[(Op, &[f64])]] = &[
+        &[
+            (Op::ShadowColor, &[0., 0., 0., 1.]),
+            (Op::ShadowBlur, &[-4.]),
+            (Op::FillRect, &[0., 0., 10., 10.]),
+        ],
+        &[(Op::Pattern, &[12., 0., -5.])],
+        &[(Op::Pattern, &[12., 0., 1.5])],
+        &[(Op::ImageSmoothing, &[-1., 0.])],
+        &[(Op::ImageSmoothing, &[1., -1.])],
+        &[(Op::ImageSmoothing, &[0.5, 0.])],
+        &[(Op::ImageSmoothing, &[1., 3.])],
+        &[(Op::LineCap, &[-1.])],
+        &[(Op::Fill, &[2.])],
+    ];
+    for ops in cases {
+        let mut w = Writer::new();
+        for (op, args) in *ops {
+            w.op(*op, args);
+        }
+        let err = cx.translate(&[&w.finish()]).unwrap_err();
+        assert!(
+            matches!(err, CanvasError::Malformed(_)),
+            "expected Malformed for {ops:?}, got {err:?}"
+        );
+    }
+}

@@ -23,13 +23,17 @@ pub(crate) fn framed(bytes: &[u8]) -> Result<(), CanvasError> {
     Ok(())
 }
 
-pub(crate) fn choice(r: Record<'_>, bound: usize) -> Result<usize, CanvasError> {
-    let x = r.at(0);
+pub(crate) fn choice_at(r: Record<'_>, i: usize, bound: usize) -> Result<usize, CanvasError> {
+    let x = r.at(i);
     if x >= 0. && x < bound as f64 && x.fract() == 0. {
         Ok(x as usize)
     } else {
         Err(malformed(r.op, "unknown enum operand"))
     }
+}
+
+pub(crate) fn choice(r: Record<'_>, bound: usize) -> Result<usize, CanvasError> {
+    choice_at(r, 0, bound)
 }
 
 pub(crate) fn f32_at(r: Record<'_>, i: usize) -> Result<f32, CanvasError> {

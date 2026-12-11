@@ -1,9 +1,10 @@
 # `exact-fs` fails to compile on Windows due to four cross-platform drift bugs
 
-**Status:** Open
+**Status:** Closed
 **Systems:** fs (`fs/Cargo.toml`, `fs/src/fs.rs`, `fs/src/windows_fs.rs`, `fs/src/fs_known_windows.rs`, `fs/src/app_fs_windows.rs`, `fs/src/windows_directory.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Aligned `windows_fs::run_native` to accept the 6-argument `fs::dispatch` signature including `_locks`, fixed `fs_known_windows.rs` to import `fs_roots::KnownFolder`, replaced Unix-only `libc::O_*` open flags in all Windows modules with platform-independent `OPEN_*` bitflags in `windows_directory.rs`, enabled `Win32_System_WindowsProgramming` in `fs/Cargo.toml` for `DRIVE_*` constants, added `AppDirectories::snapshot` and `AppDirectories::publish_file` on Windows (and `publish_file` on the fallback), and switched `reach`'s known-folder symlink identity check to `fstatat` on the pinned parent fd; covered by `windows_fs_sources_keep_cross_platform_contract`.
 **Severity:** P1
 **Related:** LLP 1184 (feature-flag and platform seams, copy-paste drift), LLP 1198 D2
 

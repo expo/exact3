@@ -512,7 +512,22 @@ impl Scan<'_> {
     }
 }
 
+fn seg_finite(seg: &geom::Seg) -> bool {
+    match *seg {
+        geom::Seg::Line(x, y) => x.is_finite() && y.is_finite(),
+        geom::Seg::Cubic(a, b, c, d, x, y) => {
+            a.is_finite()
+                && b.is_finite()
+                && c.is_finite()
+                && d.is_finite()
+                && x.is_finite()
+                && y.is_finite()
+        }
+    }
+}
+
 /// SVG's elliptical arc from `p0` to `p` (SVG 2 §B.2.4, endpoint to centre).
+/// Returns `false` if intermediate geometry becomes non-finite, leaving `d` unchanged.
 #[allow(clippy::too_many_arguments)]
 fn svg_arc(
     d: &mut PathData,
@@ -523,55 +538,91 @@ fn svg_arc(
     large: bool,
     sweep: bool,
     p: (f64, f64),
-) {
+) -> bool {
     if p0 == p {
-        return;
+        return true;
     }
     let (mut rx, mut ry) = (rx.abs(), ry.abs());
     if rx == 0.0 || ry == 0.0 {
+        d.ensure(p0.0, p0.1);
         d.line_to(p.0, p.1);
-        return;
+        return true;
     }
     let phi = phi_deg.to_radians();
     let (sin, cos) = phi.sin_cos();
-    let (hx, hy) = ((p0.0 - p.0) / 2.0, (p0.1 - p.1) / 2.0);
+    let (hx, hy) = (p0.0 / 2.0 - p.0 / 2.0, p0.1 / 2.0 - p.1 / 2.0);
     let x1 = cos * hx + sin * hy;
     let y1 = -sin * hx + cos * hy;
-    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
+    if !x1.is_finite() || !y1.is_finite() {
+        return false;
+    }
+    let (ux_ratio, uy_ratio) = (x1 / rx, y1 / ry);
+    let lambda = ux_ratio * ux_ratio + uy_ratio * uy_ratio;
+    if !lambda.is_finite() {
+        return false;
+    }
     if lambda > 1.0 {
         let k = lambda.sqrt();
         rx *= k;
         ry *= k;
+        if !rx.is_finite() || !ry.is_finite() {
+            return false;
+        }
     }
-    let num = (rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1).max(0.0);
-    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-    let mut co = if den == 0.0 { 0.0 } else { (num / den).sqrt() };
+    let (rx_u, ry_u) = (x1 / rx, y1 / ry);
+    let den = rx_u * rx_u + ry_u * ry_u;
+    if den == 0.0 || !den.is_finite() {
+        d.ensure(p0.0, p0.1);
+        d.line_to(p.0, p.1);
+        return true;
+    }
+    let mut co = ((1.0 - den).max(0.0) / den).sqrt();
+    if !co.is_finite() {
+        d.ensure(p0.0, p0.1);
+        d.line_to(p.0, p.1);
+        return true;
+    }
     if large == sweep {
         co = -co;
     }
-    let (cx1, cy1) = (co * rx * y1 / ry, -co * ry * x1 / rx);
-    let cx = cos * cx1 - sin * cy1 + (p0.0 + p.0) / 2.0;
-    let cy = sin * cx1 + cos * cy1 + (p0.1 + p.1) / 2.0;
+    let (cx1, cy1) = (co * (rx * ry_u), -co * (ry * rx_u));
+    let cx = cos * cx1 - sin * cy1 + (p0.0 / 2.0 + p.0 / 2.0);
+    let cy = sin * cx1 + cos * cy1 + (p0.1 / 2.0 + p.1 / 2.0);
     let angle = |ux: f64, uy: f64, vx: f64, vy: f64| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
-    let t1 = angle(1.0, 0.0, (x1 - cx1) / rx, (y1 - cy1) / ry);
-    let mut dt = angle(
-        (x1 - cx1) / rx,
-        (y1 - cy1) / ry,
-        (-x1 - cx1) / rx,
-        (-y1 - cy1) / ry,
-    );
+    let (vx1, vy1) = (rx_u - cx1 / rx, ry_u - cy1 / ry);
+    let (vx2, vy2) = (-rx_u - cx1 / rx, -ry_u - cy1 / ry);
+    if !cx.is_finite()
+        || !cy.is_finite()
+        || !vx1.is_finite()
+        || !vy1.is_finite()
+        || !vx2.is_finite()
+        || !vy2.is_finite()
+    {
+        return false;
+    }
+    let t1 = angle(1.0, 0.0, vx1, vy1);
+    let mut dt = angle(vx1, vy1, vx2, vy2);
     if !sweep && dt > 0.0 {
         dt -= std::f64::consts::TAU;
     } else if sweep && dt < 0.0 {
         dt += std::f64::consts::TAU;
     }
     let (_, segs) = geom::ellipse(cx, cy, rx, ry, phi, t1, t1 + dt, dt < 0.0);
+    if !segs.iter().all(seg_finite) {
+        return false;
+    }
+    d.ensure(p0.0, p0.1);
+    if segs.is_empty() {
+        d.line_to(p.0, p.1);
+        return true;
+    }
     d.segments(&segs);
     // End exactly at the endpoint.
     if let Some(PathSeg::Cubic(.., x, y)) = d.segs.last_mut() {
         (*x, *y) = p;
     }
     d.last(p);
+    true
 }
 
 fn svg(text: &str, d: &mut PathData) {
@@ -586,6 +637,10 @@ fn svg(text: &str, d: &mut PathData) {
     let mut last_cubic: Option<(f64, f64)> = None;
     let mut last_quad: Option<(f64, f64)> = None;
     let mut first = true;
+    let finite_pt = |(x, y): (f64, f64)| (x.is_finite() && y.is_finite()).then_some((x, y));
+    let reflect = |c: (f64, f64), cur: (f64, f64)| -> Option<(f64, f64)> {
+        finite_pt((cur.0 + (cur.0 - c.0), cur.1 + (cur.1 - c.1)))
+    };
     loop {
         s.skip(false);
         let Some(&c) = s.s.get(s.at) else { return };
@@ -606,7 +661,7 @@ fn svg(text: &str, d: &mut PathData) {
         let pt = |s: &mut Scan<'_>| -> Option<(f64, f64)> {
             let x = s.number()?;
             let y = s.number()?;
-            Some((base.0 + x, base.1 + y))
+            finite_pt((base.0 + x, base.1 + y))
         };
         let (mut cubic, mut quad) = (None, None);
         match cmd.to_ascii_uppercase() {
@@ -625,12 +680,20 @@ fn svg(text: &str, d: &mut PathData) {
             }
             b'H' => {
                 let Some(x) = s.number() else { return };
-                cur = (if rel { cur.0 + x } else { x }, cur.1);
+                let nx = if rel { cur.0 + x } else { x };
+                if !nx.is_finite() {
+                    return;
+                }
+                cur = (nx, cur.1);
                 d.line_to(cur.0, cur.1);
             }
             b'V' => {
                 let Some(y) = s.number() else { return };
-                cur = (cur.0, if rel { cur.1 + y } else { y });
+                let ny = if rel { cur.1 + y } else { y };
+                if !ny.is_finite() {
+                    return;
+                }
+                cur = (cur.0, ny);
                 d.line_to(cur.0, cur.1);
             }
             b'C' => {
@@ -645,7 +708,9 @@ fn svg(text: &str, d: &mut PathData) {
                 let (Some(c2), Some(p)) = (pt(&mut s), pt(&mut s)) else {
                     return;
                 };
-                let c1 = last_cubic.map_or(cur, |c| (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1));
+                let Some(c1) = last_cubic.map_or(Some(cur), |c| reflect(c, cur)) else {
+                    return;
+                };
                 d.cubic(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
                 cubic = Some(c2);
                 cur = p;
@@ -660,7 +725,9 @@ fn svg(text: &str, d: &mut PathData) {
             }
             b'T' => {
                 let Some(p) = pt(&mut s) else { return };
-                let c = last_quad.map_or(cur, |c| (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1));
+                let Some(c) = last_quad.map_or(Some(cur), |c| reflect(c, cur)) else {
+                    return;
+                };
                 d.quad(c.0, c.1, p.0, p.1);
                 quad = Some(c);
                 cur = p;
@@ -672,8 +739,9 @@ fn svg(text: &str, d: &mut PathData) {
                     return;
                 };
                 let Some(p) = pt(&mut s) else { return };
-                d.ensure(cur.0, cur.1);
-                svg_arc(d, cur, rx, ry, rot, large, sweep, p);
+                if !svg_arc(d, cur, rx, ry, rot, large, sweep, p) {
+                    return;
+                }
                 cur = p;
             }
             b'Z' => {
@@ -731,6 +799,47 @@ mod tests {
                 "{d}"
             );
             assert_eq!(p.segs().last(), Some(&PathSeg::Close), "{d}");
+        }
+    }
+
+    #[test]
+    fn svg_data_large_radii_and_overflowing_arithmetic_never_emit_non_finite() {
+        let cases = [
+            "M0 0 A 1e160 1e160 0 0 1 10 0",
+            "M0 0 A 1e308 1e308 0 0 1 10 0",
+            "M 1e308 0 l 1e308 0",
+            "M 1e308 0 h 1e308",
+            "M 0 1e308 v 1e308",
+            "M 0 0 C 0 0 -1e308 0 1e308 0 S 0 0 10 0",
+            "M 0 0 Q -1e308 0 1e308 0 T 10 0",
+            "M -1e308 0 A 1 1 0 0 1 1e308 0",
+        ];
+        for d in cases {
+            let p = Path2d::new_with_path_string(d);
+            let ctx = Context2d::new();
+            ctx.stroke_with_path(&p);
+            let lists = ctx.take_lists();
+            let mut ids = Vec::new();
+            for list in &lists {
+                crate::list::check(list, &mut ids)
+                    .unwrap_or_else(|e| panic!("{d:?} produced malformed list: {e}"));
+            }
+        }
+        // Large finite arc radii (`1e160` and `1e100`) stay finite and end at `(10, 0)`.
+        for d in [
+            "M0 0 A 1e160 1e160 0 0 1 10 0",
+            "M0 0 A 1e100 1e100 0 0 1 10 0",
+        ] {
+            let arc = Path2d::new_with_path_string(d);
+            assert!(
+                matches!(
+                    arc.segs().last(),
+                    Some(PathSeg::Line(x, y) | PathSeg::Cubic(.., x, y))
+                        if (*x - 10.0).abs() < 1e-6 && y.abs() < 1e-6
+                ),
+                "{d}: expected valid finite segment ending at (10, 0), got {:?}",
+                arc.segs()
+            );
         }
     }
 }

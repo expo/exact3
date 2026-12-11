@@ -737,26 +737,41 @@ const transformSeg = (s, m) => {
   return out;
 };
 function svgArc(d, p0, rx, ry, phiDeg, large, sweep, p) {
-  if (p0[0] === p[0] && p0[1] === p[1]) return;
+  if (p0[0] === p[0] && p0[1] === p[1]) return true;
   rx = Math.abs(rx); ry = Math.abs(ry);
-  if (rx === 0 || ry === 0) { d.lineTo(p[0], p[1]); return; }
+  if (rx === 0 || ry === 0) { d.ensure(p0[0], p0[1]); d.lineTo(p[0], p[1]); return true; }
   const phi = phiDeg * Math.PI / 180, sin = Math.sin(phi), cos = Math.cos(phi);
-  const hx = (p0[0] - p[0]) / 2, hy = (p0[1] - p[1]) / 2, x1 = cos * hx + sin * hy, y1 = -sin * hx + cos * hy;
-  const lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
-  if (lambda > 1) { const k = Math.sqrt(lambda); rx *= k; ry *= k; }
-  const num = Math.max(0, rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1), den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-  let co = den === 0 ? 0 : Math.sqrt(num / den);
+  const hx = p0[0] / 2 - p[0] / 2, hy = p0[1] / 2 - p[1] / 2;
+  const x1 = cos * hx + sin * hy, y1 = -sin * hx + cos * hy;
+  if (!finite(x1, y1)) return false;
+  const uxRatio = x1 / rx, uyRatio = y1 / ry;
+  const lambda = uxRatio * uxRatio + uyRatio * uyRatio;
+  if (!Number.isFinite(lambda)) return false;
+  if (lambda > 1) { const k = Math.sqrt(lambda); rx *= k; ry *= k; if (!finite(rx, ry)) return false; }
+  const rxU = x1 / rx, ryU = y1 / ry, den = rxU * rxU + ryU * ryU;
+  if (den === 0 || !Number.isFinite(den)) { d.ensure(p0[0], p0[1]); d.lineTo(p[0], p[1]); return true; }
+  let co = Math.sqrt(Math.max(0, 1 - den) / den);
+  if (!Number.isFinite(co)) { d.ensure(p0[0], p0[1]); d.lineTo(p[0], p[1]); return true; }
   if (large === sweep) co = -co;
-  const cx1 = (co * rx * y1) / ry, cy1 = (-co * ry * x1) / rx;
-  const cx = cos * cx1 - sin * cy1 + (p0[0] + p[0]) / 2, cy = sin * cx1 + cos * cy1 + (p0[1] + p[1]) / 2;
+  const cx1 = co * (rx * ryU), cy1 = -co * (ry * rxU);
+  const cx = cos * cx1 - sin * cy1 + (p0[0] / 2 + p[0] / 2), cy = sin * cx1 + cos * cy1 + (p0[1] / 2 + p[1] / 2);
+  const vx1 = rxU - cx1 / rx, vy1 = ryU - cy1 / ry, vx2 = -rxU - cx1 / rx, vy2 = -ryU - cy1 / ry;
+  if (!finite(cx, cy, vx1, vy1, vx2, vy2)) return false;
   const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-  const t1 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
-  let dt = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
+  const t1 = angle(1, 0, vx1, vy1);
+  let dt = angle(vx1, vy1, vx2, vy2);
   if (!sweep && dt > 0) dt -= TAU; else if (sweep && dt < 0) dt += TAU;
-  d.segments(ellipseSegs(cx, cy, rx, ry, phi, t1, t1 + dt, dt < 0)[1]);
+  const segs = ellipseSegs(cx, cy, rx, ry, phi, t1, t1 + dt, dt < 0)[1];
+  for (const s of segs) {
+    for (let i = 1; i < s.length; i++) if (!Number.isFinite(s[i])) return false;
+  }
+  d.ensure(p0[0], p0[1]);
+  if (segs.length === 0) { d.lineTo(p[0], p[1]); return true; }
+  d.segments(segs);
   const last = d.segs[d.segs.length - 1];
   if (last && last[0] === "C") { last[5] = p[0]; last[6] = p[1]; }
   d.last(p);
+  return true;
 }
 function svgPath(text, d) {
   const s = String(text); let at = 0, cmd = "", cur = [0, 0], start = [0, 0], lastC = null, lastQ = null, first = true;
@@ -764,6 +779,7 @@ function svgPath(text, d) {
   const number = () => { skip(true); const m = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(s.slice(at)); if (!m) return null; at += m[0].length; const v = Number(m[0]); return Number.isFinite(v) ? v : null; };
   const flag = () => { skip(true); const c = s[at++]; return c === "0" ? false : c === "1" ? true : null; };
   const more = () => { skip(true); return at < s.length && /[0-9.+-]/.test(s[at]); };
+  const reflect = (c, cur) => { const x = cur[0] + (cur[0] - c[0]), y = cur[1] + (cur[1] - c[1]); return finite(x, y) ? [x, y] : null; };
   for (;;) {
     skip(false);
     if (at >= s.length) return;
@@ -772,23 +788,29 @@ function svgPath(text, d) {
     if (first && cmd !== "M" && cmd !== "m") return;
     first = false;
     const rel = cmd === cmd.toLowerCase(), base = rel ? cur : [0, 0];
-    const pt = () => { const x = number(); if (x === null) return null; const y = number(); return y === null ? null : [base[0] + x, base[1] + y]; };
+    const pt = () => {
+      const x = number(); if (x === null) return null;
+      const y = number(); if (y === null) return null;
+      const px = base[0] + x, py = base[1] + y;
+      return finite(px, py) ? [px, py] : null;
+    };
     let c2 = null, q = null;
     switch (cmd.toUpperCase()) {
       case "M": { const p = pt(); if (!p) return; d.moveTo(p[0], p[1]); cur = start = p; cmd = rel ? "l" : "L"; break; }
       case "L": { const p = pt(); if (!p) return; d.lineTo(p[0], p[1]); cur = p; break; }
-      case "H": { const x = number(); if (x === null) return; cur = [rel ? cur[0] + x : x, cur[1]]; d.lineTo(cur[0], cur[1]); break; }
-      case "V": { const y = number(); if (y === null) return; cur = [cur[0], rel ? cur[1] + y : y]; d.lineTo(cur[0], cur[1]); break; }
+      case "H": { const x = number(); if (x === null) return; const nx = rel ? cur[0] + x : x; if (!Number.isFinite(nx)) return; cur = [nx, cur[1]]; d.lineTo(cur[0], cur[1]); break; }
+      case "V": { const y = number(); if (y === null) return; const ny = rel ? cur[1] + y : y; if (!Number.isFinite(ny)) return; cur = [cur[0], ny]; d.lineTo(cur[0], cur[1]); break; }
       case "C": { const a = pt(), b = a && pt(), p = b && pt(); if (!p) return; d.cubic(a[0], a[1], b[0], b[1], p[0], p[1]); c2 = b; cur = p; break; }
-      case "S": { const b = pt(), p = b && pt(); if (!p) return; const a = lastC ? [2 * cur[0] - lastC[0], 2 * cur[1] - lastC[1]] : cur; d.cubic(a[0], a[1], b[0], b[1], p[0], p[1]); c2 = b; cur = p; break; }
+      case "S": { const b = pt(), p = b && pt(); if (!p) return; const a = lastC ? reflect(lastC, cur) : cur; if (!a) return; d.cubic(a[0], a[1], b[0], b[1], p[0], p[1]); c2 = b; cur = p; break; }
       case "Q": { const c = pt(), p = c && pt(); if (!p) return; d.quad(c[0], c[1], p[0], p[1]); q = c; cur = p; break; }
-      case "T": { const p = pt(); if (!p) return; const c = lastQ ? [2 * cur[0] - lastQ[0], 2 * cur[1] - lastQ[1]] : cur; d.quad(c[0], c[1], p[0], p[1]); q = c; cur = p; break; }
+      case "T": { const p = pt(); if (!p) return; const c = lastQ ? reflect(lastQ, cur) : cur; if (!c) return; d.quad(c[0], c[1], p[0], p[1]); q = c; cur = p; break; }
       case "A": {
         const rx = number(), ry = rx === null ? null : number(), rot = ry === null ? null : number();
         const large = rot === null ? null : flag(), sweep = large === null ? null : flag();
         if (sweep === null) return;
         const p = pt(); if (!p) return;
-        d.ensure(cur[0], cur[1]); svgArc(d, cur, rx, ry, rot, large, sweep, p); cur = p; break;
+        if (!svgArc(d, cur, rx, ry, rot, large, sweep, p)) return;
+        cur = p; break;
       }
       case "Z": d.close(); cur = start; d.subpath = [start, start]; break;
       default: return;

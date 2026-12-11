@@ -188,8 +188,13 @@ pub(crate) fn perform(
             let target = argument(data);
             #[cfg(unix)]
             let made = std::os::unix::fs::symlink(&target, path);
-            #[cfg(not(unix))]
+            #[cfg(windows)]
             let made = std::os::windows::fs::symlink_file(&target, path);
+            #[cfg(not(any(unix, windows)))]
+            let made: std::io::Result<()> = Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "symlink requires a Unix or Windows host",
+            ));
             made.map(|()| FsResult::Done)
                 .map_err(|e| FsError::from_io(path.display(), e))
         }

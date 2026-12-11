@@ -29,6 +29,9 @@ impl Engine {
     /// agent's clock alone. Returns the nodes whose plays started, for their
     /// lowered specs.
     pub fn set_start_on_frame(&mut self, on: bool, at: f64) -> Result<Vec<u64>, EngineError> {
+        if !at.is_finite() {
+            return Err(EngineError::NonFinite);
+        }
         let started = if on || !self.start_on_frame {
             Vec::new()
         } else {

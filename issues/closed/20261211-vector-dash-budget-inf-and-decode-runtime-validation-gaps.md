@@ -1,9 +1,10 @@
 # `vector`: `check_dash_budget` allows `period` overflow to `f32::INFINITY`, and `decode_runtime` accepts invalid `align_byte`, non-group parents, and unvalidated `row_count` preallocation
 
-**Status:** Open
+**Status:** Closed
 **Systems:** vector (`vector/src/record.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected non-finite summed dash `period` in `check_dash_budget` and rejected `align_byte > 9`, non-group (shape) parent nodes, `row_count > (bytes.len() - at) / 5` before `Vec::with_capacity`, and trailing bytes in `decode_runtime`, covered by `seeded_dash_period_overflow_and_decode_runtime_header_tree_row_guards`.
 **Severity:** P2
 **Related:** LLP 1184 (boundaries, trust boundaries), LLP 1210.000 D6.2
 

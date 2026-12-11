@@ -1,9 +1,10 @@
 # `exact-fs`: `FsOp::AtomicWriteFile`, `AtomicTarget::write`, and `Staged::publish`/`publish_if` never `fsync` the parent directory after `rename` on Unix
 
-**Status:** Open
+**Status:** Closed
 **Systems:** fs (`fs/src/app_fs_create.rs`, `fs/src/app_fs_unix.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added `dir.sync_all()` after `publish` in `fs/src/app_fs_create.rs::atomic_using` (returning early before syncing on publish error so the temp file is unlinked only on rename failure) and added `self.parent.sync_all()` after `self.temp.clear()` in `fs/src/app_fs_unix.rs::Staged::publish_if`, covered by `atomic_write_staged_publish_and_atomic_target_succeed_and_leave_no_temp_files` and `windows_fs_sources_keep_cross_platform_contract`.
 **Severity:** P1
 **Related:** LLP 1184 (halfway failure and crash recovery, copy-paste drift)
 

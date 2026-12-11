@@ -1,9 +1,10 @@
 # `canvas`: `Path2d::new_with_path_string` and `recorder.js` inject `NaN`/`Inf` into recordings on large relative coordinates and arc radii
 
-**Status:** Open
+**Status:** Closed
 **Systems:** canvas (`canvas/src/path2d.rs`, `canvas/recorder.js`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Eliminated `rx^2 * ry^2` overflow in `svg_arc` / `svgArc` using normalized ratios `x1 / rx` and `y1 / ry`, fell back to a line when `den` or `co` degenerates on extreme radii, and checked finiteness of all relative offsets, reflections, and generated arc segments in both `canvas/src/path2d.rs` and `canvas/recorder.js` (stopping on non-finite coordinates per SVG 2 §9.5.4), covered by `svg_data_large_radii_and_overflowing_arithmetic_never_emit_non_finite` and the matching Bun test in `canvas/tests/recorder.test.mjs`.
 **Severity:** P2
 **Related:** LLP 1184 (NaN/Inf arithmetic, copy-paste drift)
 

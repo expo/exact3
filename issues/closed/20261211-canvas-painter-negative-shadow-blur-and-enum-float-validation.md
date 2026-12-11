@@ -1,9 +1,10 @@
 # `canvas` / `canvas-painter`: Negative `Op::ShadowBlur` bypasses blur budget checks and rejects entire paint lists; enum floats admit negative/out-of-range values
 
-**Status:** Open
+**Status:** Closed
 **Systems:** canvas (`canvas/src/list.rs`), canvas-painter (`canvas-painter/src/translate.rs`), gpu (`gpu/painter/src/gpu.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Rejected negative `Op::ShadowBlur` and negative, fractional, or out-of-range enum operands (`Op::Pattern`, `Op::ImageSmoothing`, `Op::Composite`, `Op::LineCap`, `Op::LineJoin`, `Op::Fill`, `Op::Clip`, `Op::FillPath`, `Op::ClipPath`, validating winding rules even on empty/singular paths) in both `canvas/src/list.rs::check` and `canvas-painter/src/translate.rs` via `choice_at`, covered by `the_check_refuses_structure_it_cannot_replay` and `negative_shadow_blur_and_bad_enum_floats_are_refused_as_malformed`.
 **Severity:** P2
 **Related:** LLP 1184 (trust boundaries, numeric narrowing, contract drift)
 

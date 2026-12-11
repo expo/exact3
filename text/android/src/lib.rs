@@ -721,45 +721,40 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
 /// - `glyph_count: u32`, followed by `glyph_count` entries of:
 ///   `(glyph_id: u32, face_idx: u16, advance: f32, x_offset: f32, y_offset: f32, utf16_index: u32)` (`22 B`).
 pub fn decode_packed_run(bytes: &[u8]) -> Option<HostShapedRun> {
-    let mut at = 0usize;
-    let read_u16 = |at: &mut usize| -> Option<u16> {
-        let s = bytes.get(*at..*at + 2)?;
-        *at += 2;
-        Some(u16::from_le_bytes([s[0], s[1]]))
-    };
-    let read_u32 = |at: &mut usize| -> Option<u32> {
-        let s = bytes.get(*at..*at + 4)?;
-        *at += 4;
-        Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-    };
-    let read_f32 = |at: &mut usize| -> Option<f32> { read_u32(at).map(f32::from_bits) };
+    fn take<'a>(rest: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+        let (head, tail) = rest.split_at_checked(len)?;
+        *rest = tail;
+        Some(head)
+    }
+    let mut rest = bytes;
+    let u16_at = |r: &mut &[u8]| take(r, 2).map(|s| u16::from_le_bytes(s.try_into().unwrap()));
+    let u32_at = |r: &mut &[u8]| take(r, 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
+    let f32_at = |r: &mut &[u8]| u32_at(r).map(f32::from_bits);
 
-    let total_advance = read_f32(&mut at)?;
-    let face_count = read_u32(&mut at)? as usize;
+    let total_advance = f32_at(&mut rest)?;
+    let face_count = usize::try_from(u32_at(&mut rest)?).ok()?;
+    if face_count > rest.len() / 2 {
+        return None;
+    }
     let mut faces = Vec::with_capacity(face_count);
     for _ in 0..face_count {
-        let len = read_u16(&mut at)? as usize;
-        let slice = bytes.get(at..at + len)?;
-        at += len;
+        let len = usize::from(u16_at(&mut rest)?);
+        let slice = take(&mut rest, len)?;
         faces.push(std::str::from_utf8(slice).ok()?.to_owned());
     }
-    let glyph_count = read_u32(&mut at)? as usize;
+    let glyph_count = usize::try_from(u32_at(&mut rest)?).ok()?;
+    if glyph_count > rest.len() / 22 {
+        return None;
+    }
     let mut glyphs = Vec::with_capacity(glyph_count);
     for _ in 0..glyph_count {
-        let id = read_u32(&mut at)?;
-        let face_idx = read_u16(&mut at)? as usize;
-        let advance = read_f32(&mut at)?;
-        let x_offset = read_f32(&mut at)?;
-        let y_offset = read_f32(&mut at)?;
-        let utf16_index = read_u32(&mut at)?;
-        let face_key = faces.get(face_idx)?.clone();
         glyphs.push(HostGlyph {
-            id,
-            face_key,
-            advance,
-            x_offset,
-            y_offset,
-            utf16_index,
+            id: u32_at(&mut rest)?,
+            face_key: faces.get(usize::from(u16_at(&mut rest)?))?.clone(),
+            advance: f32_at(&mut rest)?,
+            x_offset: f32_at(&mut rest)?,
+            y_offset: f32_at(&mut rest)?,
+            utf16_index: u32_at(&mut rest)?,
         });
     }
     Some(HostShapedRun {

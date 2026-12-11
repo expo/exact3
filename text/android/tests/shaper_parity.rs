@@ -418,3 +418,40 @@ fn seeded_surrogate_and_rtl_cluster_order_hazards_are_caught() {
         "corrupted surrogate index must be detected"
     );
 }
+
+#[test]
+fn decode_packed_run_rejects_unbounded_counts_and_truncated_buffers_without_allocating() {
+    // 8-byte buffer claiming face_count = u32::MAX.
+    assert!(exact_text_android::decode_packed_run(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]).is_none());
+
+    // 12-byte buffer with 0 faces and glyph_count = u32::MAX.
+    assert!(exact_text_android::decode_packed_run(&[
+        0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
+    ])
+    .is_none());
+
+    // Valid face header whose declared UTF-8 length exceeds remaining bytes.
+    assert!(
+        exact_text_android::decode_packed_run(&[0, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0xFF, b'a'])
+            .is_none()
+    );
+
+    // Minimal valid packed run: total_advance = 12.0, 1 face "f", 1 glyph.
+    let mut valid = Vec::new();
+    valid.extend_from_slice(&12.0f32.to_le_bytes());
+    valid.extend_from_slice(&1u32.to_le_bytes());
+    valid.extend_from_slice(&1u16.to_le_bytes());
+    valid.push(b'f');
+    valid.extend_from_slice(&1u32.to_le_bytes());
+    valid.extend_from_slice(&7u32.to_le_bytes());
+    valid.extend_from_slice(&0u16.to_le_bytes());
+    valid.extend_from_slice(&12.0f32.to_le_bytes());
+    valid.extend_from_slice(&0.5f32.to_le_bytes());
+    valid.extend_from_slice(&(-0.5f32).to_le_bytes());
+    valid.extend_from_slice(&0u32.to_le_bytes());
+    let run = exact_text_android::decode_packed_run(&valid).expect("valid packed run");
+    assert_eq!(run.total_advance, 12.0);
+    assert_eq!(run.glyphs.len(), 1);
+    assert_eq!(run.glyphs[0].face_key, "f");
+    assert_eq!(run.glyphs[0].id, 7);
+}

@@ -1,7 +1,7 @@
 //! Create-only known-folder operations under retained handles (LLP 1173 D4).
 use super::{
-    fs::KnownFolder,
-    windows_directory::{self, Directory},
+    fs_roots::KnownFolder,
+    windows_directory::{self, Directory, OPEN_CREAT, OPEN_EXCL, OPEN_WRONLY},
     windows_fs::token,
 };
 use crate::fs::{FsOp, FsResult};
@@ -53,7 +53,7 @@ pub(super) fn create(
         }
     }
     // FILE_CREATE is CREATE_NEW's NT disposition: no existing entry is opened.
-    let mut file = parent.file(leaf, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+    let mut file = parent.file(leaf, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)?;
     match source {
         Some(mut source) => {
             io::copy(&mut source, &mut file)?;
@@ -101,7 +101,7 @@ fn atomic(
     before_commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let temp = format!(".exact-{}", token()?);
-    let mut file = parent.file(&temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+    let mut file = parent.file(&temp, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)?;
     let result = (|| {
         file.write_all(data)?;
         file.sync_all()?;

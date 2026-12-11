@@ -1,6 +1,8 @@
 //! @ref LLP 0068#windows-app-storage-qualification — logical app paths on Windows.
 use crate::fs::{FsOp, FsResult};
-use crate::windows_directory::{self, identity, Directory};
+use crate::windows_directory::{
+    self, identity, Directory, OPEN_APPEND, OPEN_CREAT, OPEN_EXCL, OPEN_RDONLY, OPEN_WRONLY,
+};
 use crate::windows_fs::{error, token, Target};
 use crate::FsError;
 use exact_grants::{GrantSet, Operation};
@@ -92,10 +94,10 @@ pub(crate) fn document(
             }))
         }
         FsOp::WriteFile | FsOp::AppendFile => {
-            let flags = libc::O_WRONLY
-                | libc::O_CREAT
+            let flags = OPEN_WRONLY
+                | OPEN_CREAT
                 | if op == FsOp::AppendFile {
-                    libc::O_APPEND
+                    OPEN_APPEND
                 } else {
                     0
                 };
@@ -119,7 +121,7 @@ pub(crate) fn document(
 }
 #[derive(Clone, Debug)]
 pub struct AppDirectories {
-    roots: Arc<[Directory; 3]>,
+    roots: Arc<[Option<Directory>; 3]>,
     paths: Arc<[PathBuf; 3]>,
 }
 fn text(path: &Path) -> Result<&str, FsError> {
@@ -131,20 +133,34 @@ impl AppDirectories {
         cache: impl AsRef<Path>,
         tmp: impl AsRef<Path>,
     ) -> Result<Self, FsError> {
-        let paths = [
-            data.as_ref().to_owned(),
-            cache.as_ref().to_owned(),
-            tmp.as_ref().to_owned(),
-        ];
-        let roots = [
-            Directory::root(text(&paths[0])?, false).map_err(error)?,
-            Directory::root(text(&paths[1])?, false).map_err(error)?,
-            Directory::root(text(&paths[2])?, false).map_err(error)?,
-        ];
+        Self::open_roots([data.as_ref(), cache.as_ref(), tmp.as_ref()], false)
+    }
+    pub fn snapshot(
+        data: impl AsRef<Path>,
+        cache: impl AsRef<Path>,
+        tmp: impl AsRef<Path>,
+    ) -> Result<Self, FsError> {
+        Self::open_roots([data.as_ref(), cache.as_ref(), tmp.as_ref()], true)
+    }
+    fn open_roots(paths: [&Path; 3], missing_ok: bool) -> Result<Self, FsError> {
+        let owned = paths.map(Path::to_owned);
+        let mut roots = [None, None, None];
+        for (i, path) in owned.iter().enumerate() {
+            match Directory::root(text(path)?, false) {
+                Ok(dir) => roots[i] = Some(dir),
+                Err(e) if missing_ok && e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(error(e)),
+            }
+        }
         Ok(Self {
             roots: Arc::new(roots),
-            paths: Arc::new(paths),
+            paths: Arc::new(owned),
         })
+    }
+    fn root(&self, index: usize) -> Result<&Directory, FsError> {
+        self.roots[index]
+            .as_ref()
+            .ok_or_else(|| error(io::Error::from(io::ErrorKind::NotFound)))
     }
     fn parse<'a>(&self, path: &'a str) -> Result<(usize, Vec<&'a str>), FsError> {
         let tail = path
@@ -169,14 +185,14 @@ impl AppDirectories {
         if parts.is_empty() {
             return Err(error("operation needs a path below the app root"));
         }
-        self.roots[index]
+        self.root(index)?
             .parent(&parts.join("/"), false)
             .map_err(error)
     }
     fn open(&self, path: &str) -> Result<File, FsError> {
         let (index, parts) = self.parse(path)?;
         if parts.is_empty() {
-            return self.roots[index].0.try_clone().map_err(error);
+            return self.root(index)?.0.try_clone().map_err(error);
         }
         let (parent, leaf) = self.parent(path)?;
         parent.entry(&leaf).map_err(error)
@@ -187,12 +203,50 @@ impl AppDirectories {
         let (parent, leaf) = self.parent(path)?;
         Ok(AtomicTarget { parent, leaf })
     }
+    /// Publish a host-owned source file by same-filesystem rename into an admitted app path.
+    pub fn publish_file(
+        &self,
+        grants: &GrantSet,
+        path: &str,
+        source: &Path,
+    ) -> Result<bool, FsError> {
+        self.parse(path)?;
+        crate::admit(grants, &Operation::FsWrite { path: path.into() })?;
+        let (parent, leaf) = self.parent(path)?;
+        let target_exists = match parent.kind(&leaf) {
+            Ok(kind) if kind.regular => true,
+            Ok(_) => return Err(error("write needs a regular file")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(error(e)),
+        };
+        let from = Directory::root(
+            text(
+                source
+                    .parent()
+                    .ok_or_else(|| error("missing source parent"))?,
+            )?,
+            false,
+        )
+        .map_err(error)?;
+        let name = source
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| error("invalid source name"))?;
+        let file = match from.file_sync_and_rename(name) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(target_exists),
+            Err(e) => return Err(error(e)),
+        };
+        file.sync_all().map_err(error)?;
+        parent.rename(&file, &leaf).map_err(error)?;
+        Ok(true)
+    }
     /// Trusted Rust callers own subsequent scheduling and byte bounds.
     pub fn open_file(&self, grants: &GrantSet, path: &str) -> Result<File, FsError> {
         self.parse(path)?;
         crate::admit(grants, &Operation::FsRead { path: path.into() })?;
         let (parent, leaf) = self.parent(path)?;
-        parent.file(&leaf, libc::O_RDONLY).map_err(error)
+        parent.file(&leaf, OPEN_RDONLY).map_err(error)
     }
     pub fn read_capped(&self, grants: &GrantSet, path: &str, cap: u64) -> Result<Vec<u8>, FsError> {
         self.read_bounded(grants, path, cap, &|| false)
@@ -237,7 +291,7 @@ impl AppDirectories {
         let (parent, leaf) = self.parent(destination)?;
         let (mut source, _guard) = source()?;
         let mut target = parent
-            .file(&leaf, libc::O_WRONLY | libc::O_CREAT)
+            .file(&leaf, OPEN_WRONLY | OPEN_CREAT)
             .map_err(error)?;
         if identity(&source).map_err(error)? == identity(&target).map_err(error)? {
             return Err(error("copy requires distinct regular files"));
@@ -292,17 +346,17 @@ impl AppDirectories {
         }
         let (index, parts) = self.parse(path)?;
         if op == FsOp::Mkdir {
-            let mut dir = self.roots[index].try_clone().map_err(error)?;
+            let mut dir = self.root(index)?.try_clone().map_err(error)?;
             for part in parts {
                 dir = dir.child(part, true).map_err(error)?;
             }
             return Ok(FsResult::Done);
         }
-        let source = Target::pin(&self.roots[index], &parts).map_err(error)?;
+        let source = Target::pin(self.root(index)?, &parts).map_err(error)?;
         let target = destination
             .map(|path| {
                 let (index, parts) = self.parse(path)?;
-                Target::pin(&self.roots[index], &parts).map_err(error)
+                Target::pin(self.root(index)?, &parts).map_err(error)
             })
             .transpose()?;
         crate::windows_fs::perform(op, &source, target.as_ref(), data)
@@ -387,7 +441,7 @@ impl AppDirectories {
         }
         let temp = format!(".exact-{}.partial", token().map_err(error)?);
         let file = parent
-            .file(&temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)
+            .file(&temp, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)
             .map_err(error)?;
         Ok(Staged {
             parent,

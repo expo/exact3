@@ -629,6 +629,9 @@ impl Context {
             }
             Op::Fill | Op::Stroke | Op::Clip | Op::FillPath | Op::StrokePath | Op::ClipPath => {
                 let temporary = matches!(r.op, Op::FillPath | Op::StrokePath | Op::ClipPath);
+                if matches!(r.op, Op::Fill | Op::Clip | Op::FillPath | Op::ClipPath) {
+                    fill_rule(r)?;
+                }
                 if self.state.matrix.invertible() {
                     self.paint_path(pass, r, temporary)?;
                 }
@@ -653,10 +656,8 @@ impl Context {
                 pass.journal.gradients.push(Undo::Image(id));
             }
             Op::Pattern => {
-                let (id, rep) = (object_id(r)?, r.at(2) as u32);
-                if rep > 3 {
-                    return Err(malformed(r.op, "unknown repetition"));
-                }
+                let id = object_id(r)?;
+                let rep = choice_at(r, 2, 4).map_err(|_| malformed(r.op, "unknown repetition"))?;
                 let image = self.image_named(r.at(1), r.op)?;
                 let pattern = Pattern {
                     image,
@@ -685,11 +686,21 @@ impl Context {
                     _ => self.state.stroke = Paint::Pattern(id),
                 }
             }
-            Op::ImageSmoothing => self.state.smoothing = (r.at(0) != 0., r.at(1) as u8),
+            Op::ImageSmoothing => {
+                let enabled = choice_at(r, 0, 2)? != 0;
+                let quality = choice_at(r, 1, 3)? as u8;
+                self.state.smoothing = (enabled, quality);
+            }
             Op::DrawImage => self.image(pass, r)?,
             Op::Font => {}
             Op::ShadowColor => self.state.shadow = color(r, 0)?,
-            Op::ShadowBlur => self.state.shadow_blur = r.at(0),
+            Op::ShadowBlur => {
+                let blur = r.at(0);
+                if !(blur.is_finite() && blur >= 0.) {
+                    return Err(malformed(r.op, "expected a non-negative shadow blur"));
+                }
+                self.state.shadow_blur = blur;
+            }
             Op::ShadowOffset => self.state.shadow_offset = [r.at(0), r.at(1)],
             Op::FillText | Op::StrokeText => return Err(CanvasError::Unsupported(r.op.name())),
             Op::PutImageData => self.put(pass, r)?,

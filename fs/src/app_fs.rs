@@ -101,6 +101,15 @@ mod implementation {
         pub fn stage(&self, _grants: &GrantSet, _path: &str) -> Result<Staged, FsError> {
             Err(unsupported())
         }
+
+        pub fn publish_file(
+            &self,
+            _grants: &GrantSet,
+            _path: &str,
+            _source: &Path,
+        ) -> Result<bool, FsError> {
+            Err(unsupported())
+        }
     }
 
     pub(crate) fn document(

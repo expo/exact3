@@ -1455,3 +1455,38 @@ fn streamed_widget_and_fence_segments_split_mid_stream_and_on_close() {
         ]
     );
 }
+
+#[test]
+fn footnote_u64_max_and_crlf_fenced_code_block_boundaries() {
+    // u64::MAX footnote label must not panic or wrap to 0; picks an unused positive label.
+    let src = "[^18446744073709551615]";
+    let e = edit(src, Range::new(0, 0), Command::Footnote);
+    let out = e.apply(src);
+    assert!(out.starts_with("[^1][^18446744073709551615]"), "{out:?}");
+    assert!(out.ends_with("\n\n[^1]: "), "{out:?}");
+
+    // When 1 is already taken alongside u64::MAX, picks 2.
+    let src2 = "a[^1] b[^18446744073709551615]";
+    let out2 = edit(src2, Range::new(0, 0), Command::Footnote).apply(src2);
+    assert!(out2.starts_with("[^2]a[^1]"), "{out2:?}");
+    assert!(out2.ends_with("\n\n[^2]: "), "{out2:?}");
+
+    // CRLF fenced code block unwrap removes both bytes of each CRLF separator cleanly.
+    let crlf = "```\r\nhi\r\n```";
+    let unwrapped = edit(crlf, Range::new(5, 7), Command::CodeBlock).apply(crlf);
+    assert_eq!(unwrapped, "hi");
+
+    // Empty CRLF fenced block unwraps to empty without panic or leftover CR/LF.
+    let empty_crlf = "```\r\n```";
+    let unwrapped_empty = edit(empty_crlf, Range::new(3, 3), Command::CodeBlock).apply(empty_crlf);
+    assert_eq!(unwrapped_empty, "");
+
+    // Trailing CRLF after closing fence also unwraps cleanly.
+    let crlf_trail = "```\r\nhi\r\n```\r\n";
+    let unwrapped_trail = edit(crlf_trail, Range::new(5, 7), Command::CodeBlock).apply(crlf_trail);
+    assert_eq!(unwrapped_trail, "hi\r\n");
+
+    // plain() removes full CRLF after opening fence without leaving a leading \n.
+    assert_eq!(plain(crlf), "hi\r\n");
+    assert_eq!(plain(crlf_trail), "hi\r\n");
+}

@@ -3,6 +3,13 @@ pub struct Kind {
     pub directory: bool,
     pub regular: bool,
 }
+
+pub(crate) const OPEN_RDONLY: u32 = 0;
+pub(crate) const OPEN_WRONLY: u32 = 1 << 0;
+pub(crate) const OPEN_RDWR: u32 = 1 << 1;
+pub(crate) const OPEN_CREAT: u32 = 1 << 2;
+pub(crate) const OPEN_EXCL: u32 = 1 << 3;
+pub(crate) const OPEN_APPEND: u32 = 1 << 4;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::mem::{offset_of, size_of};
@@ -449,22 +456,22 @@ impl Directory {
         }
         Ok((dir, parts.last().unwrap().to_string()))
     }
-    pub fn file(&self, leaf: &str, flags: i32) -> io::Result<File> {
+    pub fn file(&self, leaf: &str, flags: u32) -> io::Result<File> {
         let mut access = 0;
-        if flags & libc::O_WRONLY == 0 {
+        if flags & OPEN_WRONLY == 0 {
             access |= FILE_READ_DATA;
         }
-        if flags & (libc::O_WRONLY | libc::O_RDWR) != 0 {
-            access |= if flags & libc::O_APPEND != 0 {
+        if flags & (OPEN_WRONLY | OPEN_RDWR) != 0 {
+            access |= if flags & OPEN_APPEND != 0 {
                 FILE_APPEND_DATA
             } else {
                 FILE_WRITE_DATA
             };
         }
-        let disposition = if flags & libc::O_EXCL != 0 {
+        let disposition = if flags & OPEN_EXCL != 0 {
             access |= DELETE;
             FILE_CREATE
-        } else if flags & libc::O_CREAT != 0 {
+        } else if flags & OPEN_CREAT != 0 {
             FILE_OPEN_IF
         } else {
             FILE_OPEN
@@ -475,8 +482,21 @@ impl Directory {
         }
         Ok(file)
     }
+    pub(crate) fn file_sync_and_rename(&self, leaf: &str) -> io::Result<File> {
+        let file = open(
+            self,
+            leaf,
+            FILE_READ_DATA | FILE_WRITE_DATA | DELETE,
+            FILE_OPEN,
+            false,
+        )?;
+        if !file.metadata()?.is_file() {
+            return Err(refuse("source needs a regular file"));
+        }
+        Ok(file)
+    }
     pub fn read(&self, leaf: &str) -> io::Result<Vec<u8>> {
-        super::fs::read_result(self.file(leaf, libc::O_RDONLY)?)
+        super::fs::read_result(self.file(leaf, OPEN_RDONLY)?)
     }
     pub fn entry(&self, leaf: &str) -> io::Result<File> {
         open(self, leaf, FILE_READ_ATTRIBUTES, FILE_OPEN, false)
@@ -626,7 +646,7 @@ impl Directory {
             return Err(refuse("invalid temporary-file token"));
         }
         let temp = format!(".tmp-{}-{token}", std::process::id());
-        let mut file = self.file(&temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+        let mut file = self.file(&temp, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)?;
         let result = (|| {
             file.write_all(bytes)?;
             file.sync_all()?;
@@ -658,7 +678,7 @@ mod tests {
             Walk::Known,
         );
         recalled
-            .file("shot", libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)
+            .file("shot", OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)
             .unwrap()
             .write_all(b"png")
             .unwrap();

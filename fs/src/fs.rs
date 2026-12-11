@@ -691,9 +691,7 @@ fn reach(
         let refused = match replaceable {
             Some(entries) => {
                 let link = at.join(&part);
-                let identity = std::fs::symlink_metadata(&link)
-                    .ok()
-                    .map(|m| (m.dev(), m.ino()));
+                let identity = lstat_identity_at(&dir, &part);
                 entries.iter().any(|entry| {
                     link.starts_with(entry)
                         || identity.is_some_and(|id| {
@@ -774,11 +772,21 @@ impl std::error::Error for NamesAFile {}
 
 #[cfg(unix)]
 fn is_file_at(dir: &std::fs::File, name: &std::ffi::OsStr) -> bool {
+    lstat_at(dir, name).is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG)
+}
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)]
+fn lstat_identity_at(dir: &std::fs::File, name: &std::ffi::OsStr) -> Option<(u64, u64)> {
+    let st = lstat_at(dir, name)?;
+    Some((st.st_dev as u64, st.st_ino as u64))
+}
+
+#[cfg(unix)]
+fn lstat_at(dir: &std::fs::File, name: &std::ffi::OsStr) -> Option<libc::stat> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    let Ok(name) = std::ffi::CString::new(name.as_bytes()) else {
-        return false;
-    };
+    let name = std::ffi::CString::new(name.as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: descriptor, terminated name, and buffer stay live throughout fstatat.
     let got = unsafe {
@@ -789,7 +797,7 @@ fn is_file_at(dir: &std::fs::File, name: &std::ffi::OsStr) -> bool {
             libc::AT_SYMLINK_NOFOLLOW,
         )
     };
-    got == 0 && unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFREG
+    (got == 0).then(|| unsafe { stat.assume_init() })
 }
 
 #[cfg(unix)]

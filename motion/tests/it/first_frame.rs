@@ -487,3 +487,27 @@ fn a_pending_curve_that_finishes_in_advance_clears_pending() {
         "a curve that finished in advance must not leave a stale pending key"
     );
 }
+
+#[test]
+fn set_start_on_frame_rejects_non_finite_without_mutating_clock_state() {
+    for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let mut e = engine(1.0, linear());
+        observe(&mut e, 1.0);
+        e.present_frame(1.0).unwrap();
+        let before_time = e.sample_time();
+        assert_eq!(
+            e.set_start_on_frame(false, bad),
+            Err(exact_motion::EngineError::NonFinite)
+        );
+        assert!(e.starts_on_frame());
+        assert_eq!(e.sample_time(), before_time);
+        e.advance(2.0).unwrap();
+        assert_eq!(e.sample_time(), 2.0);
+    }
+    let mut off = Engine::new();
+    assert_eq!(
+        off.set_start_on_frame(true, f64::NAN),
+        Err(exact_motion::EngineError::NonFinite)
+    );
+    assert!(!off.starts_on_frame());
+}

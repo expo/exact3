@@ -1,9 +1,10 @@
 # `motion::Engine::set_start_on_frame` mutates `self.shown` and `self.now` before checking `at.is_finite()`, wedging the engine
 
-**Status:** Open
+**Status:** Closed
 **Systems:** motion (`motion/src/engine/first_frame.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Validated `at.is_finite()` at the top of `Engine::set_start_on_frame` in `motion/src/engine/first_frame.rs` before mutating `self.shown`, `self.now`, or `self.start_on_frame`, covered by `set_start_on_frame_rejects_non_finite_without_mutating_clock_state`.
 **Severity:** P1
 **Related:** LLP 1184 (halfway failure, mutating state before error check)
 

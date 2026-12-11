@@ -408,11 +408,24 @@ fn code_block(source: &str, sel: B) -> Draft {
     });
     let mut reps: Vec<(B, String)> = fenced
         .map(|b| {
-            // A fence goes with its newline; the last line's goes with the one before.
-            if b.range.end < source.len() {
-                (b.range.start..b.range.end + 1, String::new())
+            // A fence goes with its line ending; the last line's goes with the one before.
+            let after = &source[b.range.end..];
+            if let Some(eol) = after
+                .starts_with("\r\n")
+                .then_some(2)
+                .or_else(|| after.starts_with('\n').then_some(1))
+            {
+                (b.range.start..b.range.end + eol, String::new())
             } else {
-                (b.range.start.saturating_sub(1)..b.range.end, String::new())
+                let before = &source[..b.range.start];
+                let lead = if before.ends_with("\r\n") {
+                    2
+                } else if before.ends_with('\n') {
+                    1
+                } else {
+                    0
+                };
+                (b.range.start - lead..b.range.end, String::new())
             }
         })
         .collect();
@@ -526,15 +539,22 @@ fn figure(source: &str, sel: B, src: &str) -> Draft {
 }
 
 fn footnote(source: &str, sel: B) -> Draft {
-    let mut next = 1u64;
+    let mut used = std::collections::HashSet::new();
     let mut rest = source;
     while let Some(at) = rest.find("[^") {
         rest = &rest[at + 2..];
         let digits = rest.bytes().take_while(|c| c.is_ascii_digit()).count();
-        if rest[digits..].starts_with(']') {
-            next = next.max(rest[..digits].parse::<u64>().map_or(next, |n| n + 1));
+        if digits > 0 && rest[digits..].starts_with(']') {
+            if let Ok(n) = rest[..digits].parse::<u64>() {
+                used.insert(n);
+            }
         }
     }
+    let next = match used.iter().copied().max() {
+        Some(max) if max < u64::MAX => max + 1,
+        Some(_) => (1..=u64::MAX).find(|n| !used.contains(n)).unwrap_or(1),
+        None => 1,
+    };
     // At the end of the source the definition follows the reference, not the old ending.
     let gap = if sel.end == source.len() {
         "\n\n"

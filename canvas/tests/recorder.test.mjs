@@ -2,7 +2,7 @@
 // getters and throws Chrome gave, as the Rust recorder is held to them.
 import { test, expect } from 'bun:test';
 import { runCases } from './cases.mjs';
-import { Recorder, parseColor, serializeColor } from '../recorder.js';
+import { Recorder, Path2D as RecorderPath2D, parseColor, serializeColor } from '../recorder.js';
 
 test('the shared cases hold for the TypeScript recorder', () => {
   const failed = runCases(() => new Recorder()).filter((r) => r.fail.length);
@@ -100,4 +100,35 @@ test('a number after Z ends the path there, as Chrome does', () => {
   const drawn = (d) => { const ctx = new Recorder(); ctx.stroke(new Path2D(d)); return ctx._.take(); };
   expect(drawn('M0 0 L10 0 Z 5')).toEqual(drawn('M0 0 L10 0 Z'));
   expect(drawn('M0 0 L10 0 z5 5')).toEqual(drawn('M0 0 L10 0 z'));
+});
+
+test('svg Path2D large arc radii and overflowing relative or reflected coordinates stay finite', () => {
+  const cases = [
+    'M0 0 A 1e160 1e160 0 0 1 10 0',
+    'M0 0 A 1e308 1e308 0 0 1 10 0',
+    'M 1e308 0 l 1e308 0',
+    'M 1e308 0 h 1e308',
+    'M 0 1e308 v 1e308',
+    'M 0 0 C 0 0 -1e308 0 1e308 0 S 0 0 10 0',
+    'M 0 0 Q -1e308 0 1e308 0 T 10 0',
+    'M -1e308 0 A 1 1 0 0 1 1e308 0',
+  ];
+  for (const d of cases) {
+    const ctx = new Recorder();
+    ctx.stroke(new RecorderPath2D(d));
+    for (const list of ctx._.take()) {
+      for (const [, operands] of records(list)) {
+        expect(operands.every(Number.isFinite)).toBe(true);
+      }
+    }
+  }
+  for (const d of ['M0 0 A 1e160 1e160 0 0 1 10 0', 'M0 0 A 1e100 1e100 0 0 1 10 0']) {
+    const ctx = new Recorder();
+    ctx.stroke(new RecorderPath2D(d));
+    const r = records(ctx._.take()[0]);
+    const draws = r.filter(([code]) => code === 81 || code === 83);
+    expect(draws.length).toBeGreaterThan(0);
+    const last = draws[draws.length - 1][1];
+    expect(last.slice(-2)).toEqual([10, 0]);
+  }
 });

@@ -352,3 +352,98 @@ fn seeded_extended_fs_ops_digest_and_metadata() {
     };
     assert_eq!(st.mode, 0o755);
 }
+
+#[test]
+#[cfg(unix)]
+fn atomic_write_staged_publish_and_atomic_target_succeed_and_leave_no_temp_files() {
+    let (dir, dirs) = make_app_dirs();
+    let grants = GrantSet::parse("fs.read app:/\nfs.write app:/").unwrap();
+
+    run(
+        &grants,
+        Some(&dirs),
+        FsOp::AtomicWriteFile,
+        "app:/data/one.txt",
+        None,
+        Some(b"atomic-v1"),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("data/one.txt")).unwrap(),
+        b"atomic-v1"
+    );
+
+    let target = dirs.prepare_atomic(&grants, "app:/data/two.txt").unwrap();
+    target.write(b"target-v1").unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("data/two.txt")).unwrap(),
+        b"target-v1"
+    );
+
+    let mut staged = dirs.stage(&grants, "app:/data/three.txt").unwrap();
+    staged.write_all(b"staged-v1").unwrap();
+    staged.publish().unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("data/three.txt")).unwrap(),
+        b"staged-v1"
+    );
+
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("data"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".exact-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn windows_fs_sources_keep_cross_platform_contract() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| std::fs::read_to_string(manifest_dir.join(rel)).unwrap();
+
+    // No Unix-only libc references in Windows-only modules.
+    for rel in [
+        "src/windows_directory.rs",
+        "src/windows_fs.rs",
+        "src/fs_known_windows.rs",
+        "src/app_fs_windows.rs",
+    ] {
+        let src = read(rel);
+        assert!(
+            !src.contains("libc::"),
+            "{rel} must not depend on Unix-only libc"
+        );
+    }
+
+    // KnownFolder is imported from fs_roots, not fs.
+    let known_win = read("src/fs_known_windows.rs");
+    assert!(known_win.contains("fs_roots::KnownFolder"));
+    assert!(!known_win.contains("fs::KnownFolder"));
+
+    // Windows run_native matches fs.rs dispatch arity (grants, locks, op, path, destination, data).
+    let win_fs = read("src/windows_fs.rs");
+    assert!(win_fs.contains("Option<&crate::fs_more::LockTable>"));
+
+    // Windows AppDirectories implements snapshot and publish_file parity.
+    let app_win = read("src/app_fs_windows.rs");
+    assert!(app_win.contains("pub fn snapshot("));
+    assert!(app_win.contains("pub fn publish_file("));
+
+    // Windows Cargo features include Win32_System_WindowsProgramming for DRIVE_* constants.
+    let cargo = read("Cargo.toml");
+    assert!(cargo.contains("Win32_System_WindowsProgramming"));
+
+    // Unix atomic_using and Staged::publish_if sync the pinned parent directory after rename.
+    let create_src = read("src/app_fs_create.rs");
+    assert!(create_src.contains("dir.sync_all()"));
+    let unix_src = read("src/app_fs_unix.rs");
+    let pub_start = unix_src.find("pub fn publish_if").unwrap();
+    let pub_body = &unix_src[pub_start..pub_start + 600];
+    let clear_pos = pub_body.find("self.temp.clear();").unwrap();
+    let sync_pos = pub_body.find("self.parent.sync_all()").unwrap();
+    assert!(
+        clear_pos < sync_pos,
+        "self.temp.clear() must precede self.parent.sync_all()"
+    );
+}

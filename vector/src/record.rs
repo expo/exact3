@@ -399,6 +399,9 @@ pub fn check_dash_budget(g: &Geometry, dashes: &[f32]) -> Result<(), &'static st
         }
         period += d;
     }
+    if !period.is_finite() {
+        return Err("stroke-dasharray period must be finite");
+    }
     if period < RUNTIME_MIN_DASH_PERIOD {
         return Err("stroke-dasharray period is below minimum 0.25 user units");
     }
@@ -447,7 +450,11 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
     };
     let flags = u8r(&mut at)?;
     let align_byte = u8r(&mut at)?;
-    let align = if align_byte == 0 { Align::None } else { Align::Fit((align_byte - 1) % 3, (align_byte - 1) / 3) };
+    let align = match align_byte {
+        0 => Align::None,
+        1..=9 => Align::Fit((align_byte - 1) % 3, (align_byte - 1) / 3),
+        _ => return Err("unknown alignment"),
+    };
     let count = usize::from(u16r(&mut at)?);
     let row_count = usize::from(u16r(&mut at)?);
     if count > RUNTIME_MAX_NODES {
@@ -482,7 +489,7 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
         }
     };
     let mut depths = Vec::with_capacity(count);
-    let mut nodes = Vec::with_capacity(count);
+    let mut nodes: Vec<Node> = Vec::with_capacity(count);
     let mut total_segs = 0usize;
     for i in 0..count {
         let parent_raw = u16r(&mut at)?;
@@ -492,6 +499,9 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
             let p = usize::from(parent_raw);
             if p >= i {
                 return Err("parent must precede child");
+            }
+            if nodes[p].shape.is_some() {
+                return Err("parent must be a group");
             }
             (Some(parent_raw), depths[p] + 1)
         };
@@ -625,6 +635,9 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
         };
         nodes.push(Node { parent, transform, opacity, shape });
     }
+    if row_count > (bytes.len() - at) / 5 {
+        return Err("truncated");
+    }
     let mut rows = Vec::with_capacity(row_count);
     for _ in 0..row_count {
         let site = u32r(&mut at)?;
@@ -634,6 +647,9 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
             _ => Dynamic::Color,
         };
         rows.push(Row { site, what });
+    }
+    if at != bytes.len() {
+        return Err("trailing bytes");
     }
     Ok(Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows })
 }
