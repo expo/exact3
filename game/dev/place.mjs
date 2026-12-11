@@ -4,8 +4,31 @@
 // its own `target/`, against the records beside its description (`page-records.json`); its
 // description states the page's seed, which the build holds the game's schema to.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { holds, readGame, resolvedPackages, sourced } from './line.mjs';
+
+/** The page reads its checker outputs after the checker has released the bake lock.
+ * Keep them and the generated constants together until the build has consumed them. */
+export async function withPageContent(game, place, build) {
+  if (!game.assets && !game.looks) return build();
+  if (game.own) {
+    const project = readGame(game.dir), engine = realpathSync(resolve(import.meta.dir, '../..'));
+    assert(existsSync(place.checker) && realpathSync(project.engine) === engine && realpathSync('.') === engine,
+      `${game.dir} needs its linked engine for the checker and the page; fix: run ./game ship from the game directory`);
+    holds(project);
+    sourced(project, resolvedPackages(project));
+  }
+  const lock = join(place.scratch, `${game.wasm}.web-building`);
+  mkdirSync(place.scratch, { recursive: true });
+  try { mkdirSync(lock); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw Error(`another build holds ${lock}; fix: retry when it finishes, or remove the empty lock directory if the build was interrupted`);
+  }
+  try { return await build(); }
+  finally { rmdirSync(lock); }
+}
 
 /** A record file's text with a first record appended as the file writes a row: its total, its
  * empty list of growth, and its allowance on one line. Every row before it keeps its bytes, so

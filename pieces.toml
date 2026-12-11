@@ -1065,6 +1065,7 @@ grow = [
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [6, "Resolve the standalone checker through the engine link and validate page content directories (LLP 1183.009 O4)."],
+    [23, "Hold the linked engine to its line and exclude overlapping builds until the page consumes its content (LLP 1183.009 O2, O4)."],
 ]
 
 [[piece]]
@@ -1168,6 +1169,7 @@ grow = [
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
     [3, "Check assets and looks together with the game's locked description and the linked engine's checker (LLP 1183.009 O4)."],
     [14, "Copy only the files named by the bake and account for their bytes outside the page tier (LLP 1183 D12)."],
+    [5, "Hold the page content lock through publication (LLP 1183.009 O4)."],
 ]
 
 [[piece]]

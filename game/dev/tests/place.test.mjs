@@ -5,8 +5,9 @@ import { afterAll, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { appended, placeOf, seedHeld } from '../place.mjs';
-import { ENGINE, scratch } from './games.mjs';
+import { appended, placeOf, seedHeld, withPageContent } from '../place.mjs';
+import { scaffold } from '../new.mjs';
+import { copiedLock, ENGINE, scratch, scratched, scratchEngine } from './games.mjs';
 
 setDefaultTimeout(60_000); // a watchdog for a hang, and no bound on work
 
@@ -38,6 +39,23 @@ test('a standalone description comes from the game and the checker comes through
   for (const field of ['looks', 'assets']) for (const invalid of [{}, '', '  ', null, '/absolute']) {
     assert.throws(() => placeOf({ own: true, dir, [field]: invalid }, ENGINE_RECORD), new RegExp(`page.mjs.*${field}.*relative.*fix:`));
   }
+});
+
+test('a direct content build refuses a different engine before opening its output', async () => {
+  const engine = scratchEngine(join(root.dir, 'linked')), dir = join(root.dir, 'with-link');
+  scaffold({ engine, dir, lock: copiedLock, ...scratched });
+  const game = { dir, own: true, wasm: 'with_link', assets: 'pictures' };
+  await assert.rejects(withPageContent(game, placeOf(game, ENGINE_RECORD), () => assert.fail('started')), /linked engine.*fix:/);
+});
+
+test('another page build cannot replace content in use, and a refusal releases the directory', async () => {
+  const place = { scratch: join(root.dir, 'shared') }, game = { wasm: 'paint', looks: 'rows' };
+  await assert.rejects(withPageContent(game, place, async () => {
+    await assert.rejects(withPageContent({ ...game, assets: 'art' }, place, () => assert.fail('overlap')), /another build.*fix:/);
+    assert.equal(await withPageContent({ ...game, wasm: 'other' }, place, () => 3), 3);
+    throw Error('bad input');
+  }), /bad input/);
+  assert.equal(await withPageContent(game, place, () => 7), 7);
 });
 
 test('a description\'s seed is the schema\'s, and a game of its own states one', () => {
