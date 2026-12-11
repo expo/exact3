@@ -234,6 +234,26 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             r#"func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   (host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false
 }
+@MainActor func activateAppWindowMenus(_ host: SessionView) {
+  guard let menuHost = host.menuHostStorage as? MacMenuHost,
+    let delegate = NSApp?.delegate as? ExactMacAppDelegate
+  else { return }
+  let controller =
+    (delegate.mainMenuControllerStorage as? MacMainMenuController)
+    ?? {
+      let c = MacMainMenuController()
+      delegate.mainMenuControllerStorage = c
+      return c
+    }()
+  controller.activate(menuHost)
+}
+@MainActor func deactivateAppWindowMenus(_ host: SessionView) {
+  guard let menuHost = host.menuHostStorage as? MacMenuHost,
+    let delegate = NSApp?.delegate as? ExactMacAppDelegate,
+    let controller = delegate.mainMenuControllerStorage as? MacMainMenuController
+  else { return }
+  controller.deactivate(menuHost)
+}
 func showAppPopover(
   _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
   onClose: @escaping (UInt32) -> Void
@@ -328,6 +348,8 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
     } else {
         swift.push_str(
             r#"@inline(__always) func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
+@inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {}
 @inline(__always) func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool { false }
 @inline(__always) func appDialogsPresentedCount(_ host: SessionView) -> Int { 0 }

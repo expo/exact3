@@ -7,6 +7,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var sessionView: SessionView?
   private var sigtermSource: DispatchSourceSignal?
   var windowRegistryStorage: AnyObject?
+  var mainMenuControllerStorage: AnyObject?
 
   static func main() {
     let app = NSApplication.shared

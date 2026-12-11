@@ -320,7 +320,10 @@ impl Turn<'_> {
             let Some(row) = s.layout.rows.get(id) else {
                 return Ok(());
             };
-            if !matches!(row.kind, LayoutKind::Image | LayoutKind::Svg) {
+            if !matches!(
+                row.kind,
+                LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
+            ) {
                 return Err(CoreFault::TypeMismatch);
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {

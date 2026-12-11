@@ -355,6 +355,9 @@ final class ExactWindow: NSWindow {
   override func becomeKey() {
     super.becomeKey()
     sessionView?.isWindowKey = true
+    if let sessionView {
+      activateAppWindowMenus(sessionView)
+    }
   }
 
   override func resignKey() {

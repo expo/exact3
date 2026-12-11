@@ -998,6 +998,28 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(field.contains("func applyEditorSubstitutionHints(to editor: NSTextView)"));
     assert!(field.contains("func applySubstitutionHints(correctionOff: Bool, spellingOff: Bool)"));
     assert!(links.contains("correctionOff: row.correction_off, spellingOff: row.spelling_off"));
+
+    // 5. Multi-window `MacMainMenuController` & `MacProjectedMenuItem` ownership (`LLP 1253.001` D2).
+    let menus = read("swift/Menus.swift");
+    let chrome = read("swift/Chrome.swift");
+    let links_opt = read("src/links_optional.rs");
+    assert!(menus.contains("struct MacProjectedMenuItem: Equatable"));
+    assert!(menus.contains("final class MacMainMenuController"));
+    assert!(menus.contains("func setProjectedMenuItems(_ items: [MacProjectedMenuItem])"));
+    assert!(input.contains("activateAppWindowMenus(sessionView)"));
+    assert!(chrome.contains("deactivateAppWindowMenus(sv)"));
+    assert!(links_opt.contains("func activateAppWindowMenus(_ host: SessionView)"));
+    assert!(links_opt.contains("func deactivateAppWindowMenus(_ host: SessionView)"));
+
+    // 6. `@exact/webview` AppKit slice, async policy decider, and isolated WKContentWorld height (`LLP 1253.002`).
+    let ws_root = manifest_dir.join("../..");
+    let webview_swift =
+        fs::read_to_string(ws_root.join("modules/packages/webview/swift/ExactWebView.swift"))
+            .unwrap();
+    assert!(webview_swift.contains("#elseif canImport(AppKit)"));
+    assert!(webview_swift.contains("allowsContentJavaScript: Bool = true"));
+    assert!(webview_swift.contains("asyncPolicyDecider:"));
+    assert!(webview_swift.contains("WKContentWorld.world(name: \"exact.webview.measure\")"));
 }
 
 #[test]

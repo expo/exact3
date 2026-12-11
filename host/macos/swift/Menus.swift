@@ -40,14 +40,116 @@ struct MacKeyChord: Hashable {
   }
 }
 
+/// Projected menu-bar item owned by one `SessionView` (`LLP 1253.001` D2, `P12`).
+struct MacProjectedMenuItem: Equatable {
+  let menuTitle: String
+  let title: String
+  let nodeId: UInt32
+  let keyEquivalent: String
+  let modifiers: NSEvent.ModifierFlags
+  let enabled: Bool
+  let checked: Bool
+  let isSeparator: Bool
+  let toolTip: String
+}
+
+/// Session-owned menu-bar projection that installs onto `NSApp.mainMenu` strictly when its
+/// owning `ExactWindow` is key (`LLP 1253.001` D2, `P12`).
+@MainActor
+final class MacMainMenuController {
+  private weak var activeHost: MacMenuHost?
+
+  func activate(_ menuHost: MacMenuHost) {
+    activeHost = menuHost
+    menuHost.installProjectionOnMainMenu()
+  }
+
+  func deactivate(_ menuHost: MacMenuHost) {
+    guard activeHost === menuHost else { return }
+    activeHost = nil
+    menuHost.removeProjectedMenusFromMainMenu()
+  }
+}
+
 final class MacMenuHost: NSObject, NSMenuDelegate {
   weak var host: SessionView?
   private var trackingCount = 0
   private var deferredVisibility: [(NSMenuItem, Bool)] = []
   private(set) var shortcutIndex: [MacKeyChord: [UInt32]] = [:]
+  private(set) var projectedItems: [MacProjectedMenuItem] = []
+  private var installedTopLevelItems: [NSMenuItem] = []
   private var activeContextMenu: NSMenu?
 
   var isTracking: Bool { trackingCount > 0 }
+
+  /// Update this session's menu-bar projection (`LLP 1253.001` D2). Rebuilds `NSApp.mainMenu`
+  /// custom entries strictly when the projection changed and this session's window is key (`P1`).
+  @MainActor
+  func setProjectedMenuItems(_ items: [MacProjectedMenuItem]) {
+    guard items != projectedItems else { return }
+    projectedItems = items
+    if host?.isWindowKey == true {
+      installProjectionOnMainMenu()
+    }
+  }
+
+  @MainActor
+  func installProjectionOnMainMenu() {
+    guard let mainMenu = NSApp?.mainMenu else { return }
+    removeProjectedMenusFromMainMenu()
+    guard !projectedItems.isEmpty else { return }
+    var sections: [(String, [MacProjectedMenuItem])] = []
+    var indexByTitle: [String: Int] = [:]
+    for entry in projectedItems {
+      if let idx = indexByTitle[entry.menuTitle] {
+        sections[idx].1.append(entry)
+      } else {
+        indexByTitle[entry.menuTitle] = sections.count
+        sections.append((entry.menuTitle, [entry]))
+      }
+    }
+    // Insert custom top-level menus before the trailing Window menu when present.
+    let insertBase = max(1, mainMenu.items.count - 1)
+    var offset = 0
+    for (title, entries) in sections {
+      let topItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      let submenu = NSMenu(title: title)
+      submenu.autoenablesItems = false
+      submenu.delegate = self
+      for entry in entries {
+        if entry.isSeparator {
+          submenu.addItem(.separator())
+          continue
+        }
+        let item = NSMenuItem(
+          title: entry.title, action: #selector(handleContextMenuItem(_:)),
+          keyEquivalent: entry.keyEquivalent)
+        item.keyEquivalentModifierMask = entry.modifiers
+        item.target = self
+        item.tag = Int(entry.nodeId)
+        item.isEnabled = entry.enabled
+        item.state = entry.checked ? .on : .off
+        if !entry.toolTip.isEmpty { item.toolTip = entry.toolTip }
+        submenu.addItem(item)
+      }
+      topItem.submenu = submenu
+      mainMenu.insertItem(topItem, at: min(insertBase + offset, mainMenu.items.count))
+      installedTopLevelItems.append(topItem)
+      offset += 1
+    }
+  }
+
+  @MainActor
+  func removeProjectedMenusFromMainMenu() {
+    guard let mainMenu = NSApp?.mainMenu else {
+      installedTopLevelItems.removeAll(keepingCapacity: true)
+      return
+    }
+    for item in installedTopLevelItems where mainMenu.index(of: item) != -1 {
+      mainMenu.removeItem(item)
+    }
+    installedTopLevelItems.removeAll(keepingCapacity: true)
+  }
 
   func menuWillOpen(_ menu: NSMenu) {
     trackingCount += 1

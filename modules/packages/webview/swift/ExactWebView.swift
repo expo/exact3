@@ -1,13 +1,20 @@
-// ExactWebView: iOS Swift 6 WKWebView adapter for `@exact/webview` (LLP 1209.003 D1/D2,
-// LLP 1172.008.000 §3.1, LLP 1172.008 E2/E4/E9).
+// ExactWebView: Apple (iOS UIKit + macOS AppKit) Swift 6 WKWebView adapter for `@exact/webview`
+// (LLP 1209.003 D1/D2, LLP 1172.008.000 §3.1, LLP 1172.008 E2/E4/E9, LLP 1253.002).
 // Uses WKWebsiteDataStore(forIdentifier:) scoped strictly to `(appId, partitionId)`,
-// enforces a WKNavigationDelegate URL allowlist, supports sign-out clearPartition for
-// `webview.partition.admin`, and releases WKWebView + script handlers cleanly on destroy().
+// enforces a WKNavigationDelegate URL allowlist + optional async navigation-policy hook,
+// supports sign-out clearPartition for `webview.partition.admin`, isolated WKContentWorld
+// intrinsic height measurement (even with page JS disabled), and releases WKWebView + script
+// handlers cleanly on destroy().
 
 import ExactModules
 import Foundation
-import UIKit
 import WebKit
+
+#if canImport(UIKit)
+  import UIKit
+#elseif canImport(AppKit)
+  import AppKit
+#endif
 
 public struct ExactWebViewPolicy: Sendable, Equatable {
   public let allowedOrigins: Set<String>
@@ -41,28 +48,47 @@ public struct ExactWebViewPolicy: Sendable, Equatable {
   }
 }
 
-/// Navigation delegate gating every main-frame and redirect navigation against the allowlist.
+/// Navigation delegate gating every main-frame and redirect navigation against the allowlist
+/// and optional async engine policy decision (`LLP 1253.002` D2, fail-closed on nil/error).
 @MainActor
 public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private let policy: ExactWebViewPolicy
   private var onLoadCommit: ((String) -> Void)?
+  private var onContentHeight: ((Double) -> Void)?
+  private var asyncPolicyDecider: (@MainActor (URL, WKNavigationType) async -> Bool)?
 
-  public init(policy: ExactWebViewPolicy, onLoadCommit: ((String) -> Void)? = nil) {
+  public init(
+    policy: ExactWebViewPolicy,
+    onLoadCommit: ((String) -> Void)? = nil,
+    onContentHeight: ((Double) -> Void)? = nil,
+    asyncPolicyDecider: (@MainActor (URL, WKNavigationType) async -> Bool)? = nil
+  ) {
     self.policy = policy
     self.onLoadCommit = onLoadCommit
+    self.onContentHeight = onContentHeight
+    self.asyncPolicyDecider = asyncPolicyDecider
     super.init()
   }
 
   public func detach() {
     onLoadCommit = nil
+    onContentHeight = nil
+    asyncPolicyDecider = nil
   }
 
   public func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction
   ) async -> WKNavigationActionPolicy {
-    guard let url = navigationAction.request.url, policy.allows(url: url) else {
+    guard let url = navigationAction.request.url else {
       return .cancel
+    }
+    if !policy.allows(url: url) {
+      return .cancel
+    }
+    if navigationAction.navigationType == .linkActivated, let decider = asyncPolicyDecider {
+      let allowed = await decider(url, navigationAction.navigationType)
+      return allowed ? .allow : .cancel
     }
     return .allow
   }
@@ -70,6 +96,27 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     if let url = webView.url?.absoluteString {
       onLoadCommit?(url)
+    }
+  }
+
+  public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard let onContentHeight else { return }
+    // Measure document scrollHeight inside an isolated WKContentWorld so page JavaScript
+    // remains completely disabled (`allowsContentJavaScript = false`, `LLP 1253.002` D3).
+    let world = WKContentWorld.world(name: "exact.webview.measure")
+    webView.evaluateJavaScript(
+      "Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, document.body ? document.body.scrollHeight : 0)",
+      in: nil,
+      in: world
+    ) { result in
+      if case .success(let value) = result, let num = value as? NSNumber {
+        let h = num.doubleValue
+        if h.isFinite && h > 0 {
+          Task { @MainActor in
+            onContentHeight(h)
+          }
+        }
+      }
     }
   }
 }
@@ -126,7 +173,10 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
     partitionId: String?,
     hasAttachGrant: Bool,
     initialUrl: URL,
-    onLoadCommit: ((String) -> Void)? = nil
+    allowsContentJavaScript: Bool = true,
+    onLoadCommit: ((String) -> Void)? = nil,
+    onContentHeight: ((Double) -> Void)? = nil,
+    asyncPolicyDecider: (@MainActor (URL, WKNavigationType) async -> Bool)? = nil
   ) throws -> WKWebView {
     let isDead: Bool = lock.withLock { destroyed }
     if isDead {
@@ -148,6 +198,7 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
     }
 
     let config = WKWebViewConfiguration()
+    config.defaultWebpagePreferences.allowsContentJavaScript = allowsContentJavaScript
     if let partitionId {
       guard hasAttachGrant else {
         throw ModuleCallError.grantDenied(capability: "webview.partition.attach")
@@ -160,7 +211,15 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
       config.websiteDataStore = .nonPersistent()
     }
 
-    let gate = ExactWebViewNavigationGate(policy: policy, onLoadCommit: onLoadCommit)
+    let gate = ExactWebViewNavigationGate(
+      policy: policy,
+      onLoadCommit: onLoadCommit,
+      onContentHeight: { [weak self] h in
+        self?.recordIntrinsicHeight(h)
+        onContentHeight?(h)
+      },
+      asyncPolicyDecider: asyncPolicyDecider
+    )
     let view = WKWebView(frame: .zero, configuration: config)
     view.navigationDelegate = gate
     view.load(URLRequest(url: initialUrl))
@@ -168,6 +227,14 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
     self.navGate = gate
     self.webView = view
     return view
+  }
+
+  /// Update the synchronous snapshot height after isolated WKContentWorld measurement (`LLP 1253.002` D3).
+  public func recordIntrinsicHeight(_ height: Double) {
+    guard height.isFinite && height > 0 else { return }
+    lock.withLock {
+      snapshotSize = MeasuredSize(width: snapshotSize.width, height: height)
+    }
   }
 
   @MainActor

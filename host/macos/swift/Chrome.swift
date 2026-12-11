@@ -159,6 +159,9 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     guard let win = notification.object as? ExactWindow else { return }
+    if let sv = win.sessionView {
+      deactivateAppWindowMenus(sv)
+    }
     // Re-resolve key safely without retaining a stale array index (`Exact2 Trap 27`).
     if let pair = windows.first(where: { $0.value === win }) {
       windows.removeValue(forKey: pair.key)

@@ -172,7 +172,7 @@ impl CoreLeaf {
                 };
                 return Ok(m);
             }
-            LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video => {
+            LayoutKind::Svg | LayoutKind::Video => {
                 let iw = u(300 * 64);
                 let ih = u(150 * 64);
                 let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
@@ -186,6 +186,40 @@ impl CoreLeaf {
                     max_content: ih,
                 };
                 m.ratio = self.natural.map(|(w, h)| f64::from(w) / f64::from(h));
+                return Ok(m);
+            }
+            LayoutKind::WebView => {
+                if let Some((w, h)) = self.natural {
+                    let iw = LayoutUnit::saturating_from_f64(f64::from(w), Rounding::NearestAway)
+                        .map_err(|_| LeafFailure::InvalidReply)?;
+                    let ih = LayoutUnit::saturating_from_f64(f64::from(h), Rounding::NearestAway)
+                        .map_err(|_| LeafFailure::InvalidReply)?;
+                    let mut m =
+                        LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
+                    m.has_natural_size = true;
+                    m.contributions[0] = MinMaxSizes {
+                        min_content: LayoutUnit::ZERO,
+                        max_content: iw,
+                    };
+                    m.contributions[1] = MinMaxSizes {
+                        min_content: ih,
+                        max_content: ih,
+                    };
+                    m.ratio = Some(f64::from(w) / f64::from(h));
+                    return Ok(m);
+                }
+                let iw = u(300 * 64);
+                let ih = u(150 * 64);
+                let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
+                m.has_natural_size = false;
+                m.contributions[0] = MinMaxSizes {
+                    min_content: LayoutUnit::ZERO,
+                    max_content: iw,
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: ih,
+                    max_content: ih,
+                };
                 return Ok(m);
             }
             LayoutKind::Image => {
@@ -639,7 +673,11 @@ impl super::CoreLayoutDriver {
         let kind = meta.kind;
         if !matches!(
             kind,
-            LayoutKind::Image | LayoutKind::Svg | LayoutKind::Field | LayoutKind::TextArea
+            LayoutKind::Image
+                | LayoutKind::Svg
+                | LayoutKind::WebView
+                | LayoutKind::Field
+                | LayoutKind::TextArea
         ) {
             return Err(CoreFault::TypeMismatch);
         }
@@ -1210,5 +1248,34 @@ mod tests {
         let before_basis = seen.borrow().len();
         session.turn(|turn| turn.set_text(text_id, "800")).unwrap();
         assert!(seen.borrow().len() > before_basis);
+    }
+
+    #[test]
+    fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
+        let mut session = SessionInputs::from(1).session();
+        session.set_layout_driver(Some(crate::driver_block_without_inline()));
+        let mut wv = SlotId::initial(0);
+        session
+            .turn(|turn| {
+                wv = turn.layout_node(
+                    "",
+                    None,
+                    LayoutKind::WebView,
+                    Constraints::new(600 * 64, 800 * 64),
+                    Default::default(),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let initial = session.layout_output(wv).unwrap();
+        assert_eq!(initial.rect.width, 300 * 64);
+        assert_eq!(initial.rect.height, 150 * 64);
+
+        session
+            .turn(|turn| turn.set_intrinsic_size(wv, Some((600.0, 420.0))))
+            .unwrap();
+        let resized = session.layout_output(wv).unwrap();
+        assert_eq!(resized.rect.width, 600 * 64);
+        assert_eq!(resized.rect.height, 420 * 64);
     }
 }
