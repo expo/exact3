@@ -1,17 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
-import { withoutGate, soundGate } from '../build.mjs';
+import { games, gateSeams } from '../build.mjs';
 import { poll } from '../gamepad.mjs';
+import { devicePage, sources } from './device-harness.mjs';
+import { assertDeviceExports, DEVICE_EXPORTS } from './devices.mjs';
+import { gameWorker, turns } from './lifecycle-cases.mjs';
 
 describe('compile-time gated Web Gamepad support (LLP 1226.002 D3)', () => {
-  test('GAMEPAD=false deletes every gamepad reference cleanly (0 B when unused)', async () => {
-    const host = await readFile(new URL('../host.mjs', import.meta.url), 'utf8');
-    const stripped = withoutGate(host, 'GAMEPAD');
-    assert(!stripped.includes('gamepad.mjs'), 'GAMEPAD=false must remove gamepad.mjs import');
-    assert(!stripped.includes('GAMEPAD'), 'GAMEPAD=false must leave zero GAMEPAD identifiers');
-    const gated = soundGate(host, false, false, false, false, false);
-    assert(gated.includes('GAMEPAD = false'));
+  test('the page and its Wasm must agree on the four optional exports', () => {
+    const pads = ['devices_pad_join', 'devices_pad_leave', 'devices_pad_button', 'devices_pad_axis'];
+    const all = [...DEVICE_EXPORTS, ...pads];
+    const enabled = { ...games.greybox, gamepad: true };
+    assertDeviceExports(enabled, all);
+    for (const name of pads) {
+      assert.throws(() => assertDeviceExports(enabled, all.filter(n => n !== name)), /export_gamepad/);
+    }
+    const disabled = { ...enabled, gamepad: false };
+    assertDeviceExports(disabled, DEVICE_EXPORTS);
+    assert.throws(() => assertDeviceExports(disabled, all), /export_gamepad/);
   });
 
   test('poll emits PadJoin, PadButton, PadAxis deltas, and PadLeave on disconnect', () => {
@@ -19,6 +26,7 @@ describe('compile-time gated Web Gamepad support (LLP 1226.002 D3)', () => {
     const abort = new AbortController();
     let pads = [{
       index: 0,
+      mapping: 'standard',
       connected: true,
       buttons: [{ pressed: true }, { pressed: false }],
       axes: [0.75, -0.5, 0, 0],
@@ -46,4 +54,147 @@ describe('compile-time gated Web Gamepad support (LLP 1226.002 D3)', () => {
     assert.deepEqual(sent, [{ name: 'PadLeave', 0: 0 }]);
     abort.abort();
   });
+});
+
+const refusalSource = await readFile('game/web/refusal.mjs', 'utf8');
+
+test('Grey box delivers the poller in its host and other games omit both halves', () => {
+  assert.equal(games.greybox.gamepad, true);
+  for (const gamepad of [true, false]) {
+    const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
+    gateSeams(built, { ...games.greybox, pointerLock: true, gamepad, startText: '{}' }, true, false, true);
+    assert.doesNotMatch(built['./host.mjs'], /import\(.+gamepad\.mjs/);
+    assert.equal(built['./host.mjs'].includes('getGamepads'), gamepad);
+    assert.equal(built['./worker.mjs'].includes('devices_pad_'), gamepad);
+  }
+});
+
+async function controllerPage({ pointerLock = true, refuseRestored = false, mutate = source => source } = {}) {
+  let next, epoch = 0;
+  const calls = [];
+  const pad = { index: 3, connected: true, mapping: 'standard', buttons: [{pressed: true}], axes: [0.75] };
+  const pads = [null, null, null, pad];
+  const page = await devicePage({
+    pointerLock, gamepad: true, bridge: true,
+    browser: {
+      navigator: { getGamepads: () => pads },
+      requestAnimationFrame(fn) { next = fn; return 1; },
+      cancelAnimationFrame() { next = undefined; },
+    },
+    connect: (built, receive) => gameWorker(mutate(built['./worker.mjs']), {
+      refusalSource, flags: {BRIDGE: true}, env: {decode: () => []},
+      receive(data) {
+        // Keep the old generation on the page until the releases have crossed.
+        if (data.type !== 'pointerWanted') receive(data);
+      },
+      wasm: () => ({
+        devices_epoch: () => epoch,
+        devices_wants: () => 1,
+        load() { calls.push(['load']); epoch++; return 0; },
+        advance() { calls.push(['tick']); return 0; },
+        devices_focus(_, on) { calls.push(['focus', !!on]); return 0; },
+        devices_pad_join(_, i) { calls.push(['join', i]); return 0; },
+        devices_pad_button(_, i, button, down) {
+          calls.push(['button', i, button, down]);
+          return refuseRestored && epoch ? 1 : 0;
+        },
+        devices_pad_axis(_, i, axis, value) { calls.push(['axis', i, axis, value]); return 0; },
+        devices_pad_leave(_, i) { calls.push(['leave', i]); return 0; },
+      }),
+    }),
+  });
+  const sample = async () => {
+    assert(next, 'page schedules the next pad sample');
+    next();
+    await turns();
+  };
+  return { ...page, calls, pad, pads, sample, polling: () => !!next };
+}
+
+const down = [['button', 3, 0, 1], ['axis', 3, 0, 0.75]];
+
+test('a refused pad press cannot undo a load or prevent the stick from being restored', async () => {
+  const p = await controllerPage({ refuseRestored: true });
+  await p.sample();
+  p.calls.length = 0;
+  await p.game.load([]);
+  assert.deepEqual(p.calls, [['load'], ...down]);
+  await p.game.close();
+});
+
+test('a replacement at the same index releases the old pad even if its mapping changes', async () => {
+  const p = await controllerPage();
+  await p.sample();
+  p.calls.length = 0;
+  p.pads[3] = { ...p.pad, id: 'second pad', buttons: [], axes: [-1] };
+  await p.sample();
+  assert.deepEqual(p.calls.splice(0), [['leave', 3], ['join', 3], ['axis', 3, 0, -1]]);
+  p.pads[3].mapping = '';
+  await p.sample();
+  await p.game.load([]);
+  assert.deepEqual(p.calls, [['leave', 3], ['load']]);
+  await p.game.close();
+});
+
+async function heldAcrossLoad(pointerLock, mutate) {
+  const p = await controllerPage({ pointerLock, mutate });
+  try {
+    await p.sample();
+    assert.deepEqual(p.calls.splice(0), [['join', 3], ...down]);
+    await Promise.all([p.game.load([]), p.game.advance(1)]);
+    assert.deepEqual(p.calls.splice(0), [['load'], ...down, ['tick']]);
+    p.pad.buttons[0].pressed = false;
+    await p.sample();
+    await p.game.load([]);
+    assert.deepEqual(p.calls.splice(0), [['button', 3, 0, 0], ['load'], down[1]]);
+    p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
+    p.pads[3] = null;
+    await p.sample();
+    await p.game.load([]);
+    assert.deepEqual(p.calls, [['leave', 3], ['load']]);
+  } finally {
+    await p.game.close();
+  }
+  assert(!p.polling());
+}
+
+test('the first loaded tick sees only controls still held, with and without pointer capture', async () => {
+  for (const lock of [true, false]) await heldAcrossLoad(lock);
+});
+
+for (const mutation of ['pads.delete(index);', 'else controls.delete(key);']) {
+  test('seeded: the next load detects a missing ' + mutation, async () => {
+    const remove = source => source.replace(mutation, '');
+    await assert.rejects(heldAcrossLoad(true, remove), { name: 'AssertionError' });
+  });
+}
+
+test('blur, leaving the game, hiding and suspension stop input and resample on return', async () => {
+  const p = await controllerPage();
+  for (const loss of ['blur', 'focusout', 'hidden', 'pause']) {
+    await p.sample();
+    assert.deepEqual(p.calls.splice(0).slice(-2), down);
+    if (loss === 'hidden') {
+      p.doc.hidden = true;
+      p.doc.dispatch('visibilitychange');
+    } else if (loss === 'pause') await p.game.suspend(true);
+    else {
+      p.doc.activeElement = loss === 'blur' ? null : {};
+      (loss === 'blur' ? p.win : p.canvas).dispatch(loss);
+    }
+    await turns();
+    assert(p.calls.some(([name, on]) => name === 'focus' && !on), loss);
+    p.calls.length = 0;
+    p.pad.axes[0] = 0.25;
+    await p.sample();
+    await p.game.load([]);
+    assert.deepEqual(p.calls.splice(0), [['load']], loss);
+    p.pad.axes[0] = 0.75;
+    p.doc.activeElement = p.canvas;
+    p.doc.hidden = false;
+    if (loss === 'hidden') p.doc.dispatch('visibilitychange');
+    if (loss === 'pause') await p.game.suspend(false);
+    p.canvas.dispatch('focusin');
+  }
+  await p.game.close();
 });

@@ -1,71 +1,47 @@
-/**
- * Compile-time gated W3C Gamepad API poller (`LLP 1226.002 D3`).
- * Loaded only when a page enables `gamepad: true`; pages without it ship 0 bytes.
- */
-const STANDARD_BUTTONS = 17;
-const STANDARD_AXES = 4;
-
-export function poll(send, signal, env = globalThis) {
+// The device seam embeds this self-contained function only on opted-in pages.
+export function poll(send, signal, env = globalThis, active = () => true, report = console.error) {
+  const BUTTONS = 17, AXES = 4;
   const state = new Map();
-  let raf = 0;
-
-  const samplePad = pad => {
-    let prev = state.get(pad.index);
-    if (!prev) {
-      prev = { buttons: new Array(STANDARD_BUTTONS).fill(false), axes: new Array(STANDARD_AXES).fill(0) };
-      state.set(pad.index, prev);
-      send({ name: 'PadJoin', 0: pad.index });
-    }
-    const buttons = pad.buttons ?? [];
-    for (let i = 0; i < STANDARD_BUTTONS && i < buttons.length; i++) {
-      const pressed = !!buttons[i]?.pressed;
-      if (pressed !== prev.buttons[i]) {
-        prev.buttons[i] = pressed;
-        send({ name: 'PadButton', 0: pad.index, 1: i, 2: pressed });
-      }
-    }
-    const axes = pad.axes ?? [];
-    for (let i = 0; i < STANDARD_AXES && i < axes.length; i++) {
-      const value = Number.isFinite(axes[i]) ? axes[i] : 0;
-      if (value !== prev.axes[i]) {
-        prev.axes[i] = value;
-        send({ name: 'PadAxis', 0: pad.index, 1: i, 2: value });
-      }
-    }
+  const leave = index => {
+    if (state.delete(index)) send({ name: 'PadLeave', 0: index });
   };
-
+  const reset = () => {
+    for (const index of state.keys()) leave(index);
+  };
+  const standard = pad => pad?.connected && pad.mapping === 'standard';
+  const sample = ({ index, id, buttons, axes }) => {
+    if (state.get(index)?.id !== id) leave(index);
+    if (!state.has(index)) {
+      state.set(index, { id, levels: new Float64Array(BUTTONS + AXES) });
+      send({ name: 'PadJoin', 0: index });
+    }
+    const { levels } = state.get(index);
+    const change = (slot, name, control, value) => {
+      if (levels[slot] === +value) return;
+      levels[slot] = +value;
+      send({ name, 0: index, 1: control, 2: value });
+    };
+    for (let i = 0; i < BUTTONS; i++) change(i, 'PadButton', i, !!buttons[i]?.pressed);
+    for (let i = 0; i < AXES; i++) change(BUTTONS + i, 'PadAxis', i, Number.isFinite(axes[i]) ? axes[i] : 0);
+  };
+  let frame;
   const step = () => {
-    if (signal?.aborted) return;
-    const pads = env.navigator?.getGamepads?.() ?? [];
-    const seen = new Set();
-    for (const pad of pads) {
-      if (!pad || !pad.connected) continue;
-      seen.add(pad.index);
-      samplePad(pad);
+    if (signal.aborted) return;
+    let pads;
+    try { pads = active() ? env.navigator.getGamepads() : []; }
+    catch (error) {
+      reset();
+      report(error);
+      return;
     }
-    for (const idx of [...state.keys()]) {
-      if (!seen.has(idx)) {
-        state.delete(idx);
-        send({ name: 'PadLeave', 0: idx });
-      }
-    }
-    if (typeof env.requestAnimationFrame === 'function') {
-      raf = env.requestAnimationFrame(step);
-    }
+    for (const i of state.keys()) if (!standard(pads[i])) leave(i);
+    for (const pad of pads) if (standard(pad)) sample(pad);
+    frame = env.requestAnimationFrame?.(step);
   };
-
-  const onConnect = e => { if (e?.gamepad) samplePad(e.gamepad); };
-  const onDisconnect = e => {
-    const idx = e?.gamepad?.index;
-    if (idx !== undefined && state.delete(idx)) send({ name: 'PadLeave', 0: idx });
-  };
-
-  env.addEventListener?.('gamepadconnected', onConnect, { signal });
-  env.addEventListener?.('gamepaddisconnected', onDisconnect, { signal });
-  signal?.addEventListener?.('abort', () => {
-    if (raf && typeof env.cancelAnimationFrame === 'function') env.cancelAnimationFrame(raf);
-  }, { once: true });
-
-  step();
-  return { step };
+  if (env.navigator?.getGamepads) {
+    env.addEventListener('gamepaddisconnected', e => leave(e.gamepad.index), { signal });
+    signal.addEventListener('abort', () => env.cancelAnimationFrame?.(frame), { once: true });
+    step();
+  }
+  return { step, reset };
 }

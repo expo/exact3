@@ -50,10 +50,13 @@ export function assertOneCallDriver(names, singleView = false) {
 
 /** The exports a page that plays by its bindings has, and no other page has. */
 export const DEVICE_EXPORTS = ['devices_install', 'devices_key', 'devices_button', 'devices_pointer', 'devices_focus', 'devices_epoch', 'devices_action', 'devices_rebind'];
+const PAD_EXPORTS = ['devices_pad_join', 'devices_pad_leave', 'devices_pad_button', 'devices_pad_axis'];
 
 /** Refuses a page that says it plays by its bindings and exports no device rules, and one that exports them and does not say so. */
 export function assertDeviceExports(game, exports) {
   const found = DEVICE_EXPORTS.filter(name => exports.includes(name));
   if (game.devices) assert.deepEqual(found, DEVICE_EXPORTS, `${game.name} plays by its bindings and its wasm exports ${found.length ? found.join(', ') : 'none'} of ${DEVICE_EXPORTS.join(', ')}; fix: add exact_game_web::export_devices!(<the game's bindings>) beside exact_game_web::export!`);
   else assert.deepEqual(found, [], `${game.name} exports ${found.join(', ')} and its description does not say it plays by its bindings; fix: write devices: true in its page.mjs, or remove exact_game_web::export_devices!`);
+  const pads = PAD_EXPORTS.filter(name => exports.includes(name));
+  assert.deepEqual(pads, game.gamepad ? PAD_EXPORTS : [], `${game.name} must pair gamepad: true with exact_game_web::export_gamepad!()`);
 }

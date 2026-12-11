@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
+import { poll } from './gamepad.mjs';
 
 export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
   // The keys whose down was sent, each owed its up; the one pointer whose contact is admitted, from its down on the canvas to its
   // up, cancel or lost capture, its last position and the buttons it holds (\`buttons\`' bits, which a chord changes with no down
   // or up of its own, and a touch's move reporting none does not change). Another pointer is not sent until that contact ends.
 ${game.pointerLock ? pointerPage(game.wheel) : ''}  const owed = new Set();
-  let owner = null, last = [0, 0], pressed = 0, touch = false;
-  const release = e => { ${game.pointerLock ? 'settle(suspended ? "suspend" : "loss"); absolute = false; ' : ''}owed.clear(); owner = null; pressed = 0; BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e); };
+  ${game.gamepad ? 'let gamepads;\n  ' : ''}let owner = null, last = [0, 0], pressed = 0, touch = false;
+  const release = e => { ${game.pointerLock ? 'settle(suspended ? "suspend" : "loss"); absolute = false; ' : ''}owed.clear(); owner = null; pressed = 0; BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e); ${game.gamepad ? 'gamepads?.reset(); ' : ''}};
   const outside = event => event.defaultPrevented || event.target.isContentEditable || event.target.closest?.('input, textarea, select') || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]'));
   const ours = event => !outside(event) && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(Tab|F\\d+)$/.test(event.code);
   listen(target, 'keydown', event => {
@@ -119,6 +120,22 @@ const forwardControl = (name, code, down) => {
   put(new TextEncoder().encode(code));
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
+const PAD_CASES = `else if (['PadJoin', 'PadLeave', 'PadButton', 'PadAxis'].includes(name)) {
+        const index = event[0];
+        wasm.stamp?.(pointer, at);
+        if (name === 'PadJoin') {
+          pads.set(index, new Map());
+          invoke('devices_pad_join', index);
+        } else if (name === 'PadLeave') {
+          pads.delete(index);
+          invoke('devices_pad_leave', index);
+        } else {
+          const controls = pads.get(index), key = name + event[1];
+          const args = [name === 'PadAxis' ? 'devices_pad_axis' : 'devices_pad_button', index, event[1], +event[2]];
+          if (event[2]) controls.set(key, args); else controls.delete(key);
+          invoke(...args);
+        }
+      } `;
 const DEVICE_CASES = game => `case 'device': {
       const event = data.event, name = event.name, at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;
       if (Object.hasOwn(physical, name)) {
@@ -129,13 +146,13 @@ const DEVICE_CASES = game => `case 'device': {
         forwardControl(name, event[0], event[1]);
       } else if (name === 'Focus') {
         wasm.stamp?.(pointer, at); invoke('devices_focus', +event[0]);
-        if (!event[0]) for (const held of Object.values(physical)) held.clear();
-      } else {
+        if (!event[0]) for (const held of Object.values(physical)) held.clear();${game.gamepad ? '\n        if (!event[0]) for (const levels of pads.values()) levels.clear();' : ''}
+      } ${game.gamepad ? PAD_CASES : ''}else {
         ${game.pointerLock ? `if (event.world !== world) return;
         if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
         else if (name === 'Motion') { wasm.stamp?.(pointer, at); invoke('devices_motion', ...event[0]); }
         ${game.wheel ? "else if (name === 'Wheel') { wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); }" : ''}
-        else ` : ''}${game.gamepad ? "if (name === 'PadJoin') { wasm.stamp?.(pointer, at); invoke('devices_pad_join', event[0]); } else if (name === 'PadLeave') { wasm.stamp?.(pointer, at); invoke('devices_pad_leave', event[0]); } else if (name === 'PadButton') { wasm.stamp?.(pointer, at); invoke('devices_pad_button', event[0], event[1], +event[2]); } else if (name === 'PadAxis') { wasm.stamp?.(pointer, at); invoke('devices_pad_axis', event[0], event[1], event[2]); } else " : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
+        else ` : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
         else throw Error('unknown device event; fix: send a key, a button, a pointer, focus or an action');
       }
       schedule(); return;
@@ -153,7 +170,7 @@ export function deviceSeams(sources, game) {
   if (game.devices) {
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
-      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + '\nlet chain = Promise.resolve();'],
+      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.gamepad ? '\nconst pads = new Map();' : '') + '\nlet chain = Promise.resolve();'],
       ['./worker.mjs', bridgeRestore, `const epoch = world === undefined ? world : wasm.devices_epoch(pointer);
   const replaced = epoch !== world;
   world = epoch;
@@ -161,7 +178,7 @@ export function deviceSeams(sources, game) {
   if (replaced) {
     // The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }
-    ${game.pointerLock ? 'pointerWanted(true);' : ''}
+    ${game.gamepad ? 'for (const levels of pads.values()) for (const args of levels.values()) try { invoke(...args); } catch (error) { if (wasm.panicked(pointer)) throw error; }\n    ' : ''}${game.pointerLock ? 'pointerWanted(true);' : ''}
   }`],
     );
   }
@@ -183,8 +200,11 @@ const ran = n => { pointerWanted();`],
       ['./worker.mjs', 'return { ...state(),', 'return { ...state(), world, wantsPointer: wanted = !!wasm.devices_wants(pointer),'],
     );
   }
+  assert(!game.gamepad || game.devices, 'gamepad requires devices: true and export_gamepad!()');
   return [
     ...own,
+    ['./host.mjs', '/* PAGE_DEVICES_GAMEPAD */', game.gamepad ? `gamepads = (${poll})(device, abort.signal, window,
+    () => !resting() && document.hasFocus() && target.contains(document.activeElement), report);` : ''],
     ['./host.mjs', '/* PAGE_KEYS */', ''], ['./host.mjs', '/* PAGE_KEYS_END */', ''],
     ['./host.mjs', '/* PAGE_DEVICES_API */', game.pointerLock ? "grabPointer: grab, rebind: rows => request('rebind', { rows }).then(want)," : game.devices ? "rebind: rows => request('rebind', { rows })," : ''],
     ['./worker.mjs', '/* PAGE_DEVICES_INSTALL */', game.devices ? "invoke('devices_install'); world = wasm.devices_epoch(pointer);" : ''],

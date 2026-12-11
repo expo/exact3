@@ -254,6 +254,8 @@ Build one `Bindings` table per control scheme, and state it once, as `pub fn bin
 
 Keyboard names are W3C `KeyboardEvent.code` values. Pointer buttons use `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack`, and `MouseForward`; standard-layout pad buttons and axes use `Gamepad*`. `Control::ALL` is the complete table, so tools can print the engine's accepted names. A refusal for an unknown control suggests the nearest accepted spelling, such as `Space` for `KeySpace`.
 
+To enable a standard gamepad on a device page, set `devices: true` and `gamepad: true` in `page.mjs` and put `exact_game_web::export_gamepad!();` beside `export_devices!`. The page polls while the game has focus. Grey box binds `GamepadLeftStick` to walk, `GamepadSouth` to jump and `GamepadEast` to light the beacon. Stick up and the up key both give positive Y.
+
 Read raw contacts beside actions and axes with `input.player(player).pointers()`. It yields this tick's events in order. Each has `Down`, `Move`, `Up`, or `Cancel`; a `view` id; position and view size in integer sixty-fourths of a point; and an optional quantized world ray. Divide the two integer coordinates by 64 for points, as `pointer_in_points` does below. The coordinates use the named view and do not change with pixel scale.
 
 A value sent into the world (the seed to buy, the item to sell) is a message, not an action: the host sends a typed value with `Sim::send(topic, value)` (a scenario with `Step::message`), and the tick reads `input.messages()` in the order sent; two in one tick both apply. `.pause("paused")` names a boolean field of `Args`. While true, ticks do not run; held releases still land, output waits, and no tick backlog accumulates.
