@@ -1,6 +1,10 @@
 # `exact --static-web build --json` dumps ~60 KB of binding-closure rows ahead of `files`/`control_needs`, and Contract stdlib lacks `split` / `toPrecision`
 
-**Status:** Open
+**Status:** Closed
+**Resolution:**
+1. **Closure verbosity:** Fixed in `cli/src/static_web.rs` — `exact --static-web build --json` now omits verbose per-binding `result.closure` rows by default and exposes them opt-in via `--closure`, keeping `files` and `control_needs` immediately readable.
+2. **`string.split(...)`:** Already exists in the Contract expression stdlib (`plan/tables/format.json`, `engine/core-eval`, `web/src/expr.rs`, `semantics/Contract/`) and is now documented in `web/AUTHORING.md`.
+3. **`toPrecision` / significant-digits formatting:** Per `LLP 1102 §3.2` (enforced by `contract/syntax/src/idioms.rs:194-196`, `contract/cli/tests/it/lists.rs:923`, and `FORMAT_DIGEST`), `toPrecision` and `toExponential` are deliberately excluded from the Contract expression stdlib in favor of `x.toFixed(digits)`, `formatDecimal(cents, digits)`, `formatNumber(n, "decimal"|"compact")`, or pure TypeScript functions in `app.ts` on the `Contract -> .ts -> Rust` ladder (supported end-to-end on static web via browser ESM emission in `web/src/app_data_esm.rs` and on iOS via `ibex-carrier` archive linking in `apple/tool/src/build/`).
 **Systems:** Static web CLI (`web/src/`), Contract stdlib (`contract/`)
 **Author:** dogfood
 **Date:** 2026-12-10
