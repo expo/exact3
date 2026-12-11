@@ -631,10 +631,14 @@ struct Crossing {
 impl Crossing {
     fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32) -> Option<Self> {
         let [p, delta, origin, n] = [p, delta, origin, n].map(Point::from);
+        // Rounding the normal to binary32 changes its length. Measure the
+        // contact band in the same units as the dot products.
+        let norm2 = n.length_squared();
+        let length = norm2.sqrt();
         let height = (p - origin).dot(n);
-        let gap = height - f64::from(r);
+        let gap = height - f64::from(r) * length;
         let closing = -delta.dot(n);
-        let slop = f64::from(slop);
+        let slop = f64::from(slop) * length;
         if gap < -slop || closing <= 0. || gap - closing > slop {
             return None;
         }
@@ -642,9 +646,6 @@ impl Crossing {
             ((gap - slop) / closing).max(0.),
             ((gap + slop) / closing).min(1.),
         ];
-        // Rounding the normal to binary32 changes its length. The resulting
-        // projection error grows with the distance of the core from the plane.
-        let norm2 = n.length_squared();
         let start = p - n * (height / norm2);
         let tangent = delta + n * (closing / norm2);
         Some(Self {

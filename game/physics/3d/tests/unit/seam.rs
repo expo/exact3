@@ -453,18 +453,23 @@ fn a_large_capsule_reaches_the_crease_on_a_small_face() {
             ],
             vec![[0, 1, 2], [1, 0, 3]],
         );
-        let (p, _) = approach(
-            &mesh,
-            n * 512. + V::new(0.5, 0., 0.0625),
-            V::X,
-            (512., 0.25),
+        let contacts = [
             V::new(-0.25001, 0., -0.0625),
-            false,
-        );
-        assert!(
-            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6),
-            "size {size}"
-        );
+            V::new(-0.251598, 0., -0.067263), // leaves the band before the crease
+            V::new(-0.26, 0., -0.053913),     // finishes just inside the band
+        ]
+        .map(|travel| {
+            let (p, _) = approach(
+                &mesh,
+                n * 512. + V::new(0.5, 0., 0.0625),
+                V::X,
+                (512., 0.25),
+                travel,
+                false,
+            );
+            p.points[..p.count].iter().any(|pt| pt.feature[0] == 6)
+        });
+        assert_eq!(contacts, [true, false, true], "size {size}");
     }
 }
 
