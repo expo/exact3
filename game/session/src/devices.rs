@@ -82,8 +82,12 @@ impl Devices {
             }
         }
     }
-    fn resume_controls(&mut self, at: Tick, held: Vec<Held>, admit: bool) {
+    fn resume_controls(&mut self, at: Tick, mut held: Vec<Held>) {
+        if self.seeded(Seed::ResumeKeepsActions) {
+            held.extend(self.held.iter().filter(|h| h.action().is_some()).cloned());
+        }
         self.reset_hub(at);
+        let from = self.out.len();
         let as_read = self.seeded(Seed::ContactResumedAsRead);
         let one = self.seeded(Seed::PadsResumedOnePlayer);
         for held in held {
@@ -99,8 +103,11 @@ impl Devices {
             }
             self.held.push(held);
             if let Some((id, raw)) = told {
-                let made = self.hub.raw(id, raw, at);
-                self.out.extend(made.into_iter().filter(|_| admit));
+                self.hub.raw_into(id, raw, at, &mut self.out);
+                // Only reconciliation may turn the restored levels into edges.
+                if !self.seeded(Seed::ResumeAdmits) {
+                    self.out.truncate(from);
+                }
             }
         }
     }
@@ -807,11 +814,7 @@ impl<V: crate::ViewStorage> Session<V> {
                 }
                 rules.restart(at);
             } else {
-                let admits = rules.seeded(Seed::ResumeAdmits);
-                let kept = rules.seeded(Seed::ResumeKeepsActions);
-                let stale = rules.held.iter().filter(|h| kept && h.action().is_some());
-                let held = held.into_iter().chain(stale.cloned().collect::<Vec<_>>());
-                rules.resume_controls(at, held.collect(), admits);
+                rules.resume_controls(at, held);
             }
             rules.due = true;
             s.withdraw_if_paused()?;
