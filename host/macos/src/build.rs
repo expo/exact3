@@ -37,6 +37,7 @@ pub struct SelectedPlan {
     pub heading: bool,
     pub test_identifiers: bool,
     pub router: bool,
+    pub menus: bool,
     pub dialogs: bool,
     pub dialog_commands: bool,
     pub nav_chrome: bool,
@@ -119,8 +120,22 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
                     && exact_schema::PropId::from_wire(b.id) == Some(exact_schema::PropId::Type)
             })
     });
+    let menus = plan.nodes.iter().any(|n| {
+        n.bindings.iter().any(|id| {
+            let b = plan.binding(id);
+            b.kind == exact_plan::BindingKind::Prop
+                && matches!(
+                    exact_schema::PropId::from_wire(b.id),
+                    Some(
+                        exact_schema::PropId::MenuPlacement
+                            | exact_schema::PropId::AccessibilityKeyShortcuts
+                    )
+                )
+        })
+    });
     let native_hints = selection::native_hints(plan)
         || has_secure_field
+        || menus
         || scene_admission
         || dialogs
         || visual_effects
@@ -196,6 +211,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         heading,
         test_identifiers,
         router,
+        menus,
         dialogs,
         dialog_commands,
         nav_chrome,
@@ -585,6 +601,8 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     if selected.dialogs {
         swift_sources.push(swift_dir.join("Dialogs.swift"));
+    }
+    if selected.dialogs || selected.menus {
         swift_sources.push(swift_dir.join("Menus.swift"));
     }
     if selected.nav_chrome || selected.material || selected.router {
@@ -857,6 +875,7 @@ pub fn build_or_stamp_dev_host(app_dir: &Path, cache_dir: &Path) -> Result<Macos
             heading: true,
             test_identifiers: true,
             router: true,
+            menus: true,
             dialogs: true,
             dialog_commands: false,
             nav_chrome: true,

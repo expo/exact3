@@ -16,10 +16,12 @@ pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut Stri
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
     let mut init_body = String::new();
+    if selected.dialogs || selected.menus {
+        init_body.push_str("  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n");
+    }
     if selected.dialogs {
         init_body.push_str(
-            "  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n\
-             \x20 let ph = MacPopoverHost(); host.popoverHostStorage = ph\n\
+            "  let ph = MacPopoverHost(); host.popoverHostStorage = ph\n\
              \x20 let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n",
         );
     }
@@ -229,7 +231,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, swift: &mut String) {
 }
 
 fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
-    if selected.dialogs && selected.native_hints {
+    if (selected.dialogs || selected.menus) && selected.native_hints {
         swift.push_str(
             r#"func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   (host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false
@@ -254,7 +256,122 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
   else { return }
   controller.deactivate(menuHost)
 }
-func showAppPopover(
+private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
+  let bytes = Array(raw.utf8)
+  var pos = 0
+  func nextPart() -> String {
+    var colon = pos
+    while colon < bytes.count && bytes[colon] != 58 { colon += 1 }
+    guard colon < bytes.count,
+      let len = Int(String(decoding: bytes[pos..<colon], as: UTF8.self)),
+      colon + 1 + len <= bytes.count
+    else { return "" }
+    let start = colon + 1
+    pos = start + len
+    return String(decoding: bytes[start..<pos], as: UTF8.self)
+  }
+  return (nextPart(), nextPart(), nextPart())
+}
+private func parseAriaShortcutChord(_ raw: String) -> (MacKeyChord, String, NSEvent.ModifierFlags)? {
+  let first = raw.split(separator: " ").first.map(String.init) ?? ""
+  guard !first.isEmpty else { return nil }
+  let parts = first.split(separator: "+").map(String.init)
+  guard let keyPart = parts.last, !keyPart.isEmpty else { return nil }
+  var cmd = false
+  var shift = false
+  var opt = false
+  var ctrl = false
+  var mods: NSEvent.ModifierFlags = []
+  for mod in parts.dropLast() {
+    switch mod.lowercased() {
+    case "meta", "cmd", "command":
+      cmd = true
+      mods.insert(.command)
+    case "shift":
+      shift = true
+      mods.insert(.shift)
+    case "alt", "option":
+      opt = true
+      mods.insert(.option)
+    case "control", "ctrl":
+      ctrl = true
+      mods.insert(.control)
+    default:
+      break
+    }
+  }
+  let key = keyPart.lowercased()
+  let chord = MacKeyChord(key: key, command: cmd, shift: shift, option: opt, control: ctrl)
+  return (chord, key, mods)
+}
+private func macMenuTitleForPlacement(_ raw: String) -> String? {
+  let first = raw.split(separator: " ").first.map(String.init) ?? ""
+  switch first.lowercased() {
+  case "", "none", "dock", "status": return nil
+  case "file": return "File"
+  case "edit": return "Edit"
+  case "view": return "View"
+  case "go": return "Go"
+  case "window": return "Window"
+  case "help": return "Help"
+  case "app", "about": return ProcessInfo.processInfo.processName
+  default: return first
+  }
+}
+@MainActor func syncAppMenuCommands(
+  _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool
+) {
+  guard let menuHost = host.menuHostStorage as? MacMenuHost else { return }
+  let menuChanged =
+    whole || !revision.menu_commands.isEmpty
+    || revision.removals.contains(where: { $0.table == SceneTable.menucommand.rawValue })
+  guard menuChanged else { return }
+  var projected: [MacProjectedMenuItem] = []
+  var shortcuts: [(nodeId: UInt32, chord: MacKeyChord, enabled: Bool)] = []
+  for id in snapshot.all {
+    guard let row: ExactSceneMenuCommand = snapshot.row(id, .menucommand) else { continue }
+    let spec = stringBytes {
+      exact_snapshot_side_text(snapshot.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
+    }
+    let (placement, keyStr, title) = decodeLenPrefixed3(spec)
+    let enabled = (row.flags & 1) == 0 && !snapshot.inert(id)
+    let checked = (row.flags & 2) != 0
+    let parsed = parseAriaShortcutChord(keyStr)
+    if let parsed {
+      shortcuts.append((nodeId: id, chord: parsed.0, enabled: enabled))
+    }
+    if let menuTitle = macMenuTitleForPlacement(placement) {
+      let label = title.isEmpty ? snapshot.name(id) : title
+      projected.append(
+        MacProjectedMenuItem(
+          menuTitle: menuTitle,
+          title: label.isEmpty ? "Command" : label,
+          nodeId: id,
+          keyEquivalent: parsed?.1 ?? "",
+          modifiers: parsed?.2 ?? [],
+          enabled: enabled,
+          checked: checked,
+          isSeparator: false,
+          toolTip: ""))
+    }
+  }
+  menuHost.rebuildShortcutIndex(items: shortcuts)
+  menuHost.setProjectedMenuItems(projected)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
+@inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
+@inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool) {}
+"#,
+        );
+    }
+    if selected.dialogs && selected.native_hints {
+        swift.push_str(
+            r#"func showAppPopover(
   _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
   onClose: @escaping (UInt32) -> Void
 ) {
@@ -347,9 +464,10 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
         );
     } else {
         swift.push_str(
-            r#"@inline(__always) func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
-@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
-@inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
+            r#"@inline(__always) func showAppPopover(
+  _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
+  onClose: @escaping (UInt32) -> Void
+) {}
 @inline(__always) func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {}
 @inline(__always) func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool { false }
 @inline(__always) func appDialogsPresentedCount(_ host: SessionView) -> Int { 0 }

@@ -204,6 +204,7 @@ extension SessionView {
     if macosHasDialogs {
       syncAppDialogs(self, snapshot)
     }
+    syncAppMenuCommands(self, snapshot, revision, whole: whole)
     if macosHasNavChrome {
       syncAppToolbarChrome(self, snapshot)
     }

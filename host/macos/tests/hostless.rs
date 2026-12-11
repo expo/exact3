@@ -1020,6 +1020,40 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(webview_swift.contains("allowsContentJavaScript: Bool = true"));
     assert!(webview_swift.contains("asyncPolicyDecider:"));
     assert!(webview_swift.contains("WKContentWorld.world(name: \"exact.webview.measure\")"));
+
+    // 7. `Table::MenuCommand` selection, projection, and `P9` zero-cost isolation (`LLP 1253.001` D1).
+    let menu_src = r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column width="100%" height="100%":
+      button press=add -exact-menu="file" aria-keyshortcuts="Meta+N" aria-label="New Item":
+        text "New Item"
+      text `${n}`
+"#;
+    let menu_plan = contract::compile(menu_src).expect("compile menu command app");
+    let sel_menu = select_for_plan(&menu_plan, &MacosAppConfig::defaults_for("menu"), true);
+    assert!(
+        sel_menu.menus,
+        "-exact-menu / aria-keyshortcuts must enable selected.menus"
+    );
+    assert!(
+        sel_menu.native_hints,
+        "selected.menus must enable native_hints"
+    );
+    let (_, menu_links) = emit_links(&sel_menu);
+    assert!(menu_links.contains("ExactSceneMenuCommand"));
+    assert!(menu_links.contains("func syncAppMenuCommands("));
+    assert!(menu_links.contains("menuHost.rebuildShortcutIndex(items: shortcuts)"));
+    assert!(menu_links.contains("menuHost.setProjectedMenuItems(projected)"));
+
+    let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
+    assert!(!sel_hello.menus);
+    let (_, hello_links) = emit_links(&sel_hello);
+    assert!(hello_links.contains("@inline(__always) func syncAppMenuCommands("));
+    assert!(!hello_links.contains("ExactSceneMenuCommand"));
 }
 
 #[test]

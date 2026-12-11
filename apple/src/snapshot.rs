@@ -466,6 +466,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .row::<exact_scene::ChromeItem>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
+        Some(exact_scene::Table::MenuCommand) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::MenuCommand>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::Dialog) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::Dialog>(node as u32)

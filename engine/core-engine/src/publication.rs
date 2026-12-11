@@ -1131,6 +1131,42 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
         }
+        #[cfg(exact_native)]
+        if let Some(carried) = row.properties.carried() {
+            let menu_placement = match carried.get(exact_schema::PropId::MenuPlacement as u16) {
+                Some(exact_core::scene_delta::columns::Value::Str(s)) => s.try_string().ok(),
+                _ => None,
+            }
+            .unwrap_or_default();
+            let key_shortcuts =
+                match carried.get(exact_schema::PropId::AccessibilityKeyShortcuts as u16) {
+                    Some(exact_core::scene_delta::columns::Value::Str(s)) => s.try_string().ok(),
+                    _ => None,
+                }
+                .unwrap_or_default();
+            if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
+                let title = sides
+                    .labels
+                    .get(&u64::from(node))
+                    .map(|(_, s)| s.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| fields.text.as_deref().filter(|s| !s.is_empty()))
+                    .unwrap_or("");
+                let disabled = (item.flags & exact_scene::flag::DISABLED) != 0;
+                let checked = (state.0 & (1 << 1)) != 0;
+                let flags = u32::from(disabled) | (u32::from(checked) << 1);
+                let spec = format!(
+                    "{}:{}{}:{}{}:{}",
+                    menu_placement.len(),
+                    menu_placement,
+                    key_shortcuts.len(),
+                    key_shortcuts,
+                    title.len(),
+                    title
+                );
+                insert(sides, exact_scene::MenuCommand::new(node, flags), spec);
+            }
+        }
         if let Some((level, size, weight)) = fields.heading {
             side(sides, exact_scene::Heading::new(node, level, size, weight));
         }

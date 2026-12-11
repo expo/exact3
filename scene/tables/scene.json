@@ -2898,6 +2898,32 @@
       }
     },
     {
+      "name": "MenuCommand",
+      "rows": "menu_commands",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "spec",
+          "str"
+        ]
+      ],
+      "rules": {
+        "flags": "bit 0 disabled, bit 1 checked; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
