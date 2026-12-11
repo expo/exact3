@@ -591,6 +591,7 @@ fn node_display<const SELECT: u32>(
         }
         if crate::sites::selected_layout_kind::<false, 0>(p, node).is_some_and(|kind| {
             kind.is_text()
+                || kind.is_form_control()
                 || matches!(
                     kind,
                     exact_core::layout_seam::LayoutKind::Button

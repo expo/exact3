@@ -8,8 +8,8 @@ use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
-        font_size, native_button_size, FontSize, LayoutDriver, LayoutKind, MeasureFont,
-        Measurement, OwnedTextRun, TextSource,
+        font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
+        MeasureFont, Measurement, OwnedTextRun, TextSource,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -111,6 +111,21 @@ impl CoreLeaf {
         match self.kind {
             LayoutKind::Button => {
                 let [w, h] = native_button_size();
+                let mut m =
+                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
+                m.baseline = Some(u(h).min(m.size[1]));
+                m.contributions[0] = MinMaxSizes {
+                    min_content: u(w),
+                    max_content: u(w),
+                };
+                m.contributions[1] = MinMaxSizes {
+                    min_content: u(h),
+                    max_content: u(h),
+                };
+                return Ok(m);
+            }
+            k if k.is_form_control() => {
+                let [w, h] = form_control_size(k).unwrap_or([0, 0]);
                 let mut m =
                     LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
                 m.baseline = Some(u(h).min(m.size[1]));
@@ -244,9 +259,22 @@ impl CoreLeaf {
                     }
                     m
                 };
+                let nat_h = if multiline {
+                    if let Some((rows, _)) = self.natural {
+                        if rows.is_finite() && rows >= 1.0 && (rows - 2.0).abs() > f32::EPSILON {
+                            ((f64::from(nat.height) * f64::from(rows) / 2.0) + 0.5) as i32
+                        } else {
+                            nat.height
+                        }
+                    } else {
+                        nat.height
+                    }
+                } else {
+                    nat.height
+                };
                 let size = [
                     known[0].unwrap_or(u(nat.width)),
-                    known[1].unwrap_or(u(nat.height)),
+                    known[1].unwrap_or(u(nat_h)),
                 ];
                 let mut out = LeafMetrics::fixed(size);
                 out.baseline = Some(u(nat.baseline).min(size[1]));
@@ -256,8 +284,8 @@ impl CoreLeaf {
                     max_content: u(nat.width),
                 };
                 out.contributions[1] = MinMaxSizes {
-                    min_content: u(nat.height),
-                    max_content: u(nat.height),
+                    min_content: u(nat_h),
+                    max_content: u(nat_h),
                 };
                 return Ok(out);
             }
@@ -393,6 +421,7 @@ impl super::CoreLayoutDriver {
 
     pub(crate) fn is_measured_leaf(kind: LayoutKind) -> bool {
         kind.is_text()
+            || kind.is_form_control()
             || matches!(
                 kind,
                 LayoutKind::Button
@@ -597,7 +626,10 @@ impl super::CoreLayoutDriver {
             return Ok(());
         };
         let kind = meta.kind;
-        if !matches!(kind, LayoutKind::Image | LayoutKind::Svg) {
+        if !matches!(
+            kind,
+            LayoutKind::Image | LayoutKind::Svg | LayoutKind::Field | LayoutKind::TextArea
+        ) {
             return Err(CoreFault::TypeMismatch);
         }
         if let Some((w, h)) = size {

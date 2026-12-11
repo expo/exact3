@@ -1,9 +1,10 @@
 # `exact test` reports `got None` on misspelled `testId`, silently passes `tap` on missing `testId`, and rejects `textarea rows=`
 
-**Status:** Open
-**Systems:** `session/src/test_driver.rs`, `engine/core-plan`
+**Status:** Closed
+**Systems:** `session/src/test_driver.rs`, `engine/core`, `engine/core-layout`, `engine/core-plan`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Updated `expect text` on missing `testId` to report `no node has testId "..."` (while `tap` already fails with `found no control "..."`), and admitted + sized `<textarea rows=N>` through `Turn::set_textarea_rows` and `CoreLeaf` measurement.
 **Severity:** P2
 
 ### Summary

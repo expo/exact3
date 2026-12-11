@@ -259,3 +259,86 @@ fn plan_uses_color_scheme_gates_only_color_scheme_bindings() {
     );
     assert!(exact_core_link::plan_uses_color_scheme(&lexical_scope));
 }
+
+#[test]
+fn ios_literal_admission_admits_hr_form_controls_textarea_rows_and_fixed_forma_tokens() {
+    let dir = std::env::temp_dir().join(format!("exact-core-link-w3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma sample\n\ndials\n  accent: color = #2563eb\n  roundness: length = 12px in 4px..24px\n\ntheme\n  sample.accent = accent scheme=fixed\n  sample.radius = roundness\n  sample.ink = light-dark(#0f172a, #f8fafc)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  state checked = false
+  state amount = 50
+  state choice = "a"
+  state note = ""
+  action setChecked(v: bool):
+    checked = v
+  action setAmount(v: number):
+    amount = v
+  action setChoice(v: string):
+    choice = v
+  action setNote(v: string):
+    note = v
+  view:
+    column width="100%" max-width="40rem" padding=16 gap=12 border-radius="sample.radius" color="sample.ink":
+      text "Title" color="sample.accent"
+      hr
+      input type="checkbox" checked=checked change=setChecked aria-label="Done"
+      input type="range" value=amount min=0 max=100 input=setAmount aria-label="Amount"
+      select value=choice change=setChoice aria-label="Choice":
+        option value="a" "Alpha"
+        option value="b" "Beta"
+      textarea value=note input=setNote rows=6 aria-label="Body"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    exact_core_link::admit_ios(&plan, false)
+        .expect("bare hr, form controls, textarea rows, rem widths, and fixed Forma tokens must admit under iOS literal colours");
+
+    // Verify textarea rows actually changes measured intrinsic height in CoreSession.
+    let sess_two = exact_core_link::boot(
+        contract::compile(
+            "component App:\n  view:\n    textarea value=\"\" aria-label=\"A\" rows=2\n",
+        )
+        .unwrap(),
+        1,
+        exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64),
+        exact_core_plan::StyleColumn::Ios,
+    )
+    .unwrap();
+    let sess_six = exact_core_link::boot(
+        contract::compile(
+            "component App:\n  view:\n    textarea value=\"\" aria-label=\"A\" rows=6\n",
+        )
+        .unwrap(),
+        2,
+        exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64),
+        exact_core_plan::StyleColumn::Ios,
+    )
+    .unwrap();
+    let h2 = sess_two
+        .reader()
+        .node_at(0)
+        .unwrap()
+        .layout
+        .unwrap()
+        .rect
+        .height;
+    let h6 = sess_six
+        .reader()
+        .node_at(0)
+        .unwrap()
+        .layout
+        .unwrap()
+        .rect
+        .height;
+    assert!(h6 > h2 * 2, "rows=6 ({h6}) must exceed 2x rows=2 ({h2})");
+}

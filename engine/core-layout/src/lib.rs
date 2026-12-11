@@ -695,7 +695,8 @@ impl CoreLayoutDriver {
                 | LayoutKind::Video
                 | LayoutKind::Text
                 | LayoutKind::AbsentText
-        ) {
+        ) && !kind.is_form_control()
+        {
             for caption in self.take_captions(slot) {
                 self.uncaption(caption, Some(key))?;
             }
@@ -875,8 +876,9 @@ impl LayoutDriver for CoreLayoutDriver {
                             | LayoutKind::Svg
                             | LayoutKind::WebView
                             | LayoutKind::Video
-                    ) || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                        && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
+                    ) || p.kind.is_form_control()
+                        || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                            && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
                         || p.is_caption
                 });
         let grid = !is_caption && self.keeps_line_lengths(kind);

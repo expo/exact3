@@ -390,6 +390,22 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    /// Set a textarea's preferred row count (stored as `(rows as f32, 0.0)` in intrinsic storage).
+    pub fn set_textarea_rows(&mut self, id: SlotId, rows: Option<u32>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if !matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_intrinsic_size(id, rows.map(|n| (n as f32, 1.0)))?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     /// Set a table cell's `colspan` (`row == false`) or `rowspan` (`row == true`); no-op on other kinds.
     pub fn set_table_span(
         &mut self,

@@ -270,6 +270,32 @@ impl CoreLayoutDriver {
                 out.min_size[0] = LengthValue::Px(0.);
             }
         }
+        if kind.is_form_control() {
+            let native = style.appearance != 1;
+            match kind {
+                LayoutKind::Checkbox | LayoutKind::Switch => {
+                    out.box_sizing = BoxSizing::BorderBox;
+                    if native {
+                        out.padding = [LengthValue::Px(0.); 4];
+                    }
+                }
+                LayoutKind::Select
+                | LayoutKind::Time
+                | LayoutKind::Date
+                | LayoutKind::DateTimeLocal
+                    if native && !style.written(StylePropId::BOX_SIZING) =>
+                {
+                    out.box_sizing = BoxSizing::BorderBox;
+                }
+                LayoutKind::Range
+                    if out.size[0].is_percentage()
+                        && matches!(out.min_size[0], LengthValue::Auto) =>
+                {
+                    out.min_size[0] = LengthValue::Px(0.);
+                }
+                _ => {}
+            }
+        }
         if kind == LayoutKind::Dialog {
             self.apply_dialog_style(&mut out);
         }

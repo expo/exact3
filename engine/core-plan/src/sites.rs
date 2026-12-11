@@ -133,6 +133,26 @@ pub(crate) fn table_part(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKin
         _ => return None,
     })
 }
+pub(super) fn form_control(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
+    if n.node_type != NodeType::Control as u8 {
+        return None;
+    }
+    let ty = literal_prop(p, n, PropId::Type).map(|id| p.str(id));
+    let role = literal_prop(p, n, PropId::AccessibilityRole).map(|id| p.str(id));
+    Some(match ty {
+        Some("button" | "progress") => return None,
+        Some("file") => LayoutKind::File,
+        Some("select") => LayoutKind::Select,
+        Some("range") => LayoutKind::Range,
+        Some("date") => LayoutKind::Date,
+        Some("time") => LayoutKind::Time,
+        Some("datetime-local") => LayoutKind::DateTimeLocal,
+        Some("radio") => LayoutKind::Checkbox,
+        _ if role == Some("switch") => LayoutKind::Switch,
+        _ => LayoutKind::Checkbox,
+    })
+}
+
 pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8
         && literal_prop(p, n, PropId::Type).is_some_and(|id| p.str(id) == "button")
@@ -277,6 +297,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         return Some(LayoutKind::Button);
     }
     if let Some(kind) = crate::sites::progress(p, n) {
+        return Some(kind);
+    }
+    if let Some(kind) = crate::sites::form_control(p, n) {
         return Some(kind);
     }
     if crate::sites::button_box(p, n) {

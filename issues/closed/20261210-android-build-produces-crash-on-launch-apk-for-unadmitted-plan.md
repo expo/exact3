@@ -1,9 +1,10 @@
 # All 10 dogfood apps crash on launch on Android (`engine/core` rejects `rem` lengths, `select`/`range` `layout.control-metrics`, and `style-binding.control-inheritance`) while `android/hybrid/build.sh` succeeds silently
 
-**Status:** Open
-**Systems:** `engine/core-plan`, `engine/core`, `android/hybrid/build.sh`, `android/tool/src/hybrid_verify.rs`, `exact test`
+**Status:** Closed
+**Systems:** `engine/core-plan`, `engine/core`, `engine/core-layout`, `engine/core-link`, `android/hybrid/build.sh`, `exact test`
 **Author:** dogfood
 **Date:** 2026-12-10
+**Resolution:** Admitted `rem` lengths, `-exact-hairline`, form control leaves sized from schema metrics (`Checkbox`, `Switch`, `Select`, `Range`, `File`, `Date`, `Time`, `DateTimeLocal`), computed inherited text styles above controls (#311), fixed Forma colour/length/number theme tokens, textarea `rows=` sizing, and inline SVG shapes (`SvgLine`/`SvgRect`/`SvgEllipse`/`SvgGroup`/`SvgPolygon`/`SvgPolyline` + `x1`/`y1`/`x2`/`y2`/`rx`/`ry`/`x`/`y`), plus fail-closed build-time plan admission in `android/hybrid/build.sh` (P13).
 **Severity:** P0
 
 ### Summary

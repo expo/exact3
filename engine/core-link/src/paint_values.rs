@@ -14,7 +14,10 @@ pub(super) fn parse(
 ) -> Option<PaintOp> {
     let mut patch = StyleProps::default();
     let resolved;
-    let v = if let Some(s) = v.as_str().and_then(|s| (super::super::THEME.colour)(p, s)) {
+    let v = if let Some(s) = v
+        .as_str()
+        .and_then(|s| super::super::theme_fixed_literal(p, s))
+    {
         resolved = Value::str(s);
         &resolved
     } else {

@@ -368,7 +368,9 @@ fn build_at(
             return Err(format!("UIKit cannot present {}", refusals.join(". ")).into());
         }
         if resident.is_none() && !reference {
-            exact_core_link::admit(&compiled.0)
+            let with_images = exact_core_link::plan_uses_images(&compiled.0)
+                || crate::selection::native(&compiled.0, "Image");
+            exact_core_link::admit_ios(&compiled.0, with_images)
                 .map_err(|e| format!("iOS core engine cannot admit plan: {e}"))?;
         }
         let vector_data = (!has_canvas
