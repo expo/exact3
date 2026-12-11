@@ -1,9 +1,10 @@
 # iOS `WorkerSession` silently drops all `Press`/`Text` inputs and network fetches, and corrupts timer wakes
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple (`inputs/worker.rs`), engine/core-engine (`src/lib.rs`, `src/submit.rs`, `src/clock_arm.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Routed `exact_worker_press` and `exact_worker_text` through `CoreEngine::post_shown` with their captured `ShownIdentity`, drained `self.loaded.take_work()` and dispatched `start` with worker-typed carrier FFI symbols in `apple/inputs/worker_carrier.rs` and `apple/transport/build.rs`, implemented `open_kept` and `take_kept`, aligned host and worker monotonic clock epochs, separated queued deadline wakes from unrelated events, refreshed published metadata on every turn, and recorded worker verdict errors.
 **Severity:** P0
 **Related:** LLP 1184 (silently dropped verdicts; stubbed work pumps; clock epochs), LLP 1250.001 D2, D3, LLP 1172.005 E1, E11, E12, LLP 1240.002 D4
 

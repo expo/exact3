@@ -18,7 +18,9 @@ func closeWorkerHost(_ view: SessionView) { WorkerSessionHost.detach(from: view)
 ///
 /// Automatically enabled on release core-product virtualized list apps (`reports == true`,
 /// keeping `apps/hello` at 0 B delta, `P9`), unless explicitly disabled via
-/// `EXACT_APPLE_WORKER=0` or `/apple/workerEngine: false` in `app.json`.
+/// `EXACT_APPLE_WORKER=0` or `/apple/workerEngine: false` in `app.json`, or when an
+/// unsupported companion feature (`field`, `ibex_carrier`, `tier2`, or `worlds`) would cast
+/// the session handle as `*mut Session<CoreEngine>` instead of `*mut WorkerSession` (`P13`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worker_engine_enabled(
     reports: bool,
@@ -26,11 +28,24 @@ pub(crate) fn worker_engine_enabled(
     text_styles: bool,
     navigation: bool,
     native_hints: bool,
+    field: bool,
+    ibex_carrier: bool,
+    tier2: bool,
+    worlds: bool,
     development: bool,
     simulator: bool,
     app_dir: &Path,
 ) -> bool {
-    if !reports || !own_core || !text_styles || navigation || native_hints {
+    if !reports
+        || !own_core
+        || !text_styles
+        || navigation
+        || native_hints
+        || field
+        || ibex_carrier
+        || tier2
+        || worlds
+    {
         return false;
     }
     if let Some(v) = std::env::var_os("EXACT_APPLE_WORKER") {
@@ -209,5 +224,28 @@ mod tests {
             deliv.contains("func prepareScreenDeliveryPlan(_ screen: ScreenController) -> Data?")
         );
         assert!(deliv.contains("DeliveryHost.transfer(from: screen, to: view)"));
+    }
+
+    #[test]
+    fn worker_engine_disqualifies_incompatible_companion_features() {
+        let dir = std::path::Path::new(".");
+        // Baseline eligible release device core virtualized list app enables worker engine.
+        assert!(super::worker_engine_enabled(
+            true, true, true, false, false, false, false, false, false, false, false, dir,
+        ));
+        // Each incompatible companion feature (`field`, `ibex_carrier`, `tier2`, `worlds`)
+        // must fail-closed to false so `*mut WorkerSession` is never cast to `*mut Session`.
+        assert!(!super::worker_engine_enabled(
+            true, true, true, false, false, true, false, false, false, false, false, dir,
+        ));
+        assert!(!super::worker_engine_enabled(
+            true, true, true, false, false, false, true, false, false, false, false, dir,
+        ));
+        assert!(!super::worker_engine_enabled(
+            true, true, true, false, false, false, false, true, false, false, false, dir,
+        ));
+        assert!(!super::worker_engine_enabled(
+            true, true, true, false, false, false, false, false, true, false, false, dir,
+        ));
     }
 }

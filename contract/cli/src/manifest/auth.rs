@@ -107,6 +107,12 @@ impl Manifest {
             return Err("app.json auth.kind must be `oauth2-pkce`".into());
         }
         let client_id = string("clientId")?;
+        if client_id.trim().is_empty() || client_id.chars().any(char::is_control) {
+            return Err(
+                "app.json auth.clientId must be a nonempty string without control characters"
+                    .into(),
+            );
+        }
         let callback = string("callback")?;
         if !callback_ok(&callback) {
             return Err("app.json auth.callback needs a private-use reverse-DNS URI scheme, such as `com.example.app:/oauth`, without a fragment".into());
@@ -129,8 +135,13 @@ impl Manifest {
             return Err(format!("app.json auth has unknown key `{key}`; remove it"));
         }
         let scopes = scopes.and_then(|scopes| serde_json::from_value::<Vec<String>>(scopes).ok())
-            .filter(|scopes| !scopes.is_empty() && scopes.iter().all(|s| !s.is_empty() && !s.contains(auth_whitespace)))
-            .ok_or("app.json auth.scopes needs a nonempty array of nonempty strings without whitespace")?;
+            .filter(|scopes| {
+                !scopes.is_empty()
+                    && scopes
+                        .iter()
+                        .all(|s| !s.is_empty() && !s.contains(|c: char| auth_whitespace(c) || c.is_control()))
+            })
+            .ok_or("app.json auth.scopes needs a nonempty array of nonempty strings without whitespace or control characters")?;
         Ok(Some(AuthManifest {
             issuer,
             authorization_endpoint,

@@ -39,12 +39,15 @@ func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(
 /// field per line in the order the unit reads (`exact_apple_account_origin::RECORD`), the
 /// scopes separated by spaces, then each secret the app keeps, once: the `auth` block's, then
 /// every `secret.keep` grant's.
-pub(super) fn record(auth: &contract::AuthManifest, kept: &[String]) -> String {
+pub(super) fn record(
+    auth: &contract::AuthManifest,
+    kept: &[String],
+) -> std::result::Result<String, String> {
     let scopes = auth.scopes.join(" ");
     let mut grants = vec![&auth.secret];
     grants.extend(kept.iter().filter(|name| **name != auth.secret));
     grants.dedup();
-    [
+    let fields: Vec<&str> = [
         &auth.issuer,
         &auth.authorization_endpoint,
         &auth.token_endpoint,
@@ -56,8 +59,17 @@ pub(super) fn record(auth: &contract::AuthManifest, kept: &[String]) -> String {
     .into_iter()
     .chain(grants)
     .map(String::as_str)
-    .collect::<Vec<_>>()
-    .join("\n")
+    .collect();
+    if fields
+        .iter()
+        .any(|value| value.chars().any(|c| c.is_control()))
+    {
+        return Err(
+            "the sign-in record cannot contain control characters or newlines; fix app.json auth fields"
+                .into(),
+        );
+    }
+    Ok(fields.join("\n"))
 }
 
 /// What of `plan` the account archive does not carry yet: each entry the session view would
@@ -102,10 +114,20 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
 /// secrets its grants keep: `None` for a collection without an account partition, and a
 /// refusal, naming the remedy, for an account partition whose app does not sign in, whose
 /// app.json does not read, or which uses what the account archive does not carry.
+#[cfg(test)]
 pub(super) fn select(
     manifest: std::result::Result<contract::Manifest, String>,
     kept: &[String],
     plan: &CollectionPlan,
+) -> std::result::Result<Option<String>, String> {
+    select_in(manifest, kept, plan, false)
+}
+
+pub(super) fn select_in(
+    manifest: std::result::Result<contract::Manifest, String>,
+    kept: &[String],
+    plan: &CollectionPlan,
+    has_ibex_carrier: bool,
 ) -> std::result::Result<Option<String>, String> {
     let name = &plan.declaration().name;
     if plan.account_partition().is_none() {
@@ -122,14 +144,17 @@ pub(super) fn select(
         )
     };
     let auth = manifest.auth()?.ok_or_else(unsigned)?;
-    let unsupported = unsupported(plan.plan());
+    let mut unsupported = unsupported(plan.plan());
+    if has_ibex_carrier {
+        unsupported.push("bundled `app.ibc`");
+    }
     if !unsupported.is_empty() {
         return Err(format!(
             "The collection `{name}` declares `partition account keep-sealed`, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
             unsupported.join(", ")
         ));
     }
-    Ok(Some(record(&auth, kept)))
+    Ok(Some(record(&auth, kept)?))
 }
 
 /// What the build selects for the app at `dir` without building it: the sign-in record of an
@@ -141,7 +166,12 @@ pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
         return Ok(None);
     };
     let kept = contract::kept_secret_names(dir);
-    select(contract::Manifest::read(dir), &kept, &compiled.plan)
+    select_in(
+        contract::Manifest::read(dir),
+        &kept,
+        &compiled.plan,
+        dir.join("app.ibc").is_file(),
+    )
 }
 
 /// The hooks `Links.swift` carries for an account product with `record`.

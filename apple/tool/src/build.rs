@@ -288,6 +288,12 @@ fn build_at(
         origin = selected;
         let bytes = compiled.0.encode();
         let has_ibex_carrier = app_dir.join("app.ibc").is_file();
+        if has_ibex_carrier && origin.is_some() {
+            return Err(Failure::finding(
+                "iOS origin and account-origin products do not carry `app.ibc` yet; remove `app.ibc` or build without an origin collection.",
+                &fix,
+            ));
+        }
         if !development && !has_ibex_carrier {
             let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
@@ -820,6 +826,10 @@ fn build_at(
             text_styles,
             navigation,
             native_hints,
+            field,
+            app_dir.join("app.ibc").is_file(),
+            own.is_tier2(),
+            !app_worlds.is_empty(),
             development,
             simulator,
             app_dir,

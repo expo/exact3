@@ -545,6 +545,9 @@ pub unsafe extern "C" fn exact_session_open(raw: *mut c_void, url: *const u8, le
 }
 
 unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
+    if len == 0 {
+        return Ok("");
+    }
     if bytes.is_null() {
         return Err("missing UTF-8 bytes; supply a string".into());
     }

@@ -507,3 +507,101 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         emitted_gs.err()
     );
 }
+
+#[test]
+fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
+    let cfg = MacosAppConfig::defaults_for("Check");
+
+    // 1. `<video>` emits `ExactSceneVideoMedia`, `.videomedia`, and default paused flag `1`.
+    let video_plan = contract::compile(
+        "component App:\n  view:\n    video src=\"https://media.example/clip.mp4\" width=320 height=180\n",
+    )
+    .unwrap();
+    let sel_video = select_for_plan(&video_plan, &cfg, true);
+    assert!(sel_video.video);
+    let (_, links_video) = emit_links(&sel_video);
+    assert!(links_video.contains("let row: ExactSceneVideoMedia? = snapshot.row(id, .videomedia)"));
+    assert!(links_video.contains("SceneTable.videomedia.rawValue"));
+    assert!(links_video.contains("flags: row?.flags ?? 1"));
+    assert!(!links_video.contains("ExactSceneVideo?"));
+    assert!(!links_video.contains("snapshot.row(id, .video)"));
+
+    // 2. Origin dev + clock build aliases `exact_origin_view_{live_clock,deadline,wake}`
+    //    and never references unexported `exact_session_fixtures` or `exact_session_url`.
+    let timed_plan = contract::compile(
+        "component App:\n  state n = 0\n  action tick:\n    n = n + 1\n  task t mount:\n    every(1000, tick)\n  view:\n    text `n:${n}`\n",
+    )
+    .unwrap();
+    let mut sel_origin = select_for_plan(&timed_plan, &cfg, false);
+    sel_origin.origin = true;
+    sel_origin.captured = None;
+    sel_origin.archive_plan.catalogue = "rust".to_owned();
+    sel_origin.archive_plan.piece = "origin".to_owned();
+    let (hdr_origin, links_origin) = emit_links(&sel_origin);
+    assert!(hdr_origin.contains("exact_origin_view_live_clock"));
+    assert!(hdr_origin.contains("exact_origin_view_deadline"));
+    assert!(hdr_origin.contains("exact_origin_view_wake"));
+    assert!(links_origin.contains("let exact_session_live_clock = exact_origin_view_live_clock"));
+    assert!(links_origin.contains("let exact_session_deadline = exact_origin_view_deadline"));
+    assert!(links_origin.contains("let exact_session_wake = exact_origin_view_wake"));
+    assert!(!links_origin.contains("exact_session_fixtures"));
+    assert!(!links_origin.contains("exact_session_url"));
+    assert!(links_origin.contains("func queryAppSessionURL("));
+    let control_srv = include_str!("../swift/ControlServer.swift");
+    assert!(!control_srv.contains("exact_session_url("));
+    assert!(control_srv.contains("queryAppSessionURL("));
+
+    // 3. Image-only app without typography/native_hints/vectors must generate matching
+    //    `exact_typography` scene headers (schema 23) matching `core_product.rs` Rust `--cfg`.
+    let img_plan = contract::compile(
+        "component App:\n  view:\n    image \"https://img.example/a.png\" alt=\"Photo\" width=100 height=100\n",
+    )
+    .unwrap();
+    let sel_img = select_for_plan(&img_plan, &cfg, true);
+    assert!(sel_img.archive_plan.images);
+    let (rust_match_h, _) = exact_apple_tool::build::scene_headers(
+        sel_img.scene_admission,
+        sel_img.archive_plan.catalogue.starts_with("rust-vectors"),
+        sel_img.native_hints,
+        sel_img.typography || sel_img.archive_plan.images,
+        sel_img.archive_plan.images,
+        sel_img.archive_plan.tier2,
+    );
+    let build_rs = include_str!("../src/build.rs");
+    assert!(
+        build_rs.contains("selected.typography || selected.archive_plan.images"),
+        "build.rs must pass effective typography flag matching core_product.rs"
+    );
+    assert!(
+        rust_match_h.contains("ExactSceneTextStyle"),
+        "image-only scene header must match Rust exact_typography layout"
+    );
+
+    // 4. Routed macOS `postAppBack` runs a turn after posting `Event::Back`.
+    let routed_plan = contract::compile(
+        "routes nav:\n  home \"/\" Home:\n    item \"/item\" Item\n  notfound Home\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Home:\n  view:\n    text \"Home\"\ncomponent Item:\n  view:\n    text \"Item\"\n",
+    )
+    .unwrap();
+    let sel_route = select_for_plan(&routed_plan, &cfg, true);
+    assert!(sel_route.router);
+    let (_, links_route) = emit_links(&sel_route);
+    assert!(
+        links_route.contains("exact_session_back(session) && exact_session_run(session)"),
+        "postAppBack must run a turn after posting Back:\n{links_route}"
+    );
+
+    // 5. Dialog host invariants: decoupled sheet endSheet, external-host guard in Applier,
+    //    sheet-aware enclosingSessionView, popover tracking, closedBy == 0 guard, NSAlert endSheet.
+    let dialogs_swift = include_str!("../swift/Dialogs.swift");
+    let applier_swift = include_str!("../swift/Applier.swift");
+    let controls_swift = include_str!("../swift/Controls.swift");
+    let menus_swift = include_str!("../swift/Menus.swift");
+    assert!(dialogs_swift.contains("performImmediate"));
+    assert!(dialogs_swift.contains("openPopovers"));
+    assert!(dialogs_swift.contains("openAlerts"));
+    assert!(dialogs_swift.contains("spec.closedBy == 0"));
+    assert!(dialogs_swift.contains("isExternallyHostedDialog"));
+    assert!(applier_swift.contains("isExternallyHostedAppDialog(self, id)"));
+    assert!(controls_swift.contains("window?.sheetParent ?? window?.parent"));
+    assert!(menus_swift.contains("onClose"));
+}

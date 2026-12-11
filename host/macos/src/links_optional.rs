@@ -224,10 +224,19 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             r#"func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   (host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false
 }
-func showAppPopover(_ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView) {
+func showAppPopover(
+  _ host: SessionView, _ dialogId: UInt32, _ invokerId: UInt32, _ content: NSView, _ anchor: NSView,
+  onClose: @escaping (UInt32) -> Void
+) {
   (host.popoverHostStorage as? MacPopoverHost)?.show(
     nodeId: dialogId, invokerId: invokerId, contentView: content,
-    relativeTo: anchor.bounds, of: anchor)
+    relativeTo: anchor.bounds, of: anchor, onClose: onClose)
+}
+func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {
+  (host.popoverHostStorage as? MacPopoverHost)?.close(dialogId)
+}
+func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool {
+  (host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false
 }
 func appDialogsPresentedCount(_ host: SessionView) -> Int {
   (host.dialogHostStorage as? MacDialogHost)?.presentedCount ?? 0
@@ -300,6 +309,8 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
     } else {
         swift.push_str(
             r#"@inline(__always) func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {}
+@inline(__always) func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool { false }
 @inline(__always) func appDialogsPresentedCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) {}

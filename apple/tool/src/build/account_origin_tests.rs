@@ -216,7 +216,7 @@ fn every_secret_the_app_keeps_is_granted_once() {
     fs::write(data.path().join("app.ts"), literal).unwrap();
     let kept = contract::kept_secret_names(data.path());
     assert_eq!(kept, ["notes.key", "auth.access_token"]);
-    let record = record(&auth, &kept);
+    let record = record(&auth, &kept).unwrap();
     assert_eq!(grants(&record), ["auth.access_token", "notes.key"]);
     // The seed: a record that grants only the `auth` block's secret.
     let only = record.lines().take(FIELDS + 1).collect::<Vec<_>>();
@@ -522,4 +522,49 @@ fn an_identifier_that_is_not_a_bundle_identifier_is_refused_before_the_entitleme
             "{identifier:?}"
         );
     }
+}
+
+#[test]
+fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
+    // 1. Newline / CR / NUL in auth.clientId is refused by Manifest::auth() and account_origin::record().
+    for bad_client_id in [
+        "legit\ncom.hijack.example:/cb",
+        "legit\rcom.hijack.example:/cb",
+        "legit\0id",
+    ] {
+        let app = account_app(true);
+        let manifest_path = app.path().join("app.json");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        json["auth"]["clientId"] = serde_json::Value::String(bad_client_id.into());
+        fs::write(&manifest_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+        let read_res = contract::Manifest::read(app.path());
+        assert!(
+            read_res.is_err() || read_res.unwrap().auth().is_err(),
+            "Manifest::read / Manifest::auth must refuse control character in clientId: {bad_client_id:?}"
+        );
+
+        let direct = contract::AuthManifest {
+            issuer: "https://id.example".into(),
+            authorization_endpoint: "https://id.example/authorize".into(),
+            token_endpoint: "https://id.example/token".into(),
+            client_id: bad_client_id.into(),
+            scopes: vec!["openid".into()],
+            callback: "com.exact.notebook:/oauth".into(),
+            secret: "auth.access_token".into(),
+        };
+        assert!(
+            record(&direct, &[]).is_err(),
+            "account_origin::record must refuse control character in clientId: {bad_client_id:?}"
+        );
+    }
+
+    // 2. Bundled app.ibc is refused on account-origin apps so View is never cast to Session.
+    let app = account_app(true);
+    fs::write(app.path().join("app.ibc"), b"stub").unwrap();
+    let err = super::selected(app.path()).unwrap_err();
+    assert!(
+        err.contains("app.ibc"),
+        "expected app.ibc refusal, got: {err}"
+    );
 }

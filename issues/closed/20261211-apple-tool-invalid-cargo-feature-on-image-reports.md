@@ -1,9 +1,10 @@
 # iOS `optional_feature_archive_args` passes nonexistent `exact-apple-session/*` feature to `exact-apple-image-reports`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple/tool (`src/build/swift_hooks.rs`, `src/build/swift_link.rs`), apple/image-reports (`Cargo.toml`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Added opt-in `gestures` and `ibex-carrier` forwarding features to `apple/images/Cargo.toml` and `apple/image-reports/Cargo.toml`, and updated `optional_feature_archive_args` in `apple/tool/src/build/swift_hooks.rs` to pass top-level feature names to `exact-apple-image-reports` while keeping zero cost when unselected.
 **Severity:** P0
 **Related:** LLP 1184 (feature-flag and link-unit seams), LLP 1215.002 D2, LLP 1208 D4, RULES.md P9
 

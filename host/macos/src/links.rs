@@ -64,6 +64,18 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             header.push_str("ExactIdentifierCursor *exact_origin_view_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);\n");
             swift.push_str("let exact_session_identifiers = exact_origin_view_identifiers\n");
         }
+        if selected.clock {
+            header.push_str(
+                "bool exact_origin_view_live_clock(void *, double (*)(void));\n\
+                 bool exact_origin_view_deadline(void *, double, double *, double *);\n\
+                 bool exact_origin_view_wake(void *, double);\n",
+            );
+            for name in ["live_clock", "deadline", "wake"] {
+                swift.push_str(&format!(
+                    "let exact_session_{name} = exact_origin_view_{name}\n"
+                ));
+            }
+        }
         swift.push_str(
             r#"
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
@@ -270,7 +282,7 @@ func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool)
 
     if selected.router {
         swift.push_str(
-            "func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) }\n",
+            "func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n",
         );
     } else {
         swift.push_str(
@@ -998,7 +1010,7 @@ func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot
 }
 
 fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
-    if selected.archive_plan.development {
+    if selected.archive_plan.development && !selected.origin {
         swift.push_str(
             r#"func applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer) {
   let args = ProcessInfo.processInfo.arguments
@@ -1009,6 +1021,28 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
     }
   }
 }
+func queryAppSessionURL(_ session: UnsafeMutableRawPointer) -> String {
+  stringBytes { exact_session_url(session, $0) }
+}
+func startMacControlServerIfRequested(_ host: SessionView) {
+  let args = ProcessInfo.processInfo.arguments
+  guard let idx = args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
+    return
+  }
+  let server = MacControlServer(socketPath: args[idx + 1], host: host)
+  server.start()
+  host.controlServerStorage = server
+}
+func stopMacControlServer(_ host: SessionView) {
+  (host.controlServerStorage as? MacControlServer)?.stop()
+  host.controlServerStorage = nil
+}
+"#,
+        );
+    } else if selected.archive_plan.development {
+        swift.push_str(
+            r#"@inline(__always) func applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer) {}
+@inline(__always) func queryAppSessionURL(_ session: UnsafeMutableRawPointer) -> String { "/" }
 func startMacControlServerIfRequested(_ host: SessionView) {
   let args = ProcessInfo.processInfo.arguments
   guard let idx = args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
@@ -1027,6 +1061,7 @@ func stopMacControlServer(_ host: SessionView) {
     } else {
         swift.push_str(
             r#"@inline(__always) func applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer) {}
+@inline(__always) func queryAppSessionURL(_ session: UnsafeMutableRawPointer) -> String { "/" }
 @inline(__always) func startMacControlServerIfRequested(_ host: SessionView) {}
 @inline(__always) func stopMacControlServer(_ host: SessionView) {}
 "#,
@@ -1065,11 +1100,11 @@ func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
 }
 func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?) -> Bool {
   guard let vid = view as? SceneVideoView else { return false }
-  let row: ExactSceneVideo? = snapshot.row(id, .video)
+  let row: ExactSceneVideoMedia? = snapshot.row(id, .videomedia)
   let src = row == nil ? "" : stringBytes {
-    exact_snapshot_side_text(snapshot.raw, SceneTable.video.rawValue, UInt64(id), $0)
+    exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
   }
-  vid.configure(source: src, flags: row?.flags ?? 0, fit: row?.fit ?? 0, label: snapshot.name(id))
+  vid.configure(source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id))
   if let testId { vid.setAccessibilityIdentifier(testId) }
   return true
 }

@@ -30,11 +30,15 @@ pub const RECORD: [&str; 7] = [
 /// The sign-in configuration and the app's granted secrets a record holds, refused with the
 /// field it lacks.
 pub fn read_record(record: &str) -> Result<(AuthConfig, Vec<String>), String> {
-    let mut lines = record.lines();
+    if record.contains('\r') || record.contains('\0') {
+        return Err("the sign-in record contains forbidden control bytes; rebuild the app from its manifest".into());
+    }
+    let mut lines = record.split('\n');
     let mut field = |name: &str| {
         lines
             .next()
             .filter(|line| !line.is_empty() || name == "scopes")
+            .filter(|line| !line.chars().any(char::is_control))
             .map(str::to_owned)
             .ok_or_else(|| {
                 format!("the sign-in record has no `{name}`; rebuild the app from its manifest")
@@ -56,7 +60,20 @@ pub fn read_record(record: &str) -> Result<(AuthConfig, Vec<String>), String> {
             .collect(),
     };
     config.validate().map_err(|error| error.to_string())?;
-    let mut grants: Vec<String> = lines.filter(|l| !l.is_empty()).map(Into::into).collect();
+    let mut grants = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            return Err("the sign-in record contains an empty grant line; rebuild the app from its manifest".into());
+        }
+        if exact_secrets::check_app_name(line).is_err() {
+            return Err(format!(
+                "the sign-in record contains invalid grant `{line}`; rebuild the app from its manifest"
+            ));
+        }
+        if !grants.iter().any(|g| g == line) {
+            grants.push(line.to_owned());
+        }
+    }
     if !grants.contains(&config.access_secret) {
         grants.push(config.access_secret.clone());
     }
@@ -191,5 +208,27 @@ mod tests {
         assert!(refused.contains("`callback`"), "{refused}");
         let bad = record.replace("https://id.example/token", "ftp://id.example/token");
         assert!(read_record(&bad).is_err());
+    }
+
+    #[test]
+    fn record_refuses_newline_and_control_character_injection() {
+        let mut injected = config();
+        injected.client_id =
+            "legit\ncom.hijack.example:/cb\nevil.secret\nopenid\nevil.grant".into();
+        assert!(injected.validate().is_err());
+
+        // Even if crafted directly into the record text, extra/injected lines fail validation.
+        let crafted = write_record(&injected, &[]);
+        assert!(read_record(&crafted).is_err());
+
+        // CR and NUL bytes in records must also be refused fail-closed.
+        let with_cr = write_record(&config(), &[]).replace('\n', "\r\n");
+        assert!(read_record(&with_cr).is_err());
+        let with_nul = format!("{}\0", write_record(&config(), &[]));
+        assert!(read_record(&with_nul).is_err());
+
+        // Malformed grant lines must be refused fail-closed.
+        let bad_grant = write_record(&config(), &["../invalid grant".into()]);
+        assert!(read_record(&bad_grant).is_err());
     }
 }

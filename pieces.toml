@@ -366,6 +366,7 @@ grow = [
   [151, "Link opt-in --features ibex-carrier archives when app.ibc is bundled, export exact_ibex_carrier_pump_session, wire Links.swift IbexCarrierHost lifecycle hooks into ScreenController/SessionView, and re-fit non-routed SessionViews in ScreenController.viewSafeAreaInsetsDidChange (LLP 1208, P9)."],
   [59, "Derive RowRasterHost table bitmasks from SceneTable, ignore RowTemplate metadata in exact_snapshot_node_table_mask, admit bounded PaintOrder (0..=1) with sibling rank sorting, support monospace font families (5/6) with digest hashing and .system fallback, and add row-raster tests (LLP 1250.002)."],
   [183, "Classify UIKit/core-plan admission refusals as apple.check-failed (exit 1) and add opt-in Apple BoxShadowHost (apple/shadow/BoxShadowHost.swift) with Links.swift hooks and P9 zero-symbol isolation."],
+  [445, "Fix Apple P0 FFI empty-text read, WorkerSession shown/carrier/timer/kept support and feature guards, gesture C header ABI, image-reports features, CoreText WhiteSpace enum, and account-origin record hardening."],
 ]
 
 [[piece]]
@@ -1543,6 +1544,7 @@ grow = [
   [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
   [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
   [6, "Name the scheme a system sign-in sheet waits on by the callback rule the configuration applies, for the Apple sheet's launch check (LLP 1172.009 E5)."],
+  [11, "Reject control characters including CR/LF/NUL in OAuth clientId and scopes during AuthConfig validation."],
 ]
 
 [[piece]]
@@ -1609,6 +1611,7 @@ grow = [
   [700, "Hardening pass: CoreText tall-path framing + line-clamp ellipsis + CSS half-leading, per-side CSS borders/radii/z-index/hitSlop, true TextKit 2 NSTextLayoutManager + SceneSecureTextField + custom-painted fields, wheel latching/chaining, real hover/key/focusout/href/dialog preventDefault wiring, and P9 optional-host link stripping in links_optional.rs (LLP 1252)."],
   [350, "Wave 1 macOS dogfood fixes: side-table removal dirtying (fixes stale empty fields), native button titles/bezels, text node box paint, CoreText measurement/drawing width parity, textarea placeholder/chrome, borderless inputs, disabled dimming, foreground sheet termination, and --exact-appearance/resize/scheme/empty-type script ops."],
   [120, "Wave 2 macOS dogfood fixes: live scheme:dark input/textarea refresh via isDarkAppearance, centered text-pill padding, dark-mode textarea placeholder contrast/sizing, opt-in Table::BoxShadow rendering, non-zero exit on headless refusal, and script.missed reporting."],
+  [78, "Fix macOS P0 video/origin/image-only links, postAppBack turn execution, and Dialogs.swift sheet dismiss deadlock and popover tracking."],
 ]
 
 [[piece]]

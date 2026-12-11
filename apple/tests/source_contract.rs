@@ -854,3 +854,34 @@ print("OK_1240_005")
         );
     }
 }
+
+#[test]
+fn worker_coretext_measurer_whitespace_enum_matches_kernel_schema() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let schema_text = fs::read_to_string(root.join("kernel/tables/schema.json")).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&schema_text).unwrap();
+    let values: Vec<&str> = schema["enums"]["WhiteSpace"]["values"]
+        .as_array()
+        .expect("WhiteSpace values")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["normal", "pre-wrap", "nowrap", "pre-line", "pre"]);
+
+    let swift = include_str!("../worker/CoreTextMeasure.swift");
+    let pre_wrap = values.iter().position(|&v| v == "pre-wrap").unwrap();
+    let nowrap = values.iter().position(|&v| v == "nowrap").unwrap();
+    let pre_line = values.iter().position(|&v| v == "pre-line").unwrap();
+    let pre = values.iter().position(|&v| v == "pre").unwrap();
+    assert!(swift.contains(&format!("whiteSpacePreWrap: UInt32 = {pre_wrap}")));
+    assert!(swift.contains(&format!("whiteSpaceNoWrap: UInt32 = {nowrap}")));
+    assert!(swift.contains(&format!("whiteSpacePreLine: UInt32 = {pre_line}")));
+    assert!(swift.contains(&format!("whiteSpacePre: UInt32 = {pre}")));
+    assert!(
+        swift.contains("whitespace == Self.whiteSpacePreWrap || whitespace == Self.whiteSpacePre")
+    );
+    assert!(swift.contains("let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap"));
+    assert!(swift.contains("let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre"));
+    assert!(!swift.contains("whitespace == 2 || whitespace == 4"));
+    assert!(!swift.contains("paragraph.whitespace == 1 ? 1"));
+}

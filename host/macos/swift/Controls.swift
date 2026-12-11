@@ -465,6 +465,16 @@ class SceneBoxView: NSView {
       if let s = v as? SessionView { return s }
       cur = v.superview
     }
+    if let parentWin = window?.sheetParent ?? window?.parent {
+      if let s = parentWin.contentView as? SessionView { return s }
+    }
+    if let app = NSApp {
+      for win in app.windows {
+        if let s = win.contentView as? SessionView, s.views[nodeId] === self {
+          return s
+        }
+      }
+    }
     return nil
   }
 

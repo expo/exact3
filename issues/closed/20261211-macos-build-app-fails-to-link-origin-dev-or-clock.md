@@ -1,9 +1,10 @@
 # macOS `build_app` fails to link Origin apps in dev mode (`release: false`) or with timers (`clock: true`)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`src/links.rs`, `src/build.rs`, `swift/ControlServer.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Declared and aliased `exact_origin_view_{live_clock,deadline,wake}` in `host/macos/src/links.rs` for Origin products with timers, routed `ControlServer.swift` through generated `queryAppSessionURL`, and omitted unexported `exact_session_fixtures` and `exact_session_url` on Origin dev builds.
 **Severity:** P0
 **Related:** LLP 1184 (feature-flag and link-unit seams; asymmetric pairs), LLP 1252 Slice 2
 

@@ -69,8 +69,19 @@ impl AuthConfig {
                 "Use a valid token URL and omit OAuth parameters from its query.",
             ))?;
         let callback = callback_url(&self.callback_uri)?;
-        if self.client_id.trim().is_empty() {
-            return Err(AuthError::InvalidConfig("Configure the OAuth client ID."));
+        if self.client_id.trim().is_empty() || self.client_id.chars().any(char::is_control) {
+            return Err(AuthError::InvalidConfig(
+                "Configure a valid OAuth client ID without control characters.",
+            ));
+        }
+        if self
+            .scopes
+            .iter()
+            .any(|s| s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()))
+        {
+            return Err(AuthError::InvalidConfig(
+                "Configure OAuth scopes without whitespace or control characters.",
+            ));
         }
         if exact_secrets::check_app_name(&self.access_secret).is_err() {
             return Err(AuthError::InvalidConfig(ACCESS_NAME_HELP));

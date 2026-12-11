@@ -1,9 +1,10 @@
 # iOS `WorkerCoreTextMeasurer` uses inverted `WhiteSpace` enum discriminants, corrupting `pre-wrap` and `nowrap` layout
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple/worker (`CoreTextMeasure.swift`), kernel (`tables/schema.json`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Aligned `apple/worker/CoreTextMeasure.swift` `WhiteSpace` discriminants with `kernel/tables/schema.json` (`0=normal, 1=pre-wrap, 2=nowrap, 3=pre-line, 4=pre`) so `pre-wrap` preserves spaces and wraps, `nowrap` collapses spaces and clamps to one line, and `pre` preserves whitespace without wrapping.
 **Severity:** P0
 **Related:** LLP 1184 (closed vocabularies; two sources of truth), LLP 1250.001 D1, RULES.md P11
 

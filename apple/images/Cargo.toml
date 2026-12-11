@@ -8,6 +8,8 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 [features]
 reports = []
+gestures = ["exact-apple-session/gestures"]
+ibex-carrier = ["exact-apple-session/ibex-carrier"]
 [dependencies]
 exact-image-api = { path = "../../engine/api/images" }
 exact-apple-session = { path = ".." }

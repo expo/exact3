@@ -158,6 +158,25 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
         .windows(2)
         .any(|w| w[0] == "--target-dir" && w[1] == "target/skelios/rust-native-gestures-ibex"));
 
+    // `image_reports` forwards `gestures`/`ibex-carrier` as top-level package features (not `exact-apple-session/*`).
+    let (pkg_ir, lib_ir, args_ir) = super::optional_feature_archive_args(
+        "aarch64-apple-ios-sim",
+        "rust-native",
+        "image_reports",
+        true,
+        true,
+    );
+    assert_eq!(pkg_ir, "exact-apple-image-reports");
+    assert_eq!(lib_ir, "exact_apple_image_reports");
+    assert!(args_ir
+        .windows(2)
+        .any(|w| w[0] == "--features" && w[1] == "gestures,ibex-carrier"));
+
+    // Gesture C header must match Rust's 5-parameter `exact_gesture_reorder_step_scroll`.
+    assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
+        "bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);"
+    ));
+
     let mut delivered = String::new();
     SwiftHooks {
         ibex_carrier: true,

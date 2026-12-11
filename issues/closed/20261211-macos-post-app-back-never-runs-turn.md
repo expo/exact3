@@ -1,9 +1,10 @@
 # macOS `postAppBack` (`Cmd-[`, Toolbar Back, `ControlServer` `back`) never runs a turn, stalling Back navigation
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`src/links.rs`, `swift/Router.swift`), apple (`src/captured_session.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `postAppBack` in `host/macos/src/links.rs` to invoke `exact_session_run(session)` after `exact_session_back(session)` so Back navigation produces a revision immediately.
 **Severity:** P0
 **Related:** LLP 1184 (lost wakeups and stalled pumps; asymmetric pairs), LLP 1252 Slice 1c, RULES.md P10
 

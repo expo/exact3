@@ -1,9 +1,10 @@
 # macOS `<video>` fails to compile Swift (`ExactSceneVideo`/`.video` vs `ExactSceneVideoMedia`/`.videomedia`)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`src/links.rs`), apple/video (`VideoView.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `emit_video_and_world_links` in `host/macos/src/links.rs` to emit `ExactSceneVideoMedia`, `SceneTable.videomedia`, and default paused flag `1` matching iOS.
 **Severity:** P0
 **Related:** LLP 1184 (cross-boundary generated schema drift), LLP 1042, LLP 1252 Slice 3
 

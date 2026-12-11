@@ -144,7 +144,7 @@ final class MacControlServer {
   }
 
   private func showPayload(_ host: SessionView, ok: Bool) -> [String: Any] {
-    let url = host.session.map { s in stringBytes { exact_session_url(s, $0) } } ?? "/"
+    let url = host.session.map { queryAppSessionURL($0) } ?? "/"
     let texts = (host.snapshot?.all ?? []).compactMap { id -> String? in
       guard let t = host.snapshot?.text(id), !t.isEmpty else { return nil }
       return t

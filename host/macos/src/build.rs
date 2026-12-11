@@ -442,7 +442,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
             selected.scene_admission,
             selected.archive_plan.catalogue.starts_with("rust-vectors"),
             selected.native_hints,
-            selected.typography,
+            selected.typography || selected.archive_plan.images,
             selected.archive_plan.images,
             selected.archive_plan.tier2,
         )

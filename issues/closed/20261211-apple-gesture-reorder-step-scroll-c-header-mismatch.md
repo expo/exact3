@@ -1,9 +1,10 @@
 # iOS `exact_gesture_reorder_step_scroll` C header omits `uint64_t list_node` parameter, breaking gesture builds
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple/tool (`src/build/gesture_hooks.rs`), apple (`src/gestures.rs`, `swift/GestureBridge.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `GESTURE_BRIDGE_C_HEADER` in `apple/tool/src/build/gesture_hooks.rs` to declare `bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);` matching Rust (`apple/src/gestures.rs`) and Swift (`apple/swift/GestureBridge.swift`).
 **Severity:** P0
 **Related:** LLP 1184 (cross-boundary FFI; asymmetric pairs), LLP 1215.002 D2, LLP 1215.004, RULES.md P3
 

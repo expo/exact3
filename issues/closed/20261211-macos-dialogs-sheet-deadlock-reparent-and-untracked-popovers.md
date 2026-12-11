@@ -1,9 +1,10 @@
 # macOS `Dialogs.swift` deadlocks modal sheet dismissal, steals views back on next `apply()`, and leaves popovers untracked
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`swift/Dialogs.swift`, `swift/Applier.swift`, `swift/Controls.swift`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Decoupled sheet and alert dismissal from the serialized `beginSheet` completion token via `MacSheetTransitions.performImmediate`, tracked open popovers and `NSAlert` windows in `MacDialogHost` with `MacPopoverHost` close callbacks, enforced `spec.closedBy == 0` in `requestCloseDialog`, skipped reparenting externally hosted dialogs in `Applier.swift`, and extended `SceneBoxView.enclosingSessionView()` to locate `SessionView` from sheet and popover windows.
 **Severity:** P0
 **Related:** LLP 1184 (deadlocks; UI modality disagreement; incomplete state tracking), LLP 1252 Slice 2
 

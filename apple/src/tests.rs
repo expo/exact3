@@ -730,3 +730,58 @@ fn styled_selected_with_lists_registry_emits_row_pairs_while_without_lists_emits
         "boot_styled_selected with select_lists must emit row pairs"
     );
 }
+
+#[test]
+fn exact_session_text_accepts_null_empty_utf8_buffer_and_rejects_null_nonempty() {
+    let plan = contract::compile(
+        "component App:\n  state text = \"a\"\n  action edit(v: string):\n    text = v\n  view:\n    input value=text input=edit aria-label=\"Query\"\n",
+    )
+    .unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 902, 390., 700., 17., Box::new(Measured)).unwrap();
+    let rev1 = presented(&mut session);
+    let field = rev1
+        .nodes
+        .iter()
+        .find(|n| n.kind == exact_scene::Kind::Field as u32)
+        .expect("input node");
+    let target = Target {
+        revision: rev1.header.revision,
+        node: field.node,
+        generation: field.generation,
+    };
+    let raw = (&mut session as *mut Session).cast::<c_void>();
+
+    // Clearing a field from Swift passes (nil, 0); must succeed and clear state to "".
+    assert!(unsafe { exact_session_text(raw, &target, ptr::null(), 0) });
+    assert!(unsafe { exact_session_run(raw) });
+    let rev2 = presented(&mut session);
+    let text_after = rev2
+        .texts
+        .iter()
+        .find(|t| t.node == field.node)
+        .map(|t| {
+            let start = t.text_offset as usize;
+            let end = start + t.text_count as usize;
+            std::str::from_utf8(&rev2.utf8[start..end]).unwrap()
+        })
+        .unwrap_or("");
+    assert_eq!(text_after, "");
+
+    // Non-empty length with a null pointer must still be refused loudly.
+    assert!(!unsafe { exact_session_text(raw, &target, ptr::null(), 3) });
+    let mut err_len = 0;
+    let err_ptr = unsafe { exact_session_error(raw, &mut err_len) };
+    let err = unsafe { std::str::from_utf8(slice::from_raw_parts(err_ptr, err_len)).unwrap() };
+    assert!(
+        err.contains("missing UTF-8 bytes"),
+        "unexpected error: {err}"
+    );
+
+    // Direct read helper must also return Ok("") for (null, 0) and Err for (null, >0).
+    assert_eq!(
+        unsafe { crate::captured_session::read(ptr::null(), 0) },
+        Ok("")
+    );
+    assert!(unsafe { crate::captured_session::read(ptr::null(), 1) }.is_err());
+}

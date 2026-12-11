@@ -107,6 +107,10 @@ extension SessionView {
     // Mount and frame views in deterministic document preorder.
     for id in snapshot.all {
       guard let view = views[id], snapshot.node(id) != nil else { continue }
+      if macosHasDialogs && isExternallyHostedAppDialog(self, id) {
+        updateAppScrollExtent(view, snapshot.scrollExtent(id))
+        continue
+      }
       let (targetParent, frame, absOrigin) = placement(id, in: snapshot)
       let snapped = grid.snapRect(frame, origin: absOrigin)
       if view.superview !== targetParent {

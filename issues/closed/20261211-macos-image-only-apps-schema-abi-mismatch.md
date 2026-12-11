@@ -1,9 +1,10 @@
 # macOS image-only apps have a Rust-vs-Swift scene schema and `ExactSceneTextStyle` ABI mismatch (`schema 23` vs `schema 21`)
 
-**Status:** Open
+**Status:** Closed
 **Systems:** host/macos (`src/build.rs`), apple/tool (`src/build/core_product.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Passed `selected.typography || selected.archive_plan.images` to `scene_headers(...)` in `host/macos/src/build.rs` so macOS image-only apps emit `ExactSceneTextStyle` and schema 23 matching the Rust `--cfg exact_typography` flags in `core_product.rs`.
 **Severity:** P0
 **Related:** LLP 1184 (two sources of truth; cross-boundary ABI), LLP 1252 D1, RULES.md P3
 

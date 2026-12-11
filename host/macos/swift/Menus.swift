@@ -135,6 +135,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 /// Native macOS `NSPopover` wrapper fixing the toolbar-button dismiss double-click race (`Trap 27`).
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var popovers: [UInt32: NSPopover] = [:]
+  private var onClose: [UInt32: (UInt32) -> Void] = [:]
   private var lastCloseTime: Double = 0
   private var lastClosedInvoker: UInt32 = 0
 
@@ -144,10 +145,12 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   func show(
     nodeId: UInt32, invokerId: UInt32, contentView: NSView, relativeTo rect: NSRect,
-    of positioningView: NSView, edge: NSRectEdge = .maxY
+    of positioningView: NSView, edge: NSRectEdge = .maxY,
+    onClose closed: ((UInt32) -> Void)? = nil
   ) {
     guard !shouldSuppressReopen(invokerId: invokerId) else { return }
     close(nodeId)
+    contentView.removeFromSuperview()
     let vc = NSViewController()
     vc.view = contentView
     let pop = NSPopover()
@@ -156,11 +159,13 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.contentViewController = vc
     pop.contentSize = contentView.frame.size
     popovers[nodeId] = pop
+    if let closed { onClose[nodeId] = closed }
     lastClosedInvoker = invokerId
     pop.show(relativeTo: rect, of: positioningView, preferredEdge: edge)
   }
 
   func close(_ nodeId: UInt32) {
+    onClose.removeValue(forKey: nodeId)
     if let pop = popovers.removeValue(forKey: nodeId) {
       pop.performClose(nil)
     }
@@ -168,8 +173,12 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   func popoverDidClose(_ notification: Notification) {
     lastCloseTime = CFAbsoluteTimeGetCurrent()
-    if let pop = notification.object as? NSPopover {
-      popovers = popovers.filter { $0.value !== pop }
+    guard let pop = notification.object as? NSPopover else { return }
+    let closedIds = popovers.compactMap { $0.value === pop ? $0.key : nil }
+    for id in closedIds {
+      popovers.removeValue(forKey: id)
+      let cb = onClose.removeValue(forKey: id)
+      cb?(id)
     }
   }
 }

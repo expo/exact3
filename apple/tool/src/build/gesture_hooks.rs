@@ -22,7 +22,7 @@ bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
 bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n\
 bool exact_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
 uint32_t exact_gesture_reorder_step_pointer(void *, uint32_t, uint32_t, double, double, double, const uint64_t *, size_t);\n\
-bool exact_gesture_reorder_step_scroll(void *, double, double, double);\n\
+bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);\n\
 void exact_gesture_reorder_reject_hold(void *, double);\n\
 void exact_gesture_reorder_cancel(void *, double);\n\
 bool exact_gesture_reorder_autoscroll(void *, uint64_t *, uint32_t *, double *);\n\

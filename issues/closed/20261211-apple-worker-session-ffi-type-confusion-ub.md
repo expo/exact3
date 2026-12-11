@@ -1,9 +1,10 @@
 # iOS off-main `WorkerSession` causes FFI type-confusion UB with `<input>`, `app.ibc`, Tier-2 `GlyphTextView`, and `worlds`
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple/tool (`src/build.rs`, `src/build/row_raster.rs`, `src/build/captured_inputs.rs`), apple (`inputs/captured.rs`, `src/ibex_carrier.rs`, `src/tier2_text.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Disqualified off-main `worker_engine_enabled` in `apple/tool/src/build/row_raster.rs` and `apple/tool/src/build.rs` whenever incompatible companion features (`field`, `ibex_carrier`, `tier2`, or `worlds`) are active, and refused bundled `app.ibc` on origin and account-origin products in `apple/tool/src/build.rs` and `apple/tool/src/build/account_origin.rs` so `*mut WorkerSession` and `*mut account_origin::view::View` are never cast to `*mut Session`.
 **Severity:** P0
 **Related:** LLP 1184 (feature-flag and link-unit seams; cross-boundary FFI), LLP 1250.001 D3, LLP 1208 S1, LLP 1186.003 D4, RULES.md P3, P13
 

@@ -90,10 +90,15 @@ final class WorkerCoreTextMeasurer {
     return stops[lo] + (stops[hi] - stops[lo]) * (p - CGFloat(lo))
   }
 
+  private static let whiteSpacePreWrap: UInt32 = 1
+  private static let whiteSpaceNoWrap: UInt32 = 2
+  private static let whiteSpacePreLine: UInt32 = 3
+  private static let whiteSpacePre: UInt32 = 4
+
   private func normalizeWhitespace(_ text: String, _ whitespace: UInt32) -> String {
     guard !text.isEmpty else { return "" }
-    // WhiteSpace discriminants: 0=normal, 1=nowrap, 2=pre, 3=preline, 4=prewrap.
-    if whitespace == 2 || whitespace == 4 {
+    // Matches `kernel/tables/schema.json` WhiteSpace: 0=normal, 1=pre-wrap, 2=nowrap, 3=pre-line, 4=pre.
+    if whitespace == Self.whiteSpacePreWrap || whitespace == Self.whiteSpacePre {
       return text.contains("\r")
         ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(
           of: "\r", with: "\n")
@@ -110,7 +115,7 @@ final class WorkerCoreTextMeasurer {
         }
         prevSpace = true
       } else if u == 0x0A {
-        if whitespace != 3 || prevSpace {
+        if whitespace != Self.whiteSpacePreLine || prevSpace {
           needsCollapse = true
           break
         }
@@ -129,7 +134,7 @@ final class WorkerCoreTextMeasurer {
     for ch in text {
       if ch == "\r" { continue }
       if ch == "\n" {
-        if whitespace == 3 {
+        if whitespace == Self.whiteSpacePreLine {
           if out.last == " " { out.removeLast() }
           out.append("\n")
           inSpace = true
@@ -163,7 +168,10 @@ final class WorkerCoreTextMeasurer {
     guard !runs.isEmpty else { return ExactSceneMetrics(width: 0, height: 0, baseline: 0) }
     let fixedLH: CGFloat? =
       paragraph.strut.line_height_set == 0 ? nil : CGFloat(paragraph.strut.line_height)
-    let clamp = paragraph.whitespace == 1 ? 1 : Int(paragraph.clamp)
+    let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap
+    let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre
+    let clamp = nowrap ? 1 : Int(paragraph.clamp)
+    let measureWidth: Float = preserveNoWrap ? .infinity : width
 
     // Fast single-run cached path (covers >99.9% of list row text).
     if runs.count == 1 {
@@ -206,7 +214,7 @@ final class WorkerCoreTextMeasurer {
           kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
         let line = CTLineCreateWithAttributedString(attrStr)
         let lineW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        if clamp == 1 || !width.isFinite || ceil(lineW) <= CGFloat(width) {
+        if clamp == 1 || !measureWidth.isFinite || ceil(lineW) <= CGFloat(measureWidth) {
           let h = Float(ceil(fixedLH ?? naturalLH))
           let w = Float(ceil(width.isFinite ? min(lineW, CGFloat(width)) : lineW))
           result = ExactSceneMetrics(
@@ -217,7 +225,7 @@ final class WorkerCoreTextMeasurer {
       }
       // Multi-line CoreText framesetter path (pure off-main, handles clamp & fixed lineHeight).
       result = measureMultilineCoreText(
-        text: text, font: ctFont, attrs: attrs, width: width, clamp: clamp, fixedLH: fixedLH,
+        text: text, font: ctFont, attrs: attrs, width: measureWidth, clamp: clamp, fixedLH: fixedLH,
         naturalLH: naturalLH, baseAscender: baseAscender)
       storeCache(cacheKey, result)
       return result
@@ -247,8 +255,8 @@ final class WorkerCoreTextMeasurer {
         combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
     }
     return measureMultilineAttr(
-      combined: combined, width: width, clamp: clamp, fixedLH: fixedLH, naturalLH: maxNaturalLH,
-      baseAscender: maxAscender)
+      combined: combined, width: measureWidth, clamp: clamp, fixedLH: fixedLH,
+      naturalLH: maxNaturalLH, baseAscender: maxAscender)
   }
 
   private func measureMultilineCoreText(

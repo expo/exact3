@@ -79,8 +79,13 @@ pub(super) fn compile_for_build_in(
                 contract::Manifest::read(app),
                 contract::kept_secret_names(app),
             );
-            let account = super::account_origin::select(manifest, &kept, &compiled.plan)
-                .map_err(|why| refusal(source, declaration_range(source, &compiled.map), why))?;
+            let account = super::account_origin::select_in(
+                manifest,
+                &kept,
+                &compiled.plan,
+                app.join("app.ibc").is_file(),
+            )
+            .map_err(|why| refusal(source, declaration_range(source, &compiled.map), why))?;
             let (plan, mut origin) = Origin::select(source, target, compiled, declaration_range)?;
             origin.account = account;
             if qualify || origin.account.is_some() {

@@ -62,6 +62,7 @@ struct PublishedMeta {
     quiet: BTreeMap<u32, (f64, f64)>,
     shown_identity: Option<ShownIdentity>,
     armed_deadline: Option<ArmedDeadline>,
+    kept_bytes: Option<Vec<u8>>,
     url: String,
     error: Option<String>,
     closed: bool,
@@ -70,12 +71,83 @@ struct PublishedMeta {
     publish_seq: u64,
 }
 
+/// Shared clock state between the main thread and worker thread.
+/// Keeps the worker on one monotonic epoch before and after `exact_worker_live_clock`
+/// so switching to `hostNow()` never produces an epoch jump.
+struct SharedClock {
+    now_fn: Option<unsafe extern "C" fn() -> f64>,
+    boot: std::time::Instant,
+    host_origin: Option<f64>,
+    last_ms: f64,
+}
+
+impl SharedClock {
+    fn new() -> Self {
+        Self {
+            now_fn: None,
+            boot: std::time::Instant::now(),
+            host_origin: None,
+            last_ms: 0.0,
+        }
+    }
+
+    fn set_host(&mut self, now: unsafe extern "C" fn() -> f64) {
+        self.now_fn = Some(now);
+        // Align host uptime samples back to the worker's boot epoch so deadlines
+        // scheduled before `exact_worker_live_clock` and wakes after it share one epoch,
+        // unless no samples were taken yet (in which case adopt the host epoch directly).
+        if self.last_ms > 0.0 {
+            let host_now = unsafe { now() };
+            let local_now = self.boot.elapsed().as_secs_f64() * 1000.0;
+            self.host_origin = host_now.is_finite().then_some(host_now - local_now);
+        } else {
+            self.host_origin = None;
+        }
+    }
+
+    fn sample(&mut self) -> f64 {
+        let raw = if let Some(f) = self.now_fn {
+            let host = unsafe { f() };
+            match self.host_origin {
+                Some(origin) => host - origin,
+                None => host,
+            }
+        } else {
+            self.boot.elapsed().as_secs_f64() * 1000.0
+        };
+        let value = if raw.is_finite() {
+            raw.max(self.last_ms)
+        } else {
+            self.last_ms
+        };
+        self.last_ms = value;
+        value
+    }
+
+    fn to_host_ms(&self, engine_ms: f64) -> f64 {
+        match self.host_origin {
+            Some(origin) => engine_ms + origin,
+            None => engine_ms,
+        }
+    }
+
+    fn to_engine_ms(&self, host_ms: f64) -> f64 {
+        match self.host_origin {
+            Some(origin) => host_ms - origin,
+            None => host_ms,
+        }
+    }
+}
+
 /// Worker-owned `Engine` wrapper around `SessionLoader<CoreEngine>`.
 struct WorkerCore {
     loaded: SessionLoader<CoreEngine>,
     meta: Arc<(Mutex<PublishedMeta>, Condvar)>,
     fixtures_rx: Arc<Mutex<Option<Vec<u8>>>>,
-    pending_wake: Arc<Mutex<Option<(ArmedDeadline, f64)>>>,
+    clock: Arc<Mutex<SharedClock>>,
+    pending_wakes: Arc<Mutex<VecDeque<(ArmedDeadline, f64)>>>,
+    pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>>,
+    pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
     live_scroll_nodes: Vec<u32>,
     live_exchanges: BTreeMap<Ticket, Exchange>,
 }
@@ -84,6 +156,7 @@ impl WorkerCore {
     fn refresh_meta(&mut self) {
         let shown = self.loaded.engine.shown_identity();
         let armed = self.loaded.engine.armed_deadline();
+        let kept = self.loaded.take_kept();
         let url = self.loaded.url();
         let mut quiet = BTreeMap::new();
         for &node in &self.live_scroll_nodes {
@@ -94,8 +167,18 @@ impl WorkerCore {
         let mut m = self.meta.0.lock().unwrap();
         m.shown_identity = Some(shown);
         m.armed_deadline = armed;
+        if let Some(bytes) = kept {
+            m.kept_bytes = Some(bytes);
+        }
         m.url = url;
         m.quiet = quiet;
+    }
+
+    fn advance_loader_clock(&mut self) {
+        let now = self.clock.lock().unwrap().sample();
+        if now.is_finite() && now >= 0.0 {
+            self.loaded.set_now(now as u64);
+        }
     }
 
     fn apply_pending_fixtures(&mut self) {
@@ -105,11 +188,37 @@ impl WorkerCore {
             if let Ok(rows) = parse_fixture_rows(text) {
                 if let Ok(faults) = Faults::new(rows) {
                     self.loaded.faults = faults;
-                    self.loaded.settle(0);
-                    // Re-open "/" only if there were no active requests answered by settle(),
-                    // or let settle() complete the pending fetches cleanly.
+                    let now = self.loaded.now();
+                    self.loaded.settle(now);
                 }
             }
+        }
+    }
+
+    fn post_event(&mut self, event: Event) -> Verdict {
+        self.apply_pending_fixtures();
+        self.advance_loader_clock();
+        match event {
+            Event::Clock { by_ms: None } => {
+                if let Some((arm, now_ms)) = self.pending_wakes.lock().unwrap().pop_front() {
+                    return self.loaded.engine.post_deadline(arm, now_ms);
+                }
+                return Verdict::Dropped;
+            }
+            Event::Shown {
+                revision,
+                generation,
+                input,
+            } => {
+                let Some(identity) = self.pending_shown.lock().unwrap().pop_front() else {
+                    return Verdict::WrongSession;
+                };
+                return self
+                    .loaded
+                    .engine
+                    .post_shown(identity, revision, generation, *input);
+            }
+            other => self.loaded.post(other),
         }
     }
 
@@ -168,32 +277,25 @@ impl Engine for WorkerCore {
     }
 
     fn post(&mut self, event: Event) -> Verdict {
-        self.apply_pending_fixtures();
-        if let Some((arm, now_ms)) = self.pending_wake.lock().unwrap().take() {
-            let _ = self.loaded.engine.post_deadline(arm, now_ms);
-            if matches!(event, Event::Clock { by_ms: Some(0.0) }) {
-                return Verdict::Queued;
-            }
-        }
-        self.loaded.post(event)
+        let v = self.post_event(event);
+        self.refresh_meta();
+        v
     }
 
     fn post_worker(&mut self, event: Event, _arrival: Option<Arrival>) -> Result<Verdict, Event> {
-        self.apply_pending_fixtures();
-        if let Some((arm, now_ms)) = self.pending_wake.lock().unwrap().take() {
-            let _ = self.loaded.engine.post_deadline(arm, now_ms);
-            if matches!(event, Event::Clock { by_ms: Some(0.0) }) {
-                return Ok(Verdict::Queued);
-            }
-        }
-        Ok(self.loaded.post(event))
+        let v = self.post_event(event);
+        self.refresh_meta();
+        Ok(v)
     }
 
     fn run(&mut self) -> Verdict {
         self.apply_pending_fixtures();
+        self.advance_loader_clock();
         let v = self.loaded.run();
-        self.loaded.settle(0);
+        let now = self.loaded.now();
+        self.loaded.settle(now);
         self.loaded.forget_turns(self.loaded.next_turn_index());
+        self.refresh_meta();
         v
     }
 
@@ -203,36 +305,53 @@ impl Engine for WorkerCore {
     }
 
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict {
+        self.advance_loader_clock();
         let Some(exchange) = self.live_exchanges.remove(&capability.ticket) else {
             return Verdict::Dropped;
         };
         let v = self.loaded.deliver(&exchange, reply);
-        self.loaded.settle(0);
+        let now = self.loaded.now();
+        self.loaded.settle(now);
+        self.refresh_meta();
         v
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
         self.apply_pending_fixtures();
+        self.advance_loader_clock();
         let v = self.loaded.resize(viewport);
-        self.loaded.settle(0);
+        let now = self.loaded.now();
+        self.loaded.settle(now);
+        self.refresh_meta();
         v
     }
 
     fn acknowledge(&mut self, a: Acknowledgement) -> Verdict {
-        self.loaded.acknowledge(a)
+        let v = self.loaded.acknowledge(a);
+        self.refresh_meta();
+        v
     }
 
     fn refuse(&mut self, a: Acknowledgement) -> Verdict {
-        self.loaded.refuse(a)
+        let v = self.loaded.refuse(a);
+        self.refresh_meta();
+        v
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
         self.apply_pending_fixtures();
-        let res = self.loaded.open(url);
+        self.advance_loader_clock();
+        let kept_seed = self.pending_kept_seed.lock().unwrap().take();
+        let res = match kept_seed {
+            Some(bytes) => self.loaded.open_kept(url, &bytes),
+            None => self.loaded.open(url),
+        };
         if res.is_ok() {
-            self.loaded.settle(0);
+            let now = self.loaded.now();
+            self.loaded.settle(now);
             self.loaded.forget_turns(self.loaded.next_turn_index());
         }
+        self.refresh_meta();
         res
     }
 
@@ -240,19 +359,35 @@ impl Engine for WorkerCore {
         let rev = self.loaded.take_revision()?;
         if let Some(ref r) = rev {
             self.record_scroll_nodes_from(r);
-            self.refresh_meta();
         }
+        self.refresh_meta();
         Ok(rev)
     }
 
     fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
-        // Apply any fixtures installed right after create() before draining work;
-        // do not drop live fetches before fixtures arrive (settled on next open/turn).
         self.apply_pending_fixtures();
-        Vec::new()
+        self.advance_loader_clock();
+        let mut out = Vec::new();
+        for work in self.loaded.take_work() {
+            let info = work.capability.info();
+            let ticket = info.ticket;
+            self.live_exchanges.insert(ticket, work.capability);
+            out.push(Work {
+                capability: WorkerCapability { ticket, info },
+                target: work.target,
+                method: work.method,
+                url: work.url,
+                headers: work.headers,
+                body: work.body,
+                forced: work.forced,
+                cacheable: work.cacheable,
+            });
+        }
+        out
     }
 
     fn take_cancelled(&mut self) -> Vec<Ticket> {
+        self.advance_loader_clock();
         let cancelled = self.loaded.take_cancelled();
         for t in &cancelled {
             self.live_exchanges.remove(t);
@@ -282,8 +417,10 @@ pub struct WorkerSession {
     worker: Option<Worker<WorkerCore>>,
     meta: Arc<(Mutex<PublishedMeta>, Condvar)>,
     fixtures_rx: Arc<Mutex<Option<Vec<u8>>>>,
-    clock_now: Arc<Mutex<Option<unsafe extern "C" fn() -> f64>>>,
-    pending_wake: Arc<Mutex<Option<(ArmedDeadline, f64)>>>,
+    clock: Arc<Mutex<SharedClock>>,
+    pending_wakes: Arc<Mutex<VecDeque<(ArmedDeadline, f64)>>>,
+    pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>>,
+    pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
     output: String,
     error: String,
     work_queue: VecDeque<Work<WorkerCapability>>,
@@ -299,8 +436,10 @@ impl WorkerSession {
             worker: None,
             meta: Arc::new((Mutex::new(PublishedMeta::default()), Condvar::new())),
             fixtures_rx: Arc::new(Mutex::new(None)),
-            clock_now: Arc::new(Mutex::new(None)),
-            pending_wake: Arc::new(Mutex::new(None)),
+            clock: Arc::new(Mutex::new(SharedClock::new())),
+            pending_wakes: Arc::new(Mutex::new(VecDeque::new())),
+            pending_shown: Arc::new(Mutex::new(VecDeque::new())),
+            pending_kept_seed: Arc::new(Mutex::new(None)),
             output: String::new(),
             error,
             work_queue: VecDeque::new(),
@@ -318,13 +457,19 @@ impl WorkerSession {
     ) -> Self {
         let meta = Arc::new((Mutex::new(PublishedMeta::default()), Condvar::new()));
         let fixtures_rx: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
-        let clock_now: Arc<Mutex<Option<unsafe extern "C" fn() -> f64>>> =
-            Arc::new(Mutex::new(None));
-        let pending_wake: Arc<Mutex<Option<(ArmedDeadline, f64)>>> = Arc::new(Mutex::new(None));
+        let clock = Arc::new(Mutex::new(SharedClock::new()));
+        let pending_wakes: Arc<Mutex<VecDeque<(ArmedDeadline, f64)>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+        let pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+        let pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
         let meta_construct = meta.clone();
         let fixtures_construct = fixtures_rx.clone();
-        let clock_construct = clock_now.clone();
-        let wake_construct = pending_wake.clone();
+        let clock_construct = clock.clone();
+        let clock_core = clock.clone();
+        let wakes_construct = pending_wakes.clone();
+        let shown_construct = pending_shown.clone();
+        let kept_construct = pending_kept_seed.clone();
         let meta_wake = meta.clone();
 
         let started = Worker::start(
@@ -341,14 +486,8 @@ impl WorkerSession {
                 }
                 let engine = match construct() {
                     Ok(mut e) => {
-                        let boot = std::time::Instant::now();
-                        let _ = e.live_clock(Box::new(move || {
-                            if let Some(f) = *clock_construct.lock().unwrap() {
-                                unsafe { f() }
-                            } else {
-                                boot.elapsed().as_secs_f64() * 1000.0
-                            }
-                        }));
+                        let _ = e
+                            .live_clock(Box::new(move || clock_construct.lock().unwrap().sample()));
                         e
                     }
                     Err(err) => {
@@ -381,7 +520,10 @@ impl WorkerSession {
                     loaded,
                     meta: meta_construct.clone(),
                     fixtures_rx: fixtures_construct,
-                    pending_wake: wake_construct,
+                    clock: clock_core,
+                    pending_wakes: wakes_construct,
+                    pending_shown: shown_construct,
+                    pending_kept_seed: kept_construct,
                     live_scroll_nodes: Vec::new(),
                     live_exchanges: BTreeMap::new(),
                 };
@@ -411,8 +553,10 @@ impl WorkerSession {
                 worker: Some(worker),
                 meta,
                 fixtures_rx,
-                clock_now,
-                pending_wake,
+                clock,
+                pending_wakes,
+                pending_shown,
+                pending_kept_seed,
                 output: String::new(),
                 error: String::new(),
                 work_queue: VecDeque::new(),
@@ -500,6 +644,17 @@ impl WorkerSession {
         }
         for n in published.notifications {
             match n {
+                Notification::Verdict { verdict, .. } => match verdict {
+                    Verdict::Accepted
+                    | Verdict::Queued
+                    | Verdict::Idle
+                    | Verdict::Dropped
+                    | Verdict::StaleGeneration
+                    | Verdict::OwnerGone => {}
+                    v => {
+                        self.error = format!("worker turn {v:?}");
+                    }
+                },
                 Notification::Opened { result: Err(r), .. } => {
                     self.error = format!("open refused: {r:?}");
                 }
@@ -1022,7 +1177,7 @@ pub unsafe extern "C" fn exact_worker_shown_identity(raw: *mut c_void) -> *mut S
 pub unsafe extern "C" fn exact_worker_press(
     raw: *mut c_void,
     target: *const Target,
-    _identity: *const ShownIdentity,
+    identity: *const ShownIdentity,
     queued: *mut bool,
 ) -> bool {
     let s = &mut *raw.cast::<WorkerSession>();
@@ -1032,19 +1187,34 @@ pub unsafe extern "C" fn exact_worker_press(
     let Some(ref worker) = s.worker else {
         return false;
     };
+    let shown = if !identity.is_null() {
+        *identity
+    } else if let Some(id) = s.meta.0.lock().unwrap().shown_identity {
+        id
+    } else {
+        s.error = "missing shown identity; query shown_identity first".into();
+        return false;
+    };
     let t = *target;
     let ev = Event::Shown {
         revision: t.revision,
         generation: t.generation,
         input: Box::new(Event::Press { node: t.node }),
     };
-    if worker.post_reserving_slot(ev).is_ok() {
-        if !queued.is_null() {
-            *queued = true;
+    let mut shown_q = s.pending_shown.lock().unwrap();
+    shown_q.push_back(shown);
+    match worker.post_reserving_slot(ev) {
+        Ok(_) => {
+            drop(shown_q);
+            if !queued.is_null() {
+                *queued = true;
+            }
+            true
         }
-        true
-    } else {
-        false
+        Err(_) => {
+            shown_q.pop_back();
+            false
+        }
     }
 }
 
@@ -1052,7 +1222,7 @@ pub unsafe extern "C" fn exact_worker_press(
 pub unsafe extern "C" fn exact_worker_text(
     raw: *mut c_void,
     target: *const Target,
-    _identity: *const ShownIdentity,
+    identity: *const ShownIdentity,
     bytes: *const u8,
     len: usize,
     queued: *mut bool,
@@ -1075,6 +1245,14 @@ pub unsafe extern "C" fn exact_worker_text(
     let Ok(text) = core::str::from_utf8(slice) else {
         return false;
     };
+    let shown = if !identity.is_null() {
+        *identity
+    } else if let Some(id) = s.meta.0.lock().unwrap().shown_identity {
+        id
+    } else {
+        s.error = "missing shown identity; query shown_identity first".into();
+        return false;
+    };
     let t = *target;
     let ev = Event::Shown {
         revision: t.revision,
@@ -1084,13 +1262,20 @@ pub unsafe extern "C" fn exact_worker_text(
             text: text.into(),
         }),
     };
-    if worker.post_reserving_slot(ev).is_ok() {
-        if !queued.is_null() {
-            *queued = true;
+    let mut shown_q = s.pending_shown.lock().unwrap();
+    shown_q.push_back(shown);
+    match worker.post_reserving_slot(ev) {
+        Ok(_) => {
+            drop(shown_q);
+            if !queued.is_null() {
+                *queued = true;
+            }
+            true
         }
-        true
-    } else {
-        false
+        Err(_) => {
+            shown_q.pop_back();
+            false
+        }
     }
 }
 
@@ -1138,135 +1323,10 @@ pub unsafe extern "C" fn exact_worker_free(raw: *mut c_void) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_carrier_poll(
-    raw: *mut c_void,
-    context: *mut c_void,
-    _start: extern "C" fn(*mut c_void, *mut c_void),
-    abort: extern "C" fn(*mut c_void, u64),
-) {
-    let s = &mut *raw.cast::<WorkerSession>();
-    while let Some(ticket) = s.cancelled_queue.pop_front() {
-        abort(context, ticket);
-    }
-    // Note: Carrier.swift expects `Work<Exchange>` pointers for `exact_carrier_release` /
-    // `exact_carrier_url` etc., whereas `WorkerCore` keeps `!Send` `Exchange`s on the worker
-    // thread. Drop queued `WorkerCapability` requests cleanly instead of passing a mismatched
-    // `Work<WorkerCapability>` pointer to `exact_carrier_release`!
-    s.work_queue.clear();
-}
+#[path = "worker_carrier.rs"]
+mod carrier_ffi;
+pub use carrier_ffi::*;
 
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_carrier_deliver(
-    raw: *mut c_void,
-    request: *const c_void,
-    reply: *mut c_void,
-    len: *mut usize,
-) -> *const u8 {
-    let s = &mut *raw.cast::<WorkerSession>();
-    let reply = *Box::from_raw(reply.cast::<Reply>());
-    let req = &*request.cast::<Work<WorkerCapability>>();
-    let value = match &s.worker {
-        Some(w) => format!("{:?}", w.deliver(req.capability.clone(), reply)),
-        None => "Ended".into(),
-    };
-    s.output = value;
-    *len = s.output.len();
-    s.output.as_ptr()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_carrier_open_kept(
-    raw: *mut c_void,
-    url: *const u8,
-    url_len: usize,
-    _kept: *const u8,
-    _kept_len: usize,
-) -> bool {
-    exact_worker_open(raw, url, url_len)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_carrier_take_kept(
-    _raw: *mut c_void,
-    len: *mut usize,
-) -> *const u8 {
-    *len = 0;
-    ptr::null()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_identifiers(
-    _raw: *mut c_void,
-    _cursor: *mut c_void,
-    _ctx: *mut c_void,
-    _receive: extern "C" fn(*mut c_void, u32, u32, *const u8, usize),
-) -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_live_clock(
-    raw: *mut c_void,
-    now: unsafe extern "C" fn() -> f64,
-) -> bool {
-    if raw.is_null() {
-        return false;
-    }
-    let s = &mut *raw.cast::<WorkerSession>();
-    *s.clock_now.lock().unwrap() = Some(now);
-    true
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_deadline(
-    raw: *mut c_void,
-    now: f64,
-    when: *mut f64,
-    leeway: *mut f64,
-    out_arm: *mut *mut ArmedDeadline,
-) -> bool {
-    let s = &*raw.cast::<WorkerSession>();
-    let m = s.meta.0.lock().unwrap();
-    let Some(arm) = m.armed_deadline else {
-        return false;
-    };
-    let Some((at, tol)) = crate::entries::arm(Some(arm.time), now) else {
-        return false;
-    };
-    if !when.is_null() {
-        *when = at;
-    }
-    if !leeway.is_null() {
-        *leeway = tol;
-    }
-    if !out_arm.is_null() {
-        *out_arm = Box::into_raw(Box::new(arm));
-    }
-    true
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_wake(
-    raw: *mut c_void,
-    arm: *const ArmedDeadline,
-    now: f64,
-    ran: *mut bool,
-) -> bool {
-    let s = &mut *raw.cast::<WorkerSession>();
-    if !ran.is_null() {
-        *ran = false;
-    }
-    if arm.is_null() {
-        return true;
-    }
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
-    *s.pending_wake.lock().unwrap() = Some((*arm, now));
-    let _ = worker.post_reserving_slot(Event::Clock { by_ms: Some(0.0) });
-    if !ran.is_null() {
-        *ran = true;
-    }
-    true
-}
+#[cfg(all(test, not(feature = "shown-archive"), not(exact_core_product)))]
+#[path = "worker_tests.rs"]
+mod worker_tests;

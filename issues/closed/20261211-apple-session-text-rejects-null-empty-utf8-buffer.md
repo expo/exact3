@@ -1,9 +1,10 @@
 # Apple `exact_session_text` and `read()` reject `(NULL, 0)` from Swift empty strings, breaking field clearing
 
-**Status:** Open
+**Status:** Closed
 **Systems:** apple (`src/lib.rs`, `src/captured_session.rs`, `inputs/captured.rs`, `images/src/entries.rs`, `canvas/session.rs`, `swift/Field.swift`, `tool/src/build/swift_hooks.rs`), host/macos (`src/links.rs`)
 **Author:** audit
 **Date:** 2026-12-11
+**Resolution:** Updated `apple/src/lib.rs` `read()` to return `Ok("")` whenever `len == 0` before checking `bytes.is_null()`, fixing `(NULL, 0)` handling across `exact_session_text`, `captured_session::read`, `apple/inputs`, `apple/images`, `apple/canvas`, and macOS field clearing, while continuing to refuse `(NULL, len > 0)`.
 **Severity:** P0
 **Related:** LLP 1184 (cross-boundary FFI; asymmetric pairs), LLP 1172.015, LLP 1245.000 S2, RULES.md P11
 

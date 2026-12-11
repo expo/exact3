@@ -8,5 +8,9 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+gestures = ["exact-apple-images/gestures"]
+ibex-carrier = ["exact-apple-images/ibex-carrier"]
+
 [dependencies]
 exact-apple-images = { path = "../images", features = ["reports"] }
