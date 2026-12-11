@@ -311,7 +311,7 @@ extension SessionView {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
           let role = snapshot.role(aid)
-          #if BUTTON
+          #if BUTTON || SELECT_CONTROL
             if v is UIButton { touched.insert(aid) }
           #endif
           if role != .none && role != .list && role != .listitem,

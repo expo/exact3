@@ -992,10 +992,10 @@ impl SwiftHooks {
                 "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n",
             );
         }
-        if self.typography && (self.button || self.field) {
+        if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.
             let owners: Vec<_> = [
-                (self.button, "UIButton"),
+                (self.button || self.select_control, "UIButton"),
                 (self.field, "UITextField"),
                 (self.field && self.textarea, "UITextView"),
             ]
@@ -1019,7 +1019,7 @@ impl SwiftHooks {
         }
         if self.select_control {
             let deliver = if self.captured_shown || self.canvas_field_events {
-                "guard let shown = snapshot?.shown(target) else { return }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true) }"
+                "guard let shown = snapshot.shown(target) else { return }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true) }"
             } else {
                 "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted()"
             };

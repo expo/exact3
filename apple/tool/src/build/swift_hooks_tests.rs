@@ -47,6 +47,25 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     })
     .unwrap();
     assert!(both.contains("view is UIButton || view is UITextField"));
+    let select_only = hook(SwiftHooks {
+        select_control: true,
+        ..typography()
+    })
+    .unwrap();
+    assert!(select_only.contains("view is UIButton") && !select_only.contains("UITextField"));
+
+    let mut shown_select = String::new();
+    SwiftHooks {
+        select_control: true,
+        captured_shown: true,
+        ..SwiftHooks::default()
+    }
+    .emit_host_hooks(&mut shown_select);
+    assert!(
+        shown_select.contains("guard let shown = snapshot.shown(target) else"),
+        "deliverSelectValue unwraps snapshot first and must not optional-chain snapshot?.shown"
+    );
+    assert!(!shown_select.contains("snapshot?.shown(target)"));
 }
 
 #[test]

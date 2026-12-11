@@ -237,6 +237,7 @@ pub(super) fn compile_and_link(
             ),
             (ctx.heading, "HEADING"),
             (ctx.button, "BUTTON"),
+            (ctx.select_control, "SELECT_CONTROL"),
             (ctx.field, "FIELD"),
             (ctx.field_policy, "FIELD_POLICY"),
             (ctx.field_input, "FIELD_INPUT"),

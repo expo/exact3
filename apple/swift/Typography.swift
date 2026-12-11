@@ -76,7 +76,7 @@ final class TypographyLabel: UILabel, TypographyApplied {
   override func didMoveToSuperview() {
     super.didMoveToSuperview()
     var selfDrawing = false
-    #if BUTTON || FIELD
+    #if BUTTON || FIELD || SELECT_CONTROL
       var at = superview
       while let view = at {
         if drawsItsOwnText(view) { (selfDrawing, at) = (true, nil) } else { at = view.superview }
