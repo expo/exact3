@@ -381,14 +381,24 @@ fn compare(
     if pa.digest != pb.digest {
         return differ(Section::Emitted, &pa.digest, &pb.digest);
     }
-    if pa.capabilities != pb.capabilities {
-        let unlike = pa
-            .capabilities
-            .iter()
-            .zip(&pb.capabilities)
-            .find(|(x, y)| x != y);
-        let name = unlike.map_or("", |(x, _)| x.0).to_string();
-        return differ(Section::Capability(name), &"one state", &"another state");
+    // Saves list capabilities by name and omit those with empty state.
+    let (a, b) = (&pa.capabilities, &pb.capabilities);
+    let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (left, right) = (a.get(i), b.get(i));
+    if let Some(name) = left.into_iter().chain(right).map(|c| c.0).min() {
+        let (a, b) = match (left, right) {
+            (Some((nx, x)), Some((ny, y))) if nx == ny => {
+                let index = x.iter().zip(*y).take_while(|(a, b)| a == b).count();
+                let byte = |bytes: &[u8]| match bytes.get(index) {
+                    Some(value) => format!("byte {index} = {value:#04x}"),
+                    None => format!("end at byte {index}"),
+                };
+                (byte(x), byte(y))
+            }
+            (Some(x), _) if x.0 == name => ("present".into(), "absent".into()),
+            _ => ("absent".into(), "present".into()),
+        };
+        return Ok(Some(Difference::at(Section::Capability(name.into()), a, b)));
     }
     Ok(None)
 }

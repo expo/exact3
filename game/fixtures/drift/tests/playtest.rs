@@ -10,6 +10,43 @@ use exact_game_playtest::{handle_json_line, NoopAdapter, PlaytestSession};
 use serde_json::{json, Value};
 
 #[test]
+fn seeded_lost_drag_names_the_capability_and_which_run_kept_it() {
+    use exact_game_core::{Player, PointerPhase, ViewId};
+
+    let mut session =
+        PlaytestSession::<Drift, _>::new(Args::default(), SEED, IDENTITY, NoopAdapter).unwrap();
+    session.save_checkpoint("root").unwrap();
+    let mut record = |cancel_drag| {
+        session.restore_checkpoint("root").unwrap();
+        let mut pointer = |view, phase| {
+            session
+                .pointer(Player(0), ViewId(view), phase, 2.0, 3.0, [64, 64], 1.0)
+                .unwrap();
+        };
+        pointer(0, PointerPhase::Down);
+        if cancel_drag {
+            pointer(1, PointerPhase::Down);
+            pointer(1, PointerPhase::Up);
+        }
+        session.step(1).unwrap();
+        session.export_capsule_bytes().unwrap()
+    };
+    let (held, lost) = (record(false), record(true));
+    for (a, b, expected) in [
+        (&held, &lost, "present against absent"),
+        (&lost, &held, "absent against present"),
+    ] {
+        let diff = session.compare_capsule_bytes(a, b).unwrap();
+        assert_eq!(diff.first_divergence_tick, Some(0));
+        let detail = diff.detail.unwrap();
+        assert!(
+            detail.contains("drift.drag") && detail.contains(expected),
+            "{detail}"
+        );
+    }
+}
+
+#[test]
 fn seeded_pointer_anchor_reports_both_positions_for_an_ignored_player() {
     use exact_game_core::{Player, PointerPhase, ViewId};
 
