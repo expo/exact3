@@ -232,22 +232,26 @@ impl<'a> Walk<'a> {
         match e {
             Expr::Ident(n, at) if !bound.contains(&n.as_str()) => {
                 if let Some(d) = self.derives.get(n.as_str()).copied() {
-                    if !self.dependencies[n.as_str()]
-                        .iter()
-                        .any(|n| written.contains_key(n))
-                    {
-                        return;
-                    }
                     #[cfg(test)]
                     if self.fault == Fault::DeriveChain && !path.is_empty() {
                         return;
                     }
                     let at = site.or(Some(*at));
-                    if self
-                        .derived
-                        .iter()
-                        .any(|(n, f, s, g)| *n == d.name && *f == field && *s == at && g == guard)
-                    {
+                    let slots = &self.dependencies[n.as_str()];
+                    let writes = || slots.iter().filter_map(|n| written.get(n)).flatten();
+                    if writes().next().is_none() {
+                        return;
+                    }
+                    // Nested guards can only exclude more writes. Reuse a read
+                    // when all writes to its dependencies are equally possible.
+                    let same = |g: &Guard| {
+                        g == guard
+                            || writes()
+                                .all(|w| exclusive(&w.guard, g) == exclusive(&w.guard, guard))
+                    };
+                    if self.derived.iter().any(|(name, f, s, g)| {
+                        *name == d.name && *f == field && *s == at && same(g)
+                    }) {
                         return;
                     }
                     self.derived.push((&d.name, field, at, guard.clone()));
@@ -659,16 +663,9 @@ mod tests {
             let src = std::fs::read_to_string(root.join(fixture)).unwrap();
             let file = contract_syntax::parse(&src).unwrap();
             let expanded = contract_syntax::expand(&file).unwrap();
-            assert_eq!(
-                !check_with(&file, &expanded, Fault::None).is_empty(),
-                stale,
-                "{fixture}"
-            );
-            assert_ne!(
-                !check_with(&file, &expanded, fault).is_empty(),
-                stale,
-                "seed survived: {fixture}"
-            );
+            let refuses = |fault| !check_with(&file, &expanded, fault).is_empty();
+            assert_eq!(refuses(Fault::None), stale, "{fixture}");
+            assert_ne!(refuses(fault), stale, "seed survived: {fixture}");
         }
     }
 }
