@@ -479,6 +479,32 @@ pub unsafe extern "C" fn exact_world_key_usage(
     session.action(code, down, timestamp_s)
 }
 
+/// Whether the mount has opened and requested controller input.
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_wants_gamepad(handle: *mut ExactWorldHandle) -> bool {
+    (unsafe { handle.as_ref() })
+        .and_then(ExactWorldHandle::live_session)
+        .is_some_and(WorldSession::wants_gamepad)
+}
+
+/// Enqueues one controller's departure, in order with its samples.
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_gamepad_left(
+    handle: *mut ExactWorldHandle,
+    pad: u32,
+    timestamp_s: f64,
+) -> bool {
+    (unsafe { handle.as_ref() })
+        .and_then(ExactWorldHandle::live_session)
+        .is_some_and(|session| session.gamepad_left(pad, timestamp_s))
+}
+
 /// Forwards a gamepad button press/release (`button` in `0..=16`, `LLP 1226.002 D3`).
 ///
 /// # Safety

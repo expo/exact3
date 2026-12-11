@@ -2,8 +2,9 @@
 
 use exact_apple_world::ffi::{
     exact_world_close, exact_world_frame_count, exact_world_gamepad_axis,
-    exact_world_gamepad_button, exact_world_key_usage, exact_world_set_pressure,
-    exact_world_set_safe_area, exact_world_take_record, hid_usage_to_w3c_code, ExactWorldHandle,
+    exact_world_gamepad_button, exact_world_gamepad_left, exact_world_key_usage,
+    exact_world_set_pressure, exact_world_set_safe_area, exact_world_take_record,
+    exact_world_wants_gamepad, hid_usage_to_w3c_code, ExactWorldHandle,
 };
 use exact_apple_world::{
     AppleDeviceEvent, AppleWindow, RenderedWorld, Sides, WorldSession, WorldSurface,
@@ -150,12 +151,11 @@ fn c_abi_hid_usage_pressure_validation_and_safe_area_updates() {
         assert!(exact_world_key_usage(handle, 0x08, true, 1.0));
         assert!(exact_world_key_usage(handle, 0x08, false, 1.1));
         assert!(!exact_world_key_usage(handle, 0xFFFF, true, 1.2));
-        assert!(exact_world_gamepad_button(handle, 0, 0, true, 1.3));
-        assert!(exact_world_gamepad_button(handle, 0, 0, false, 1.4));
-        assert!(!exact_world_gamepad_button(handle, 0, 17, true, 1.5));
-        assert!(exact_world_gamepad_axis(handle, 0, 0, 0.75, 1.6));
-        assert!(!exact_world_gamepad_axis(handle, 0, 6, 0.5, 1.7));
-        assert!(!exact_world_gamepad_axis(handle, 0, 0, f32::NAN, 1.8));
+        assert!(!exact_world_wants_gamepad(handle));
+        assert!(!exact_world_gamepad_left(handle, 0, 1.3));
+        assert!(!exact_world_gamepad_button(handle, 0, 0, true, 1.3));
+        assert!(!exact_world_gamepad_button(handle, 0, 0, false, 1.4));
+        assert!(!exact_world_gamepad_axis(handle, 0, 0, 0.75, 1.6));
     }
 
     unsafe { exact_world_close(handle) };
@@ -331,4 +331,77 @@ fn safe_area_insets_reach_world_view_facts_and_survive_resize() {
     assert!(session.resize([844, 390], 2.0));
     assert_eq!(session.safe_area(), [47.0, 0.0, 34.0, 0.0]);
     session.close();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn greybox_controller_disconnect_releases_only_its_controls_through_the_c_abi() {
+    use exact_apple_world::{ffi::mount_in, WorldRow};
+    use exact_game_core::InputKind;
+
+    struct Controls;
+    impl WorldSurface for Controls {
+        fn command_topic(&self) -> &str {
+            "controls"
+        }
+
+        fn record(&mut self, sim: &Sim) -> Option<String> {
+            let (mut jump, mut act, mut moving) = (false, false, false);
+            for event in sim.holding() {
+                match event.kind {
+                    InputKind::Pressed(name) if name == "jump" => jump = true,
+                    InputKind::Pressed(name) if name == "act" => act = true,
+                    InputKind::Axis(name, axis) if name == "move" => moving = axis != [0.0; 2],
+                    _ => {}
+                }
+            }
+            Some(format!(
+                r#"{{"jump":{jump},"act":{act},"moving":{moving}}}"#
+            ))
+        }
+    }
+
+    let row = WorldRow {
+        surface: "greybox",
+        make: |_, kept, at, sides| {
+            let hosted = exact_game_greybox::hosted_from_args("{}", None)?;
+            RenderedWorld::from_hosted_with_surface(hosted, Controls, sides, kept, at)
+        },
+    };
+    // SAFETY: No layer, store or callback is retained. The handle is closed once.
+    unsafe {
+        let handle = mount_in(
+            &[row],
+            Some("greybox"),
+            None,
+            std::ptr::null_mut(),
+            [320, 240],
+            1.,
+            0,
+            None,
+            None,
+        );
+        assert!(!handle.is_null());
+        until(|| exact_world_wants_gamepad(handle).then_some(())).expect("Grey Box accepts pads");
+        let expect = |wanted: &str| {
+            until(|| take_record(handle).filter(|s| s == wanted))
+                .unwrap_or_else(|| panic!("expected {wanted}"));
+        };
+        assert!(!exact_world_gamepad_button(handle, 0, 17, true, 1.5));
+        assert!(!exact_world_gamepad_axis(handle, 0, 6, 0.5, 1.7));
+        assert!(!exact_world_gamepad_axis(handle, 0, 0, f32::NAN, 1.8));
+        assert!(exact_world_gamepad_button(handle, 7, 0, true, 0.));
+        assert!(exact_world_gamepad_axis(handle, 7, 0, 1., 0.));
+        assert!(exact_world_gamepad_button(handle, 8, 0, true, 0.));
+        assert!(exact_world_key_usage(handle, 0x08, true, 0.));
+        expect(r#"{"jump":true,"act":true,"moving":true}"#);
+        assert!(exact_world_gamepad_left(handle, 7, 0.));
+        expect(r#"{"jump":true,"act":true,"moving":false}"#);
+        assert!(exact_world_gamepad_left(handle, 8, 0.));
+        expect(r#"{"jump":false,"act":true,"moving":false}"#);
+        assert!(exact_world_gamepad_button(handle, 7, 0, true, 0.));
+        assert!(exact_world_key_usage(handle, 0x08, false, 0.));
+        expect(r#"{"jump":true,"act":false,"moving":false}"#);
+        exact_world_close(handle);
+    }
 }

@@ -360,6 +360,7 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
             "{}: unexpected refusal on Metal mount",
             spec.name
         );
+        assert_eq!(session.wants_gamepad(), spec.name == "greybox");
         if spec.name == "greybox" {
             let record = session.take_record().unwrap_or_default();
             assert!(

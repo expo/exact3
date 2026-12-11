@@ -94,6 +94,7 @@ pub type AudioSlot = Arc<Mutex<Option<Arc<dyn exact_game_host::AudioPull>>>>;
 /// A session's side channels, handed to a registered world's constructor.
 #[derive(Clone)]
 pub struct Sides {
+    status: Arc<Status>,
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
     pub audio: AudioSlot,
@@ -115,6 +116,7 @@ pub struct Sides {
 impl Sides {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            status: Arc::default(),
             anchors: Arc::default(),
             haptics: Arc::default(),
             audio: Arc::default(),
@@ -308,6 +310,10 @@ fn run<D, H, M>(
     match Mount::open(host, device, notices, launch) {
         Ok(Some(mut mount)) => {
             status.ready.store(true, Ordering::SeqCst);
+            // The view may already have drained construction wakes, before input was ready.
+            if status.wants_gamepad.load(Ordering::SeqCst) {
+                wake();
+            }
             // A failed turn reaches the host as a refusal before the mount closes.
             if let Err(failed) = mount.run(REST_BOUND) {
                 status.report_terminal_fault(&failed.why.0);
@@ -517,7 +523,7 @@ impl WorldSession {
         let initial_pixels = facts.pixels().map_err(|why| why.0)?;
         let initial_view_state = (initial_pixels, facts.scale, sanitize_safe_area(facts.safe));
         let clocks = AppleClocks::new();
-        let status = Arc::new(Status::default());
+        let status = sides.status;
         status.set_fault_sink(sides.fault_sink.clone());
         let (handle, notices) = channel::<AppleDeviceEvent, AppleWindow>();
         let shared = status.clone();
@@ -836,32 +842,41 @@ impl WorldSession {
         self.handle().pressure(memory, thermal).is_ok()
     }
 
-    /// Forwards a canonical gamepad button (`0..=16`) to the world thread (`LLP 1226.002 D3`).
-    pub fn gamepad_button(&self, pad: u32, button: u8, down: bool, timestamp_s: f64) -> bool {
-        if button > 16 {
-            return false;
-        }
-        let at = self.clocks.event_time(timestamp_s);
-        self.handle()
-            .input(Posted::Device {
-                at,
-                event: AppleDeviceEvent::PadButton { pad, button, down },
-            })
-            .is_ok()
+    /// Only a ready, live session with player zero's controller bindings takes samples.
+    pub fn wants_gamepad(&self) -> bool {
+        self.ready() && self.status.wants_gamepad.load(Ordering::SeqCst) && !self.ended()
     }
 
-    /// Forwards a canonical gamepad axis (`0..=5`, finite) to the world thread (`LLP 1226.002 D3`).
+    fn gamepad(&self, event: AppleDeviceEvent, timestamp_s: f64) -> bool {
+        self.wants_gamepad()
+            && self
+                .handle()
+                .input(Posted::Device {
+                    at: self.clocks.event_time(timestamp_s),
+                    event,
+                })
+                .is_ok()
+    }
+
+    /// Release only the departing controller's inputs on the world thread.
+    pub fn gamepad_left(&self, pad: u32, timestamp_s: f64) -> bool {
+        self.gamepad(AppleDeviceEvent::PadLeft { pad }, timestamp_s)
+    }
+
+    /// Forwards a canonical gamepad button (`0..=16`, `LLP 1226.002 D3`).
+    pub fn gamepad_button(&self, pad: u32, button: u8, down: bool, timestamp_s: f64) -> bool {
+        button <= 16
+            && self.gamepad(
+                AppleDeviceEvent::PadButton { pad, button, down },
+                timestamp_s,
+            )
+    }
+
+    /// Forwards a canonical gamepad axis (`0..=5`, finite, `LLP 1226.002 D3`).
     pub fn gamepad_axis(&self, pad: u32, axis: u8, value: f32, timestamp_s: f64) -> bool {
-        if axis > 5 || !value.is_finite() {
-            return false;
-        }
-        let at = self.clocks.event_time(timestamp_s);
-        self.handle()
-            .input(Posted::Device {
-                at,
-                event: AppleDeviceEvent::PadAxis { pad, axis, value },
-            })
-            .is_ok()
+        axis <= 5
+            && value.is_finite()
+            && self.gamepad(AppleDeviceEvent::PadAxis { pad, axis, value }, timestamp_s)
     }
 
     /// Requests `ticks` simulation steps immediately.

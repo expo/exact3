@@ -82,6 +82,14 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
+/* True once the mount accepts input and player zero binds a gamepad.
+   The mount wakes the view when this becomes true. */
+bool exact_world_wants_gamepad(ExactWorldHandle *handle);
+
+/* Gamepad calls return false when disabled, closed or full. Retry a full
+   queue after a tick. Leave releases only the named pad's buttons and axes. */
+bool exact_world_gamepad_left(ExactWorldHandle *handle, uint32_t pad, double timestamp_s);
+
 /* Forwards a gamepad button press/release (`button` in 0..=16 matching
    canonical GamepadButton order); returns false if out of range or closed. */
 bool exact_world_gamepad_button(

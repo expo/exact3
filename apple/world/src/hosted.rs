@@ -37,6 +37,7 @@ const ENVELOPE_VERSION: u8 = 1;
 pub enum AppleDeviceEvent {
     Pointer { phase: PointerPhase, at: [f64; 2] },
     Action { name: String, down: bool },
+    PadLeft { pad: u32 },
     PadButton { pad: u32, button: u8, down: bool },
     PadAxis { pad: u32, axis: u8, value: f32 },
     Step(u64),
@@ -235,6 +236,7 @@ impl<S: WorldSurface> HostedWorld<S> {
         let sim = Sim::new::<G>(args, seed, identity)
             .map_err(|err| Refusal(format!("world boot refused: {err:?}")))?;
         let sides = Sides {
+            status: Arc::default(),
             anchors: anchors_slot,
             haptics: haptics_queue,
             audio: Arc::default(),
@@ -509,26 +511,10 @@ impl<S: WorldSurface> HostedWorld<S> {
                         };
                         self.give(kind);
                     }
-                    AppleDeviceEvent::PadButton { button, down, .. } => {
-                        if *released && *down {
-                            continue;
-                        }
-                        if let Some(name) = match button {
-                            0 => Some("jump"),
-                            1 => Some("act"),
-                            _ => None,
-                        } {
-                            self.held.retain(|held| held != name);
-                            let kind = if *down {
-                                self.held.push(name.to_string());
-                                InputKind::Pressed(name.to_string())
-                            } else {
-                                InputKind::Released(name.to_string())
-                            };
-                            self.give(kind);
-                        }
-                    }
-                    AppleDeviceEvent::PadAxis { .. } => {}
+                    // This adapter has no device bindings. Only RenderedWorld opts in.
+                    AppleDeviceEvent::PadLeft { .. }
+                    | AppleDeviceEvent::PadButton { .. }
+                    | AppleDeviceEvent::PadAxis { .. } => {}
                     AppleDeviceEvent::Step(n) => {
                         extra_steps = extra_steps.saturating_add(n.saturating_sub(1));
                     }
