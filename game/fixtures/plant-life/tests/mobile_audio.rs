@@ -1,15 +1,12 @@
-//! End-to-end live mobile OS audio output tests for Plant Life (`LLP 1227 D4`):
-//! - Verifies `hosted_world` exposes an opt-in `AudioPull` output handle.
-//! - Exercises real gameplay commands (`act` to plant, `water` to water) and
-//!   confirms live finite non-silent stereo PCM through both interleaved
-//!   (Android `AAudio`) and planar (Apple `AVAudioSourceNode`) render entry points.
-//! - Verifies live hardware sample-rate switching (`48_000 -> 44_100 Hz`) and
-//!   Apple `exact_world_audio_*` C ABI end-to-end against `apple_world`.
+//! Plant Life mobile audio output (LLP 1227 D4). Gameplay drives interleaved
+//! and planar stereo through the hosted world and the Apple audio side channel.
 #![cfg(not(target_arch = "wasm32"))]
 
+use exact_game_audio_player::MAX_HANDOFF_BATCHES;
 use exact_game_host::{
     Format, Frame, FrameClock, HostTime, Input, ViewFacts, World, PAUSE_OS_AUDIO,
 };
+use exact_game_plant_life::{balance, Farm};
 
 const PERIOD_NS: u64 = 16_666_667;
 
@@ -21,7 +18,6 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         .audio_output()
         .expect("plant-life hosted_world must attach mobile audio output");
 
-    // Initially unconfigured (0 Hz): zero sound_sink overhead until OS stream opens.
     assert_eq!(audio.active_sample_rate(), 0);
 
     world
@@ -35,46 +31,43 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         })
         .expect("view");
 
-    // Configure at 48_000 Hz (typical iOS/Android hardware output rate).
     audio.configure(48_000).expect("configure 48 kHz");
     assert_eq!(audio.active_sample_rate(), 48_000);
-
-    fn step(world: &mut exact_game_hosted::HostedWorld, frame: &mut Frame, tick_idx: u64) {
-        world
-            .frame(
-                FrameClock {
-                    began: HostTime(tick_idx * PERIOD_NS),
-                    target: HostTime((tick_idx + 1) * PERIOD_NS),
-                    period: PERIOD_NS,
-                },
-                frame,
-            )
-            .expect("frame");
-    }
 
     let mut frame = Frame {
         commands: Vec::new(),
         bytes: Vec::new(),
     };
+    let mut next = 0;
+    let mut advance = |post: Option<&str>, frames: usize| {
+        if let Some(text) = post {
+            world
+                .admit(Input::Post {
+                    at: HostTime(next * PERIOD_NS),
+                    text,
+                })
+                .expect("post gameplay command");
+        }
+        for _ in 0..frames {
+            world
+                .frame(
+                    FrameClock {
+                        began: HostTime(next * PERIOD_NS),
+                        target: HostTime((next + 1) * PERIOD_NS),
+                        period: PERIOD_NS,
+                    },
+                    &mut frame,
+                )
+                .expect("frame");
+            next += 1;
+        }
+        *world.session().sim().unwrap().world().resource::<Farm>()
+    };
 
-    // Boot frame + plant ("act") + water ("water") on the starting garden plot.
-    step(&mut world, &mut frame, 0);
-    world
-        .admit(Input::Post {
-            at: HostTime(PERIOD_NS),
-            text: "act",
-        })
-        .expect("post act");
-    step(&mut world, &mut frame, 1);
-    world
-        .admit(Input::Post {
-            at: HostTime(2 * PERIOD_NS),
-            text: "water",
-        })
-        .expect("post water");
-    for i in 2..8u64 {
-        step(&mut world, &mut frame, i);
-    }
+    advance(None, 1);
+    advance(Some("act"), 1);
+    let watered = advance(Some("water"), 6);
+    assert_eq!(watered.water, balance::WATER - 1);
 
     // Pull interleaved stereo PCM (Android AAudio layout).
     let mut interleaved = vec![0.0f32; 2048 * 2];
@@ -118,15 +111,8 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     audio.configure(44_100).expect("reconfigure 44.1 kHz");
     assert_eq!(audio.active_sample_rate(), 44_100);
 
-    world
-        .admit(Input::Post {
-            at: HostTime(9 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill");
-    for i in 8..14u64 {
-        step(&mut world, &mut frame, i);
-    }
+    // The starting plot is within reach of the barrel. A second refill would find a full can.
+    assert_eq!(advance(Some("refill"), 6).water, balance::WATER);
     let mut peak_44k = 0.0f32;
     for _ in 0..6 {
         assert_eq!(
@@ -147,15 +133,9 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     audio
         .configure(44_100)
         .expect("same-rate reconnect 44.1 kHz");
-    world
-        .admit(Input::Post {
-            at: HostTime(15 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill after reconnect");
-    for i in 14..20u64 {
-        step(&mut world, &mut frame, i);
-    }
+    // Let the watered carrot ripen, then harvest it.
+    advance(Some("away 20"), 2);
+    assert_eq!(advance(Some("act"), 6).bag, 1);
     let mut peak_reconnect = 0.0f32;
     for _ in 0..6 {
         assert_eq!(
@@ -172,25 +152,18 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         "expected audible Plant Life audio after same-rate reconnect, peak={peak_reconnect}"
     );
 
-    // Ring-full drop recovery: step > 32 frames without draining, then drain and post a cue.
-    for i in 20..60u64 {
-        step(&mut world, &mut frame, i);
-    }
+    // Drop a real sale cue while the ring is full. Empty batches alone
+    // would leave no gap in the audio command sequence.
+    advance(None, MAX_HANDOFF_BATCHES);
+    assert!(advance(Some("sell_all"), 8).earned > 0);
     for _ in 0..16 {
         assert_eq!(
             audio.render_planar_realtime(&mut left, &mut right, 44_100),
             0
         );
     }
-    world
-        .admit(Input::Post {
-            at: HostTime(61 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill after ring overflow");
-    for i in 60..66u64 {
-        step(&mut world, &mut frame, i);
-    }
+    assert_eq!(advance(Some("buy 0"), 2).held, Some(0));
+    assert_eq!(advance(Some("act"), 6).held, None);
     let mut peak_after_drop = 0.0f32;
     for _ in 0..8 {
         assert_eq!(
