@@ -921,8 +921,7 @@ class ExactCanvasView(
                     2 -> (wPx - tw).coerceAtLeast(0f)
                     else -> 0f
                 }
-                val fm = drawPaint.fontMetrics
-                canvas.drawText(node.text, tx, -fm.ascent, drawPaint)
+                canvas.drawText(node.text, tx, -drawPaint.ascent(), drawPaint)
                 return
             }
         }

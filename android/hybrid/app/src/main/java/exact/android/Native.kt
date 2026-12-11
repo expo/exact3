@@ -270,19 +270,11 @@ class TextMeasurer(
             (if (italic) 2L else 0L) xor
             (if (tabularNums) 1L else 0L)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
-        val desiredTypeface = drawTypefaceFor(fontFamily, weight, italic)
-        val existing = drawPaints[fullKey]
-        if (existing != null &&
-            existing.color == argb &&
-            existing.textSize == size * scale &&
-            existing.typeface === desiredTypeface &&
-            (existing.fontFeatureSettings == "tnum") == tabularNums
-        ) {
-            return existing
-        }
+        // The fields of `baseKey` do not overlap, so the same colour under the same key is the same style.
+        drawPaints[fullKey]?.let { if (it.color == argb) return it }
         val created = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             textSize = size * scale
-            typeface = desiredTypeface
+            typeface = drawTypefaceFor(fontFamily, weight, italic)
             if (tabularNums) fontFeatureSettings = "tnum"
             color = argb
         }
