@@ -256,18 +256,38 @@ test('a replacement reconciles all physical action sources together', async () =
   await p.game.close();
 });
 
-test('a replacement at the same index releases the old pad even if its mapping changes', async () => {
+test('a reused slot applies fresh levels and loses them when its mapping changes', async () => {
   const p = await controllerPage();
   await p.sample();
   p.calls.length = 0;
   p.pads[3] = { ...p.pad, id: 'second pad', buttons: [], axes: [-1] };
   await p.sample();
-  assert.deepEqual(p.calls.splice(0), [['leave', 3], ['join', 3], ['axis', 3, 0, -1]]);
+  assert.deepEqual(p.calls.splice(0), [['axis', 3, 0, -1], ['button', 3, 0, 0]]);
   p.pads[3].mapping = '';
   await p.sample();
   await p.game.load([]);
   assert.deepEqual(p.calls, [['leave', 3], ['load']]);
   await p.game.close();
+});
+
+test('an occupied slot can pass East to another pad or its replacement without a new press', async () => {
+  for (const index of [0, 3, 4]) {
+    const p = await controllerPage();
+    try {
+      p.pad.buttons[1] = {pressed: true};
+      await p.sample();
+      p.calls.length = 0;
+      p.pads[3] = { ...p.pad, id: 'new controller', buttons: [{pressed: true}] };
+      p.pads[index] ??= { ...p.pad, index, buttons: [], axes: [] };
+      p.pads[index].buttons[1] = {pressed: true};
+      await p.sample();
+      p.win.dispatch('gamepaddisconnected', {gamepad: p.pad});
+      await turns();
+      assert.deepEqual(p.calls, index === 3 ? [] : [['join', index], ['button', index, 1, 1], ['button', 3, 1, 0]]);
+    } finally {
+      await p.game.close();
+    }
+  }
 });
 
 async function heldAcrossLoad(pointerLock, mutate) {

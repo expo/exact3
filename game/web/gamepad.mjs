@@ -8,7 +8,7 @@ export function poll(send, signal, env = globalThis, active = () => true, report
   let frame;
   const step = (source, schedule = false) => {
     if (signal.aborted) return;
-    const standard = pad => pad?.connected && pad.mapping === 'standard' && pad.index !== source?.gamepad?.index;
+    const standard = pad => pad?.connected && pad.mapping === 'standard' && pad !== source?.gamepad;
     let pads;
     try { pads = active() ? env.navigator.getGamepads() : []; }
     catch (error) {
@@ -18,13 +18,12 @@ export function poll(send, signal, env = globalThis, active = () => true, report
     // Admit new owners before releasing old ones, regardless of controller order.
     const releases = [];
     for (const pad of pads) if (standard(pad)) {
-      const { index, id, buttons, axes } = pad;
-      if (state.get(index)?.id !== id) leave(index, source);
+      const { index, buttons, axes } = pad;
       if (!state.has(index)) {
-        state.set(index, { id, levels: new Float64Array(BUTTONS + AXES) });
+        state.set(index, new Float64Array(BUTTONS + AXES));
         send({ name: 'PadJoin', 0: index }, source);
       }
-      const { levels } = state.get(index);
+      const levels = state.get(index);
       const change = (slot, name, control, value) => {
         if (levels[slot] === +value) return;
         levels[slot] = +value;
