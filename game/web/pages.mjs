@@ -35,6 +35,13 @@ export function gamesOf(members) {
   return Object.fromEntries(paged.map(m => [m.page.name, { ...m.page, dir: m.dir }]));
 }
 export const games = gamesOf(members);
+/** A bridge accepts a text command. A page with no bridge can still mount its assets. */
+export function embedSource(source, command, messagesIn, bridge) {
+  const shape = typeof command === 'string' && Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
+  assert(bridge ? shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0) : command === undefined,
+    `embed.command "${command}" must name a text input in the game's schema`);
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null));
+}
 /** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
