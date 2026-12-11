@@ -1065,6 +1065,7 @@ grow = [
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
     [4, "Remember the attempted replay tick when a boundary hook panics after the clock advances (LLP 1183.008.000 W3)."],
+    [3, "Retain changed frames when the first differing save section is input (LLP 1226.003 D1)."],
 ]
 
 [[piece]]
@@ -1258,6 +1259,7 @@ grow = [
     [-18, "Share the core's bounded value comparison between saved fields and input events (LLP 1183.001 A18)."],
     [2, "Restore the recorded inputs of each playtest checkpoint across sibling branches (LLP 1183.027)."],
     [-1, "Propagate recording refusals during capsule export without restamping inputs (LLP 1226.003 D1)."],
+    [1, "Show the changed event alongside a saved input difference when both fit (LLP 1226.003 D1)."],
 ]
 
 [[piece]]

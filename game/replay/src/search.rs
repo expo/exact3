@@ -1,5 +1,5 @@
 use crate::{cause, fault, refusal, Capsule, Error, Frame, Replay};
-use exact_game_core::{first_difference, Difference, Game, Identity, Tick};
+use exact_game_core::{first_difference, Difference, Game, Identity, Section, Tick};
 
 /// A run whose stored prefix chain and boundary saves can be inspected. Work
 /// includes every playback tick used to obtain a save, including index creation.
@@ -81,8 +81,9 @@ impl Probe for Replay {
     }
 }
 
-/// The first differing prefix and its post-tick save difference, or the input
-/// frames when state reconverged. A starting-save difference names the start tick.
+/// The first differing prefix and its post-tick save difference. Include the
+/// changed frames when saved input differs first or state reconverged. A starting-save
+/// difference names the start tick.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Divergence {
     pub tick: Tick,
@@ -190,7 +191,10 @@ pub(crate) fn search(a: &mut dyn Probe, b: &mut dyn Probe) -> Result<Option<Dive
     let tick = Tick(low);
     let difference = first_difference(&a.save(Tick(low + 1))?, &b.save(Tick(low + 1))?)
         .map_err(|e| refusal::load(cause::load(e)))?;
-    let frames = difference.is_none().then(|| {
+    let show_inputs = difference
+        .as_ref()
+        .is_none_or(|d| d.section == Section::Input);
+    let frames = show_inputs.then(|| {
         let (left, right) = (a.frames(tick), b.frames(tick));
         let restrict = true;
         #[cfg(test)]

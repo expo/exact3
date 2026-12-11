@@ -324,9 +324,11 @@ fn seeded_saved_input_difference_keeps_the_changed_action_suffix() {
     assert_eq!(report.first_divergence_tick, Some(0));
     let detail = report.detail.unwrap();
     assert!(detail.len() <= 4096, "{} bytes", detail.len());
-    assert!(detail.contains("Input"), "{detail}");
+    let (_, saved) = detail
+        .split_once(". Saved Input")
+        .expect("saved held actions");
     assert!(
-        detail.contains("left") && detail.contains("right"),
+        saved.contains("left") && saved.contains("right"),
         "{detail}"
     );
 }

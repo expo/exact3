@@ -53,6 +53,8 @@ fn seeded_pointer_anchor_reports_both_positions_for_an_ignored_player() {
     let mut session =
         PlaytestSession::<Drift, _>::new(Args::default(), SEED, IDENTITY, NoopAdapter).unwrap();
     session.save_checkpoint("root").unwrap();
+    session.step(1).unwrap();
+    let idle = session.export_capsule_bytes().unwrap();
     let mut record = |x| {
         session.restore_checkpoint("root").unwrap();
         session
@@ -81,6 +83,17 @@ fn seeded_pointer_anchor_reports_both_positions_for_an_ignored_player() {
     );
     assert!(
         detail.contains("[128, 192]") && detail.contains("[320, 192]"),
+        "{detail}"
+    );
+    // A missing contact has no corresponding anchor to compare.
+    let added = session.compare_capsule_bytes(&idle, &candidate).unwrap();
+    assert_eq!(added.first_divergence_tick, Some(0));
+    let detail = added.detail.unwrap();
+    assert!(
+        detail.contains("Baseline absent")
+            && detail.contains("candidate player 1")
+            && detail.contains("Down")
+            && detail.contains("[320, 192]"),
         "{detail}"
     );
 }

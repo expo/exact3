@@ -160,16 +160,14 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
-fn input_difference(a: &[Frame], b: &[Frame]) -> String {
+fn input_difference(a: &[Frame], b: &[Frame]) -> Option<String> {
     fn events(frames: &[Frame], ordinal: u64) -> &[InputEvent] {
         frames
             .first()
             .filter(|f| f.ordinal() == ordinal)
             .map_or(&[], Frame::events)
     }
-    let Some(ordinal) = a.iter().chain(b).map(Frame::ordinal).min() else {
-        return "Recorded prefixes differ".into();
-    };
+    let ordinal = a.iter().chain(b).map(Frame::ordinal).min()?;
     let (a, b) = (events(a, ordinal), events(b, ordinal));
     // Compare canonical events, including the sign of zero in an axis.
     let index = a
@@ -182,10 +180,10 @@ fn input_difference(a: &[Frame], b: &[Frame]) -> String {
         None => "absent".into(),
     };
     let values = Difference::at(Section::Input, describe(a), describe(b));
-    format!(
+    Some(format!(
         "Input frame {ordinal}, event {index}. Baseline {} against candidate {}",
         values.a, values.b
-    )
+    ))
 }
 
 impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
@@ -258,10 +256,14 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         {
             report.matched = false;
             report.first_divergence_tick = Some(diff.tick.0);
-            report.detail = Some(match (diff.difference, diff.frames) {
-                (Some(state), _) => state.describe(&G::registration()),
-                (_, Some((a, b))) => input_difference(&a, &b),
-                _ => "Recorded prefixes differ".into(),
+            let state = diff.difference.map(|s| s.describe(&G::registration()));
+            let input = diff.frames.and_then(|(a, b)| input_difference(&a, &b));
+            // Leave room for JSON escaping when including both descriptions.
+            report.detail = Some(match (input, state) {
+                (Some(e), Some(s)) if e.len() + s.len() <= 1800 => format!("{e}. Saved {s}"),
+                (Some(e), _) => e,
+                (None, Some(s)) => s,
+                (None, None) => "Recorded prefixes differ".into(),
             });
         }
         Ok(report)
