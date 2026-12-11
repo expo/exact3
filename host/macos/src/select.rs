@@ -204,6 +204,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         && !custom_fonts
         && !multi_window
         && !host_commands
+        && !test_identifiers
         && catalogue == "rust"
         && piece == "session";
     let styled_measure = !no_std;
