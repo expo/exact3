@@ -1665,6 +1665,7 @@ grow = [
   [436, "LLP 1244 D1: add session-owned ExactWorldGlyphs API 31+ TextRunShaper/Canvas glyph rasterizer and JNI OsTextCallbacks in android/shell."],
   [89, "Fail closed on ExactWorldGlyphs >256 faces and >254px/overflowing glyphs, and clear ExactWorldSurface.ready/destroyed on onDestroy()."],
   [29, "Keep one removal slot per active controller and order replacement samples after removal (LLP 1226.002 D3)."],
+  [28, "Forward Android device removals from the embedded world surface over JNI (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

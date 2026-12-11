@@ -3,7 +3,6 @@ use crate::boundary::{
     boundary,
     handlers::{extent_entry, fingerprint, Surface},
 };
-mod world_surface;
 use crate::post::{HapticInbox, OsTextCallbacks, PostInbox, RecordSink};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
@@ -86,6 +85,8 @@ macro_rules! entry {
         });
     };
 }
+
+mod world_surface;
 
 macro_rules! jni_extent {
     ($name:ident, $handler:ident, ($($parameters:tt)*), ($($arguments:tt)*)) => {

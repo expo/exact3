@@ -13,6 +13,7 @@ public final class SurfaceView {
     private final SurfaceHolder holder = newHolder();
 
     public SurfaceView(Activity activity) {}
+    public boolean performHapticFeedback(int kind) { return true; }
     public SurfaceHolder getHolder() { return holder; }
     public SurfaceHolder newHolder() {
         return new SurfaceHolder() {

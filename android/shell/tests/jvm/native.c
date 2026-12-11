@@ -245,3 +245,24 @@ JNIEXPORT void JNICALL Java_dev_exact_shell_ActivityStatusTest_reportFrameFailur
         JNIEnv *env, jclass type, jobject activity) {
     report(env, activity, "Restore the Android display surface.");
 }
+
+JNIEXPORT jlong JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeOpen(
+        JNIEnv *env, jclass type, jobject world, jstring game, jobject assets, jstring files) {
+    report(env, world, NULL);
+    return 42;
+}
+
+JNIEXPORT void JNICALL Java_dev_exact_shell_ExactWorldSurface_nativePadRemoved(
+        JNIEnv *env, jclass type, jlong handle, jint device) {
+    lifecycle(handle == 42 ? "remove" : "wrong-handle", device);
+}
+
+JNIEXPORT jlong JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeDestroy(
+        JNIEnv *env, jclass type, jlong handle) {
+    lifecycle("destroy", handle);
+    return handle;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_exact_shell_WorldInputTest_calls(JNIEnv *env, jclass type) {
+    return (*env)->NewStringUTF(env, lifecycle_calls);
+}
