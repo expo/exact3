@@ -358,12 +358,13 @@ extension SessionView {
         let accepted = exact_session_run(session)
       #endif
       if !accepted { self.refuse(self.sessionError()) }
+      let ibexDelivered = pumpIbexCarrier(self)
       #if FIELD && DEVELOPMENT
         self.worked("input-turn", 0)
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: accepted && publish)
-        if publish { self.take() }
+        if publish || ibexDelivered { self.take() }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
@@ -387,3 +388,5 @@ extension SessionView {
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
 @inline(__always)
 private func markDeliveryFirstPixel<T: UIView>(_: T) {}
+@inline(__always)
+private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }

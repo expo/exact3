@@ -479,6 +479,19 @@ struct ViewportKeyboardMain {
       "non-finite keyboard frame must leave cover=true full-bleed; got \(session.lastResize)"
     )
 
+    // 8. Non-routed safe-area inset change (e.g. Dynamic Island / home indicator settling after
+    //    initial layout) triggers `viewSafeAreaInsetsDidChange()` -> re-layout to updated safe area.
+    session.viewportCover = false
+    root.overrideSafeAreaInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 810, width: 390, height: 34)
+    controller.viewSafeAreaInsetsDidChange()
+    controller.view.layoutIfNeeded()
+    let settled = CGRect(x: 0, y: 62, width: 390, height: 748)
+    check(
+      session.lastResize == settled,
+      "viewSafeAreaInsetsDidChange must re-fit non-routed cover=false SessionView to \(settled); got \(session.lastResize)"
+    )
+
     _ = window
     print("APP_VIEWPORT_COVER_KEYBOARD_PASSED")
     exit(0)

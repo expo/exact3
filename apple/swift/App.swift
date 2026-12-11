@@ -227,6 +227,7 @@ final class ScreenController: LaunchScreen {
       #endif
       view.addSubview(session)
       installAppTransport(self, session)
+      installIbexCarrier(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
         if i == 0, let activity = restorationActivity {
@@ -258,6 +259,11 @@ final class ScreenController: LaunchScreen {
   #if NOTES && DEVELOPMENT && !RESIDENT
     var notes: NotesDrive?
   #endif
+  // Re-fit sessions when safe-area insets settle or change (e.g. Dynamic Island / home indicator).
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    view.setNeedsLayout()
+  }
   // A text size change asks for a layout, which resizes the sessions.
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
@@ -437,3 +443,5 @@ private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMut
 private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }
 @inline(__always)
 private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}

@@ -14,7 +14,8 @@ pub const IBEX_CARRIER_C_HEADER: &str = "\
 void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t);\n\
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
-void exact_ibex_carrier_free(void *);\n";
+void exact_ibex_carrier_free(void *);\n\
+bool exact_ibex_carrier_pump_session(void *, void *);\n";
 
 /// Delivery hooks for an app with `delivery.json`. They outrank the session view's private
 /// generic fallbacks: a launch the host refuses runs the embedded plan (LLP 1172.014 E5).
@@ -158,27 +159,44 @@ pub fn scene_catalogue(
     }
 }
 
-/// Builds the opt-in `gestures`-enabled staticlib for plans that declare `gesture="..."`
-/// (`LLP 1215.002` D2, P9: default prebuilt catalogues never compile `exact-motion`).
-pub(super) fn gesture_session_archive(
+/// Builds the opt-in feature-enabled staticlib for plans that declare `gesture="..."` and/or
+/// bundle an `app.ibc` carrier (`LLP 1215.002` D2, `LLP 1208` D4; P9: default prebuilt catalogues
+/// never compile `exact-motion` or `exact-js-ibex`).
+pub(super) fn optional_feature_archive_args(
     target: &str,
     catalogue: &str,
     piece: &str,
-) -> crate::Result<std::path::PathBuf> {
-    let dir = format!("target/skelios/{catalogue}-gestures");
-    let package = format!("exact-apple-{}", piece.replace('_', "-"));
-    let feature = if piece == "session" {
-        "gestures"
-    } else {
-        "exact-apple-session/gestures"
+    gestures: bool,
+    ibex_carrier: bool,
+) -> (String, String, Vec<String>) {
+    let suffix = match (gestures, ibex_carrier) {
+        (true, true) => "gestures-ibex",
+        (true, false) => "gestures",
+        (false, true) => "ibex",
+        (false, false) => unreachable!("optional_feature_archive requires at least one feature"),
     };
+    let dir = format!("target/skelios/{catalogue}-{suffix}");
+    let package = format!("exact-apple-{}", piece.replace('_', "-"));
+    let mut features = Vec::new();
+    let prefix = if piece == "session" {
+        ""
+    } else {
+        "exact-apple-session/"
+    };
+    if gestures {
+        features.push(format!("{prefix}gestures"));
+    }
+    if ibex_carrier {
+        features.push(format!("{prefix}ibex-carrier"));
+    }
+    let joined_features = features.join(",");
     let mut args = super::strings(&[
         "rustc",
         "--locked",
         "-p",
         &package,
         "--features",
-        feature,
+        &joined_features,
         "--release",
         "--lib",
         "--target",
@@ -211,8 +229,19 @@ pub(super) fn gesture_session_archive(
         args.push("--config".into());
         args.push(format!("build.rustflags=[{}]", cfgs.join(",")));
     }
+    (package, format!("exact_apple_{piece}"), args)
+}
+
+pub(super) fn optional_feature_session_archive(
+    target: &str,
+    catalogue: &str,
+    piece: &str,
+    gestures: bool,
+    ibex_carrier: bool,
+) -> crate::Result<std::path::PathBuf> {
+    let (package, library, args) =
+        optional_feature_archive_args(target, catalogue, piece, gestures, ibex_carrier);
     let messages = super::run("cargo", &args)?;
-    let library = format!("exact_apple_{piece}");
     super::core_product::artifact_archive(&messages, &library).ok_or_else(|| {
         crate::Failure::Internal(format!("Cargo did not report the {package} archive"))
     })
@@ -1131,6 +1160,13 @@ impl SwiftHooks {
             out.push_str(
                 "@MainActor @inline(__always) func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) { if let c = content as? SceneContent { view.sceneContentDidLayout(c) } }\n\
                  @MainActor @inline(__always) func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n",
+            );
+        }
+        if self.ibex_carrier {
+            out.push_str(
+                "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
+                 func pumpIbexCarrier(_ view: SessionView) -> Bool { IbexCarrierHost.attached(to: view)?.pumpSession(view.session) ?? false }\n\
+                 func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }
         window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);

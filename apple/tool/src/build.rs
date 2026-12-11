@@ -287,23 +287,24 @@ fn build_at(
         }
         origin = selected;
         let bytes = compiled.0.encode();
-        if !development {
+        let has_ibex_carrier = app_dir.join("app.ibc").is_file();
+        if !development && !has_ibex_carrier {
             let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
-                        "iOS release cannot answer app-source calls from {}. Build a plan without app sources until a device carrier is available.",
+                        "iOS release cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or build without app sources.",
                         sources.join(", ")
                     ),
                     &fix,
                 ));
             }
-        } else if resident.is_none() {
+        } else if resident.is_none() && !has_ibex_carrier {
             let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
-                        "iOS standalone development cannot answer app-source calls from {}. Open the app in a resident iOS session.",
+                        "iOS standalone development cannot answer app-source calls from {}. Bundle app.ibc beside app.contract or open the app in a resident iOS session.",
                         sources.join(", ")
                     ),
                     &["exact", "open", "ios", "/"],
@@ -394,6 +395,7 @@ fn build_at(
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
+        || app_dir.join("app.ibc").is_file()
         || compiled.as_ref().is_some_and(|((plan, _), _, _)| {
             swift_hooks::plan_uses_gestures(plan) || swift_hooks::plan_uses_reorder(plan)
         }) {
@@ -501,6 +503,7 @@ fn build_at(
     let mut hrefs = resident.is_some();
     let mut viewport = resident.is_some();
     let mut gestures = false;
+    let mut ibex_carrier = false;
     let mut companion = false;
     let navigation_acceptance = simulator
         && (matches!(app, "apple-navigation" | "navigation-inset-work")
@@ -1030,13 +1033,15 @@ fn build_at(
         if image_accessibility_acceptance {
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
-        let (ibex_carrier, row_raster) = swift_hooks::attach_optional_bridges(
+        let (has_ibex, row_raster) = swift_hooks::attach_optional_bridges(
             app_dir,
             (gestures, reports, development, simulator),
             &root(),
             &mut header,
             &mut sources,
         );
+        ibex_carrier = has_ibex;
+        own.set_ibex_carrier(ibex_carrier);
         delivery_json = delivery::prepare(app_dir, &mut header, &mut sources)?;
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         if test_identifiers {
@@ -1334,6 +1339,7 @@ fn build_at(
             nav_pop_acceptance,
             native_callback_acceptance,
             gestures,
+            ibex_carrier,
             companion,
             input_catalogue,
             request_catalogue,

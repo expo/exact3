@@ -109,6 +109,8 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     SwiftHooks::default().emit(&mut plain);
     assert!(plain.contains("@inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }"));
     assert!(!plain.contains("IbexCarrierHost"));
+    assert!(!plain.contains("installIbexCarrier"));
+    assert!(!plain.contains("pumpIbexCarrier"));
 
     let mut wired = String::new();
     SwiftHooks {
@@ -119,6 +121,42 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
     assert!(!wired.contains("DeliveryHost"));
     assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
+    assert!(wired.contains("func installIbexCarrier("));
+    assert!(wired.contains("func pumpIbexCarrier("));
+    assert!(wired.contains("func closeIbexCarrierHost("));
+
+    // Archive recipe selection enables `--features ibex-carrier` (or `exact-apple-session/ibex-carrier`)
+    // cleanly on its own and combined with `gestures`, keeping default catalogues untouched (P9).
+    let (pkg, lib, args) = super::optional_feature_archive_args(
+        "aarch64-apple-ios-sim",
+        "rust-native",
+        "session",
+        false,
+        true,
+    );
+    assert_eq!(pkg, "exact-apple-session");
+    assert_eq!(lib, "exact_apple_session");
+    assert!(args
+        .windows(2)
+        .any(|w| w[0] == "--features" && w[1] == "ibex-carrier"));
+    assert!(args
+        .windows(2)
+        .any(|w| w[0] == "--target-dir" && w[1] == "target/skelios/rust-native-ibex"));
+
+    let (pkg_in, lib_in, args_both) = super::optional_feature_archive_args(
+        "aarch64-apple-ios-sim",
+        "rust-native",
+        "inputs",
+        true,
+        true,
+    );
+    assert_eq!(pkg_in, "exact-apple-inputs");
+    assert_eq!(lib_in, "exact_apple_inputs");
+    assert!(args_both.windows(2).any(|w| w[0] == "--features"
+        && w[1] == "exact-apple-session/gestures,exact-apple-session/ibex-carrier"));
+    assert!(args_both
+        .windows(2)
+        .any(|w| w[0] == "--target-dir" && w[1] == "target/skelios/rust-native-gestures-ibex"));
 
     let mut delivered = String::new();
     SwiftHooks {

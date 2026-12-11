@@ -1,6 +1,7 @@
 # Non-routed iOS roots using `min-height="100vh"` lack safe-area clearance when `ScreenController` viewport sizing interacts with full-height roots
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Overrode `viewSafeAreaInsetsDidChange()` on `ScreenController` in `apple/swift/App.swift` so non-routed `SessionView` roots always re-layout and re-fit to `keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)` when Dynamic Island / status-bar / home-indicator safe-area insets settle or change, keeping `100vh` consistently bound to the safe content area without extra `#if` guards or `P9` cost. Verified by `exact-apple-tool --test wave1_host_fixes viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed`.
 **Systems:** apple/swift (App, Applier, Viewport)
 **Author:** audit
 **Date:** 2026-12-10

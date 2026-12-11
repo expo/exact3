@@ -50,6 +50,7 @@ pub(super) struct Selected {
     images: bool,
     worlds: bool,
     gestures: bool,
+    ibex_carrier: bool,
     links: Option<String>,
 }
 
@@ -166,6 +167,7 @@ impl Selected {
             images: false,
             worlds: false,
             gestures: false,
+            ibex_carrier: false,
             links: None,
         }
     }
@@ -208,6 +210,12 @@ impl Selected {
     /// `--cfg exact_apple_world` or `--cfg exact_tier2_text`.
     pub(super) fn set_gestures(&mut self, gestures: bool) {
         self.gestures = gestures;
+    }
+
+    /// Enables the `ibex-carrier` Cargo feature on a core/world/tier2 product archive
+    /// when `app.ibc` is bundled beside `app.contract` (`LLP 1208`, P9).
+    pub(super) fn set_ibex_carrier(&mut self, ibex_carrier: bool) {
+        self.ibex_carrier = ibex_carrier;
     }
 
     /// Whether the product is the pair's second link, which a device build observes.
@@ -351,6 +359,7 @@ impl Selected {
                 self.worlds,
                 own == Own::Tier2,
                 self.gestures,
+                self.ibex_carrier,
                 self.has_tier2_stress_lab(),
                 &self.links,
             ),
@@ -456,6 +465,7 @@ fn recipe(
         tier2,
         false,
         false,
+        false,
         links,
     )
 }
@@ -471,6 +481,7 @@ fn recipe_with_options(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    ibex_carrier: bool,
     tier2_stress_lab: bool,
     links: Option<&str>,
 ) -> Vec<String> {
@@ -511,6 +522,13 @@ fn recipe_with_options(
             "gestures".to_owned()
         } else {
             "exact-apple-session/gestures".to_owned()
+        });
+    }
+    if ibex_carrier {
+        features.push(if piece == "session" {
+            "ibex-carrier".to_owned()
+        } else {
+            "exact-apple-session/ibex-carrier".to_owned()
         });
     }
     if !features.is_empty() {
@@ -566,6 +584,7 @@ fn recipe_with_options(
             && !worlds
             && !tier2
             && !gestures
+            && !ibex_carrier
             && catalogue == "rust"
             && piece == "session"
         {
@@ -664,6 +683,7 @@ fn archive(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    ibex_carrier: bool,
     tier2_stress_lab: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
@@ -676,6 +696,7 @@ fn archive(
         worlds,
         tier2,
         gestures,
+        ibex_carrier,
         tier2_stress_lab,
         links,
     )?;
@@ -692,7 +713,7 @@ pub(super) fn command(
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     command_with_options(
-        out, options, selected, false, false, false, false, false, links,
+        out, options, selected, false, false, false, false, false, false, links,
     )
 }
 
@@ -705,6 +726,7 @@ fn command_with_options(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    ibex_carrier: bool,
     tier2_stress_lab: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
@@ -733,6 +755,7 @@ fn command_with_options(
         worlds,
         tier2,
         gestures,
+        ibex_carrier,
         tier2_stress_lab,
         generated.as_deref(),
     );
@@ -776,6 +799,7 @@ pub fn core_archive_recipe(
         plan.worlds,
         plan.tier2,
         plan.gestures,
+        false,
         plan.tier2_stress_lab,
         links_path,
     );
@@ -990,6 +1014,7 @@ mod tests {
             false,
             true,
             false,
+            false,
             true,
             Some("links.rs"),
         );
@@ -1006,6 +1031,7 @@ mod tests {
             false,
             false,
             true,
+            false,
             false,
             true,
             Some("links.rs"),
@@ -1026,6 +1052,7 @@ mod tests {
             false,
             false,
             true,
+            false,
             false,
             false,
             Some("links.rs"),
@@ -1049,6 +1076,7 @@ mod tests {
             true,
             false,
             true,
+            false,
             false,
             false,
             Some("links.rs"),
@@ -1204,6 +1232,7 @@ mod tests {
                 images: false,
                 worlds: false,
                 gestures: false,
+                ibex_carrier: false,
                 links: None,
             };
             selected
@@ -1351,6 +1380,7 @@ mod tests {
             false,
             true,
             false,
+            false,
             Some("links.rs"),
         );
         assert!(
@@ -1377,6 +1407,7 @@ mod tests {
             true,
             true,
             true,
+            false,
             false,
             Some("links.rs"),
         );

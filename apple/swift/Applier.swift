@@ -511,6 +511,7 @@ final class SessionView: UIView {
       }
     }
     if launching { pumpAppTransport(self) }
+    _ = pumpIbexCarrier(self)
     #if VIEWPORT
       if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
@@ -574,6 +575,7 @@ final class SessionView: UIView {
     closeMaterialHost(self)
     closeTabBarHost(self)
     closeCustomFontsHook(self)
+    closeIbexCarrierHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -653,3 +655,5 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func attachTabBarControllerHook<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func prepareCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
+@inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}

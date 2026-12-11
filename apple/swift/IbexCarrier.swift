@@ -1,10 +1,42 @@
 import Dispatch
 import Foundation
+import ObjectiveC
+
+private final class IbexCarrierAssocKey {
+  static let token = IbexCarrierAssocKey()
+}
 
 /// Session-owned off-main-thread host for the opt-in `ibex3` app carrier (`LLP 1208` S1, E8, P12).
 public final class IbexCarrierHost: @unchecked Sendable {
   private let queue = DispatchQueue(label: "Exact IbexCarrier")
   private var raw: UnsafeMutableRawPointer?
+
+  private static func assocKey() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(IbexCarrierAssocKey.token).toOpaque())
+  }
+
+  public static func attached(to owner: AnyObject) -> IbexCarrierHost? {
+    objc_getAssociatedObject(owner, assocKey()) as? IbexCarrierHost
+  }
+
+  public static func attach(_ carrier: IbexCarrierHost?, to owner: AnyObject) {
+    if let existing = attached(to: owner), existing !== carrier { existing.close() }
+    objc_setAssociatedObject(owner, assocKey(), carrier, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  public static func detach(from owner: AnyObject) {
+    guard let host = attached(to: owner) else { return }
+    host.close()
+    objc_setAssociatedObject(owner, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  public func pumpSession(_ session: UnsafeMutableRawPointer?) -> Bool {
+    guard let session else { return false }
+    return queue.sync {
+      guard let handle = raw else { return false }
+      return exact_ibex_carrier_pump_session(session, handle)
+    }
+  }
 
   public init(plan: Data, ibc: Data) {
     raw = plan.withUnsafeBytes { p in

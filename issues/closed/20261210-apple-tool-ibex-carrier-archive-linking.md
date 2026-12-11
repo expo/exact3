@@ -1,6 +1,7 @@
 # `exact-apple-tool` attaches `IbexCarrier.swift` when `app.ibc` exists but links a non-`ibex-carrier` Rust archive
 
-**Status:** Open
+**Status:** Closed
+**Resolution:** Generalized optional feature archive selection in `apple/tool/src/build/{swift_hooks,swift_link,core_product,build}.rs` so apps bundling `app.ibc` select/link `--features ibex-carrier` (and `exact-apple-session/ibex-carrier` for companion pieces, preserving 0 B cost when absent under `P9`), admitted `app_sources` when `app.ibc` is bundled, exported `exact_ibex_carrier_pump_session` in `apple/src/ibex_carrier.rs`, and wired zero-cost `Links.swift` lifecycle hooks (`installIbexCarrier`, `pumpIbexCarrier`, `closeIbexCarrierHost`) into `ScreenController` and `SessionView` (`App.swift`, `Applier.swift`, `ApplierTake.swift`, `IbexCarrier.swift`). Verified by `exact-apple-session --features ibex-carrier --test ibex_carrier` (`ibex_carrier_pumps_session_app_calls_end_to_end`) and `exact-apple-tool --lib swift_hooks`.
 **Systems:** apple/tool (build/swift_link, build/row_raster), apple/swift (ScreenController, IbexCarrier)
 **Author:** audit
 **Date:** 2026-12-10

@@ -88,6 +88,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub gestures: bool,
+    pub ibex_carrier: bool,
     pub companion: bool,
     pub input_catalogue: bool,
     pub request_catalogue: bool,
@@ -431,8 +432,14 @@ fn link_and_finalize(
             ctx.typography,
             ctx.images,
         );
-        let archive = if ctx.gestures && !ctx.own.is_some() {
-            swift_hooks::gesture_session_archive(target, &catalogue, piece)?
+        let archive = if (ctx.gestures || ctx.ibex_carrier) && !ctx.own.is_some() {
+            swift_hooks::optional_feature_session_archive(
+                target,
+                &catalogue,
+                piece,
+                ctx.gestures,
+                ctx.ibex_carrier,
+            )?
         } else if let Some(origin) = ctx.origin {
             if !ctx.app_worlds.is_empty() {
                 return Err("worlds cannot combine with an origin archive".into());

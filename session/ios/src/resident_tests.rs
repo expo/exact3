@@ -37,9 +37,9 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
         assert!(!out.exists(), "refusal created the host output");
         error
     };
-    let both = refusal(r#"font-family="monospace""#);
+    let both = refusal(r#"overflow-wrap="break-word""#);
     assert!(
-        both.contains("app.contract:7:5: UIKit cannot present font_family on plan node 0"),
+        both.contains("app.contract:7:5: UIKit cannot present overflow_wrap on plan node 0"),
         "{both}"
     );
     assert!(

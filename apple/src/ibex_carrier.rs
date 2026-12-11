@@ -9,6 +9,30 @@ pub use exact_js_ibex::IbexAppCarrier;
 use std::ffi::c_void;
 use std::slice;
 
+/// Drain pending app-source calls from `session`, execute each through `carrier`, and deliver its
+/// reply back into `session`. Returns `true` if at least one call reply was delivered.
+pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>(
+    session: &mut crate::SessionState<E>,
+    carrier: &mut AppleIbexCarrier,
+) -> bool {
+    let Ok(loaded) = session.engine() else {
+        return false;
+    };
+    let mut delivered = false;
+    for _ in 0..64 {
+        let calls = loaded.engine.take_calls();
+        if calls.is_empty() {
+            break;
+        }
+        for call in calls {
+            let reply = carrier.call(&call.source, &call.args);
+            let _ = loaded.engine.deliver(&call.capability, reply);
+            delivered = true;
+        }
+    }
+    delivered
+}
+
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
 pub struct AppleIbexCarrier {
     carrier: Option<IbexAppCarrier>,
@@ -129,4 +153,21 @@ pub unsafe extern "C" fn exact_ibex_carrier_free(raw: *mut c_void) {
     if !raw.is_null() {
         drop(Box::from_raw(raw.cast::<AppleIbexCarrier>()));
     }
+}
+
+/// # Safety
+/// `session` is a live exclusive `Session` (or `#[repr(C)]` wrapper with `Session<CoreEngine>`
+/// first) and `carrier` is a live exclusive handle returned by [`exact_ibex_carrier_create`].
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_carrier_pump_session(
+    session: *mut c_void,
+    carrier: *mut c_void,
+) -> bool {
+    if session.is_null() || carrier.is_null() {
+        return false;
+    }
+    pump_session_calls(
+        &mut *session.cast::<crate::Session>(),
+        &mut *carrier.cast::<AppleIbexCarrier>(),
+    )
 }

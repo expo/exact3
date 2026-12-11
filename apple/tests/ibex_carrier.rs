@@ -2,7 +2,7 @@
 
 use exact_apple_session::ibex_carrier::{
     exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
-    exact_ibex_carrier_free, AppleIbexCarrier,
+    exact_ibex_carrier_free, exact_ibex_carrier_pump_session, AppleIbexCarrier,
 };
 use exact_engine_api::Reply;
 use exact_js_api::EngineConfig;
@@ -111,8 +111,69 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
             err_msg.contains("missingExport"),
             "unexpected error: {err_msg}"
         );
+        assert!(!exact_ibex_carrier_pump_session(
+            std::ptr::null_mut(),
+            handle
+        ));
         exact_ibex_carrier_free(handle);
     }
+}
+
+#[test]
+fn ibex_carrier_pumps_session_app_calls_end_to_end() {
+    use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
+    use exact_engine_api::Platform;
+    use exact_scene::Metrics;
+
+    struct Fixed;
+    impl Platform for Fixed {
+        fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: (text.chars().count() as f32) * size * 0.6,
+                height: size * 1.2,
+                baseline: size,
+            }
+        }
+    }
+
+    let plan_bytes = contract::compile(CONTRACT)
+        .expect("compile contract")
+        .encode();
+    let ibc = compile_module("app.ts", MODULE).expect("compile .ibc");
+    let engine = core_engine(&plan_bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let mut carrier =
+        AppleIbexCarrier::open(&plan_bytes, ibc.bytes, EngineConfig::default()).unwrap();
+
+    let delivered = unsafe {
+        exact_ibex_carrier_pump_session(
+            (&mut session as *mut Session).cast(),
+            (&mut carrier as *mut AppleIbexCarrier).cast(),
+        )
+    };
+    assert!(delivered, "expected initial app-source call to be pumped");
+    assert!(
+        !unsafe {
+            exact_ibex_carrier_pump_session(
+                (&mut session as *mut Session).cast(),
+                (&mut carrier as *mut AppleIbexCarrier).cast(),
+            )
+        },
+        "second pump with no new calls must be idle"
+    );
+    let rev = session.take().expect("revision after ibex call delivery");
+    let mut snapshot = exact_scene::Snapshot::default();
+    snapshot.apply(&rev).unwrap();
+    assert!(
+        snapshot
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, t)| t == "Count: 10"),
+        "expected delivered ibex answer in scene texts, got {:?}",
+        snapshot.tables().sides.texts
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -124,6 +185,7 @@ fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
     extern "C" {
         fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn dlerror() -> *const c_char;
     }
 
     type SwiftVerify = unsafe extern "C" fn(
@@ -157,7 +219,8 @@ fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
 void *exact_ibex_carrier_create(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len);\n\
 bool exact_ibex_carrier_call(void *handle, const uint8_t *source, size_t source_len, const uint8_t *args, size_t args_len, const uint8_t **out_ptr, size_t *out_len);\n\
 const uint8_t *exact_ibex_carrier_error(void *handle, size_t *out_len);\n\
-void exact_ibex_carrier_free(void *handle);\n",
+void exact_ibex_carrier_free(void *handle);\n\
+bool exact_ibex_carrier_pump_session(void *session, void *carrier);\n",
     )
     .unwrap();
     let harness = dir.join("Harness.swift");
@@ -220,7 +283,15 @@ public func exactSwiftVerifyIbexCarrier(\n\
     let mut reply = vec![0u8; 256];
     let n = unsafe {
         let handle = dlopen(CString::new(s(&library)).unwrap().as_ptr(), 2);
-        assert!(!handle.is_null(), "Swift ibex dylib loads");
+        if handle.is_null() {
+            let err = dlerror();
+            let msg = if err.is_null() {
+                "unknown dlopen error".to_owned()
+            } else {
+                std::ffi::CStr::from_ptr(err).to_string_lossy().into_owned()
+            };
+            panic!("Swift ibex dylib loads: {msg}");
+        }
         let sym = dlsym(
             handle,
             CString::new("exact_swift_verify_ibex_carrier")
