@@ -1242,6 +1242,7 @@ grow = [
   [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
   [26, "Reserve a controller removal in the Android adapter and deliver it as Pad::Left through the pump (LLP 1226.002 D3)."],
   [3, "Retire admitted pads before focus loss and reserve their releases in the game adapter (LLP 1226.002 D3)."],
+  [42, "Retry Android controller removals across a full world queue without delaying lifecycle saves (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

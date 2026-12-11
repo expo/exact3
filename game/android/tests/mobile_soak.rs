@@ -438,3 +438,6 @@ fn seeded_missing_removal_leaves_the_stick_held() {
     let error = controller_removal(|_, _, _| {}).unwrap_err();
     assert!(error.contains("Axis"), "{error}");
 }
+
+#[path = "support/controller_pump.rs"]
+mod controller_pump;

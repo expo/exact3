@@ -1,0 +1,180 @@
+//! Drive a mounted world without display updates between the last input and pause.
+use super::{soak::PERIOD_NS, AndroidSoakDriver};
+use exact_android_shell::{
+    Input, Insets, KeySample, LaunchClock, Lifecycle, PadButtonSample, Phase, RawViewFacts,
+    ShellCrossing,
+};
+use exact_game_android::{
+    AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, AtomicSaveWriter, Lease, Pump,
+};
+use exact_game_host::{Refusal, WallTime, MAX_INPUTS};
+use exact_game_mount::{channel, Closure, Forecast, Launch, Mount};
+use exact_game_session::Held;
+use exact_gpu_device::{Capabilities, Recorder, SurfaceId};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+#[derive(Clone, Default)]
+struct Clock(Rc<Cell<u64>>);
+
+impl AndroidClocks for Clock {
+    fn monotonic_ns(&self) -> u64 {
+        self.0.get()
+    }
+
+    fn boottime_ns(&self) -> u64 {
+        self.0.get()
+    }
+}
+
+struct Surface;
+
+impl AndroidSurfaceOps<Recorder> for Surface {
+    type Window = Lease<()>;
+
+    fn attach(
+        &mut self,
+        d: &mut Recorder,
+        _: &Lease<()>,
+        _: [u32; 2],
+    ) -> Result<SurfaceId, Refusal> {
+        d.attach(SurfaceId(1));
+        Ok(SurfaceId(1))
+    }
+
+    fn resize(&mut self, _: &mut Recorder, _: [u32; 2]) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn fits(&mut self, _: &mut Recorder, _: [u32; 2]) -> bool {
+        true
+    }
+
+    fn detach(&mut self, _: &mut Recorder) -> Result<Closure, Refusal> {
+        Ok(Closure::Released)
+    }
+
+    fn close_lost(&mut self, _: &mut Recorder) {}
+}
+
+fn full_world(stop: bool) {
+    let clock = Clock::default();
+    let (read, park) = (clock.clone(), clock.clone());
+    let forecast = Forecast::with_clock(
+        PERIOD_NS.try_into().unwrap(),
+        WallTime(0),
+        move || read.monotonic_ns(),
+        move |duration| {
+            park.0
+                .set(park.0.get() + duration.unwrap().as_nanos() as u64)
+        },
+    );
+    let dir = std::env::temp_dir().join(format!("exact-pad-pump-{}-{stop}", std::process::id()));
+    let host = AndroidFrameHost::new(
+        forecast,
+        Surface,
+        clock.clone(),
+        LaunchClock::start(|| (0, 0)),
+        AtomicSaveWriter::open(&dir, "game").unwrap(),
+        1,
+    );
+    let (main, mut frame) = ShellCrossing::new().split();
+    let raw = RawViewFacts {
+        width_px: 390,
+        height_px: 844,
+        density: 1.0,
+        status: Insets([0; 4]),
+        navigation: Insets([0; 4]),
+        caption: Insets([0; 4]),
+        cutout: Insets([0; 4]),
+    };
+    main.open_window((), raw, 0, 0).unwrap();
+    let mut pump = Pump::new(34);
+    let (window, facts, at) = pump.opening(&mut frame.drain()).unwrap().unwrap();
+    let (mut handle, notices) = channel();
+    let joined = Rc::new(Cell::new(false));
+    let observed = joined.clone();
+    let (driver, ..) = AndroidSoakDriver::new();
+    let world = driver.world.with_session_record(move |session| {
+        observed.set(session.held().iter().any(|h| matches!(h, Held::Pad(7, _))));
+        Ok(None)
+    });
+    let launch = Launch {
+        make: move |_: &str, _: Option<&[u8]>, now| world.into_made(None, now),
+        args: "{}",
+        at,
+        kept: None,
+        window,
+        facts,
+    };
+    let mut mount = Mount::open(host, Recorder::new(0, Capabilities(0)), notices, launch)
+        .unwrap()
+        .unwrap();
+    let bound = Duration::from_secs(1);
+    assert!(main.lifecycle(Lifecycle::Resume, 1, 1));
+    assert!(main.lifecycle(Lifecycle::WindowFocus(true), 2, 2));
+    assert!(main.input(Input::PadButton(PadButtonSample {
+        device: 7,
+        button: 0,
+        down: true,
+        at_ns: 3,
+    })));
+    pump.apply(frame.drain(), &mut handle).unwrap();
+    for _ in 0..4 {
+        mount.turn(bound).unwrap();
+        pump.settle(&handle).unwrap();
+    }
+    assert!(joined.get());
+    let now = clock.monotonic_ns();
+    for batch in 0..2 {
+        for i in 0..MAX_INPUTS / 2 {
+            assert!(main.input(Input::Key(KeySample {
+                device: 1,
+                code: 33,
+                scan_code: 1,
+                phase: if i % 2 == 0 { Phase::Down } else { Phase::Up },
+                at_ns: now + (batch * MAX_INPUTS / 2 + i) as u64,
+                repeat_count: 0,
+            })));
+        }
+        pump.apply(frame.drain(), &mut handle).unwrap();
+    }
+    assert_eq!(pump.waiting(), 0);
+    let edge = |event, offset| assert!(main.lifecycle(event, now + offset, now + offset));
+    edge(Lifecycle::Pause, 100);
+    if stop {
+        edge(Lifecycle::Stop, 101);
+    }
+    pump.apply(frame.drain(), &mut handle).unwrap();
+    mount.turn(bound).unwrap();
+    pump.settle(&handle).unwrap();
+    assert_eq!(mount.host().saves().last_written().seq, 1 + u64::from(stop));
+    main.input(Input::PadRemoved {
+        device: 7,
+        at_ns: now + 102,
+    });
+    if stop {
+        edge(Lifecycle::Start, 103);
+    }
+    edge(Lifecycle::Resume, 104);
+    for _ in 0..6 {
+        pump.apply(frame.drain(), &mut handle).unwrap();
+        mount.turn(bound).unwrap();
+        pump.settle(&handle).unwrap();
+    }
+    drop(mount);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(!joined.get(), "unplugged pad still joined after resume");
+    assert_eq!((pump.waiting(), pump.dropped()), (0, 0));
+}
+
+#[test]
+fn full_world_allows_a_pause_save_and_retries_the_removal() {
+    full_world(false);
+}
+
+#[test]
+fn full_world_keeps_a_controller_removal_across_stop() {
+    full_world(true);
+}
