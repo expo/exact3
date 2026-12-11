@@ -406,6 +406,6 @@ export function staticPublication(dist) {
     if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
     const body = await readFile(localPath);
     if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, policy: policies.get(file)}};
+    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file)}};
   };
 }

@@ -3,7 +3,7 @@
 // Usage: bun web/serve/serve.mjs --publication <dir> [--port <n>] [--loopback|--lan]
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
@@ -47,15 +47,13 @@ export function webCacheControl(found, body = found.body, digest = null) {
   const immutable = 'public, max-age=31536000, immutable';
   if (REGION_TEMPLATE.test(found.route)) {
     const name = found.route.slice('/regions/'.length, -'.js'.length);
-    const hash = createHash('sha256').update(body).digest();
+    const hash = (body === found.body && found.hash) || createHash('sha256').update(body).digest();
     return name === hash.toString(name.length === 64 ? 'hex' : 'base64url') ? immutable : 'no-cache';
   }
   const assetMatch = HASHED_ASSET.exec(found.route);
   if (assetMatch) {
-    const actual = typeof digest === 'string' && digest.length >= 8
-      ? Buffer.from(digest.slice(0, 8), 'base64url').toString('hex')
-      : createHash('sha256').update(body).digest('hex').slice(0, 12);
-    return actual === assetMatch[1].toLowerCase() ? immutable : 'no-cache';
+    const prefix = typeof digest === 'string' && digest.length >= 8 ? digest : bodyDigest(body);
+    return Buffer.from(prefix.slice(0, 8), 'base64url').toString('hex') === assetMatch[1].toLowerCase() ? immutable : 'no-cache';
   }
   return found.immutable ? immutable : 'no-cache';
 }
@@ -159,7 +157,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     return;
   }
   const body = Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body);
-  const type = webContentType(found.route), digest = bodyDigest(body);
+  const type = webContentType(found.route), digest = found.hash?.toString('base64url', 0, 24) ?? bodyDigest(body);
   const compressed = compression && COMPRESSIBLE.has(type);
   let encoding = null;
   if (compressed) {
