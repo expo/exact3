@@ -245,9 +245,24 @@ impl Parser<'_> {
         if transient {
             self.next();
         }
-        let keep = self.at_ident("keep");
+        let mut gate = gate;
+        let mut keep = self.at_ident("keep");
         if keep {
             self.next();
+        }
+        if gate.is_none() && self.at_ident("when") {
+            if each.is_some() {
+                return self.err(
+                    "syntax-resource-for-when",
+                    "a resource over a list takes no `when`: its list already leaves out what it should not ask",
+                );
+            }
+            self.next();
+            gate = Some(self.expr()?);
+            if !keep && self.at_ident("keep") {
+                self.next();
+                keep = true;
+            }
         }
         self.newline()?;
         Ok(ResourceDecl {

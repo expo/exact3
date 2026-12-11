@@ -242,9 +242,14 @@ impl Shapes {
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
+        let message = if name == "boolean" {
+            format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
+        } else {
+            format!("unknown type `{name}`; known named types: {names}")
+        };
         TypeError {
             id: "type-unknown",
-            message: format!("unknown type `{name}`; known named types: {names}"),
+            message,
             span,
         }
     }
