@@ -56,6 +56,45 @@ final class TransformHost {
     }
   }
 
+  /// Fast-path for pure 2D pixel translations with no shadow/paint layers: avoids per-node
+  /// `Set<UInt32>` hashing, redundant `views[id]` lookups, and extra layer checks.
+  private func applyPixelOnlyDelta(
+    _ upserts: UnsafeBufferPointer<ExactSceneTransform>,
+    on session: SessionView
+  ) {
+    let views = session.views
+    #if APPEARANCE
+      let hasPaintLayers = !session.layers.isEmpty
+    #else
+      let hasPaintLayers = false
+    #endif
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if !hasPaintLayers {
+      for row in upserts {
+        guard let view = views[row.node] else { continue }
+        let dx = CGFloat(row.tx)
+        let dy = CGFloat(row.ty)
+        let dz = CGFloat(row.tz)
+        if dx == 0 && dy == 0 && dz == 0 {
+          view.layer.transform = CATransform3DIdentity
+          active.remove(row.node)
+        } else {
+          view.layer.transform = CATransform3DMakeTranslation(dx, dy, dz)
+          if !active.contains(row.node) { active.insert(row.node) }
+        }
+        if let shadowLayer = boxShadowLayerHook(session, row.node) {
+          shadowLayer.transform = view.layer.transform
+        }
+      }
+    } else {
+      for row in upserts {
+        applyRow(row, on: session)
+      }
+    }
+    CATransaction.commit()
+  }
+
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
     let dx: CGFloat
@@ -113,6 +152,19 @@ final class TransformHost {
       removedIds.append(UInt32(truncatingIfNeeded: r.key))
     }
     guard !upserts.isEmpty || !removedIds.isEmpty else { return }
+    if removedIds.isEmpty {
+      var allPixel = true
+      for row in upserts {
+        if row.tx_pct != 0 || row.ty_pct != 0 {
+          allPixel = false
+          break
+        }
+      }
+      if allPixel {
+        applyPixelOnlyDelta(upserts, on: session)
+        return
+      }
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for id in removedIds {

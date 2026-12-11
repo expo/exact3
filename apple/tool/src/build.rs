@@ -857,12 +857,15 @@ fn build_at(
                 dialogs.is_some(),
             )
         };
+        let worker_native_hints = native_hints && !uses_transform;
         let worker_engine = swift_hooks::worker_engine_enabled(
             reports,
+            uses_transform,
+            clock,
             own.is_core(),
             text_styles,
             navigation,
-            native_hints,
+            worker_native_hints,
             field,
             app_dir.join("app.ibc").is_file(),
             own.is_tier2(),
@@ -874,6 +877,22 @@ fn build_at(
             && origin.is_none()
             && !canvas
             && !companion
+            && !viewport
+            && !alerts
+            && !hrefs
+            && !gestures
+            && !video
+            && !select_control
+            && !material
+            && !box_shadow
+            && !native_tab_bar
+            && !hover
+            && !visual_effects
+            && !snap
+            && !nav_chrome
+            && !field_policy
+            && !crate::selection::native_hints(&plan)
+            && !scene_admission
             && dialogs.is_none()
             && selected_inputs.is_some();
         if worker_engine {
@@ -896,7 +915,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
-                    native: native_hints,
+                    native: native_hints && !worker_engine,
                     reports,
                     development,
                     inspect: simulator,

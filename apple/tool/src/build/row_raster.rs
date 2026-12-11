@@ -24,6 +24,8 @@ func closeWorkerHost(_ view: SessionView) { WorkerSessionHost.detach(from: view)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worker_engine_enabled(
     reports: bool,
+    uses_transform: bool,
+    clock: bool,
     own_core: bool,
     text_styles: bool,
     navigation: bool,
@@ -36,7 +38,7 @@ pub(crate) fn worker_engine_enabled(
     simulator: bool,
     app_dir: &Path,
 ) -> bool {
-    if !reports
+    if (!reports && !(uses_transform && clock))
         || !own_core
         || !text_styles
         || navigation
@@ -397,21 +399,31 @@ mod tests {
         let dir = std::path::Path::new(".");
         // Baseline eligible release device core virtualized list app enables worker engine.
         assert!(super::worker_engine_enabled(
-            true, true, true, false, false, false, false, false, false, false, false, dir,
+            true, false, false, true, true, false, false, false, false, false, false, false, false,
+            dir,
+        ));
+        // Eligible release device core translate + clock app enables worker engine too.
+        assert!(super::worker_engine_enabled(
+            false, true, true, true, true, false, false, false, false, false, false, false, false,
+            dir,
         ));
         // Each incompatible companion feature (`field`, `ibex_carrier`, `tier2`, `worlds`)
         // must fail-closed to false so `*mut WorkerSession` is never cast to `*mut Session`.
         assert!(!super::worker_engine_enabled(
-            true, true, true, false, false, true, false, false, false, false, false, dir,
+            true, false, false, true, true, false, false, true, false, false, false, false, false,
+            dir,
         ));
         assert!(!super::worker_engine_enabled(
-            true, true, true, false, false, false, true, false, false, false, false, dir,
+            true, false, false, true, true, false, false, false, true, false, false, false, false,
+            dir,
         ));
         assert!(!super::worker_engine_enabled(
-            true, true, true, false, false, false, false, true, false, false, false, dir,
+            true, false, false, true, true, false, false, false, false, true, false, false, false,
+            dir,
         ));
         assert!(!super::worker_engine_enabled(
-            true, true, true, false, false, false, false, false, true, false, false, dir,
+            true, false, false, true, true, false, false, false, false, false, true, false, false,
+            dir,
         ));
     }
 }
