@@ -314,11 +314,17 @@ fn find(client: &Client, target: &str) -> Result<Option<u32>, String> {
 pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
     let event = match step {
         Step::At { location, .. } => {
-            if !matches!(
-                call(client, Op::Open(location.clone()))?,
-                Answer::Opened(Ok(_))
-            ) {
-                return Err(format!("the Contract test could not open {location}"));
+            match call(client, Op::Open(location.clone()))? {
+                Answer::Opened(Ok(_)) => {}
+                Answer::Opened(Err(why)) => {
+                    let detail = why.refusal().detail;
+                    return Err(format!(
+                        "the Contract test could not open {location}: {detail}"
+                    ));
+                }
+                _ => {
+                    return Err(format!("the Contract test could not open {location}"));
+                }
             }
             return settle(client);
         }

@@ -16,6 +16,9 @@ exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
 exact-engine-api = { path = "../engine/api" }
 exact-engine-carrier = { path = "../engine/carrier" }
+exact-js-api = { path = "../js/api" }
+exact-js-ibex = { path = "../js/ibex" }
+exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }

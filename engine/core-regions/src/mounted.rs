@@ -42,7 +42,7 @@ impl Sites {
     ) -> Result<(), exact_core::CoreFault> {
         self.names.show(id, false)?;
         let control = control.filter(|id| {
-            "select checkbox radio file range date time datetime-local"
+            "checkbox radio file date time datetime-local"
                 .split_ascii_whitespace()
                 .any(|t| plan.str(*id).eq_ignore_ascii_case(t))
         });

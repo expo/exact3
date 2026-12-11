@@ -31,6 +31,14 @@ pub trait ActionHook {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Open a modal dialog by `id` (for declarative `command="show-modal"` invoker buttons).
+    pub fn open_modal(&mut self, id: &str) {
+        if let Some(state) = self.state.as_mut() {
+            state.open_modals.retain(|m| m != id);
+            state.open_modals.push(id.to_owned());
+        }
+    }
+
     /// Install an optional marked-action hook (used by `exact-engine-origin`).
     pub fn set_action_hook(&mut self, hook: Option<Rc<RefCell<dyn ActionHook>>>) {
         if let Some(state) = self.state.as_mut() {

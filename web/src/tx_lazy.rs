@@ -181,6 +181,7 @@ fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
         && !plan.facts.drawings.enabled()
         && !crate::window_mode::enabled(plan)
         && !crate::web_persist::has_persisted_slots(plan)
+        && !crate::tx_opt::has_virtualized_list(plan)
         && !crate::resource::sources::platforms(plan)
 }
 

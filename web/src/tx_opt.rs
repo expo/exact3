@@ -366,6 +366,21 @@ pub(crate) fn emit_cold_boot(
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
 
+/// True when `plan` contains any `NodeType::List` with a `PropId::Virtualized` binding.
+/// Unwindowed virtualized lists emit an empty `<div data-k="n..."></div>` placeholder at cold
+/// SSR expecting boot `turn(()=>{})` to mount their rows, so `coldPatch` and `tx_lazy` must
+/// not skip or defer initial list materialization.
+pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.node_type == exact_kernel_style::NodeType::List as u8
+            && n.bindings.iter().any(|id| {
+                let b = plan.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Virtualized as u16
+            })
+    })
+}
+
 /// True when single-pass `coldPatch` activation applies to this cold transactional document.
 /// Covers all release `tx_split` documents as well as non-tabbed single-session release
 /// documents large enough to amortize the positional adoption preamble.
@@ -392,6 +407,7 @@ pub(crate) fn cold_patch_eligible(
         && !focus
         && !retire
         && !list_windows
+        && !has_virtualized_list(plan)
         && !mode_children
         && !split
         && !drawing

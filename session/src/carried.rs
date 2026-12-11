@@ -592,6 +592,41 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
     carrier.arm(false);
 }
 
+/// Compile and launch an in-process `ibex3` carrier for an app's `app.ts` in hostless sessions
+/// (e.g. `exact test`) without requiring external `esbuild`/`tsc` tooling (`LLP 1208`).
+pub(crate) fn inline_ibex_carrier(
+    app: &Path,
+    plan_bytes: Vec<u8>,
+    tell: std::sync::mpsc::Sender<crate::Msg>,
+) -> Result<Hostless, String> {
+    let source =
+        std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
+    let compiled = exact_js_ibex_compile::compile_module("app.ts", &source)
+        .map_err(|e| format!("compile app.ts: {e}"))?;
+    let worker = Arc::new(exact_js_ibex::IbexCarrierWorker::start(
+        plan_bytes,
+        compiled.bytes,
+        exact_js_api::EngineConfig::default(),
+        "exact-test-ibex",
+    )?);
+    let carried = module_carrier(
+        app,
+        Vec::new(),
+        Box::new(move |_app, _plan, hear| {
+            let worker = Arc::clone(&worker);
+            Ok(Box::new(move |asked: Asked| {
+                let reply = worker.call(asked.source, asked.args);
+                hear(Heard::Answered(exact_engine_carrier::Answered {
+                    key: asked.key,
+                    reply,
+                }));
+            }))
+        }),
+    )?;
+    arm_session(&carried, tell);
+    Ok(carried)
+}
+
 pub(crate) type Hostless = Carried<(u64, Ticket)>;
 
 #[cfg(test)]

@@ -362,3 +362,34 @@ fn one_slot_wrapped_two_ways_by_state_is_one_screen() {
     let own = frame("        text \"Plain\" role=\"heading\" aria-level=1\n");
     assert_eq!(warned(&own), [(SCREEN.to_string(), line_of(&own, "if on"))]);
 }
+
+#[test]
+fn top_nav_name_route_switch_is_exempt_from_screen_by_state() {
+    let src = r#"routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+
+component App:
+  action goDetail:
+    nav = push(nav, "detail")
+  action goHome:
+    nav = back(nav)
+  view:
+    main:
+      if top(nav).name == "home":
+        column:
+          h1 "Catalog"
+          button press=goDetail:
+            text "Open"
+          button press=goHome:
+            text "Refresh"
+      else:
+        column:
+          h1 "Detail"
+          button press=goHome:
+            text "Back"
+          button press=goDetail:
+            text "Again"
+"#;
+    assert_eq!(warned(src), []);
+}

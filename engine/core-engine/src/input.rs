@@ -330,18 +330,30 @@ where
                     }
                 }
                 let (kind, payload) = if let Event::Text { text, .. } = event {
-                    let kind = Input;
-                    #[cfg(exact_native)]
-                    let kind = if self.view.sites.field_policy
-                        && self.session.as_ref().is_some_and(|s| {
-                            s.handler(id, Input).is_none()
-                                && s.handler(id, exact_plan::EventKind::Change).is_some()
-                        }) {
+                    let has_input = session.handler(id, Input).is_some();
+                    let has_change = session.handler(id, exact_plan::EventKind::Change).is_some();
+                    let kind = if !has_input && has_change {
                         exact_plan::EventKind::Change
                     } else {
-                        kind
+                        Input
                     };
-                    (kind, Some(Value::str(text)))
+                    let value = if crate::carried::control_type_of(
+                        &self.plan,
+                        &self.view.sites,
+                        session,
+                        id,
+                    )
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("range"))
+                    {
+                        match text.trim().parse::<f64>() {
+                            Ok(n) if n.is_finite() => Value::Number(n),
+                            _ => return Verdict::CommitRefused,
+                        }
+                    } else {
+                        Value::str(text)
+                    };
+                    (kind, Some(value))
                 } else {
                     if session.handler(id, Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
@@ -353,10 +365,23 @@ where
                                 .flatten()?;
                             Some((href, target))
                         });
+                        #[cfg(not(exact_core_no_std))]
+                        let dialog_cmd = if SELECT & exact_core_plan::CARRIED != 0 {
+                            crate::carried::dialog_command_of(session, id)
+                        } else {
+                            None
+                        };
                         if let Some((href, link_target)) = href_and_target {
                             if let Some(verdict) = self.open_link_target(&href, &link_target) {
                                 return verdict;
                             }
+                        }
+                        #[cfg(not(exact_core_no_std))]
+                        if let Some((cmd, target_id)) = dialog_cmd {
+                            let session = self.session.as_mut().expect("mounted target");
+                            return crate::carried::run_dialog_command_button(
+                                session, &cmd, &target_id,
+                            );
                         }
                     }
                     (Press, None)

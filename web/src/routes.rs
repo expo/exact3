@@ -714,9 +714,14 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
         || crate::window_mode::enabled(plan)
         || crate::app_data::esm::enabled(plan)
         || (!plan.handlers.is_empty()
-            && plan.resources.len() == 1
-            && plan.mutations.len() == 1
-            && plan.type_(plan.resources[0].ty).kind == exact_plan::TypeKind::Record)
+            && !plan.resources.is_empty()
+            && !plan.mutations.is_empty()
+            && plan.resources.iter().all(|r| {
+                matches!(
+                    plan.type_(r.ty).kind,
+                    exact_plan::TypeKind::Record | exact_plan::TypeKind::List
+                )
+            }))
 }
 pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     if scalar_session(plan)

@@ -692,6 +692,30 @@ pub(crate) fn check_path_source_in(
         contract_lower::Profile::Web,
         Some(&mut warnings),
     );
+    if compiled.is_ok()
+        && warnings
+            .iter()
+            .any(|w| w.id == "lower-termination-bound" && w.span.line <= 1)
+    {
+        let mut mapped_warnings = Vec::new();
+        let (mapped_res, _) = crate::lowered::compile_path_warned_with_holes_in(
+            cx,
+            path,
+            src,
+            contract_lower::CaptureSites::Mapped,
+            false,
+            contract_lower::Profile::Web,
+            Some(&mut mapped_warnings),
+        );
+        if mapped_res.is_ok() {
+            warnings.retain(|w| w.id != "lower-termination-bound");
+            warnings.extend(
+                mapped_warnings
+                    .into_iter()
+                    .filter(|w| w.id == "lower-termination-bound"),
+            );
+        }
+    }
     warnings.sort_by_key(crate::warning_rank);
 
     // Harvest multi-file missing-`use` fixes when any `contract-use-missing` fired.

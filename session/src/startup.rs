@@ -157,12 +157,21 @@ fn start_process(
         return drop(ready.send(Err(why)));
     }
     let needs_calls = calls(&engine, &app);
+    let plan_bytes = needs_calls.then(|| compiled.plan().encode());
     drop(compiled);
     if !needs_calls {
         let _ = ready.send(Ok(()));
         return begun.run(engine, Box::new(move || mode.engine(&app)), None);
     }
-    let carried = carry((carriers.process)(&app), begun.tell.clone());
+    let carried = if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
+        let plan_bytes = plan_bytes.expect("plan bytes for app.ts carrier");
+        match carried::inline_ibex_carrier(&app, plan_bytes, begun.tell.clone()) {
+            Ok(carrier) => carrier,
+            Err(why) => return drop(ready.send(Err(why))),
+        }
+    } else {
+        carry((carriers.process)(&app), begun.tell.clone())
+    };
     let _ = ready.send(Ok(()));
     let make = move || mode.engine(&app);
     begun.run(engine, Box::new(make), Some(carried))

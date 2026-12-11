@@ -161,10 +161,12 @@ impl LayoutKind {
             )
     }
 
-    /// Whether `self` can hold `child` in the layout tree: any non-leaf container, or
+    /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
+    /// a `Select` holding `<option>` children (ignored by layout like captions), or
     /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
     pub fn accepts_child(self, child: Self) -> bool {
         !self.is_leaf()
+            || self == Self::Select
             || (matches!(self, Self::Text | Self::AbsentText)
                 && matches!(child, Self::Text | Self::AbsentText))
     }

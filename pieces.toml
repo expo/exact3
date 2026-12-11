@@ -133,6 +133,7 @@ grow = [
   [245, "Keep sibling route arms on router-writing interactive pages= sites, admit non-tab single-root push/pop stacks, support non-split navigationPresentation=modal with Escape dismissal, collect/rewrite dynamic local assets/* image sources, and add opt-in localStorage root state persist runtime (web/src/web_persist.rs)."],
   [551, "Emit general app.ts modules as plain browser ESM (web/src/app_data_esm.rs) with oxc_parser static purity admission, TypeScript type stripping, hashed assets/app.<hash>.mjs output, and opt-in appEsmSync() transactional resource dispatch while keeping 0 B overhead when unused (P9, LLP 1208)."],
   [52, "Log unhandled resource decode/HTTP/network failures via console.error in development static-web builds when the plan never observes failed(res) or failure(res), keeping 0 B release cost (P9)."],
+  [17, "Admit bare TypeKind::List resources with mutations on static-web routes and disable coldPatch/tx_lazy deferral when a plan contains a virtualized list."],
 ]
 
 [[piece]]
@@ -400,6 +401,7 @@ grow = [
     [33, "Run a component file's own tests standalone with `exact test <file>` within its enclosing app, refusing what it cannot run for its own cause, with its end-to-end checks and refusal seeds (LLP 1191 S4b); 34 lines, one of them in main's unused line."],
     [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
+    [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
 ]
 
 [[piece]]
@@ -564,6 +566,7 @@ grow = [
   [8, "Share exact_core_plan::needs_dialogs between core-engine and core-link and add plan_uses_dialogs / --has-dialogs CLI check so Android hybrid links dialog support only when declared (P9, P11)."],
   [92, "Add text-transform across engine/core, core-plan, core-layout, and core-engine, admit cursor as UIKit metadata, project outer Table::BoxShadow rows, and add exact_core_link::plan_uses_box_shadow."],
   [14, "Resolve authored named colour roles (e.g. AccentColor, AccentColorText) to Apple light-dark literal pairs under literal_colours emission in engine/core-link/src/{style,paint_values}.rs (Wave 1 macOS dogfood)."],
+  [136, "Allow Select children in LayoutKind, admit prop.navigationPresentation and SVG role=img without images cfg, format numeric Value bindings, and handle select/range text input and declarative dialog command buttons in CoreEngine."],
 ]
 
 [[piece]]

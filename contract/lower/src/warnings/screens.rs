@@ -118,6 +118,50 @@ impl<'a> App<'a> {
         reads
     }
 
+    /// Whether `e` reads the declared router slot exclusively through `.name`
+    /// (never `.id`, which is visit identity and can differ at the same URL).
+    fn router_name_only(&self, e: &Expr, router: &str) -> bool {
+        fn check(e: &Expr, router: &str, root: &Component, seen: &mut BTreeSet<String>) -> bool {
+            match e {
+                Expr::Member(base, field, _) => {
+                    if let Expr::Call(name, args, _) = base.as_ref() {
+                        if name == "top"
+                            && args.len() == 1
+                            && matches!(&args[0], Expr::Ident(id, _) if id == router)
+                        {
+                            return field == "name";
+                        }
+                    }
+                    check(base, router, root, seen)
+                }
+                Expr::Ident(name, _) => {
+                    if name == router {
+                        return false;
+                    }
+                    if let Some(d) = root.derives.iter().find(|d| d.name == *name) {
+                        if !seen.insert(name.clone()) {
+                            return true;
+                        }
+                        return check(&d.expr, router, root, seen);
+                    }
+                    true
+                }
+                Expr::Binary(_, a, b, _) => {
+                    check(a, router, root, seen) && check(b, router, root, seen)
+                }
+                Expr::Unary(_, a, _) => check(a, router, root, seen),
+                Expr::Ternary(c, a, b, _) => {
+                    check(c, router, root, seen)
+                        && check(a, router, root, seen)
+                        && check(b, router, root, seen)
+                }
+                Expr::Call(_, args, _) => args.iter().all(|a| check(a, router, root, seen)),
+                _ => true,
+            }
+        }
+        check(e, router, self.root, &mut BTreeSet::new())
+    }
+
     /// The states the action a `press` names assigns.
     fn assigns(&self, handler: &Expr) -> BTreeSet<String> {
         let name = match handler {
@@ -348,6 +392,19 @@ impl<'a> App<'a> {
                 .any(|s| (!named && self.root.persists(s)) || self.picked.contains(s))
         {
             return false;
+        }
+        // A choice driven solely by the declared router's route name (`top(nav).name`)
+        // is URL-addressed routing (P10), not hidden component-state navigation.
+        if let Some(router) = self.file.routes.as_ref().map(|r| r.slot.as_str()) {
+            if states.len() == 1
+                && states.contains(router)
+                && arms
+                    .iter()
+                    .filter_map(|(c, _)| *c)
+                    .all(|cond| self.router_name_only(cond, router))
+            {
+                return false;
+            }
         }
         // A press inside a screen moves the swap: the detail's Back, a row.
         screens.iter().any(|arm| {

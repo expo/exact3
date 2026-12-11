@@ -309,6 +309,80 @@ pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> O
     }
 }
 
+pub(super) fn control_type_of<const DATA: bool, const SELECT: u32>(
+    plan: &exact_plan::Plan,
+    sites: &crate::publication::Sites<SELECT>,
+    session: &exact_core_plan::Session<DATA, SELECT>,
+    id: exact_core::SlotId,
+) -> Option<String> {
+    let row = session.reader().get(id)?;
+    if let Some(set) = row.properties.carried() {
+        if let Some(exact_core::scene_delta::columns::Value::Str(s)) =
+            set.get(exact_core_plan::vocab::PropId::Type as u16)
+        {
+            if let Ok(t) = s.try_string() {
+                return Some(t);
+            }
+        }
+    }
+    sites
+        .site(session.core(), id)
+        .and_then(|(_, site)| site.control(plan).map(str::to_owned))
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn dialog_command_of<const DATA: bool, const SELECT: u32>(
+    session: &exact_core_plan::Session<DATA, SELECT>,
+    id: exact_core::SlotId,
+) -> Option<(String, String)> {
+    let set = session.reader().get(id)?.properties.carried()?;
+    let cmd = match set.get(exact_core_plan::vocab::PropId::Command as u16) {
+        Some(exact_core::scene_delta::columns::Value::Str(s)) => s.try_string().ok()?,
+        _ => return None,
+    };
+    let target = match set.get(exact_core_plan::vocab::PropId::Commandfor as u16) {
+        Some(exact_core::scene_delta::columns::Value::Str(s)) => s.try_string().ok()?,
+        _ => return None,
+    };
+    (!cmd.is_empty() && !target.is_empty()).then_some((cmd, target))
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn run_dialog_command_button<const DATA: bool, const SELECT: u32>(
+    session: &mut exact_core_plan::Session<DATA, SELECT>,
+    command: &str,
+    target_id: &str,
+) -> exact_engine_api::Verdict {
+    let reader = session.reader();
+    let mut found = false;
+    for i in 0..reader.len() {
+        if let Some(row) = reader.node_at(i) {
+            if row
+                .properties
+                .string(exact_core::scene_delta::StringProperty::Id)
+                .is_some_and(|id| id == target_id)
+            {
+                found = true;
+                break;
+            }
+        }
+    }
+    if !found {
+        return exact_engine_api::Verdict::CommitRefused;
+    }
+    match command {
+        "show-modal" => {
+            session.open_modal(target_id);
+            exact_engine_api::Verdict::Accepted
+        }
+        "close" | "request-close" => {
+            session.close_modal(target_id);
+            exact_engine_api::Verdict::Accepted
+        }
+        _ => exact_engine_api::Verdict::CommitRefused,
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {

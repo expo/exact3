@@ -772,9 +772,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .owned(StringProperty::RoleTokens)
                 .map_err(fault)?
             {
-                return Err(format!(
-                    "role `{tokens}` is not in scene/tables/scene.json; add it there"
-                ));
+                let img_without_images = !cfg!(any(exact_canvas_images, exact_vectors))
+                    && tokens
+                        .split_ascii_whitespace()
+                        .any(|t| t.eq_ignore_ascii_case("img") || t.eq_ignore_ascii_case("image"));
+                if !img_without_images {
+                    return Err(format!(
+                        "role `{tokens}` is not in scene/tables/scene.json; add it there"
+                    ));
+                }
             }
         }
         let frame = core.host_frame(row);

@@ -740,7 +740,8 @@ impl LayoutSeam {
         self.clear_mount_memo();
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
-        if self.row(id)?.kind.is_leaf() {
+        let kind = self.row(id)?.kind;
+        if kind.is_leaf() && kind != LayoutKind::Select {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())

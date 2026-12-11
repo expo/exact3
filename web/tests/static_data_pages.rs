@@ -1122,3 +1122,131 @@ if (b.score !== 1 || b.label !== "Weak") throw Error("unexpected weak: " + JSON.
     assert!(!hello_html.contains("appEsmSync") && !hello_html.contains("$appMod"));
     assert!(!hello_out.join("assets").exists());
 }
+
+#[test]
+fn bare_list_resource_with_mutation_and_split_virtualized_list_paint_on_load() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // 1. Bare T[] resource + mutation refreshes <list_resource> must build (no "mutation routes" refusal).
+    let list_app = tmp.path().join("list-mut");
+    let list_out = tmp.path().join("list-mut-out");
+    write(
+        &list_app,
+        "app.json",
+        r#"{"name":"Tasks","app":{"id":"dev.exact.tasks","name":"Tasks"}}"#,
+    );
+    write(
+        &list_app,
+        "app.contract",
+        r#"type Task = { id: string, title: string }
+source listTasks() -> Task[]:
+  url "https://api.example.com/tasks"
+source createTask(title: string) -> Task:
+  method "POST"
+  url "https://api.example.com/tasks"
+  body "json"
+routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state draft = ""
+  resource tasks = listTasks() as shape Task[] else empty()
+  mutation added as shape Task refreshes tasks
+  action setDraft(v: string):
+    draft = v
+  action submit:
+    if draft != "":
+      send added = createTask(draft)
+      draft = ""
+  view:
+    main:
+      if top(nav).name == "home":
+        column:
+          input value=draft input=setDraft aria-label="Draft"
+          button press=submit:
+            text "Add"
+          for t in tasks key=t.id:
+            text t.title
+      else:
+        text "About"
+"#,
+    );
+    let env = build(&Build {
+        app: list_app,
+        out: list_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(
+        env.exit_code, 0,
+        "bare T[] resource + mutation must build: {:?}",
+        env.findings
+    );
+    assert!(list_out.join("index.html").is_file());
+
+    // 2. Virtualized list inside a multi-route regions-split build must not be deferred by coldPatch/tx_lazy
+    // so initial rows mount on first paint without requiring a user click.
+    let vlist_app = tmp.path().join("vlist-split");
+    let vlist_out = tmp.path().join("vlist-split-out");
+    write(
+        &vlist_app,
+        "app.json",
+        r#"{"name":"Catalog","app":{"id":"dev.exact.catalog","name":"Catalog"}}"#,
+    );
+    let items_json: Vec<String> = (1..=40)
+        .map(|i| format!(r#"{{"id":"b{i}","title":"Book {i}"}}"#))
+        .collect();
+    write(
+        &vlist_app,
+        "books.json",
+        &format!("[{}]", items_json.join(",")),
+    );
+    write(
+        &vlist_app,
+        "app.contract",
+        r#"type Book = { id: string, title: string }
+data books: Book[] from "./books.json"
+routes nav:
+  home "/" render=build
+  detail "/book/:id" render=build pages=books.map(b => b.id)
+component App:
+  state query = ""
+  derive shown = query == "" ? books : books.filter(b => b.title.includes(query))
+  action setQuery(v: string):
+    query = v
+  action openBook(id: string):
+    nav = push(nav, path("detail", id))
+  view:
+    main:
+      if top(nav).name == "home":
+        column:
+          input value=query input=setQuery aria-label="Search"
+          list virtualized=true height=420 estimated-item-height=56 testId="books-list":
+            for b in shown key=b.id:
+              button press=openBook(b.id) testId=`book-${b.id}`:
+                text b.title
+      else:
+        text "Detail"
+"#,
+    );
+    let venv = build(&Build {
+        app: vlist_app,
+        out: vlist_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(
+        venv.exit_code, 0,
+        "virtualized list split build failed: {:?}",
+        venv.findings
+    );
+    let html = fs::read_to_string(vlist_out.join("index.html")).unwrap();
+    assert!(
+        !html.contains("coldPatch=true"),
+        "unbaked virtualized list must not use coldPatch=true (leaves empty placeholder on load)"
+    );
+    assert!(
+        !html.contains("function _boot("),
+        "unbaked virtualized list must not defer initial mount behind tx_lazy wake-up door"
+    );
+}

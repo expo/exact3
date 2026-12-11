@@ -58,6 +58,26 @@ pub(super) fn publish<const SELECT: u32>(
             None
         }
         Some(Value::Bool(b)) => Some(Operand::Bool(*b)),
+        Some(Value::Number(n))
+            if matches!(
+                field,
+                Field::String(exact_core::scene_delta::StringProperty::Value)
+            ) =>
+        {
+            let formatted = format_number(*n);
+            let result = if SELECT & crate::STYLED != 0 {
+                field.publish(turn, names, id, Some(Operand::Text(&formatted)), ROLES)
+            } else {
+                field.publish_selected::<false>(
+                    turn,
+                    names,
+                    id,
+                    Some(Operand::Text(&formatted)),
+                    ROLES,
+                )
+            };
+            return result;
+        }
         Some(Value::Number(n)) => Some(Operand::Number(*n)),
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),
         None => None,
@@ -80,6 +100,13 @@ pub(super) fn publish<const SELECT: u32>(
 
 /// Whether a value is an integer by the current engine's rule for an integer property:
 /// a finite whole number its 64 bits hold.
+fn format_number(n: f64) -> alloc::string::String {
+    if n == 0.0 {
+        return alloc::string::String::from("0");
+    }
+    alloc::format!("{n}")
+}
+
 fn whole(value: &Value) -> bool {
     let in_bits = |n: f64| n >= i64::MIN as f64 && n < -(i64::MIN as f64);
     matches!(value, Value::Number(n) if n.is_finite() && crate::vocab::f64_fract_is_zero(*n) && in_bits(*n))
