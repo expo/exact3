@@ -721,26 +721,23 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
 /// - `glyph_count: u32`, followed by `glyph_count` entries of:
 ///   `(glyph_id: u32, face_idx: u16, advance: f32, x_offset: f32, y_offset: f32, utf16_index: u32)` (`22 B`).
 pub fn decode_packed_run(bytes: &[u8]) -> Option<HostShapedRun> {
-    fn take<'a>(rest: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
-        let (head, tail) = rest.split_at_checked(len)?;
-        *rest = tail;
-        Some(head)
-    }
     let mut rest = bytes;
-    let u16_at = |r: &mut &[u8]| take(r, 2).map(|s| u16::from_le_bytes(s.try_into().unwrap()));
-    let u32_at = |r: &mut &[u8]| take(r, 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
+    fn word<const N: usize>(r: &mut &[u8]) -> Option<[u8; N]> {
+        r.split_off(..N)?.try_into().ok()
+    }
+    let u16_at = |r: &mut &[u8]| word(r).map(u16::from_le_bytes);
+    let u32_at = |r: &mut &[u8]| word(r).map(u32::from_le_bytes);
     let f32_at = |r: &mut &[u8]| u32_at(r).map(f32::from_bits);
 
     let total_advance = f32_at(&mut rest)?;
     let face_count = usize::try_from(u32_at(&mut rest)?).ok()?;
-    if face_count > rest.len() / 2 {
+    if face_count > usize::from(u16::MAX) + 1 || face_count > rest.len() / 2 {
         return None;
     }
     let mut faces = Vec::with_capacity(face_count);
     for _ in 0..face_count {
         let len = usize::from(u16_at(&mut rest)?);
-        let slice = take(&mut rest, len)?;
-        faces.push(std::str::from_utf8(slice).ok()?.to_owned());
+        faces.push(std::str::from_utf8(rest.split_off(..len)?).ok()?);
     }
     let glyph_count = usize::try_from(u32_at(&mut rest)?).ok()?;
     if glyph_count > rest.len() / 22 {
@@ -750,7 +747,7 @@ pub fn decode_packed_run(bytes: &[u8]) -> Option<HostShapedRun> {
     for _ in 0..glyph_count {
         glyphs.push(HostGlyph {
             id: u32_at(&mut rest)?,
-            face_key: faces.get(usize::from(u16_at(&mut rest)?))?.clone(),
+            face_key: faces.get(usize::from(u16_at(&mut rest)?))?.to_string(),
             advance: f32_at(&mut rest)?,
             x_offset: f32_at(&mut rest)?,
             y_offset: f32_at(&mut rest)?,
