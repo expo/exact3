@@ -604,6 +604,22 @@ impl Crossing {
         })
     }
 
+    // A long diagonal crosses a strip of the mesh, even when its bounding
+    // box spans the whole cluster.
+    fn meets(&self, area: &Aabb, pad: f32) -> bool {
+        if !self.bounds.intersects(area) {
+            return false;
+        }
+        let [a, b] = self.path.map(array);
+        let (lo, hi) = (array(area.min), array(area.max));
+        let mut interval = [0., self.band[1]];
+        for j in 0..3 {
+            rounded::clip_interval(&mut interval, [a[j] - lo[j] + pad, b[j] - lo[j] + pad]);
+            rounded::clip_interval(&mut interval, [hi[j] - a[j] + pad, hi[j] - b[j] + pad]);
+        }
+        interval[0] <= interval[1]
+    }
+
     // On a split crease the triangle entered through the vertex can be
     // entirely internal. Follow its fan in each direction to the two
     // boundary edges. A rim or motion along the boundary is not an entry.
@@ -737,6 +753,7 @@ pub(super) fn contact<const SOURCE: bool>(
     // The solver holds its anchors through all substeps. Include the
     // projected ends that can enter the contact band during this tick.
     let mut crossings = [None, None];
+    let pad = m.plane_eps.max(1e-5);
     if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
         if m.clusters.len() > 1 && rounded::spans_face(seg[1] - seg[0], normal) {
             for end in 0..2 {
@@ -747,7 +764,7 @@ pub(super) fn contact<const SOURCE: bool>(
                     normal,
                     r,
                     slop,
-                    m.plane_eps.max(1e-5),
+                    pad,
                 );
             }
         }
@@ -763,12 +780,7 @@ pub(super) fn contact<const SOURCE: bool>(
             max: node.hi,
         };
         let current = query.intersects(&area);
-        if !current
-            && !crossings
-                .iter()
-                .flatten()
-                .any(|c| area.intersects(&c.bounds))
-        {
+        if !current && !crossings.iter().flatten().any(|c| c.meets(&area, pad)) {
             at = node.end as usize;
             continue;
         }

@@ -257,3 +257,43 @@ fn coincident_mesh_projections_keep_both_capsule_arms() {
         }
     }
 }
+
+#[test]
+fn a_diagonal_crease_crossing_visits_a_strip_of_the_grid() {
+    for n in [8u32, 64] {
+        let mut vertices = Vec::new();
+        let mut faces = Vec::new();
+        for z in 0..=n {
+            for x in 0..=n {
+                vertices.push(V::new(-(x as f32), 0., z as f32));
+                if x < n && z < n {
+                    let a = z * (n + 1) + x;
+                    let b = a + n + 1;
+                    faces.extend([[a, a + 1, b], [b, a + 1, b + 1]]);
+                }
+            }
+        }
+        faces.push([0, n + 1, vertices.len() as u32]);
+        vertices.push(V::new(1., 0.2, 0.));
+        let mesh = surface(vertices, faces);
+        let size = n as f32;
+        let (patch, triangles) = approach(
+            &mesh,
+            V::new(0.5, 0.1875, 0.),
+            V::X,
+            (0.125, 0.25),
+            V::new(-size, -0.0625, size),
+            false,
+        );
+        assert!(patch.points[..patch.count]
+            .iter()
+            .any(|pt| pt.feature[0] == 6));
+        println!("{n} by {n} grid, {triangles} triangles visited");
+        // Each end crosses at most two rows of cells per column, including
+        // touches on the diagonal. Allow a third row for padded node bounds.
+        assert!(
+            triangles <= 12 * u64::from(n),
+            "{triangles} triangles on a {n} by {n} grid"
+        );
+    }
+}
