@@ -209,6 +209,7 @@ fn in_tree_static_blog_fixture_publishes_zero_js_exact_path_articles() {
     }
     let solver = fs::read_to_string(out.join("articles/layout-solvers/index.html")).unwrap();
     assert!(solver.contains("<title>Layout Solvers</title>"));
+    assert!(!solver.contains("Static Blog Fixture"));
     assert!(solver.contains("font-weight:700"));
 }
 
