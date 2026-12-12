@@ -41,6 +41,12 @@ component App:
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
     (
+        "grid-columns",
+        include_str!("../../../core-plan/tests/fixtures/grid-columns.contract"),
+        "100px 60px",
+        "80px 80px",
+    ),
+    (
         "grid-lines",
         include_str!("../../../core-plan/tests/fixtures/grid-lines.contract"),
         "grid-column=(right ? 2 : 1)",
