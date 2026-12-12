@@ -254,6 +254,57 @@ fn drift_picture<E: Tested>(seed: Option<Seed>) -> Check {
     .map(drop)
 }
 
+#[test]
+fn seeded_held_shader_refusal_points_into_the_producers_own_wgsl() {
+    use exact_game_render_core::*;
+
+    struct Ripples;
+    impl Producer for Ripples {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("device lost overlay / rain-ripples");
+            r.displayed_tick();
+            r.shader(
+                "@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn f() -> @location(0) vec4f {
+    /*水🌊*/ let active = true;
+    return vec4f(0.0);
+}",
+            );
+            r.pipeline(Pipeline::new(Role::Color, "v", &[]).fragment("f"));
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    }
+
+    if !adapter("seeded_held_shader_refusal_points_into_the_producers_own_wgsl") {
+        return;
+    }
+    let mut options = drift(DriftArgs::default());
+    options.start = options.start.producers(|renderer| {
+        drift_producers(renderer);
+        renderer.add(Ripples);
+    });
+    let command = Command {
+        report: Some("report.json".into()),
+        ..held(1)
+    };
+    let Err(reason) = held::run(&options, &command) else {
+        panic!("held accepted a reserved identifier");
+    };
+    let summary = reason.lines().last().unwrap();
+    for detail in [
+        "the device refuses command",
+        "device lost overlay / rain-ripples:3:16",
+        "active",
+        "reserved",
+        "fix:",
+    ] {
+        assert!(summary.contains(detail), "{reason}");
+    }
+    assert!(!reason.contains("descriptor"), "{reason}");
+}
+
 /// The report's painter bounds a layer's depth as the GPU does: a look on the near
 /// plane stays on it, tied with the layers above, and every layer ties on the far one.
 #[test]

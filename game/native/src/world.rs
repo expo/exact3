@@ -184,6 +184,15 @@ pub enum Shown {
 /// Where the world presents: a window, an offscreen target, or a test's double.
 pub trait Display {
     fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String>;
+    /// The submitting session can identify a producer if compilation fails.
+    fn show_for(
+        &mut self,
+        frame: Frame,
+        read: bool,
+        _session: Option<&Session>,
+    ) -> Result<Shown, String> {
+        self.show(frame, read)
+    }
     /// Whether a frame may be shown: not while a lost surface is made again.
     /// Refuses when it cannot be.
     fn ready(&mut self) -> Result<bool, String> {
@@ -769,7 +778,7 @@ impl World {
             kept.extend((encoded.len() as u32).to_le_bytes());
             kept.extend(encoded);
         }
-        let shown = self.display.show(frame, read)?;
+        let shown = self.display.show_for(frame, read, Some(&self.session))?;
         self.observe(&shown, true)?;
         if let (Shown::Lost(generation), false) = (&shown, self.is(Seed::RebuildSkipped)) {
             self.session.rebuild(*generation)?;
@@ -800,7 +809,7 @@ impl World {
         if frame.commands.is_empty() {
             return Ok(());
         }
-        let shown = self.display.show(frame, false)?;
+        let shown = self.display.show_for(frame, false, Some(&self.session))?;
         self.observe(&shown, false)?;
         if let (Shown::Lost(generation), false) = (&shown, self.is(Seed::RebuildSkipped)) {
             self.session.rebuild(*generation)?;

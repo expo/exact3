@@ -1069,6 +1069,7 @@ grow = [
     [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
+    [25, "Identify failed WGSL modules on native draws and uploads and keep shader errors out of device recovery."],
 ]
 
 [[piece]]
@@ -1099,6 +1100,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --lib seeded_"
 interface = "game/render-core/src/lib.rs"
 ceiling = 15101
+grow = [
+  [13, "Resolve a refused WGSL source to its producer and count its generated lines, including the optional time field."],
+]
 
 [[piece]]
 path = "game/2d"
@@ -1135,6 +1139,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [3, "Let the native host ask the session which producer supplied a refused shader."],
 ]
 
 [[piece]]
