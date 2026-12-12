@@ -166,6 +166,10 @@ grow = [
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
   [24, "Check a compiled editor buffer with the release publisher."],
   [123, "Link and validate local TypeScript modules for browser app sources (LLP 1172.011)."],
+  [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
+  [82, "Project native range parts and update the fill on input and model writes."],
+  [8, "Expire pending world mounts and commands with their canvas."],
+  [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
 ]
 
 [[piece]]
@@ -443,6 +447,8 @@ grow = [
   [1, "Use the same plain text style check for UIKit build selection and plan admission."],
   [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
+  [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
+  [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -681,6 +687,7 @@ grow = [
   [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
   [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
   [35, "Select literal user-select and outline-style suppression only on plain text and keep both rows out of unused products."],
+  [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
 ]
 
 [[piece]]
