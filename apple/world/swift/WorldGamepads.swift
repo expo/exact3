@@ -159,6 +159,7 @@ final class WorldGamepads {
     // to the timestamp and queue registrations hold that view’s lock.
     private final class Stream: @unchecked Sendable { var last: TimeInterval = 0 }
     private let key = DispatchSpecificKey<Stream>()
+    private let unregistered = Stream()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
     private var order: UInt64 = 0
 
@@ -167,14 +168,17 @@ final class WorldGamepads {
     func observe(_ queue: DispatchQueue) {
       guard !queues.contains(queue) else { return }
       queues.add(queue)
-      queue.setSpecific(key: key, value: Stream())
+      // A temporary queue can deliver an edge before we learn its identity.
+      let stream = Stream()
+      stream.last = unregistered.last
+      queue.setSpecific(key: key, value: stream)
     }
 
     func record(_ at: TimeInterval, on queue: DispatchQueue?) -> Stamp {
       order &+= 1
       guard let queue else { return (at, order) }
       observe(queue)
-      guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
+      let stream = DispatchQueue.getSpecific(key: key) ?? unregistered
       stream.last = max(at, stream.last)
       return (stream.last, order)
     }

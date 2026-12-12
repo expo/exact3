@@ -167,6 +167,16 @@ struct WorldGamepadsTests {
     precondition(press.at == 3 && release.at == 3 && press < release)
     precondition(moved.sync { clock.record(2, on: moved).at } == 2)
     precondition(queue.sync { clock.record(4, on: queue).at } == 4)
+    // A temporary queue can be gone from both controllers before it
+    // delivers its first callback. Keep its tie order as it becomes known.
+    let temporary = DispatchQueue(label: "temporary")
+    temporary.sync {
+      let first = clock.record(7, on: moved)
+      let second = clock.record(6, on: moved)
+      let third = clock.record(5, on: temporary)
+      precondition(first.at == 7 && first < second && second < third)
+    }
+    precondition(moved.sync { clock.record(3, on: moved).at } == 3)
 
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()

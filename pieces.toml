@@ -421,6 +421,7 @@ grow = [
   [13, "Let an Apple button callback supersede an overlapping initial read (LLP 1226.002 D3)."],
   [18, "Identify the Apple handler queue that delivers an in-flight button change (LLP 1226.002 D3)."],
   [1, "Record Apple button handler ownership before a level read (LLP 1226.002 D3)."],
+  [4, "Keep callbacks ordered when a temporary Apple queue changes before delivery (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
