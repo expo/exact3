@@ -107,3 +107,99 @@ fn activation_close_and_cancel_use_authored_handlers_and_refuse_stale_input() {
         .iter()
         .any(|w| w.slot == "cancels" && w.value == "1"));
 }
+
+#[test]
+fn ordinary_field_focus_and_blur_use_authored_handlers_and_refuse_stale_or_disabled() {
+    let mut s = boot(
+        r#"component App
+  state log = ""
+  state other = ""
+  state locked = false
+  action onFocus
+    log = log + "F"
+  action onBlur
+    log = log + "B"
+  action onOther(v: string)
+    other = v
+  action lock
+    locked = true
+  view
+    column
+      input value=log focus=onFocus blur=onBlur disabled=locked testId="watched" aria-label="Watched"
+      input value=other input=onOther testId="plain" aria-label="Plain"
+      button "Lock" press=lock testId="lock"
+"#,
+    );
+    s.engine().unwrap().engine.install_field_policy();
+    let watched = target(&mut s, "watched");
+    let plain = target(&mut s, "plain");
+    let tables = s
+        .engine()
+        .unwrap()
+        .engine
+        .project_tables()
+        .unwrap()
+        .unwrap();
+    let flags = |node| {
+        tables
+            .items
+            .iter()
+            .find(|i| i.node.node == node)
+            .unwrap()
+            .node
+            .flags
+    };
+    assert_ne!(flags(watched.node) & exact_scene::flag::FIELDFOCUS, 0);
+    assert_ne!(flags(watched.node) & exact_scene::flag::FIELDBLUR, 0);
+    assert_eq!(flags(plain.node) & exact_scene::flag::FIELDFOCUS, 0);
+    assert_eq!(flags(plain.node) & exact_scene::flag::FIELDBLUR, 0);
+
+    let stale = Target {
+        generation: watched.generation + 1,
+        ..watched
+    };
+    assert_eq!(post(&mut s, stale, NativeEvent::Focus, 1), Verdict::Dropped);
+    assert_eq!(
+        post(&mut s, watched, NativeEvent::Focus, 2),
+        Verdict::Accepted
+    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|w| w.slot == "log" && w.value == "\"F\""));
+    assert_eq!(
+        post(&mut s, watched, NativeEvent::Blur, 3),
+        Verdict::Accepted
+    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|w| w.slot == "log" && w.value == "\"FB\""));
+
+    let lock = target(&mut s, "lock");
+    let e = s.engine().unwrap();
+    assert_eq!(e.post(Event::Press { node: lock.node }), Verdict::Queued);
+    assert_eq!(e.run(), Verdict::Accepted);
+    assert_eq!(
+        post(&mut s, watched, NativeEvent::Focus, 4),
+        Verdict::Dropped
+    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .is_empty());
+}

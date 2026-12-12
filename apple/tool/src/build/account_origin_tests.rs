@@ -308,6 +308,7 @@ fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
             selected: None,
             companion: false,
             submit: false,
+            focus: false,
             completion: false,
             image_queue_probe: false,
             secure: false,

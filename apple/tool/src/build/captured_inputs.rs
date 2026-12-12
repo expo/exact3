@@ -39,6 +39,8 @@ impl CapturedInputs {
                     EventKind::Press
                         | EventKind::Input
                         | EventKind::Change
+                        | EventKind::Focus
+                        | EventKind::Blur
                         | EventKind::Key
                         | EventKind::Hover
                         | EventKind::Load
@@ -545,6 +547,7 @@ fn secure_field_text_links_follow_the_compiled_type() {
                     selected: CapturedInputs::for_plan(&plan, false, false, false, false),
                     companion: crate::selection::native(&plan, "Image"),
                     submit: false,
+                    focus: false,
                     completion: false,
                     image_queue_probe: false,
                     secure: crate::selection::secure_field_text(&plan),
@@ -576,6 +579,7 @@ fn canvas_capture_requires_the_secure_field_and_shown_text() {
                 selected: None,
                 companion: false,
                 submit: false,
+                focus: false,
                 completion: false,
                 image_queue_probe: false,
                 secure,
@@ -594,6 +598,13 @@ fn canvas_capture_requires_the_secure_field_and_shown_text() {
     }
 }
 
+pub(super) fn field_focus(plan: &exact_plan::Plan, resident: bool, canvas: bool) -> bool {
+    !canvas
+        && (resident
+            || crate::selection::field_handles(plan, exact_plan::EventKind::Focus)
+            || crate::selection::field_handles(plan, exact_plan::EventKind::Blur))
+}
+
 pub(super) struct FieldEntries {
     /// The view entries' prefix of an origin product, whose session is its origin's view.
     pub origin: Option<&'static str>,
@@ -601,6 +612,7 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    pub focus: bool,
     pub completion: bool,
     pub image_queue_probe: bool,
     pub secure: bool,
@@ -617,6 +629,7 @@ pub(super) fn emit_field_entries(
         selected,
         companion,
         submit,
+        focus,
         completion,
         image_queue_probe,
         secure,
@@ -627,6 +640,13 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     if submit {
         sources.push(root.join("apple/swift/FieldSubmit.swift"));
+    }
+    if focus && !canvas {
+        sources.push(root.join("apple/swift/FieldFocus.swift"));
+        let native_input = root.join("apple/swift/NativeInput.swift");
+        if !sources.contains(&native_input) {
+            sources.push(native_input);
+        }
     }
     let prefix = if let Some(origin) = origin {
         origin
@@ -1057,8 +1077,11 @@ mod field_observation_selection {
                         header += &image_header;
                         swift += &image_swift;
                     }
+                    let mut sources = Vec::new();
+                    let focus_selected = field_focus(&plan, false, false);
+                    assert_eq!(focus_selected, focus);
                     emit_field_entries(
-                        &mut Vec::new(),
+                        &mut sources,
                         &mut header,
                         &mut swift,
                         FieldEntries {
@@ -1067,17 +1090,34 @@ mod field_observation_selection {
                             selected: Some(selected),
                             companion,
                             submit: false,
+                            focus: focus_selected,
                             completion: crate::selection::field_completion(&plan),
                             image_queue_probe: false,
                             secure: crate::selection::secure_field_text(&plan),
                             shown: selected.shown,
                         },
                     );
+                    assert_eq!(
+                        sources.iter().any(|p| p.ends_with("FieldFocus.swift")),
+                        focus,
+                        "{handlers}, image={image}"
+                    );
+                    assert_eq!(
+                        sources.iter().any(|p| p.ends_with("NativeInput.swift")),
+                        focus,
+                        "{handlers}, image={image}"
+                    );
                     let prefix = if companion {
                         selected.image_prefix()
                     } else {
                         selected.prefix()
                     };
+                    if focus {
+                        assert!(
+                            swift.contains(&format!("let exact_session_native = {prefix}native")),
+                            "{handlers}, image={image}: missing native focus/blur door"
+                        );
+                    }
                     assert!(header.contains(&format!("{prefix}text(")));
                     assert!(swift.contains(&format!("let exact_session_text = {prefix}text")));
                     assert!(swift.contains("func postFieldText"));

@@ -54,6 +54,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             selected: None,
             companion: false,
             submit: selected.field_submit,
+            focus: false,
             completion: true,
             image_queue_probe: false,
             secure: selected.secure_field,
