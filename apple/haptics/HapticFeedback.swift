@@ -13,12 +13,21 @@ final class HapticFeedback: NSObject {
   private lazy var soft = UIImpactFeedbackGenerator(style: .soft)
   private lazy var rigid = UIImpactFeedbackGenerator(style: .rigid)
 
+  private static func window(for view: UIView) -> UIWindow? {
+    if let window = view.window { return window }
+    #if NAVIGATION
+      return (view as? SessionView)?.modals.presentedWindow
+    #else
+      return nil
+    #endif
+  }
+
   func play(_ cue: HapticCue, in view: UIView, intensity: CGFloat? = nil) {
-    guard let window = view.window else { return }
-    let owner = window.windowScene
-    if let owner, owner.activationState != .foregroundActive { return }
+    guard let window = Self.window(for: view), let owner = window.windowScene,
+      owner.activationState == .foregroundActive
+    else { return }
     guard patterns.isSupported else { return feedback(cue, intensity: intensity) }
-    if let owner, owner !== scene {
+    if owner !== scene {
       if scene != nil { stop() }
       scene = owner
       NotificationCenter.default.addObserver(
@@ -26,7 +35,9 @@ final class HapticFeedback: NSObject {
         object: owner)
     }
     patterns.play(cue) { [weak self, weak view, weak window] in
-      guard let window, view?.window === window else { return }
+      guard let view, let window, Self.window(for: view) === window,
+        window.windowScene?.activationState == .foregroundActive
+      else { return }
       self?.feedback(cue, intensity: intensity)
     }
   }

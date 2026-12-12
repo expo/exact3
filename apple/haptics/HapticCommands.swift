@@ -14,7 +14,7 @@ func drainHapticCommands(_ view: SessionView) {
       }
     }
   }
-  guard !cues.isEmpty, view.window != nil else { return }
+  guard !cues.isEmpty else { return }
   let feedback: HapticFeedback
   if let existing = objc_getAssociatedObject(view, feedbackKey) as? HapticFeedback {
     feedback = existing
