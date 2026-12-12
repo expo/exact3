@@ -51,9 +51,7 @@ final class TransformHost {
         paintLayer.transform = matrix
       }
     #endif
-    if let shadowLayer = boxShadowLayerHook(session, id) {
-      shadowLayer.transform = matrix
-    }
+    syncBoxShadowTransformHook(session, id, matrix)
   }
 
   /// Fast-path for pure 2D pixel translations with no shadow/paint layers: avoids per-node
@@ -83,9 +81,7 @@ final class TransformHost {
           view.layer.transform = CATransform3DMakeTranslation(dx, dy, dz)
           if !active.contains(row.node) { active.insert(row.node) }
         }
-        if let shadowLayer = boxShadowLayerHook(session, row.node) {
-          shadowLayer.transform = view.layer.transform
-        }
+        syncBoxShadowTransformHook(session, row.node, view.layer.transform)
       }
     } else {
       for row in upserts {

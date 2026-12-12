@@ -153,7 +153,7 @@ mod products;
 use products::app_product;
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, product_directory,
+    compile_app, compile_app_from, product_directory,
 };
 mod paths;
 use paths::{list_fixtures, source_paths};
