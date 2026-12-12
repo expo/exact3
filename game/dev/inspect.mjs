@@ -285,6 +285,14 @@ export function parseInspectArgs(argv, gameDir) {
     }
   }
 
+  const names = new Set();
+  for (const { name } of shots) {
+    const key = name.toLowerCase();
+    if (names.has(key)) {
+      throw new Refusal(`shot ${name} would overwrite another shot`, 'use distinct shot names even when ignoring case, or list each tick once');
+    }
+    names.add(key);
+  }
   return { shots, size, scale, out: out ?? join(gameDir, 'target', 'inspect'), bin, example, json, report };
 }
 
@@ -384,6 +392,14 @@ export function verifyLookReport(rawText, { width, height, tick, hash, name = 's
     counts.set(entry.producer, (counts.get(entry.producer) ?? 0) + 1);
   }
   const producers = Object.fromEntries([...counts.entries()].sort(([a], [b]) => a.localeCompare(b)));
+  const { render_passes, draws, direct_indices, direct_vertices, indirect_draws } = data.render_workload ?? {};
+  const workload = { render_passes, draws, direct_indices, direct_vertices, indirect_draws };
+  if (!Object.values(workload).every(n => Number.isSafeInteger(n) && n >= 0) || indirect_draws > draws) {
+    throw new Refusal(
+      `shot ${name} report has missing or invalid render_workload counts`,
+      'rebuild against current exact_game_native and ensure the counts fit non-negative safe integers',
+    );
+  }
   return {
     tick: data.tick,
     phase: data.phase,
@@ -394,6 +410,7 @@ export function verifyLookReport(rawText, { width, height, tick, hash, name = 's
     off_screen_entries: offScreen,
     truncated: data.truncated,
     producers,
+    render_workload: workload,
   };
 }
 
@@ -475,6 +492,13 @@ export function formatReport(report, cwd) {
         `black=${m.crushed_black_pct.toFixed(1)}% white=${m.clipped_white_pct.toFixed(1)}% ` +
         `dom=${m.dominant_color_pct.toFixed(1)}% sat=${m.mean_saturation.toFixed(2)}${delta}${hash}${looks}${warn}`,
     );
+    const w = s.render_workload;
+    if (w) {
+      lines.push(
+        `    render passes=${w.render_passes} draws=${w.draws} direct indices=${w.direct_indices} nonindexed vertices=${w.direct_vertices} ` +
+          `indirect draws=${w.indirect_draws}${w.indirect_draws ? ' (inputs unknown)' : ''}`,
+      );
+    }
   }
   lines.push(`report: ${rel(report.reportPath)}`);
   return lines.join('\n');
@@ -497,83 +521,73 @@ export async function inspect(game, argv = [], seams = {}) {
 
   for (const shot of opts.shots) {
     const pngPath = join(opts.out, `${shot.name}.png`);
+    const capturePath = opts.report ? join(opts.out, `.${shot.name}.${runId}.png`) : pngPath;
     const shotReportPath = opts.report ? join(opts.out, `${shot.name}.report.json`) : null;
     const tmpReportPath = opts.report ? join(opts.out, `.${shot.name}.${runId}.report.json`) : null;
     if (opts.report) {
       rmSync(shotReportPath, { force: true });
       rmSync(tmpReportPath, { force: true });
+      rmSync(capturePath, { force: true });
     }
     const tmpSave = shot.save ? join(opts.out, `.${shot.name}.${runId}.save`) : null;
-    const args = ['--held', '--ticks', tmpSave ? '0' : String(shot.ticks), '--hash', '--screenshot', pngPath];
+    const args = ['--held', '--ticks', tmpSave ? '0' : String(shot.ticks), '--hash', '--screenshot', capturePath];
     if (tmpReportPath) args.push('--report', tmpReportPath);
     if (shot.input) args.push('--input', shot.input);
     if (opts.size) args.push('--size', opts.size);
     if (opts.scale) args.push('--scale', opts.scale);
-    let shotOut;
     rmSync(pngPath, { force: true });
     if (tmpSave) {
       writeFileSync(tmpSave, shot.save, { flag: 'wx', mode: 0o600 });
       args.push('--load', tmpSave);
     }
     try {
-      shotOut = await runShot(executable, args, game.dir, env);
-      if (shot.expected && normalizeHash(shotOut.hash) !== shot.expected) {
-        rmSync(pngPath, { force: true });
-        throw new Refusal(`shot ${shot.name} world hash ${shotOut.hash} differs from playtest ${shot.expected}`,
+      const { hash } = await runShot(executable, args, game.dir, env);
+      if (shot.expected && normalizeHash(hash) !== shot.expected) {
+        throw new Refusal(`shot ${shot.name} world hash ${hash} differs from playtest ${shot.expected}`,
           'use a game and build compatible with the saved state');
       }
-    } catch (err) {
-      if (tmpReportPath) rmSync(tmpReportPath, { force: true });
-      throw err;
-    } finally {
-      if (tmpSave) rmSync(tmpSave, { force: true });
-    }
-    const { hash } = shotOut;
-    if (!existsSync(pngPath)) {
-      if (tmpReportPath) rmSync(tmpReportPath, { force: true });
-      throw new Refusal(`shot ${shot.name} wrote no PNG to ${pngPath}`, 'check that src/main.rs forwards CLI flags through exact_game_native::run');
-    }
-    const decoded = decodePng(readFileSync(pngPath));
-    const metrics = analyzeImage(decoded.rgba, decoded.width, decoded.height, {
-      prevRgba: previous?.width === decoded.width && previous.height === decoded.height ? previous.rgba : null,
-      hadInput: Boolean(shot.input),
-    });
-    let lookReport = null;
-    if (opts.report) {
-      try {
+      if (!existsSync(capturePath)) {
+        throw new Refusal(`shot ${shot.name} wrote no PNG to ${capturePath}`, 'check that src/main.rs forwards CLI flags through exact_game_native::run');
+      }
+      const decoded = decodePng(readFileSync(capturePath));
+      const metrics = analyzeImage(decoded.rgba, decoded.width, decoded.height, {
+        prevRgba: previous?.width === decoded.width && previous.height === decoded.height ? previous.rgba : null,
+        hadInput: Boolean(shot.input),
+      });
+      // Playtest shots also carry the raw save and its expected hash. Keep both out of the report.
+      const { name, ticks, input } = shot;
+      const result = { name, ticks, input, png: pngPath, hash, metrics };
+      if (opts.report) {
         if (!existsSync(tmpReportPath)) {
           throw new Refusal(
             `shot ${shot.name} wrote no report JSON to ${tmpReportPath}`,
             'check that src/main.rs forwards --report through exact_game_native::run',
           );
         }
-        const verified = verifyLookReport(readFileSync(tmpReportPath, 'utf8'), {
+        const { render_workload, ...verified } = verifyLookReport(readFileSync(tmpReportPath, 'utf8'), {
           width: decoded.width,
           height: decoded.height,
           tick: shot.ticks,
           hash,
           name: shot.name,
         });
+        renameSync(capturePath, pngPath);
         renameSync(tmpReportPath, shotReportPath);
         if (verified.total_entries > 0 && verified.on_screen_entries === 0) {
           metrics.warnings.push('no_on_screen_looks');
         }
-        lookReport = { path: shotReportPath, ...verified };
-      } catch (err) {
+        result.look_report = { path: shotReportPath, ...verified };
+        result.render_workload = render_workload;
+      }
+      previous = decoded;
+      results.push(result);
+    } finally {
+      if (tmpSave) rmSync(tmpSave, { force: true });
+      if (opts.report) {
+        rmSync(capturePath, { force: true });
         rmSync(tmpReportPath, { force: true });
-        throw err;
       }
     }
-    previous = decoded;
-    results.push({
-      name: shot.name,
-      ticks: shot.ticks,
-      input: shot.input,
-      png: pngPath,
-      hash,
-      metrics,
-      ...(lookReport ? { look_report: lookReport } : {}),
-    });
   }
 
   const report = { game: game.name, ...(opts.example ? { example: opts.example } : {}), out: opts.out, reportPath, shots: results };
