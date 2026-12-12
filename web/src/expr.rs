@@ -167,6 +167,7 @@ pub(crate) struct Scope {
     pub(crate) ordered: bool,
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
+    pub(crate) swatch: bool,
     pub(crate) flat: bool,
     pub(crate) instances: bool,
     pub(crate) qualified_keys: bool,

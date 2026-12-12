@@ -1,3 +1,4 @@
+import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -348,6 +349,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
+  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
     for (const kind of kinds) {
