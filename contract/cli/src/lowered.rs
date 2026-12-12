@@ -768,6 +768,25 @@ fn compile_file_lowered_with_holes<'a>(
             }
             .map_err(|all| each(all, |e| e))
             .and_then(|built| {
+                let plan = match &built.0 {
+                    LoweredPlan::Ordinary(p) => p,
+                    LoweredPlan::Collection(p, _) => p.plan(),
+                };
+                for row in plan.resources.iter() {
+                    if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
+                        continue;
+                    }
+                    if let Err(message) = bake::page_answer(plan, row.ty) {
+                        let root = &checked.expanded.root;
+                        let decl = root.resources.iter().find(|r| r.name == plan.str(row.name));
+                        return Err(vec![contract_lower::LowerError {
+                            id: "bake-page-field",
+                            message,
+                            span: decl.map_or(root.span, |r| r.span),
+                        }
+                        .into()]);
+                    }
+                }
                 // A component nothing uses is not lowered; its literal values
                 // are checked as the lint checks them (LLP 1156.005 D3).
                 let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));

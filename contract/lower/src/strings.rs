@@ -83,14 +83,10 @@ impl Lowerer<'_> {
                 self.format = Some(Some(self.b.slot("#format", ty, init)));
             }
         }
-        match self.format.flatten() {
-            Some(slot) => {
-                asm.load_slot(slot);
-            }
-            None => {
-                let empty = self.b.str("");
-                asm.str(empty);
-            }
+        if let Some(slot) = self.format.flatten() {
+            asm.load_slot(slot);
+        } else {
+            asm.str(self.b.str(""));
         }
         Ok(())
     }
