@@ -189,7 +189,7 @@ describe("@exact/photos web adapter (file input picker Beta slice)", () => {
     impl.destroy();
   });
 
-  test("regression: NaN/non-finite bounds are rejected and synchronous input.click() throw does not wedge session", async () => {
+  test("regression: NaN/non-finite bounds are rejected and synchronous showPicker() or click() refusal does not wedge session", async () => {
     expect(() => validatePickedFile({ type: "image/jpeg", size: Number.NaN })).toThrow(/file size/);
     expect(() => validatePickedFile({ type: "image/jpeg", size: Number.POSITIVE_INFINITY })).toThrow(
       /file size/,
@@ -209,6 +209,11 @@ describe("@exact/photos web adapter (file input picker Beta slice)", () => {
       maxCount: 2,
       createInput: () => {
         const input = fakeInput();
+        if (inputs.length === 0) {
+          input.showPicker = () => {
+            throw new Error("user gesture required");
+          };
+        }
         const origClick = input.click.bind(input);
         input.click = () => {
           if (throwFirst) {
@@ -221,12 +226,14 @@ describe("@exact/photos web adapter (file input picker Beta slice)", () => {
         return input;
       },
     });
-    await expect(session.pickMedia()).rejects.toThrow(/picker click blocked/);
+    await expect(session.pickMedia()).rejects.toThrow(/user gesture required/);
     expect(inputs[0].listenerCount()).toBe(0);
+    await expect(session.pickMedia()).rejects.toThrow(/picker click blocked/);
+    expect(inputs[1].listenerCount()).toBe(0);
 
     // Subsequent pick succeeds without wedging with "picker-sheet busy".
     const nextPick = session.pickMedia();
-    inputs[1].choose([{ name: "ok.png", type: "image/png", size: 12 }]);
+    inputs[2].choose([{ name: "ok.png", type: "image/png", size: 12 }]);
     const items = await nextPick;
     expect(items.length).toBe(1);
     session.destroy();

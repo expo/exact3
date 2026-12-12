@@ -10,6 +10,7 @@ pub(crate) enum Carried {
     Key,
     Hover,
     Scroll,
+    Wheel,
     Intersection,
     Location,
     HeightRelease,
@@ -103,7 +104,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
         E::Selectionchange => Disposition::Refused("selectionchange needs its own web delivery mechanism"),
         E::Beforeunload => Disposition::Refused("beforeunload needs its own web delivery mechanism"),
-        E::Wheel => Disposition::Refused("wheel needs its own web delivery mechanism"),
+        E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Wheel, attachment: Attachment::Listener }),
         E::Drop => Disposition::Refused("drop needs its own web delivery mechanism"),
         E::Resize => Disposition::Refused("resize needs its own web delivery mechanism"),
         E::Seekbackward => Disposition::Refused("seekbackward needs its own web delivery mechanism"),
@@ -227,6 +228,7 @@ pub(crate) fn arguments(
         Carried::MediaError => &["e.mediaError??mediaErrorCode(e.target)"],
         Carried::MediaFullscreen => &["document.fullscreenElement===e.target"],
         Carried::Message => &["e.data==null?'':String(e.data)"],
+        Carried::Wheel => &["wheelPayload(e)"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -268,7 +270,8 @@ pub(crate) fn extended_events(
     mut nodes: impl Iterator<Item = exact_plan::NodesRow>,
     mut events: impl Iterator<Item = EventKind>,
 ) -> bool {
-    nodes.any(|n| n.handlers.len > 1) || events.any(|event| event == EventKind::Submit)
+    nodes.any(|n| n.handlers.len > 1)
+        || events.any(|event| matches!(event, EventKind::Submit | EventKind::Wheel))
 }
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     (0..plan.handlers.len())
@@ -358,6 +361,9 @@ fn runtime_for(
     let hover = rows.iter().any(|row| row.attachment == Attachment::Hover);
     let blur = retire && kinds.contains(&EventKind::Blur);
     let mut removal = String::new();
+    if kinds.contains(&EventKind::Wheel) {
+        removal.push_str(include_str!("wheel.js"));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {

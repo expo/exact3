@@ -5,7 +5,7 @@
 //! lookup index for immutable static-data `List<Record>` derives (e.g., `articles.find(a => a.slug == slug)`).
 
 use exact_core_eval::Step;
-use exact_plan::bytecode::instructions;
+use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{
     ArmsId, Code, ComponentSlotsId, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId,
     SlotsId, Stdlib, Value,
@@ -326,72 +326,51 @@ fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [
 /// (or `<key_ops>; LoadLocal(0); Field(f); Eq`).
 fn detect_pk_find(plan: &Plan, code: Code, is_const_derive: &[bool]) -> Option<PkFind> {
     let raw = plan.code(code);
-    let ops: Vec<_> = instructions(raw).collect::<Result<Vec<_>, _>>().ok()?;
-    if ops.len() < 7 {
+    // Only a load followed by a filter can be a lookup. Leave literal data in the plan.
+    let mut body = instructions(raw);
+    let load = body.next()?.ok()?;
+    if load.op != Opcode::LoadDerive {
         return None;
     }
-    if ops[0].op != Opcode::LoadDerive || ops[1].op != Opcode::Filter {
+    let list_derive_id = load.args[0] as u32;
+    let filter = body.next()?.ok()?;
+    if filter.op != Opcode::Filter || !*is_const_derive.get(list_derive_id as usize)? {
         return None;
     }
-    let list_derive_id = ops[0].args[0] as u32;
-    if !is_const_derive
-        .get(list_derive_id as usize)
-        .copied()
-        .unwrap_or(false)
-    {
-        return None;
-    }
-    let filter_end_pc = ops[1].args[0] as usize;
-    let body_end_idx = ops.iter().position(|o| o.pc == filter_end_pc)?;
-    // After the Filter body must be `Call(First)` followed by `Return` (or end).
-    if ops.get(body_end_idx)?.op != Opcode::Call
-        || ops[body_end_idx].args[0] as u32 != Stdlib::First as u32
-    {
-        return None;
-    }
-    let tail = &ops[body_end_idx + 1..];
-    if !tail.is_empty() && !(tail.len() == 1 && tail[0].op == Opcode::Return) {
-        return None;
-    }
-    let filter_body = &ops[2..body_end_idx];
-    // Filter body ends with `Eq` (and optional `Return` if present, though Filter usually ends at Eq).
-    let eq_idx = if filter_body.last()?.op == Opcode::Eq {
-        filter_body.len() - 1
-    } else if filter_body.len() >= 2
-        && filter_body.last()?.op == Opcode::Return
-        && filter_body[filter_body.len() - 2].op == Opcode::Eq
-    {
-        filter_body.len() - 2
-    } else {
-        return None;
-    };
-    let cmp_ops = &filter_body[..eq_idx];
-    if cmp_ops.len() < 3 {
-        return None;
-    }
-    // Form A: `LoadLocal(0); Field(f); <key_ops>`
-    // Form B: `<key_ops>; LoadLocal(0); Field(f)`
-    let (field_idx, key_start_idx, key_end_idx) = if cmp_ops[0].op == Opcode::LoadLocal
-        && cmp_ops[0].args[0] == 0
-        && cmp_ops[1].op == Opcode::Field
-    {
-        (cmp_ops[1].args[0] as u32, 2 + 2, 2 + cmp_ops.len())
-    } else if cmp_ops[cmp_ops.len() - 2].op == Opcode::LoadLocal
-        && cmp_ops[cmp_ops.len() - 2].args[0] == 0
-        && cmp_ops[cmp_ops.len() - 1].op == Opcode::Field
-    {
-        (
-            cmp_ops[cmp_ops.len() - 1].args[0] as u32,
-            2,
-            2 + cmp_ops.len() - 2,
+    let ops = body.collect::<Result<Vec<_>, _>>().ok()?;
+    let end = ops.iter().position(|op| op.pc == filter.args[0] as usize)?;
+    let (predicate, tail) = ops.split_at(end);
+    let (call, rest) = tail.split_first()?;
+    if call.op != Opcode::Call
+        || call.args[0] != Stdlib::First as u64
+        || !matches!(
+            rest,
+            [] | [Instruction {
+                op: Opcode::Return,
+                ..
+            }]
         )
-    } else {
-        return None;
-    };
-    let key_slice = &ops[key_start_idx..key_end_idx];
-    if key_slice.is_empty() {
+    {
         return None;
     }
+    let predicate = match predicate {
+        [body @ .., last] if last.op == Opcode::Return => body,
+        body => body,
+    };
+    let (eq, operands) = predicate.split_last()?;
+    if eq.op != Opcode::Eq {
+        return None;
+    }
+    let item_field = |local: &Instruction, field: &Instruction| {
+        local.op == Opcode::LoadLocal && local.args[0] == 0 && field.op == Opcode::Field
+    };
+    let (field, key_slice, end_pc) = match operands {
+        [local, field, key @ ..] if item_field(local, field) => (field, key, eq.pc),
+        [key @ .., local, field] if item_field(local, field) => (field, key, local.pc),
+        _ => return None,
+    };
+    let field_idx = field.args[0] as u32;
+    let start_pc = key_slice.first()?.pc;
     // Key expression must not reference the filter callback's local variables or jumps.
     if key_slice.iter().any(|o| {
         matches!(
@@ -409,8 +388,6 @@ fn detect_pk_find(plan: &Plan, code: Code, is_const_derive: &[bool]) -> Option<P
     }) {
         return None;
     }
-    let start_pc = ops[key_start_idx].pc;
-    let end_pc = ops.get(key_end_idx)?.pc;
     let mut key_bytes = raw[start_pc..end_pc].to_vec();
     key_bytes.push(Opcode::Return as u8);
     let key_steps: Rc<[Step]> = exact_core_eval::lower(&key_bytes).ok()?.into();
@@ -419,4 +396,18 @@ fn detect_pk_find(plan: &Plan, code: Code, is_const_derive: &[bool]) -> Option<P
         field_idx,
         key_steps,
     })
+}
+
+#[test]
+fn blog_lookup_uses_the_article_slug() {
+    let path = std::path::Path::new("../../apps/web-fixture/static-blog/app.contract");
+    let (plan, _) = contract::compile_path_mapped(path).unwrap();
+    let index = Rc::new(PlanIndex::new(Arc::new(plan)));
+    let view =
+        super::project_static_snapshot_indexed(&index, "/articles/layout-solvers", None, &[])
+            .unwrap();
+    assert!(view.journal().next().is_none());
+    assert!(index.pk_indices.borrow().values().any(|rows| rows
+        .as_ref()
+        .is_some_and(|m| m.contains_key("layout-solvers"))));
 }

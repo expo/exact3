@@ -250,11 +250,17 @@ fn document_csp(
     if caps.links_wasm {
         script_src.push_str(" 'wasm-unsafe-eval'");
     }
-    if caps.links_verified_workers {
-        Ok(format!("{script_src}; worker-src blob:"))
+    Ok(finish_policy(script_src, caps))
+}
+
+fn finish_policy(mut directives: String, caps: ChunkCapabilities) -> String {
+    directives.push_str(if caps.links_verified_workers {
+        "; worker-src blob:"
     } else {
-        Ok(format!("{script_src}; worker-src 'none'"))
-    }
+        "; worker-src 'none'"
+    });
+    directives.push_str("; object-src 'none'; base-uri 'none'; frame-ancestors 'self'");
+    directives
 }
 
 fn is_strict_https_origin(origin: &str) -> bool {
@@ -289,17 +295,13 @@ fn is_strict_https_origin(origin: &str) -> bool {
     true
 }
 
-/// Builds a strict cross-browser CSP header covering `script-src`, `style-src`, `frame-src`,
-/// `worker-src`, `object-src 'none'`, and `base-uri 'none'` (`LLP 1210.000` S0.4).
+/// Adds style hashes and approved child frame origins to the document policy (LLP 1210.000).
 pub fn build_document_csp_v2(policy: &DocumentCspPolicy<'_>) -> Result<String, CspError> {
     if !policy
         .inline_script_digests
         .iter()
+        .chain(policy.inline_style_digests)
         .all(|d| is_strict_sha256_base64(d))
-        || !policy
-            .inline_style_digests
-            .iter()
-            .all(|d| is_strict_sha256_base64(d))
     {
         return Err(CspError::InvalidDigest);
     }
@@ -310,38 +312,32 @@ pub fn build_document_csp_v2(policy: &DocumentCspPolicy<'_>) -> Result<String, C
     {
         return Err(CspError::InvalidFrameOrigin);
     }
-    let mut script_src = String::from("script-src");
+    let mut directives = String::from("script-src");
     if !policy.allow_self_scripts
         && policy.inline_script_digests.is_empty()
         && !policy.caps.links_wasm
     {
-        script_src.push_str(" 'none'");
+        directives.push_str(" 'none'");
     } else {
         if policy.allow_self_scripts {
-            script_src.push_str(" 'self'");
+            directives.push_str(" 'self'");
         }
         for digest in policy.inline_script_digests {
-            script_src.push_str(&format!(" 'sha256-{digest}'"));
+            directives.push_str(&format!(" 'sha256-{digest}'"));
         }
         if policy.caps.links_wasm {
-            script_src.push_str(" 'wasm-unsafe-eval'");
+            directives.push_str(" 'wasm-unsafe-eval'");
         }
     }
-    let mut style_src = String::from("style-src 'self'");
+    directives.push_str("; style-src 'self'");
     for digest in policy.inline_style_digests {
-        style_src.push_str(&format!(" 'sha256-{digest}'"));
+        directives.push_str(&format!(" 'sha256-{digest}'"));
     }
-    let frame_src = if policy.frame_origins.is_empty() {
-        String::from("frame-src 'none'")
+    directives.push_str("; frame-src ");
+    if policy.frame_origins.is_empty() {
+        directives.push_str("'none'");
     } else {
-        format!("frame-src {}", policy.frame_origins.join(" "))
-    };
-    let worker_src = if policy.caps.links_verified_workers {
-        "worker-src blob:"
-    } else {
-        "worker-src 'none'"
-    };
-    Ok(format!(
-        "{script_src}; {style_src}; {frame_src}; {worker_src}; object-src 'none'; base-uri 'none'"
-    ))
+        directives.push_str(&policy.frame_origins.join(" "));
+    }
+    Ok(finish_policy(directives, policy.caps))
 }

@@ -629,13 +629,14 @@ test('the direct static handler sends the recorded document policy', async () =>
 test('the real host refuses invalid publication records', async () => {
   const path = site.out + '.json', original = readFileSync(path, 'utf8');
   try {
-    for (const defect of ['truncated', 'omitted', 'weakened', 'missing boot hash', 'added blob', 'empty inventory',
+    for (const defect of ['truncated', 'omitted', 'weakened', 'no framing limit', 'missing boot hash', 'added blob', 'empty inventory',
       'missing route table', 'missing document', 'missing continuation', 'missing template', 'missing import-map target']) {
       const envelope = JSON.parse(original);
       const policies = envelope.result.regions.policies;
       assert.ok(policies['index.html']);
       if (defect === 'omitted') delete policies['index.html'];
       if (defect === 'weakened') policies['index.html'] = "script-src 'self' 'unsafe-inline'";
+      if (defect === 'no framing limit') policies['index.html'] = policies['index.html'].split('; frame-ancestors')[0];
       if (defect === 'missing boot hash') {
         const html = readFileSync(join(site.out, 'index.html'), 'utf8');
         const [boot, ...other] = html.matchAll(/<script>([\s\S]*?)<\/script>/g);
@@ -775,7 +776,7 @@ test('relative envelope paths resolve from another working directory', async () 
   await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
 }, 60000);
 
-test('ordinary directories and origins ignore sibling publication records', async () => {
+test('ordinary directories ignore sibling publication records', async () => {
   const out = join(work, 'origin');
   mkdirSync(out);
   writeFileSync(join(out, 'app.wasm'), 'existing origin asset');
@@ -788,13 +789,12 @@ test('ordinary directories and origins ignore sibling publication records', asyn
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'existing origin asset');
   };
-  await withPublicationHost(out, check, {mode: ['--origin']});
   await withPublicationHost(out, check, {mode: []});
   writeFileSync(out + '.json', '{');
   await withPublicationHost(out, check, {mode: []});
 }, 60000);
 
-test('--origin serves a directory built for the JavaScript target', async () => {
+test('directory mode serves a JavaScript build', async () => {
   const out = join(work, 'js-origin');
   mkdirSync(out);
   writeFileSync(join(out, '.exact-build.json'), '{"target":"js"}');
@@ -803,37 +803,20 @@ test('--origin serves a directory built for the JavaScript target', async () => 
     const response = await fetch(origin, {headers: {accept: 'text/html'}});
     assert.equal(response.status, 200);
     assert.equal(await response.text(), '<h1>JavaScript target</h1>');
-  }, {mode: ['--origin']});
+  }, {mode: []});
 }, 60000);
 
-test('--origin builds a source-backed release again before a page', async () => {
-  const app = join(work, 'origin-app'), out = join(app, 'dist');
-  mkdirSync(out, {recursive: true});
-  writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.origin-rebuild', name: 'Origin rebuild'}}));
-  writeFileSync(join(out, '.exact-build.json'), JSON.stringify({target: 'js', release: true, app: {id: 'dev.exact.origin-rebuild'}}));
-  writeFileSync(join(out, 'index.html'), '<h1>Release</h1>');
-  // The sources beside this release have no contract, so the build the host starts fails.
-  await withPublicationHost(out, async origin => {
-    const response = await fetch(origin, {headers: {accept: 'text/html'}});
-    assert.equal(response.status, 500);
-    assert.match(await response.text(), /The app's build failed[\s\S]*no app\.contract/i);
-  }, {mode: ['--origin']});
-  assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), '<h1>Release</h1>');
-}, 60000);
-
-test('--origin refuses a copied JavaScript build with a stale inlined setting', async () => {
-  const out = join(work, 'stale-origin');
+test('invalid or retired modes never fall back to serving a directory', async () => {
+  const out = join(work, 'copied-build');
   mkdirSync(out);
-  writeFileSync(join(out, '.exact-build.json'), JSON.stringify({
-    target: 'js', release: true, app: {id: 'dev.exact.copied-build'},
-    env: {EXACT_FIXTURE_REGION: {value: 'before', source: 'environment'}},
-  }));
+  writeFileSync(join(out, '.exact-build.json'), '{"target":"js","release":true}');
   const document = join(out, 'index.html');
-  writeFileSync(document, '<h1>Region before</h1>');
-  await refusesToListen(out, /import\.meta\.env\.EXACT_FIXTURE_REGION was built as "before".*is "after".*sources are not beside this build/, {
-    mode: ['--origin'], settings: {EXACT_FIXTURE_REGION: 'after'},
-  });
-  assert.equal(readFileSync(document, 'utf8'), '<h1>Region before</h1>');
+  writeFileSync(document, '<h1>Release</h1>');
+  await refusesToListen('--origin', /pass --publication/, {mode: []});
+  for (const mode of [['--origin'], ['--pubication'], ['--publication', out], ['--publication', out, '--publication']]) {
+    await refusesToListen(out, /pass --publication/, {mode});
+  }
+  assert.equal(readFileSync(document, 'utf8'), '<h1>Release</h1>');
 }, 60000);
 
 test('the static publication host preserves the status of an encoded literal route', async () => {
@@ -1042,7 +1025,7 @@ component App
 async function walk(engine, reply, steps, {served = site, seed, press, waitUntil = 'load', violations = true, init, ready = waitUntil !== 'commit'} = {}) {
   const pressed = press && seedPress(served.out, press), loader = pressModule(served.out);
   const policy = served.regions.policies['index.html'];
-  assert.match(policy, /^script-src 'self'( 'sha256-[^']+'){2,}( blob:)?; worker-src 'none'$/);
+  assert.match(policy, /^script-src 'self'( 'sha256-[^']+'){2,}( blob:)?; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'$/);
   const digests = text => text.match(/'sha256-[^']+'/g).sort();
   for (const [file, recorded] of Object.entries(served.regions.policies)) {
     const html = readFileSync(join(served.out, file), 'utf8');

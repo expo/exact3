@@ -73,52 +73,49 @@ fn exact_holds_the_session_mode() {
     );
 }
 
-#[test]
-fn an_installed_browser_open_refuses_absence_in_its_envelope_before_fetch() {
+fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let core = tmp.path().join("core");
     std::fs::create_dir(&core).unwrap();
     let manifest = serde_json::json!({"version":2,"commit":"a".repeat(40),"target":exact_toolchain::TARGET,"component":"core","files":{"bin/exact":{"sha256":"a".repeat(64),"bytes":1,"executable":true}},"parts":{}});
     std::fs::write(core.join("manifest.json"), manifest.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_exact"))
-        .args(["open", "web", "/", "--json"])
+        .args(args)
+        .arg("--json")
         .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello"))
         .env("EXACT_TOOLCHAIN_ROOT", &core)
         .env("CHROME", tmp.path().join("missing-browser"))
         .env("EXACT_TOOLCHAIN_ORIGIN", "origin must never be contacted")
         .output()
         .unwrap();
-    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(envelope["findings"][0]["id"], "cli.host-unsupported");
-    assert!(envelope["findings"][0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("CHROME"));
+    let envelope = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    (output.status.code().unwrap(), envelope)
+}
+
+#[test]
+fn an_installed_web_build_plan_needs_no_browser() {
+    let (code, plan) = installed(&["build", "web", "--plan"]);
+    assert_eq!(code, 0, "{plan}");
+    assert_eq!(plan["artifacts"], serde_json::json!([]));
+}
+
+#[test]
+fn an_installed_browser_open_refuses_absence_in_its_envelope_before_fetch() {
+    let (code, envelope) = installed(&["open", "web", "/"]);
+    assert_eq!(code, 2);
+    let finding = &envelope["findings"][0];
+    assert_eq!(finding["id"], "cli.host-unsupported");
+    assert!(finding["message"].as_str().unwrap().contains("CHROME"));
 }
 
 #[test]
 #[cfg(unix)]
 fn installed_preflight_refuses_non_utf8_before_selecting_parts() {
     use std::os::unix::ffi::OsStringExt;
-    let tmp = tempfile::tempdir().unwrap();
-    let core = tmp.path().join("core");
-    std::fs::create_dir(&core).unwrap();
-    let manifest = serde_json::json!({"version":2,"commit":"a".repeat(40),"target":"x86_64-unknown-linux-gnu","component":"core","files":{"bin/exact":{"sha256":"a".repeat(64),"bytes":1,"executable":true}},"parts":{}});
-    std::fs::write(core.join("manifest.json"), manifest.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
-        .args(["open", "web"])
-        .arg(std::ffi::OsString::from_vec(vec![b'/', 255]))
-        .arg("--json")
-        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello"))
-        .env("EXACT_TOOLCHAIN_ROOT", core)
-        .env("CHROME", tmp.path().join("must-not-be-inspected"))
-        .output()
-        .unwrap();
-    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let path = std::ffi::OsString::from_vec(vec![b'/', 255]);
+    let (_, envelope) = installed(&["open".into(), "web".into(), path]);
     assert_eq!(envelope["findings"][0]["id"], "cli.argument-encoding");
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
 }
 
 #[test]

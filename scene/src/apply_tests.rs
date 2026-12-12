@@ -487,15 +487,11 @@ fn check_growth_law(
             counts[0], counts[1], counts[2]
         ));
     }
-    // A copy of any retained table, whole or one at a time, copies its records.
-    if copies.iter().any(|&c| c > COPY_BOUND) {
-        return Err(format!("records copied {copies:?} exceeded the change's {COPY_BOUND} rows"));
+    if copies != [0; 3] {
+        return Err(format!("records copied {copies:?} while applying a change"));
     }
     Ok((counts, applied))
 }
-
-/// The 10-row change's incoming side rows (`U`), each copied once into its table.
-const COPY_BOUND: usize = 35;
 
 /// Check 1 (W10): the in-place path satisfies the constant-work law across 100, 1,000 and 8,000
 /// retained nodes — both with all side tables populated and on a sparse scene — and the seeded
@@ -554,7 +550,7 @@ fn measuring_a_snapshot_clone_keeps_the_other_sample_independent() {
     second.reset_work();
     first.apply_seeded(&delta, ApplySeed::CopyTexts).unwrap();
     assert_eq!(second.work.finish().record_copies, 0);
-    assert_eq!(first.work.finish().record_copies, retained + texts + COPY_BOUND);
+    assert_eq!(first.work.finish().record_copies, retained + texts);
 }
 
 #[test]
