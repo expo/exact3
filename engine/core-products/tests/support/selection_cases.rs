@@ -1,6 +1,27 @@
 // Each pair differs in the one capability its added binding or declaration needs.
 // The first source includes the fragment, the second omits or replaces it.
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "route-colour",
+        r#"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  action cart:
+    nav = select(nav, "cart")
+  action home:
+    nav = select(nav, "home")
+  view:
+    column:
+      text (top(nav).name) color=(top(nav).name == "home" ? "light-dark(#111, #eee)" : "light-dark(#222, #ddd)") testId="name"
+      button "Cart" press=cart testId="cart"
+      button "Home" press=home testId="home"
+"#,
+        r#"top(nav).name == "home""#,
+        "true",
+    ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
