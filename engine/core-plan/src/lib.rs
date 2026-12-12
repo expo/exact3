@@ -72,10 +72,10 @@ pub use links::{
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
-    DISPLAY_TOGGLE, GRID_CHOICES, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS,
-    LAUNCH_ROOTED, LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY,
-    PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES,
-    STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
+    DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
+    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -164,11 +164,6 @@ impl Links {
                         0
                     })
                     | (if s.borders.is_some() { BORDERS } else { 0 })
-                    | (if matches!(s.grid, Some(g) if g.choices) {
-                        GRID_CHOICES
-                    } else {
-                        0
-                    })
             }
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
@@ -317,8 +312,9 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_column_count, grid_style_links, grid_template_id, grid_templates, measures_typography,
-    needs_paint_order, style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
+    grid_column_count, grid_guard_in_scope, grid_style_links, grid_template_id, grid_templates,
+    measures_typography, needs_paint_order, style_operand, unread_rows, unread_style,
+    POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -661,6 +657,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped(key.clone(), *n);
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
+    let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
     let mut refused_grids = 0;
     let mut duplicate_grid = false;
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
@@ -812,7 +809,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let placed = |id| rules.contains_key(&(BindingKind::Style, id as u16));
                     let grid_missing = SELECT & BOUND_STYLE != 0
                         && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
-                        && (SELECT & GRID_CHOICES == 0
+                        && (grid_guard.is_none()
                             || placed(crate::vocab::StyleId::GridColumn)
                             || placed(crate::vocab::StyleId::GridRow)
                             || styles
@@ -1110,7 +1107,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
-            if SELECT & GRID_CHOICES != 0
+            if SELECT & BOUND_STYLE != 0
                 && bindings[id.0 as usize].3
                 && b.kind == BindingKind::Style
                 && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
@@ -1125,7 +1122,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     if step.op == Opcode::LoadSlot {
                         let owner = p.slot(SlotsId(step.operand as u32)).owner;
                         if owner
-                            .is_some_and(|id| !style_selection::grid_guard_in_scope(p, n.arm, id))
+                            .is_some_and(|id| !grid_guard.is_some_and(|check| check(p, n.arm, id)))
                         {
                             refused_grids += 1;
                         }

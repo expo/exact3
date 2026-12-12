@@ -35,7 +35,8 @@ fn grid_binding(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
-pub(super) fn grid_guard_in_scope(
+/// Whether the node's arm can read the frame that owns its grid guard.
+pub fn grid_guard_in_scope(
     p: &Plan,
     mut arm: Option<exact_plan::ArmsId>,
     owner: exact_plan::ArmsId,

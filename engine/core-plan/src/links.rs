@@ -426,8 +426,6 @@ pub const GUARD_CALLS: u32 = 1 << 15;
 pub const DISPLAY_TOGGLE: u32 = 1 << 24;
 /// A display binding matches an optional slot to choose between literal keywords.
 pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
-/// At least one grid selects its column template from a slot.
-pub const GRID_CHOICES: u32 = 1 << 26;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
@@ -443,7 +441,6 @@ const _: () = assert!(
         | GUARD_CALLS
         | DISPLAY_TOGGLE
         | OPTIONAL_DISPLAY
-        | GRID_CHOICES
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
@@ -471,7 +468,6 @@ const _: () = assert!(
             & (GUARD_CALLS
                 | DISPLAY_TOGGLE
                 | OPTIONAL_DISPLAY
-                | GRID_CHOICES
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER

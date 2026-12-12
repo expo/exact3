@@ -53,7 +53,7 @@ pub type TypographyLink = fn(
 /// The explicit columns used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
-    pub choices: bool,
+    pub guard_in_scope: Option<fn(&Plan, Option<exact_plan::ArmsId>, exact_plan::ArmsId) -> bool>,
     pub configure: fn(
         &Plan,
         Box<dyn exact_core::layout_seam::LayoutDriver>,
