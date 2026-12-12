@@ -844,9 +844,9 @@ impl BakedSession {
         // 5. Propagate store-reader provenance transitively through derives/resource args.
         loop {
             let mut changed = false;
-            for (i, row) in plan.resources.iter().enumerate() {
+            for i in 0..plan.resources.len() {
                 if !resource_reads_store[i]
-                    && resource_reads_store_dep(&plan, row, &resource_reads_store)
+                    && resource_reads_store_dep(&plan, i, &resource_reads_store)
                 {
                     resource_reads_store[i] = true;
                     changed = true;
@@ -1118,19 +1118,18 @@ fn check_finite_args(name: &str, args: &[Value]) -> Result<(), BakeRunError> {
     Ok(())
 }
 
-fn resource_reads_store_dep(
-    plan: &Plan,
-    row: &exact_plan::ResourcesRow,
-    reads_store: &[bool],
-) -> bool {
+fn resource_reads_store_dep(plan: &Plan, index: usize, reads_store: &[bool]) -> bool {
     let mut visited_derives = BTreeSet::new();
-    let mut stack: Vec<Code> = Vec::new();
-    for gate_id in row.gate.iter() {
-        stack.push(plan.arg(gate_id).expr);
-    }
-    for arg_id in row.args.iter() {
-        stack.push(plan.arg(arg_id).expr);
-    }
+    let row = &plan.resources[index];
+    let mut stack: Vec<Code> = match plan.pagination(exact_plan::ResourcesId(index as u32)) {
+        Some(page) => vec![page.query_key_expr],
+        None => row
+            .gate
+            .iter()
+            .chain(row.args.iter())
+            .map(|id| plan.arg(id).expr)
+            .collect(),
+    };
     while let Some(code) = stack.pop() {
         for inst in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
             match inst.op {
@@ -1208,7 +1207,7 @@ mod tests {
     use exact_kernel_style::PropId;
 
     #[test]
-    fn clock_dependencies_follow_the_complete_page_key() {
+    fn bake_dependencies_follow_the_complete_page_key() {
         for (next, gate) in [
             ("some(page)", "time.seed > 0"),
             ("some(time.seed.toString())", "true"),
@@ -1229,6 +1228,11 @@ component App:
 "#
             );
             let plan = crate::compile(&source).unwrap();
+            let mut readers = [true, false, false];
+            for index in 1..3 {
+                readers[index] = resource_reads_store_dep(&plan, index, &readers);
+            }
+            assert_eq!(readers, [true, true, true]);
             assert_eq!(resources_reading_clock(&plan, &[]), [false, true, true]);
         }
     }

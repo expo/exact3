@@ -14,9 +14,9 @@ use exact_core_regions::template::{delivered, Kept, Occurrences};
 use exact_plan::{Items, NodesId, RegionKind, TypeKind};
 
 /// The plan has a region that matches at the places of a delivered list
-/// ([`delivered_regions`]). Above the bits of the rows with no unit.
+/// ([`delivered_regions`]).
 pub const DELIVERED: u32 = 2048;
-const _: () = assert!(crate::UNREAD_ROWS < DELIVERED && crate::LISTS < DELIVERED);
+const _: () = assert!((crate::UNREAD_ROWS | crate::LISTS) & DELIVERED == 0);
 
 /// The plan's keyed regions that match at the places of a delivered list, each with the
 /// resource whose list that is. A product's links name these, so it holds no rule that finds

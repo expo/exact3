@@ -756,7 +756,7 @@ fn lint_components(
                                 continue;
                             }
                             if a.name == "gesture"
-                                || dataset::backdrop(&a.name)
+                                || dataset::paint_part(&a.name)
                                 || dataset::word(&a.name).is_some()
                             {
                                 errors.extend(dataset::refused(a));

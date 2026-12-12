@@ -497,6 +497,7 @@ const _: () = assert!(
                 | CONTROLS
                 | CENTERED_CAPTION
                 | HOST_COMMANDS
+                | LITERAL_COLOURS
                 | PAGINATED)
             == 0
 );

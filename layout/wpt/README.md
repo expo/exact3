@@ -145,6 +145,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document
   whitespace are suppressed.
+- **Spacing between atomic inlines.** A space can wrap an atomic inline onto a
+  new line without changing its available width. When the body mixes inline
+  containers, replaced inlines or empty blocks, the solver can leave such
+  spaces unmeasured if the checker observes only border-box sizes below the
+  body and child offsets relative to a positioned atom. The root, body and
+  empty blocks must be unstyled and use the default writing mode. Floats,
+  out-of-flow boxes, generated boxes and scripted mutations exclude this case.
+  Both browser documents retain the spaces and must fit the viewport.
+  [CSS 2 §9.4.2](https://www.w3.org/TR/CSS22/visuren.html#inline-formatting) ·
+  [CSS 2 §10.3.9–10](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width)
 - **Forced breaks.** Unstyled `br` between nonempty Ahem text runs emits the
   text engine's forced-break item. The parent is a left-to-right block or
   inline-block with normal white space and only alternating text and breaks

@@ -20,7 +20,7 @@ pub(crate) const WASM_DIGEST: &str = "app_data_wasm_sha256";
 
 pub(crate) enum Input {
     TypeScript(Vec<u8>),
-    TypeScriptEsm(Vec<u8>, esm::AppModule),
+    TypeScriptEsm(esm::Inputs, esm::AppModule),
     Wasm(String),
 }
 const MODULE_BYTES: u64 = 1024;
@@ -126,7 +126,7 @@ pub(crate) fn specialize(
     let ineligible = |reason: &str| {
         diagnostic(
             &format!("cannot be specialised: {reason}"),
-            "Use a declared source or use an import-free pure export in app.ts",
+            "Use a declared source or export a pure named function from app.ts",
         )
     };
     let carrier = |reason: &str| {
@@ -142,8 +142,7 @@ pub(crate) fn specialize(
     if !path.starts_with(app) || !path.is_file() {
         return Err(ineligible("app.ts must be a file inside the app directory"));
     }
-    let bytes = std::fs::read(&path)
-        .map_err(|error| ineligible(&format!("cannot read app.ts ({error})")))?;
+    let bytes = esm::read_module(&path, MODULE).map_err(|reason| ineligible(&reason))?;
     let try_count_bake = names.len() == 1 && bytes.len() as u64 <= MODULE_BYTES;
     if try_count_bake {
         if let Some(mut data) = Count::read(name, &bytes) {
@@ -191,8 +190,9 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let module = esm::prepare(&bytes, &names).map_err(|reason| ineligible(&reason))?;
-    Ok(Some(Input::TypeScriptEsm(bytes, module)))
+    let (inputs, module) =
+        esm::prepare(app, &path, bytes, &names).map_err(|reason| ineligible(&reason))?;
+    Ok(Some(Input::TypeScriptEsm(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
 fn seed_literals(

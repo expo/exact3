@@ -131,6 +131,7 @@ css/css-flexbox/image-as-flexitem-size-006.html	pass	18	1
 css/css-flexbox/image-as-flexitem-size-006v.html	pass	18	1
 css/css-flexbox/image-as-flexitem-size-007.html	pass	18	1
 css/css-flexbox/image-as-flexitem-size-007v.html	pass	18	1
+css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html	pass	16	1
 css/css-flexbox/intrinsic-size/col-wrap-004.html	pass	1	1
 css/css-flexbox/intrinsic-size/col-wrap-005.html	pass	1	1
 css/css-flexbox/intrinsic-size/col-wrap-010.html	pass	1	1
@@ -226,6 +227,7 @@ css/css-grid/alignment/grid-column-axis-alignment-positioned-items-010.html	pass
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-011.html	pass	4	1
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-017.html	pass	4	1
 css/css-grid/alignment/grid-content-alignment-second-pass-001.html	pass	8	1
+css/css-grid/alignment/grid-content-alignment-second-pass-002.html	pass	8	1
 css/css-grid/alignment/grid-content-alignment-with-abspos-001.html	pass	1	1
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-001.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-002.html	pass	2	2
@@ -327,6 +329,7 @@ css/css-grid/grid-items/grid-item-border-box-sizing-001.html	pass	8	1
 css/css-grid/grid-items/grid-item-fixed-margin-001.html	pass	4	1
 css/css-grid/grid-items/grid-item-fixed-max-height-001.html	pass	1	1
 css/css-grid/grid-items/grid-item-fixed-max-width-001.html	pass	1	1
+css/css-grid/grid-items/grid-item-min-contribution-behaves-as-auto-001.html	pass	2	1
 css/css-grid/grid-items/grid-item-min-contribution-fit-content-001.html	fails	1	1
 css/css-grid/grid-model/grid-float-002.html	pass	1	1
 css/css-grid/implicit-grids/grid-item-placed-in-trailing-implicit-column-001.html	pass	4	1
@@ -335,6 +338,7 @@ css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-s
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-002.html	pass	1	1
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-003.html	pass	1	1
 css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-004.html	pass	1	1
+css/css-grid/layout-algorithm/grid-find-fr-size-gutters-002.html	pass	6	1
 css/css-grid/layout-algorithm/grid-flex-tracks-item-with-border-001.html	pass	3	1
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-001.html	pass	4	1
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-001.html	pass	4	1
@@ -342,6 +346,8 @@ css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-002
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-001.html	pass	4	1
 css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-002.html	pass	2	1
 css/css-sizing/aspect-ratio/fractional-aspect-ratio.html	pass	2	1
+css/css-sizing/aspect-ratio/replaced-element-042.html	pass	4	1
+css/css-sizing/aspect-ratio/replaced-element-044.html	pass	4	1
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html	pass	3	1
 css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html	pass	8	1
 css/css-sizing/min-max-width-contribution-box-sizing.html	pass	4	1

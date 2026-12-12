@@ -342,6 +342,12 @@ admission! {
         ContentVisibility,
         ContainIntrinsicHeight,
     }
+    // Native labels have no selection or focus ring. Only literal none on
+    // noninteractive text can use the same publication as a bare label.
+    plain_text_none {
+        UserSelect,
+        OutlineStyle,
+    }
     // A call the guard of a style binding of two closed values may make: the style, and
     // the standard function. A panel shown by its route's top entry is such a binding
     // (`display=(e.id == top(nav).id ? "flex" : "none")`). The function reads nothing its
