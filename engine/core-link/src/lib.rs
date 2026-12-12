@@ -1378,7 +1378,7 @@ fn style_entries(
         }
         write!(
             out,
-            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |p, b| exact_core_plan::grid_column_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
+            "_ => None, }} }}; exact_core_plan::GridLink {{ choices: {grid_choices}, columns: |p, b| exact_core_plan::grid_column_count::<{grid_choices}>(p, b, |word| TRACKS(word).map(|t| t.len())), configure: |p, driver| {{ let rows = p.bindings.iter().flat_map(|b| exact_core_plan::grid_templates::<{grid_choices}>(p, &b)).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
         )
         .unwrap();
     }

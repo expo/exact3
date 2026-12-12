@@ -346,6 +346,56 @@ component Panel:
 }
 
 #[test]
+fn grid_column_choices_have_one_writer_even_with_host_controls() {
+    let original = compile(include_str!("../fixtures/grid-columns.contract"));
+    let template =
+        |b: &exact_plan::BindingsRow| exact_core_plan::grid_templates::<true>(&original, b).count();
+    let literal = original.bindings.iter().find(|b| template(b) == 1).unwrap();
+    let (index, node) = original
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(_, n)| {
+            n.bindings
+                .iter()
+                .any(|id| template(&original.binding(id)) == 2)
+        })
+        .unwrap();
+    for first in [false, true] {
+        let mut plan = original.clone();
+        let mut rows: Vec<_> = node.bindings.iter().map(|id| plan.binding(id)).collect();
+        rows.insert(if first { 0 } else { rows.len() }, literal);
+        plan.nodes.to_mut()[index].bindings = exact_plan::BindingsRange {
+            start: plan.bindings.len() as u32,
+            len: rows.len() as u32,
+        };
+        plan.bindings.to_mut().extend(rows);
+        let wire = Plan::decode(&plan.encode()).unwrap();
+        let mut links = exact_core_link::DYNAMIC;
+        links.property_mask |= exact_core_plan::CONTROLS;
+        for reader in [exact_core_link::DYNAMIC, links] {
+            let missing = reader.admit(&wire).unwrap().missing;
+            assert_eq!(
+                missing.get("style-binding.duplicate-computed"),
+                Some(&1),
+                "{first}: {missing:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn grid_column_links_cover_unattached_binding_rows() {
+    let mut plan = compile(include_str!("../fixtures/grid-columns.contract"));
+    for node in plan.nodes.to_mut() {
+        node.bindings.len = 0;
+    }
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    assert!(admit(&wire).unwrap().missing.is_empty());
+    assert_eq!(exact_core_plan::grid_style_links(&wire), (true, true));
+}
+
+#[test]
 fn grid_column_choices_need_automatic_placement() {
     for (placement, count) in [
         (r#"grid-column="span 2""#, 4097),

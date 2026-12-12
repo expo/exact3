@@ -72,10 +72,10 @@ pub use links::{
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
-    DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
-    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
-    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
+    DISPLAY_TOGGLE, GRID_CHOICES, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS,
+    LAUNCH_ROOTED, LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY,
+    PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES,
+    STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -164,6 +164,11 @@ impl Links {
                         0
                     })
                     | (if s.borders.is_some() { BORDERS } else { 0 })
+                    | (if matches!(s.grid, Some(g) if g.choices) {
+                        GRID_CHOICES
+                    } else {
+                        0
+                    })
             }
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
@@ -657,6 +662,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
     let mut refused_grids = 0;
+    let mut duplicate_grid = false;
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
     let (mut missing_typography, mut missing_stacking) = (false, false);
@@ -806,7 +812,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let placed = |id| rules.contains_key(&(BindingKind::Style, id as u16));
                     let grid_missing = SELECT & BOUND_STYLE != 0
                         && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
-                        && (placed(crate::vocab::StyleId::GridColumn)
+                        && (SELECT & GRID_CHOICES == 0
+                            || placed(crate::vocab::StyleId::GridColumn)
                             || placed(crate::vocab::StyleId::GridRow)
                             || styles
                                 .and_then(|unit| (unit.grid?.columns)(p, &b))
@@ -1103,11 +1110,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
-            if SELECT & BOUND_STYLE != 0
+            if SELECT & GRID_CHOICES != 0
                 && bindings[id.0 as usize].3
                 && b.kind == BindingKind::Style
                 && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
             {
+                duplicate_grid = duplicate_grid
+                    || n.bindings.iter().any(|other| {
+                        let row = p.binding(other);
+                        other != id && row.kind == b.kind && row.id == b.id
+                    });
                 // A wire binding may be shared by nodes in different arms.
                 scan.walk(p.code(b.expr), |step| {
                     if step.op == Opcode::LoadSlot {
@@ -1199,7 +1211,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         |key| mapped(key.into(), 1),
     );
     for (key, &n) in &a.used {
-        if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
+        if (duplicate_grid && key == "style-binding.duplicate-computed")
+            || !links.supports::<DATA>(key, &lookup, p.router.is_some())
+        {
             a.missing.insert(key.clone(), n);
         }
     }

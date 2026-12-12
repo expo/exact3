@@ -123,7 +123,12 @@ fn route_text_colour_tracks_the_selected_tab() {
 
 #[test]
 fn grid_choices_only_need_the_mounted_table_in_the_keyed_forest() {
+    use exact_core_plan::GRID_CHOICES;
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/grid-choice-only.with.rs"));
+    const LITERAL: Links = include!(concat!(env!("OUT_DIR"), "/grid-lines.with.rs"));
+    const COLOUR: Links = include!(concat!(env!("OUT_DIR"), "/binding.with.rs"));
+    assert_eq!((LITERAL.selection() | COLOUR.selection()) & GRID_CHOICES, 0);
+    assert_ne!(LINKS.selection() & GRID_CHOICES, 0);
     const REGION: Links = include!(concat!(env!("OUT_DIR"), "/grid-region.with.rs"));
     const BETWEEN: Links = include!(concat!(env!("OUT_DIR"), "/grid-between.with.rs"));
     assert_ne!(BETWEEN.selection() & MOUNTED_STYLE, 0);

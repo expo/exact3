@@ -67,18 +67,17 @@ pub(super) fn grid_guard_in_scope(
 /// table. Literal templates and the keyed forest use the mounted table.
 pub fn grid_style_links(p: &Plan) -> (bool, bool) {
     let (mut choices, mut mounted) = (false, false);
-    let span = exact_core_regions::template::interval(p);
-    for node in p.nodes.iter() {
-        for b in node
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .filter(grid_binding)
-        {
-            let literal = crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some();
-            choices |= !literal;
-            mounted |= literal || crate::regions::in_forest(p, span, node);
-        }
+    for b in p.bindings.iter().filter(grid_binding) {
+        let literal = crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some();
+        choices |= !literal;
+        mounted |= literal;
+    }
+    if choices && !mounted {
+        let span = exact_core_regions::template::interval(p);
+        mounted = p.nodes.iter().any(|node| {
+            node.bindings.iter().any(|id| grid_binding(&p.binding(id)))
+                && crate::regions::in_forest(p, span, node)
+        });
     }
     (choices, mounted)
 }

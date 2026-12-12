@@ -138,6 +138,7 @@ fn breadth(word: &str) -> Option<Breadth> {
 }
 
 pub const LINK: super::GridLink = super::GridLink {
+    choices: true,
     configure,
     columns: |p, b| super::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
 };
