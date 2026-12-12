@@ -87,7 +87,14 @@ pub struct Store {
     loaded: Option<u64>,
     journal: PathBuf,
     unwritten: Option<Vec<u8>>,
-    _lease: File,
+    lease: File,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A duplicate descriptor can keep the lock alive after this window closes.
+        let _ = self.lease.unlock();
+    }
 }
 
 impl Store {
@@ -119,7 +126,7 @@ impl Store {
                 loaded: None,
                 journal,
                 unwritten: None,
-                _lease: lease,
+                lease,
             };
             if let Some(mut note) = store.draft()? {
                 // Recover into the inbox under a fresh identity, even if another
