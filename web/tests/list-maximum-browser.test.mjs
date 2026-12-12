@@ -727,24 +727,38 @@ for (const dev of [false, true]) {
       }
     });
   });
-  test(`${mode} names the unavailable bounded app-data and storage carriers`, () => {
+  test(`${mode} names the unavailable bounded app-data carrier`, () => {
     const fixture = join(root, 'apps/web-fixture/data');
     const module = readFileSync(join(fixture, 'app.ts'), 'utf8');
     const app = readFileSync(join(fixture, 'app.contract'), 'utf8')
       .replace('as shape number', 'as shape number[2]').replace('${answer}', '${answer.length}');
-    const persist = state.replace('= ["initial"]', '= ["initial"] persist');
-    for (const [name, source, expected, list, data] of [
-      ['app-data', app, 'the resource must answer a number', 'answer', { 'app.ts': module }],
-      ['persisted', persist, 'persisted state needs a session persistence carrier', 'tags'],
-    ]) {
-      const { result, out } = build(`${mode}-${name}`, source, dev, data);
-      expect(result.exitCode).toBe(1);
-      const { findings } = JSON.parse(result.stdout);
-      expect(findings.some(({ message }) => message.includes(expected)
-        && message.includes(`list \`${list}\` declares a maximum of 2`)
-        && message.includes('no enforcing carrier')), JSON.stringify(findings)).toBe(true);
-      expect(existsSync(out)).toBe(false);
-    }
+    const { result, out } = build(`${mode}-app-data`, app, dev, { 'app.ts': module });
+    expect(result.exitCode).toBe(1);
+    const { findings } = JSON.parse(result.stdout);
+    expect(findings.some(({ message }) => message.includes('the resource must answer a number')
+      && message.includes('list `answer` declares a maximum of 2')
+      && message.includes('no enforcing carrier')), JSON.stringify(findings)).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test(`${mode} persisted root lists hydrate only within their declared maximum`, async () => {
+    const source = once(state, '= ["initial"]', '= ["initial"] persist');
+    const html = publish(`${mode}-persisted`, source, dev);
+    await visit(html, async (page, url) => {
+      const ready = () => fixtureReady(page, 'capture', "!!document.querySelector('[data-testid=capture]')?.onclick");
+      await page.goto(new URL('?tags=a,b', url).href);
+      await ready();
+      await page.getByTestId('capture').click();
+      const key = await page.evaluate(() => Object.keys(localStorage).find(k => k.endsWith(':tags')));
+      expect(key).toBeTruthy();
+      await page.reload();
+      await ready();
+      expect(await read(page, 'tags')).toBe('a,b');
+      await page.evaluate(k => localStorage.setItem(k, JSON.stringify(['a', 'b', 'c'])), key);
+      await page.reload();
+      await ready();
+      expect(await read(page, 'tags')).toBe('initial');
+    });
   });
 
   test.skipIf(!process.env.EXACT_WEB_BAKE)(`${mode} Rust app data admits only fitting baked lists`, async () => {

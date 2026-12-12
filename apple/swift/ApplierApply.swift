@@ -281,9 +281,7 @@ extension SessionView {
         applyBackGuards(revision.entries)
       #endif
     #endif
-    #if (CAPTURED_SHOWN && (HREFS || ALERTS || FIELD_KEYS || HOVER)) || CANVAS_FIELD_EVENTS
-      if let session { snapshot.publishNativeInputs(session) }
-    #endif
+    publishShownInputs(snapshot, session)
     var touched = Set(revision.nodes.map(\.node))
     #if APPEARANCE
       touched.formUnion(tierChanged)
@@ -1172,3 +1170,5 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func refreshFitDetents<T: UIView>(_: T, _: [UInt32]) {}
+
+@inline(__always) private func publishShownInputs<T>(_: T, _: UnsafeMutableRawPointer?) {}
