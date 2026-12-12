@@ -550,7 +550,9 @@ fn zero_row_insets_require_exact_values_on_every_eager_branch() {
         source.replace(r#""0%""#, r#"(on ? "0%" : "1%")"#),
         source.replace(r#""0%""#, r#""calc(1% + 2px)""#),
         source.replace(r#""0%""#, "(on ? 0 : 4) + 1"),
-        source.replace("list listStyle", "list virtualized=true listStyle"),
+        source
+            .replace("list listStyle", "list virtualized=true listStyle")
+            .replace(r#""0%""#, r#"(on ? "0%" : "4px")"#),
     ] {
         let gaps = missing(&candidate);
         assert_eq!(
@@ -561,6 +563,35 @@ fn zero_row_insets_require_exact_values_on_every_eager_branch() {
     }
     let plan = compile(&source.replace(r#""0%""#, r#"(on ? "0%" : "4px")"#));
     exact_core_link::emit(&plan).unwrap();
+}
+
+#[test]
+fn window_row_padding_requires_literal_zero_percent() {
+    let source = include_str!("fixtures/window-row-padding.contract");
+    let plan = compile(source);
+    exact_core_link::emit(&plan).unwrap();
+    let gap = |plan: &Plan| {
+        let plan = Plan::decode(&plan.encode()).unwrap();
+        let a = admit(&plan).unwrap();
+        a.missing.get("list.row-percentage-inset").copied()
+    };
+    for candidate in [
+        source.replace(r#"padding-top="0%""#, r#"padding-top="1%""#),
+        source.replace(r#"padding-bottom="0%""#, r#"padding-bottom="0.5%""#),
+        source.replace("padding-bottom", "margin-bottom"),
+        source
+            .replace("  view:", "  state inset = \"0%\"\n  view:")
+            .replace(r#"padding-top="0%""#, "padding-top=inset"),
+    ] {
+        assert_eq!(
+            gap(&contract::compile(&candidate).unwrap()),
+            Some(1),
+            "{candidate}"
+        );
+    }
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.theme_token("0%", "", "1%", 1, &[]);
+    assert_eq!(gap(&builder.finish().unwrap()), Some(2));
 }
 
 #[test]
