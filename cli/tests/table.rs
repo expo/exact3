@@ -360,7 +360,7 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     // `exact check <host>` reports plan-admission refusals with source ranges across ios/macos/android.
     let unsupported: &[(&str, &[u8])] = &[(
         "app.contract",
-        b"component App:\n  view:\n    text \"Hello\" user-select=\"none\"\n",
+        b"component App:\n  view:\n    text \"Hello\" user-select=\"text\"\n",
     )];
     for cmd in [
         "exact check ios app.contract",
@@ -372,8 +372,13 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
         let finding = checked
             .findings
             .iter()
-            .find(|f| f.actual.as_deref() == Some("style.user_select"))
-            .unwrap_or_else(|| panic!("{cmd} missing style.user_select: {:?}", checked.findings));
+            .find(|f| f.actual.as_deref() == Some("value.style.user_select"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{cmd} missing value.style.user_select: {:?}",
+                    checked.findings
+                )
+            });
         let range = finding
             .range
             .as_ref()
