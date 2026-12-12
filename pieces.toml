@@ -166,6 +166,8 @@ grow = [
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
   [24, "Check a compiled editor buffer with the release publisher."],
   [123, "Link and validate local TypeScript modules for browser app sources (LLP 1172.011)."],
+  [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
+  [82, "Project native range parts and update the fill on input and model writes."],
   [8, "Expire pending world mounts and commands with their canvas."],
 ]
 
