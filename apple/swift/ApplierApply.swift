@@ -670,7 +670,9 @@ extension SessionView {
       if let view = views[id] { retireTextArea(self, id, view) }
     #endif
     #if ACCESSIBILITY
-      accessObjects.removeValue(forKey: id)
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
+        containerAccess.remove(ObjectIdentifier(element))
+      }
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
     #endif
