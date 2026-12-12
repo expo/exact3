@@ -71,6 +71,18 @@ fn build(segs: &[Seg], items: &mut Items, source: &mut String, next: &mut u32, d
     }
 }
 
+#[test]
+fn span_edges_follow_the_kept_space() {
+    let mut items = Items::default();
+    let segs = [text("a "), span(1, vec![text("  b")])];
+    build(&segs, &mut items, &mut String::new(), &mut 0, false);
+    let flow = exact_text::whitespace::phase_one(&items, &[TextStyle::default()]);
+    assert_eq!(flow.text, "a b");
+    assert_eq!(flow.source(1), 1..4);
+    assert_eq!(flow.edges[0].bytes, 2..2);
+    assert_eq!(flow.edges[1].bytes, 3..3);
+}
+
 fn paragraph(segs: &[Seg], epoch: u64, shaper: &mut dyn Shaper) -> ParagraphState {
     let mut items = Items::default();
     let mut source = String::new();
@@ -306,37 +318,8 @@ fn an_undecorated_empty_box_does_not_split_a_shaping_run() {
     }
     let requests = |pad: i32| {
         let mut items = Items::default();
-        let node = NodeKey {
-            index: 1,
-            generation: 0,
-        };
-        let pad = LayoutUnit::from_raw(pad * 64);
-        items.push_text("f", 0, 0);
-        items.push(
-            ItemKind::InlineBoxStart {
-                node,
-                direction: Direction::Ltr,
-                continuation: false,
-                padding_start: pad,
-                border_start: LayoutUnit::ZERO,
-                margin_start: LayoutUnit::ZERO,
-                vertical_align: VerticalAlign::Baseline,
-                paint_only: pad == LayoutUnit::ZERO,
-            },
-            1..1,
-            0,
-        );
-        items.push(
-            ItemKind::InlineBoxEnd {
-                node,
-                padding_end: pad,
-                border_end: LayoutUnit::ZERO,
-                margin_end: LayoutUnit::ZERO,
-            },
-            1..1,
-            0,
-        );
-        items.push_text("i", 1, 0);
+        let segs = [text("f"), span(pad, vec![]), text("i")];
+        build(&segs, &mut items, &mut String::new(), &mut 0, false);
         let mut shaper = Counting(0);
         let p = Prepared::new(
             &items,

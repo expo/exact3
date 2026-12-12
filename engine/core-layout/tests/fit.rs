@@ -1,7 +1,7 @@
 //! A container whose parent sizes it to its content fits its children instead of
 //! taking the full available width.
 use exact_core::{
-    layout_seam::{Constraints, LayoutDriverFactory, LayoutKind},
+    layout_seam::{Constraints, LayoutKind},
     style_ir::{
         Align, Display, FlexDirection, Selector, StyleIr, StyleOperand, StylePropId, StyleRule,
         StyleSite, StyleValue,
@@ -25,10 +25,10 @@ fn site(rules: &[StyleRule]) -> StyleSite {
 
 /// Two 40x10 blocks inside a block container in a 200px flex column:
 /// stretched (`align-items: stretch`) is 200px wide; fitted (`align-items: start`) is 40px wide.
-fn check(driver: LayoutDriverFactory, fit_align: Align) -> Result<(), String> {
+fn check(fit_align: Align) -> Result<(), String> {
     for (align, expected_width) in [(Align::Stretch, 200 * 64), (fit_align, 40 * 64)] {
         let mut s = CoreSession::new(1);
-        s.set_layout_factory(Some(driver));
+        s.set_layout_factory(Some(exact_core_layout::driver_flex_without_inline));
         let outer = site(&[
             rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
             rule(
@@ -92,16 +92,15 @@ fn check(driver: LayoutDriverFactory, fit_align: Align) -> Result<(), String> {
 
 #[test]
 fn a_box_without_a_definite_width_takes_its_contents_fit() {
-    check(exact_core_layout::driver_flex_without_inline, Align::Start).unwrap();
+    use Align::{Center, End, FlexEnd, FlexStart, Start};
+    for align in [Center, Start, End, FlexStart, FlexEnd] {
+        check(align).unwrap();
+    }
 }
 
 /// Seed: stretching the fitted box to the full available width is refused.
 #[test]
 fn stretching_a_fitted_box_to_available_width_is_refused() {
-    let err = check(
-        exact_core_layout::driver_flex_without_inline,
-        Align::Stretch,
-    )
-    .unwrap_err();
+    let err = check(Align::Stretch).unwrap_err();
     assert!(err.contains("expected 2560"), "{err}");
 }

@@ -433,6 +433,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
                 let mut copied = 0;
                 let mut cursor = 0usize;
                 let mut shifted = false;
+                let mut leading = true;
                 let mut skipped: Vec<usize> = Vec::new();
                 self.elements(|reader, i| {
                     if failed {
@@ -460,6 +461,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     };
                     count = i + 1;
                     if kept.get(cursor).is_some_and(|k| identical(&v, k)) {
+                        leading = false;
                         cursor += 1;
                         if !shifted && list.is_none() {
                             return Ok(());
@@ -474,6 +476,11 @@ impl<'b, P: Numbers> Reader<'b, P> {
                             shifted = true;
                         } else if cursor > 0 && deep_identical(&v, &kept[cursor - 1]) {
                             v = kept[cursor - 1].clone();
+                            shifted = true;
+                        } else if leading && !shifted && cursor > 1 && deep_identical(&v, &kept[0])
+                        {
+                            v = kept[0].clone();
+                            cursor = 1;
                             shifted = true;
                         } else if let Some(pos) =
                             skipped.iter().position(|&s| deep_identical(&v, &kept[s]))

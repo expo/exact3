@@ -103,10 +103,6 @@ pub(crate) fn data_eligible(plan: &Plan) -> bool {
         .routes
         .iter()
         .any(|route| route.render == exact_plan::RenderPolicy::Request);
-    let has_static_pages = plan
-        .routes
-        .iter()
-        .any(|route| crate::static_pages::is_static_pages_route(plan, route));
     // Admit zero-resource local-state apps only when they either have statically enumerated
     // `pages="@static"` routes (Curve E2) or scale past 8 routes (Curve B1/C), so small
     // 2-3 route local-state apps keep their existing inline HTML/JS layout (`route_tests`,
@@ -114,7 +110,7 @@ pub(crate) fn data_eligible(plan: &Plan) -> bool {
     let authored_routes = plan.routes.iter().filter(|r| !r.notfound).count();
     let local_state_share = plan.resources.is_empty()
         && !has_request_render
-        && (has_static_pages || authored_routes >= 8);
+        && (authored_routes >= 8 || crate::static_pages::has_static_pages(plan));
     plan.router.is_some()
         && (!plan.mutations.is_empty() || route_addressed(plan) || local_state_share)
         && !crate::commands::requires_sync_activation(plan)

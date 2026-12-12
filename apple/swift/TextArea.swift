@@ -1,11 +1,6 @@
 import UIKit
 
-/// Multiline `textarea` control backed by `UITextView` (`LLP 1245.000` S2).
-///
-/// Linked only when a plan declares a `textarea` (`P9`: `0 B` in `apps/hello`, `apps/shop`, and
-/// `apps/caltrain`), counted honestly in `applier_lines`, and sharing controlled-value settlement,
-/// IME `markedTextRange != nil` composition fencing, styling, and input/change/blur delivery with
-/// `UITextField` via `TextInputView` (`P11`).
+/// Multiline input shares controlled values and composition with UITextField (LLP 1245.000 S2).
 @MainActor
 final class SceneTextArea: UITextView, TextInputView {
   private let placeholderLabel = UILabel()
@@ -56,16 +51,13 @@ final class SceneTextArea: UITextView, TextInputView {
   }
 
   func syncPlaceholderVisibility() {
-    placeholderLabel.isHidden = !(text?.isEmpty ?? true) || (placeholderLabel.text?.isEmpty ?? true)
+    placeholderLabel.isHidden = hasText || (placeholderLabel.text?.isEmpty ?? true)
   }
   func setEditingActive(_ active: Bool) { editingActive = active }
 
   var textInputText: String {
     get { text ?? "" }
-    set {
-      if text != newValue { text = newValue }
-      syncPlaceholderVisibility()
-    }
+    set { text = newValue }
   }
   var textInputIsEditing: Bool { editingActive || isFirstResponder }
   var textInputIsEnabled: Bool { isUserInteractionEnabled && isEditable }
@@ -81,8 +73,10 @@ final class SceneTextArea: UITextView, TextInputView {
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    (adjustsFontForContentSizeCategory, self.font, textColor) = (adjustsFont, font, color)
-    if let alignment { textAlignment = alignment }
+    adjustsFontForContentSizeCategory = adjustsFont
+    if self.font != font { self.font = font }
+    if textColor != color { textColor = color }
+    if let alignment, textAlignment != alignment { textAlignment = alignment }
   }
 
   func textInputSetPlaceholder(_ value: String, colour: UIColor?) {

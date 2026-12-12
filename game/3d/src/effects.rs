@@ -67,6 +67,12 @@ pub enum SurfacePattern {
     Grass = 7,
     /// Animated dual-scroll reflective water ripples, depth tint, and sun sparkle.
     Water = 8,
+    /// Continuous grain along world X for individually modelled boards.
+    TimberX = 9,
+    /// Continuous grain along world Y for posts.
+    TimberY = 10,
+    /// Continuous grain along world Z for individually modelled boards.
+    TimberZ = 11,
 }
 
 /// GPU-animated procedural surface effect (zero per-tick CPU cost).
@@ -122,6 +128,7 @@ pub(crate) struct Effects {
     deadlines: Vec<(Option<ViewId>, Owner, Tick)>,
     animated_records: Vec<(Option<ViewId>, Owner, u32)>,
     translucency: bool,
+    pub(crate) timber: bool,
     no_dither_discard: bool,
 }
 
@@ -210,6 +217,9 @@ impl Effects {
         }
         let atmo = r.payload_record(&encode(&Atmosphere::default()));
         r.shader_part(12, &[1, atmo.index()]);
+        if self.timber {
+            r.shader_part(22, &[1]);
+        }
         if self.translucency {
             r.shader_part(15, &[1]);
         }
@@ -225,6 +235,11 @@ impl Effects {
         let header = format!("\nconst LIT_ATMO: u32 = {index}u;\n");
         text.push_str(&header);
         text.push_str(WGSL);
+        if self.timber {
+            text.push_str(crate::text::shader!("timber.wgsl"));
+            *text = text.replaced("var s: FxSurface;", "let footprint = fwidth(world);\nvar s: FxSurface;")
+                .replaced("if (pat == 8u) {", "if (pat >= 9u) {\ns = fx_timber(s, world * inv_s, footprint * inv_s, pat, pat_strength);\n} else if (pat == 8u) {");
+        }
 
         // Hook lit_vertex (Solid): GPU wind sway.
         let lit_v = "out.world = exact_world(pose, at);\nout.position = exact_clip(out.world);";
@@ -446,6 +461,9 @@ mod tests {
             SurfacePattern::Cobble,
             SurfacePattern::Grass,
             SurfacePattern::Water,
+            SurfacePattern::TimberX,
+            SurfacePattern::TimberY,
+            SurfacePattern::TimberZ,
         ] {
             let m = Material::new([0.5; 3])
                 .surface_fx(SurfaceEffect::Gold)

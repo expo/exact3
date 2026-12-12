@@ -6,8 +6,8 @@
 //! for each return, never at launch, and not for a page only hidden (a
 //! minimized or covered window).
 
-use crate::exact_runner::{DataError, DataSource, Page, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Page, Runner};
 use exact_plan::Value;
 
 struct NoData;
@@ -167,10 +167,10 @@ fn frozen_bakes_false_and_unknown_page_fields_refuse() {
         Value::from_bytes(plan.bytes(plan.resources[0].initial)).unwrap(),
         Value::record(vec![Value::Bool(false)])
     );
-    let error = contract::bake(
-        contract::compile(&source.replace("frozen", "freezing")).unwrap(),
-        NoData,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("bake-page-field"), "{error}");
+    for field in ["platform", "frozen"] {
+        let bad = source.replace("bool", "string").replace("frozen", field);
+        let error = contract::compile(&bad).unwrap_err();
+        assert_eq!((error.id.as_str(), error.span.line), ("bake-page-field", 5));
+        assert!(error.message.contains(field), "{error}");
+    }
 }

@@ -357,6 +357,42 @@ fn gap_separates_flex_children_only() {
 }
 
 #[test]
+fn display_empty_guards_require_closed_keywords() {
+    let source = r#"component App:
+  state query = " "
+  action edit(value: string):
+    query = value
+  view:
+    view display=(query.trim().isEmpty() ? "flex" : "none")
+"#;
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#""none""#, "query"),
+        source.replace(r#""none""#, "query.trim()"),
+        source.replace("isEmpty()", r#"endsWith("x")"#),
+    ] {
+        let gaps = admit(&compile(&seed)).unwrap().missing;
+        assert_eq!(
+            gaps.get("style-binding.computed"),
+            Some(&1),
+            "{seed}: {gaps:?}"
+        );
+    }
+    for guard in [
+        r#"query.trim() == """#,
+        "query.isEmpty()",
+        "query.trim().isEmpty()",
+    ] {
+        let plan = compile(&source.replace("query.trim().isEmpty()", guard));
+        assert_eq!(admit(&plan).unwrap().missing, Default::default(), "{guard}");
+        assert_eq!(
+            exact_core_plan::guard_calls(&plan),
+            exact_core_plan::GUARD_CALLS
+        );
+    }
+}
+
+#[test]
 fn layout_depth_boundary_is_admitted_before_boot() {
     let mut plan = compile("component App\n  view\n    view width=100\n      view height=1\n");
     let mut node = plan.nodes.get(0).unwrap();
@@ -522,6 +558,51 @@ fn review_duplicate_computed_placeholder_colours_are_refused() {
 }
 
 #[test]
+fn numeric_grid_lines_admit_literals_and_closed_choices() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::{BindingKind, Value};
+    let source = include_str!("fixtures/grid-lines.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    for (axis, id) in [("column", StyleId::GridColumn), ("row", StyleId::GridRow)] {
+        let binding = p
+            .bindings
+            .iter()
+            .find(|b| b.kind == BindingKind::Style && b.id == id as u16)
+            .unwrap();
+        let parse = |v| exact_core_link::parse_style(&p, &binding, &v);
+        for n in [-10000., -2., -1., 1., 2., 10000.] {
+            let text = parse(Value::str(&n.to_string())).unwrap();
+            assert_eq!(parse(Value::Number(n)), Some(text), "{axis} {n}");
+        }
+        for n in [0., 1.5, -10001., 10001., f64::NAN, f64::INFINITY] {
+            assert!(parse(Value::Number(n)).is_none(), "{axis} {n}");
+        }
+        for value in [r#"(right ? "rail" : "1")"#, "line"] {
+            let invalid = format!(
+                r#"component App:
+  state right = false
+  state line = 1
+  action move:
+    right = !right
+    line = line + 1
+  view:
+    view display="grid":
+      view grid-{axis}={value}
+"#
+            );
+            let missing = admit(&compile(&invalid)).unwrap().missing;
+            assert_eq!(
+                missing.get("style-binding.computed"),
+                Some(&1),
+                "{axis} {value}: {missing:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn review_grid_track_limit_counts_axes_separately() {
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
     for (columns, children, refused) in [
@@ -587,6 +668,54 @@ fn styled_head_does_not_count_as_a_grid_child() {
     let plan = Plan::decode(&plan.encode()).unwrap();
     let missing = admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn route_text_colour_has_two_closed_alternatives() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            bind: Some(exact_core_plan::bind_guarded_style),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = r##"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  view:
+    text "Title" color=(top(nav).name == "home" ? "#111" : "#222")
+"##;
+    let missing = |plan: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(plan)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace(r##""#222""##, "top(nav).name"),
+        source.replace(
+            r#"top(nav).name == "home""#,
+            r#"top(nav).name.endsWith("e")"#,
+        ),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0, "{seed}");
+        assert_eq!(
+            missing(&plan).get("style-binding.computed"),
+            Some(&1),
+            "{seed}"
+        );
+    }
 }
 
 #[test]

@@ -1262,10 +1262,10 @@ impl FileLayer for Volume {
             let kept = records.len();
             records.retain(|&(at, n)| at + n <= end);
             let cut = records.len() != kept || end < s.image.len();
+            s.image.reserve_exact(end.saturating_sub(s.image.len()));
             s.image.resize(end, 0);
             s.logical = len;
-            let file = s.file;
-            if let Some(Contents::Log(l)) = self.files.get_mut(&file).map(|e| &mut e.contents) {
+            if let Some(Contents::Log(l)) = self.files.get_mut(&s.file).map(|e| &mut e.contents) {
                 l.cut |= cut;
             }
             return Ok(());

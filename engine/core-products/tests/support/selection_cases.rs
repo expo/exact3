@@ -1,6 +1,33 @@
 // Each pair differs in the one capability its added binding or declaration needs.
 // The first source includes the fragment, the second omits or replaces it.
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "route-colour",
+        r#"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  action cart:
+    nav = select(nav, "cart")
+  action home:
+    nav = select(nav, "home")
+  view:
+    column:
+      text (top(nav).name) color=(top(nav).name == "home" ? "light-dark(#111, #eee)" : "light-dark(#222, #ddd)") testId="name"
+      button "Cart" press=cart testId="cart"
+      button "Home" press=home testId="home"
+"#,
+        r#"top(nav).name == "home""#,
+        "true",
+    ),
+    (
+        "prefix-rows",
+        include_str!("../../../core-plan/tests/fixtures/prefix-rows.contract"),
+        "code.startsWith(typed)",
+        "code == typed",
+    ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
@@ -13,6 +40,12 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("button-frame", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    view\n      button \"Go\" press=go\n      button press=go appearance=\"none\"\n        text \"go\"\n", "      button press=go appearance=\"none\"\n        text \"go\"\n", ""),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
+    (
+        "grid-lines",
+        include_str!("../../../core-plan/tests/fixtures/grid-lines.contract"),
+        "grid-column=(right ? 2 : 1)",
+        "grid-column=(right ? 3 : 1)",
+    ),
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
     (
@@ -42,6 +75,20 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("bound-paint", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "background-color=(a == \"x\" ? \"red\" : \"blue\")", "background-color=\"red\""),
     ("bound-box", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "width=(a == \"x\" ? 20 : 40)", "width=20"),
     ("bound-value", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "\"blue\"", "\"green\""),
+    (
+        "display-empty",
+        r#"component App:
+  state query = " "
+  action edit:
+    query = (query == " " ? "train" : " ")
+  view:
+    column:
+      view height=24 display=(query.trim().isEmpty() ? "flex" : "none")
+      button "Edit" press=edit testId="apply"
+"#,
+        "query.trim()",
+        "query",
+    ),
     ("metric", "component App\n  view\n    view width=\"1.125em\" margin-left=\"0.875em\"\n", "margin-left=\"0.875em\"", "margin-left=3"),
     ("edge-binding", "component App:\n  state a = true\n  action flip:\n    a = !a\n  view:\n    column:\n      button \"Edit\" press=flip testId=\"apply\"\n      view width=(a ? 20 : 40) border-top-width=(a ? 2 : 4) border-top-style=\"solid\"\n", "border-top-width=(a ? 2 : 4)", "border-top-width=2"),
     ("named", "component App\n  view\n    text \"A\" font-size=\"-exact-title1\"\n", "\"-exact-title1\"", "27"),

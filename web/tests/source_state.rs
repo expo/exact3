@@ -254,8 +254,8 @@ fn seeded_item_resource_comparison_refuses_identity_and_lifetime_defects() {
     for (name, from, to) in [
         (
             "late reply reaches returned row",
-            "if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
-            "if(entry.status==='Pending'&&!wanted.includes(entry)){",
+            "if(entry.status==='Pending'&&resources[entry.resource]?.active!==entry){book.delete(entry.capability);",
+            "if(entry.status==='Pending'&&resources[entry.resource]?.active!==entry){",
         ),
         (
             "shared request",
@@ -279,39 +279,18 @@ fn seeded_item_resource_comparison_refuses_identity_and_lifetime_defects() {
 #[ignore = "hourly: item resources refresh duplicates and single key share the row mechanism"]
 fn item_resources_refresh_duplicates_and_single_key_share_the_row_mechanism() {
     let original = include_str!("../../apps/web-fixture/src3-items/app.contract");
-    let schedules = [
-        json!([{"reply":0,"body":"A"},{"reply":1,"body":"B"},{"press":"refresh"},{"reply":3,"body":"fresh B"},{"reply":2,"body":"fresh A"}]),
-        json!([{"press":"restore"},{"reply":0,"body":"A"},{"reply":1,"body":"B"},{"press":"remove"},{"press":"restore"},{"reply":2,"body":"new A"}]),
-    ];
+    let singleton = original.replace(
+        "  resource answers",
+        "  resource singleton = read(\"one\") as shape string\n  resource answers",
+    );
     let mut accepted = 0;
-    for source in [
-        original.to_owned(),
-        original.replace(
-            "  resource answers",
-            "  resource singleton = read(\"one\") as shape string\n  resource answers",
-        ),
-    ] {
-        // The extra one-key family owns an independent request before the two item requests.
-        for steps in &schedules {
-            let steps = if source != original {
-                let mut s = steps.clone();
-                for step in s.as_array_mut().unwrap() {
-                    if let Some(i) = step["reply"].as_u64() {
-                        step["reply"] = json!(i + 1);
-                    }
-                }
-                s
-            } else {
-                steps.clone()
-            };
-            let want = item_journey(&source, &steps);
-            let (temp, result) = publication_source("items", &source, false);
-            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-            let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
-            assert_eq!(
-                hostless(&json!({"html":html,"steps":steps,"ids":ITEM_IDS})).unwrap(),
-                want
-            );
+    // The singleton, when present, starts before the two item requests.
+    for (source, first) in [(original, 0), (singleton.as_str(), 1)] {
+        for steps in [
+            json!([{"reply":first,"body":"A"},{"reply":first+1,"body":"B"},{"press":"refresh"},{"reply":first+3,"body":"fresh B"},{"reply":first+2,"body":"fresh A"}]),
+            json!([{"press":"restore"},{"reply":first,"body":"A"},{"reply":first+1,"body":"B"},{"press":"remove"},{"press":"restore"},{"reply":first+2,"body":"new A"}]),
+        ] {
+            compare_items(source, &steps);
             accepted += 1;
         }
     }
@@ -341,16 +320,7 @@ fn item_resources_generated_scalar_keys_all_reach_the_comparison() {
             .replace("\"a\"", a)
             .replace("\"b\"", b)
             .replace("ids.join(\",\")", "ids.map(id => `${id}`).join(\",\")");
-        let steps = steps();
-        let want = item_journey(&source, &steps);
-        let (temp, result) = publication_source("items", &source, false);
-        assert_eq!(result.exit_code, 0, "{kind:?}: {:?}", result.findings);
-        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
-        assert_eq!(
-            hostless(&json!({"html":html,"steps":steps,"ids":ITEM_IDS})).unwrap(),
-            want,
-            "{kind:?}"
-        );
+        compare_items(&source, &steps());
         accepted += 1;
     }
     assert_eq!(
@@ -391,7 +361,12 @@ component App
         text "Open"
 "#;
     let steps = json!([{"reply":1,"body":"B"},{"reply":0,"body":"A"},{"press":"change"},{"press":"close"},{"press":"open"},{"reply":2,"body":"late","late":true},{"reply":3,"body":"new A"}]);
-    let want = item_journey(source, &steps);
+    compare_items(source, &steps);
+}
+
+#[track_caller]
+fn compare_items(source: &str, steps: &Value) {
+    let want = item_journey(source, steps);
     let (temp, result) = publication_source("items", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
