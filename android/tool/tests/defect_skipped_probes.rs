@@ -38,7 +38,6 @@ const REQUIRED_NATIVE_CFGS: &[&str] = &[
 
 #[derive(Clone, Debug)]
 struct AndroidUnit {
-    id: String,
     check: String,
     awaited: bool,
 }
@@ -109,7 +108,7 @@ fn load_live_census(root: &Path) -> ProbeCensus {
             .unwrap_or("")
             .to_owned();
         let awaited = parsed.get("awaited").is_some();
-        units.insert(id.clone(), AndroidUnit { id, check, awaited });
+        units.insert(id, AndroidUnit { check, awaited });
     }
 
     let apk_src = fs::read_to_string(root.join("android/tool/tests/apk.rs"))
