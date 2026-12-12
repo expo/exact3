@@ -97,8 +97,12 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [Selectors 4 §§6, 13, 15](https://www.w3.org/TR/selectors-4/#structural-pseudos)
   CSS whitespace is space, tab, LF, CR, or form feed. A rule supplies declarations
   only when its selector matches an element. Unmodelled selectors, applicable
-  declarations and inline declarations are refused by name. The cascade applies
-  importance, inline precedence, specificity and source order.
+  declarations and inline declarations are refused by name. Before ranking
+  declarations, the converter discards a literal `left` or `right` on
+  `align-self` or its `-webkit-` alias. These keywords are valid on
+  `justify-self`. The cascade applies importance, inline precedence, specificity
+  and source order.
+  [CSS Align 3 §6](https://www.w3.org/TR/css-align-3/#self-alignment) ·
   [CSS Cascade 5 §5](https://www.w3.org/TR/css-cascade-5/#filtering)
 - **Properties.** [The declaration and value allowlist](tests/values.rs) covers
   horizontal sizing, box edges, display, positioning, floats, flex and grid,
@@ -130,6 +134,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   metrics are needed; an in-flow inline box, even an empty one, needs them.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·
   [CSS Font Loading 3 §3.4](https://www.w3.org/TR/css-font-loading-3/#font-face-set-ready)
+
+  A literal `.style.fontSize` assignment can resize verified Ahem text between
+  checks. The browser reading preserves inherited sizes and unitless line
+  heights so the same script resizes descendants. The layout transaction
+  updates each affected element's text style. It refuses changes that require
+  restyling anonymous boxes, generated content or measured leaves, or
+  recomputing other declarations fixed in the reading.
 
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document

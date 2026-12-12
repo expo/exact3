@@ -250,9 +250,18 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         exact_core_plan::VIEWPORT_MINIMA,
         "layout.positioned-viewport-geometry"
     );
+    pair!(
+        "caption",
+        exact_core_plan::CENTERED_CAPTION,
+        "layout.button-text-direction"
+    );
     assert_eq!(
         bits,
-        u32::from(u8::MAX) | LISTS | TABS | exact_core_plan::VIEWPORT_MINIMA
+        u32::from(u8::MAX)
+            | LISTS
+            | TABS
+            | exact_core_plan::VIEWPORT_MINIMA
+            | exact_core_plan::CENTERED_CAPTION
     );
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");

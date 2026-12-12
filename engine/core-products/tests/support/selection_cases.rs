@@ -28,6 +28,7 @@ component App:
         "code.startsWith(typed)",
         "code == typed",
     ),
+    ("caption", "component App:\n  view:\n    view direction=\"rtl\":\n      button:\n        text \"Save\" text-align=\"center\"\n", " direction=\"rtl\"", ""),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
