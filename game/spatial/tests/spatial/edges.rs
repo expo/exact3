@@ -74,3 +74,46 @@ fn seeded_empty_bound_is_refused() {
     .unwrap()
     .contains("k of them"));
 }
+
+/// The box straddles the cell boundary. The point on the left has the lower
+/// index of two tied points, but the search starts on the right.
+fn replacements(seeds: &[Seed]) -> Check {
+    let mut sim = bare::<One>(seeds);
+    sim.edit(|w| {
+        for x in [-0.5, 0.875, 0.75, 0.5, 0.25] {
+            put(w, Vec3::new(x, 0.5, 0.5), Vec3::ZERO);
+        }
+        let point = Vec3::new(0.0, 0.5, 0.5);
+        put(w, point, Vec3::splat(0.125));
+        let all = boxes(w);
+        let queries = [1, 3, 4, 8].map(|k| Nearest {
+            point,
+            k,
+            max: None,
+            filter: Filter::ALL,
+        });
+        let mut out = queries.map(|_| Vec::new());
+        spatial::of(w).nearest_each(&queries, &mut out);
+        for (q, found) in queries.iter().zip(out) {
+            let expected = brute_nearest(&all, point, None, q.k, &Made::ALL);
+            ensure!(
+                same_near(&found, &expected),
+                "nearest replacement differs at k={}",
+                q.k
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn nearest_replacements_preserve_ties_and_unique_boxes() {
+    replacements(&[]).unwrap();
+    replacements(&[Seed::QueryScansAll]).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_nearest_replacement_by_arrival_is_refused() {
+    refused(replacements(&[Seed::TiesByArrival]), "nearest replacement");
+}
