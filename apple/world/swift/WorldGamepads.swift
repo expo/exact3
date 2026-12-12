@@ -201,7 +201,7 @@ final class WorldGamepads {
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
       var before: UInt32 = 0
-      var observed: [UInt8: (at: TimeInterval, pending: Bool)] = [:]
+      var observed: [UInt8: Buttons.Observation] = [:]
       var unseen: UInt32 = 0
       var nextStart: TimeInterval?
       var depth = 1
@@ -387,17 +387,24 @@ final class WorldGamepads {
       return value
     }
 
+    // A sample includes its own time. A callback belongs strictly after
+    // the start of its assignment. A resolved level blocks no events.
+    struct Observation {
+      let at: TimeInterval
+      let waitFrom: TimeInterval?
+    }
+
     // Copy the pending levels with the edges while holding the view’s lock.
     struct Wait {
       let deadline: TimeInterval
       let unseen: UInt32
-      let observed: [UInt8: (at: TimeInterval, pending: Bool)]
+      let observed: [UInt8: Observation]
 
       func blocks(_ index: UInt8, at time: TimeInterval) -> Bool {
         guard deadline < time else { return false }
         if unseen & (1 << index) != 0 { return true }
-        guard let level = observed[index] else { return false }
-        return level.pending && level.at <= time
+        guard let first = observed[index]?.waitFrom else { return false }
+        return first <= time
       }
     }
 
@@ -425,11 +432,14 @@ final class WorldGamepads {
       }
       // A nested sample can reveal another change after earlier callbacks
       // drained. It cannot hold back a peer event from before that sample.
+      let sample = at ?? checkpoint.nextUp
       var unresolved = (parity ^ actual) & ~move.unseen
       while unresolved != 0 {
         let index = UInt8(unresolved.trailingZeroBitCount)
         unresolved &= unresolved - 1
-        if move.observed[index] == nil { move.observed[index] = (at ?? checkpoint.nextUp, true) }
+        if move.observed[index] == nil {
+          move.observed[index] = Observation(at: sample, waitFrom: sample)
+        }
       }
     }
 
@@ -466,7 +476,7 @@ final class WorldGamepads {
     private func retireHandler(_ index: UInt8) {
       let bit = UInt32(1) << index
       for move in transfers {
-        if move.nextStart != nil { move.observed[index] = (0, false) }
+        if move.nextStart != nil { move.observed[index] = Observation(at: 0, waitFrom: nil) }
         move.unseen &= ~bit
       }
     }
@@ -532,12 +542,14 @@ final class WorldGamepads {
             } else if move.nextStart == nil {
               move.unseen &= ~bit
               move.before = (move.before & ~bit) | (captured & bit)
-            } else if move.nextStart == stamp.start || move.observed[index]?.pending == true,
+            } else if move.nextStart == stamp.start || move.observed[index]?.waitFrom != nil,
               stamp.at > move.at, stamp.start < (move.observed[index]?.at ?? .infinity)
             {
               // Each queue is serial. Only a callback from an earlier
               // assignment can supersede its first report for this button.
-              move.observed[index] = (stamp.start, down == (move.before & bit != 0))
+              let pending = down == (move.before & bit != 0)
+              move.observed[index] = Observation(
+                at: stamp.start, waitFrom: pending ? stamp.start.nextUp : nil)
             }
           }
         }

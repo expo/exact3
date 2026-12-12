@@ -1232,9 +1232,14 @@ struct WorldGamepadsTests {
     // A press on the old queue must hold a peer release at the first
     // timestamp shared by callbacks on the destination queue.
     let shared = queues[0]
-    queues[1].suspend()
+    let old = queues[1]
     let press = pad.observe(\.handlerQueue, options: [.prior]) { controller, note in
-      if note.isPrior { controller.extendedGamepad!.buttonA.setValue(1) }
+      guard note.isPrior else { return }
+      // The subscription reserves the last timestamp before the move.
+      inbox.listen(1, to: .init())
+      old.sync {}
+      old.suspend()
+      controller.extendedGamepad!.buttonA.setValue(1)
     }
     pad.handlerQueue = shared
     press.invalidate()
@@ -1245,7 +1250,13 @@ struct WorldGamepadsTests {
     let wait = inbox.waits[0]
     precondition(!wait.blocks(0, at: peer.at.nextDown))
     precondition(wait.blocks(0, at: peer.at) && !wait.blocks(1, at: peer.at))
-    resumeAndDrain(queues[1])
+    // Once the release arrives, the preceding assignment still owns
+    // the timestamp just before the first callback on the new queue.
+    shared.sync { inbox.capture(0, down: false, at: time, from: source, on: shared) }
+    let confirmed = inbox.waits[0]
+    precondition(!confirmed.blocks(0, at: peer.at.nextDown))
+    precondition(confirmed.blocks(0, at: peer.at))
+    resumeAndDrain(old)
   }
 
   @MainActor static func tiedTaps() {
