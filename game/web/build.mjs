@@ -542,7 +542,7 @@ export async function build(argv = process.argv) {
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
   const toolchain = development ? { name: 'stable', nightly: false, kind: null } : selectToolchain(argv, process.env);
   if (!development) await resolveOptimizer(); // Before anything is compiled: a delivery with no pinned optimizer is refused here.
-  const { native, wasm: base } = toolchainEnv(toolchain, process.env);
+  const { native, wasm: base } = toolchainEnv(toolchain, place.env ?? process.env);
   const stable = await run(['rustc', '--version'], native);
   assert(!stable.includes('nightly'), `native commands run on ${stable}; fix: pin a stable compiler in rust-toolchain.toml`);
   const probe = Bun.spawnSync(['rustc', '--version'], { env: base, stderr: 'pipe' });

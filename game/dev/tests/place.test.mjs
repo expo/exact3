@@ -5,6 +5,7 @@ import { afterAll, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { cargoEnv } from '../line.mjs';
 import { appended, placeOf, seedHeld } from '../place.mjs';
 import { ENGINE, scratch } from './games.mjs';
 
@@ -20,9 +21,18 @@ test('a member builds in the engine\'s place, against the engine\'s records', ()
   assert.deepEqual(place.records(), { 'drift-nightly': { total: 1, grow: [] } });
 });
 
-test('a game of its own builds in its directory, against the records beside its description', () => {
-  const dir = join(root.dir, 'skiff'), place = placeOf({ own: true, dir }, ENGINE_RECORD);
-  assert.deepEqual([place.manifest, place.scratch, place.target('game/web/target'), place.target('game/target/web-nightly-x', 'nightly-x'), place.record, place.remap, place.command], [join(dir, 'Cargo.toml'), join(dir, 'target'), join(dir, 'target/web'), join(dir, 'target/web-nightly-x'), join(dir, 'page-records.json'), [`--remap-path-prefix=${dir}=/game`], './game ship']);
+const pinned = line => dir => cargoEnv({ own: true, dir, line }, [], { CARGO_TARGET_DIR: '/elsewhere' });
+
+test('a standalone page keys native examples and both Wasm builds by pin, keeping its records across moves', () => {
+  const dir = join(root.dir, 'skiff'), line = 'a'.repeat(40), target = join(dir, 'target', line);
+  const place = placeOf({ own: true, dir }, ENGINE_RECORD, pinned(line));
+  assert.deepEqual([place.manifest, place.scratch, place.target('game/web/target'), place.target('game/target/web-nightly-x', 'nightly-x'), place.record, place.remap, place.command], [join(dir, 'Cargo.toml'), target, join(target, 'web'), join(target, 'web-nightly-x'), join(dir, 'page-records.json'), [`--remap-path-prefix=${dir}=/game`], './game ship']);
+  assert.equal(place.env.CARGO_TARGET_DIR, target);
+  const moved = placeOf({ own: true, dir }, ENGINE_RECORD, pinned('b'.repeat(40)));
+  assert.equal(moved.record, place.record);
+  assert.notEqual(moved.env.CARGO_TARGET_DIR, target);
+  assert.notEqual(moved.target(), place.target());
+  assert.notEqual(moved.target('', 'nightly-x'), place.target('', 'nightly-x'));
   assert.deepEqual(place.records(), {}, 'a game that has shipped nothing has no record yet');
   for (const field of ['looks', 'assets']) assert.throws(() => placeOf({ own: true, dir, [field]: {} }, ENGINE_RECORD), new RegExp(`page\\.mjs states ${field}, and a game that is its own workspace does not build the engine's checker yet; fix: make the game a member`));
 });
@@ -54,7 +64,7 @@ test('a first record is appended as the file writes a row, and every row before 
   assert(!JSON.stringify({ ...JSON.parse(engine), 'a-first-record': plain }, null, 2).startsWith(engine.slice(0, -3)));
   assert.throws(() => appended(engine, 'nightly', plain), /already holds a "nightly" row/);
   assert.throws(() => appended('[]\n', 'nightly', plain), /is not rows by name; fix: /);
-  const place = placeOf({ own: true, dir: join(root.dir, 'skiff') }, ENGINE_RECORD);
+  const place = placeOf({ own: true, dir: join(root.dir, 'skiff') }, ENGINE_RECORD, pinned('a'.repeat(40)));
   assert.equal(place.appended('skiff-nightly', plain), appended('', 'skiff-nightly', plain));
   assert.equal(placeOf({ own: false, dir: 'game/fixtures/bridge' }, ENGINE_RECORD).appended('bridge-nightly', plain), '{"drift-nightly":{"total":1,"grow":[]},\n  "bridge-nightly": {\n    "total": 152000,\n    "grow": []\n  }\n}\n');
 });

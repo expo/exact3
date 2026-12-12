@@ -94,8 +94,10 @@ if [ -n "$game" ]; then
   locked=--locked
   # Its own target directory, and the flags stated here and no others: Cargo reads the encoded
   # form before RUSTFLAGS and before any rustflags a configuration file states.
-  unset RUSTFLAGS
-  export CARGO_TARGET_DIR="$game/target" CARGO_ENCODED_RUSTFLAGS=
+  unset RUSTFLAGS RUSTUP_TOOLCHAIN
+  cd "$game"
+  CARGO_TARGET_DIR=$(bun "$root/dev/line.mjs" "$game")
+  export CARGO_TARGET_DIR CARGO_ENCODED_RUSTFLAGS=
   proof_flags="CARGO_ENCODED_RUSTFLAGS=--cfg$(printf '\037')exact_architecture"
 fi
 crate=$(printf '%s' "$package" | tr - _)
