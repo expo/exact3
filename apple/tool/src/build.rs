@@ -119,13 +119,12 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
         .join("release")
         .join(format!("libexact_apple_{piece}.a")))
 }
-
 include!("build/archive_recipes.rs");
-
 pub mod account_origin;
 mod auth;
 mod canvas;
 mod delivery;
+mod frame_health;
 pub(crate) mod native_views;
 mod sdui;
 mod world;
@@ -1261,6 +1260,7 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        frame_health::attach(&manifest, &mut registry, &mut sources)?;
         if ibex_carrier {
             let names = contract::bundled_secret_names(app_dir);
             if !names.is_empty() {

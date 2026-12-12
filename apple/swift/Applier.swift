@@ -223,6 +223,7 @@ final class SessionView: UIView {
   ) {
     self.identity = identity
     super.init(frame: frame)
+    installFrameHealth(self)
     (backgroundColor, viewport) = (.systemBackground, frame.size)
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
@@ -539,6 +540,7 @@ final class SessionView: UIView {
     failure = label
   }
   func dispose() {
+    disposeFrameHealth(self)
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
     fieldCompletionAcknowledged(false)
@@ -673,3 +675,6 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}
+
+@inline(__always) private func installFrameHealth<T: UIView>(_: T) {}
+@inline(__always) private func disposeFrameHealth<T: UIView>(_: T) {}

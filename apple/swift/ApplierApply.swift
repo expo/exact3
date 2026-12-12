@@ -2,6 +2,8 @@ import UIKit
 
 extension SessionView {
   func apply(_ revision: Revision) throws {
+    let finishFrameBatch = beginFrameBatch(self, revision)
+    defer { finishFrameBatch?() }
     #if NAVIGATION && BACK_GUARDS
       defer { finishGuardedPops() }
     #endif
@@ -1183,3 +1185,5 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func applyTransformDeltaHook<T: UIView>(_: T, _: SceneRevision) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
+
+@inline(__always) private func beginFrameBatch<T: UIView>(_: T, _: Revision) -> (() -> Void)? { nil }
