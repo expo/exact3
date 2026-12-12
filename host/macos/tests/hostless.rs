@@ -742,7 +742,7 @@ component Detail:
     assert!(drag_drop.contains("view.superview.map"));
     assert!(input.contains("!view.isHiddenOrHasHiddenAncestor"));
     assert!(snapshot.contains("func isAccessibilityHidden(_ id: UInt32)"));
-    assert!(text.contains("collapsePreLineWhitespace"));
+    assert!(text.contains("macWhitespaceIsPreLine(whitespace)"));
     assert!(text.contains("resolveMacCustomFont("));
     assert!(text.contains("override func viewDidChangeEffectiveAppearance()"));
     assert!(text.contains("func macViewIsDark(_ view: NSView) -> Bool"));
