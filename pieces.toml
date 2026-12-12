@@ -408,6 +408,7 @@ grow = [
   [328, "Dispatch Contract, gesture and world cues to the selected Apple renderer and check bindings (LLP 1226.002 D3.1)."],
   [3, "Reuse one lazy UIKit generator per impact style to avoid a dictionary insertion on first use (LLP 1226.002 D3.1)."],
   [40, "Reject unknown AHAP fields, null waveform values and rounded sustain flags (LLP 1226.002 D3.1)."],
+  [-3, "Mark each retired engine synchronously so queued cues see resets (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

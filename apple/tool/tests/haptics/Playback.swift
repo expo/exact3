@@ -11,6 +11,7 @@ private final class Engine: PatternEngine {
   var stoppedHandler: CHHapticEngine.StoppedHandler = { _ in }
   var resetHandler: CHHapticEngine.ResetHandler = {}
   var beforeStart: () throws -> Void = {}
+  var duringFirstPlay: () -> Void = {}
   var stops = 0
   var played: [Data] = []
   var refusePlay = false
@@ -23,6 +24,7 @@ private final class Engine: PatternEngine {
   func playPattern(from data: Data) throws {
     precondition(!Thread.isMainThread)
     if refusePlay { throw Fault.play }
+    if played.isEmpty { duringFirstPlay() }
     played.append(data)
   }
 
@@ -80,14 +82,21 @@ private struct Playback {
     release.signal()
     await expectFallback(owner, cue)
     precondition(stalled.played.isEmpty && stalled.stops == 1)
-    owner.play(cue) { fatalError("start retry failed") }
+    await withCheckedContinuation { started in
+      first.duringFirstPlay = {
+        started.resume()
+        release.wait()
+      }
+      owner.play(cue) { fatalError("start retry failed") }
+    }
+    // The reset must reach the second request even when it is already queued.
+    try FileManager.default.removeItem(at: url)
+    owner.play(cue) { fatalError("reset lost cached pattern") }
+    first.resetHandler()
+    release.signal()
     // A missing file fences all preceding requests and their main-actor callbacks.
     await expectFallback(owner)
     precondition(first.played == [data] && first.playsHapticsOnly)
-    try FileManager.default.removeItem(at: url)
-    first.resetHandler()
-    owner.play(cue) { fatalError("reset lost cached pattern") }
-    await expectFallback(owner)
     precondition(reset.played == [data])
     first.resetHandler()
     owner.play(cue) { fatalError("stale reset replaced the live engine") }

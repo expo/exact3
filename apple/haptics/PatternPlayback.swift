@@ -1,5 +1,6 @@
 import CoreHaptics
 import Foundation
+import os
 
 protocol PatternEngine: AnyObject {
   var playsHapticsOnly: Bool { get set }
@@ -20,7 +21,7 @@ private final class PatternWorker: @unchecked Sendable {
   let queue = DispatchQueue(label: "exact.haptics", qos: .userInteractive)
   private let includesAudio: Bool
   private let makeEngine: () throws -> PatternEngine?
-  private var engine: (driver: PatternEngine, generation: PlaybackGeneration)?
+  private var engine: (driver: PatternEngine, retired: OSAllocatedUnfairLock<Bool>)?
   private var patterns: [String: Data] = [:]
 
   init(includesAudio: Bool, makeEngine: @escaping () throws -> PatternEngine?) {
@@ -38,24 +39,20 @@ private final class PatternWorker: @unchecked Sendable {
       data = try Data(contentsOf: base.appendingPathComponent(resource))
       patterns[resource] = data
     }
+    if engine?.retired.withLock({ $0 }) == true { engine = nil }
     if engine == nil {
       guard active(), let next = try makeEngine() else { return false }
       next.playsHapticsOnly = !includesAudio
       next.isAutoShutdownEnabled = true
-      // On reset, recreate the engine on demand. One-shot AHAP playback reloads
-      // the custom audio resources from the original bundle-relative paths.
-      let generation = PlaybackGeneration()
-      let invalidate: @Sendable () -> Void = { [weak self] in
-        self?.queue.async { [weak self] in
-          if self?.engine?.generation === generation { self?.engine = nil }
-        }
-      }
-      next.resetHandler = invalidate
-      next.stoppedHandler = { _ in invalidate() }
+      // A callback can arrive behind an in-flight play but ahead of queued cues.
+      // Mark only this driver, synchronously, without waiting for the worker.
+      let retired = OSAllocatedUnfairLock(initialState: false)
+      next.resetHandler = { retired.withLock { $0 = true } }
+      next.stoppedHandler = { _ in retired.withLock { $0 = true } }
       try next.start()
-      engine = (next, generation)
+      engine = (next, retired)
     }
-    guard active(), let engine else { return false }
+    guard active(), let engine, !engine.retired.withLock({ $0 }) else { return false }
     do {
       try engine.driver.playPattern(from: data)
       return true
