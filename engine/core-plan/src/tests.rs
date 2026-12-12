@@ -20,6 +20,7 @@ pub(crate) const DYNAMIC: Links = Links {
         | DISPLAY_TOGGLE
         | OPTIONAL_DISPLAY
         | NATIVE_BAR
+        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | TIMERS,

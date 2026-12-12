@@ -670,6 +670,7 @@ grow = [
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
   [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
+  [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
 ]
 
 [[piece]]
@@ -1469,6 +1470,7 @@ grow = [
   [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
   [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
   [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
+  [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
 ]
 
 [[piece]]
