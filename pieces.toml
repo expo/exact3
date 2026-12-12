@@ -1121,6 +1121,7 @@ interface = "game/3d/src/lib.rs"
 ceiling = 11736
 grow = [
   [44, "Validate finite Emitter3D kinematics, colors, and non-negative sizes before mutating Particles3D state."],
+  [-2, "Plan solid batches from occupied sort keys and drop the registered material class mask (LLP 1183.007 L6)."],
 ]
 
 [[piece]]

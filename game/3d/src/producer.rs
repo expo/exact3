@@ -140,9 +140,6 @@ struct Drawn {
     triangle: GeometryId,
     /// The handedness rule the core runs, and sync with it.
     rule: fn(u64, &Pose) -> u64,
-    /// Bit `c` for each class `c` a material is in, mirrored or not: the only
-    /// classes drawn, and their mirrored ones.
-    classes: u32,
 }
 
 /// What a view's cascades were last fitted to, and the fit.
