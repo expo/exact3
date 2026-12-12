@@ -1,0 +1,66 @@
+use Box, Chain, Readout, frameOf, bottomEdge, ownerRaw, safeOf, insetsSaid, near, topOf, bottomOf, pt from "./facts.contract"
+
+// The `additional` screen (LLP 1123 C36, D3, D9, D11): additional safe-area insets, UIKit's
+// `additionalSafeAreaInsets`, on a box and on the route itself. A box at the route's foot takes the bottom band, and
+// its child takes what the box passes it, padding its text by the depth it observes. With `-exact-additional-safe-area`
+// of 20 at the bottom the child observes the band and the 20; at −20 it observes the band less 20, at least 0, and
+// nothing moves; removed, the band again. The box's own observation never changes. On the route itself the inset
+// applies to its content root: −20 at the top lets content 20 points under the bar, and 20 holds it 20 points lower.
+
+style AddBottom
+  -exact-additional-safe-area="0 0 20px 0"
+style TakeBottom
+  -exact-additional-safe-area="0 0 -20px 0"
+style AddTop
+  -exact-additional-safe-area="20px 0 0 0"
+style TakeTop
+  -exact-additional-safe-area="-20px 0 0 0"
+fn childExpected(mode: string, band: number): number = mode == "positive" ? band + 20 : mode == "negative" ? max(0, band - 20) : band
+fn contentTop(mode: string, band: number): number = mode == "route-negative" ? max(0, band - 20) : mode == "route-positive" ? band + 20 : band
+
+component AdditionalScreen
+  props
+    routeKey: string
+  state mode = "none"
+  state baseTop = -1
+  action choose(value: string)
+    if mode != "route-negative" and mode != "route-positive"
+      baseTop = topOf(raw)
+    mode = value
+  resource chain = exactNativeChain("sa-additional-probe") as shape Chain
+  resource probe = exactGeometry("sa-additional-probe") as shape Box
+  resource root = exactGeometry("sa-additional-root") as shape Box
+  resource box = exactGeometry("sa-additional-box") as shape Box
+  resource child = exactGeometry("sa-additional-child") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive routeTopWant = (mode == "route-negative" or mode == "route-positive") and baseTop >= 0 ? contentTop(mode, baseTop) : topOf(raw)
+  view
+    column navigationKey=routeKey navigationScroll="sa-additional-scroll" id="sa-additional-root" position="absolute" inset=0 display="flex" flex-direction="column" class=(mode == "route-negative" ? TakeTop : mode == "route-positive" ? AddTop : none) testId="screen-sa-additional"
+      header
+        text "Additional" role="heading" aria-level=1
+      column id="sa-additional-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-additional-probe"
+      scroll id="sa-additional-scroll" flex=1 min-height=0 testId="sa-additional-scroll"
+        column padding=16 gap=4
+          row gap=8 flex-wrap="wrap"
+            button press=choose("none") buttonStyle=(mode == "none" ? "filled" : "bordered") aria-pressed=(mode == "none") testId="sa-additional-none"
+              text "Removed"
+            button press=choose("positive") buttonStyle=(mode == "positive" ? "filled" : "bordered") aria-pressed=(mode == "positive") testId="sa-additional-positive"
+              text "+20 bottom"
+            button press=choose("negative") buttonStyle=(mode == "negative" ? "filled" : "bordered") aria-pressed=(mode == "negative") testId="sa-additional-negative"
+              text "−20 bottom"
+            button press=choose("route-negative") buttonStyle=(mode == "route-negative" ? "filled" : "bordered") aria-pressed=(mode == "route-negative") testId="sa-additional-route-negative"
+              text "Route −20 top"
+            button press=choose("route-positive") buttonStyle=(mode == "route-positive" ? "filled" : "bordered") aria-pressed=(mode == "route-positive") testId="sa-additional-route-positive"
+              text "Route +20 top"
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-additional-raw")
+          Readout(label="The content root's top", value=pt(frameOf(root).y), expected=(native ? pt(routeTopWant) : ""), ok=(native ? near(frameOf(root).y, routeTopWant) and near(topOf(raw), routeTopWant) : true), testId="sa-additional-content")
+          Readout(label="The box at the foot observes, at its bottom", value=pt(bottomOf(safeOf(box))), expected=(native ? `${pt(bottomOf(raw))}, the band, in every mode` : ""), ok=(native ? near(bottomOf(safeOf(box)), bottomOf(raw)) : true), testId="sa-additional-box")
+          Readout(label="Its child: its bottom from the box's, and what it observes", value=`${pt(bottomEdge(box) - bottomEdge(child))}, ${pt(bottomOf(safeOf(child)))}`, expected=(native ? `0 and ${pt(childExpected(mode, bottomOf(raw)))}` : ""), ok=(native ? near(bottomEdge(box), bottomEdge(child)) and near(bottomOf(safeOf(child)), childExpected(mode, bottomOf(raw))) : true), testId="sa-additional-child")
+      // The box stands on the route's foot, where it takes the band; inside the list the list's inset would
+      // exact-accept lower-list-beside-fixed
+      column id="sa-additional-box" -exact-safe-area-ignore="container bottom" class=(mode == "positive" ? AddBottom : mode == "negative" ? TakeBottom : none) background-color="-exact-secondary-background" testId="sa-additional-box"
+        // The child fills the extended box so it still reaches the reduced band under −20, and ignores any positive addition
+        column id="sa-additional-child" flex=1 -exact-safe-area-ignore="container bottom" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" background-color="-exact-tertiary-background" testId="sa-additional-child"
+          text "The child pads by the depth it observes"

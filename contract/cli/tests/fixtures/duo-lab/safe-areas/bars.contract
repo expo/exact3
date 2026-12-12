@@ -1,0 +1,46 @@
+use Box, Chain, Readout, frameOf, rightEdge, bottomEdge, ownerRaw, insetsSaid, near, topOf, rightOf, bottomOf, leftOf, pt from "./facts.contract"
+
+// The `bars` screen (LLP 1123 C37, D12): bars a route pins inside its safe area with `-exact-safe-area-bar`, as an app
+// pins a custom bar to its view's safe-area guide and adds its depth to its content's safe area.
+// Placed in tree order, each in what the earlier ones leave: filters on the top
+// edge, whose `edge-effect` gives the list beneath its edge effect, a toolbar on the bottom edge across the safe width,
+// a second bottom bar above it, centred by `align-self` and 8 points from the content by its margin, and a narrow bar
+// on the leading edge between them. The list lies between them all.
+
+component BarsScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-bars-probe") as shape Chain
+  resource probe = exactGeometry("sa-bars-probe") as shape Box
+  resource filters = exactGeometry("sa-bars-filters") as shape Box
+  resource toolbar = exactGeometry("sa-bars-toolbar") as shape Box
+  resource second = exactGeometry("sa-bars-second") as shape Box
+  resource side = exactGeometry("sa-bars-side") as shape Box
+  resource list = exactGeometry("sa-bars-list") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive safeLeft = leftOf(raw)
+  derive safeWidth = allocation.width - leftOf(raw) - rightOf(raw)
+  derive safeBottom = allocation.height - bottomOf(raw)
+  view
+    column navigationKey=routeKey navigationScroll="sa-bars-list" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-bars"
+      header
+        text "Bars" role="heading" aria-level=1
+      column id="sa-bars-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-bars-probe"
+      row id="sa-bars-filters" -exact-safe-area-bar="top edge-effect" padding=8 column-gap=8 background-color="-exact-secondary-fill" testId="sa-bars-filters"
+        text "Filters lie on the top edge"
+      scroll id="sa-bars-list" flex=1 min-height=0 testId="sa-bars-list"
+        column padding=16 gap=4
+          text "The list lies between the bars: below the filters, above both bottom bars and beside the leading one."
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-bars-raw")
+          Readout(label="The filters: left, top, width", value=`${pt(frameOf(filters).x)} ${pt(frameOf(filters).y)} ${pt(frameOf(filters).width)}`, expected=(native ? `${pt(safeLeft)} ${pt(topOf(raw))} ${pt(safeWidth)}, inside the safe area across its width` : "unavailable on the web, which lays a bar out in flow"), ok=(native ? near(frameOf(filters).x, safeLeft) and near(frameOf(filters).y, topOf(raw)) and near(frameOf(filters).width, safeWidth) : true), testId="sa-bars-filters")
+          Readout(label="The toolbar: bottom, width", value=`${pt(bottomEdge(toolbar))} ${pt(frameOf(toolbar).width)}`, expected=(native ? `${pt(safeBottom)} ${pt(safeWidth)}` : ""), ok=(native ? near(bottomEdge(toolbar), safeBottom) and near(frameOf(toolbar).width, safeWidth) : true), testId="sa-bars-toolbar")
+          Readout(label="The second bar: its bottom on the toolbar, and its centre", value=`${pt(bottomEdge(second))} ${pt(frameOf(second).x + frameOf(second).width / 2)}`, expected=(native ? `${pt(frameOf(toolbar).y)} ${pt(safeLeft + safeWidth / 2)}` : ""), ok=(native ? near(bottomEdge(second), frameOf(toolbar).y) and near(frameOf(second).x + frameOf(second).width / 2, safeLeft + safeWidth / 2) : true), testId="sa-bars-second")
+          Readout(label="The leading bar: left, top, bottom", value=`${pt(frameOf(side).x)} ${pt(frameOf(side).y)} ${pt(bottomEdge(side))}`, expected=(native ? `${pt(safeLeft)} ${pt(bottomEdge(filters))} ${pt(frameOf(second).y - 8)}` : ""), ok=(native ? near(frameOf(side).x, safeLeft) and near(frameOf(side).y, bottomEdge(filters)) and near(bottomEdge(side), frameOf(second).y - 8) : true), testId="sa-bars-side")
+          Readout(label="The list: left, top, bottom", value=`${pt(frameOf(list).x)} ${pt(frameOf(list).y)} ${pt(bottomEdge(list))}`, expected=(native ? `${pt(rightEdge(side))} ${pt(bottomEdge(filters))} ${pt(frameOf(second).y - 8)}` : ""), ok=(native ? near(frameOf(list).x, rightEdge(side)) and near(frameOf(list).y, bottomEdge(filters)) and near(bottomEdge(list), frameOf(second).y - 8) : true), testId="sa-bars-list")
+      row id="sa-bars-toolbar" -exact-safe-area-bar="bottom" padding=8 justify-content="space-between" background-color="-exact-secondary-fill" testId="sa-bars-toolbar"
+        text "The toolbar lies on the bottom edge"
+      row id="sa-bars-second" -exact-safe-area-bar="bottom" align-self="center" margin-top=8 padding=8 background-color="-exact-tertiary-fill" testId="sa-bars-second"
+        text "Centred, 8 from the content"
+      column id="sa-bars-side" -exact-safe-area-bar="start" width=12 background-color="-exact-tertiary-fill" aria-hidden=true testId="sa-bars-side"

@@ -86,6 +86,7 @@ leaves!(
     BinOp,
     IdCarrier,
     StateComparison,
+    LayoutOperand,
     UnOp,
     TaskKind,
     MutationMode,
@@ -296,6 +297,8 @@ record_variants! {
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
+        Fold { degrees, span }, Rotate { orientation, span }, AwaitKeyboard { overlap, span },
+        ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectText { target, value, span }, ExpectState { name, comparison, value, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
@@ -590,6 +593,10 @@ impl Step {
             | Step::Reload { span, .. }
             | Step::Close { span }
             | Step::Back { span }
+            | Step::Rotate { span, .. }
+            | Step::Fold { span, .. }
+            | Step::AwaitKeyboard { span, .. }
+            | Step::ExpectLayout { span, .. }
             | Step::Resize { span, .. }
             | Step::Screenshot { span, .. }
             | Step::ExpectRefusal { span, .. }

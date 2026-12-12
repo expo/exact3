@@ -234,6 +234,13 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
                         bad(format!("the header `{field}` is written twice"));
+                    } else if decl.profile == SourceProfile::Shape
+                        && lower == "accept"
+                        && value.split(',').all(|range| {
+                            range.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")
+                        })
+                    {
+                        bad(format!("`source {name}` expects one JSON response. This Accept header requests an event stream. Use a JSON endpoint for this source."));
                     } else if let Err(why) = template(value, true) {
                         bad(why);
                     } else if value.contains(['\r', '\n', '\0']) {

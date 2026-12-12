@@ -1,0 +1,47 @@
+use Reading, ExpectWord, ContentRoot, PresenterReads, Route from "./readouts.contract"
+
+// `sheet-page` (LLP 1123 C16, C17, C23, C50): a page sheet, large, with the presenting screen scaled behind it. The
+// document behind keeps its size, layout and `exactViewport()` (D1); the sheet's content gets the sheet's width and
+// its own content root (D2, D3); the background is inert; content in the sheet reads the presenter's insets (D9). On a
+// book fold UIKit moves the sheet onto one segment, and the sheet's owner follows its new allocation (C16). A dismissal
+// dragged partway and let go keeps the document's size and samples the sheet again (C23).
+shape PageViewport
+  width: number
+  height: number
+
+component SheetPageScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  resource viewport = exactViewport() as shape PageViewport
+  state seen = ""
+  action remember
+    seen = `${viewport.width} × ${viewport.height}`
+  view
+    if step == "sheet"
+      column navigationKey=routeKey navigationPresentation="modal" navigationSizing="page" id="sheet-page-sheet" class=Route testId="sheet-page-sheet"
+        header testId="sheet-page-sheet-header"
+          text "Page sheet" role="heading" aria-level=2
+          button press=back testId="sheet-page-done"
+            text "Done"
+        scroll flex=1 min-height=0 testId="sheet-page-sheet-scroll"
+          column padding=16 gap=8
+            text "The sheet is its own owner: its content root is the sheet's allocation less its own band, and its content reads the presenter's insets. Drag it down partway and let go: it settles where it was."
+            ContentRoot(id="sheet-page-sheet", name="sheet-page-sheet")
+            PresenterReads(id="sheet-page-sheet", name="sheet-page-sheet")
+    else
+      column navigationKey=routeKey id="sheet-page-root" class=Route testId="sheet-page-root"
+        header testId="sheet-page-header"
+          text "Page sheet" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="sheet-page-scroll"
+          column padding=16 gap=8
+            text "Open the page sheet. Behind it this screen is scaled and inert, and the document keeps its size: the viewport below stays as it was before the sheet opened."
+            button press=remember buttonStyle="bordered" align-self="flex-start" testId="sheet-page-remember"
+              text "Remember the viewport"
+            button press=open("/safe-areas/sheet-page/sheet") buttonStyle="tinted" align-self="flex-start" testId="sheet-page-open"
+              text "Open the page sheet"
+            Reading(id="sheet-page-viewport", label="Viewport", value=`${viewport.width} × ${viewport.height}`)
+            ExpectWord(id="sheet-page-viewport-kept", says="The viewport is the one remembered before the sheet opened", got=`${viewport.width} × ${viewport.height}`, want=(seen == "" ? "(remember it first)" : seen))
+            ContentRoot(id="sheet-page-root", name="sheet-page")

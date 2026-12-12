@@ -62,8 +62,13 @@ pub fn product_directory(name: &str) -> PathBuf {
 /// Compile the selected Swift and C sources with the target SDK, without linking an app.
 pub fn compile_app(options: Options, app: &str) -> Result<()> {
     let source = root().join(format!("apps/{app}/app.contract"));
+    compile_app_from(options, app, &source)
+}
+
+/// Compile the selected Swift and C sources for `source` with the target SDK, without linking.
+pub fn compile_app_from(options: Options, app: &str, source: &Path) -> Result<()> {
     let action = BuildAction::Compile;
-    build_at(options, (app, &source), true, false, None, action, None).map(drop)
+    build_at(options, (app, source), true, false, None, action, None).map(drop)
 }
 
 pub(super) fn app_product(

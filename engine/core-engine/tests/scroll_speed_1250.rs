@@ -42,10 +42,10 @@ fn boot(source: &str) -> (CoreEngine, u32) {
     (engine, list_node)
 }
 
-fn scroll_and_take(engine: &mut CoreEngine, node: u32, offset: f64) -> Option<Revision> {
+fn scroll_and_take(engine: &mut CoreEngine, node: u32, motion: ScrollMotion) -> Option<Revision> {
     engine.post(Event::Scroll {
         node,
-        motion: ScrollMotion::Offset(offset),
+        motion,
         position: None,
     });
     assert_eq!(engine.run(), Verdict::Accepted);
@@ -75,9 +75,10 @@ component App
 fn row_replaces_pairs_retiring_and_entering_virtual_list_rows() {
     let (mut engine, list_node) = boot(VIRTUAL_LIST);
     // Initial scroll at offset 0 settles the mounted overscan window `[0..10]` (height=200, pitch=40).
-    let _ = scroll_and_take(&mut engine, list_node, 0.0);
+    let _ = scroll_and_take(&mut engine, list_node, ScrollMotion::Offset(0.));
     // Scroll down by 400 pt (10 rows): rows retire from the top and fresh rows enter at the bottom.
-    let delta = scroll_and_take(&mut engine, list_node, 400.0).expect("delta revision");
+    let delta = scroll_and_take(&mut engine, list_node, ScrollMotion::Offset(400.))
+        .expect("delta revision");
     assert_eq!(delta.header.whole, 0, "scroll delta must be incremental");
     assert!(
         !delta.replaces.is_empty(),
@@ -118,7 +119,7 @@ fn row_replaces_pairs_retiring_and_entering_virtual_list_rows() {
 #[test]
 fn scroll_quiet_returns_bounded_interval_for_settled_list_and_respects_follow_end() {
     let (mut engine, list_node) = boot(VIRTUAL_LIST);
-    let _ = scroll_and_take(&mut engine, list_node, 600.0);
+    let _ = scroll_and_take(&mut engine, list_node, ScrollMotion::Offset(600.));
     let (lo, hi) = engine
         .scroll_quiet_interval(list_node)
         .expect("settled middle list window must expose a non-empty quiet interval");
@@ -137,11 +138,46 @@ fn scroll_quiet_returns_bounded_interval_for_settled_list_and_respects_follow_en
         "estimated-item-height=40 scrollFollowEnd=true",
     );
     let (mut fe_engine, fe_node) = boot(&follow_end_src);
-    let _ = scroll_and_take(&mut fe_engine, fe_node, 2999.0);
+    let _ = scroll_and_take(&mut fe_engine, fe_node, ScrollMotion::Offset(2999.));
     if let Some((_, fe_hi)) = fe_engine.scroll_quiet_interval(fe_node) {
         assert!(
             fe_hi <= 2998.0 + 1e-6,
             "follow_end quiet interval hi ({fe_hi}) must not hide the bottom edge"
         );
+    }
+}
+
+#[test]
+fn derived_row_estimate_sets_the_extent_of_unmeasured_rows() {
+    fn mounted(engine: &mut CoreEngine, id: &str) -> bool {
+        let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("expected a node lookup");
+        };
+        node.is_some()
+    }
+
+    let source = include_str!("../../core-plan/tests/fixtures/row-estimate.contract");
+    let literal = source.replace("estimated-item-height=pitch", "estimated-item-height=40");
+    for app in [&literal, source] {
+        let (mut engine, list) = boot(app);
+        assert!(mounted(&mut engine, "row-0"));
+        assert!(!mounted(&mut engine, "row-79"));
+        for (motion, offset, present, absent) in [
+            (ScrollMotion::Offset(600.), 600., "row-15", "row-79"),
+            (ScrollMotion::End, 3000., "row-79", "row-15"),
+        ] {
+            scroll_and_take(&mut engine, list, motion).expect("window change");
+            let Cause::Event(Event::Scroll {
+                position: Some(pos),
+                ..
+            }) = engine.turns(0).last().unwrap().cause
+            else {
+                panic!("missing scroll position");
+            };
+            assert_eq!((pos.offset, pos.maximum), (offset, 3000.));
+            assert!(mounted(&mut engine, present));
+            assert!(!mounted(&mut engine, absent));
+        }
     }
 }

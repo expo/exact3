@@ -1,4 +1,4 @@
-//! Browser posture and viewport segments rendered only for selected viewport reads.
+//! Browser media preferences, posture and viewport segments rendered only for selected viewport reads.
 
 use super::{quote, value, viewport_size, Checked, Plan};
 use exact_plan_analysis::{
@@ -8,13 +8,19 @@ use exact_plan_analysis::{
 
 #[derive(Clone, Copy)]
 pub(super) enum Field {
+    ReducedMotion,
     Posture,
     Horizontal,
     Vertical,
 }
 
 impl Field {
-    const ALL: [Self; 3] = [Self::Posture, Self::Horizontal, Self::Vertical];
+    const ALL: [Self; 4] = [
+        Self::ReducedMotion,
+        Self::Posture,
+        Self::Horizontal,
+        Self::Vertical,
+    ];
 
     pub(super) fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|field| field.name() == name)
@@ -22,6 +28,7 @@ impl Field {
 
     fn name(self) -> &'static str {
         match self {
+            Self::ReducedMotion => "prefersReducedMotion",
             Self::Posture => "devicePosture",
             Self::Horizontal => "horizontalViewportSegments",
             Self::Vertical => "verticalViewportSegments",
@@ -30,6 +37,7 @@ impl Field {
 
     fn watcher(self) -> &'static str {
         match self {
+            Self::ReducedMotion => "platformReducedMotion",
             Self::Posture => "platformDevicePosture",
             Self::Horizontal => "platformHorizontalViewportSegments",
             Self::Vertical => "platformVerticalViewportSegments",
@@ -37,12 +45,16 @@ impl Field {
     }
 
     pub(super) fn read(self) -> String {
-        format!("{}.read()", self.watcher())
+        if matches!(self, Self::ReducedMotion) {
+            format!("{}.matches", self.watcher())
+        } else {
+            format!("{}.read()", self.watcher())
+        }
     }
 
     fn axis(self) -> Option<&'static str> {
         match self {
-            Self::Posture => None,
+            Self::ReducedMotion | Self::Posture => None,
             Self::Horizontal => Some("horizontal"),
             Self::Vertical => Some("vertical"),
         }
@@ -50,6 +62,7 @@ impl Field {
 
     pub(super) fn valid(self, input: &str) -> String {
         match self {
+            Self::ReducedMotion => format!("typeof {input}==='boolean'"),
             Self::Posture => format!("({input}==='continuous'||{input}==='folded')"),
             Self::Horizontal | Self::Vertical => {
                 format!("Number.isInteger({input})&&{input}>=1&&{input}<=4294967295")
@@ -76,7 +89,7 @@ impl Watches {
 
     pub(super) fn install(&self, script: &mut String, changed: &str) {
         use std::fmt::Write;
-        if self.0.iter().any(|f| f.axis().is_none()) {
+        if self.0.iter().any(|f| matches!(f, Field::Posture)) {
             script.push_str(include_str!("viewport-posture.js"));
         }
         if self.0.iter().any(|f| f.axis().is_some()) {
@@ -90,23 +103,32 @@ impl Watches {
                     "const {watcher}=watchViewportSegments('{axis}',{changed});"
                 )
                 .unwrap();
+            } else if matches!(field, Field::ReducedMotion) {
+                write!(script, "const {watcher}=matchMedia('(prefers-reduced-motion: reduce)');{watcher}.addEventListener('change',{changed});").unwrap();
             } else {
                 write!(script, "const {watcher}=watchViewportPosture({changed});").unwrap();
             }
         }
     }
 
-    pub(super) fn close(&self, script: &mut String) {
+    pub(super) fn close(&self, script: &mut String, changed: &str) {
         use std::fmt::Write;
         for &field in &self.0 {
-            write!(script, "{}.close();", field.watcher()).unwrap();
+            let watcher = field.watcher();
+            if matches!(field, Field::ReducedMotion) {
+                write!(script, "{watcher}.removeEventListener('change',{changed});").unwrap();
+            } else {
+                write!(script, "{watcher}.close();").unwrap();
+            }
         }
     }
 
     pub(super) fn refresh(&self, script: &mut String) {
         use std::fmt::Write;
         for &field in &self.0 {
-            write!(script, "{}.refresh();", field.watcher()).unwrap();
+            if !matches!(field, Field::ReducedMotion) {
+                write!(script, "{}.refresh();", field.watcher()).unwrap();
+            }
         }
     }
 }
@@ -205,7 +227,7 @@ pub(crate) fn paint_guard(
     let mut install = String::new();
     let mut close = String::new();
     topology.install(&mut install, "check");
-    topology.close(&mut close);
+    topology.close(&mut close, "check");
     if let Some(query) = pointer {
         use std::fmt::Write;
         write!(
