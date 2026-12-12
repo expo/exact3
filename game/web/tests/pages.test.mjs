@@ -323,6 +323,10 @@ describe('the byte-identity command compares something, or is refused before it 
 test('a browser check builds each profile with its seed, the development profile too', () => {
   for (const profile of ['development', 'nightly', 'stable']) {
     const args = pageBuild('belfry', profile, 'key-does-nothing');
+    if (profile !== 'development') {
+      const other = profile === 'nightly' ? 'stable' : NIGHTLY;
+      assert.equal(selectToolchain(args, { EXACT_GAME_WEB_TOOLCHAIN: other }).name, profile === 'nightly' ? NIGHTLY : 'stable');
+    }
     assert.deepEqual(args.slice(-3), ['--check', '--seed', 'key-does-nothing'], profile);
     assert(!pageBuild('belfry', profile, '').includes('--seed'), profile);
   }

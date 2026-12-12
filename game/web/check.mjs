@@ -7,23 +7,22 @@ import { fix2Checks } from './tests/fix2.mjs';
 import { roundChecks } from './tests/round.mjs';
 import { acceptance, builtAborts, durableStore, seeds, tableFaults } from './tests/browser.mjs';
 import { assertDeliveryReportComplete, assertMessagesRun, ownedCases, RUN_BY_A_GAME } from './tests/messages.mjs';
-import { Steps, limits, deadlineSeeds } from './tests/steps.mjs';
+import { Steps, deadlineSeeds } from './tests/steps.mjs';
 import { serve, servedFile } from './build.mjs';
 import { heardChecks } from './tests/heard.mjs';
 import { cases as banks } from './tests/banks.mjs';
-import { startChecks, startServed } from './tests/start.mjs';
+import { authoredShaders, startChecks, startServed } from './tests/start.mjs';
+import { checkRequestedGame } from './tests/page.mjs';
 import { Owner } from '../scripts/check-owner.mjs';
-import { ownedDirectory, ownedServer, runCommand, reportCleanup } from '../scripts/check-resources.mjs';
+import { ownedDirectory, ownedServer, reportCleanup } from '../scripts/check-resources.mjs';
 
 assertBunVersion();
+const { seed, record } = await checkRequestedGame([...seeds, ...deadlineSeeds]);
 const { chromium: choose } = await import('../../tools/browser/launch.mjs');
 
-const seed = process.argv.includes('--seed') ? process.argv[process.argv.indexOf('--seed') + 1] : '';
-assert(!seed || [...seeds, ...deadlineSeeds].includes(seed), 'unknown seeded failure');
 const owner = new Owner(), steps = new Steps(seed, owner), started = performance.now();
 let server, directory, delivery, checks, report;
-const run = (args, dist = delivery) => steps.step(args.join(' '), 'command to exit successfully', limits.build,
-  () => runCommand(owner, args, { GAME_WEB_DIST: dist }));
+const run = (args, dist = delivery) => steps.build(args, dist);
 const outcome = await owner.run(async () => {
   directory = await ownedDirectory(owner, resolve('game/web/dist/run-')).ready;
   delivery = join(directory, 'delivery');
@@ -61,6 +60,7 @@ const outcome = await owner.run(async () => {
     throw Error('seed was not refused');
   }
   await run([process.execPath, 'game/web/tests/wire.mjs']);
+  if (!seed) await authoredShaders(steps, selected.executable);
   // The layered example: a page's frames are a window's, and the ring draws them (LLP 1183.006 lane 0).
   await run([process.execPath, 'game/2d/tests/layered.mjs']);
   await run([process.execPath, 'game/post/tests/lit.mjs']);
@@ -143,7 +143,7 @@ const outcome = await owner.run(async () => {
   const stable = { ...stableRun.result, start: stableRun.start, fixes: stableRun.fixes, round: stableRun.round, visibility: stableRun.visibility, bytes: stableRun.bytes, sound: stableRun.sound, elapsedMs: stableRun.elapsedMs };
   report = { status: (nightly.result.failures.length || stableRun.result.failures.length) ? 'FAIL' : 'PASS', seed, browser: nightly.version, development: { checks: development.checks, failures: development.failures }, ...nightly.result, start: nightly.start, fixes: nightly.fixes, round: nightly.round, visibility: nightly.visibility, bytes: nightly.bytes, sound: nightly.sound, nightlyMs: nightly.elapsedMs, stable };
   assertDeliveryReportComplete(report);
-  if (process.argv.includes('--record')) await writeFile('game/web/measurements.json', JSON.stringify(report, null, 2) + '\n');
+  if (record) await writeFile('game/web/measurements.json', JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report));
   assert.equal(report.status, 'PASS', 'game browser acceptance');
 });

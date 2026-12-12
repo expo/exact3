@@ -11,6 +11,6 @@ platform = "macos"
 
 requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || test -e \"$(rustup run nightly-2026-08-21 rustc --print sysroot)/lib/rustlib/$(uname -m | sed 's/arm64/aarch64/')-apple-darwin/lib/libLLVM.dylib\" || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
 
-paths = ["game/web", "game/audio", "game/core", "game/render-core", "game/2d", "game/mesh", "game/fixtures/drift"]
+paths = ["game/web", "game/audio", "game/core", "game/render-core", "game/2d", "game/mesh", "game/fixtures/drift", "game/starter/2d", "game/dev/new.mjs", "game/dev/line.mjs", "game/dev/ship.mjs", "game/dev/tests/games.mjs", "game/Cargo.toml", "game/Cargo.lock", "rust-toolchain.toml"]
 
 reason = "The game Web host's wire, lifecycle, rendering, sound and seeded browser acceptance runs hourly."

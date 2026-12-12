@@ -132,6 +132,26 @@ seeded deadline; the close seed withholds completion after the child has exited.
 The parent gives each invocation 15 seconds and verifies its
 nonzero exit, named refusal, dead browser PID, closed port and removed directory.
 
+## Check a release in Chromium
+
+Native rendering and `./game ship` can pass while Chromium rejects a shader. For example, WGSL requires parentheses when mixing `&&` and `||`. Write `(a && b) || c` if the conjunction should run first.
+
+From a standalone game's directory, after `./game ship` has established its byte records, run this on a machine with GPU Chromium. The same command works in CI.
+
+```sh
+game_dir="$PWD"
+(
+  cd engine &&
+  bun install --frozen-lockfile &&
+  bun game/scripts/optimizer.mjs --install &&
+  bun game/web/check.mjs --game "$game_dir"
+)
+```
+
+The check rebuilds both pinned releases in a temporary directory. Add `--toolchain nightly` or `--toolchain stable` to check one. It opens the production host, worker and Wasm on a bare canvas using the defaults in `page.mjs`, holds the clock and requests a draw. Success prints a frame digest per profile. A refusal exits nonzero with the browser's reason.
+
+This covers shaders and pipelines the game creates at startup and on that draw. The game's HTML, visible pixels, later scenes and pipelines created on demand need their own checks.
+
 ## Sound
 
 A game that makes sound invokes `exact_game_web_sound::export!` beside `export!`.

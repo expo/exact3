@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { startEarly } from '../build.mjs';
+import { dirname, join } from 'node:path';
+import { serve, startEarly } from '../build.mjs';
+import { heldDraw, pageBuild, releases } from './page.mjs';
+import { ownedDirectory, ownedServer } from '../../scripts/check-resources.mjs';
+import { stableAllowance } from '../../dev/ship.mjs';
 
 // A page's start as its HTML and its host make it (`startEarly` in build.mjs, `open` in host.mjs), on a delivery's
 // host and worker under other HTML: where the early worker comes from and which one `open` takes, what a policy
@@ -120,5 +123,81 @@ export async function startChecks(browser, origin, dir, seed = '') {
     await tab.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
     await until(tab, [], 'a worker no open took ends as the page is hidden');
   });
+  for (const [name, draw, reason] of [
+    ['no-frame', 'return undefined', /no frame digest/],
+    ['reported-error', "onError('draw refused'); return { digest: '0'.repeat(64) }", /draw refused/],
+  ]) await check(name, async tab => {
+    await tab.route(`${origin}/host.mjs`, route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export function open(_, { onError }) { return { draw() { ${draw} }, close() {} }; }`,
+    }));
+    await assert.rejects(heldDraw(tab, origin), reason);
+  });
   return results;
+}
+
+/** Compile both spellings into an external game's delivery. Only the browser can give Dawn's verdict. */
+export async function authoredShaders(steps, executable) {
+  const { owner } = steps;
+  const dir = join(await ownedDirectory(owner).ready, 'sky-light');
+  const dist = join(dir, 'web/dist');
+  // Scaffolding runs Cargo to resolve the copy's lock. Give it the build deadline and process group.
+  await steps.build([process.execPath, '-e', `
+    import './game/web/bun-pin.mjs';
+    import { scaffold } from './game/dev/new.mjs';
+    import { ENGINE, apart, stateOf } from './game/dev/tests/games.mjs';
+    const { PATH, HOME, CARGO_HOME, RUSTUP_HOME } = process.env;
+    scaffold({ engine: ENGINE, dir: process.argv[1], state: stateOf(), ...apart, env: { PATH, HOME, CARGO_HOME, RUSTUP_HOME } });
+  `, dir], dist);
+  const source = join(dir, 'src/lib.rs'), original = await readFile(source, 'utf8');
+  const game = original.replace('renderer.add(', 'renderer.add(light::Light);\n        renderer.add(');
+  assert.notEqual(game, original, 'the shader producer must join the starter');
+  await writeFile(source, game + `
+mod light {
+    use exact_game_render_core::*;
+
+    pub struct Light;
+    impl Producer for Light {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("light");
+            r.shader(include_str!("light.wgsl"));
+            r.pipeline(Pipeline::new(Role::Color, "v", &[]).procedural().fragment("f"));
+        }
+        fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    }
+}
+`);
+  await writeFile(join(dir, 'web/index.html'), '<!doctype html><meta charset="utf-8"><title>Sky Light</title><body>');
+  const server = await ownedServer(owner, () => serve(0, dist)).ready;
+  const allowance = await stableAllowance(process.cwd(), 'simple');
+  for (const profile of releases) {
+    const name = `${profile}.authored-wgsl`;
+    const browser = await steps.launch(executable, name);
+    for (const grouped of [false, true]) {
+      const expression = grouped ? '(a && b) || c' : 'a && b || c';
+      await writeFile(join(dir, 'src/light.wgsl'), `
+@vertex fn v() -> @builtin(position) vec4f { return vec4f(0, 0, 0, 1); }
+@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let a = p.x > 1;
+    let b = p.y > 1;
+    let c = p.z > 0;
+    return select(vec4f(0), vec4f(1), ${expression});
+}
+`);
+      const args = pageBuild(dir, profile);
+      if (!grouped) args.push('--record', ...(profile === 'stable' ? allowance : []));
+      await steps.build(args, dist);
+      await steps.group(`${name} ${expression}`, async () => {
+        const tab = await browser.newPage();
+        try {
+          const draw = heldDraw(tab, `http://127.0.0.1:${server.port}`);
+          if (grouped) await draw;
+          else await assert.rejects(draw, /mixing '&&' and '\|\|' requires parenthesis/);
+        } finally { await tab.close(); }
+      });
+    }
+    await steps.close(name);
+  }
 }
