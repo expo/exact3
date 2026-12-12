@@ -438,6 +438,7 @@ grow = [
   [-109, "Share the gesture bridge selector with the portable Apple classifier (LLP 1242 D4)."],
   [18, "Retire carriers after a committed rollback even if the recovered generation fails to open (LLP 1172.014 E4)."],
   [-6, "Drain complete gesture batches during reorder autoscroll and generate test rows from their keys (LLP 1215.002 D2)."],
+  [1, "Check scene activity for each cue before dispatch (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

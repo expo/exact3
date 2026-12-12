@@ -27,6 +27,8 @@ enum HapticCue {
 @MainActor final class Trace {
   static let current = TaskLocal<Trace?>(wrappedValue: nil)
   var pending: (@MainActor () -> Void)?
+  var supportsPatterns = true
+  var plays = 0
   var selections = 0
   var stops = 0
 
@@ -39,8 +41,9 @@ enum HapticCue {
 
 @MainActor struct LinkedHapticPatterns {
   private let trace = Trace.current.get()!
-  let isSupported = true
+  var isSupported: Bool { trace.supportsPatterns }
   func play(_ cue: HapticCue, fallback: @escaping @MainActor () -> Void) {
+    trace.plays += 1
     trace.pending = fallback
   }
   func stop() {
@@ -114,6 +117,27 @@ private struct Scenes {
       NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
       precondition(trace.stops == 3 && trace.pending == nil, "deactivation left a cue pending")
       closeHapticCommands(view)
+    }
+
+    for supported in [true, false] {
+      let trace = Trace()
+      trace.supportsPatterns = supported
+      Trace.current.withValue(trace) {
+        let scene = UIWindowScene()
+        let view = SessionView()
+        view.window = UIWindow(scene)
+        let owner = HapticFeedback.forSession(view)
+        owner.play(.selection, in: view)
+        scene.activationState = .foregroundInactive
+        owner.play(.selection, in: view)
+        precondition(trace.plays == (supported ? 1 : 0), "inactive scene started a pattern")
+        precondition(trace.selections == (supported ? 0 : 1), "inactive scene played UIKit")
+        precondition(trace.stops == 1 && trace.pending == nil, "inactive scene kept playing")
+        scene.activationState = .foregroundActive
+        owner.play(.selection, in: view)
+        precondition(trace.plays + trace.selections == 2, "reactivation lost feedback")
+        closeHapticCommands(view)
+      }
     }
   }
 }
