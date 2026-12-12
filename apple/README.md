@@ -75,6 +75,8 @@ The keys are `selection`, `impact-light`, `impact-medium`, `impact-heavy`, `impa
 Bind either spelling once. The same bindings apply to gesture and game cues. See the
 [rigid snap](../apps/apple-gestures/haptics/snap.ahap) and Plant Life’s
 [continuous pulse with an intensity curve](../apps/plant-life/haptics/plant.ahap).
+A bound pattern supplies its own intensity and sharpness. If UIKit plays the impact
+instead, it uses the game’s intensity.
 
 Use AHAP version 1. Events may overlap. Each `HapticContinuous` event lasts more than zero
 and at most 30 seconds. Combine it with `HapticTransient`, `AudioContinuous` or `AudioCustom`
