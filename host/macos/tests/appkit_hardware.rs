@@ -917,6 +917,15 @@ fn slice2_and_3_verifies_origin_control_server_metal_world_and_dmg_packaging() {
         .expect("package release Hello.dmg");
     assert!(pkg.dmg.is_file() && pkg.dmg_bytes > 100_000);
 
+    let previous = fs::read(&pkg.dmg).unwrap();
+    let note = hello.bundle.join("Contents/Resources/note.txt");
+    fs::write(&note, "edited after signing").unwrap();
+    let error = exact_macos::package::package_release(&hello, &out_root.join("dist"), None)
+        .expect_err("a changed signed app must not replace the release");
+    fs::remove_file(note).unwrap();
+    assert!(error.contains("codesign"), "{error}");
+    assert!(fs::read(&pkg.dmg).unwrap() == previous);
+
     eprintln!(
         "\n=== LLP 1252 Slices 2 & 3 macOS Hardware Measurements ===\n\
          apps/notebook  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}\n\
