@@ -4,11 +4,11 @@ import UIKit
 final class LoadedImage {
   let image: UIImage
   let natural: CGSize
-  let decodedOnMain: Bool
-  init(image: UIImage, natural: CGSize, decodedOnMain: Bool) {
-    self.image = image
+  let decodedOnMain = Thread.isMainThread
+  init(_ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil) {
+    let scale = scale ?? CGFloat(cg.width) / natural.width
+    image = UIImage(cgImage: cg, scale: scale, orientation: .up).withRenderingMode(mode)
     self.natural = natural
-    self.decodedOnMain = decodedOnMain
   }
   var bytes: Int { image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0 }
 }
@@ -19,7 +19,7 @@ final class ImageLoader {
     let pixels: CGSize
     let fit: UInt32
     let scale: CGFloat
-    let priority: ImagePriority
+    var priority: ImagePriority
     let done: (Result<LoadedImage, Error>) -> Void
   }
   // A flight stays registered through its decodes and a same-turn gap between waiters.
@@ -34,11 +34,6 @@ final class ImageLoader {
     var inSession = false
     var detached = false
     var lastCacheDemand: (pixels: CGSize, fit: UInt32, scale: CGFloat)?
-    var networkPending = false
-
-    var effectivePriority: ImagePriority {
-      demands.values.map(\.priority).max() ?? .behind
-    }
   }
   let session: URLSession
   let diskCache: ImageDiskCache
@@ -189,8 +184,7 @@ final class ImageLoader {
     let ticket = UUID()
     let demand = Demand(pixels: pixels, fit: fit, scale: scale, priority: priority, done: done)
     let cacheKey = key(url, demand)
-    if let cached = decoded[cacheKey] {
-      touch(cacheKey)
+    if let cached = lookupDecoded(cacheKey) {
       done(.success(cached))
       return ticket
     }
@@ -198,11 +192,7 @@ final class ImageLoader {
       flight.detached = false
       flight.lastCacheDemand = (pixels, fit, scale)
       flight.demands[ticket] = demand
-      let nextPriority = flight.effectivePriority
-      flight.setEffectivePriority(nextPriority)
-      if let jobId = flight.decodeJobId {
-        scheduler.updatePriority(jobId, to: nextPriority)
-      }
+      refreshPriority(flight)
       decodeNext(url, flight)
       return ticket
     }
@@ -330,13 +320,29 @@ final class ImageLoader {
     #endif
     flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)
   }
+  func refreshPriority(_ flight: Flight) {
+    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
+    flight.lock.lock()
+    let promoted = nextPriority == .visible && flight.trackedPriority != .visible
+    flight.trackedPriority = nextPriority
+    let task = flight.task
+    flight.lock.unlock()
+    task?.priority = nextPriority.taskPriority
+    // A queued image can use a visible slot without waiting for a fetch to finish.
+    if promoted && task == nil {
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
+    }
+    if let jobId = flight.decodeJobId {
+      scheduler.updatePriority(jobId, to: nextPriority)
+    }
+  }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let flight = flights[url], flight.demands.removeValue(forKey: ticket) != nil else {
       return
     }
     if !flight.demands.isEmpty {
-      flight.setEffectivePriority(flight.effectivePriority)
+      refreshPriority(flight)
       return
     }
     guard !flight.cancellationPosted else { return }
@@ -347,7 +353,7 @@ final class ImageLoader {
       if flight.demands.isEmpty {
         if flight.shouldPreserveInFlight(activeDetached: self.detachedFlightCount()) {
           flight.detached = true
-          flight.setEffectivePriority(.prefetch)
+          refreshPriority(flight)
           return
         }
         flight.cancelAndTakeTask()?.cancel()
@@ -369,8 +375,7 @@ final class ImageLoader {
   ) -> (NSString, UUID)? {
     dispatchPrecondition(condition: .onQueue(.main))
     let (cacheKey, maxBucket) = assetKey(name, pixels)
-    if let cached = decoded[cacheKey] {
-      touch(cacheKey)
+    if let cached = lookupDecoded(cacheKey) {
       done(.success(cached))
       return nil
     }
@@ -384,28 +389,15 @@ final class ImageLoader {
     let traits = UITraitCollection.current
     let jobId = scheduler.enqueue(priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
-        // Fast path: bundled file on disk decoded directly to thumbnail via ImageIO
-        // (bypasses UIImage(named:) full-resolution decompression cache -> ~80 MB RAM saved!).
-        if let fileURL = Bundle.main.url(forResource: name, withExtension: nil),
-          let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil)
+        if let url = Bundle.main.url(forResource: name, withExtension: nil),
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let (cg, natural) = try? ImageDiskCache.decodeImage(
+            source,
+            limit: {
+              min(CGFloat(maxBucket), max($0.width, $0.height))
+            })
         {
-          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-          let natW = (props?[kCGImagePropertyPixelWidth] as? CGFloat) ?? pixels.width
-          let natH = (props?[kCGImagePropertyPixelHeight] as? CGFloat) ?? pixels.height
-          let maxPx = max(1, Int(ceil(min(CGFloat(maxBucket), max(natW, natH)))))
-          let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPx,
-          ]
-          if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
-            return LoadedImage(
-              image: UIImage(
-                cgImage: cg, scale: CGFloat(cg.width) / max(1, natW), orientation: .up),
-              natural: CGSize(width: natW, height: natH),
-              decodedOnMain: Thread.isMainThread)
-          }
+          return LoadedImage(cg, natural: natural, mode: .automatic)
         }
         guard let image = UIImage(named: name, in: .main, compatibleWith: traits) else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
@@ -419,10 +411,7 @@ final class ImageLoader {
         guard let prepared = image.preparingThumbnail(of: target), let cg = prepared.cgImage else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
         }
-        return LoadedImage(
-          image: UIImage(cgImage: cg, scale: CGFloat(cg.width) / image.size.width, orientation: .up)
-            .withRenderingMode(image.renderingMode), natural: image.size,
-          decodedOnMain: Thread.isMainThread)
+        return LoadedImage(cg, natural: image.size, mode: image.renderingMode)
       }
       DispatchQueue.main.async {
         guard let self else { return }
@@ -453,7 +442,6 @@ final class ImageLoader {
   static func decode(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
     -> LoadedImage
   {
-    let d = try ImageDiskCache.decodeImage(data, pixels: pixels, fit: fit, scale: scale)
-    return LoadedImage(image: d.image, natural: d.natural, decodedOnMain: d.decodedOnMain)
+    try ImageDiskCache.decodeRemote(data, pixels: pixels, fit: fit, scale: scale)
   }
 }

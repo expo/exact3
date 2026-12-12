@@ -291,19 +291,16 @@ class SceneState {
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
-    private var utf8Scratch = ByteArray(256)
 
     private fun obtainNode(id: Int): SceneNode {
         val last = nodePool.size - 1
-        return if (last >= 0) nodePool.removeAt(last).also { it.reset(id) } else SceneNode(id)
+        return if (last >= 0) nodePool.removeAt(last).also { it.id = id } else SceneNode(id)
     }
 
     private fun recycleNode(node: SceneNode) {
         if (nodePool.size < 512) {
-            node.cachedLayout = null
-            node.cachedShader = null
-            node.cachedShaderBmp = null
-            node.children = SceneNode.EMPTY_INTS
+            node.reset(0)
+            node.renderNode = null
             nodePool.add(node)
         }
     }
@@ -313,6 +310,18 @@ class SceneState {
         revision = 0L
         generation = 0
         roots = SceneNode.EMPTY_INTS
+        entries.clear()
+        entryByNode.clear()
+        dirtyVisual.clear()
+        dirtyPos.clear()
+        clearNodes(hardReset = true)
+        editableChanged = true
+        gesturesChanged = true
+        gesturesVersion++
+        entriesChanged = true
+    }
+
+    private fun clearNodes(hardReset: Boolean) {
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
         imageNodesByUrl.clear()
@@ -323,15 +332,9 @@ class SceneState {
         gestureAncestors.clear()
         reorderLists.clear()
         reorderHandles.clear()
-        dirtyVisual.clear()
-        dirtyPos.clear()
         tier2.clear()
-        videoClearHook?.invoke(true)
+        videoClearHook?.invoke(hardReset)
         dialogClearHook?.invoke()
-        editableChanged = true
-        gesturesChanged = true
-        gesturesVersion++
-        entriesChanged = true
     }
 
     fun applyDelta(bytes: ByteArray) {
@@ -352,21 +355,10 @@ class SceneState {
         editableChanged = whole
         gesturesChanged = whole
         var scrollableTopologyChanged = whole
+        var parentsChanged = removedCount != 0
 
         if (whole) {
-            for (old in nodes.values) recycleNode(old)
-            nodes.clear()
-            imageNodesByUrl.clear()
-            editableIds.clear()
-            scrollableIds.clear()
-            scrollAncestors.clear()
-            gestureNodeIds.clear()
-            gestureAncestors.clear()
-            reorderLists.clear()
-            reorderHandles.clear()
-            tier2.clear()
-            videoClearHook?.invoke(false)
-            dialogClearHook?.invoke()
+            clearNodes(hardReset = false)
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
@@ -552,6 +544,7 @@ class SceneState {
             } else if (editableIds.remove(id)) {
                 editableChanged = true
             }
+            if (oldParent != node.parentId) parentsChanged = true
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
@@ -645,15 +638,7 @@ class SceneState {
         // Maintain the tiny set of ancestors above any scrollable node only when scroll topology changes.
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()
-            for (sid in scrollableIds) {
-                var cur = nodes[sid]?.parentId ?: 0
-                var steps = 0
-                while (cur != 0 && steps < MAX_SCENE_DEPTH) {
-                    if (!scrollAncestors.add(cur)) break
-                    cur = nodes[cur]?.parentId ?: 0
-                    steps++
-                }
-            }
+            for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
         }
 
         for (i in 0 until dirtyVisual.size) {
@@ -675,17 +660,11 @@ class SceneState {
             for (i in 0 until gestureCount) {
                 val gid = buf.int
                 val spec = readUtf8(buf)
-                val node = nodes[gid]
-                if (node != null) {
-                    if (node.gestureSpec != spec) {
-                        node.gestureSpec = spec
-                        gesturesChanged = true
-                    }
-                    if (spec.isNotEmpty()) {
-                        if (gestureNodeIds.add(gid)) gesturesChanged = true
-                    } else if (gestureNodeIds.remove(gid)) {
-                        gesturesChanged = true
-                    }
+                val node = nodes[gid] ?: continue
+                val changed = if (spec.isEmpty()) gestureNodeIds.remove(gid) else gestureNodeIds.add(gid)
+                if (changed || node.gestureSpec != spec) {
+                    node.gestureSpec = spec
+                    gesturesChanged = true
                 }
             }
         }
@@ -780,10 +759,8 @@ class SceneState {
                 gesturesChanged = true
             }
         }
-        if (gesturesChanged) {
-            gesturesVersion++
-        }
-        rebuildGestureAncestors()
+        if (gesturesChanged) gesturesVersion++
+        if (gesturesChanged || parentsChanged) rebuildGestureAncestors()
         entries.clear()
         entryByNode.clear()
         if (buf.remaining() >= 4) {
@@ -834,17 +811,16 @@ class SceneState {
         dialogTailHook?.invoke(buf)
     }
 
+    private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
+        var parent = nodes[id]?.parentId ?: 0
+        repeat(MAX_SCENE_DEPTH) {
+            if (parent == 0 || !into.add(parent)) return
+            parent = nodes[parent]?.parentId ?: 0
+        }
+    }
+
     private fun rebuildGestureAncestors() {
         gestureAncestors.clear()
-        fun markAncestors(startId: Int) {
-            var cur = nodes[startId]?.parentId ?: 0
-            var steps = 0
-            while (cur != 0 && steps < MAX_SCENE_DEPTH) {
-                if (!gestureAncestors.add(cur)) break
-                cur = nodes[cur]?.parentId ?: 0
-                steps++
-            }
-        }
         for (gid in gestureNodeIds) markAncestors(gid)
         for (list in reorderLists) {
             markAncestors(list.node)
@@ -923,6 +899,7 @@ class SceneState {
             if (rootOverride != 0 && at == rootOverride) break
             at = nodes[at]?.parentId ?: return false
         }
+        val matrices = arrayOfNulls<Matrix>(5)
         val parentMatrix = Matrix()
         var parentAlpha = 1f
         val topIdx = depth - 1
@@ -955,7 +932,7 @@ class SceneState {
                 ) {
                     continue
                 }
-                if (subtreeCovers(sib, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
+                if (subtreeCovers(sib, matrices, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
             }
             val cur = nodes[childId] ?: return false
             val gt = transformFor(childId)
@@ -1000,6 +977,7 @@ class SceneState {
 
     private fun subtreeCovers(
         id: Int,
+        matrices: Array<Matrix?>,
         parentMatrix: Matrix,
         parentAlpha: Float,
         l: Float,
@@ -1011,12 +989,15 @@ class SceneState {
         viewHeightDp: Float,
     ): Boolean {
         val n = nodes[id] ?: return false
+        val solid = n.bgColor ushr 24 >= 0xF0
+        if (!solid && (n.children.isEmpty() || depth >= matrices.lastIndex)) return false
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
-        val nodeMatrix = Matrix(parentMatrix)
+        val nodeMatrix = matrices[depth]?.apply { set(parentMatrix) }
+            ?: Matrix(parentMatrix).also { matrices[depth] = it }
         nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
@@ -1027,9 +1008,8 @@ class SceneState {
         ) {
             return false
         }
-        val opaque = ((n.bgColor ushr 24) and 0xFF) >= 0xF0 && effAlpha >= 0.99f
-        if (opaque && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
-        if (depth >= 4) return false
+        if (solid && effAlpha >= 0.99f && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
+        if (depth >= matrices.lastIndex) return false
         if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 0f)) {
             return false
         }
@@ -1038,13 +1018,11 @@ class SceneState {
         ) {
             return false
         }
-        val childMatrix = if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
-            Matrix(nodeMatrix).apply { preTranslate(-n.scrollX, -n.scrollY) }
-        } else {
-            nodeMatrix
+        if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
+            nodeMatrix.preTranslate(-n.scrollX, -n.scrollY)
         }
         for (c in n.children) {
-            if (subtreeCovers(c, childMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
+            if (subtreeCovers(c, matrices, nodeMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
         }
         return false
     }
@@ -1052,10 +1030,9 @@ class SceneState {
     private fun readUtf8(buf: ByteBuffer): String {
         val len = buf.int
         if (len <= 0) return ""
-        if (len > utf8Scratch.size) {
-            utf8Scratch = ByteArray(len.coerceAtLeast(utf8Scratch.size * 2))
-        }
-        buf.get(utf8Scratch, 0, len)
-        return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
+        if (len > buf.remaining()) throw java.nio.BufferUnderflowException()
+        val start = buf.position()
+        buf.position(start + len)
+        return String(buf.array(), buf.arrayOffset() + start, len, StandardCharsets.UTF_8)
     }
 }

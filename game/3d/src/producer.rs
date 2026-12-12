@@ -160,6 +160,7 @@ pub struct Solids<M: models::Mode = ()> {
     )>,
     /// The glows, once told it draws them.
     glows: Option<Box<dyn crate::glow::Glowing>>,
+    bounce: Option<Box<dyn crate::bounce::Bouncing>>,
     effects: Option<(crate::effects::Effects, &'static crate::effects::Hooks)>,
     cloud_shadow: Option<(
         crate::cloud_shadow::CloudShadows,
@@ -207,6 +208,7 @@ impl Solids {
             lamps: None,
             local_shadows: None,
             glows: None,
+            bounce: None,
             effects: None,
             cloud_shadow: None,
             ibl: None,
@@ -327,6 +329,9 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some((ibl, hooks)) = &self.ibl {
             (hooks.text)(ibl, &mut text);
+        }
+        if let Some(bounce) = &self.bounce {
+            bounce.text(&mut text);
         }
         #[cfg(all(exact_3d_seed_host, target_arch = "wasm32"))]
         {
@@ -573,12 +578,7 @@ impl $($generic)* Solids<$mode> {
             let bytes = encode(material);
             return *shared.get_or_insert_with(|| out.payload(&bytes));
         }
-        let over = solid.over;
-        let mut drawn = *material;
-        drawn.base = over.base.unwrap_or(drawn.base);
-        drawn.metallic = over.metallic.unwrap_or(drawn.metallic);
-        drawn.roughness = over.roughness.unwrap_or(drawn.roughness);
-        drawn.emissive = over.emissive.unwrap_or(drawn.emissive);
+        let drawn = solid.over.apply(*material);
         let cutoff = match drawn.alpha {
             AlphaMode::CutOut(cutoff) => cutoff,
             _ => 0.0,

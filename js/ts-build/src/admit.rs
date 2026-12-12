@@ -29,15 +29,11 @@ fn decode_segment(segment: &str, offsets: &mut [i64; 5]) -> Option<usize> {
         value |= (digit & 31) << shift;
         shift += 5;
         if digit & 32 == 0 {
-            let magnitude = value >> 1;
-            let delta = if value & 1 == 0 {
-                magnitude
-            } else {
-                -magnitude
-            };
+            let n = value >> 1;
+            let delta = if value & 1 == 0 { n } else { -n };
             let offset = offsets.get_mut(field)?;
             *offset = offset.checked_add(delta)?;
-            if *offset < 0 || (field == 0 && delta < 0) {
+            if !(0..i64::from(u32::MAX)).contains(offset) || (field == 0 && delta < 0) {
                 return None;
             }
             field += 1;

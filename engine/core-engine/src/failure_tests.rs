@@ -143,7 +143,7 @@ impl Host {
         }
     }
 
-    fn node(&mut self, name: &str) -> u32 {
+    pub(super) fn node(&mut self, name: &str) -> u32 {
         match self.engine.sync(Question::Find {
             test_id: name.into(),
         }) {
