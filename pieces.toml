@@ -1242,6 +1242,7 @@ interface = "game/asset-bake/src/lib.rs"
 ceiling = 6663
 grow = [
   [48, "Decode EXAR v2 animated models via AnimatedModel::read in baked_model_facts instead of reading v1 header offsets."],
+  [515, "Convert layered Aseprite exports into named atlas rectangles and shared simulation clips at the game tick rate."],
 ]
 
 [[piece]]

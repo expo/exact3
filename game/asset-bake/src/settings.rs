@@ -60,6 +60,8 @@ pub struct Settings {
     pub grid: Option<[u32; 2]>,
     /// Each named rectangle: its name, x, y, width, height and pivot.
     pub rects: Vec<(String, [u32; 4], [i32; 2])>,
+    /// JSON array export and shared animation timeline.
+    pub aseprite: Option<(String, String)>,
     pub filter: Option<Sampling>,
     /// `tiles` or `glyphs`: the picture is its producer's own texture.
     pub whole: Option<&'static str>,
@@ -69,8 +71,8 @@ pub struct Settings {
     pub group: Option<String>,
 }
 
-pub const SETTINGS: [&str; 7] = [
-    "grid", "rect", "filter", "tiles", "glyphs", "keepers", "group",
+pub const SETTINGS: [&str; 8] = [
+    "grid", "rect", "filter", "tiles", "glyphs", "keepers", "group", "aseprite",
 ];
 
 /// The game's manifest: a layer's size, the default sampling, the layers each
@@ -247,6 +249,25 @@ pub fn settings(text: &str) -> Result<Settings, Vec<(u32, Fault)>> {
     let mut keepers = 0;
     for (n, line) in lines(text).map_err(|f| vec![f])? {
         let got = match (&line[0], &line[1..]) {
+            (Tok::Word(w), [Tok::Str(file), Tok::Word(t), Tok::Str(group)])
+                if w == "aseprite" && t == "timeline" && !file.is_empty() && !group.is_empty() =>
+            {
+                if s.aseprite.is_some() {
+                    Err(Fault::new(
+                        "A-setting",
+                        "duplicate Aseprite export".into(),
+                        "select one export per picture",
+                    ))
+                } else {
+                    s.aseprite = Some((file.clone(), group.clone()));
+                    Ok(())
+                }
+            }
+            (Tok::Word(w), _) if w == "aseprite" => Err(Fault::new(
+                "A-setting",
+                "invalid Aseprite setting".into(),
+                "write aseprite \"body.json\" timeline \"hero\"",
+            )),
             (Tok::Word(w), rest) if w == "grid" => {
                 args(rest, "grid COLUMNS ROWS", &[2]).and_then(|a| {
                     s.grid = Some([unsigned(a[0])?, unsigned(a[1])?]);
