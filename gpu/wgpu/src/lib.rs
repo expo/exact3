@@ -39,6 +39,8 @@ impl ReplySender {
 }
 
 type ErrorFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
+#[cfg(not(target_arch = "wasm32"))]
+type ShaderOrigin<'a> = dyn Fn(&str) -> Option<(&'static str, usize)> + 'a;
 #[derive(Default)]
 struct Resources {
     buffers: BTreeMap<u32, wgpu::Buffer>,
@@ -558,11 +560,12 @@ impl Device for WgpuDevice {
             }));
             return;
         }
-        if self.staged.is_some() {
-            self.waiting.push_back((submission, frame.clone()));
-        } else {
-            self.start(submission, frame);
-        }
+        self.start(
+            submission,
+            frame,
+            #[cfg(not(target_arch = "wasm32"))]
+            &|_| None,
+        );
     }
     fn poll(&mut self) -> Vec<Reply> {
         if let Err(e) = self.raw.poll(wgpu::PollType::Poll) {

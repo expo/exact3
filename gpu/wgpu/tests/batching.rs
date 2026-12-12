@@ -344,13 +344,67 @@ fn verify_mixed_batch_replies(replies: &[Reply]) -> Result<(), String> {
 }
 
 #[test]
+fn seeded_wgsl_errors_name_the_refused_module_and_source_position() {
+    let mut dev = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    for (index, source, label, detail) in [
+        (
+            2,
+            "@compute @workgroup_size(1)\r\nfn cs_main() {\r\n    /*水🌊*/ let active = true;\r\n}",
+            "module 2:3:16",
+            "reserved",
+        ),
+        (
+            0,
+            "@fragment fn fs_red() -> @location(0) vec4f {\n    return missing_color;\n}",
+            "module 0:2:12",
+            "missing_color",
+        ),
+        (
+            2,
+            "@compute @workgroup_size(0)\nfn cs_main() {}",
+            "module 2: Shader validation error",
+            "Workgroup size is out of range",
+        ),
+    ] {
+        let mut frame = build_mixed_batch_frame();
+        let bytes = push_bytes(&mut frame, source.as_bytes());
+        let at = frame
+            .commands
+            .iter()
+            .position(
+                |c| matches!(c, Command::CreateShaderModule(handle, ..) if *handle == h(index)),
+            )
+            .unwrap();
+        frame.commands[at] = Command::CreateShaderModule(h(index), bytes, Capabilities::default());
+        let id = SubmissionId(41 + at as u64);
+        dev.submit(id, &frame);
+        let replies = drain(&mut dev);
+        assert_eq!(replies.len(), 1, "{replies:?}");
+        let reply = &replies[0];
+        assert_eq!((reply.submission, reply.generation), (id, 1));
+        let ReplyBody::Refused(r) = &reply.body else {
+            panic!("expected a single refusal, got {replies:?}");
+        };
+        assert_eq!(r.command_index as usize, at);
+        assert!(r.reason.contains(&format!("WGSL {label}")), "{r:?}");
+        assert!(
+            r.reason.contains(detail) && r.reason.contains("fix:"),
+            "{r:?}"
+        );
+        assert!(!r.reason.contains("get_compilation_info"), "{r:?}");
+    }
+}
+
+#[test]
 fn batched_compute_destroy_and_render_passes_produce_expected_readbacks() {
     let Ok(mut dev) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
         eprintln!("NOT RUN: batched_compute_destroy_and_render_passes: no adapter");
         return;
     };
     let frame = build_mixed_batch_frame();
-    dev.submit(SubmissionId(1), &frame);
+    dev.submit_with_shader_origin(SubmissionId(1), &frame, &|_| {
+        panic!("successful compilation looked up a diagnostic label")
+    });
     let replies = drain(&mut dev);
     verify_mixed_batch_replies(&replies).expect("mixed batch replies");
 }
@@ -601,7 +655,10 @@ fn parallel_pipeline_batch_refuses_wgpu_validation_error_with_exact_index() {
         "refusal must attribute exact failing pipeline command index: {refused:?}"
     );
     assert!(
-        refused.reason.contains("wgpu validation"),
+        refused.reason.contains("wgpu validation")
+            && refused
+                .reason
+                .contains("fix: repair this command's descriptor"),
         "failure must come from worker-thread wgpu error scope: {refused:?}"
     );
 

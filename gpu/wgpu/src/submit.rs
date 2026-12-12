@@ -6,7 +6,11 @@ pub(crate) struct Staged {
     scopes: Vec<(u32, ErrorFuture)>,
     refusal: Option<Refusal>,
 }
-fn resolve(scopes: &mut Vec<(u32, ErrorFuture)>, refusal: &mut Option<Refusal>) -> bool {
+fn resolve(
+    scopes: &mut Vec<(u32, ErrorFuture)>,
+    refusal: &mut Option<Refusal>,
+    explain: impl Fn(u32, &wgpu::Error) -> Option<String>,
+) -> bool {
     let mut cx = Context::from_waker(Waker::noop());
     scopes.retain_mut(|(index, future)| match future.as_mut().poll(&mut cx) {
         Poll::Pending => true,
@@ -16,7 +20,9 @@ fn resolve(scopes: &mut Vec<(u32, ErrorFuture)>, refusal: &mut Option<Refusal>) 
             {
                 *refusal = Some(Refusal {
                     command_index: *index,
-                    reason: format!("wgpu validation: {e}; fix: repair this command's descriptor"),
+                    reason: explain(*index, &e).unwrap_or_else(|| {
+                        format!("wgpu validation: {e}; fix: repair this command's descriptor")
+                    }),
                 });
             }
             false
@@ -137,7 +143,28 @@ impl WgpuDevice {
         }
         Ok(())
     }
-    pub(crate) fn start(&mut self, submission: SubmissionId, frame: &Frame) {
+    /// Submits a native frame. Only a failed WGSL compilation asks for its
+    /// source label and the number of generated lines before the authored text.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit_with_shader_origin(
+        &mut self,
+        submission: SubmissionId,
+        frame: &Frame,
+        origin: &ShaderOrigin<'_>,
+    ) {
+        self.start(submission, frame, origin);
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        submission: SubmissionId,
+        frame: &Frame,
+        #[cfg(not(target_arch = "wasm32"))] origin: &ShaderOrigin<'_>,
+    ) {
+        if self.staged.is_some() {
+            self.waiting.push_back((submission, frame.clone()));
+            return;
+        }
         self.current = submission;
         if self.lost {
             self.reply(ReplyBody::Refused(Refusal {
@@ -271,13 +298,15 @@ impl WgpuDevice {
         }
         let mut refusal = None;
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            // Native error scopes resolve before submit returns; browser promises require a turn.
-            for (_, future) in &mut scopes {
-                wait_native(future);
-            }
-        }
-        let ready = resolve(&mut scopes, &mut refusal);
+        let explain = |index, error: &wgpu::Error| match error {
+            wgpu::Error::Validation { .. } => self.shader_error(frame, index, origin),
+            _ => None,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let explain = |_, _: &wgpu::Error| None;
+        let ready = resolve(&mut scopes, &mut refusal, explain);
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(ready, "native error scope did not resolve inside submit");
         #[cfg(test)]
         let ready = ready && !self.defer_scopes;
         if ready {
@@ -507,7 +536,7 @@ impl WgpuDevice {
             return;
         }
         if let Some(mut pending) = self.staged.take() {
-            if !resolve(&mut pending.scopes, &mut pending.refusal) {
+            if !resolve(&mut pending.scopes, &mut pending.refusal, |_, _| None) {
                 self.staged = Some(pending);
                 return;
             }
@@ -523,7 +552,12 @@ impl WgpuDevice {
             let Some((id, frame)) = self.waiting.pop_front() else {
                 break;
             };
-            self.start(id, &frame);
+            self.start(
+                id,
+                &frame,
+                #[cfg(not(target_arch = "wasm32"))]
+                &|_| None,
+            );
         }
     }
     pub(crate) fn cancel_pending(&mut self) {
@@ -555,10 +589,4 @@ fn poll_native_error(
         Poll::Ready(result) => result,
         Poll::Pending => panic!("native error scope did not resolve inside submit"),
     }
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn wait_native(future: &mut ErrorFuture) {
-    // Native pop_error_scope is immediately ready. Preserve its result for the shared resolver.
-    let result = poll_native_error(future.as_mut());
-    *future = Box::pin(std::future::ready(result));
 }

@@ -1,6 +1,8 @@
 use crate::{WgpuDevice, convert as cv};
 use exact_gpu_device::*;
 use std::num::NonZeroU64;
+#[cfg(not(target_arch = "wasm32"))]
+use std::task::{Context, Poll, Waker};
 pub(crate) const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
 
 /// Per-frame GPU timestamp query set and staging readback buffers.
@@ -95,6 +97,54 @@ pub(crate) fn ticks_to_nanos(start: u64, end: u64, period_ns: f32) -> Option<u64
     Some(rounded as u64)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn position(source: &str, at: wgpu::SourceLocation) -> Option<(usize, usize)> {
+    let offset = at.offset as usize;
+    source.get(offset..offset.checked_add(at.length as usize)?)?;
+    let prefix = &source[..offset];
+    let line = prefix.matches('\n').count() + 1;
+    let before = prefix.rsplit('\n').next()?;
+    // wgpu's columns count UTF-8 bytes. Report one-based Unicode scalar positions.
+    (line == at.line_number as usize && before.len() + 1 == at.line_position as usize)
+        .then(|| (line, before.chars().count() + 1))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn diagnostic(
+    index: u32,
+    source: &str,
+    info: wgpu::CompilationInfo,
+    origin: &crate::ShaderOrigin<'_>,
+) -> Option<String> {
+    let error = info.messages.iter().find(|m| {
+        m.message_type == wgpu::CompilationMessageType::Error && !m.message.trim().is_empty()
+    })?;
+    let location = error.location.and_then(|at| position(source, at));
+    let label = match (origin(source), location) {
+        (Some((name, start)), Some((line, column))) if line > start => {
+            format!("{name}:{}:{column}", line - start)
+        }
+        (Some((name, _)), None) => name.to_owned(),
+        (_, Some((line, column))) => format!("module {index}:{line}:{column}"),
+        _ => format!("module {index}"),
+    };
+    // Native inspection displays the last stderr line. Keep the compiler's
+    // summary and the authored location together, independent of its excerpt.
+    let message = error.message.trim();
+    let message = message
+        .strip_prefix("Shader '' parsing ")
+        .unwrap_or(message);
+    let mut lines = message.lines();
+    let mut reason = format!("wgpu validation: WGSL {label}: {}", lines.next()?);
+    // Naga puts validation causes in notes below the annotated source.
+    for note in lines.filter_map(|line| line.trim_start().strip_prefix("= ")) {
+        reason.push_str(": ");
+        reason.push_str(note);
+    }
+    reason.push_str("; fix: correct the WGSL source");
+    Some(reason)
+}
+
 impl WgpuDevice {
     pub(crate) fn map_timestamps(&self, ts: FrameTimestamps) {
         if ts.passes.is_empty() {
@@ -160,6 +210,47 @@ impl WgpuDevice {
             pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         });
     }
+
+    fn shader_source<'a>(&'a self, frame: &'a Frame, index: usize) -> Option<(u32, &'a str)> {
+        match &frame.commands[index] {
+            Command::CreateShaderModule(h, range, _) => Some((
+                h.index,
+                std::str::from_utf8(arena(frame, *range).ok()?).ok()?,
+            )),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::CreateBakedShaderModule(h, key, _) => {
+                Some((h.index, self.shader_sources.as_ref()?.get(key)?))
+            }
+            _ => None,
+        }
+    }
+
+    fn create_shader(&mut self, frame: &Frame, index: usize) {
+        let (id, source) = self.shader_source(frame, index).expect("validated shader");
+        let module = self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        self.resources.shaders.insert(id, module);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shader_error(
+        &self,
+        frame: &Frame,
+        index: u32,
+        origin: &crate::ShaderOrigin<'_>,
+    ) -> Option<String> {
+        let (id, source) = self.shader_source(frame, index as usize)?;
+        // wgpu-core returns a ready future. Never wait on the device for a diagnostic.
+        let module = self.resources.shaders.get(&id)?;
+        let mut info = std::pin::pin!(module.get_compilation_info());
+        let Poll::Ready(info) = info.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+            return None;
+        };
+        diagnostic(id, source, info, origin)
+    }
+
     pub(crate) fn command(&mut self, frame: &Frame, index: usize) -> Option<Presentation> {
         use Command::*;
         match &frame.commands[index] {
@@ -257,35 +348,9 @@ impl WgpuDevice {
                     }),
                 );
             }
-            CreateShaderModule(h, r, _) => {
-                self.resources.shaders.insert(
-                    h.index,
-                    self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: None,
-                        source: wgpu::ShaderSource::Wgsl(
-                            std::str::from_utf8(arena(frame, *r).expect("validated range"))
-                                .expect("validated text")
-                                .into(),
-                        ),
-                    }),
-                );
-            }
+            CreateShaderModule(..) => self.create_shader(frame, index),
             #[cfg(not(target_arch = "wasm32"))]
-            CreateBakedShaderModule(h, key, _) => {
-                self.resources.shaders.insert(
-                    h.index,
-                    self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: None,
-                        source: wgpu::ShaderSource::Wgsl(
-                            self.shader_sources
-                                .as_ref()
-                                .expect("validated native comparison")[key]
-                                .as_str()
-                                .into(),
-                        ),
-                    }),
-                );
-            }
+            CreateBakedShaderModule(..) => self.create_shader(frame, index),
             CreateBindGroupLayout(h, entries) => {
                 self.resources.layouts.insert(
                     h.index,
