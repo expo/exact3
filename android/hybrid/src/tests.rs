@@ -258,7 +258,7 @@ component App
         }
     }
     let glass = exact_core_plan::vocab::material("glass").expect("glass vocab");
-    let glass_light_argb = rgba_to_argb(u32::from_be_bytes(glass.light));
+    let glass_light_argb = crate::delta::rgba_to_argb(u32::from_be_bytes(glass.light));
     assert_eq!(
         glass_bg_after,
         Some(glass_light_argb),

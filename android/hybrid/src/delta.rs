@@ -1,16 +1,13 @@
 //! Scene delta wire encoding for [`Session`].
 
-#[cfg(exact_native)]
-use exact_scene::Gesture;
-use exact_scene::TextStyle;
 use exact_scene::{
     flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
-    Table, Text, TextColour,
+    Table, Text, TextColour, TextStyle,
 };
 #[cfg(all(exact_native, exact_scene_admission))]
 use exact_scene::{ColourScope, ScopeScheme};
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints, Material};
+use exact_scene::{Effect, FieldHints, Gesture, Material};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeSet, HashMap};
@@ -460,7 +457,7 @@ impl Session {
             };
 
             if mask & MASK_GEOM != 0 {
-                let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
+                let role = wire_role(self.snapshot.role(id).unwrap_or(Role::None));
                 let parent = self.snapshot.parent(id).unwrap_or(0);
                 let ax = self
                     .snapshot
@@ -821,6 +818,16 @@ fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
         }
     }
     (mw, mh)
+}
+
+#[inline]
+pub fn wire_role(role: Role) -> u8 {
+    let raw = role as u8;
+    #[cfg(not(exact_canvas_images))]
+    if raw >= 6 {
+        return raw + 1;
+    }
+    raw
 }
 
 #[inline]

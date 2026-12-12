@@ -293,6 +293,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -301,6 +302,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             regions: present_regions,
             fold: duo_fold,
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         },
     ];
 
@@ -379,12 +381,14 @@ fn local_insets_have_their_own_static_math_operand() {
         r#"
 component App
   view
-    view padding-top="calc(var(--exact-safe-area-inset-top) + 4px)"
+    view padding-top="calc(var(--exact-safe-area-inset-top, 1px) + 4px)" padding-bottom="max(var(--exact-safe-area-inset-top), var(--exact-keyboard-inset-bottom, 7px))"
       text "Local"
 "#,
     )
     .unwrap();
     let emitted = exact_core_link::emit(&plan).unwrap();
     assert!(emitted.contains("Op::LocalInset(0)"));
+    assert!(emitted.contains("Op::KeyboardBottom"));
+    assert!(!emitted.contains("Op::LocalInset(1)"));
     assert!(!emitted.contains("Op::EnvInset(0)"));
 }

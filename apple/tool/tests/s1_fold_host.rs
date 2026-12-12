@@ -227,9 +227,9 @@ int32_t exact_session_resize_with_insets(void *s, float w, float h, float font, 
     return 1;
 }
 
-int32_t exact_session_resize_with_sample(void *s, const ExactViewportSample *sample) {
+int32_t exact_session_resize_placed(void *s, const ExactViewportSample *sample, float gap) {
     (void)s;
-    if (!sample) return -1;
+    if (!sample || gap < 0 || gap > sample->keyboard_height) return -1;
     g_last_sample = *sample;
     g_sample_calls++;
     return 1;
@@ -394,6 +394,28 @@ final class FakeFoldHostView: UIView {
     return fakeSafeArea
   }
   override var keyboardLayoutGuide: UIKeyboardLayoutGuide { fakeKeyboard }
+}
+
+final class ProbeLayout: UICollectionViewCompositionalLayout {
+  var invalidations = 0
+  override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+    invalidations += 1
+    super.invalidateLayout(with: context)
+  }
+}
+
+final class ProbeRows: NSObject, UICollectionViewDataSource {
+  func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int { 60 }
+  func collectionView(_ view: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+    view.dequeueReusableCell(withReuseIdentifier: "row", for: path)
+  }
+}
+
+final class ProbeScroll: UICollectionView {
+  var contentWrites = 0
+  var indicatorWrites = 0
+  override var contentInset: UIEdgeInsets { didSet { contentWrites += 1 } }
+  override var verticalScrollIndicatorInsets: UIEdgeInsets { didSet { indicatorWrites += 1 } }
 }
 
 struct ProbeEntry {
@@ -644,14 +666,14 @@ struct FoldHostProbeMain {
       print("IOS_27_1_APIS_EXECUTED=true")
     }
 
-    // 7. End-to-end Viewport.swift + FoldHost.swift plumbing through exact_session_resize_with_sample.
+    // 7. End-to-end Viewport.swift + FoldHost.swift plumbing through exact_session_resize_placed.
     // Attach FoldHost (installing UIHingeInteraction on iOS 27.1+) on a real UIWindow-backed view.
     let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
     hostWindow.addSubview(view)
     hostWindow.layoutIfNeeded()
     let err = view.prepareOpeningViewport()
     check(err == nil, "prepareOpeningViewport failed: \(String(describing: err))")
-    check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_with_sample; got \(probe_sample_calls())")
+    check(probe_sample_calls() == 1, "FoldHost must route through exact_session_resize_placed; got \(probe_sample_calls())")
     check(probe_insets_calls() == 0, "FoldHost must bypass legacy resize_with_insets; got \(probe_insets_calls())")
     let sent = probe_last_sample()
     check(sent.width == 951 && sent.height == 669, "sent dimensions mismatch: \(sent.width)x\(sent.height)")
@@ -698,6 +720,12 @@ struct FoldHostProbeMain {
       FoldHost.sampleKeyboardHeight(of: kbChild) == 336,
       "open keyboard must report 336; got \(FoldHost.sampleKeyboardHeight(of: kbChild))"
     )
+    for paid in [0, 34, 336, 400] {
+      kbChild.frame = CGRect(x: 0, y: 62, width: 390, height: 844 - 62 - CGFloat(paid))
+      let height = FoldHost.sampleKeyboardHeight(of: kbChild)
+      check(height == 336 && FoldHost.keyboardGap(of: kbChild, height: height) == min(336, Float(paid)),
+        "only the keyboard overlap inside the placed session reaches readers")
+    }
     kbHost.overrideSafeAreaInsets = .zero
     kbHost.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
     check(
@@ -730,6 +758,83 @@ struct FoldHostProbeMain {
     content.host = nil
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     check(probe_owner_calls() == calls && view.refusals.isEmpty, "retired owner callback escaped")
+
+    // A scrolling child of a controller receives the moving band directly from UIKit.
+    let nativeWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let parent = UIViewController()
+    nativeWindow.rootViewController = parent
+    parent.additionalSafeAreaInsets.right = 84
+    let child = UIViewController()
+    parent.addChild(child)
+    let layout = ProbeLayout { _, environment in
+      NSCollectionLayoutSection.list(using: .init(appearance: .insetGrouped), layoutEnvironment: environment)
+    }
+    let native = ProbeScroll(frame: nativeWindow.bounds, collectionViewLayout: layout)
+    native.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "row")
+    let rows = ProbeRows()
+    defer { withExtendedLifetime(rows) {} }
+    native.dataSource = rows
+    child.view = native
+    parent.view.addSubview(native)
+    child.didMove(toParent: parent)
+    nativeWindow.isHidden = false
+    native.alwaysBounceVertical = true
+    native.contentInset.top = 3
+    let session = SessionView(frame: native.bounds)
+    session.views[11] = native
+    session.snapshot?.header.revision = 9
+    session.locateScrollInset(11, under: session)
+    nativeWindow.layoutIfNeeded()
+    native.layoutIfNeeded()
+    check(native.contentSize.height > native.bounds.height && native.safeAreaInsets.right >= 84,
+      "grouped list must scroll under a side band")
+    let initialTop = native.safeAreaInsets.top
+    for depth: CGFloat in [8, 16, 24, 8] {
+      child.additionalSafeAreaInsets.top = depth
+      nativeWindow.layoutIfNeeded()
+      native.layoutIfNeeded()
+      let top = native.safeAreaInsets.top
+      check(abs(top - initialTop - depth) < 0.5, "controller top did not move: \(top) base \(initialTop)")
+      let automatic = native.adjustedContentInset.top - native.contentInset.top
+      check(abs(automatic - top) < 0.5, "expected UIKit adjustment of \(top), got \(automatic)")
+      session.terms.overlap.top = Float(top)
+      let invalidations = layout.invalidations
+      let writes = (native.contentWrites, native.indicatorWrites)
+      session.applyReportedInsets()
+      native.layoutIfNeeded()
+      check(layout.invalidations == invalidations, "writer invalidated the grouped list")
+      check(native.contentInsetAdjustmentBehavior == .automatic, "ordinary scroll lost automatic adjustment")
+      check(native.automaticallyAdjustsScrollIndicatorInsets && native.verticalScrollIndicatorInsets == .zero,
+        "UIKit owns the ordinary indicator")
+      check(native.contentInset.top == 3 && native.adjustedContentInset.top == top + 3, "top counted twice")
+      check(writes == (native.contentWrites, native.indicatorWrites), "moving native edge rewrote insets")
+    }
+    let paid = native.safeAreaInsets.top
+    session.terms.overlap.top = Float(paid + 15)
+    session.applyReportedInsets()
+    check(native.contentInset.top == 18 && native.adjustedContentInset.top == paid + 18,
+      "only extra clearance over the native inset is written")
+    check(native.verticalScrollIndicatorInsets.top == 15, "indicator lost extra clearance")
+    native.contentInset.top += 4
+    session.retireScrollInset(11, native, keepingDisplay: false)
+    check(native.contentInset.top == 7 && native.verticalScrollIndicatorInsets == .zero,
+      "withdrawal must preserve a later authored inset")
+    check(native.contentInsetAdjustmentBehavior == .automatic && native.automaticallyAdjustsScrollIndicatorInsets,
+      "reused scroll lost its native policies")
+    native.contentInsetAdjustmentBehavior = .never
+    native.automaticallyAdjustsScrollIndicatorInsets = false
+    native.horizontalScrollIndicatorInsets.right = 2
+    session.locateScrollInset(11, under: session)
+    session.terms.overlap.right = 84
+    session.applyReportedInsets()
+    check(native.contentInset.top == paid + 22 && native.horizontalScrollIndicatorInsets.right == 86,
+      "explicit manual policies must receive full overlap")
+    session.retireScrollInset(11, native, keepingDisplay: false)
+    check(native.contentInset.top == 7 && native.horizontalScrollIndicatorInsets.right == 2,
+      "withdrawal did not restore the horizontal indicator")
+    check(native.contentInsetAdjustmentBehavior == .never && !native.automaticallyAdjustsScrollIndicatorInsets,
+      "manual adjustment was overridden")
+    nativeWindow.isHidden = true
 
     let port = UIScrollView(frame: CGRect(x:0,y:0,width:360,height:400))
     port.contentSize = CGSize(width:360,height:1000)
@@ -780,6 +885,11 @@ struct FoldHostProbeMain {
     view.terms.keyboard.bottom = 0
     view.applyScrollInsets(cover:true,barChanges:[])
     check(port.contentInset.bottom == 300, "stale terms overwrote live scroll")
+    view.retireScrollInset(11, port, keepingDisplay: true)
+    check(port.contentInset.bottom == 300 && port.verticalScrollIndicatorInsets.bottom == 296
+      && port.contentOffset.y == 900, "guarded pop changed the outgoing list before detachment")
+    check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
+      "outgoing list left a contribution on a reusable id")
     FoldHost.detach(from: view)
     print("S1_FOLD_HOST_SIM_PASSED")
     exit(0)

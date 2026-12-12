@@ -31,6 +31,32 @@ pub fn unread_rows(p: &Plan) -> u32 {
     styles.fold(0, |rows, b| rows | support::unread_row(b.id).unwrap_or(0))
 }
 
+/// Whether a selection or outline declaration already matches a plain native label.
+/// Other styles have their own admission rules.
+pub fn plain_text_style(p: &Plan, node: &exact_plan::NodesRow, b: &BindingsRow) -> Option<bool> {
+    use crate::vocab::{NodeType, PropId};
+    if b.kind != BindingKind::Style || !support::unread_style::<{ support::PLAIN_TEXT_NONE }>(b.id)
+    {
+        return None;
+    }
+    Some(
+        node.node_type == NodeType::Text as u8
+            && node.handlers.len == 0
+            && crate::direct(p.code(b.expr), exact_plan::Opcode::Str)
+                .is_some_and(|id| p.str(exact_plan::StrId(id)) == "none")
+            && !node.bindings.iter().any(|id| {
+                let prop = p.binding(id);
+                prop.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(prop.id),
+                        Some(
+                            PropId::TabIndex | PropId::Href | PropId::Focusable | PropId::Autofocus
+                        )
+                    )
+            }),
+    )
+}
+
 /// The descriptor and driver agree on the byte offset of the template’s literal.
 pub fn grid_literal<'a>(p: &'a Plan, b: &BindingsRow) -> Option<(u32, &'a str)> {
     if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::GridTemplateColumns as u16 {
@@ -45,6 +71,43 @@ pub fn grid_literal<'a>(p: &'a Plan, b: &BindingsRow) -> Option<(u32, &'a str)> 
 
 pub fn grid_literals(p: &Plan) -> impl Iterator<Item = (u32, &str)> {
     p.bindings.iter().filter_map(|b| grid_literal(p, &b))
+}
+
+pub(super) fn centered_caption<'a>(
+    p: &Plan,
+    button: usize,
+    text: usize,
+    literal: impl Fn(exact_plan::BindingsId) -> Option<&'a crate::translate::Binding>,
+) -> bool {
+    use crate::translate::Binding;
+    use crate::vocab::{NodeType, StyleId};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    use exact_plan::NodesId;
+
+    let button = NodesId(button as u32);
+    let text = NodesId(text as u32);
+    let caption = p.node(text);
+    let inserts = |parent| parent == Some(button) || parent == Some(text);
+    if caption.parent != Some(button)
+        || caption.node_type != NodeType::Text as u8
+        || p.regions.iter().any(|r| inserts(r.parent))
+        || p.component_uses.iter().any(|u| inserts(u.parent))
+        || p.component_slots.iter().any(|s| inserts(s.parent))
+    {
+        return false;
+    }
+    let mut aligned = false;
+    for id in caption.bindings.iter() {
+        let b = p.binding(id);
+        if b.kind == BindingKind::Style && b.id == StyleId::TextAlign as u16 {
+            aligned = b.written
+                && matches!(
+                    literal(id),
+                    Some(Binding::Style(P::TEXT_ALIGN, V::Keyword(2)))
+                );
+        }
+    }
+    aligned
 }
 
 pub(super) fn solver_gaps(

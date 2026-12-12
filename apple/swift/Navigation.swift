@@ -86,7 +86,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         .layoutFrame ?? bounds
     #endif
   }
-  func presentEntries() throws {
+  func presentEntries(animatePush: Bool = false) throws {
     guard let snapshot = snapshot else { return }
     let entries = snapshot.entries
     #if BACK_GUARDS && DEVELOPMENT
@@ -114,6 +114,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         stacks[outlet, default: []].append(modalEntryController(entry))
       }
     }
+    // Decide before retiring visits. A replacement can look like a push after removal.
+    var pushes = Set<UInt32>()
     for (outlet, nav) in navigation {
       #if BACK_GUARDS
         if let outgoing = nav.topViewController, outgoing.navigationItem.backAction != nil,
@@ -132,6 +134,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           continue
         }
       #endif
+      if animatePush, splitColumnCount(outlet) <= 1,
+        let stack = stacks[outlet], let current = nav.topViewController,
+        stack.last?.parent == nil,
+        stack.count == nav.viewControllers.count + 1,
+        stack.dropLast().elementsEqual(nav.viewControllers),
+        current.viewIfLoaded?.window != nil, !nav.view.isHidden,
+        nav.visibleViewController === current,
+        nav.transitionCoordinator == nil, desiredModals.isEmpty
+      {
+        pushes.insert(outlet)
+        continue
+      }
       let retained = nav.viewControllers.filter { c in
         stacks[outlet]?.contains(where: { $0 === c }) == true
       }
@@ -185,6 +199,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         #if NATIVE_HINTS && DEVELOPMENT
           worked("navigation-stack", outlet)
         #endif
+        if pushes.contains(outlet), let destination = stack.last {
+          let prior = UIView.areAnimationsEnabled
+          UIView.setAnimationsEnabled(true)
+          defer { UIView.setAnimationsEnabled(prior) }
+          nav.pushViewController(destination, animated: true)
+          // UIKit starts the push during layout. Restoring suppression first cuts to the destination.
+          nav.view.layoutIfNeeded()
+          continue
+        }
         nav.setViewControllers(stack, animated: false)
       }
       nav.view.layoutIfNeeded()
@@ -401,12 +424,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         })
     }
 
-    func retireNavigationView(_ id: UInt32, _ view: UIView) {
+    func retireNavigationView(_ view: UIView) -> Bool {
       let departing = keepsDepartingAttachment(view.layer)
       #if IMAGES
         (view as? SceneImageView)?.retireImage(keepingDisplay: departing)
       #endif
-      if !departing && !poolRemovedView(id, view) { view.removeFromSuperview() }
+      return departing
     }
 
     // Called once for each attachment removed from the session's dictionaries.
@@ -749,6 +772,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     _ navigationController: UINavigationController, didShow viewController: UIViewController,
     animated: Bool
   ) {
+    // A later revision may have replaced the stack before this transition completed.
+    guard navigationController.topViewController === viewController else { return }
     #if BACK_GUARDS
       let guardedNavigation = navigationController as? GuardedNavigationController
       guardedNavigation?.updatePopGuard()

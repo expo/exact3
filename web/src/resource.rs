@@ -398,7 +398,7 @@ fn nested(
                     }
                 };
                 if b.kind == BindingKind::Style {
-                    style_site.binding(plan, id, &b, census, &mut style_parts)?;
+                    style_site.binding(plan, id, &b, census, &mut style_parts, &mut attrs)?;
                 } else if b.kind == BindingKind::Prop {
                     let prop = PropId::from_wire(b.id).ok_or("unknown property")?;
                     crate::routes::split::push_placeholder_attr(

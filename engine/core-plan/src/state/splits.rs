@@ -22,6 +22,7 @@ pub(super) struct SavedPane {
     props: [Option<StyleOperand>; 8],
     bounds: Option<(i32, Option<i32>)>,
     owner: Option<OwnerBlock>,
+    intrinsic_height: bool,
 }
 
 impl SavedPane {
@@ -34,7 +35,7 @@ impl SavedPane {
                 left,
                 top,
                 owner.size.width - left - right,
-                Some(owner.size.height - top - bottom),
+                (!self.intrinsic_height).then_some(owner.size.height - top - bottom),
             )
         } else if let Some((w, h)) = self.bounds {
             (0, 0, w, h)
@@ -108,17 +109,23 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         &mut self,
         slot: SlotId,
         owner: Option<OwnerBlock>,
+        modal_route: Option<u32>,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let Some(state) = self.state.as_mut() else {
             return Ok(false);
         };
         let saved = &mut state.split_saved_styles.saved;
         let mut pane = saved.get(&slot).cloned().unwrap_or_default();
-        if pane.owner == owner {
+        // A fit detent measures the content. Feeding its current sheet height back
+        // as a constraint would lock that measurement to the last selected stop.
+        let intrinsic_height = owner.is_some()
+            && modal_route.is_some_and(|route| route_uses_fit_content_detent(&self.plan, route));
+        if pane.owner == owner && pane.intrinsic_height == intrinsic_height {
             return Ok(false);
         }
         let previous = pane.overrides();
         pane.owner = owner;
+        pane.intrinsic_height = intrinsic_height;
         self.core.turn(|turn| {
             pane.apply(turn, slot, previous)?;
             turn.set_owner(slot, owner)

@@ -657,10 +657,21 @@ where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     fn resize_with_sample(&mut self, sample: exact_engine_api::ViewportSample) -> Verdict {
+        self.resize_placed(sample, 0.)
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreDrawing<DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    /// Apply native placement before drawing the committed frame.
+    pub fn resize_placed(&mut self, sample: exact_engine_api::ViewportSample, gap: f32) -> Verdict {
         if let Err(verdict) = self.drain_events() {
             return verdict;
         }
-        let verdict = self.core.resize_with_sample(sample);
+        let verdict = self.core.resize_placed(sample, gap);
         if verdict == Verdict::Accepted {
             self.committed_inputs();
         }

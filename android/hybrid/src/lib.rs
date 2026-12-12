@@ -40,10 +40,7 @@ pub mod tier2_text;
 pub mod video;
 pub mod window;
 
-#[cfg(exact_native)]
-pub(crate) use delta::rgba_to_argb;
-#[cfg(all(feature = "tier2-text", exact_tier2_text))]
-pub(crate) use delta::MASK_ALL;
+pub use delta::wire_role;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 
