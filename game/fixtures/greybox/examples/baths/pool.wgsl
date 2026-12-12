@@ -75,7 +75,15 @@ fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f
         // A film of running water on the upper surface of the slide.
         let pos = eye + dir * hit;
         let dx = abs(pos.x - slide_x);
-        if (dx < 0.628 && pos.z > -3.18 && pos.z < 2.55 && pos.y > 0.11) {
+        // The film keeps to the flume's centre line, so the deck edge and
+        // visitors inside the same box stay dry. As in trip.rs, the line runs
+        // straight from the crest to curve(SLOPE), then on a 1.92 m arc to
+        // RUNOUT.
+        let arc = 2.55 - min(pos.z, 2.55);
+        let run = mix(5.64, 0.792, (pos.z + 3.18) / 4.23);
+        let bend = 1.99 - sqrt(max(1.92 * 1.92 - arc * arc, 0.0));
+        let above = pos.y - select(bend, run, pos.z < 1.05);
+        if (dx < 0.628 && pos.z > -3.18 && pos.z < 2.55 && pos.y > 0.11 && above > -0.05 && above < 0.3) {
             let stream = vec2f(pos.x, pos.z - pos.y - 2.95*t);
             let line = haze(stream * vec2f(31, 0.7)) + 0.5*haze(stream * vec2f(54, 2.0));
             let stripe = smoothstep(0.65, 1.45, line);
