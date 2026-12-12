@@ -56,6 +56,10 @@ enum Cause {
 }
 
 impl Failure {
+    pub fn page_limit() -> Self {
+        Self(Cause::PageLimit)
+    }
+
     pub fn new(code: &str, message: &str, reason: &str) -> Self {
         let exposed = if reason.is_empty() { code } else { reason };
         Self(Cause::Report(Value::record(vec![
@@ -130,11 +134,9 @@ pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
 
 pub type FetchRequest =
     fn(&Plan, &FetchesRow, &[Value], Option<&str>) -> Result<HttpRequest, Failure>;
-/// Nodes and string bytes left after the committed prefix. A size refusal
-/// bypasses shape diagnostics, which would otherwise expand the reply again.
-pub struct PageLimit;
-pub type PageReply =
-    fn(&Plan, &FetchesRow, TypesId, &[u8], (u64, usize)) -> Result<Option<Value>, PageLimit>;
+/// A page reply uses the nodes and string bytes left after the committed prefix.
+/// The decoder owns its diagnostics so a refused page is never projected twice.
+pub type PageReply = fn(&Plan, &FetchesRow, TypesId, &[u8], (u64, usize)) -> Answer;
 /// A reply decoded against the value its target holds: what the reply leaves equal is the
 /// held value's own allocation.
 pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
@@ -421,8 +423,7 @@ impl Resource {
         if PAGINATED {
             if let Some(pages) = self.pages() {
                 let decode = fetch.page.ok_or_else(Failure::unspecified)?;
-                return decode(plan, row, self.ty, body, pages.remaining())
-                    .map_err(|_| Failure(Cause::PageLimit));
+                return decode(plan, row, self.ty, body, pages.remaining()).map(Some);
             }
         }
         Ok((fetch.reply)(plan, row, self.ty, body, held))

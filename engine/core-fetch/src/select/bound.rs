@@ -53,6 +53,16 @@ pub(crate) trait Numbers: Copy {
         Ok(())
     }
 
+    #[inline(always)]
+    fn element(&self, _index: usize) -> Result<(), CoreFault> {
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn child(self, _slot: usize) -> Self {
+        self
+    }
+
     /// The number at the cursor as `shape` selects it.
     fn number(reader: &mut Reader<'_, Self>, shape: &Shape) -> Result<Got, CoreFault>;
 
@@ -87,19 +97,48 @@ pub(crate) struct Spelled;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Checked;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit {
+    Aggregate,
+    List(std::num::NonZeroU32),
+}
+
+/// Shapes omit list maxima. Follow the corresponding type row as the reader descends.
 #[derive(Clone, Copy)]
-pub(crate) struct Page<'a>(pub &'a std::cell::Cell<Option<(u64, usize)>>);
+pub(crate) struct Page<'a> {
+    pub plan: &'a Plan,
+    pub ty: TypesId,
+    pub left: &'a std::cell::Cell<Result<(u64, usize), Limit>>,
+}
 
 impl Numbers for Page<'_> {
     type Errors = Converted;
 
     fn charge(&self, nodes: usize, bytes: usize) -> Result<(), CoreFault> {
-        let next = self
-            .0
-            .get()
-            .and_then(|(n, b)| Some((n.checked_sub(nodes as u64)?, b.checked_sub(bytes)?)));
-        self.0.set(next);
-        next.map(drop).ok_or(super::Bad)
+        let next = self.left.get().and_then(|(n, b)| {
+            n.checked_sub(nodes as u64)
+                .zip(b.checked_sub(bytes))
+                .ok_or(Limit::Aggregate)
+        });
+        self.left.set(next);
+        next.map(drop).map_err(|_| super::Bad)
+    }
+
+    fn element(&self, index: usize) -> Result<(), CoreFault> {
+        if let Some(maximum) = self.plan.list_length_violation(self.ty, index + 1) {
+            self.left.set(Err(Limit::List(maximum)));
+            return Err(super::Bad);
+        }
+        self.charge(1, 0)
+    }
+
+    fn child(self, slot: usize) -> Self {
+        let row = self.plan.type_(self.ty);
+        let ty = match (row.kind, row.elem) {
+            (TypeKind::Option | TypeKind::List, Some(ty)) => ty,
+            _ => self.plan.fields[row.fields.start as usize + slot].ty,
+        };
+        Self { ty, ..self }
     }
 
     fn number(reader: &mut Reader<'_, Self>, shape: &Shape) -> Result<Got, CoreFault> {
