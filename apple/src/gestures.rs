@@ -239,7 +239,7 @@ impl AppleGestureSession {
         self.observe(node, property, value, now_s)
     }
 
-    /// Drains queued haptic cues into `out` and clears the internal haptic queue.
+    /// Takes all queued haptic cues in order.
     pub fn take_haptics(&mut self) -> Vec<HapticCue> {
         core::mem::take(&mut self.pending_haptics)
     }
@@ -489,7 +489,7 @@ pub unsafe extern "C" fn exact_gesture_handoff_bounds(
     true
 }
 
-/// Drains up to `cap` queued haptic kinds (`0=Selection,1=Light,2=Medium,3=Commit`) into `out_kinds`.
+/// Writes up to `cap` kinds (`0=Selection,1=Light,2=Medium,3=Commit`) and leaves the rest queued.
 ///
 /// # Safety
 /// `raw` must be a live handle and `out_kinds` valid for `cap` `u32`s when `cap > 0`.
@@ -499,23 +499,18 @@ pub unsafe extern "C" fn exact_gesture_take_haptics(
     out_kinds: *mut u32,
     cap: usize,
 ) -> usize {
-    if raw.is_null() {
+    if raw.is_null() || cap == 0 || out_kinds.is_null() {
         return 0;
     }
-    let session = &mut *raw.cast::<AppleGestureSession>();
-    let haptics = session.take_haptics();
-    if cap == 0 || out_kinds.is_null() {
-        return 0;
-    }
-    let slice = core::slice::from_raw_parts_mut(out_kinds, cap);
+    let haptics = &mut (*raw.cast::<AppleGestureSession>()).pending_haptics;
     let n = haptics.len().min(cap);
-    for (i, cue) in haptics.into_iter().take(n).enumerate() {
-        slice[i] = match cue.kind {
+    for (i, cue) in haptics.drain(..n).enumerate() {
+        out_kinds.add(i).write(match cue.kind {
             HapticKind::Selection => 0,
             HapticKind::ImpactLight => 1,
             HapticKind::ImpactMedium => 2,
             HapticKind::Commit => 3,
-        };
+        });
     }
     n
 }
@@ -1231,53 +1226,28 @@ mod tests {
                     viewport_origin: [0.0, 100.0],
                     viewport_size: [320.0, 200.0],
                     scroll_y: 0.0,
-                    max_scroll_y: 0.0,
-                    content_extent: 150.0,
-                    total_count: 3,
-                    slots: vec![
-                        ReorderSlot {
-                            row_node: 101,
-                            logical_index: 0,
-                            key: "a".into(),
-                            y: 0.0,
+                    max_scroll_y: 600.0,
+                    content_extent: 800.0,
+                    total_count: 16,
+                    slots: ('a'..='p')
+                        .enumerate()
+                        .map(|(i, key)| ReorderSlot {
+                            row_node: 101 + i as u64,
+                            logical_index: i,
+                            key: key.to_string(),
+                            y: i as f64 * 50.0,
                             height: 50.0,
-                        },
-                        ReorderSlot {
-                            row_node: 102,
-                            logical_index: 1,
-                            key: "b".into(),
-                            y: 50.0,
-                            height: 50.0,
-                        },
-                        ReorderSlot {
-                            row_node: 103,
-                            logical_index: 2,
-                            key: "c".into(),
-                            y: 100.0,
-                            height: 50.0,
-                        },
-                    ],
+                        })
+                        .collect(),
                 }];
-                let handles = vec![
-                    ReorderHandleDesc {
-                        handle_node: 201,
-                        row_node: 101,
+                let handles = (101..=116)
+                    .map(|row_node| ReorderHandleDesc {
+                        handle_node: row_node + 100,
+                        row_node,
                         list_node: 100,
                         disabled: false,
-                    },
-                    ReorderHandleDesc {
-                        handle_node: 202,
-                        row_node: 102,
-                        list_node: 100,
-                        disabled: false,
-                    },
-                    ReorderHandleDesc {
-                        handle_node: 203,
-                        row_node: 103,
-                        list_node: 100,
-                        disabled: false,
-                    },
-                ];
+                    })
+                    .collect();
                 let evs = s
                     .runtime
                     .reorder_mut()
@@ -1344,26 +1314,47 @@ mod tests {
             ));
             assert!(offsets.iter().any(|&(r, dy)| r == 102 && dy < -1.0));
 
+            let mut cues = [0; 8];
+            let take =
+                |buf: &mut [u32]| exact_gesture_take_haptics(raw, buf.as_mut_ptr(), buf.len());
+            assert_eq!(take(&mut cues), 2);
+            assert_eq!(&cues[..2], &[2, 0]);
+            // Cross ten gaps without another pointer event, then release the row.
+            for step in 1..=10 {
+                assert!(exact_gesture_reorder_step_scroll(
+                    raw,
+                    100,
+                    f64::from(step) * 50.0,
+                    600.0,
+                    0.15 + f64::from(step) * 0.01
+                ));
+            }
             let _ = exact_gesture_reorder_step_pointer(
                 raw,
                 1,
                 2,
                 20.0,
                 190.0,
-                0.20,
+                0.26,
                 core::ptr::null(),
                 0,
             );
+            assert_eq!(take(&mut []), 0);
+            assert_eq!(take(&mut cues), 8);
+            assert_eq!(cues, [0; 8]);
+            assert_eq!(take(&mut cues), 3);
+            assert_eq!(&cues[..3], &[0, 0, 3]);
+            assert_eq!(take(&mut cues), 0);
             let mut commits: Vec<(u64, u32, String)> = Vec::new();
             let count =
                 exact_gesture_take_commits(raw, (&raw mut commits).cast(), Some(collect_commit));
             assert_eq!(count, 1);
             assert_eq!(commits[0].0, 100);
             assert_eq!(commits[0].1, 17);
-            assert_eq!(commits[0].2, r#"["a","c","tasks","tasks"]"#);
+            assert_eq!(commits[0].2, r#"["a","m","tasks","tasks"]"#);
 
             // Reject hold settles cleanly to idle when lifted() advances past spring duration.
-            exact_gesture_reorder_reject_hold(raw, 0.25);
+            exact_gesture_reorder_reject_hold(raw, 0.30);
             assert!(
                 !exact_gesture_reorder_lifted(raw, 2.0, nodes.as_mut_ptr(), vals.as_mut_ptr()),
                 "settling overlay must retire to idle once spring settles"

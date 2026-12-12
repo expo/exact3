@@ -119,16 +119,19 @@ final class GestureSessionHost {
   }
 
   func drainHaptics() {
-    guard let raw else { return }
     withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 8) { kinds in
-      kinds.initialize(repeating: 0)
-      let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
-      guard count > 0, let view = sessionView ?? bridges.values.first?.view else { return }
-      if feedback == nil {
-        feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
-      }
-      for kind in kinds.prefix(count) {
-        if let cue = HapticCue(gesture: kind) { feedback?.play(cue, in: view) }
+      while let raw {
+        let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
+        guard count > 0 else { return }
+        if let view = sessionView ?? bridges.values.first?.view {
+          if feedback == nil {
+            feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
+          }
+          for kind in kinds.prefix(count) {
+            if let cue = HapticCue(gesture: kind) { feedback?.play(cue, in: view) }
+          }
+        }
+        if count < kinds.count { return }
       }
     }
   }
@@ -317,6 +320,7 @@ final class GestureSessionHost {
         s.contentOffset = CGPoint(x: s.contentOffset.x, y: nextY)
         _ = exact_gesture_reorder_step_scroll(
           raw, autoList, Double(max(0, nextY - top)), Double(max(0, maxOff - top)), now)
+        drainHaptics()
         sv.reorderEnqueueScroll(s, interactive: true)
       }
       autoScrollListId = UInt32(autoList)
