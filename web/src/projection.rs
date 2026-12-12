@@ -505,6 +505,18 @@ pub(crate) fn project_plan<'p>(
     if !page.shape_data.is_empty() {
         page.html.push_str(&page.shape_data);
     }
+    if plan
+        .facts
+        .part_rules
+        .borrow()
+        .iter()
+        .any(|rule| rule.starts_with("input[data-exact-slider-fill="))
+    {
+        page.html.push_str("<script>");
+        page.html.push_str(include_str!("slider.js"));
+        page.html.push_str("</script>");
+        page.has_inline_script = true;
+    }
     page.html.push_str(&page.activation);
     page.control_needs = crate::control::needs(plan, context.map, context.app);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();

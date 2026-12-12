@@ -97,6 +97,7 @@ A page outside these conditions still builds and works, without the recorder: a 
 
 - For a static list, use `column role="list"` and give each row `role="listitem"`.
 - To fill a compact cell with a native color well, set the color input’s `appearance="none" padding=0 border-width=0`, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.
+- A native range input accepts `height` and `background-color` in `::slider-track`, `background-color` in `::slider-fill`, and `width` and `background-color` in `::slider-thumb`. The thumb is round. Its width sets the diameter. The fill follows the current value and bounds, including updates from another control.
 - For a field label, use adjacent `text` with an `id` and set `aria-labelledby` on the field.
 - Use `input type="text"` for a single line and `textarea` for multiple lines.
 - For a heading with a related link, place the `link` beside the heading.

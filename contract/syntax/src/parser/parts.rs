@@ -1,8 +1,5 @@
-//! A CSS pseudo-element part: `::placeholder` or `::backdrop` on its own line, then an indented block of the
-//! part's declarations, in a `style` (literal) or under a field (computed, as its own
-//! attributes are). Each declaration is carried as an attribute named for the part and the
-//! property (`::placeholder color`, [`part_attr`]), so a class's and the node's merge as any
-//! row does and the node's own wins. Lowering admits `color` alone.
+//! Part declarations share the attribute merge order of styles and elements.
+//! Lowering validates each part’s properties and owning element.
 
 use super::*;
 
@@ -38,7 +35,7 @@ impl Parser<'_> {
                 "`{part}` has no generated box in Contract: write what it would show as a child (a `text`, an `image`), which every host lays out, draws and reads aloud"
             )),
             _ => Some(format!(
-                "`{part}` is unsupported. Use `::placeholder` on a text field, `::backdrop` on a dialog, or `::color-swatch` on a color input."
+                "`{part}` is unsupported. Use `::placeholder` on a text field, `::backdrop` on a dialog, `::color-swatch` on a color input, or a slider part on a range input."
             )),
         };
         if let Some(message) = refusal {

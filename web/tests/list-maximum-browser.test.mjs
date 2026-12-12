@@ -152,6 +152,74 @@ for (const engine of ['chromium', 'firefox']) {
     }
   });
 }
+for (const engine of ['chromium', 'firefox']) {
+  test(`a keyed native range paints the shared value in ${engine}`, async () => {
+    const html = publish(`slider-${engine}`, `component App:
+  state gain = 4.25
+  action edit(value: number):
+    gain = value
+  action amount(value: string):
+    gain = match parseNumber(value) { case some(v) => v, case none => gain }
+  action reset:
+    gain = 8
+  view:
+    column:
+      for row in [1] key=row:
+        input type="range" min="0" max="10" step="0.25" value=gain input=edit aria-label="Gain" width=120 height=26:
+          ::slider-track:
+            height=4
+            background-color="#112233"
+          ::slider-fill:
+            background-color="#ee2200"
+          ::slider-thumb:
+            width=12
+            background-color="#3344ff"
+      input type="number" value=gain.toString() input=amount aria-label="Amount"
+      button "Reset" press=reset
+      text gain.toString()
+`, false);
+    const host = await suiteBrowser(engine);
+    try {
+      const page = await host.newPage({ deviceScaleFactor: 1 });
+      await page.setContent(html);
+      const range = page.getByLabel('Gain');
+      const amount = page.getByLabel('Amount');
+      async function check(value) {
+        expect(await range.inputValue()).toBe(String(value));
+        expect(await amount.inputValue()).toBe(String(value));
+        const { width, height, data } = decodePng(await range.screenshot());
+        expect([width, height]).toEqual([120, 26]);
+        const center = Math.round(6 + (width - 12) * value / 10);
+        const color = x => {
+          const offset = (Math.floor(height / 2) * width + x) * 4;
+          return Array.from(data.subarray(offset, offset + 3));
+        };
+        expect(color(center)).toEqual([51, 68, 255]);
+        if (center > 10) expect(color(center - 8)).toEqual([238, 34, 0]);
+        if (center < width - 10) expect(color(center + 8)).toEqual([17, 34, 51]);
+      }
+      await check(4.25);
+      await range.press('ArrowRight');
+      await check(4.5);
+      await range.press('End');
+      await check(10);
+      await range.press('Home');
+      await check(0);
+      const box = await range.boundingBox();
+      await page.mouse.move(box.x + 6, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.up();
+      await check(5);
+      await amount.fill('2.5');
+      await check(2.5);
+      await page.getByRole('button').click();
+      await check(8);
+    } finally {
+      await host.close();
+    }
+  });
+}
 test('modal backdrop tint and blur stay behind the dialog across Escape and reopen', async () => {
   const source = `component App:
   action show:

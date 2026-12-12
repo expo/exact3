@@ -165,6 +165,7 @@ grow = [
   [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
   [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
   [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
+  [82, "Project native range parts and update the fill on input and model writes."],
 ]
 
 [[piece]]
