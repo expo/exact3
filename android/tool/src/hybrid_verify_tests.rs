@@ -9,10 +9,11 @@ use crate::tests::elf;
 use crate::{Result, PAGE, TARGET_SDK};
 use std::path::Path;
 
-struct MockTools {
+pub(crate) struct MockTools {
     badge: String,
     tree: String,
     android_needed: String,
+    android_exports: String,
     surface_needed: String,
     android_symbols: String,
     surface_symbols: String,
@@ -21,8 +22,13 @@ struct MockTools {
 }
 
 impl MockTools {
-    fn plain(package: &str, cleartext: bool) -> Self {
+    pub(crate) fn plain(package: &str, cleartext: bool) -> Self {
         Self::new(package, 29, cleartext, false)
+    }
+
+    pub(crate) fn with_android_exports(mut self, exports: &str) -> Self {
+        self.android_exports = exports.into();
+        self
     }
 
     fn world(package: &str, cleartext: bool) -> Self {
@@ -48,6 +54,7 @@ impl MockTools {
             badge,
             tree,
             android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
+            android_exports: "Java_exact_android_Native_sessionCreate T 00001000 00000010\n".into(),
             surface_needed: " 0x0000000000000001 (NEEDED) Shared library: [libandroid.so]\n 0x0000000000000001 (NEEDED) Shared library: [libdl.so]\n 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n".into(),
             android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
             surface_symbols: "0000000000001000 T JNI_OnLoad\n0000000000002000 t exact_game_core::development::delivery\n0000000000002100 t exact_game_core::development::reserved\n".into(),
@@ -73,6 +80,10 @@ impl HybridTools for MockTools {
         }
     }
 
+    fn exported(&self, _entry_name: &str, _library: &[u8]) -> Result<String> {
+        Ok(self.android_exports.clone())
+    }
+
     fn unstripped_symbols(&self, label: &str, _path: &Path) -> Result<String> {
         if label.contains("surface") {
             Ok(self.surface_symbols.clone())
@@ -89,7 +100,7 @@ impl HybridTools for MockTools {
     }
 }
 
-fn minimal_dex(class_descriptor: &str) -> Vec<u8> {
+pub(crate) fn minimal_dex(class_descriptor: &str) -> Vec<u8> {
     let mut dex = vec![0u8; 256];
     dex[..8].copy_from_slice(b"dex\n039\0");
     // string_ids: 1 entry at 0x70
@@ -128,7 +139,7 @@ fn valid_shader_bundle() -> Vec<u8> {
     out
 }
 
-fn build_zip(entries: &[(&str, &[u8], u16)], signed: bool) -> Vec<u8> {
+pub(crate) fn build_zip(entries: &[(&str, &[u8], u16)], signed: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut records = Vec::new();
     for &(name, data, method) in entries {
@@ -186,6 +197,29 @@ fn build_zip(entries: &[(&str, &[u8], u16)], signed: bool) -> Vec<u8> {
     out
 }
 
+pub(crate) fn compile_android_plan_bytes(source: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"com.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    match contract::compile_path_ported_for_target(&entry, "android").unwrap() {
+        contract::PortCompiled::Ordinary(plan, _) => plan.encode(),
+        contract::PortCompiled::Collection(_) => panic!("expected ordinary plan"),
+    }
+}
+
+pub(crate) fn minimal_plan_bytes() -> &'static [u8] {
+    static PLAN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PLAN.get_or_init(|| {
+        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Hello\")\n")
+    })
+    .as_slice()
+}
+
 #[test]
 fn hybrid_verify_accepts_valid_five_entry_plain_apk_and_eight_entry_plant_life_apk() {
     let so = elf(PAGE);
@@ -195,7 +229,7 @@ fn hybrid_verify_accepts_valid_five_entry_plain_apk_and_eight_entry_plant_life_a
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -228,7 +262,7 @@ fn hybrid_verify_accepts_valid_five_entry_plain_apk_and_eight_entry_plant_life_a
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/world.name", b"plant-life", 0),
             ("assets/plant-life.shaders", &bundle, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
@@ -329,7 +363,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 8),
         ],
         true,
@@ -348,7 +382,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &bad_align_so, 0),
         ],
         true,
@@ -367,7 +401,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
             ("lib/arm64-v8a/libexact_surface.so", &so, 0),
         ],
@@ -387,7 +421,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -407,7 +441,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_glyphs, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -426,7 +460,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/world.name", b"plant-life", 0),
             ("assets/plant-life.shaders", &bundle, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
@@ -474,7 +508,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -504,7 +538,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             (
                 "assets/exact-origin.txt",
                 b"https://notes.example\nhttp://127.0.0.1:8790\n",
@@ -548,7 +582,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/world.name", b"plant-life", 0),
             ("assets/plant-life.shaders", &bundle, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
@@ -572,7 +606,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_plain, 8),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -592,7 +626,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/world.name", b"plant-life", 0),
             ("assets/plant-life.shaders", &bundle, 8),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
@@ -764,7 +798,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
         ("resources.arsc".into(), b"res".to_vec(), 0),
         ("classes.dex".into(), dex_plain.clone(), 0),
-        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("assets/app.plan".into(), minimal_plan_bytes().to_vec(), 0),
         ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
     ];
     for i in 0..18 {
@@ -885,7 +919,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
                 ("AndroidManifest.xml", b"manifest", 0),
                 ("resources.arsc", b"res", 0),
                 ("classes.dex", &dex_plain, 0),
-                ("assets/app.plan", b"EXACTPLAN", 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
                 ("lib/arm64-v8a/libexact_android.so", &so, 0),
                 (bad_name, payload, method),
             ],
@@ -909,7 +943,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
         ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
         ("resources.arsc".into(), b"res".to_vec(), 0),
         ("classes.dex".into(), dex_plain.clone(), 0),
-        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("assets/app.plan".into(), minimal_plan_bytes().to_vec(), 0),
         ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
     ];
     for i in 2..=14 {
@@ -933,7 +967,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
         ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
         ("resources.arsc".into(), b"res".to_vec(), 0),
         ("classes.dex".into(), dex_plain.clone(), 0),
-        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("assets/app.plan".into(), minimal_plan_bytes().to_vec(), 0),
         ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
     ];
     for i in 0..508 {
@@ -970,7 +1004,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             (
                 "assets/app_assets/videos/demo.mp4",
                 b"\x00\x00\x00\x18ftypmp42",
@@ -1000,7 +1034,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/videos/demo.mp4", b"deflated-mp4", 8),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1021,7 +1055,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/videos/empty.mp4", b"", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1042,7 +1076,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/../escape.mp4", b"mp4", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1064,7 +1098,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/videos/huge.mp4", &too_big_clip, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1085,7 +1119,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/videos/a.mp4", &chunk, 0),
             ("assets/app_assets/videos/b.mp4", &chunk, 0),
             ("assets/app_assets/videos/c.mp4", &chunk, 0),
@@ -1108,7 +1142,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
 fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let plan = b"EXACTPLAN-SHOP-BYTES";
+    let plan = minimal_plan_bytes();
     let exp = HybridExpectation {
         package: "com.exact.shop".into(),
         world: None,
@@ -1146,12 +1180,14 @@ fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     .expect("valid uncompressed EXLS matching app.plan must pass");
 
     // Seed 1: mismatched plan digest (stale EXLS) refused!
+    let other_plan =
+        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Other\")\n");
     let stale_apk = build_zip(
         &[
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"OTHER-PLAN", 0),
+            ("assets/app.plan", &other_plan, 0),
             ("assets/launch.exls", &valid_exls, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1255,7 +1291,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             (
                 "assets/font-stacks.json",
                 br#"{"8":["CustomHeavy","sans-serif"]}"#,
@@ -1286,7 +1322,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             (
                 "assets/app_assets/fonts/CustomHeavy.ttf",
                 b"\x00\x01\x00\x00sfnt",
@@ -1311,7 +1347,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/fonts/CustomHeavy.ttf", b"", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1332,7 +1368,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/font-stacks.json", b"", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1353,7 +1389,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/app_assets/../evil.ttf", b"\x00\x01\x00\x00sfnt", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1374,7 +1410,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/font-stacks.json", b"{bad json", 8),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
@@ -1398,7 +1434,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
             ("AndroidManifest.xml", b"manifest", 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
             ("assets/font-stacks.json", b"{not-json", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],

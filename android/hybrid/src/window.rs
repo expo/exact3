@@ -101,6 +101,38 @@ impl Session {
         measure: M,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::new_in_app_with_kept_and_ibc(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            kept,
+            None,
+            viewport,
+            insets,
+            measure,
+            wake,
+        )
+    }
+
+    /// Boot a multi-window session with optional kept-answers and optional precompiled `app.ibc`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_app_with_kept_and_ibc<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         Self::new_in_app_with_hook(
             app,
             session_id,
@@ -109,6 +141,7 @@ impl Session {
             initial_url,
             saved_nav,
             kept.filter(|_| is_primary && !rooted),
+            ibc,
             viewport,
             insets,
             measure,
@@ -146,6 +179,7 @@ impl Session {
             initial_url,
             saved_nav,
             None,
+            None,
             viewport,
             insets,
             measure,
@@ -169,6 +203,7 @@ impl Session {
         initial_url: &str,
         saved_nav: Option<&[u8]>,
         kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -186,6 +221,7 @@ impl Session {
             initial_url,
             saved_nav,
             kept.filter(|_| is_primary && !rooted),
+            ibc,
             viewport,
             insets,
             measure,
@@ -208,6 +244,7 @@ impl Session {
         initial_url: &str,
         saved_nav: Option<&[u8]>,
         kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -225,6 +262,10 @@ impl Session {
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
         before_open(&mut engine)?;
+        #[cfg(feature = "ibex-carrier")]
+        let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;
+        #[cfg(not(feature = "ibex-carrier"))]
+        crate::core_engine::refuse_unlinked_ibc(&engine, ibc)?;
         let url = if initial_url.is_empty() {
             "/"
         } else {
@@ -253,6 +294,10 @@ impl Session {
             let _ = engine.restore_nav_snapshot(bytes);
         }
         let mut session = Self::from_engine(engine);
+        #[cfg(feature = "ibex-carrier")]
+        {
+            session.ibex = carrier;
+        }
         session.pump_loader(0);
         Ok(session)
     }

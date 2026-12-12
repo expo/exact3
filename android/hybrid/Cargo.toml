@@ -10,10 +10,12 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
+ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
 
 [dependencies]
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
+exact-js-api = { path = "../../js/api", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
@@ -37,6 +39,7 @@ exact-svg-parse = { path = "../../svg-parse" }
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde_json = "1"
 
 [lints.rust]

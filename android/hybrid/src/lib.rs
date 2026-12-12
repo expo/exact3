@@ -48,9 +48,11 @@ pub mod tier2_text;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
 pub mod window;
+mod wire_prim;
 
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+use wire_prim::{push_f32, push_str, push_u16, push_u32, push_u64, rgba_to_argb, scroll_extent};
 
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
@@ -123,6 +125,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(feature = "ibex-carrier")]
+    pub(crate) ibex: Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
     #[cfg(test)]
@@ -185,13 +189,27 @@ impl Session {
         measure: M,
         kept: Option<&[u8]>,
     ) -> Result<Self, String> {
+        Self::boot_with_kept_and_ibc(plan, session_id, viewport, insets, measure, kept, None)
+    }
+
+    /// Boot a compiled plan with optional persisted `EXKP` kept-answers and optional precompiled
+    /// `app.ibc` `ibex3` bytecode (`LLP 1208`).
+    pub fn boot_with_kept_and_ibc<M: AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
+    ) -> Result<Self, String> {
         let engine = core_engine::boot(
             plan,
             session_id,
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets, kept)
+        Self::finish_boot(engine, viewport, insets, kept, ibc)
     }
 
     pub(crate) fn finish_boot(
@@ -199,7 +217,12 @@ impl Session {
         viewport: Viewport,
         insets: SafeAreaInsets,
         kept: Option<&[u8]>,
+        ibc: Option<Vec<u8>>,
     ) -> Result<Self, String> {
+        #[cfg(feature = "ibex-carrier")]
+        let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
+        #[cfg(not(feature = "ibex-carrier"))]
+        core_engine::refuse_unlinked_ibc(&engine, ibc)?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
@@ -215,6 +238,10 @@ impl Session {
                 .map_err(|error| format!("open /: {error:?}"))?,
         };
         let mut out = Self::from_engine(engine);
+        #[cfg(feature = "ibex-carrier")]
+        {
+            out.ibex = carrier;
+        }
         out.pump_loader(0);
         Ok(out)
     }
@@ -269,6 +296,8 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(feature = "ibex-carrier")]
+            ibex: None,
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -321,6 +350,15 @@ impl Session {
         {
             self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
         }
+        #[cfg(feature = "ibex-carrier")]
+        core_engine::pump_loader_with_ibex(
+            &mut self.engine,
+            &mut self.loader,
+            &mut self.transport,
+            &mut self.ibex,
+            now_ms,
+        );
+        #[cfg(not(feature = "ibex-carrier"))]
         let _ = self
             .loader
             .pump(&mut self.engine, &mut self.transport, now_ms);
@@ -1410,62 +1448,6 @@ impl Session {
 
         self.delta_buf = buf;
     }
-}
-
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
-    let mut mw = 0.0f32;
-    let mut mh = 0.0f32;
-    for &id in ids {
-        let Some(item) = snap.item(id) else {
-            continue;
-        };
-        let x = ox + item.node.x;
-        let y = oy + item.node.y;
-        mw = mw.max(x + item.node.width);
-        mh = mh.max(y + item.node.height);
-        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
-            mw = mw.max(iw);
-            mh = mh.max(ih);
-        }
-    }
-    (mw, mh)
-}
-
-#[inline]
-fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
-}
-
-#[inline]
-fn push_u16(buf: &mut Vec<u8>, v: u16) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_f32(buf: &mut Vec<u8>, v: f32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    push_u32(buf, bytes.len() as u32);
-    buf.extend_from_slice(bytes);
 }
 
 #[cfg(test)]
