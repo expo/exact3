@@ -351,6 +351,7 @@ admission! {
         (Display, Top),
         (TextColor, First),
         (TextColor, Includes),
+        (TextColor, Top),
         (BackgroundColor, First),
         (BackgroundColor, Includes),
         (BackgroundColor, StartsWith),

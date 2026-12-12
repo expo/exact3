@@ -59,6 +59,69 @@ fn drain_scene(engine: &mut impl Engine, snapshot: &mut Snapshot) {
 }
 
 #[test]
+fn route_text_colour_tracks_the_selected_tab() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/route-colour.plan"
+    )))
+    .unwrap();
+
+    fn find(engine: &mut impl Engine, id: &str) -> Node {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("missing {id}");
+        };
+        node
+    }
+
+    fn check(mut engine: impl Engine) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let home = (0x111111ff, 0xeeeeeeff);
+        let cart = (0x222222ff, 0xddddddff);
+        for (press, expected) in [(None, home), (Some("cart"), cart), (Some("home"), home)] {
+            if let Some(id) = press {
+                let node = find(&mut engine, id);
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            drain_scene(&mut engine, &mut scene);
+            let node = find(&mut engine, "name");
+            let (colour, _) = scene.row::<exact_scene::TextColour>(node).unwrap();
+            assert_eq!((colour.light, colour.dark), expected);
+        }
+    }
+
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { WITH.data.is_some() },
+            { edits(&WITH) },
+            { routes(&WITH) },
+            { WITH.selection() },
+        >::product(&plan, 7, measured(), WITH)
+        .unwrap(),
+    );
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::GUARD_CALLS
+    );
+    let missing = WITHOUT
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;

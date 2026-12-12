@@ -2,6 +2,27 @@
 // The first source includes the fragment, the second omits or replaces it.
 pub const CASES: &[(&str, &str, &str, &str)] = &[
     (
+        "route-colour",
+        r#"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  action cart:
+    nav = select(nav, "cart")
+  action home:
+    nav = select(nav, "home")
+  view:
+    column:
+      text (top(nav).name) color=(top(nav).name == "home" ? "light-dark(#111, #eee)" : "light-dark(#222, #ddd)") testId="name"
+      button "Cart" press=cart testId="cart"
+      button "Home" press=home testId="home"
+"#,
+        r#"top(nav).name == "home""#,
+        "true",
+    ),
+    (
         "prefix-rows",
         include_str!("../../../core-plan/tests/fixtures/prefix-rows.contract"),
         "code.startsWith(typed)",
