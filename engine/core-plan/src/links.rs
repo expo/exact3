@@ -475,6 +475,7 @@ const _: () = assert!(
                 | DECODE_COMPONENTS
                 | COMPONENTS
                 | CONTROLS
-                | HOST_COMMANDS)
+                | HOST_COMMANDS
+                | LITERAL_COLOURS)
             == 0
 );

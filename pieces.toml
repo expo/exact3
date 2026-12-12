@@ -433,6 +433,7 @@ grow = [
   [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
   [20, "Refresh fit detents after content geometry changes and select keyboard readers (LLP 1245.000 S3)."],
   [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
+  [1, "Use the same plain text style check for UIKit build selection and plan admission."],
 ]
 
 [[piece]]
@@ -668,6 +669,7 @@ grow = [
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
+  [35, "Select literal user-select and outline-style suppression only on plain text and keep both rows out of unused products."],
 ]
 
 [[piece]]
