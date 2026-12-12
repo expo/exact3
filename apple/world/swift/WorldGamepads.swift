@@ -177,6 +177,7 @@ final class WorldGamepads {
     let order: UInt64
     var stream: ObjectIdentifier?
     var outgoing = false
+    var start: TimeInterval = 0
 
     static func < (lhs: Stamp, rhs: Stamp) -> Bool {
       (lhs.at, lhs.order) < (rhs.at, rhs.order)
@@ -203,7 +204,7 @@ final class WorldGamepads {
       var unseen: UInt32 = 0
       var uncertain: UInt32 = 0
       var mask: UInt32 { unseen | uncertain }
-      var confirmed = false
+      var nextStart: TimeInterval?
       weak var controller: GCController?
       weak var input: Buttons?
 
@@ -283,7 +284,7 @@ final class WorldGamepads {
       var end = TimeInterval.infinity
       if let move = input?.transfers.first(where: { $0.stream === stream }) {
         start = move.start
-        if !move.confirmed {
+        if move.nextStart == nil {
           // The setter still names this queue. The move cannot precede
           // this callback and may turn out to be a no-op.
           move.at = max(move.at, stream.last, at)
@@ -297,7 +298,7 @@ final class WorldGamepads {
       stream.last = max(stream.last, min(at, end), stream.floor)
       return Stamp(
         at: min(stream.last, end), order: order, stream: ObjectIdentifier(stream),
-        outgoing: end.isFinite)
+        outgoing: end.isFinite, start: start)
     }
 
     deinit {
@@ -363,10 +364,10 @@ final class WorldGamepads {
     // Reserve room before the new assignment for callbacks that another
     // controller could have queued while this setter was in progress.
     fileprivate func confirmMove(to destination: ButtonClock.Stream) {
-      guard let move = assignments.last, !move.confirmed, move.stream !== destination
+      guard let move = assignments.last, move.nextStart == nil, move.stream !== destination
       else { return }
       checkpoint = max(move.at, move.stream.joined.nextUp)
-      move.confirmed = true
+      move.nextStart = checkpoint
       destination.joined = max(destination.joined, checkpoint)
       clock.mark(move)
     }
@@ -374,7 +375,7 @@ final class WorldGamepads {
     fileprivate func finishMove(to destination: ButtonClock.Stream, levels actual: UInt32) {
       confirmMove(to: destination)
       guard let move = assignments.popLast() else { return }
-      guard move.confirmed else {
+      guard move.nextStart != nil else {
         transfers.removeAll { $0 === move }
         return
       }
@@ -435,13 +436,13 @@ final class WorldGamepads {
           for move in transfers {
             if stamp.at <= move.start {
               move.unseen ^= bit
-            } else if !move.confirmed {
+            } else if move.nextStart == nil {
               move.before = (move.before & ~bit) | (captured & bit)
-            } else if move === assignments.last || move.uncertain & bit != 0,
+            } else if move.nextStart == stamp.start || move.uncertain & bit != 0,
               stamp.at > move.at, stamp.at < move.first[index, default: .infinity]
             {
-              // Once the setter finishes, a later callback can settle
-              // an existing wait. It cannot start a new one on this queue.
+              // Only the immediate successor can reveal a missed change
+              // on this queue. Later assignments can settle an existing wait.
               move.first[index] = stamp.at
               if down == (move.before & bit != 0) {
                 move.uncertain |= bit

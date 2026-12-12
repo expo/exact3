@@ -848,6 +848,41 @@ struct WorldGamepadsTests {
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
   }
 
+  @MainActor static func delayedSetterTap() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let new = DispatchQueue(label: "new")
+    a.handlerQueue = old
+    b.handlerQueue = new
+    b.extendedGamepad!.buttonA.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    old.suspend()
+    new.suspend()
+    // Both samples see A up. Only the deferred release reveals its press.
+    let release: @MainActor @Sendable () -> Void = { b.extendedGamepad!.buttonA.setValue(0) }
+    let token = a.observe(\.handlerQueue, options: [.prior, .new]) { controller, note in
+      if !note.isPrior { MainActor.assumeIsolated { release() } }
+      controller.extendedGamepad!.buttonA.setValue(note.isPrior ? 1 : 0)
+    }
+    a.handlerQueue = new
+    token.invalidate()
+    new.resume()
+    new.sync {}
+    input.sample()
+    precondition(world.buttons == [1: [0]])
+    old.resume()
+    old.sync {}
+    for expected: [UInt32: Set<UInt8>] in [
+      [0: [0], 1: [0]], [0: [0], 1: []], [0: [], 1: []],
+    ] {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == expected)
+    }
+  }
+
   @MainActor static func releaseBetweenMoves() {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
@@ -1200,6 +1235,7 @@ struct WorldGamepadsTests {
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)
     earlyMarker(repress: false)
+    delayedSetterTap()
     releaseBetweenMoves()
     idleOuterQueue(repress: false)
     idleOuterQueue(repress: true)
