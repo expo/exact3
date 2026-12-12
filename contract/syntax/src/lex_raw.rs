@@ -258,16 +258,16 @@ pub fn split_unit_number(slice: &str) -> Option<(&str, &'static str)> {
     Some((&slice[..split], unit))
 }
 
-fn vendor_attr_dashes(src: &str, pos: usize) -> Option<usize> {
+pub(crate) fn vendor_attr_dashes(src: &str, pos: usize) -> Option<usize> {
     let rest_all = &src[pos..];
     let bytes = src.as_bytes();
-    for p in ["-webkit-", "-apple-", "-exact-", "--exact-"] {
+    for p in ["-webkit-", "-apple-", "-exact-", "--"] {
         if rest_all.starts_with(p)
             && bytes
                 .get(pos + p.len())
                 .is_some_and(|n| (*n as char).is_ascii_alphabetic())
         {
-            let dashes = p.find(|c| c != '-').unwrap_or(1);
+            let dashes = p.find(|c| c != '-').unwrap_or(p.len());
             let tail = &rest_all[dashes..];
             let end = tail
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
