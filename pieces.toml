@@ -1240,6 +1240,11 @@ grow = [
   [37, "LLP 1232.001 D2: replace hardcoded Vulkan capability constant with select_capabilities(supported) runtime negotiation in game/android."],
   [2, "LLP 1239 D1: admit optional Capabilities::INDIRECT_FIRST_INSTANCE in game/android/src/vulkan.rs select_capabilities."],
   [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
+  [26, "Reserve a controller removal in the Android adapter and deliver it as Pad::Left through the pump (LLP 1226.002 D3)."],
+  [3, "Retire admitted pads before focus loss and reserve their releases in the game adapter (LLP 1226.002 D3)."],
+  [42, "Retry Android controller removals across a full world queue without delaying lifecycle saves (LLP 1226.002 D3)."],
+  [15, "Keep focus-loss saves reachable behind ordinary inputs that a controller removal displaced (LLP 1183.014 N6, N8)."],
+  [-5, "Use the same retry rule for a focus loss whose reserved slot was restored from a save (LLP 1183.014 N8)."],
 ]
 
 [[piece]]
@@ -1663,6 +1668,10 @@ grow = [
   [22, "Move PostInbox close out of stamp lifecycle macro into close/nativeDestroy with regression test (LLP 1239 D3)."],
   [436, "LLP 1244 D1: add session-owned ExactWorldGlyphs API 31+ TextRunShaper/Canvas glyph rasterizer and JNI OsTextCallbacks in android/shell."],
   [89, "Fail closed on ExactWorldGlyphs >256 faces and >254px/overflowing glyphs, and clear ExactWorldSurface.ready/destroyed on onDestroy()."],
+  [29, "Keep one removal slot per active controller and order replacement samples after removal (LLP 1226.002 D3)."],
+  [28, "Forward Android device removals from the embedded world surface over JNI (LLP 1226.002 D3)."],
+  [30, "Protect button releases and axis returns from other controller traffic in both Android queues (LLP 1226.002 D3)."],
+  [13, "Check current Android device presence before admitting buffered controller events (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

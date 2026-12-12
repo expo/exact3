@@ -9,15 +9,15 @@
 //! sleep and the wall clock does, so only the input clock orders them. A start
 //! precedes the focus it brings and the inputs after it, and a start, a stop or
 //! an end follows the focus loss and the inputs before it, which reach the
-//! mount first. The end goes after every input. Edges and inputs wait in one
-//! queue here, which the mount takes as it has room: an input its world has no
-//! room for stays first and is offered again after the next turn, and nothing
-//! behind it overtakes it. While one waits, further inputs stay in the adapter,
-//! which bounds them (a press it has no room for is refused and counted; a
-//! release always has room), and a stop or an end behind it drops the inputs
-//! the world has no room for, counted, so that it saves without waiting for a
-//! tick the display may never ask for. A view's new facts and a pressure level
-//! do not wait for the inputs the adapter holds.
+//! mount first. The end goes after every input. The mount takes the queue in
+//! order as it has room. Further inputs wait in the bounded adapter, which
+//! refuses and counts presses when full and keeps room for releases.
+//!
+//! Focus loss, stop and end drop and count samples the world has no room
+//! for so that saving never waits for a display tick. A controller removal
+//! for a pad the mount has seen survives a stop. It lets focus loss use its
+//! reserved slot and retries before the next ordinary input. A view's new
+//! facts and a pressure level do not wait for the inputs the adapter holds.
 //!
 //! The shell's wake asks the mount's next turn not to wait: a turn that armed
 //! its wake after the shell's signal still sees the request, so a window's end
@@ -38,8 +38,9 @@ use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{
     FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, UnsentKind, WindowId,
 };
+use exact_game_session::Pad;
 use exact_gpu_device::{Device, Presentation, SubmissionId};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -194,12 +195,15 @@ pub struct Pump<W: Send + Clone + 'static> {
     held: Vec<Held<W>>,
     next: u64,
     outbox: VecDeque<Out>,
+    /// Only a pad whose sample reached the mount can owe a deferred removal.
+    pads: BTreeSet<u32>,
+    removals: VecDeque<Posted<DeviceEvent>>,
     /// Notices posted since the last turn.
     posted: usize,
     /// The mount was told to stop and not to start since.
     stopped: bool,
-    /// Stops and ends in `outbox`.
-    stops: usize,
+    /// Focus losses, stops and ends still waiting in `outbox` for a save.
+    saves: usize,
     /// The Activity's end is queued; nothing after it is taken.
     destroyed: bool,
     dropped: u64,
@@ -216,9 +220,11 @@ impl<W: Send + Clone + 'static> Pump<W> {
             held: Vec::new(),
             next: 0,
             outbox: VecDeque::new(),
+            pads: BTreeSet::new(),
+            removals: VecDeque::new(),
             posted: 0,
             stopped: false,
-            stops: 0,
+            saves: 0,
             destroyed: false,
             dropped: 0,
             woken: Arc::new(AtomicBool::new(false)),
@@ -276,7 +282,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
     /// Inputs and edges taken and not yet given to the mount, here and in the
     /// adapter.
     pub fn waiting(&self) -> usize {
-        self.outbox.len() + self.input.waiting()
+        self.outbox.len() + self.input.waiting() + self.removals.len()
     }
 
     /// Presses the adapter refused: unfocused, or with no room while inputs
@@ -287,7 +293,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
 
     /// Inputs dropped because the world had no room for them and no turn
     /// would make it before the mount took what follows them: the mount was
-    /// stopped or had no window, or a stop or an end waited behind them.
+    /// stopped or had no window, or a save waited behind them.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -366,6 +372,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 | Input::Pointer(PointerSample { at_ns, .. })
                 | Input::PadButton(exact_android_shell::PadButtonSample { at_ns, .. })
                 | Input::PadAxis(exact_android_shell::PadAxisSample { at_ns, .. })
+                | Input::PadRemoved { at_ns, .. }
                 | Input::Cancel { at_ns } => (at_ns, false),
             };
             while let Some(edge) = edges.next_if(|edge| {
@@ -375,6 +382,9 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 self.edge(edge);
             }
             self.input.on_shell_input(input);
+            if loss {
+                self.inputs_out();
+            }
         }
         for edge in edges {
             self.edge(edge);
@@ -385,8 +395,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
 
     /// Moves the adapter's admitted events behind what is queued; a gain the
     /// adapter held back for room follows them. Called when nothing waits in
-    /// the queue, and before a start, a stop or an end, which follow every
-    /// input taken before them.
+    /// the queue, on focus loss and before a start, stop or end.
     fn inputs_out(&mut self) {
         if self.destroyed {
             return;
@@ -394,8 +403,13 @@ impl<W: Send + Clone + 'static> Pump<W> {
         loop {
             let drained = self.input.drain();
             let more = self.input.has_pending();
-            self.outbox
-                .extend(drained.into_iter().map(|event| Out::Input(posted(event))));
+            for event in drained {
+                let input = posted(event);
+                if matches!(input, Posted::Focus { focused: false, .. }) {
+                    self.saves += 1;
+                }
+                self.outbox.push_back(Out::Input(input));
+            }
             if !more {
                 return;
             }
@@ -423,14 +437,14 @@ impl<W: Send + Clone + 'static> Pump<W> {
             Lifecycle::Stop => {
                 self.inputs_out();
                 self.outbox.push_back(Out::Stop(at));
-                self.stops += 1;
+                self.saves += 1;
                 None
             }
             Lifecycle::Destroy => {
                 self.inputs_out();
                 self.outbox.push_back(Out::Destroy(at));
                 self.destroyed = true;
-                self.stops += 1;
+                self.saves += 1;
                 None
             }
             Lifecycle::TrimMemory(level) => Some(self.pressure.on_trim(level)),
@@ -449,12 +463,22 @@ impl<W: Send + Clone + 'static> Pump<W> {
         self.stopped || self.held.iter().all(|held| held.ending)
     }
 
-    /// Gives the mount what is queued, in order, up to the notices one turn
-    /// takes, and then what the adapter holds. An input the world has no room
-    /// for stays first, unless the mount is idle or a stop or an end waits
-    /// behind it: then it is dropped and counted, so that the edges behind it
-    /// arrive without waiting for a tick.
+    /// Offers deferred controller removals first, then the outbox and adapter.
+    /// When the mount is idle or a save waits, drop and count other inputs
+    /// the world cannot take. Each save releases the affected controls.
     pub fn flush(&mut self, handle: &mut Handle<DeviceEvent, Lease<W>>) -> Result<(), Refusal> {
+        // Only a tick can free ordinary slots. Retry removals before any new
+        // sample can reuse a device ID, allowing focus loss its reserved slot.
+        while self.posted < NOTICES {
+            let Some(removal) = self.removals.pop_front() else {
+                break;
+            };
+            if let Err(unsent) = handle.input(removal) {
+                self.removals.push_front(unsent.value);
+                break;
+            }
+            self.posted += 1;
+        }
         while self.posted < NOTICES {
             if self.outbox.is_empty() {
                 self.inputs_out();
@@ -463,9 +487,33 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 return Ok(());
             };
             match out {
+                Out::Input(
+                    value @ Posted::Device {
+                        event: DeviceEvent::Pad(id, Pad::Left),
+                        ..
+                    },
+                ) => {
+                    if !self.pads.remove(&id) {
+                        continue;
+                    }
+                    if let Err(unsent) = handle.input(value) {
+                        self.removals.push_back(unsent.value);
+                        continue;
+                    }
+                }
                 Out::Input(value) => {
+                    // A restored queue may already hold the reserved loss.
+                    // Only a later save can supersede this one while active.
+                    let loss = usize::from(matches!(value, Posted::Focus { focused: false, .. }));
+                    let pad = match value {
+                        Posted::Device {
+                            event: DeviceEvent::Pad(id, _),
+                            ..
+                        } => Some(id),
+                        _ => None,
+                    };
                     if let Err(Unsent { value, .. }) = handle.input(value) {
-                        if !self.idle() && self.stops == 0 {
+                        if !self.idle() && self.saves == loss {
                             self.outbox.push_front(Out::Input(value));
                             return Ok(());
                         }
@@ -474,7 +522,10 @@ impl<W: Send + Clone + 'static> Pump<W> {
                             self.input.forget_world_focus();
                         }
                         self.dropped += 1;
+                    } else if let Some(id) = pad {
+                        self.pads.insert(id);
                     }
+                    self.saves -= loss;
                 }
                 Out::Size(id, facts) => handle.size(id, facts)?,
                 Out::Start(at) => {
@@ -482,15 +533,16 @@ impl<W: Send + Clone + 'static> Pump<W> {
                     self.stopped = false;
                 }
                 Out::Stop(at) => {
-                    self.stops -= 1;
+                    self.saves -= 1;
                     handle.stop(at)?;
                     self.stopped = true;
                 }
                 Out::Pressure(memory, thermal) => handle.pressure(memory, thermal)?,
                 Out::Destroy(at) => {
-                    self.stops = 0;
+                    self.saves = 0;
                     handle.unmount(at, true)?;
                     self.outbox.clear();
+                    self.removals.clear();
                 }
             }
             self.posted += 1;
@@ -689,7 +741,11 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 Next::Rest => audio_retry,
                 Next::Frame => continue,
             };
-            match (deadline, self.waiting() == 0 && !has_unsent_posts) {
+            // A stopped or windowless world needs a shell wake to tick again.
+            let waiting = !self.outbox.is_empty()
+                || self.input.waiting() != 0
+                || (!self.removals.is_empty() && !self.idle());
+            match (deadline, !waiting && !has_unsent_posts) {
                 (Some(wait), _) => std::thread::park_timeout(wait),
                 (None, true) => std::thread::park(),
                 (None, false) => std::thread::park_timeout(RETRY),

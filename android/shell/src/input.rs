@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 pub const INPUT_CAPACITY: usize = 64;
@@ -108,6 +108,10 @@ pub enum Input {
     Key(KeySample),
     PadButton(PadButtonSample),
     PadAxis(PadAxisSample),
+    PadRemoved {
+        device: i32,
+        at_ns: u64,
+    },
     Cancel {
         at_ns: u64,
     },
@@ -296,6 +300,61 @@ impl Moves {
     }
 }
 
+/// Each queue books a slot for removal and one for every button up or
+/// axis return it may owe. Only the session interprets the controls.
+#[derive(Clone, Debug, Default)]
+pub struct PadReservations {
+    controls: Arc<BTreeMap<i32, u64>>,
+    slots: usize,
+}
+
+impl PadReservations {
+    pub fn count(&self) -> usize {
+        self.slots
+    }
+
+    pub fn devices(&self) -> impl Iterator<Item = i32> + '_ {
+        self.controls.keys().copied()
+    }
+
+    /// `spare` excludes existing reservations. A release spends its own slot.
+    pub fn admit(&mut self, input: Input, spare: usize) -> bool {
+        let (device, bit, active) = match input {
+            Input::PadButton(s) if s.button < 32 => (s.device, 1_u64 << s.button, s.down),
+            Input::PadAxis(s) if s.axis < 32 && s.value.is_finite() => {
+                (s.device, 1_u64 << (32 + s.axis), s.value != 0.0)
+            }
+            _ => return false,
+        };
+        // A virtual key event (device -1) cannot claim controller zero.
+        if device < 0 {
+            return false;
+        }
+        let previous = self.controls.get(&device).copied();
+        let held = previous.unwrap_or(0);
+        let next = if active { held | bit } else { held & !bit };
+        let booked = usize::from(previous.is_none()) + usize::from(active && held != next);
+        let freed = usize::from(!active && held != next);
+        if spare + freed < 1 + booked {
+            return false;
+        }
+        if previous != Some(next) {
+            Arc::make_mut(&mut self.controls).insert(device, next);
+            self.slots = self.slots + booked - freed;
+        }
+        true
+    }
+
+    pub fn remove(&mut self, device: i32) -> bool {
+        if !self.controls.contains_key(&device) {
+            return false;
+        }
+        let held = Arc::make_mut(&mut self.controls).remove(&device).unwrap();
+        self.slots -= 1 + held.count_ones() as usize;
+        true
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Inputs {
     queue: InputQueue,
@@ -307,6 +366,8 @@ pub(crate) struct Inputs {
     anchors: [[f64; 2]; POINTER_IDS],
     held_pointers: usize,
     keys: Arc<HashMap<KeyContact, i32>>,
+    pads: PadReservations,
+    last_removal_ns: u64,
     focused: bool,
     #[cfg(test)]
     pub(crate) focus_visits: usize,
@@ -386,7 +447,8 @@ impl Inputs {
     }
 
     fn spare(&self) -> usize {
-        INPUT_CAPACITY.saturating_sub(self.len() + self.held_pointers + self.keys.len())
+        INPUT_CAPACITY
+            .saturating_sub(self.len() + self.held_pointers + self.keys.len() + self.pads.count())
     }
 
     /// Fits a move that would take a slot into `spare`. A move that would keep
@@ -443,6 +505,7 @@ impl Inputs {
                 self.pointers = [None; POINTER_IDS];
                 self.held_pointers = 0;
                 self.keys = Arc::default();
+                self.pads = PadReservations::default();
             }
         }
         true
@@ -462,21 +525,28 @@ impl Inputs {
         match input {
             Input::Pointer(sample) => self.post_pointer(sample, Self::held_pointer),
             Input::Key(sample) => self.post_key(sample),
-            Input::PadButton(sample) => {
-                if self.room(1) {
-                    self.push(Input::PadButton(sample));
-                    Queued
-                } else {
-                    Refused
+            Input::PadButton(mut sample) => {
+                if !self.pads.admit(input, self.spare()) {
+                    return Refused;
                 }
+                // The world sorts by stamp. A replacement's first samples
+                // may predate the callback that freed its device ID.
+                sample.at_ns = sample.at_ns.max(self.last_removal_ns);
+                self.push(Input::PadButton(sample));
+                Queued
             }
-            Input::PadAxis(sample) => {
-                if sample.value.is_finite() && self.room(1) {
-                    self.push(Input::PadAxis(sample));
-                    Queued
-                } else {
-                    Refused
+            Input::PadAxis(mut sample) => {
+                if !self.pads.admit(input, self.spare()) {
+                    return Refused;
                 }
+                sample.at_ns = sample.at_ns.max(self.last_removal_ns);
+                self.push(Input::PadAxis(sample));
+                Queued
+            }
+            Input::PadRemoved { device, at_ns } if self.pads.remove(device) => {
+                self.last_removal_ns = at_ns;
+                self.push(input);
+                Queued
             }
             Input::Cancel { at_ns } if self.held_pointers != 0 => {
                 self.cancel_pointers(at_ns);

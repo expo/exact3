@@ -167,6 +167,10 @@ pub fn posted(event: AndroidEvent) -> Posted<DeviceEvent> {
                 phase,
             }),
         },
+        AndroidEvent::PadRemoved { at, device } => Posted::Device {
+            at,
+            event: DeviceEvent::Pad(device as u32, Pad::Left),
+        },
         AndroidEvent::Key { at, code, down } => Posted::Device {
             at,
             event: DeviceEvent::Key(code.into(), down),
