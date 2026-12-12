@@ -41,6 +41,7 @@ function heightVelocity(samples, now) {
 }
 
 function attachHeightDrag(handle, deliver) {
+  handle.dataset.exactHeightHandle = '';
   let suppressClick;
   handle.addEventListener('click', event => {
     if (suppressClick !== undefined && event.isTrusted && event.detail > 0 &&

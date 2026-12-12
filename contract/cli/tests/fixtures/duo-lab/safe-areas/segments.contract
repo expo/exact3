@@ -1,0 +1,51 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, SafeRegion, frameWidth, said from "./readouts.contract"
+
+// `segments` (LLP 1123 C15, LLP 1078, D16): open in a book pose the document reports two segments and `folded`. Each
+// owner's segments are observations in its own coordinates (`--exact-viewport-segment-<field>-<x>-<y>`), unavailable
+// where the owner lies on one segment, and a fold with no bounds change updates them. A probe as wide as a segment's
+// edge reads it; with a fallback of 7 points it reads 7 where the segment is unavailable.
+shape Segment
+  x: number
+  y: number
+  width: number
+  height: number
+shape SegmentViewport
+  devicePosture: string
+  horizontalViewportSegments: number
+  verticalViewportSegments: number
+  segments: Segment[]
+
+component SegmentsScreen
+  props
+    routeKey: string
+  resource viewport = exactViewport() as shape SegmentViewport
+  resource chain = exactNativeChain("segments-root") as shape OwnerChain
+  resource root = exactGeometry("segments-root") as shape BoxGeometry
+  resource firstEnd = exactGeometry("segments-first-end-probe") as shape BoxGeometry
+  resource secondStart = exactGeometry("segments-second-start-probe") as shape BoxGeometry
+  derive two = viewport.horizontalViewportSegments * viewport.verticalViewportSegments == 2
+  derive across = viewport.horizontalViewportSegments == 2
+  // Where the owner's allocation starts in the window, to place the document's segments in the owner's space
+  derive originX = match chain.entries { case some(es) => match es.at(0) { case some(e) => match e.frame { case some(f) => f.x, case none => 0 }, case none => 0 }, case none => 0 }
+  derive originY = match chain.entries { case some(es) => match es.at(0) { case some(e) => match e.frame { case some(f) => f.y, case none => 0 }, case none => 0 }, case none => 0 }
+  derive first = viewport.segments.at(0)
+  derive second = viewport.segments.at(1)
+  view
+    column navigationKey=routeKey id="segments-root" class=Route testId="segments-root"
+      header testId="segments-header"
+        text "Segments" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId="segments-scroll"
+        column padding=16 gap=8 position="relative"
+          text "Fold the inner screen like a book. The document reports two segments, and this route reads its own in its coordinates; flat, or on one segment, the route's segments are unavailable."
+          Reading(id="segments-posture", label="Posture", value=`${viewport.devicePosture}, ${viewport.horizontalViewportSegments} across, ${viewport.verticalViewportSegments} down`)
+          Reading(id="segments-document", label="Document segments", value=viewport.segments.map(s => `${said(some(s.x))}, ${said(some(s.y))}, ${said(some(s.width))} × ${said(some(s.height))}`).join("; "))
+          Reading(id="segments-division", label="Division regions", value=divisionsSaid(root))
+          Expect(id="segments-first-end", says="The route's first segment ends where the document's first does, in the route's space; 7, the fallback, on one segment", got=frameWidth(firstEnd), want=(two ? (match first { case some(s) => some((across ? s.x + s.width - originX : s.y + s.height - originY)), case none => none }) : some(7)))
+          Expect(id="segments-second-start", says="Its second starts where the document's second does; 7 on one segment", got=frameWidth(secondStart), want=(two ? (match second { case some(s) => some((across ? s.x - originX : s.y - originY)), case none => none }) : some(7)))
+          ContentRoot(id="segments-root", name="segments")
+          // The probes: laid out, out of sight, each as wide as one field of the route's segments
+          column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
+            column id="segments-first-end-probe" position="absolute" height=1 width=(across ? "var(--exact-viewport-segment-right-0-0, 7px)" : "var(--exact-viewport-segment-bottom-0-0, 7px)") testId="segments-first-end-probe"
+            column id="segments-second-start-probe" position="absolute" height=1 width=(across ? "var(--exact-viewport-segment-left-1-0, 7px)" : "var(--exact-viewport-segment-top-0-1, 7px)") testId="segments-second-start-probe"
+
+fn divisionsSaid(g: BoxGeometry): string = match g.regions { case some(rs) => (rs.filter(r => r.kind == "division").length == 0 ? "none" : rs.filter(r => r.kind == "division").map(r => match r.frame { case some(f) => `${said(some(f.x))}, ${said(some(f.y))}, ${said(some(f.width))} × ${said(some(f.height))}`, case none => "not placed" }).join("; ")), case none => "unavailable" }

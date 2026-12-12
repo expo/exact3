@@ -15,6 +15,7 @@ const NON_APPLIER: &[&str] = &[
     "WindowHost.swift",
     "SplitHost.swift",
     "FoldHost.swift",
+    "KeyboardHost.swift",
     "GlyphTextView.swift",
     "IbexCarrier.swift",
 ];

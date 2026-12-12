@@ -174,3 +174,98 @@ fn native_view_projects_payload_updates_props_and_dispatches_events() {
         "undeclared custom module tag must be refused"
     );
 }
+
+#[test]
+fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generation() {
+    use exact_engine_api::{ShownInput, ShownInputs};
+
+    let manifest = r#"{"name":"ImgLoad","app":{"id":"dev.exact.imgload","name":"ImgLoad"}}"#;
+    let source = r#"component App
+  state shown = false
+  action onLoaded
+    shown = true
+  view
+    column
+      image "symbol:star" load=onLoaded testId="pic"
+      text (shown ? "loaded" : "pending") testId="status"
+"#;
+    let plan = compile_app(manifest, source).expect("image load plan compiles");
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+
+    let identity = engine.shown_identity();
+    let Ok(Answered::Node(Some(pic_node))) = engine.sync(Question::Find {
+        test_id: "pic".into(),
+    }) else {
+        panic!("missing pic node");
+    };
+    let Ok(Answered::Node(Some(status_node))) = engine.sync(Question::Find {
+        test_id: "status".into(),
+    }) else {
+        panic!("missing status node");
+    };
+    let pic_gen = snapshot
+        .item(pic_node)
+        .expect("pic item in snapshot")
+        .node
+        .generation;
+    let (_, initial_text) = snapshot
+        .row::<exact_scene::Text>(status_node)
+        .expect("initial status text");
+    assert_eq!(initial_text, "pending");
+
+    // Stale generation must not dispatch the load handler.
+    let stale_target = Target::new(snapshot.header.revision, pic_node, pic_gen.wrapping_add(1));
+    let _ = engine.post_shown(
+        identity,
+        stale_target.revision,
+        stale_target.generation,
+        ShownInput::from(Event::Native {
+            target: stale_target,
+            kind: NativeEvent::Load,
+            request: 0,
+            value: String::new(),
+        }),
+    );
+    let _ = engine.run();
+    apply_next(&mut engine, &mut snapshot);
+    let (_, still_pending) = snapshot
+        .row::<exact_scene::Text>(status_node)
+        .expect("status remains pending after stale generation");
+    assert_eq!(still_pending, "pending");
+
+    // Live target via captured post_shown dispatches EventKind::Load and updates state.
+    let target = Target::new(snapshot.header.revision, pic_node, pic_gen);
+    assert_eq!(
+        engine.post_shown(
+            identity,
+            target.revision,
+            target.generation,
+            ShownInput::from(Event::Native {
+                target,
+                kind: NativeEvent::Load,
+                request: 0,
+                value: String::new(),
+            }),
+        ),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+
+    let (_, loaded_text) = snapshot
+        .row::<exact_scene::Text>(status_node)
+        .expect("updated status text");
+    assert_eq!(loaded_text, "loaded");
+}

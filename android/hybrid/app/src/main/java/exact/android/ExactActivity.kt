@@ -87,12 +87,12 @@ class ExactActivity : Activity() {
     private var insetRightDp: Float = 0f
     private var insetBottomDp: Float = 0f
     private var insetLeftDp: Float = 0f
-    private var lastViewportW: Float = 0f
-    private var lastViewportH: Float = 0f
-    private var lastInsetTop: Float = -1f
-    private var lastInsetRight: Float = -1f
-    private var lastInsetBottom: Float = -1f
-    private var lastInsetLeft: Float = -1f
+    private var keyboardDp = 0f
+    private data class WindowSample(
+        val width: Float, val height: Float, val top: Float, val right: Float,
+        val bottom: Float, val left: Float, val keyboard: Float,
+    )
+    private var lastWindow = WindowSample(0f, 0f, 0f, 0f, 0f, 0f, 0f)
     private var darkMode = false
 
 
@@ -152,12 +152,8 @@ class ExactActivity : Activity() {
             initW = dm.widthPixels / density
             initH = dm.heightPixels / density
         }
-        lastViewportW = initW
-        lastViewportH = initH
-        lastInsetTop = insetTopDp
-        lastInsetRight = insetRightDp
-        lastInsetBottom = insetBottomDp
-        lastInsetLeft = insetLeftDp
+        val initialWindow = sampleWindow(initW, initH)
+        lastWindow = initialWindow
         val bootTop = insetTopDp
         val bootRight = insetRightDp
         val bootBottom = insetBottomDp
@@ -325,12 +321,7 @@ class ExactActivity : Activity() {
                     Native.destroy(h)
                     return@post
                 }
-                sized[0] = initW
-                sized[1] = initH
-                sized[2] = bootTop
-                sized[3] = bootRight
-                sized[4] = bootBottom
-                sized[5] = bootLeft
+                sized = initialWindow
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 if (bootDark) {
@@ -481,7 +472,8 @@ class ExactActivity : Activity() {
 
         rootLayout.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val safe = insets.getInsets(LIVE_INSET_TYPES)
+                val safe = insets.getInsets(SAFE_AREA_INSET_TYPES)
+                keyboardDp = insets.getInsets(WindowInsets.Type.ime()).bottom / density
                 insetTopDp = safe.top / density
                 insetRightDp = safe.right / density
                 insetBottomDp = safe.bottom / density
@@ -502,7 +494,6 @@ class ExactActivity : Activity() {
                 insetBottomDp = unionInsetPx(sysB, cutout?.safeInsetBottom ?: 0) / density
                 insetLeftDp = unionInsetPx(sysL, cutout?.safeInsetLeft ?: 0) / density
             }
-            if (safeAreaPadded) padSafeArea()
             if (v.width > 0 && v.height > 0) {
                 maybeResize(v.width / density, v.height / density)
             }
@@ -882,7 +873,7 @@ class ExactActivity : Activity() {
             canvasView.isDarkMode = nextDark
             if (::dialogHost.isInitialized) dialogHost.onDarkModeChanged(nextDark)
             applySystemBarAppearance(nextDark)
-            if (safeAreaPadded) padSafeArea()
+            paddedWindow?.let(::padSafeArea)
             owner.execute {
                 val h = sessionHandle
                 if (h != 0L && Native.setDark(h, nextDark)) {
@@ -922,19 +913,17 @@ class ExactActivity : Activity() {
     // the session sees the safe size and no insets (set on the owner thread, which reads it),
     // and the root's padding places the canvas and native fields in the same rectangle.
     // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
-    // Owner thread only: whether the session is in the safe area, and the window it was given
-    // (width, height, then the top, right, bottom and left insets, in dp).
+    // Only the owner thread reads the session. Each resize posts its matching padding.
     private var inSafeArea = false
-    private val sized = FloatArray(6)
-    private var safeAreaPadded = false
+    private lateinit var sized: WindowSample
+    private var paddedWindow: WindowSample? = null
 
     private fun resizeSession(h: Long) {
         val z = sized
-        if (inSafeArea) {
-            Native.resize(h, z[0] - z[5] - z[3], z[1] - z[2] - z[4], 16f, 0f, 0f, 0f, 0f, nowMs())
-        } else {
-            Native.resize(h, z[0], z[1], 16f, z[2], z[3], z[4], z[5], nowMs())
-        }
+        val bottom = Native.resizeWindow(
+            h, z.width, z.height, 16f, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
+        )
+        if (inSafeArea && bottom.isFinite()) runOnUiThread { padSafeArea(z.copy(bottom = bottom)) }
     }
 
     // Whether the plan moved between cover and the safe area; if so the session is resized
@@ -944,58 +933,42 @@ class ExactActivity : Activity() {
         if (safe == inSafeArea) return false
         inSafeArea = safe
         resizeSession(h)
-        runOnUiThread { if (safe) padSafeArea() else unpadSafeArea() }
+        if (!safe) runOnUiThread { unpadSafeArea() }
         return true
     }
 
-    private fun padSafeArea() {
+    private fun padSafeArea(sample: WindowSample) {
         val d = resources.displayMetrics.density
-        safeAreaPadded = true
+        paddedWindow = sample
         rootLayout.setBackgroundColor(if (darkMode) Color.BLACK else Color.WHITE)
         rootLayout.setPadding(
-            (insetLeftDp * d).roundToInt(),
-            (insetTopDp * d).roundToInt(),
-            (insetRightDp * d).roundToInt(),
-            (insetBottomDp * d).roundToInt(),
+            (sample.left * d).roundToInt(),
+            (sample.top * d).roundToInt(),
+            (sample.right * d).roundToInt(),
+            (sample.bottom * d).roundToInt(),
         )
     }
 
     private fun unpadSafeArea() {
-        safeAreaPadded = false
+        paddedWindow = null
         rootLayout.background = null
         rootLayout.setPadding(0, 0, 0, 0)
     }
 
+    private fun sampleWindow(width: Float, height: Float) = WindowSample(
+        width, height, insetTopDp, insetRightDp, insetBottomDp, insetLeftDp, keyboardDp,
+    )
+
     private fun maybeResize(widthDp: Float, heightDp: Float) {
-        val top = insetTopDp
-        val right = insetRightDp
-        val bottom = insetBottomDp
-        val left = insetLeftDp
-        if (widthDp != lastViewportW ||
-            heightDp != lastViewportH ||
-            top != lastInsetTop ||
-            right != lastInsetRight ||
-            bottom != lastInsetBottom ||
-            left != lastInsetLeft
-        ) {
-            lastViewportW = widthDp
-            lastViewportH = heightDp
-            lastInsetTop = top
-            lastInsetRight = right
-            lastInsetBottom = bottom
-            lastInsetLeft = left
-            owner.execute {
-                sized[0] = widthDp
-                sized[1] = heightDp
-                sized[2] = top
-                sized[3] = right
-                sized[4] = bottom
-                sized[5] = left
-                val h = sessionHandle
-                if (h != 0L) {
-                    resizeSession(h)
-                    drainOwner()
-                }
+        val sample = sampleWindow(widthDp, heightDp)
+        if (sample == lastWindow) return
+        lastWindow = sample
+        owner.execute {
+            sized = sample
+            val h = sessionHandle
+            if (h != 0L) {
+                resizeSession(h)
+                drainOwner()
             }
         }
     }
@@ -1235,8 +1208,8 @@ class ExactActivity : Activity() {
 
     private fun syncSceneImages() {
         val density = resources.displayMetrics.density
-        val vpW = if (lastViewportW > 0f) lastViewportW else resources.displayMetrics.widthPixels / density
-        val vpH = if (lastViewportH > 0f) lastViewportH else resources.displayMetrics.heightPixels / density
+        val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
+        val vpH = if (lastWindow.height > 0f) lastWindow.height else resources.displayMetrics.heightPixels / density
         val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
@@ -1408,8 +1381,6 @@ class ExactActivity : Activity() {
         const val NATIVE_EVENT_BLUR = 5
         val SAFE_AREA_INSET_TYPES: Int
             get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-        val LIVE_INSET_TYPES: Int
-            get() = SAFE_AREA_INSET_TYPES or WindowInsets.Type.ime()
 
         fun unionInsetPx(systemPx: Int, cutoutPx: Int): Int = maxOf(systemPx, cutoutPx)
 

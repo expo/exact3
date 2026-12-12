@@ -198,7 +198,12 @@ fn a_value_alone_in_its_window_is_held_once() {
     const LONG: usize = 3 << 20;
     let dir = tempfile::tempdir().unwrap();
     let mut h = host().create(dir.path(), 11, 1).unwrap();
-    write(&mut h, vec![Operation::Put(vec![1], vec![39; LONG])]);
+    let batch = Batch::new([Operation::Put(vec![1], vec![39; LONG])]).unwrap();
+    let (_, saved, _) = measure::measured(1, || h.commit(&batch, Durability::Strict).unwrap());
+    // The encoded record and one copy, plus framing and fixed costs.
+    let peak = saved.peak;
+    assert!(peak <= (2 * LONG + (64 << 10)) as isize, "{peak}");
+    while h.maintain().unwrap() {}
     h.range(everything(), &mut |_, _| true).unwrap();
     let ((), alloc, _) = measure::measured(1, || {
         h.range(everything(), &mut |_, v| {

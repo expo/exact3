@@ -515,6 +515,19 @@ pub fn build(request: &Request) -> Outcome {
     )
 }
 
+fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::Envelope {
+    let recording = exact_static_web::build_record::Recording {
+        toolchain,
+        previous: None,
+    };
+    // The bundle command reports artifact revisions, never compressed sizes.
+    exact_static_web::build_recorded_with_measure(
+        options,
+        Some(&recording),
+        exact_static_web::Measure::RawOnly,
+    )
+}
+
 fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
     let env = detect_host_env();
     let mode = match plan_host_target(current_target(), ReleasePlatform::Web, env) {
@@ -524,22 +537,21 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         }
     };
     let flavor = if release { "release" } else { "development" };
+    let mut result = json!({
+        "target": "web",
+        "release": release,
+        "flavor": flavor,
+        "sdk": null,
+        "profile": profile.as_str(),
+        "build_mode": mode,
+        "permits_native_code_ota": profile.permits_native_code_ota(),
+        "privacy_manifest": null,
+        "symbol_archive": null,
+        "bundle": null,
+    });
+    let profile = profile.as_str();
     if request.flag("plan") {
-        return Outcome::new(
-            json!({
-                "target": "web",
-                "release": release,
-                "flavor": flavor,
-                "sdk": null,
-                "profile": profile.as_str(),
-                "build_mode": mode,
-                "permits_native_code_ota": profile.permits_native_code_ota(),
-                "privacy_manifest": null,
-                "symbol_archive": null,
-                "bundle": null,
-            }),
-            format!("build web ({}, plan): ok", profile.as_str()),
-        );
+        return Outcome::new(result, format!("build web ({profile}, plan): ok"));
     }
     let out_dir = request
         .string("out")
@@ -553,39 +565,20 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
             ]);
         }
     };
-    let recording = exact_static_web::build_record::Recording {
-        toolchain: &revision,
-        previous: None,
-    };
     let options = exact_static_web::Build {
         app: request.cwd.clone(),
-        out: out_dir.clone(),
+        out: out_dir,
         development: !release,
         fragment: None,
     };
-    let envelope = exact_static_web::build_recorded(&options, Some(&recording));
+    let envelope = publish_web(&options, &revision);
     if envelope.verdict != exact_op::Verdict::Pass {
         return Outcome::refused(envelope.findings);
     }
+    result["bundle"] = json!(options.out.display().to_string());
     let mut outcome = Outcome::new(
-        json!({
-            "target": "web",
-            "release": release,
-            "flavor": flavor,
-            "sdk": null,
-            "profile": profile.as_str(),
-            "build_mode": mode,
-            "permits_native_code_ota": profile.permits_native_code_ota(),
-            "privacy_manifest": null,
-            "symbol_archive": null,
-            "bundle": out_dir.display().to_string(),
-        }),
-        format!(
-            "build web ({}, {}): {}",
-            profile.as_str(),
-            flavor,
-            envelope.text
-        ),
+        result,
+        format!("build web ({profile}, {flavor}): {}", envelope.text),
     );
     outcome.artifacts = envelope.artifacts;
     outcome.findings = envelope.findings;
@@ -859,7 +852,7 @@ pub fn migrate(request: &Request) -> Outcome {
         );
     }
     let from_exact2 = request.flag("from-exact2");
-    let checklist = vec![
+    let general = [
         "contract: run `contract migrate <file.contract>` to rewrite retired syntax to Contract Slate v1, then `exact fix` for local repairs (`Name(base, k=v)` -> `base with { k: v }`)",
         "data-layer: declare HTTP reads and mutations as Contract `source` blocks (using `{secret:name}` headers), durable local rows as Contract `collection`s, and TypeScript logic as one named export per source in `app.ts` (instead of a single `answer` dispatcher)",
         "persist: declare exact3 persisted slots explicitly (LLP 1209.008 D4)",
@@ -868,6 +861,17 @@ pub fn migrate(request: &Request) -> Outcome {
         "storage.sqlite: link opt-in @exact/migrate-v2 only for migration binaries (0 B in steady-state binaries)",
         "ota: ship store binary embedding trust/ root.1 and retire legacy exact2 update directory after first blessed launch",
     ];
+    let mut checklist: Vec<String> = general.into_iter().map(String::from).collect();
+    if from_exact2 {
+        let project = request.cwd.join(request.target.as_deref().unwrap_or("."));
+        if let Err(error) = migration_sources(&project, &mut checklist) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                format!("Cannot inspect {}: {error}", project.display()),
+            )]);
+        }
+    }
+    let text = checklist.join("\n");
     Outcome::new(
         json!({
             "from_exact2": from_exact2,
@@ -875,6 +879,33 @@ pub fn migrate(request: &Request) -> Outcome {
             "os_support_policy": BETA_OS_SUPPORT_POLICY,
             "checklist": checklist,
         }),
-        format!("migrate checklist: {} items", checklist.len()),
+        text,
     )
 }
+
+fn migration_sources(project: &Path, checklist: &mut Vec<String>) -> std::io::Result<()> {
+    let policy = contract::WorkspacePolicy::new(project, 16 * 1024 * 1024, usize::MAX)?;
+    let (_, files, truncated) = policy.list_contract_files(None, usize::MAX, 128, usize::MAX)?;
+    for file in files {
+        let (_, _, source) = policy.read_relative_file(&file, policy.max_file_bytes())?;
+        match contract_syntax::migrate::migrate(&source) {
+            Ok(after) if after != source => {
+                checklist.push(format!("{file}: ready for `contract migrate`."))
+            }
+            Err(errors) => checklist.extend(errors.into_iter().map(|error| {
+                format!(
+                    "{file}:{}:{}: {}",
+                    error.span.line, error.span.col, error.message
+                )
+            })),
+            Ok(_) => {}
+        }
+    }
+    if truncated {
+        checklist.push("The directory walk reached its depth limit. Run the checklist in the remaining subdirectory.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

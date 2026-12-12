@@ -43,6 +43,11 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
             "{name}"
         );
         assert_eq!(column_types(&map), 0, "{name}");
+        assert_eq!(
+            map.family(&["exact_core_plan", "lists", "fallback_eager"]),
+            0,
+            "{name} has no virtual list"
+        );
         let bytes = named_styles(&map);
         println!("{name}: {bytes} bytes of the named text styles");
         assert_eq!(bytes != 0, named, "{name}: {bytes}");

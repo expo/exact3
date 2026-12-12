@@ -1141,18 +1141,9 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
         slot: 1,
         generation: 1,
     };
-    let modal = SlotId {
-        slot: 2,
-        generation: 1,
-    };
-    let covered_node = SlotId {
-        slot: 3,
-        generation: 1,
-    };
-    let space = Constraints {
-        width: 300 * 64,
-        height: 400 * 64,
-    };
+    let modal = SlotId { slot: 2, ..root };
+    let covered_node = SlotId { slot: 3, ..root };
+    let space = Constraints::new(300 * 64, 400 * 64);
     let source = TextSource::default();
     let flush = |d: &mut Box<dyn LayoutDriver>| -> Vec<LayoutDelta> {
         let mut out = Vec::new();
@@ -1222,13 +1213,7 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     driver.begin();
     driver.set_kind(covered_node, LayoutKind::Popover).unwrap();
     driver
-        .constrain_root(
-            root,
-            Constraints {
-                width: 360 * 64,
-                height: 500 * 64,
-            },
-        )
+        .constrain_root(root, Constraints::new(360 * 64, 500 * 64))
         .unwrap();
     let deltas = flush(&mut driver);
     commit(&mut driver);
@@ -1253,13 +1238,7 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     dialog_pct.limits[1][1] = StyleValue::Percent(3333);
     driver.set_style(modal, &dialog_pct).unwrap();
     driver
-        .constrain_root(
-            root,
-            Constraints {
-                width: 400 * 64,
-                height: 600 * 64,
-            },
-        )
+        .constrain_root(root, Constraints::new(400 * 64, 600 * 64))
         .unwrap();
     let after_rollback = flush(&mut driver);
     commit(&mut driver);
@@ -1296,25 +1275,20 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     );
 
     // `LengthValue::Percent` (unit fraction 0..1 from `MathOp::Percent`) on dialog & popover.
-    let mut drv = inspectable_driver();
-    drv.viewport_space = Constraints {
-        width: 300 * 64,
-        height: 400 * 64,
-    };
     let mut dlg_box = BoxStyle::default();
     dlg_box.box_sizing = BoxSizing::ContentBox;
     dlg_box.size[1] = LengthValue::Auto;
     dlg_box.padding[0] = LengthValue::Percent(0.25);
     dlg_box.padding[2] = LengthValue::Percent(0.25);
     dlg_box.max_size[1] = LengthValue::Percent(0.5);
-    drv.apply_dialog_style(&mut dlg_box);
+    CoreLayoutDriver::fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space);
     // padding_v = 0.25*300*2 = 150, limit = 400 - 150 = 250, min(0.5*400=200, 250) = 200.
     assert_eq!(dlg_box.max_size[1], LengthValue::Px(200.0));
 
     let mut pop_box = BoxStyle::default();
     pop_box.size = [LengthValue::Auto, LengthValue::Auto];
     pop_box.max_size = [LengthValue::Percent(0.4), LengthValue::Percent(0.5)];
-    drv.apply_popover_style(&mut pop_box);
+    CoreLayoutDriver::fit_top_layer(&mut pop_box, LayoutKind::Popover, space);
     assert_eq!(pop_box.max_size[0], LengthValue::Px(120.0));
     assert_eq!(pop_box.max_size[1], LengthValue::Px(200.0));
 
@@ -1322,7 +1296,7 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     // resolve `StyleValue::Math(1)` directly to `LengthValue::Percent(0.33333)`.
     fn fixed_percent(
         _id: u32,
-        _env: &exact_core::layout_seam::LayoutEnv,
+        _env: math::MathEnv<'_>,
         _signed: bool,
         _intern: &mut dyn FnMut(math::CalcValue) -> math::CalcId,
     ) -> Option<LengthValue> {

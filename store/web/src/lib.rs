@@ -1125,6 +1125,7 @@ impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
         }
         write_span!(Write, bytes.len(), files.write(live, self.log.end, &bytes))
             .map_err(append_error)?;
+        drop(bytes);
         let flush = strict;
         #[cfg(test)]
         let flush = flush && self.defect != checks::Defect::EarlyAck;

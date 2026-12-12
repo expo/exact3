@@ -1,0 +1,32 @@
+// `sheet-fitted`'s readouts (LLP 1123 C24): the sheet is its content's height with its bands, as content grows and
+// shrinks; `cqw` is its content root's and `cqh` the viewport's.
+
+test "sheet-fitted states its expectations"
+  at "/safe-areas/sheet-fitted"
+  clock settle
+  expect tree has "sheet-fitted-content-root"
+
+test "sheet-fitted: the sheet follows its content, and nothing is left unsettled" on ios
+  at "/safe-areas/sheet-fitted"
+  clock settle
+  tap "sheet-fitted-open"
+  clock settle
+  expect text "sheet-fitted-allocation-verdict" == "holds"
+  expect text "sheet-fitted-cqw-read-verdict" == "holds"
+  expect text "sheet-fitted-cqh-read-verdict" == "holds"
+  expect text "sheet-fitted-settled-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-top-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-left-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-right-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-bottom-verdict" == "holds"
+  tap "sheet-fitted-more"
+  clock settle
+  expect text "sheet-fitted-allocation-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-top-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-left-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-right-verdict" == "holds"
+  expect text "sheet-fitted-sheet-root-bottom-verdict" == "holds"
+  tap "sheet-fitted-fewer"
+  clock settle
+  expect text "sheet-fitted-allocation-verdict" == "holds"
+  expect text "sheet-fitted-settled-verdict" == "holds"

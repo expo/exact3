@@ -24,7 +24,7 @@ impl Hooks {
             pick(self.text || self.editable, "if(n.composing)return;")
         };
         let click = pick(self.click, "if(n._click)return;");
-        let range = pick(self.range, "if(n.type==='range')n._painted=n.value;");
+        let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
         let clear_owed = pick(hold || text_offer || self.editable, "n._owed=false;");
         let invalidate = pick(self.range, "n._painted=undefined;");
@@ -32,15 +32,7 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.text_writer {
-            if self.range {
-                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
-            } else {
-                "writeTextarea(n,n.model);"
-            }
-        } else {
-            "n.value=n.model;"
-        };
+        let write_value = self.write_value();
         let paint = if text_only {
             if self.text_writer {
                 format!("if({bound}(write||n.value!==n.model)){{{write_value}}}")
