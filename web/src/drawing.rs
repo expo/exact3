@@ -193,6 +193,7 @@ pub(crate) fn codes<'a>(plan: &'a Plan<'_>, node: &NodesRow) -> impl Iterator<It
         .into_iter()
         .flat_map(|id| plan.surfaces[id.0 as usize].args.iter())
         .map(|id| plan.surface_args[id.0 as usize].expr)
+        .chain(plan.facts.worlds.scale(plan, node))
 }
 
 pub(crate) fn children(
@@ -204,7 +205,7 @@ pub(crate) fn children(
     children: String,
 ) -> String {
     if !plan.facts.drawings.admits(plan, node) {
-        return crate::world::children(plan, node, site, children);
+        return crate::world::children(plan, node, site, scope, census, children);
     }
     let surface = &plan.surfaces[node.surface.unwrap().0 as usize];
     let name = plan.str(surface.name);

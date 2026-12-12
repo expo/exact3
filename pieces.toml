@@ -173,6 +173,8 @@ grow = [
   [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
   [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
   [328, "Publish app-local game bundles with their relative imports and bind each canvas to its game mount."],
+  [74, "Evaluate a bundled canvas render scale from Contract state and resize its live game once ready."],
+  [40, "Publish measured backing dimensions through the existing optional canvas performance record for the active game."],
 ]
 
 [[piece]]
