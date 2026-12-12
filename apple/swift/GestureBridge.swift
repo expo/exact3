@@ -120,15 +120,15 @@ final class GestureSessionHost {
 
   func drainHaptics() {
     guard let raw else { return }
-    var kinds = [UInt32](repeating: 0, count: 8)
-    for i in 0..<exact_gesture_take_haptics(raw, &kinds, kinds.count) {
-      if let cue = HapticCue(gesture: kinds[i]),
-        let view = sessionView ?? bridges.values.first?.view
-      {
-        if feedback == nil {
-          feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
-        }
-        feedback?.play(cue, in: view)
+    withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 8) { kinds in
+      kinds.initialize(repeating: 0)
+      let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
+      guard count > 0, let view = sessionView ?? bridges.values.first?.view else { return }
+      if feedback == nil {
+        feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
+      }
+      for kind in kinds.prefix(count) {
+        if let cue = HapticCue(gesture: kind) { feedback?.play(cue, in: view) }
       }
     }
   }

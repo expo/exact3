@@ -104,10 +104,6 @@ final class WorldView: UIView {
     repeating: ExactWorldAnchor(id: 0, screen_x: 0, screen_y: 0, depth: 0, visible: false),
     count: 128
   )
-  private var hapticBuffer = [ExactWorldHaptic](
-    repeating: ExactWorldHaptic(kind: 0, intensity: 0, sharpness: 0),
-    count: 32
-  )
   private var feedback: HapticFeedback?
   private var lastDrawableSize: CGSize = .zero
   private var lastScale: CGFloat = 0
@@ -331,15 +327,15 @@ final class WorldView: UIView {
 
   func drainHaptics() {
     guard let handle else { return }
-    let count = hapticBuffer.withUnsafeMutableBufferPointer { buf in
-      exact_world_take_haptics(handle, buf.baseAddress, buf.count)
-    }
-    guard count > 0, window != nil, !suspended else { return }
-    if feedback == nil { feedback = HapticFeedback() }
-    for cue in hapticBuffer.prefix(count) {
-      guard let kind = HapticCue(world: cue.kind) else { continue }
-      let intensity = CGFloat(min(max(cue.intensity, 0), 1))
-      feedback?.play(kind, in: self, intensity: intensity)
+    withUnsafeTemporaryAllocation(of: ExactWorldHaptic.self, capacity: 32) { buffer in
+      let count = exact_world_take_haptics(handle, buffer.baseAddress, buffer.count)
+      guard count > 0, window != nil, !suspended else { return }
+      if feedback == nil { feedback = HapticFeedback() }
+      for cue in buffer.prefix(count) {
+        guard let kind = HapticCue(world: cue.kind) else { continue }
+        let intensity = CGFloat(min(max(cue.intensity, 0), 1))
+        feedback?.play(kind, in: self, intensity: intensity)
+      }
     }
   }
 
