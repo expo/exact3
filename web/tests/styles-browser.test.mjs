@@ -227,7 +227,7 @@ test('every style row the web does not print says why', () => {
   expect(data.unprinted.length + new Set(data.cases.map(c => c.style)).size).toBeGreaterThan(200);
 });
 
-test('all seven retained style mutations differ in Chrome', async () => {
+test('all retained style mutations differ in Chrome', async () => {
   const mutate = {}, seeded = {};
   for (const s of data.seeds) {
     const c = data.cases.find(c => c.key === s.key);

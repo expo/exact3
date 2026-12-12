@@ -465,11 +465,17 @@ fn every_row_the_web_does_not_print_says_why() {
 /// The retained seeds: each mutates a printed declaration as a wrong table row would,
 /// and the recorded verdict refuses it. The browser comparison runs the same seeds.
 pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "lost hard gradient edge",
+        "background_image=\"radial-gradient(circle, white 1px, transparent 1px)\"",
+        "#00000000 1px",
+        "#00000000 8px",
+    ),
     ("cx and cy swapped", "cx=12", "cx:12px;", "cy:12px;"),
     (
-        "clamp without companions",
+        "clamp without its box display",
         "line_clamp=2",
-        "display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;",
+        "display:-webkit-box;",
         "",
     ),
     (
