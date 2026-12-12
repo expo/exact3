@@ -26,6 +26,18 @@ impl Snapshot {
         walk(app, app, &mut entries);
         Self { entries }
     }
+
+    pub fn rebuild(&mut self, app: &Path, mut manual: bool, mut build: impl FnMut()) {
+        loop {
+            let next = Self::capture(app);
+            if !manual && next == *self {
+                return;
+            }
+            *self = next;
+            manual = false;
+            build();
+        }
+    }
 }
 
 fn walk(root: &Path, dir: &Path, entries: &mut BTreeMap<PathBuf, Option<(u64, u128)>>) {
