@@ -1058,10 +1058,11 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let header = manifest.join("include/exact_delivery.h");
     let harness = dir.join("Harness.swift");
-    let recovery = serde_json::to_vec(&signed_v3).unwrap();
+    let signed_v4 = build_signed_bundle(&keys, 4, base_now + 110, b"swift-v4");
+    let updates = [signed_v3, signed_v4].map(|update| serde_json::to_vec(&update).unwrap());
     fs::write(
         &harness,
-        SWIFT_HARNESS.replace("SIGNED_UPDATE", &format!("{recovery:?}")),
+        SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("{updates:?}")),
     )
     .unwrap();
 
@@ -1074,7 +1075,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let swift_host = dir.join("DeliveryHost.swift");
     fs::write(
         &swift_host,
-        source.replace("exact_delivery_report_unhealthy(", "reportWithoutReopen("),
+        source.replace("exact_delivery_report_unhealthy(", "reportWithReopenFault("),
     )
     .unwrap();
     let cache = manifest.join("../../target/swift-cache");
@@ -1178,6 +1179,12 @@ fn seeded_swift_host_mutations_are_refused() {
             "        self.reportError(Self.lastErr(h))\n",
             Some(-52),
         ),
+        (
+            "skips_demotion_on_reopen_failure",
+            "if demoted { onDemoted?(result) }",
+            "if demoted && !result.isEmpty { onDemoted?(result) }",
+            Some(-56),
+        ),
     ] {
         assert_eq!(
             source.matches(from).count(),
@@ -1221,12 +1228,13 @@ final class Box: @unchecked Sendable {
   var host: DeliveryHost?
 }
 
-func reportWithoutReopen(
+func reportWithReopenFault(
   _ h: UnsafeMutableRawPointer, _ reason: UnsafePointer<UInt8>?, _ count: Int,
   _ time: UInt64, _ bytes: UnsafeMutablePointer<UnsafePointer<UInt8>?>, _ length: UnsafeMutablePointer<Int>
 ) -> Bool {
-  _ = exact_delivery_report_unhealthy(h, reason, count, time, bytes, length)
-  return false
+  let ok = exact_delivery_report_unhealthy(h, reason, count, time, bytes, length)
+  let message = String(decoding: UnsafeBufferPointer(start: reason, count: count), as: UTF8.self)
+  return ok && message != "failed reopen"
 }
 
 @_cdecl("exact_swift_verify_delivery")
@@ -1342,17 +1350,27 @@ public func exactSwiftVerifyDelivery(
     let finalAsset = try? recovered.openAsset("app.plan"),
     finalAsset.count <= outCap
   else { return -5 }
-  guard (try? recovered.applyUpdate(bundleJSON: Data(SIGNED_UPDATE), nowUnixSeconds: nowSec + 10)) != nil
-  else { return -54 }
   recovered.close()
-  guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
-  defer { release.close() }
-  var demotions = 0
-  release.onDemoted = { _ in demotions += 1 }
-  guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions == 0,
-    (try? release.markFirstPixel(nowMs: 200)) != nil,
-    (try? release.reportUnhealthy("failed reopen", nowMs: 300)) == nil, demotions == 1
-  else { return -56 }
+  let updates: [[UInt8]] = SIGNED_UPDATES
+  for (reason, update) in zip(["rollback", "failed reopen"], updates) {
+    guard let host = try? DeliveryHost(configJSON: cfg),
+      (try? host.applyUpdate(bundleJSON: Data(update), nowUnixSeconds: nowSec + 10)) != nil
+    else { return -54 }
+    host.close()
+    guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
+    defer { release.close() }
+    var demotions: [Data] = []
+    release.onDemoted = { demotions.append($0) }
+    guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
+      (try? release.markFirstPixel(nowMs: 200)) != nil
+    else { return -56 }
+    let result = try? release.reportUnhealthy(reason, nowMs: 300)
+    if reason == "rollback" {
+      guard let result, !result.isEmpty, demotions == [result] else { return -57 }
+    } else {
+      guard result == nil, demotions == [Data()] else { return -56 }
+    }
+  }
   finalAsset.copyBytes(to: outPtr, count: finalAsset.count)
   return finalAsset.count
 }
