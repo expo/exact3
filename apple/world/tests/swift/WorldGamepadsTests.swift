@@ -704,7 +704,7 @@ struct WorldGamepadsTests {
     world.expectOnePerTick(input, [[0: [], 1: [0]]])
   }
 
-  enum Join { case queue, afterRelease, beforeRelease }
+  enum Join { case queue, afterRelease, beforeRelease, unchangedAfterRelease }
 
   @MainActor static func handoffWithJoin(_ join: Join) {
     let a = GCController.withExtendedGamepad()
@@ -724,6 +724,7 @@ struct WorldGamepadsTests {
     old.suspend()
     if !beforeRelease { a.extendedGamepad!.buttonA.setValue(1) }
     let handoff: @MainActor @Sendable () -> Void = {
+      guard joined == nil else { return }
       b.extendedGamepad!.buttonA.setValue(beforeRelease ? 1 : 0)
       other.sync {}
       if beforeRelease { a.extendedGamepad!.buttonB.setValue(1) }
@@ -733,6 +734,7 @@ struct WorldGamepadsTests {
         b.handlerQueue = old
       }
       if beforeRelease { a.extendedGamepad!.buttonA.setValue(0) }
+      if join == .unchangedAfterRelease { a.handlerQueue = old }
     }
     let observation = a.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
       if note.isPrior == reclaim { MainActor.assumeIsolated { handoff() } }
@@ -1060,9 +1062,11 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true, false])
   }
 
-  enum PeerChange { case subscribeBeforePress, subscribeAfterPress, joinAfterPress }
+  enum QueueChange {
+    case subscribeBeforePress, nestedBeforePress, subscribeAfterPress, joinAfterPress
+  }
 
-  @MainActor static func stampedJoin(_ change: PeerChange) {
+  @MainActor static func stampedJoin(_ change: QueueChange) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
@@ -1079,27 +1083,37 @@ struct WorldGamepadsTests {
       one.invalidate()
       two.invalidate()
     }
-    if change == .subscribeBeforePress {
-      // B marks a subscription before A’s press. A’s release on the
-      // next queue must follow that press even with one profile time.
+    if change == .subscribeBeforePress || change == .nestedBeforePress {
+      // A subscription precedes the press on either the shared queue
+      // or the one assigned inside A’s prior notification.
       let time = ProcessInfo.processInfo.systemUptime
       let source = WorldGamepads.Buttons.Source()
       first.listen(0, to: source)
-      old.suspend()
+      let pending = change == .nestedBeforePress ? DispatchQueue(label: "middle") : old
+      pending.suspend()
       let join = b.observe(\.handlerQueue, options: [.prior]) { _, note in
         if note.isPrior { second.listen(1, to: .init()) }
       }
-      let move: @MainActor @Sendable () -> Void = { b.handlerQueue = .init(label: "peer") }
+      var nested = false
+      let move: @MainActor @Sendable () -> Void = {
+        guard !nested else { return }
+        nested = true
+        if change == .nestedBeforePress {
+          a.handlerQueue = pending
+          first.listen(1, to: .init())
+        } else {
+          b.handlerQueue = .init(label: "peer")
+        }
+        pending.async { first.capture(0, down: true, at: time, from: source, on: new) }
+      }
       let press = a.observe(\.handlerQueue, options: [.prior]) { _, note in
-        guard note.isPrior else { return }
-        MainActor.assumeIsolated { move() }
-        old.async { first.capture(0, down: true, at: time, from: source, on: new) }
+        if note.isPrior { MainActor.assumeIsolated { move() } }
       }
       a.handlerQueue = new
       press.invalidate()
       join.invalidate()
       new.sync { first.capture(0, down: false, at: time, from: source, on: new) }
-      resumeAndDrain(old)
+      resumeAndDrain(pending)
       precondition(first.snapshot().count == 2 && first.held == 0)
       return
     }
@@ -1305,6 +1319,7 @@ struct WorldGamepadsTests {
     }
     handoffWithJoin(.queue)
     handoffWithJoin(.afterRelease)
+    handoffWithJoin(.unchangedAfterRelease)
     handoffWithJoin(.beforeRelease)
     nestedMove()
     nestedReturn(pressOnOriginal: false)
@@ -1322,6 +1337,7 @@ struct WorldGamepadsTests {
     repeatedReturn()
     stampedJoin(.joinAfterPress)
     stampedJoin(.subscribeBeforePress)
+    stampedJoin(.nestedBeforePress)
     stampedJoin(.subscribeAfterPress)
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)

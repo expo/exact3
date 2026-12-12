@@ -207,6 +207,7 @@ final class WorldGamepads {
       var uncertain: UInt32 = 0
       var mask: UInt32 { unseen | uncertain }
       var nextStart: TimeInterval?
+      var depth = 1
       weak var controller: GCController?
       weak var input: Buttons?
 
@@ -246,22 +247,35 @@ final class WorldGamepads {
         guard let self else { return }
         let actual = change.oldValue == nil ? nil : input?.readLevels()
         self.withAssignments(refresh: change.isPrior) { _ in
-          let destination = change.newValue.map(self.observe)
-          if change.oldValue == nil, let input, let queue = change.newValue, let destination {
-            input.registration = Move(queue, destination, pad, input)
+          guard let queue = change.isPrior ? change.oldValue : change.newValue else { return }
+          let stream = self.observe(queue)
+          guard let input else { return }
+          guard let actual else {
+            input.registration = Move(queue, stream, pad, input)
             return
           }
-          guard let old = change.oldValue, let input, let actual else { return }
+          var depth = 1
           if change.isPrior {
-            let stream = self.observe(old)
             input.checkRegistration(on: stream, levels: actual)
             input.registration = nil
-            let setter = Move(old, stream, pad, input)
-            self.setters.add(setter)
-            input.beginMove(setter, levels: actual)
-          } else if let destination {
-            input.finishMove(to: destination, levels: actual)
+            // Setters nested before a departure share the outgoing queue.
+            // Each return leaves the next setter on the queue just installed.
+            if let outer = input.assignments.last, outer.nextStart == nil {
+              outer.depth += 1
+              return
+            }
+          } else {
+            guard let current = input.assignments.last else { return }
+            current.depth -= 1
+            depth = current.depth
+            if depth > 0, current.nextStart == nil, current.stream === stream { return }
+            input.finishMove(to: stream, levels: actual)
+            guard depth > 0 else { return }
           }
+          let setter = Move(queue, stream, pad, input)
+          setter.depth = depth
+          self.setters.add(setter)
+          input.beginMove(setter, levels: actual)
         }
       }
     }
@@ -358,7 +372,7 @@ final class WorldGamepads {
     fileprivate var registration: ButtonClock.Move?
     // Setters finish in nesting order. Queue markers can arrive in any
     // order, even before the corresponding setter finishes.
-    private var assignments: [ButtonClock.Move] = []
+    fileprivate private(set) var assignments: [ButtonClock.Move] = []
     fileprivate var transfers: [ButtonClock.Move] = []
     let inputs: [GCControllerButtonInput?]
 
