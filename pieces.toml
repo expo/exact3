@@ -1101,6 +1101,7 @@ interface = "game/render-core/src/lib.rs"
 ceiling = 15101
 grow = [
   [17, "Share the chunk and entry searches between batch spans and occupied sort key prefixes (LLP 1183 D7)."],
+  [3, "Release a pass's pane order when it no longer has a deferred batch (LLP 1183.007 L7)."],
 ]
 
 [[piece]]

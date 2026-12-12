@@ -235,6 +235,53 @@ fn seeded_duplicate_batches_are_refused() {
     assert!(!still(read));
 }
 
+/// Both views saw the pane. Only the first draws while the pane is opaque.
+fn pane_orders(skip_empty_frame: bool) -> [u64; 3] {
+    let args = Args {
+        count: 1,
+        moves: CUBE_MOVES,
+    };
+    let mut sim = Sim::new::<Panes>(args, 1, Identity::default()).unwrap();
+    let (mut first, mut second) = (view(0), view(1));
+    let mut renderer = renderer(&solids(&[]), &[]);
+    let pane = Entity {
+        index: 1,
+        generation: 0,
+    };
+    [0, 1, 2].map(|step| {
+        if step == 1 {
+            sim.edit(|w| {
+                w.remove::<Pane>(pane);
+            });
+        } else if step == 2 {
+            sim.edit(|w| w.insert(pane, Pane));
+        }
+        renderer.advance(
+            &mut sim,
+            &mut [&mut first, &mut second],
+            1,
+            &Settings::default(),
+        );
+        if step == 0 {
+            draw(&sim, &second, &mut renderer, 1.0);
+        }
+        if step != 1 || !skip_empty_frame {
+            draw(&sim, &first, &mut renderer, 1.0);
+        }
+        renderer.blended_work()[2]
+    })
+}
+
+#[test]
+fn an_empty_pass_releases_only_its_own_pane_order() {
+    assert_eq!(pane_orders(false), [2, 1, 2]);
+}
+
+#[test]
+fn seeded_skipped_frame_keeps_the_stale_order() {
+    assert_eq!(pane_orders(true), [2, 2, 2]);
+}
+
 #[test]
 fn seeded_order_made_at_every_frame_is_refused() {
     let refused = kept(&[RenderFault::BlendedEachFrame]).unwrap_err();
