@@ -110,7 +110,24 @@ component App:
         "query",
     ),
     ("metric", "component App\n  view\n    view width=\"1.125em\" margin-left=\"0.875em\"\n", "margin-left=\"0.875em\"", "margin-left=3"),
-    ("edge-binding", "component App:\n  state a = true\n  action flip:\n    a = !a\n  view:\n    view height=(a ? 80 : 40):\n      button \"Edit\" press=flip testId=\"apply\"\n      view position=\"relative\" top=(a ? \"50%\" : \"25%\") width=(a ? 20 : 40) border-top-width=(a ? 2 : 4) border-top-style=\"solid\"\n", "border-top-width=(a ? 2 : 4)", "border-top-width=2"),
+    (
+        "offset-basis",
+        r#"component App:
+  state tall = false
+  action grow:
+    tall = !tall
+  view:
+    view height=(tall ? 80 : 40):
+      view height=8
+      view position="relative" top=(tall ? "50%" : "25%") height=8
+      button "Grow" press=grow testId="apply"
+"#,
+        r#"view height=8
+      view position="relative" top="#,
+        r#"view height=8 position="relative"
+      view top="#,
+    ),
+    ("edge-binding", "component App:\n  state a = true\n  action flip:\n    a = !a\n  view:\n    column:\n      button \"Edit\" press=flip testId=\"apply\"\n      view width=(a ? 20 : 40) border-top-width=(a ? 2 : 4) border-top-style=\"solid\"\n", "border-top-width=(a ? 2 : 4)", "border-top-width=2"),
     ("named", "component App\n  view\n    text \"A\" font-size=\"-exact-title1\"\n", "\"-exact-title1\"", "27"),
     ("fixed-paint", "component App\n  view\n    view width=\"0.875em\" background-color=\"red\"\n", " background-color=\"red\"", ""),
 ];

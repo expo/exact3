@@ -233,6 +233,11 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("lists", LISTS, "node.List");
     pair!("routes", TABS, "routes.unlinked");
     pair!(
+        "offset-basis",
+        exact_core_plan::OFFSET_BASES,
+        "layout.positioned-percent-block-offset"
+    );
+    pair!(
         "viewport-minima",
         exact_core_plan::VIEWPORT_MINIMA,
         "layout.positioned-viewport-geometry"
@@ -247,6 +252,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         u32::from(u8::MAX)
             | LISTS
             | TABS
+            | exact_core_plan::OFFSET_BASES
             | exact_core_plan::VIEWPORT_MINIMA
             | exact_core_plan::CENTERED_CAPTION
     );
