@@ -124,6 +124,56 @@ fn a_save_loads_back_to_an_equal_hash() {
     assert_eq!(loaded.hash(), sim.hash());
 }
 
+#[test]
+fn the_track_frames_the_marker_at_the_start_and_both_stops() {
+    use exact_game_core::{InputEvent, InputKind, Owner, Size, View, ViewId};
+    use exact_game_render_core::Seen;
+    use exact_game_starter_2d::REACH;
+    use exact_game_web::WebGame;
+
+    for (width, height) in [(960.0, 540.0), (390.0, 844.0)] {
+        for action in ["left", "right"] {
+            let mut sim = Sim::new::<TheGame>(Args::default(), SEED, IDENTITY).unwrap();
+            let mut view = View::new(ViewId(0), Size { width, height }, 1.0);
+            let mut renderer = TheGame::renderer(Default::default(), 0, 1);
+            TheGame::producers(&mut renderer);
+            sim.input(InputEvent {
+                at: sim.tick(),
+                player: Player(0),
+                kind: InputKind::Pressed(action.into()),
+            })
+            .unwrap();
+
+            for ticks in [0, (REACH / GLIDE) as u64] {
+                renderer.advance(&mut sim, &mut [&mut view], ticks, &Default::default());
+                let mut report = renderer.report(&sim, &view, 1.0);
+                let is_marker = |s: &Seen| matches!(s.owner, Owner::Entity(_));
+                let marker = report.seen.iter().find(|s| is_marker(s)).unwrap().placed;
+                let [left, top, right, bottom] = marker.rect;
+                let centre = (left + right) * 0.5;
+                match (ticks, action) {
+                    (0, _) => assert!((centre - width * 0.5).abs() < 1.0),
+                    (_, "left") => assert!(centre < width * 0.25),
+                    _ => assert!(centre > width * 0.75),
+                }
+                let frames_marker = |s: &Seen| {
+                    let [x, y, end, base] = s.placed.rect;
+                    let track = x > 0.0 && end < width && end - x > width * 0.5;
+                    let surrounds = x < left && right < end && y < top && bottom < base;
+                    track && surrounds && s.placed.tint != marker.tint
+                };
+                assert!(
+                    report.seen.iter().any(frames_marker),
+                    "{action} at tick {ticks}, {width}x{height}"
+                );
+                // Seed a frame that draws only the marker.
+                report.seen.retain(is_marker);
+                assert!(!report.seen.iter().any(frames_marker));
+            }
+        }
+    }
+}
+
 /// The check is seen to fail: a pin one bit off is refused on its own line.
 #[test]
 fn seeded_moved_pin_is_refused() {

@@ -2,8 +2,10 @@
 //! comes to rest.
 #![forbid(unsafe_code)]
 
-use exact_game_core::math::Pose;
+use exact_game_2d::Shape;
+use exact_game_core::math::{Pose, Vec2, Vec3};
 use exact_game_core::*;
+use exact_game_render_core::Place;
 use exact_game_web::{Renderer, WebGame};
 
 /// The game's identity, which a save carries and a load checks: change `logic` when
@@ -109,14 +111,59 @@ impl Game for TheGame {
         }
     }
 
-    fn present(read: &Read, present: &mut Present, _: &Settings) {
-        present.each::<Marker>(read, |_, _, out| {
-            out.look(exact_game_2d::Shape::circle(0.3, [64, 210, 180, 255]));
-        });
-    }
+    fn view(read: &Read, view: &mut ViewTick) {
+        // Leave a unit beyond each stop, even when the view is taller than it is wide.
+        let reach = REACH as f32 / 64.0;
+        let [w, h] = view.size_pixels();
+        let aspect = w.max(1) as f32 / h.max(1) as f32;
+        let height = (2.0 * (reach + 1.0) / aspect).max(4.0);
+        view.camera(Camera::new(Pose::IDENTITY, Lens::orthographic(height)));
 
-    fn view(_: &Read, view: &mut ViewTick) {
-        view.camera(Camera::new(Pose::IDENTITY, Lens::orthographic(6.0)));
+        let mint = [96, 219, 197, 255];
+        let chalk = [157, 235, 211, 255];
+        let cream = [255, 249, 218, 255];
+        let shadow = [38, 160, 156, 255];
+        let ink = [20, 49, 69, 255];
+        let at = |x, y| {
+            Place(Pose {
+                translation: Vec3::new(x, y, 0.0),
+                ..Pose::IDENTITY
+            })
+        };
+
+        let field = Vec2::new(height * aspect, height) * 0.5;
+        view.instance("field")
+            .look(Shape::rounded_box(field, 0.0, mint).layer(-2));
+        view.instance("circle")
+            .look(Shape::ring(1.32, 0.035, chalk).layer(-1));
+        view.instance("centre")
+            .look(Shape::rounded_box(Vec2::new(0.018, field.y), 0.0, chalk).layer(-1));
+
+        let track = |fill, rim| {
+            Shape::rounded_box(Vec2::new(reach + 0.6, 0.6), 0.6, fill).outline(0.06, rim)
+        };
+        view.instance("shadow")
+            .look(at(0.0, -0.12))
+            .look(track(shadow, shadow));
+        view.instance("track").look(track(ink, cream).layer(1));
+        for side in [-1, 1] {
+            let x = side as f32 * reach;
+            view.instance(&side)
+                .look(at(x, 0.0))
+                .look(Shape::ring(0.45, 0.04, mint).layer(2));
+            for arm in [-1, 1] {
+                let to = Vec2::new(-0.15 * side as f32, arm as f32 * 0.15);
+                view.instance(&[side, arm])
+                    .look(at(x * 0.55, 0.0))
+                    .look(Shape::capsule(to, 0.04, mint).layer(2));
+            }
+        }
+
+        // Only the marker is an entity. Its transform moves the puck between the rings.
+        read.query::<&Marker>().for_each_entity(|entity, _| {
+            let puck = Shape::circle(0.34, [252, 106, 68, 255]).outline(0.05, cream);
+            view.look(entity, puck.layer(3));
+        });
     }
 }
 
