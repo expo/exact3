@@ -132,7 +132,7 @@ impl Lowerer<'_> {
                     .unwrap();
                 let r = self.resources[index];
                 if matches!(stmt, Stmt::Retry { .. }) && root.resources[index].pages.is_none() {
-                    // The Web emitter uses the closing jump to delimit the guarded branch.
+                    // Emit the ordinary if statement with an empty else arm.
                     let done = asm.label();
                     asm.failed_resource(r)
                         .jump_if_false(done)

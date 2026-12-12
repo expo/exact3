@@ -147,6 +147,7 @@ grow = [
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
   [10, "Deliver image errors without linking the playback runtime."],
+  [3, "Refuse incomplete branches before emitting a guarded retry (LLP 1262)."],
   [31, "Classify page demand and tail reads and refuse pagination until lowering is linked (LLP 1262)."],
   [21, "Share focus target resolution and committed command ordering with selectText."],
   [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
