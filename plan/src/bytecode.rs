@@ -192,7 +192,11 @@ pub fn page_query_key(
             let index = step.args[0] as u32;
             match step.op {
                 LoadParam if index >= params => return Err(field),
-                Call if index == Stdlib::SharedFiles as u32 => return Err(field),
+                Call if index == Stdlib::SharedFiles as u32
+                    || index == Stdlib::PerformanceNow as u32 =>
+                {
+                    return Err(field)
+                }
                 StoreSlot | Send | Command | Refresh | MoreResource | RetryResource => {
                     return Err(field);
                 }

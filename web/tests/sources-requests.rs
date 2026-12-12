@@ -344,6 +344,31 @@ fn requests_index_inside_a_joined_visit_matches_engine() {
 }
 
 #[test]
+fn plain_retry_only_reissues_a_failed_request() {
+    let source = include_str!("../../apps/web-fixture/requests/resource.contract")
+        .replace("  view:", "  action again:\n    retry answer\n  view:")
+        + "      button press=again testId=\"again\":\n        text \"Retry\"\n";
+    let (result, out, _dir) = publication(&source);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    let steps = json!([
+        {"press":"again"},
+        {"status":503,"reply":"offline"},
+        {"press":"again"},
+        {"reply":"recovered"},
+        {"press":"again"}
+    ]);
+    let seen = page(&html, &steps);
+    assert_eq!(seen["requests"].as_array().unwrap().len(), 2);
+    let frames = seen["frames"].as_array().unwrap();
+    assert_eq!(frames[0], frames[1]);
+    assert_eq!(frames[2]["reading"], "false");
+    assert_eq!(frames[3]["reading"], "true");
+    assert_eq!(frames[4]["answer"], "recovered");
+    assert_eq!(frames[4], frames[5]);
+}
+
+#[test]
 #[ignore = "hourly: requests resource record matches engine"]
 fn requests_resource_record_matches_engine() {
     let source = include_str!("../../apps/web-fixture/requests/resource.contract");

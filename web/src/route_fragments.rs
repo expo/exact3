@@ -141,6 +141,7 @@ fn fragment_sources(
             | O::LoadItem
             | O::LoadBound
             | O::FailureResource
+            | O::FailureMoreResource
             | O::FailureMutation => (0, Some(FragmentSources::raw(true))),
             O::Number
             | O::Bool
@@ -153,7 +154,6 @@ fn fragment_sources(
             | O::HasMoreResource
             | O::CappedResource
             | O::FailedMoreResource
-            | O::FailureMoreResource
             | O::PendingMoreResource
             | O::PendingMutation
             | O::FailedMutation => (0, Some(FragmentSources::default())),
