@@ -59,6 +59,7 @@ impl Drop for HostWake {
 /// Metadata published atomically alongside each revision so main never blocks on the worker.
 #[derive(Default)]
 struct PublishedMeta {
+    #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
     quiet: BTreeMap<u32, (f64, f64)>,
     shown_identity: Option<ShownIdentity>,
@@ -156,6 +157,7 @@ struct WorkerCore {
 }
 
 impl WorkerCore {
+    #[cfg(any(test, feature = "worker-haptics"))]
     fn publish_haptics(&mut self) {
         let mut cues = Vec::new();
         self.loaded.engine.take_haptics(|code| cues.push(code));
@@ -413,6 +415,7 @@ impl Engine for WorkerCore {
     fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
         // The worker polls work on every publication. An accepted turn with
         // only feedback has no revision or transport work to wake UIKit.
+        #[cfg(any(test, feature = "worker-haptics"))]
         self.publish_haptics();
         self.apply_pending_fixtures();
         self.advance_loader_clock();
@@ -1036,6 +1039,7 @@ pub unsafe extern "C" fn exact_worker_set_wake(
 /// # Safety
 /// The worker session is live. The receiver may write to its context and
 /// must not reenter the session.
+#[cfg(any(test, feature = "worker-haptics"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_take_haptics(
     raw: *mut c_void,

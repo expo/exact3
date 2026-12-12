@@ -922,6 +922,7 @@ fn build_at(
             && dialogs.is_none()
             && selected_inputs.is_some();
         if worker_engine {
+            own.worker_haptics = haptic_commands;
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }

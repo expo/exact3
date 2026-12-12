@@ -1014,7 +1014,9 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         development: false,
         reference: false,
     };
-    let command = core_product::command(&out.work, options, ("rust", "session"), &None).unwrap();
+    let core_product = core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
+    let command =
+        core_product::command(&out.work, options, ("rust", "session"), &core_product).unwrap();
     let core = out.work.join("rust-core");
     snapshot_launched(&command, &super::root(), &core, &core);
 

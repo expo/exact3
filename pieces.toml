@@ -415,6 +415,7 @@ grow = [
   [47, "Publish committed worker cues and wake the host on turns without revisions (LLP 1250.001 D3)."],
   [2, "Reuse the haptic engine after an idle timeout (LLP 1226.002 D3.1)."],
   [6, "Share session feedback and defer hardware checks until the first cue (LLP 1226.002 D3.1)."],
+  [-15, "Select the worker cue mailbox only for haptic actions and pass the product to its archive recipe (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

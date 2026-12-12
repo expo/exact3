@@ -252,6 +252,30 @@ mod tests {
     }
 
     #[test]
+    fn worker_haptic_mailbox_follows_the_selected_actions() {
+        use super::super::{core_product, BuildAction, Options};
+        let out = tempfile::tempdir().unwrap();
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let mut product =
+            core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
+        for needed in [false, true] {
+            product.worker_haptics = needed;
+            for piece in ["shown", "inputs"] {
+                let (_, args) =
+                    core_product::command(out.path(), options, ("rust", piece), &product).unwrap();
+                assert_eq!(
+                    args.iter().any(|arg| arg == "--features=worker-haptics"),
+                    needed
+                );
+            }
+        }
+    }
+
+    #[test]
     fn seeded_haptic_links_follow_actions_gestures_and_patterns() {
         let link = |config: &Patterns, actions: Option<&str>, native| {
             let (mut header, mut swift, mut sources) = (String::new(), String::new(), Vec::new());

@@ -366,16 +366,7 @@ fn only_a_core_product_trades_its_registry_for_generated_links() {
     let plan = contract::compile_path_mapped(&source).unwrap().0;
     for own in [None, Some(Own::Seed), Some(Own::Core)] {
         let (mut header, mut registry) = ("header".to_owned(), "registry".to_owned());
-        let mut selected = Selected {
-            own,
-            observed: false,
-            stress_lab: false,
-            images: false,
-            worlds: false,
-            gestures: false,
-            ibex_carrier: false,
-            links: None,
-        };
+        let mut selected = Selected::of(&own.map_or(BuildAction::Link, BuildAction::LinkOwn));
         selected
             .register(
                 &plan,

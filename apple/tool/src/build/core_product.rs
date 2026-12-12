@@ -51,6 +51,7 @@ pub(super) struct Selected {
     worlds: bool,
     gestures: bool,
     ibex_carrier: bool,
+    pub(super) worker_haptics: bool,
     links: Option<String>,
 }
 
@@ -168,6 +169,7 @@ impl Selected {
             worlds: false,
             gestures: false,
             ibex_carrier: false,
+            worker_haptics: false,
             links: None,
         }
     }
@@ -378,18 +380,14 @@ impl Selected {
     ) -> Result<PathBuf> {
         match self.own {
             Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece)),
-            Some(own) => archive(
-                out,
-                options,
-                (catalogue, piece),
-                self.images,
-                self.worlds,
-                own == Own::Tier2,
-                self.gestures,
-                self.ibex_carrier,
-                self.has_tier2_stress_lab(),
-                &self.links,
-            ),
+            Some(_) => {
+                let (_, library) = admit(options.development, catalogue, piece)?;
+                let (cargo, args) = command(out, options, (catalogue, piece), self)?;
+                let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+                artifact_archive(&messages, library).ok_or_else(|| {
+                    Failure::Internal(format!("Cargo reported no {library} archive"))
+                })
+            }
             None => Ok(prebuilt.join(format!(
                 "{catalogue}/{target}/release/libexact_apple_{piece}.a"
             ))),
@@ -699,64 +697,11 @@ fn dynamic_archive(
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
-/// The session's archive for one product, built in the product's own directory: with
-/// `links`, the core selected for them; with none, the current engine, as the catalogue
-/// builds it.
-#[allow(clippy::too_many_arguments)]
-fn archive(
-    out: &Path,
-    options: Options,
-    selected: (&str, &str),
-    images: bool,
-    worlds: bool,
-    tier2: bool,
-    gestures: bool,
-    ibex_carrier: bool,
-    tier2_stress_lab: bool,
-    links: &Option<String>,
-) -> Result<PathBuf> {
-    let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command_with_options(
-        out,
-        options,
-        selected,
-        images,
-        worlds,
-        tier2,
-        gestures,
-        ibex_carrier,
-        tier2_stress_lab,
-        links,
-    )?;
-    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
-    artifact_archive(&messages, library)
-        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
-}
-
-#[cfg(test)]
 pub(super) fn command(
     out: &Path,
     options: Options,
-    selected: (&str, &str),
-    links: &Option<String>,
-) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_options(
-        out, options, selected, false, false, false, false, false, false, links,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn command_with_options(
-    out: &Path,
-    options: Options,
     (catalogue, piece): (&str, &str),
-    images: bool,
-    worlds: bool,
-    tier2: bool,
-    gestures: bool,
-    ibex_carrier: bool,
-    tier2_stress_lab: bool,
-    links: &Option<String>,
+    product: &Selected,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
     let text = |path: PathBuf| {
@@ -764,7 +709,7 @@ fn command_with_options(
             .into_string()
             .map_err(|_| "the core product's output path is not UTF-8")
     };
-    let generated = match links {
+    let generated = match &product.links {
         Some(links) => {
             let generated = out.join("core-links.rs");
             fs::write(&generated, links).map_err(|e| e.to_string())?;
@@ -772,21 +717,28 @@ fn command_with_options(
         }
         None => None,
     };
-    let directory = out.join(if tier2 { DIRECTORY_TIER2 } else { DIRECTORY });
+    let directory = out.join(if product.is_tier2() {
+        DIRECTORY_TIER2
+    } else {
+        DIRECTORY
+    });
     let mut args = recipe_with_options(
         &text(directory.clone())?,
         catalogue::target(options.simulator),
         options.development,
         catalogue,
         piece,
-        images,
-        worlds,
-        tier2,
-        gestures,
-        ibex_carrier,
-        tier2_stress_lab,
+        product.images,
+        product.worlds,
+        product.is_tier2(),
+        product.gestures,
+        product.ibex_carrier,
+        product.has_tier2_stress_lab(),
         generated.as_deref(),
     );
+    if product.worker_haptics {
+        args.push("--features=worker-haptics".into());
+    }
     Ok((
         catalogue::device_cargo(&root(), &directory, &mut args)?,
         args,
