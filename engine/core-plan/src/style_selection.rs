@@ -221,12 +221,17 @@ impl OffsetBases {
         let Some(parent) = node.parent else {
             return false;
         };
-        let relative = node.bindings.iter().map(|id| p.binding(id)).any(|b| {
-            b.kind == BindingKind::Style
-                && b.id == crate::vocab::StyleId::PositionType as u16
-                && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("relative"))
-        });
-        relative
+        let position = node
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(|b| {
+                b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::PositionType as u16
+            })
+            .last();
+        position
+            .and_then(|b| crate::literal_value(p, &b))
+            .is_some_and(|v| v.as_str() == Some("relative"))
             && *self
                 .0
                 .entry(parent)

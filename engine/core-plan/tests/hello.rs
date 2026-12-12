@@ -370,73 +370,8 @@ fn a_button_box_centres_its_content_and_fits_it() {
     assert!(keys(computed).is_empty(), "{:?}", keys(computed));
 }
 
-#[test]
-fn relative_percent_offset_requires_a_definite_immediate_parent_height() {
-    let source = r#"component App:
-  state tall = false
-  view:
-    view height=(tall ? 80 : 40):
-      view position="relative" top=(tall ? "50%" : "25%") height=8
-"#;
-    let missing = |source: &str| admit(&compile(source)).unwrap().missing;
-    for candidate in [
-        source.replace("height=(tall ? 80 : 40)", ""),
-        source.replace("80 : 40", r#""auto" : "40px""#),
-        source.replace("80 : 40", r#""50%" : "40px""#),
-        source.replace("view position", "view:\n        view position"),
-        source.replace("view height=", "view display=\"grid\" height="),
-        source.replace(
-            "view height=",
-            "view display=(tall ? \"flex\" : \"block\") height=",
-        ),
-        source
-            .replace(
-                "    view height=",
-                "    column:\n      view flex-basis=\"50%\" height=",
-            )
-            .replace("      view position", "        view position"),
-        source.replace("(tall ? 80 : 40)", "(tall ? 80 : 40) + 1"),
-    ] {
-        let gaps = missing(&candidate);
-        assert_eq!(
-            gaps.get("layout.positioned-percent-block-offset"),
-            Some(&1),
-            "{candidate}: {gaps:?}"
-        );
-    }
-    for height in ["80 : 40", r#""80px" : "0px""#] {
-        let gaps = missing(&source.replace("80 : 40", height));
-        assert!(gaps.is_empty(), "{height}: {gaps:?}");
-    }
-    for control in [
-        source.replace("(tall ? 80 : 40)", "40"),
-        source.replace(r#"position="relative""#, r#"position="static""#),
-        source.replace(r#""50%" : "25%""#, "20 : 10"),
-    ] {
-        let admission = admit(&compile(&control)).unwrap();
-        assert!(
-            admission.missing.is_empty(),
-            "{control}: {:?}",
-            admission.missing
-        );
-        assert!(
-            !exact_core_plan::needs_offset_bases(&admission.used),
-            "{control}"
-        );
-    }
-    let without = exact_core_plan::Links {
-        property_mask: exact_core_link::DYNAMIC.property_mask & !exact_core_plan::OFFSET_BASES,
-        ..exact_core_link::DYNAMIC
-    };
-    assert_eq!(
-        without
-            .admit(&compile(source))
-            .unwrap()
-            .missing
-            .get("layout.positioned-percent-block-offset"),
-        Some(&1)
-    );
-}
+#[path = "hello/relative_percent_offset.rs"]
+mod relative_percent_offset;
 
 /// An absolutely positioned box is out of flow and placed at its insets in its
 /// containing block: the nearest positioned ancestor's padding box, or the viewport.
