@@ -392,6 +392,18 @@ impl<const SELECT: u32> Session<true, SELECT> {
         self.state.as_ref()?.data.as_ref()?.target(cap)
     }
 
+    /// Resolve the source and any single resource in the issuing session.
+    /// A later design publication can number its strings differently.
+    pub fn work_source(&self, target: crate::WorkTarget) -> (&str, Option<usize>) {
+        use crate::WorkTarget;
+        let (source, resource) = match target {
+            WorkTarget::Resource(index) => (self.plan.resources[index].source, Some(index)),
+            WorkTarget::Member { family, .. } => (self.plan.resources[family].source, None),
+            WorkTarget::Mutation { source, .. } => (source, None),
+        };
+        (self.plan.str(source), resource)
+    }
+
     pub fn is_http(&self, cap: Capability) -> bool {
         let data = self.state.as_ref().and_then(|state| state.data.as_ref());
         data.zip(self.work_target(cap))

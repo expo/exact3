@@ -240,7 +240,9 @@ component App
       if failed(save)
         text "Error!" testId="err"
 "#;
-    let plan = contract::compile(src).unwrap();
+    let mut plan = contract::compile(src).unwrap();
+    let spare = plan.strings.len();
+    plan.strings.push("spare");
     let mut engine = CoreEngine::new(&plan, 4, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let r0 = engine.take_revision().unwrap().unwrap();
@@ -252,6 +254,21 @@ component App
     let work = engine.take_work();
     assert_eq!(work.len(), 1);
     let cap = &work[0].capability;
+    // The pending send still names its source in the session's string table.
+    let mut edited = plan.clone();
+    let old = plan.sources[0].name;
+    edited.strings.set(spare, plan.str(old));
+    edited.strings.set(old.0 as usize, "spare");
+    edited.sources[0].name = exact_plan::StrId(spare as u32);
+    let mut reader = exact_plan::bytes::Reader::new(&plan.code);
+    while !reader.is_empty() {
+        let pc = reader.position();
+        let (op, _) = exact_core_eval::instruction(&mut reader).unwrap();
+        if op == exact_plan::Opcode::Send {
+            edited.code.to_mut()[pc + 5..pc + 9].copy_from_slice(&(spare as u32).to_le_bytes());
+        }
+    }
+    engine.replace_design_plan(&edited.encode()).unwrap();
     let before = engine.canonical(Default::default()).bytes;
     assert_eq!(
         engine.deliver(
