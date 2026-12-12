@@ -1,0 +1,13 @@
+check = "cargo test -p exact-android --test defect_capability_door -- --nocapture"
+hourly_seconds = 3.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "linux"
+
+package = "exact-android"
+
+paths = ["android/hybrid", "apps/notes"]
+
+reason = "Verify Android hybrid stale HTTP/flight capability doors and transactional refusal of covered or stale inputs, refusing seeded regressions."
