@@ -371,6 +371,17 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     let d = &plan.derives[id as usize];
+    // A direct Boolean alias retains the condition identity of its source.
+    // Expanding an alias follows one edge, even when the source is a cached derive.
+    if scope.dimension_strings
+        && plan.type_(d.ty).kind == TypeKind::Bool
+        && matches!(
+            crate::bindings::stops::direct_read(plan, d.body),
+            Some((Opcode::LoadSlot | Opcode::LoadDerive, _))
+        )
+    {
+        return Ok(None);
+    }
     let js = crate::derive::call(plan, id, scope)?;
     if facts
         .derive_traps

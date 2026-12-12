@@ -158,6 +158,7 @@ grow = [
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
   [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
+  [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
 ]
 
 [[piece]]
