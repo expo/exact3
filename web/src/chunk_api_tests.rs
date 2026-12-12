@@ -141,7 +141,7 @@ fn seeded_csp_forbids_unsafe_eval_blob_and_header_injection() {
     let plain = build_document_csp(&[digest], ChunkCapabilities::default()).unwrap();
     assert_eq!(
         plain,
-        format!("script-src 'self' 'sha256-{digest}'; worker-src 'none'")
+        format!("script-src 'self' 'sha256-{digest}'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
     );
     assert!(!plain.contains("unsafe-eval"));
     assert!(!plain.contains("unsafe-inline"));
@@ -176,7 +176,7 @@ fn seeded_csp_forbids_unsafe_eval_blob_and_header_injection() {
     .unwrap();
     assert_eq!(
         data_app,
-        format!("script-src 'self' 'sha256-{digest}' 'wasm-unsafe-eval'; worker-src blob:")
+        format!("script-src 'self' 'sha256-{digest}' 'wasm-unsafe-eval'; worker-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
     );
     let script_directive = data_app.split(';').next().unwrap();
     assert!(!script_directive.contains("blob:"));
@@ -197,7 +197,7 @@ fn seeded_csp_forbids_unsafe_eval_blob_and_header_injection() {
     assert_eq!(
         with_grants,
         format!(
-            "script-src 'self' 'sha256-{digest}'; worker-src blob:; connect-src 'self' https://api.notes.example wss://sync.notes.example"
+            "script-src 'self' 'sha256-{digest}'; worker-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; connect-src 'self' https://api.notes.example wss://sync.notes.example"
         )
     );
     for bad_origin in [
@@ -223,7 +223,7 @@ fn seeded_csp_v2_handles_zero_script_hashed_styles_and_strict_frame_origins() {
     let static_page = build_document_csp_v2(&DocumentCspPolicy::default()).unwrap();
     assert_eq!(
         static_page,
-        "script-src 'none'; style-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'"
+        "script-src 'none'; style-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
     );
 
     let streamed = build_document_csp_v2(&DocumentCspPolicy {

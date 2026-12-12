@@ -95,10 +95,8 @@ pub fn paint(view: &View<'_>) -> Painted {
         ink: INK,
         alpha: 255,
     };
-    for root in view.snapshot.all_reading_order() {
-        if view.snapshot.parent(root).is_none() {
-            node(view, &mut out, root, whole, false);
-        }
+    for &root in view.snapshot.roots() {
+        node(view, &mut out, root, whole, false);
     }
     for dialog in open_dialogs(view) {
         let Some(record) = view.snapshot.item(dialog).map(|item| item.node) else {

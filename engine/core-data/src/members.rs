@@ -21,7 +21,6 @@ pub(super) struct Live {
     keys: BTreeMap<String, usize>,
     by_id: Vec<Option<Member>>,
     ordinals: Vec<usize>,
-    free: BTreeSet<usize>,
     pending: usize,
     stale: usize,
     failed: BTreeMap<usize, Failure>,
@@ -263,7 +262,11 @@ impl Family {
         if let Some(reply) = prior {
             live.install_reply(reply.clone());
         }
-        let mut seen = BTreeSet::new();
+        // Only holes from the previous turn can be reused, in ascending order.
+        let mut free = (0..self.live.by_id.len()).filter(|&i| self.live.by_id[i].is_none());
+        for member in live.by_id.iter_mut().flatten() {
+            member.positions.clear();
+        }
         let mut calls = BTreeMap::new();
         let mut cancel = Vec::new();
         live.order.clear();
@@ -295,7 +298,7 @@ impl Family {
             let id = match live.keys.get(&key) {
                 Some(&id) => id,
                 None => {
-                    let id = live.free.pop_first().unwrap_or(live.by_id.len());
+                    let id = free.next().unwrap_or(live.by_id.len());
                     let member = Some(Member {
                         asked: Asked::default(),
                         value: self.initial.clone(),
@@ -312,13 +315,11 @@ impl Family {
                 }
             };
             live.order.push(id);
-            if !seen.insert(id) {
-                live.member_mut(id).positions.push(i);
+            let member = live.member_mut(id);
+            member.positions.push(i);
+            if member.positions.len() > 1 {
                 continue;
             }
-            let member = live.member_mut(id);
-            member.positions.clear();
-            member.positions.push(i);
             // Keep the list and keys' reads apart until every element has its key.
             if let Some(reads) = self.join_reads(scope) {
                 core::mem::swap(reads, &mut argument_reads);
@@ -383,18 +384,19 @@ impl Family {
             }
             reads.append(&mut argument_reads);
         }
-        let removed = live
-            .keys
-            .iter()
-            .filter(|(_, id)| !seen.contains(id))
-            .map(|(key, &id)| (key.clone(), id))
-            .collect::<Vec<_>>();
-        for (key, id) in removed {
-            live.keys.remove(&key);
-            if let Some(cap) = live.by_id[id].take().and_then(|member| member.asked.active) {
+        live.keys.retain(|_, &mut id| {
+            let slot = &mut live.by_id[id];
+            if slot.as_ref().is_some_and(|m| !m.positions.is_empty()) {
+                return true;
+            }
+            if let Some(cap) = slot.take().and_then(|member| member.asked.active) {
                 cancel.push(cap);
             }
-            live.free.insert(id);
+            false
+        });
+        // Keep the stable ordinals, but do not copy vacant trailing rows on each edit.
+        while live.by_id.last().is_some_and(Option::is_none) {
+            live.by_id.pop();
         }
         let order_changed = live.order != self.live.order;
         let values_changed = prior.is_some_and(Land::changed)

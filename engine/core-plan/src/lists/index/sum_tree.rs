@@ -94,9 +94,9 @@ impl SumTree {
             .ok_or(IndexError::CapacityOverflow)
     }
 
-    fn new(rows: &[RowHeight]) -> Result<Self, IndexError> {
-        let capacity = Self::capacity(rows.len())?;
-        let mut tree = Self {
+    fn empty(len: usize) -> Result<Self, IndexError> {
+        let capacity = Self::capacity(len)?;
+        Ok(Self {
             sums: vec![0.0; capacity].into(),
             measured: vec![u64::MAX; capacity].into(),
             base: capacity / 2,
@@ -105,7 +105,11 @@ impl SumTree {
             zeros: 0,
             #[cfg(test)]
             visits: std::cell::Cell::new(0),
-        };
+        })
+    }
+
+    fn new(rows: &[RowHeight]) -> Result<Self, IndexError> {
+        let mut tree = Self::empty(rows.len())?;
         tree.fill(rows);
         if !tree.total().is_finite() {
             return Err(IndexError::ExtentOverflow);
@@ -113,55 +117,39 @@ impl SumTree {
         Ok(tree)
     }
 
-    /// Re-center or grow capacity so both `head > 0` and `head + len < base`.
-    fn ensure_room(&mut self, front: bool) -> Result<(), IndexError> {
-        let need_grow = if front {
-            self.head == 0
+    fn push(
+        &mut self,
+        row: RowHeight,
+        front: bool,
+        journal: Option<&mut Journal>,
+    ) -> Result<(), IndexError> {
+        if (front && self.head == 0) || (!front && self.head + self.len == self.base) {
+            // Keep the old tree for exact rollback. Recentring can change sum rounding.
+            let mut next = Self::empty(self.len + 2)?;
+            next.len = self.len;
+            next.zeros = self.zeros;
+            next.head = (next.base - self.len) / 2;
+            let from = self.base + self.head;
+            let to = next.base + next.head;
+            next.sums[to..to + self.len].copy_from_slice(&self.sums[from..from + self.len]);
+            next.measured[to..to + self.len].copy_from_slice(&self.measured[from..from + self.len]);
+            next.rebuild();
+            let old = core::mem::replace(self, next);
+            if let Some(journal) = journal {
+                journal.undo.push(Undo::Tree(Box::new(old)));
+            }
+        }
+        let raw = if front {
+            self.head - 1
         } else {
-            self.head + self.len == self.base
+            self.head + self.len
         };
-        if !need_grow {
-            return Ok(());
-        }
-        let min_slots = (self.len + 2).max(2);
-        let new_cap = Self::capacity(min_slots)?;
-        let new_base = new_cap / 2;
-        let new_head = (new_base - self.len) / 2;
-        let mut sums = vec![0.0; new_cap];
-        let mut measured = vec![u64::MAX; new_cap];
-        sums[new_base + new_head..new_base + new_head + self.len]
-            .copy_from_slice(&self.sums[self.base + self.head..self.base + self.head + self.len]);
-        measured[new_base + new_head..new_base + new_head + self.len].copy_from_slice(
-            &self.measured[self.base + self.head..self.base + self.head + self.len],
-        );
-        for node in (1..new_base).rev() {
-            sums[node] = sums[node * 2] + sums[node * 2 + 1];
-            measured[node] = measured[node * 2].min(measured[node * 2 + 1]);
-        }
-        self.sums = sums.into();
-        self.measured = measured.into();
-        self.base = new_base;
-        self.head = new_head;
-        Ok(())
-    }
-
-    fn push_back(&mut self, row: RowHeight) -> Result<(), IndexError> {
-        self.ensure_room(false)?;
-        let raw = self.head + self.len;
         self.set_raw(raw, row.height, false)?;
         self.set_epoch_raw(raw, row.measured_epoch.unwrap_or(0));
         self.zeros += usize::from(row.height == 0.0);
-        self.len += 1;
-        Ok(())
-    }
-
-    fn push_front(&mut self, row: RowHeight) -> Result<(), IndexError> {
-        self.ensure_room(true)?;
-        let raw = self.head - 1;
-        self.set_raw(raw, row.height, false)?;
-        self.set_epoch_raw(raw, row.measured_epoch.unwrap_or(0));
-        self.zeros += usize::from(row.height == 0.0);
-        self.head = raw;
+        if front {
+            self.head = raw;
+        }
         self.len += 1;
         Ok(())
     }
@@ -216,11 +204,15 @@ impl SumTree {
             self.measured[slot] = row.measured_epoch.unwrap_or(0);
             self.zeros += usize::from(row.height == 0.0);
         }
-        for node in (1..base).rev() {
+        self.len = rows.len();
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        for node in (1..self.base).rev() {
             self.sums[node] = self.sums[node * 2] + self.sums[node * 2 + 1];
             self.measured[node] = self.measured[node * 2].min(self.measured[node * 2 + 1]);
         }
-        self.len = rows.len();
     }
 
     fn total(&self) -> f64 {
