@@ -53,21 +53,28 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
     p.node(id).bindings.iter().map(|b| p.binding(b))
 }
 
+// Keep the inset test inside the selected list paths in release products.
+#[inline(always)]
 fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
+    use crate::code::{Scan, Value as Literal};
+    use StyleId::{ColumnGap, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, RowGap};
     if b.kind != BindingKind::Style || !b.written {
         return false;
     }
-    let Some(style) = StyleId::from_bit(u32::from(b.id)) else {
-        return false;
+    let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
+        Some(PaddingLeft | PaddingRight) => true,
+        Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
+        _ => return false,
     };
-    let name = style.name();
-    (name.starts_with("padding_") || matches!(name, "row_gap" | "column_gap"))
-        && !crate::literal_value(p, b).is_some_and(|v| {
-            v.as_number() == Some(0.)
-                || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                || matches!(style, StyleId::PaddingLeft | StyleId::PaddingRight)
-                    && v.as_str() == Some("0%")
-        })
+    match Scan::default().literal(p.code(b.expr)) {
+        Ok(Literal::Number(n)) => n != 0.,
+        Ok(Literal::Str(id)) => match p.str(id) {
+            "0" | "0px" | "normal" => false,
+            "0%" => !horizontal_padding,
+            _ => true,
+        },
+        _ => true,
+    }
 }
 
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
