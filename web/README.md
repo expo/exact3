@@ -397,6 +397,12 @@ an `aria-hidden` subtree. Disabled and unrendered controls follow the
 browser's native focus rules. The browser also controls scrolling and the
 focus ring.
 
+`selectText(id)` uses the same mount and keyed row lookup as `focus(id)`.
+Call it from a focus action to select the current contents of an input or
+textarea once. A later click can position the caret. For decimal editing
+in browsers that limit selection on number inputs, use `type="text"` with
+`inputmode="decimal"` and parse the entered text in the app.
+
 `blur()` releases the current focus inside the mount, and `blur(id)`
 releases it if the active element has that id. Focus, blur and dialog
 commands run in source order in the accepted turn's task. Native focus and

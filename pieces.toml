@@ -147,6 +147,7 @@ grow = [
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
   [10, "Deliver image errors without linking the playback runtime."],
+  [21, "Share focus target resolution and committed command ordering with selectText."],
 ]
 
 [[piece]]
