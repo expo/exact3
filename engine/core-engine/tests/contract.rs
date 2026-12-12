@@ -193,6 +193,40 @@ fn host_cold_route_refusal_keeps_the_session_unopened() {
 }
 
 #[test]
+fn display_length_guard_reflows_siblings_when_a_list_empties_and_refills() {
+    use exact_engine_api::Event;
+    let plan = contract::compile(
+        r#"component App:
+  state items = [1]
+  action toggle:
+    items = (items.length == 0 ? [1] : [])
+  view:
+    column:
+      view height=24 display=(items.length > 0 ? "flex" : "none")
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let check = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot, y| {
+        let ack = received(engine, scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.tables().roots[0];
+        let button = scene.item(root).unwrap().children[1];
+        assert_eq!(scene.item(button).unwrap().node.y, y);
+        button
+    };
+    let button = check(&mut engine, &mut scene, 24.);
+    for y in [0., 24.] {
+        assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(check(&mut engine, &mut scene, y), button);
+    }
+}
+
+#[test]
 fn host_bounded_input_drains_in_order_without_effects() {
     use exact_engine_api::{Answered, Deadlines, Event, Question};
     let plan = hello();

@@ -13,6 +13,21 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("button-frame", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    view\n      button \"Go\" press=go\n      button press=go appearance=\"none\"\n        text \"go\"\n", "      button press=go appearance=\"none\"\n        text \"go\"\n", ""),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
+    // Select both solvers so the missing guard is the only reason for refusal.
+    (
+        "display-length",
+        r#"component App:
+  state query = "a"
+  action toggle:
+    query = (query.length == 0 ? "a" : "")
+  view:
+    view display="grid":
+      view height=24 display=(query.length > 0 ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"
+"#,
+        "query.length > 0",
+        r#"query != """#,
+    ),
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
     ("routes", "routes nav\n  tab home \"/\" render=build\n\ncomponent App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a\n", "routes nav\n  tab home \"/\" render=build\n\n", ""),
