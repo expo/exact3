@@ -198,39 +198,65 @@ final class WorldGamepads {
     let kind: Kind
   }
 
+  // A callback scheduled during installation may report a press that
+  // the initial read already saw. Mark just that prefix of the original
+  // queue, even if a second queue has started delivering newer input.
+  final class InitialRead: @unchecked Sendable {
+    private let key = DispatchSpecificKey<Bool>()
+
+    init(_ queue: DispatchQueue) { queue.setSpecific(key: key, value: true) }
+
+    func finish(on queue: DispatchQueue) {
+      queue.async { queue.setSpecific(key: self.key, value: nil) }
+    }
+
+    var current: Bool { DispatchQueue.getSpecific(key: key) == true }
+  }
+
   struct ButtonLevels {
-    private(set) var awaiting: UInt32 = 0
-    private var unordered: UInt32 = 0
+    enum Change { case none, edge, pair }
+    private var awaiting: UInt32 = 0
+    private var unmatched: [UInt8: Int] = [:]
+    private var observed: [UInt8: (read: InitialRead, down: Bool)] = [:]
     private(set) var held: UInt32 = 0
 
     mutating func listen(_ index: UInt8) {
       awaiting |= 1 << index
-      unordered &= ~(1 << index)
-    }
-
-    mutating func beginSample() -> Self {
-      awaiting = unordered
-      return self
+      unmatched[index] = nil
+      observed[index] = nil
     }
 
     mutating func update(
-      _ index: UInt8, down: Bool, initial: Bool = false, callback: Bool = false
-    ) -> Bool {
+      _ index: UInt8, down: Bool, initial: InitialRead? = nil, callback: Bool = false
+    ) -> Change {
       let bit = UInt32(1) << index
-      // Even a release that agrees with the old level supersedes a
-      // simultaneous read of the level from before the release.
-      if initial && awaiting & bit == 0 { return false }
-      awaiting &= ~bit
-      // Press callbacks alternate. A repeated level can mean that a release
-      // overtook its press across queues. Check subsequent changes against
-      // the live button until a sample corrects the imbalance.
-      guard down != (held & bit != 0) else {
-        if callback { unordered |= bit }
-        return false
+      let reading = awaiting & bit != 0
+      if let initial {
+        guard reading else { return .none }
+        observed[index] = (initial, down)
       }
-      if !callback { unordered &= ~bit }
+      awaiting &= ~bit
+      let changed = down != (held & bit != 0)
+      // Pressed callbacks alternate. Across queues, several releases can
+      // precede their presses. Pair each with the next opposite callback.
+      // A callback during the initial read establishes the level itself.
+      if callback && !reading {
+        if let prior = observed[index], prior.read.current {
+          observed[index] = nil
+          if prior.down == down { return .none }
+        }
+        if !changed {
+          unmatched[index, default: 0] += 1
+          return .none
+        }
+        if let count = unmatched[index], count > 0 {
+          unmatched[index] = count - 1
+          return .pair
+        }
+      }
+      guard changed else { return .none }
       held ^= bit
-      return true
+      return .edge
     }
   }
 
@@ -259,28 +285,30 @@ final class WorldGamepads {
 
     func capture(
       _ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil,
-      on queue: DispatchQueue? = nil, initial: Bool = false
+      on queue: DispatchQueue? = nil, initial: InitialRead? = nil
     ) {
       clock.lock.withLock {
         if let source, sources[index] !== source { return }
-        guard accepting, at >= activated,
-          buttons.update(index, down: down, initial: initial, callback: source != nil && !initial)
-        else { return }
+        guard accepting, at >= activated else { return }
+        let change = buttons.update(
+          index, down: down, initial: initial, callback: source != nil && initial == nil)
+        guard change != .none else { return }
         let stamp = clock.record(max(at, last), on: queue)
         last = stamp.at
-        if pending.count < 64 {
-          append(index, stamp)
-        } else if let i = changed.firstIndex(where: { $0.index == index }) {
-          // A second change returns to the level already in the queue.
-          changed.remove(at: i)
-        } else {
-          changed.append((index, stamp))
-        }
+        enqueue(index, down, stamp)
+        if change == .pair { enqueue(index, !down, stamp) }
       }
     }
 
-    private func append(_ index: UInt8, _ stamp: Stamp) {
-      pending.append(Edge(stamp: stamp, kind: .button(index, buttons.held & (1 << index) != 0)))
+    private func enqueue(_ index: UInt8, _ down: Bool, _ stamp: Stamp) {
+      if pending.count < 64 {
+        pending.append(Edge(stamp: stamp, kind: .button(index, down)))
+      } else if let i = changed.firstIndex(where: { $0.index == index }) {
+        // A second change returns to the level already in the queue.
+        changed.remove(at: i)
+      } else {
+        changed.append((index, stamp))
+      }
     }
 
     func close(cancel: Bool) {
@@ -290,14 +318,14 @@ final class WorldGamepads {
       }
     }
 
-    func beginSample() -> ButtonLevels { clock.lock.withLock { buttons.beginSample() } }
+    var held: UInt32 { clock.lock.withLock { buttons.held } }
 
     func consume() {
       clock.lock.withLock {
         pending.removeFirst()
         if accepting && !changed.isEmpty {
           let level = changed.removeFirst()
-          append(level.index, level.stamp)
+          enqueue(level.index, buttons.held & (1 << level.index) != 0, level.stamp)
         }
       }
     }
@@ -332,14 +360,11 @@ final class WorldGamepads {
     }
 
     func readButtons(_ now: TimeInterval) {
-      let previous = inbox.beginSample()
+      let held = inbox.held
       for (i, input) in buttons.enumerated() {
         guard let input else { continue }
         let down = input.isPressed
-        let bit = UInt32(1) << i
-        if previous.awaiting & bit != 0 {
-          inbox.capture(UInt8(i), down: down, at: now, initial: true)
-        } else if down != (previous.held & bit != 0) && edges?.owns(i) != true {
+        if down != (held & (1 << i) != 0) && edges?.owns(i) != true {
           inbox.capture(UInt8(i), down: down, at: now)
         }
       }
@@ -438,6 +463,9 @@ final class WorldGamepads {
     private func add(_ pad: Pad) {
       listeners.removeAll { $0.inbox == nil }
       listeners.append(Listener(inbox: pad.inbox))
+      guard let queue = pad.controller?.handlerQueue else { return }
+      let read = InitialRead(queue)
+      defer { read.finish(on: queue) }
       for (index, element) in pad.buttons.enumerated() {
         guard let button = element else { continue }
         let old = handlers[index]
@@ -462,7 +490,7 @@ final class WorldGamepads {
         let down = button.isPressed
         let now = ProcessInfo.processInfo.systemUptime
         for listener in joining {
-          listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: true)
+          listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: read)
         }
       }
     }

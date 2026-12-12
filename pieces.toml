@@ -424,6 +424,7 @@ grow = [
   [4, "Keep callbacks ordered when a temporary Apple queue changes before delivery (LLP 1226.002 D3)."],
   [22, "Reconcile button callbacks delivered out of order across Apple queues (LLP 1226.002 D3)."],
   [4, "Register temporary controller queues without sharing timestamps across queues (LLP 1226.002 D3)."],
+  [28, "Pair delayed controller callbacks per button and ignore an echo of the initial level (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
