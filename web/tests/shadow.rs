@@ -446,10 +446,20 @@ fn shadow_non_numeric_lengths_are_refused() {
 }
 
 #[test]
+fn backdrop_filter_publishes_in_both_profiles() {
+    let source = constant(FIRST)
+        .replace("box-shadow", "backdrop-filter")
+        .replace(FIRST, "blur(2px)");
+    for development in [false, true] {
+        let (_, result) = publish("backdrop", &source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    }
+}
+
+#[test]
 fn shadow_does_not_admit_other_paint_shapes() {
     for (attribute, value, row) in [
         ("filter", "blur(2px)", "filter"),
-        ("backdrop-filter", "blur(2px)", "backdrop_filter"),
         ("clip-path", "path('M 0 0 L 10 0 L 10 10 Z')", "clip_path"),
     ] {
         for development in [false, true] {

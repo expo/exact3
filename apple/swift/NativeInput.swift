@@ -2,6 +2,11 @@ import UIKit
 
 #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
   typealias NativeTarget = ShownTarget
+
+  // Every selected native event source uses the authority for this revision.
+  func publishShownInputs(_ snapshot: Snapshot, _ session: UnsafeMutableRawPointer?) {
+    if let session { snapshot.publishNativeInputs(session) }
+  }
 #else
   struct NativeTarget {
     var target: ExactSceneTarget

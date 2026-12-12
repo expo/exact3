@@ -62,8 +62,12 @@ fn slot_decoder(plan: &Plan, ty: TypesId) -> Option<String> {
         }
         TypeKind::List => {
             let inner = scalar_decoder(plan, row.elem?)?;
+            let bound = plan
+                .list_maximum(ty)
+                .map(|n| format!("v.length<={n}&&"))
+                .unwrap_or_default();
             Some(format!(
-                "(v=>Array.isArray(v)&&v.every(x=>{inner}(x)!==undefined)?v:undefined)"
+                "(v=>Array.isArray(v)&&{bound}v.every(x=>{inner}(x)!==undefined)?v:undefined)"
             ))
         }
         _ => None,

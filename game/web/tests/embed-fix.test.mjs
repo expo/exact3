@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'bun:test';
 
 const tick = async () => { for (let n = 0; n < 4; n++) await Promise.resolve(); };
-async function boundary(seed = '') {
+async function boundary(seed = '', port = {}, mountOptions = {}) {
   let source = (await readFile('game/web/embed.mjs', 'utf8')).replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('EMBED_COMMAND', "'commands'");
   const mutations = {
     worldRefusal: ['options.onRefused?.(String(reason));', 'report(reason);'],
@@ -16,15 +16,15 @@ async function boundary(seed = '') {
   if (mutations[seed]) { const [from, to] = mutations[seed]; assert(source.includes(from), `seed missing: ${seed}`); source = source.replace(from, to); }
   const publication = await Bun.file('game/web/plain.mjs').exists() ? (await import('../plain.mjs')).publication : undefined;
   const frames = [], records = [], errors = [], refused = [], sends = [], acknowledgements = [];
-  let receive, game, during;
-  const open = (_, options) => { receive = options.onPacket; options.signal.addEventListener('abort', () => sends.push('closed')); return Promise.resolve({ send: (...args) => { sends.push(args); return Promise.resolve(); } }); };
+  let receive, game, during, message;
+  const open = (_, options) => { receive = options.onPacket; message = options.onMessage; options.signal.addEventListener('abort', () => sends.push('closed')); return Promise.resolve({ send: (...args) => { sends.push(args); return Promise.resolve(); }, ...port }); };
   const publications = { choice: { option: 'U32' }, count: 'U32' };
   const mount = new Function('open', 'publications', 'publication', 'requestAnimationFrame', `${source}\nreturn mount;`)(open, publications, publication, callback => frames.push(callback));
-  game = mount({}, { onRecord: (record, sequence) => { during?.(); records.push([record, sequence]); }, onError: e => errors.push(e), onRefused: e => refused.push(e) });
+  game = mount({}, { ...mountOptions, onRecord: (record, sequence) => { during?.(); records.push([record, sequence]); }, onError: e => errors.push(e), onRefused: e => refused.push(e) });
   const packet = (rows = [], history = 1, complete = true) => receive(rows, () => acknowledgements.push(records.length), { history, complete });
   const frame = () => { frames.splice(0).forEach(fn => fn()); };
   await tick();
-  return { game, packet, frame, records, errors, refused, sends, acknowledgements, during: f => during = f };
+  return { game, packet, frame, records, errors, refused, sends, acknowledgements, message, during: f => during = f };
 }
 async function empty(seed) {
   const b = await boundary(seed); b.packet(); b.frame(); await tick();
@@ -76,3 +76,34 @@ async function postRefusal(seed) {
 }
 test('post returns a boolean and refusals never report world failure', () => postRefusal());
 test('seeded post refusal reported as world failure is refused', () => assert.rejects(postRefusal('worldRefusal'), /world failure/));
+
+test('an embedded world keeps named messages and live render scale on its own handle', async () => {
+  const sent = [], received = [];
+  let scale = 1;
+  const b = await boundary('', {
+    send(topic, payload) {
+      if (!['table', 'zoom'].includes(topic)) throw Error('unknown topic');
+      sent.push([topic, payload]);
+      return Promise.resolve(sent.length);
+    },
+    renderScale(next = {}) {
+      scale = next.renderScale ?? scale;
+      return Promise.resolve({ ratio: scale });
+    },
+  }, { onMessage: (topic, value) => received.push([topic, value]) });
+  await assert.rejects(b.game.send('table', {}), /not ready/);
+  b.packet(); b.frame();
+  assert.equal(await b.game.ready, true);
+  const row = { file: 'table', gain: 2 };
+  assert.deepEqual(await Promise.all([b.game.send('table', row), b.game.send('zoom', 0.5)]), [1, 2]);
+  assert.deepEqual(sent, [['table', row], ['zoom', 0.5]]);
+  await assert.rejects(b.game.send('unsupported', row), /unknown topic/);
+  assert.deepEqual(await b.game.renderScale({ renderScale: 0.75 }), { ratio: 0.75 });
+  assert.deepEqual(await b.game.renderScale(), { ratio: 0.75 });
+  b.message('edit', row);
+  b.game.close();
+  b.message('edit', 'late');
+  assert.deepEqual(received, [['edit', row]]);
+  await assert.rejects(b.game.send('zoom', 1), /closed/);
+  await assert.rejects(b.game.renderScale({ renderScale: 1 }), /closed/);
+});

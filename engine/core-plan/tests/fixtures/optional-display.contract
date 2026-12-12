@@ -1,0 +1,13 @@
+component App:
+  state fixed = none
+  action show:
+    fixed = some(24)
+  action hide:
+    fixed = none
+  view:
+    view:
+      view display=(match fixed { case some(h) => "flex", case none => "none" }) height=24:
+        text "Panel"
+      button "Show" press=show testId="show"
+      button "Hide" press=hide testId="hide"
+      text (match fixed { case some(h) => "shown", case none => "hidden" }) testId="status"

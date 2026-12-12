@@ -1,0 +1,49 @@
+use Box, Chain, Readout, frameOf, rightEdge, bottomEdge, ownerRaw, safeOf, insetsSaid, near, leftOf, rightOf, topOf, bottomOf, pt from "./facts.contract"
+
+// The `padding` screen (LLP 1123 C32, C36, D4, D9, D11). "At least 16, or the safe area": a row that takes the
+// container region's sides pads each by `max(16px, var(--exact-safe-area-inset-<side>))`, so its text keeps 16 points
+// from an edge with no band and the band's depth from one with a band, never both. Safe-area padding
+// (`-exact-safe-area-padding: 20px`) adds to the unsafe area inside a box: the box's own
+// observation is unchanged, its children are laid out 20 points in, clear of it, and a child that ignores the
+// container region extends to the box's padding edge and observes the 20. `auto` pads by the platform's default.
+
+component PaddingScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-padding-probe") as shape Chain
+  resource probe = exactGeometry("sa-padding-probe") as shape Box
+  resource row = exactGeometry("sa-padding-row") as shape Box
+  resource rowText = exactGeometry("sa-padding-row-text") as shape Box
+  resource padded = exactGeometry("sa-padding-padded") as shape Box
+  resource inner = exactGeometry("sa-padding-inner") as shape Box
+  resource taker = exactGeometry("sa-padding-taker") as shape Box
+  resource auto = exactGeometry("sa-padding-auto") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive textLeft = frameOf(rowText).x
+  derive textRight = allocation.width - rightEdge(rowText)
+  view
+    column navigationKey=routeKey navigationScroll="sa-padding-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-padding"
+      header
+        text "Padding" role="heading" aria-level=1
+      column id="sa-padding-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-padding-probe"
+      // The row stands on the route's sides, where it takes them; inside the list the list's inset would
+      // exact-accept lower-list-beside-fixed
+      row id="sa-padding-row" -exact-safe-area-ignore="container left right" padding-top=8 padding-bottom=8 padding-left="max(16px, var(--exact-safe-area-inset-left))" padding-right="max(16px, var(--exact-safe-area-inset-right))" background-color="-exact-secondary-background" testId="sa-padding-row"
+        text "At least 16 points from each side, or the safe area's depth." id="sa-padding-row-text" flex=1 testId="sa-padding-row-text"
+      scroll id="sa-padding-scroll" flex=1 min-height=0 testId="sa-padding-scroll"
+        column padding=16 gap=4
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-padding-raw")
+          Readout(label="The row's text from the screen's left and right", value=`${pt(textLeft)} ${pt(textRight)}`, expected=(native ? `${pt(max(16, leftOf(raw)))} ${pt(max(16, rightOf(raw)))}` : "16 16"), ok=(native ? near(textLeft, max(16, leftOf(raw))) and near(textRight, max(16, rightOf(raw))) : near(textLeft, 16) and near(textRight, 16)), testId="sa-padding-row")
+          column id="sa-padding-padded" -exact-safe-area-padding="20px" background-color="-exact-secondary-background" testId="sa-padding-padded"
+            column id="sa-padding-inner" padding=8 background-color="-exact-tertiary-background" testId="sa-padding-inner"
+              text "Laid out 20 points in, and observing 20 on each edge"
+            column id="sa-padding-taker" height=24 -exact-safe-area-ignore="container" background-color="-exact-tertiary-fill" testId="sa-padding-taker"
+          Readout(label="The padded box observes", value=insetsSaid(safeOf(padded)), expected=(native ? "0 0 0 0, its own padding not counted" : "unavailable on the web"), ok=(native ? near(topOf(safeOf(padded)), 0) and near(leftOf(safeOf(padded)), 0) : true), testId="sa-padding-own")
+          Readout(label="The child inside: its offset from the box, and what it observes", value=`${pt(frameOf(inner).x - frameOf(padded).x)} ${pt(frameOf(inner).y - frameOf(padded).y)}, ${insetsSaid(safeOf(inner))}`, expected=(native ? "20 20, and 0 0 0 0: laid out clear of the padding" : "0 0, as the web has no safe-area padding"), ok=(native ? near(frameOf(inner).x - frameOf(padded).x, 20) and near(frameOf(inner).y - frameOf(padded).y, 20) and near(topOf(safeOf(inner)), 0) and near(leftOf(safeOf(inner)), 0) : near(frameOf(inner).x - frameOf(padded).x, 0)), testId="sa-padding-inner")
+          Readout(label="The child that ignores: its left, right and bottom against the box's", value=`${pt(frameOf(taker).x - frameOf(padded).x)} ${pt(rightEdge(padded) - rightEdge(taker))} ${pt(bottomEdge(padded) - bottomEdge(taker))}`, expected=(native ? "0 0 0, reaching the box's padding edge" : ""), ok=(native ? near(frameOf(taker).x, frameOf(padded).x) and near(rightEdge(taker), rightEdge(padded)) and near(bottomEdge(taker), bottomEdge(padded)) : true), testId="sa-padding-taker")
+          column -exact-safe-area-padding="auto 0" background-color="-exact-secondary-background" testId="sa-padding-auto-box"
+            column id="sa-padding-auto" padding=8 testId="sa-padding-auto"
+              text "auto 0: the platform's default on the top and bottom"
+          Readout(label="Its child observes", value=insetsSaid(safeOf(auto)), expected=(native ? "the default on the top and bottom, 0 on the sides" : ""), ok=(native ? near(leftOf(safeOf(auto)), 0) and near(rightOf(safeOf(auto)), 0) and near(topOf(safeOf(auto)), bottomOf(safeOf(auto))) : true), testId="sa-padding-auto")
