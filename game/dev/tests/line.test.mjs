@@ -8,6 +8,7 @@
 // and a lock made fresh, whose other version `new` refuses before it leaves a game behind.
 import { afterAll, describe, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { stat, utimes } from 'node:fs/promises';
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BODIES, main as command, NAMES } from '../tool.mjs';
@@ -27,7 +28,7 @@ let made = 0;
 /** A scratch engine and a game on it, of this case alone. */
 function fresh(lock = copiedLock) {
   const at = join(root.dir, String(made++)), engine = scratchEngine(at);
-  return { at, engine, game: scaffold({ engine, dir: join(at, 'skiff'), lock }).dir };
+  return { at, engine, game: scaffold({ engine, dir: join(at, 'skiff'), lock, env: {} }).dir };
 }
 const edit = (file, from, to) => { const text = read(file); assert(text.includes(from), `${file} holds ${from}`); writeFileSync(file, text.replace(from, to)); };
 /** A crate the engine's lock names once and takes from a registry, with a version it does not name. */
@@ -248,7 +249,10 @@ describe('law 2: the engine line holds', () => {
     const lock = () => assert.fail('Cargo ran with a refused compiler wrapper');
     assert.throws(() => scaffold({ engine, dir, env, lock }), /fix: unset RUSTC_WRAPPER$/);
     assert(!existsSync(parent), 'new created a parent before checking Cargo');
+    const files = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].map(name => join(game, name));
+    for (const file of files) await utimes(file, 1, 1);
     await assert.rejects(main(['--dir', game, 'engine', 'a'.repeat(40)], { commands: BODIES, env, lock }), /fix: unset RUSTC_WRAPPER$/);
+    for (const file of files) assert.equal((await stat(file)).mtimeMs, 1000, `engine rewrote ${file}`);
   });
 
   test('seeded: one refusal names the conflicting variables and files with their fixes, never their values', () => {
