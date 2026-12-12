@@ -765,6 +765,18 @@ pub fn exec<V: Val, H: Host<V>>(
             )?;
             host.send(a0, ins.args[1], args);
         }
+        Opcode::MoreResource
+        | Opcode::RetryResource
+        | Opcode::HasMoreResource
+        | Opcode::CappedResource
+        | Opcode::PendingMoreResource
+        | Opcode::FailedMoreResource
+        | Opcode::FailureMoreResource => {
+            return Err(Trap::MissingCapability {
+                pc,
+                capability: "resource pagination",
+            })
+        }
         Opcode::Refresh => host.refresh(a0),
         Opcode::PendingResource | Opcode::FailedResource | Opcode::CurrentResource => {
             let flag = host.resource_flag(op, a0, pc)?;

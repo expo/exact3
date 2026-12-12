@@ -16,7 +16,9 @@ fn before(op: Opcode) -> &'static [u8] {
         | Le | Gt | Ge | Not | Jump | JumpIfFalse | JumpIfNone | Unwrap | Call | Pop
         | BindLocal | LoadLocal | DropLocal | Return | Refresh | PendingResource
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
-        | FailedMutation | FailureMutation | CurrentResource => &[],
+        | FailedMutation | FailureMutation | CurrentResource | HasMoreResource | CappedResource
+        | PendingMoreResource | FailedMoreResource | FailureMoreResource | MoreResource
+        | RetryResource => &[],
     }
 }
 
