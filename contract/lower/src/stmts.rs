@@ -122,13 +122,29 @@ impl Lowerer<'_> {
                 let count = args.len() + usize::from(activity);
                 asm.send(m, source, arguments(count, *span)?);
             }
-            Stmt::Refresh { target, .. } => {
-                let r = self.resources[root
+            Stmt::Refresh { target, .. }
+            | Stmt::More { target, .. }
+            | Stmt::Retry { target, .. } => {
+                let index = root
                     .resources
                     .iter()
                     .position(|r| &r.name == target)
-                    .unwrap()];
-                asm.refresh(r);
+                    .unwrap();
+                let r = self.resources[index];
+                if matches!(stmt, Stmt::Retry { .. }) && root.resources[index].pages.is_none() {
+                    let done = asm.label();
+                    asm.failed_resource(r)
+                        .jump_if_false(done)
+                        .refresh(r)
+                        .place(done);
+                } else {
+                    let op = match stmt {
+                        Stmt::More { .. } => Opcode::MoreResource,
+                        Stmt::Retry { .. } => Opcode::RetryResource,
+                        _ => Opcode::Refresh,
+                    };
+                    asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
+                }
             }
             // A call (LLP 1089 D8): its callee's statements, its parameters'
             // `let`s first, as a block of their own, whose locals drop before
@@ -487,7 +503,7 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
                     .iter()
                     .any(|arm| uses_write_id(&arm.body, site, shapes))
         }
-        Stmt::Refresh { .. } => false,
+        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
     })
 }
 

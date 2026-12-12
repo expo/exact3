@@ -94,7 +94,9 @@ fn commands(file: &File) -> Vec<(&str, &[Expr], Span)> {
                 Stmt::Let { .. }
                 | Stmt::Assign { .. }
                 | Stmt::Send { .. }
-                | Stmt::Refresh { .. } => {}
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }

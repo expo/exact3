@@ -626,6 +626,8 @@ pub struct ResourcePages {
     pub cursor_ty: TypeExpr,
     /// First parameter of `next`, bound to the reply.
     pub page: String,
+    /// Declaration ranges of the reply and optional cursor parameters.
+    pub params: Vec<Span>,
     /// Optional second parameter, bound to the cursor used for that request.
     pub prev: Option<String>,
     /// Returns the next token or `none` at the end of the sequence.

@@ -456,7 +456,9 @@ pub fn send_using(body: &[Stmt], name: &str, commands: bool) -> Option<Span> {
         | Stmt::Assign { .. }
         | Stmt::Command { .. }
         | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => None,
+        | Stmt::Refresh { .. }
+        | Stmt::More { .. }
+        | Stmt::Retry { .. } => None,
     })
 }
 

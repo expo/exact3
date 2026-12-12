@@ -425,6 +425,7 @@ pub(super) enum Form {
     Typed(TypesId),
     List(usize),
     EmptyItem,
+    Absent,
     Option(usize),
     Record(usize, usize),
     Number,

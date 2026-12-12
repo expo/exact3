@@ -474,6 +474,7 @@ impl Plan {
             };
             let resource = self.resource(row.resource);
             if previous.is_some_and(|id| id >= row.resource.0)
+                || host_owned_source(self.str(resource.source))
                 || !resource.each.is_empty()
                 || resource.keep
                 || resource.placeholder.is_some()

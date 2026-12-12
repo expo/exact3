@@ -212,7 +212,9 @@ fn assigned(body: &[Stmt], names: &BTreeSet<String>, out: &mut BTreeSet<*const E
             | Stmt::Assign { .. }
             | Stmt::Command { .. }
             | Stmt::Send { .. }
-            | Stmt::Refresh { .. } => {}
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

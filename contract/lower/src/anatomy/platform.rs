@@ -535,7 +535,7 @@ impl Cx<'_, '_> {
                     self.expr(&call, &held);
                 }
                 Stmt::Send { args, .. } => args.iter().for_each(|a| self.expr(a, &held)),
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,
                     then,

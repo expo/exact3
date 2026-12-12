@@ -555,9 +555,9 @@ impl BakedSession {
         let mut bake_warnings: Vec<String> = Vec::new();
         let mut settled = vec![false; n_res];
 
-        // Pre-populate each-over-list resources as empty lists (never baked).
+        // Per-member and cursor requests start at runtime.
         for (i, row) in plan.resources.iter().enumerate() {
-            if row.each.len != 0 {
+            if row.each.len != 0 || plan.pagination(exact_plan::ResourcesId(i as u32)).is_some() {
                 eval.resources[i] = Some(Value::list(Vec::new()));
                 settled[i] = true;
             }

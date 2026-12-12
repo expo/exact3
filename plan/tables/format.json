@@ -1670,7 +1670,7 @@
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
     },
     { "name": "MoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
-    { "name": "RetryResource", "operands": ["idx:resources"], "format_extension": "resource_pages", "allow_plain_resource": true },
+    { "name": "RetryResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "HasMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "CappedResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "PendingMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },

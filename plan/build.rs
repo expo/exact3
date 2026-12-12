@@ -68,8 +68,6 @@ struct Opcode {
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
-    #[serde(default)]
-    allow_plain_resource: bool,
 }
 
 #[derive(Deserialize)]
@@ -679,9 +677,7 @@ fn main() {
     let pages = schema
         .opcodes
         .iter()
-        .filter(|op| {
-            op.format_extension.as_deref() == Some("resource_pages") && !op.allow_plain_resource
-        })
+        .filter(|op| op.format_extension.as_deref() == Some("resource_pages"))
         .map(|op| format!("Opcode::{}", op.name))
         .collect::<Vec<_>>()
         .join(" | ");

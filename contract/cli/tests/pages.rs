@@ -1,0 +1,177 @@
+//! LLP 1262. Cursor scope, query identity and Format-7 admission.
+use exact_plan::{bytecode::instructions, Code, Opcode, Plan};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+const FEED: &str = r#"
+type Page = {
+  items: number[4],
+  after: string?,
+}
+type Query = {
+  term: string,
+  after: string?,
+}
+
+component App:
+  state term = "new"
+  state visible = true
+  state accept = true
+  resource feed = read(Query(term=term, after=cursor))
+    pages cursor: string
+    next (page, prev) => accept ? page.after : none
+    limit 3
+    when visible
+    as shape Page
+  derive rows = feed.map(p => p.items).flat()
+  derive tail = hasMore(feed) && !pendingMore(feed) && !failedMore(feed) && !capped(feed)
+  derive error = failureMore(feed)
+  action advance:
+    more feed
+  action again:
+    retry feed
+  view:
+    text rows.length.toString()
+"#;
+
+fn ops(plan: &Plan, code: Code) -> Vec<(Opcode, u64)> {
+    instructions(plan.code(code))
+        .map(|ins| {
+            let ins = ins.unwrap();
+            (ins.op, ins.args[0])
+        })
+        .collect()
+}
+
+#[test]
+fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_parameters() {
+    let plan = contract::compile(FEED).unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let [page] = plan.resource_pages.as_slice() else {
+        panic!("expected a single page description")
+    };
+    let resource = plan.resource(page.resource);
+    assert_eq!(page.max_pages, 3);
+    assert_eq!(plan.list_maximum(resource.ty).unwrap().get(), 3);
+    assert_eq!(
+        ops(&plan, page.query_key_expr),
+        [
+            (Opcode::LoadSlot, 0),
+            (Opcode::LoadSlot, 1),
+            (Opcode::LoadSlot, 2),
+            (Opcode::List, 3),
+            (Opcode::Return, 0),
+        ]
+    );
+    let arg = plan.arg(resource.args.iter().next().unwrap());
+    assert!(ops(&plan, arg.expr).contains(&(Opcode::LoadParam, 0)));
+    assert!(ops(&plan, page.next_expr).contains(&(Opcode::LoadParam, 0)));
+    for (action, expected) in plan
+        .actions
+        .iter()
+        .zip([Opcode::MoreResource, Opcode::RetryResource])
+    {
+        assert_eq!(
+            ops(&plan, action.body),
+            [(expected, 0), (Opcode::Return, 0)]
+        );
+    }
+    let derives = plan
+        .derives
+        .iter()
+        .flat_map(|d| ops(&plan, d.body))
+        .collect::<Vec<_>>();
+    for op in [
+        Opcode::HasMoreResource,
+        Opcode::CappedResource,
+        Opcode::PendingMoreResource,
+        Opcode::FailedMoreResource,
+        Opcode::FailureMoreResource,
+    ] {
+        assert!(derives.contains(&(op, 0)), "{op:?}");
+    }
+    assert!(contract_lower::termination::plan_warnings(&plan).is_empty());
+}
+
+#[test]
+fn page_limit_bounds_list_work() {
+    let src = FEED.replace(
+        "feed.map(p => p.items).flat()",
+        "feed.map(p => p.items.length)",
+    );
+    for (limit, refused) in [(3, false), (70000, true)] {
+        let p = contract::compile(&src.replace("limit 3", &format!("limit {limit}"))).unwrap();
+        let warnings = contract_lower::termination::plan_warnings(&p);
+        assert_eq!(
+            warnings.iter().any(|w| w.id == "lower-termination-bound"),
+            refused,
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_plans_keep_their_wire_image() {
+    let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
+    let plan = contract::compile_path(&hello).unwrap();
+    assert!(plan.resource_pages.is_empty());
+    let bytes = plan.encode();
+    assert_eq!(bytes.len(), 257);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "7aadab3ed6e545cfe7a014e30a1d770828166459ed4bb776ed27ccb9b114d5e4"
+    );
+}
+
+#[test]
+fn plain_retry_is_a_failure_guarded_refresh_with_no_extension() {
+    let p = contract::compile("component App:\n  resource r = fetch() as shape string\n  action again:\n    retry r\n  view:\n    text r\n").unwrap();
+    let p = Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&p.encode()).unwrap();
+    let body = ops(&p, p.actions[0].body);
+    assert!(matches!(
+        body.as_slice(),
+        [
+            (Opcode::FailedResource, 0),
+            (Opcode::JumpIfFalse, _),
+            (Opcode::Refresh, 0),
+            (Opcode::Return, 0)
+        ]
+    ));
+}
+
+#[test]
+fn account_reads_inside_next_scope_the_whole_chain() {
+    let source = FEED
+        .replace(
+            "  state accept = true",
+            "  resource account = exactAccount() as shape Account",
+        )
+        .replace("accept ?", "account.subject != \"\" ?");
+    let p = contract::compile(&format!("type Account = {{ subject: string }}\n{source}")).unwrap();
+    let sources = p.resource_sources();
+    assert!(sources[0].account_scoped());
+    assert!(sources[1].account_scoped());
+}
+
+#[test]
+fn bounded_cursor_fields_keep_their_limits_in_both_parameter_frames() {
+    let src = r#"type Cursor = { ids: string[2] }
+component App:
+  resource feed = read((c?.ids ?? []).map(i => i))
+    pages c: Cursor
+    next (p, prev) => (prev?.ids ?? []).map(i => i).length > 0 ? none : some(Cursor(ids=[p]))
+    limit 2
+    as shape string
+  view:
+    text feed.length.toString()
+"#;
+    let plan = contract::compile(src).unwrap();
+    assert!(contract_lower::termination::plan_warnings(&plan).is_empty());
+}
+
+#[test]
+fn host_facts_cannot_serve_pages() {
+    let src = FEED.replace("read(Query(term=term, after=cursor))", "exactViewport()");
+    let error = contract::compile(&src).unwrap_err();
+    assert_eq!(error.id, "lower-pages-source", "{error}");
+}

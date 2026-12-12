@@ -252,7 +252,7 @@ structs! {
     Persist { name, span }
     Binding { name, expr, span }
     ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
-    ResourcePages { cursor, cursor_ty, page, prev, next, max_pages, span }
+    ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
     MutationDecl { name, shape, mode, refreshes, then, span }

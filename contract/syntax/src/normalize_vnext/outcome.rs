@@ -37,6 +37,7 @@ pub(super) fn rewrite_component_outcomes(c: &mut Component, shapes: &[ShapeDecl]
     let res_shape_fields: BTreeMap<String, (bool, bool)> = c
         .resources
         .iter()
+        .filter(|r| r.pages.is_none())
         .filter_map(|r| {
             let TypeExpr::Named(shape_name, _) = &r.shape else {
                 return None;

@@ -183,8 +183,15 @@ impl Parser<'_> {
         } else {
             None
         };
+        let mut clause = |p: &mut Self, word: &str| {
+            if pages.is_some() {
+                p.clause_ahead(word, &mut continued)
+            } else {
+                p.at_ident(word)
+            }
+        };
         // @ref LLP 1161.002 D1 — asked only while the condition holds.
-        let gate = if self.clause_ahead("when", &mut continued) {
+        let gate = if clause(self, "when") {
             if each.is_some() {
                 return self.err(
                     "syntax-resource-for-when",
@@ -196,7 +203,7 @@ impl Parser<'_> {
         } else {
             None
         };
-        let shape = if self.clause_ahead("as", &mut continued) {
+        let shape = if clause(self, "as") {
             self.next();
             if self.at_ident("remote") {
                 self.next();
@@ -228,7 +235,7 @@ impl Parser<'_> {
             TypeExpr::Infer(span)
         };
         // @ref LLP 1048.003 D6 — what shows until the source answers.
-        let placeholder = if self.clause_ahead("else", &mut continued) {
+        let placeholder = if clause(self, "else") {
             if pages.is_some() {
                 return self.err(
                     "syntax-resource-pages-else",
@@ -262,16 +269,16 @@ impl Parser<'_> {
             None
         };
         // @ref LLP 1156.005 D4 — an answer the device's store never keeps.
-        let transient = self.clause_ahead("transient", &mut continued);
+        let transient = clause(self, "transient");
         if transient {
             self.next();
         }
         let mut gate = gate;
-        let mut keep = self.clause_ahead("keep", &mut continued);
+        let mut keep = clause(self, "keep");
         if keep {
             self.resource_keep(pages.is_some())?;
         }
-        if gate.is_none() && self.clause_ahead("when", &mut continued) {
+        if gate.is_none() && clause(self, "when") {
             if each.is_some() {
                 return self.err(
                     "syntax-resource-for-when",
@@ -280,12 +287,12 @@ impl Parser<'_> {
             }
             self.next();
             gate = Some(self.expr()?);
-            if !keep && self.clause_ahead("keep", &mut continued) {
+            if !keep && clause(self, "keep") {
                 self.resource_keep(pages.is_some())?;
                 keep = true;
             }
         }
-        if pages.is_some() && self.clause_ahead("for", &mut continued) {
+        if pages.is_some() && clause(self, "for") {
             return self.pages_for_error();
         }
         self.newline()?;
@@ -346,8 +353,8 @@ impl Parser<'_> {
         self.next();
         let params = self.arrow_params()?;
         let (page, prev) = match params.as_slice() {
-            [page] => (page.clone(), None),
-            [page, prev] if page != prev => (page.clone(), Some(prev.clone())),
+            [(page, _)] => (page.clone(), None),
+            [(page, _), (prev, _)] if page != prev => (page.clone(), Some(prev.clone())),
             _ => return self.err(
                 "syntax-resource-pages-next",
                 "write `next page => …` or `next (page, prev) => …` with distinct parameter names",
@@ -370,6 +377,7 @@ impl Parser<'_> {
             cursor,
             cursor_ty,
             page,
+            params: params.into_iter().map(|(_, span)| span).collect(),
             prev,
             next,
             max_pages: max_pages.get(),
