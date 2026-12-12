@@ -270,11 +270,9 @@ fn set(
     {
         return None;
     }
-    // A bound `display` chooses between a flex box shown and a box hidden, by those two
-    // words alone. Any other is refused before it is read as a declaration: one that
-    // unsets the property, and one that is no word of it, would be one too, and under a
-    // bound `grid` a text loses its first-line baseline.
-    if id == K::Display && !matches!(value.as_str(), Some("flex" | "none")) {
+    // A bound grid loses a text's first-line baseline. An unset or invalid
+    // keyword could change which solver the product needs.
+    if id == K::Display && !matches!(value.as_str(), Some("block" | "flex" | "none")) {
         return None;
     }
     let resolved;

@@ -388,6 +388,8 @@ pub const STATEFUL: u32 = 4;
 
 pub const STYLED: u32 = 8;
 pub const BOUND_STYLE: u32 = 16;
+/// A display binding can reveal a block formatting context.
+pub const BOUND_BLOCK: u32 = 1 << 27;
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
@@ -434,6 +436,7 @@ const _: () = assert!(
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
+        | BOUND_BLOCK
         | WINDOWS
         | IMAGES
         | TIMERS
@@ -457,6 +460,7 @@ const _: () = assert!(
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER
+                | BOUND_BLOCK
                 | WINDOWS
                 | IMAGES
                 | TIMERS

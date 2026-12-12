@@ -85,6 +85,7 @@ pub const DYNAMIC: Links = Links {
     opcodes: exact_core_eval::supports,
     property_mask: exact_core_plan::PROPERTY_WORDS
         | exact_core_plan::LISTS
+        | exact_core_plan::BOUND_BLOCK
         | exact_core_plan::WINDOWS
         | exact_core_plan::DELIVERED
         | exact_core_plan::UNREAD_ROWS
@@ -868,6 +869,9 @@ fn emit_for(
     };
     let edges: Vec<_> = edges.into_iter().collect();
     let mut property_mask = 0;
+    if exact_core_plan::needs_bound_block(p) {
+        property_mask |= exact_core_plan::BOUND_BLOCK;
+    }
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;
     }

@@ -172,6 +172,53 @@ fn a_column_item_keeps_its_content_height_and_one_that_can_shrink_gives_way() {
     );
 }
 
+#[test]
+fn bound_block_display_requires_a_supported_layout_in_every_branch() {
+    let source = r#"component App:
+  state hidden = false
+  state mode = "none"
+  action setMode(value: string):
+    mode = value
+  view:
+    view display=(hidden ? "none" : "block"):
+      view height=12
+      view height=16
+"#;
+    let gaps = |s: &str| admit(&compile(s)).unwrap().missing;
+    for candidate in [
+        source.replace(r#"? "none""#, "? mode"),
+        source.replace(r#"? "none""#, r#"? "grid""#),
+        source.replace(r#"? "none""#, r#"? "unset""#),
+        source.replace(r#"? "none""#, r#"? "flex""#),
+        source.replace("height=12", r#"width="max-content""#),
+        source.replace("view display", r#"view width="fit-content" display"#),
+        source.replace("view display", "main display"),
+        source.replace(
+            "view height=12",
+            r#"list listStyle="none" width=100 margin-top=8"#,
+        ),
+        source.replace("view height=12", "if hidden:\n        view height=12"),
+        source.replace("height=12", r#"position="absolute" align-self="center""#),
+    ] {
+        assert_eq!(
+            gaps(&candidate).get("style-binding.computed"),
+            Some(&1),
+            "{candidate}"
+        );
+    }
+    let plan = compile(source);
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(exact_core_plan::solvers::<0>(&plan), (false, false));
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("driver_block_without_inline"));
+    assert!(links.contains("Display::Block"));
+    assert!(links.contains("Display::None"));
+    let without = exact_core_link::DYNAMIC
+        .admit_linked::<true, { !exact_core_plan::BOUND_BLOCK }>(&plan)
+        .unwrap();
+    assert_eq!(without.missing.get("style-binding.computed"), Some(&1));
+}
+
 /// A pressable without a destination is a button box: a block one centres its content
 /// safely in a definite height, a flex one lays out as any flex container, and one whose
 /// width is automatic takes its fit-content width outside a stretching column. One whose

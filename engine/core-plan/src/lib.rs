@@ -69,8 +69,8 @@ pub(crate) use links::{forest, held};
 pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
-    Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
+    Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_BLOCK,
+    BOUND_STYLE, CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
     SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
@@ -168,6 +168,7 @@ impl Links {
             | (self.property_mask
                 & (PROPERTY_WORDS
                     | LISTS
+                    | BOUND_BLOCK
                     | WINDOWS
                     | IMAGES
                     | TIMERS
@@ -306,8 +307,8 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    grid_literal, grid_literals, measures_typography, needs_bound_block, needs_paint_order,
+    style_operand, unread_rows, unread_style,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -632,6 +633,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
+    let mut block_bindings = alloc::collections::BTreeSet::new();
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
     let (mut missing_typography, mut missing_stacking) = (false, false);
@@ -779,8 +781,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let without_insets =
                         styles.filter(|unit| rule.style().is_some() && unit.insets.is_none());
                     let mut inset = false;
+                    let mut block = false;
+                    let mut flex = false;
                     let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
+                            if style == Some(exact_core::style_ir::StylePropId::DISPLAY) {
+                                block |= v.as_str() == Some("block");
+                                flex |= v.as_str() == Some("flex");
+                            }
                             inset |= without_insets.is_some_and(|unit| {
                                 matches!(
                                     (unit.parse)(p, &b, &v),
@@ -796,11 +804,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         mapped("style.inset-unlinked".into(), 1);
                     }
                     computed_style = !edge_missing
+                        && (!block || (!flex && SELECT & links.property_mask & BOUND_BLOCK != 0))
                         && SELECT & BOUND_STYLE != 0
                         && (rule.style().is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                    if SELECT & BOUND_BLOCK != 0 && computed_style && block {
+                        block_bindings.insert(bindings.len() as u32);
+                    }
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && SELECT & PROPERTY_WORDS != 0
                         && links.selected_columns::<SELECT>().is_some()
@@ -875,6 +887,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if grid && !product.grid {
                 mapped(UnlinkedGrid.key().into(), 1);
             }
+        }
+    }
+    if SELECT & BOUND_BLOCK != 0 && !block_bindings.is_empty() {
+        let refused = style_selection::unsupported_blocks(p, &block_bindings);
+        if refused != 0 {
+            mapped("style-binding.computed".into(), refused);
         }
     }
     let mut boxes = Vec::with_capacity(p.nodes.len());
