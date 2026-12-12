@@ -1152,19 +1152,21 @@ More: docs/recipes/tabs.md
 ## menubar: adding commands to the Mac menu bar
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
-On a button, `-exact-menu` is a literal `about` (directly under About), `app`,
-`file`, `edit`, `view`, `go`, `window`, `help` or `none` (no item; the chord
-stays a shortcut). `dock` beside one of them, or alone, also files the button
-in the app's Dock menu (`-exact-menu="file dock"`). `status` alone presents the
-button as the app's status item, a menu bar item on macOS (Windows'
-notification-area icon is not built); it takes the button's place, its
-`popovertarget` menu is the item's menu, and with another id it fails
-`lower-menu-status` (LLP 1133.025).
-It adds an item even without a chord and overrides
-`aria-keyshortcuts` chord filing. The item's label is the button's accessible
-label or text; `disabled` disables it. An item in the app menu or Help is the
-app's: enabled with no key window, under a sheet and under a Contract modal dialog.
-Hidden/removed buttons leave the menu. Other hosts keep the ordinary button
+Use `-exact-menu` on a button to place a command in the key window's Mac menu bar.
+Choose `app`, `about`, `file`, `edit`, `view`, `go`, `window` or `help`. Use
+`none` to keep a shortcut without a menu item. A custom menu takes its literal
+title from `-exact-menu="menu(Move To…)"`. Custom menus appear before Window
+in order of first use. Items follow document order. A button with
+`-exact-menu="separator menu(Message)"` starts a new group in Message.
+The first item never gets a leading separator. Use standard ids for standard
+menus and keep parentheses and surrounding whitespace out of custom titles.
+
+The button's accessible label or text names its item. A shortcut is optional.
+The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
+keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
+The placement also accepts `dock` beside a menu id or alone. A `status` hint
+must stand alone (`lower-menu-status`, LLP 1133.025). Other hosts keep the ordinary button
 and ignore the hint. The agent taps the button. A root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,

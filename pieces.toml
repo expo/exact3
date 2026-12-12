@@ -719,6 +719,7 @@ grow = [
   [12, "LLP 1250.000 D3 check live wrapper heights before skipping a report after visual edits"],
   [33, "LLP 1172.002 E3 compare retained child rows without copying their text"],
   [20, "LLP 1245.000 S3. Expose the matching share of window padding for a published scroll port."],
+  [1, "Check menu commands for selected, pressed or checked state (LLP 1253.001)."],
 ]
 
 [[piece]]
@@ -1845,6 +1846,7 @@ grow = [
   [48, "Show choice state on AppKit buttons and report it to accessibility (LLP 1258.001)."],
   [-26, "Share shortcut decoding and reuse existing AppKit menus (LLP 1253.001)."],
   [105, "LLP 1252 D3. Use native clip limits for primary scrolling under window chrome and preserve scrollbar clearance."],
+  [11, "Present named menus and section breaks while keeping text input in the editor (LLP 1253.001)."],
 ]
 
 [[piece]]

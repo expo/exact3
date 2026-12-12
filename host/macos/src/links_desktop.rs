@@ -414,7 +414,7 @@ func collectAppContextMenuItems(
     let destructive = (part?.style ?? 0) == 2
     let enabled = (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub)
     let authored: ExactSceneAuthored? = snapshot.row(sub, .authored)
-    let checked = ((authored?.state ?? 0) & 1) != 0
+    let checked = ((authored?.state ?? 0) & macChoiceMask) != 0
     items.append((
       title: label.isEmpty ? "Action" : label, nodeId: sub, enabled: enabled,
       destructive: destructive, checked: checked))

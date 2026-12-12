@@ -19,8 +19,20 @@ extension ExactMacAppDelegate {
         "commands missed their standard menus: \(bar.items.map { $0.submenu?.title ?? "" })")
     }
     let menus = bar.items.compactMap(\.submenu)
-    precondition(menus.dropFirst().map(\.title) == ["File", "Edit", "View", "Window", "Help"])
-    precondition(contains(menus[1], "Export") && contains(menus[5], "Commands"))
+    precondition(
+      menus.dropFirst().map(\.title) == [
+        "File", "Edit", "View", "Message", "Move To…", "Window", "Help",
+      ])
+    precondition(contains(menus[1], "Export") && contains(menus[7], "Commands"))
+    let message = menus[4]
+    precondition(
+      message.items.map { $0.isSeparatorItem ? "-" : $0.title } == [
+        "Flag", "Archive", "-", "Forward",
+      ])
+    precondition(message.items[0].state == .off && menus[5].items[0].state == .off)
+    let archive = message.items[1]
+    precondition(archive.keyEquivalent == "e" && archive.keyEquivalentModifierMask.isEmpty)
+    precondition(archive.isEnabled)
     let mark = edit.items.first { $0.title == "Mark read" }!
     guard mark.keyEquivalent == "\r" && mark.keyEquivalentModifierMask == .command else {
       fatalError("wrong menu shortcut: \(mark.keyEquivalent)")
@@ -38,12 +50,36 @@ extension ExactMacAppDelegate {
       charactersIgnoringModifiers: f12, isARepeat: false, keyCode: 111)!
     precondition(MacKeyChord.parse("Meta++") == MacKeyChord.parse("Meta+Plus"))
     precondition(MacKeyChord.parse("Meta+F36") == nil)
+    let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 30))
+    host.addSubview(editor)
+    precondition(window.makeFirstResponder(editor))
+    let letter = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "e",
+      charactersIgnoringModifiers: "e", isARepeat: false, keyCode: 14)!
+    guard !host.performKeyEquivalent(with: letter) else {
+      fatalError("a menu command intercepted typing in the editor")
+    }
+    editor.removeFromSuperview()
+    precondition(window.makeFirstResponder(host))
     precondition(NSApp.sendAction(mark.action!, to: mark.target, from: mark))
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Flagged" })
     let view = bar.items.first { $0.submenu?.title == "View" }!.submenu!
     precondition(view.items.first { $0.title == "Show unread" }?.state == .on)
+    let changed = bar.items.compactMap(\.submenu)
+    guard changed[4].items[0].state == .on, changed[5].items[0].state == .on else {
+      fatalError("pressed or selected menu state missing")
+    }
+    precondition(!changed[4].items[1].isEnabled && !handler.validateMenuItem(archive))
+    precondition(handler.shortcutIndex[MacKeyChord.parse("e")!] == nil)
     precondition(handler.dispatchKeyEquivalent(functionKey))
+    let reset = bar.items.compactMap(\.submenu)
+    precondition(reset[4].items[0].state == .off && reset[5].items[0].state == .off)
+    precondition(reset[4].items[1].isEnabled)
+    precondition(handler.shortcutIndex[MacKeyChord.parse("e")!] != nil)
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Unflagged" })
+    precondition(host.performKeyEquivalent(with: letter))
+    precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Flagged" })
     window.resignKey()
     precondition(bar.items.elementsEqual(standard, by: ===))
     for (menu, original) in zip([app, edit, windows], builtIns) {
