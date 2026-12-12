@@ -3,6 +3,7 @@ const worldViews=worldExact.views??=(new Map());
 let worldNextId=1,worldReady=false,worldBusy=false,worldDirty=false;
 const worldMounted=new Map();
 function worldNotify(id,name){
+  /*bundle{*/if(gameBundles.has(name)){gameOpen(id,name);return;}/*}else{*//*}bundle*/
   if(worldExact.gpu?.surface){
     worldBusy=true;
     try{worldExact.gpu.surface(id,name,[]);}finally{worldBusy=false;}
@@ -32,7 +33,7 @@ function worldUnmount(node){
     delete node._worldName;
     worldViews.delete(id);
     worldMounted.delete(id);
-    if(worldExact.gpu?.destroy)worldExact.gpu.destroy(id);
+    /*bundle{*/if(gameHandles.has(id))gameClose(id);else /*}else{*//*}bundle*/if(worldExact.gpu?.destroy)worldExact.gpu.destroy(id);
     else {
       if(worldExact.pendingSurfaces)worldExact.pendingSurfaces=worldExact.pendingSurfaces.filter(s=>s.id!==id);
       if(worldExact.pendingPosts)worldExact.pendingPosts=worldExact.pendingPosts.filter(p=>p.id!==id);
@@ -43,6 +44,7 @@ function worldUnmount(node){
 function worldDestroyAll(){for(const node of [...worldMounted.values()])worldUnmount(node);}
 function worldPost(text,target){
   const body=String(text),name=String(target);
+  /*bundle{*/if(gameBundles.has(name)){gamePost(name,body);return;}/*}else{*//*}bundle*/
   if(worldExact.gpu?.post){worldExact.gpu.post(name,body,performance.now());return;}
   const queue=worldExact.pendingPosts??=[];
   let id;
@@ -52,7 +54,7 @@ function worldPost(text,target){
 function worldApplyRecord(name,json){
   if(json==null){
     let any=false;
-    for(const row of resources){if(row.world===name){row.value=row.zero();row.failed=false;row.failure=null;any=true;}}
+    for(const row of resources){if(row.world===name){row.value=row.zero();row.pending=false;row.failed=false;row.failure=null;any=true;}}
     if(any){if(worldBusy)worldDirty=true;else if(!hidden)turn(()=>{});}
     return;
   }

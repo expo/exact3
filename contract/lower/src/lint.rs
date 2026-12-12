@@ -368,6 +368,11 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
 
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
     let hint = match replacement {
+        None if a.name.starts_with("--")
+            && matches!(&a.value, Expr::Str(text, _) if crate::var_tokens::reads_owner(text)) =>
+        {
+            ". Contract cannot capture the declaring box's insets. Use env(safe-area-inset-*) for the window or pad a stationary overlay outside the scroller with local insets".into()
+        }
         None if crate::fields::placeholder_hint(&a.name).is_some() => {
             crate::fields::placeholder_hint(&a.name).unwrap_or_default()
         }

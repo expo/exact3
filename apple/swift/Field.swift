@@ -544,6 +544,7 @@ extension SessionView: UITextFieldDelegate {
       if let input = views[id] as? TextInputView { textInputFace(id, input, node) }
       return
     }
+    applyFieldInsets(field, id)
     var traitsChanged = false
     #if NATIVE_HINTS
       if let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) {

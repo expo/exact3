@@ -715,6 +715,12 @@ fn host_property(name: &str) -> bool {
             .is_some()
 }
 
+pub(crate) fn reads_owner(text: &str) -> bool {
+    calls(text, false, &mut None)
+        .iter()
+        .any(|call| matches!(call, Found::Call { name, .. } if host_property(name)))
+}
+
 /// Each `var(` in `text` outside a quoted string, in order.
 fn calls(text: &str, hole: bool, quote: &mut Option<char>) -> Vec<Found> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';

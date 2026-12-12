@@ -356,6 +356,7 @@ const DATA_MARKERS: &[&str] = &[
     "selection",
     "submit",
     "window-item",
+    "world-options",
     ACTIVE_SITE_WORD,
 ];
 

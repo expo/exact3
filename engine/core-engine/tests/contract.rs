@@ -1,4 +1,4 @@
-use exact_engine_api::{Acknowledgement, Engine, Verdict, Viewport};
+use exact_engine_api::{Acknowledgement, Engine, Event, Verdict, Viewport};
 use exact_plan::Plan;
 use exact_scene::{Snapshot, Text};
 
@@ -110,7 +110,6 @@ fn receipt(h: exact_scene::Header) -> Acknowledgement {
 
 #[test]
 fn optional_display_reflows_the_panel_on_show_and_hide() {
-    use exact_engine_api::Event;
     let plan = contract::compile(include_str!(
         "../../core-plan/tests/fixtures/optional-display.contract"
     ))
@@ -206,9 +205,15 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 }
 
 #[test]
+fn display_prefix_suffix_distinguishes_both_ends_of_the_same_string() {
+    check_display_swap(include_str!(
+        "../../core-plan/tests/fixtures/display-prefix-suffix.contract"
+    ));
+}
+
+#[test]
 fn display_includes_distinguishes_substrings_from_list_members() {
-    use exact_engine_api::Event;
-    let plan = contract::compile(
+    check_display_swap(
         r#"component App:
   state filter = "friends"
   state tags = ["friend", "work"]
@@ -220,8 +225,11 @@ fn display_includes_distinguishes_substrings_from_list_members() {
       view height=36 display=(tags.includes(filter) ? "flex" : "none")
       button "Toggle" press=toggle
 "#,
-    )
-    .unwrap();
+    );
+}
+
+fn check_display_swap(source: &str) {
+    let plan = contract::compile(source).unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
@@ -278,7 +286,7 @@ fn host_cold_route_refusal_keeps_the_session_unopened() {
 
 #[test]
 fn host_bounded_input_drains_in_order_without_effects() {
-    use exact_engine_api::{Answered, Deadlines, Event, Question};
+    use exact_engine_api::{Answered, Deadlines, Question};
     let plan = hello();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
@@ -318,8 +326,6 @@ fn host_bounded_input_drains_in_order_without_effects() {
 
 #[test]
 fn display_empty_guards_reflow_search_and_results_independently() {
-    use exact_engine_api::Event;
-
     let plan = contract::compile(
         r#"component App:
   state query = "   "
@@ -422,7 +428,7 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 
 #[test]
 fn zero_row_insets_preserve_geometry_across_resize_and_append() {
-    use exact_engine_api::{Cause, Event, ScrollMotion};
+    use exact_engine_api::{Cause, ScrollMotion};
     let plan = contract::compile(
         r#"component App:
   state count = 3
@@ -486,7 +492,7 @@ fn zero_row_insets_preserve_geometry_across_resize_and_append() {
 #[test]
 fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
     use exact_core_engine::CoreEngine;
-    use exact_engine_api::{Answered, Cause, Event, Question, ScrollMotion};
+    use exact_engine_api::{Answered, Cause, Question, ScrollMotion};
 
     fn find(engine: &mut CoreEngine, id: &str) -> Option<u32> {
         let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
@@ -557,7 +563,7 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
 
 #[test]
 fn zero_list_radius_tracks_paint_without_changing_scroll_extent() {
-    use exact_engine_api::{Cause, Event, ScrollMotion};
+    use exact_engine_api::{Cause, ScrollMotion};
     for background in ["", r#"background-color="light-dark(#eef2f6, #224466)""#] {
         let source = format!(
             r#"component App:
@@ -642,7 +648,7 @@ fn a_receipt_another_construction_issued_is_refused() {
 
 #[test]
 fn zero_list_padding_preserves_row_width_and_scroll_extent_in_a_flex_row() {
-    use exact_engine_api::{Cause, Event, ScrollMotion};
+    use exact_engine_api::{Cause, ScrollMotion};
     let plan = contract::compile(
         r#"component App:
   state padded = false
@@ -701,7 +707,6 @@ fn zero_list_padding_preserves_row_width_and_scroll_extent_in_a_flex_row() {
 
 #[test]
 fn display_slot_toggle_reflows_the_sibling_on_each_press() {
-    use exact_engine_api::Event;
     let plan = contract::compile(include_str!(
         "../../core-plan/tests/fixtures/display-toggle.contract"
     ))
@@ -763,7 +768,6 @@ fn recovery_right_after_a_refusal_presents_the_turn_committed_during_the_flight(
 
 #[test]
 fn centered_caption_matches_a_centered_button_in_both_directions() {
-    use exact_engine_api::Event;
     use exact_kernel_style::style::metrics::Column;
     use exact_scene::{flag, TextStyle};
 
@@ -880,7 +884,7 @@ fn root_font_command_can_pin_the_current_size_from_a_key() {
 
 #[test]
 fn root_font_command_resizes_inherited_text_and_relative_lengths_in_one_revision() {
-    use exact_engine_api::{Answered, Event, Question, ViewportSample};
+    use exact_engine_api::{Answered, Question, ViewportSample};
     let plan = contract::compile(
         r#"component App:
   action larger:
@@ -1004,7 +1008,7 @@ fn a_named_style_follows_the_body_wherever_it_is_mounted() {
 #[test]
 fn window_start_matches_the_omitted_origin_on_open_and_scroll() {
     use exact_core_engine::CoreEngine;
-    use exact_engine_api::{Answered, Cause, Event, Question, ScrollMotion};
+    use exact_engine_api::{Answered, Cause, Question, ScrollMotion};
 
     fn find(engine: &mut CoreEngine, id: &str) -> Option<u32> {
         let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
@@ -1102,7 +1106,6 @@ fn forgotten_turns_are_dropped_and_the_newest_is_kept() {
 /// it that was mounted throughout is too.
 #[test]
 fn a_named_style_mounted_at_another_body_takes_its_size_there() {
-    use exact_engine_api::Event;
     let at = |font| Viewport { font, ..VIEWPORT };
     let source = "component App\n  state shown = true\n  action flip\n    shown = !shown\n  view\n    column\n      button press=flip testId=\"flip\"\n        text \"Flip\"\n      text \"kept\" font-size=\"-exact-title2\"\n      if shown\n        text \"x\" font-size=\"-exact-title1\"\n";
     let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
@@ -1167,7 +1170,7 @@ fn a_resize_a_solver_refuses_names_its_refusal_and_keeps_the_revision_in_flight(
 
 #[test]
 fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
-    use exact_engine_api::{Deadlines, Event};
+    use exact_engine_api::Deadlines;
     let source = "component App\n  state count = 0\n  action tick\n    count = count + 1\n  task pulse mount\n    every(10, tick)\n  view\n    text `${count}`\n";
     let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
@@ -1218,6 +1221,121 @@ fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
     assert_eq!(engine.deadline().unwrap().at_ms, 40_970.);
 }
 
+#[cfg(feature = "development")]
+fn reindexed_grid(plan: &Plan) -> Plan {
+    let mut edited = plan.clone();
+    let id = |s| plan.strings.iter().position(|word| word == s).unwrap();
+    let (a, b) = (id("40px 120px"), id("100px 60px"));
+    edited.strings.set(a, &plan.strings[b]);
+    edited.strings.set(b, &plan.strings[a]);
+    let mut reader = exact_plan::bytes::Reader::new(&plan.code);
+    while !reader.is_empty() {
+        let start = reader.position() + 1;
+        let (op, args) = exact_core_eval::instruction(&mut reader).unwrap();
+        if op == exact_plan::Opcode::Str && [a, b].contains(&(args[0] as usize)) {
+            let other = if args[0] as usize == a { b } else { a };
+            edited.code.to_mut()[start..start + 4].copy_from_slice(&(other as u32).to_le_bytes());
+        }
+    }
+    assert_eq!(edited.structure(), plan.structure());
+    edited
+}
+
+#[test]
+#[cfg(feature = "development")]
+fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
+    let mut plan = contract::compile(r#"component App:
+  state shown = true
+  state mode = "off"
+  action move(next: string):
+    mode = next
+  view:
+    view:
+      if shown:
+        view display="grid" width=160 grid-template-columns=(mode == "40px 120px" ? "40px 120px" : "100px 60px"):
+          view height=20
+          view height=20
+      button "Move" press=move("40px 120px")
+      text mode
+      view height="17px"
+"#).unwrap();
+    let height = plan.strings.iter().position(|s| s == "17px").unwrap();
+    plan.strings.set(height, "box.height");
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let token = builder.theme_token("box.height", "", "17px", 1, &[]);
+    let plan = builder.finish().unwrap();
+    let mut edited = reindexed_grid(&plan);
+    edited
+        .strings
+        .set(plan.theme[token.0 as usize].value.0 as usize, "29px");
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let marker = root.children[3];
+    assert_eq!(scene.item(marker).unwrap().node.height, 17.);
+    let different = contract::compile("component App:\n  view:\n    text \"other\"\n").unwrap();
+    assert!(engine.replace_design_plan(&different.encode()).is_err());
+    engine.replace_design_plan(&edited.encode()).unwrap();
+    assert_eq!(engine.plan().encode(), edited.encode());
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let node = root.children[1];
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Press { node }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let grid = scene.item(root.children[0]).unwrap();
+    assert_eq!(scene.item(marker).unwrap().node.height, 29.);
+    assert_eq!(scene.item(grid.children[0]).unwrap().node.width, 40.);
+    assert_eq!(scene.row::<Text>(root.children[2]).unwrap().1, "40px 120px");
+}
+
+#[test]
+fn grid_column_choices_reflow_each_grid_on_a_press() {
+    let source = include_str!("../../core-plan/tests/fixtures/grid-columns.contract");
+    let plan = contract::compile(source).unwrap();
+    #[cfg(feature = "development")]
+    let replacement = reindexed_grid(&plan).encode();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let initial = [40., 100., 40.];
+    for (turn, widths) in [initial, [100., 40., 40.], initial].into_iter().enumerate() {
+        if turn > 0 {
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let node = root.children[3];
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        #[cfg(feature = "development")]
+        {
+            engine.replace_design_plan(&replacement).unwrap();
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        }
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        for (i, width) in widths.into_iter().enumerate() {
+            let grid = scene.item(root.children[i]).unwrap();
+            let left = &scene.item(grid.children[0]).unwrap().node;
+            let right = &scene.item(grid.children[1]).unwrap().node;
+            assert_eq!(
+                (left.width, right.x, right.width),
+                (width, width, 160. - width)
+            );
+        }
+    }
+}
+
 #[test]
 fn numeric_grid_lines_keep_the_solver_track_limit() {
     let line = exact_core::layout_seam::GRID_TRACK_LIMIT + 1;
@@ -1232,7 +1350,6 @@ fn numeric_grid_lines_keep_the_solver_track_limit() {
 
 #[test]
 fn numeric_grid_lines_move_a_tile_across_both_axes() {
-    use exact_engine_api::Event;
     let source = include_str!("../../core-plan/tests/fixtures/grid-lines.contract");
     let quoted = source
         .replace("grid-column=-2", r#"grid-column="-2""#)

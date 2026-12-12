@@ -117,46 +117,47 @@ fn check_rare(case: Case) -> Result<()> {
     deleted
 }
 
-fn publish_fixture(
-    development: bool,
-    labels: usize,
-    submit: bool,
-    clock: bool,
-    two_fields: bool,
-) -> Result<Product> {
-    let dir = build::product_directory("completed-field-fixture");
-    fs::create_dir_all(&dir).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
-    let source = dir.join("app.contract");
+#[test]
+fn generated_completion_variants_compile_without_a_simulator() {
+    for (submit, clock, two_fields) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        contract::compile(&completion_source(1, submit, clock, two_fields)).unwrap();
+    }
+}
+
+fn completion_source(labels: usize, submit: bool, clock: bool, two_fields: bool) -> String {
     let mut fixture = include_str!("completed.contract").to_owned();
     if !submit {
-        let binding = " submit=submit";
+        let binding = "              submit=submit\n";
         assert_eq!(fixture.matches(binding).count(), 1);
         fixture = fixture.replacen(binding, "", 1);
     }
     if clock {
-        let view = "  view\n";
+        let view = "  view:\n";
         assert_eq!(fixture.matches(view).count(), 1);
         fixture = fixture.replacen(
             view,
             concat!(
                 "  state ticking = false\n",
                 "  state ticks = 0\n",
-                "  action arm\n    ticking = true\n",
-                "  action tick\n    ticks = ticks + 1\n    ticking = false\n",
-                "  task wake when ticking\n    after(30000, tick)\n",
-                "  view\n",
+                "  action arm:\n    ticking = true\n",
+                "  action tick:\n    ticks = ticks + 1\n    ticking = false\n",
+                "  task wake when ticking:\n    after(30000, tick)\n",
+                "  view:\n",
             ),
             1,
         );
         fixture.push_str(concat!(
-            "          button press=arm aria-label=\"Arm clock\"\n",
+            "          button press=arm aria-label=\"Arm clock\":\n",
             "            text \"Arm clock\"\n",
             "          text `Clock: ${ticks}`\n",
         ));
     }
     if two_fields {
-        let view = "  view\n";
+        let view = "  view:\n";
         assert_eq!(fixture.matches(view).count(), 1);
         fixture = fixture.replacen(
             view,
@@ -164,10 +165,10 @@ fn publish_fixture(
                 "  state other = \"Other start\"\n",
                 "  state otherChanged = \"\"\n",
                 "  state fieldOrder = \"\"\n",
-                "  action editOther(text: string)\n    other = text\n",
-                "  action changeOther(text: string)\n    otherChanged = text\n",
+                "  action editOther(text: string):\n    other = text\n",
+                "  action changeOther(text: string):\n    otherChanged = text\n",
                 "    fieldOrder = fieldOrder + \"B\"\n",
-                "  view\n",
+                "  view:\n",
             ),
             1,
         );
@@ -191,6 +192,21 @@ fn publish_fixture(
     for label in 0..labels {
         fixture.push_str(&format!("          text \"Retained {label}\"\n"));
     }
+    fixture
+}
+
+fn publish_fixture(
+    development: bool,
+    labels: usize,
+    submit: bool,
+    clock: bool,
+    two_fields: bool,
+) -> Result<Product> {
+    let dir = build::product_directory("completed-field-fixture");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
+    let source = dir.join("app.contract");
+    let fixture = completion_source(labels, submit, clock, two_fields);
     fs::write(&source, fixture).unwrap();
     build::build_app_from(
         Options {
@@ -204,7 +220,7 @@ fn publish_fixture(
 }
 
 fn check_products(device: &mut Simulator) -> Result<()> {
-    for development in [false, true] {
+    for development in [true, false] {
         for (labels, submit) in [(1, true), (8, true), (1, false), (8, false)] {
             let product = publish_fixture(development, labels, submit, false, false)?;
             let start = Instant::now();
@@ -541,6 +557,30 @@ fn work(rows: &[Value], counter: &str) -> u64 {
         .sum()
 }
 
+// A secure keyboard can dismiss and reopen within one walk step. Count the
+// height transitions at resize time and bound each by one take and one follow-up.
+fn within_take_budget(rows: &[Value], turns: u64) -> bool {
+    let resizes = work(rows, "field-viewport-resize");
+    work(rows, "publication-attempt") <= 2 * (turns + resizes)
+}
+
+#[test]
+fn only_a_measured_resize_allows_an_extra_take_and_acknowledgement() {
+    let fits = |resizes: u64, takes: u64| {
+        let step = json!({"work":{"field-viewport-resize":resizes,"publication-attempt":takes}});
+        within_take_budget(&[Value::Null, step], 1)
+    };
+    assert!(fits(0, 2));
+    assert!(!fits(0, 3));
+    assert!(fits(1, 4));
+    assert!(!fits(1, 5));
+    assert!(fits(2, 6));
+    assert!(!fits(2, 7));
+    // A refocus step shows, dismisses and shows the keyboard again.
+    assert!(fits(3, 8));
+    assert!(!fits(3, 9));
+}
+
 fn exposes_text(turn: &Value, sample: &str) -> bool {
     let bytes = sample
         .bytes()
@@ -860,7 +900,7 @@ fn check(case: Case, report: &Value, development: bool) -> std::result::Result<(
         if work(rows, "input-turn") > turn_bound {
             return Err("too many turns for the scheduled inputs");
         }
-        if work(rows, "publication-attempt") > 2 * turn_bound + 2 {
+        if !within_take_budget(rows, turn_bound) {
             return Err("too many take attempts for the scheduled turns and viewport");
         }
         if matches!(case, WakeReturn) && work(rows, "field-verdict-reads") != 1 {
@@ -910,15 +950,23 @@ fn check(case: Case, report: &Value, development: bool) -> std::result::Result<(
         if matches!(case, Blur) {
             if end["work"]["field-completion"] != 1
                 || end["work"]["input-turn"] != 2
-                || !end["work"]["publication-attempt"]
-                    .as_u64()
-                    .is_some_and(|count| count <= 4)
+                || !end["work"]["publication-attempt"].is_u64()
+                || !within_take_budget(&rows[rows.len() - 2..], 2)
             {
                 return Err("completion exceeded the host work bound");
             }
             let completion = completed[0];
             let record = &completion["cause"]["Event"]["Observed"]["record"];
-            if record["revision"] != rows[2]["completionInFlight"] {
+            // Dismissing the keyboard can commit a resized viewport between the
+            // edit and the drain. Require the precise revision at the drain.
+            let edit = rows[2]["completionInFlight"]
+                .as_u64()
+                .ok_or("missing edit revision")?;
+            let settled = end["work"]["field-acknowledged-revision"]
+                .as_u64()
+                .ok_or("unacknowledged completion")?;
+            let resizes = end["work"]["field-viewport-resize"].as_u64().unwrap_or(0);
+            if record["revision"] != settled || settled < edit || settled - edit > resizes {
                 return Err("incorrect completion revision");
             }
             let value = &completion["cause"]["Event"]["Observed"]["value"];

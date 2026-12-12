@@ -392,3 +392,18 @@ component App
     assert!(!emitted.contains("Op::LocalInset(1)"));
     assert!(!emitted.contains("Op::EnvInset(0)"));
 }
+
+#[test]
+fn keyboard_and_all_four_local_edges_emit_separate_operands() {
+    let plan = contract::compile(r#"
+component App
+  view
+    view padding-top="calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))"
+      text "Insets"
+"#).unwrap();
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for edge in 0..4 {
+        assert!(emitted.contains(&format!("Op::LocalInset({edge})")));
+    }
+    assert!(emitted.contains("Op::KeyboardBottom"));
+}

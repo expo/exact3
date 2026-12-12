@@ -3085,6 +3085,7 @@ dependencies = [
  "exact-diag",
  "exact-engine-api",
  "exact-engine-slice",
+ "exact-filesystem",
  "exact-forma",
  "exact-kernel-style",
  "exact-location",

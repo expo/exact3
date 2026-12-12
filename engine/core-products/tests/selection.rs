@@ -122,6 +122,25 @@ fn route_text_colour_tracks_the_selected_tab() {
 }
 
 #[test]
+fn grid_choices_only_need_the_mounted_table_in_the_keyed_forest() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/grid-choice-only.with.rs"));
+    const LITERAL: Links = include!(concat!(env!("OUT_DIR"), "/grid-lines.with.rs"));
+    const COLOUR: Links = include!(concat!(env!("OUT_DIR"), "/binding.with.rs"));
+    let guard = |links: Links| links.styles.and_then(|unit| unit.grid?.guard_in_scope);
+    assert!(guard(LITERAL).is_none());
+    assert!(guard(COLOUR).is_none());
+    assert!(guard(LINKS).is_some());
+    const REGION: Links = include!(concat!(env!("OUT_DIR"), "/grid-region.with.rs"));
+    const BETWEEN: Links = include!(concat!(env!("OUT_DIR"), "/grid-between.with.rs"));
+    assert_ne!(BETWEEN.selection() & MOUNTED_STYLE, 0);
+    assert_ne!(REGION.selection() & MOUNTED_STYLE, 0);
+    assert_eq!(
+        LINKS.selection() & (BOUND_STYLE | MOUNTED_STYLE),
+        BOUND_STYLE
+    );
+}
+
+#[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;
@@ -255,10 +274,15 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
+    pair!("grid-choice-only", 0, "style.value-unlinked");
+    pair!("grid-region", 0, "evaluator.body-unlinked");
+    pair!("grid-between", 0, "evaluator.body-unlinked");
+    pair!("grid-columns", 0, "style.value-unlinked");
     pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
     pair!("display-includes", 0, "evaluator.body-unlinked");
+    pair!("display-prefix-suffix", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");
     pair!("theme", 0, "theme.unlinked");
     pair!("regions", 0, "regions.unlinked");

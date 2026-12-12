@@ -7,6 +7,8 @@ use exact_plan::Plan;
 const PANEL: &str = "display=(e.id == top(nav).id ? \"flex\" : \"none\")";
 const INCLUDES: &str = r#"display=(e.name.includes("home") ? "flex" : "none")"#;
 const STARTS_WITH: &str = r#"display=(e.name.startsWith("home") ? "flex" : "none")"#;
+const ENDS_WITH: &str = r#"display=(e.name.endsWith("home") ? "flex" : "none")"#;
+const UNSUPPORTED: &str = r#"display=(e.name.toLowerCase() == "home" ? "flex" : "none")"#;
 
 /// The fixture's page with `declaration` on each panel in place of [`PANEL`].
 fn page(declaration: &str) -> Plan {
@@ -53,7 +55,7 @@ fn a_panel_requires_a_supported_guard_and_closed_display_values() {
     let nested =
         "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"flex\"))";
     let seeds = [
-        STARTS_WITH,
+        UNSUPPORTED,
         "overflow-x=(e.id == top(nav).id ? \"hidden\" : \"visible\")",
     ];
     for seed in seeds {
@@ -83,7 +85,7 @@ fn a_panel_requires_a_supported_guard_and_closed_display_values() {
         }
     }
     assert_eq!(refused(&plain("flex", "none")), [""; 0]);
-    for admitted in [PANEL, nested, INCLUDES] {
+    for admitted in [PANEL, nested, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let plan = page(admitted);
         assert!(refused(&plan).is_empty(), "{admitted}");
         assert_eq!(
@@ -121,7 +123,7 @@ const WITHOUT: Links = Links {
 #[test]
 fn links_without_the_block_refuse_the_guard_by_its_keys() {
     let links = WITHOUT.in_column(StyleColumn::Web);
-    for guard in [PANEL, INCLUDES] {
+    for guard in [PANEL, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let admission = links
             .admit_linked::<true, { WITHOUT.selection() }>(&page(guard))
             .unwrap();
@@ -153,7 +155,7 @@ fn empty_panel_guards_require_the_selected_calls_on_kept_rows() {
         .unwrap()
         .missing;
     assert_eq!(missing.keys().collect::<Vec<_>>(), COMPUTED);
-    let unsupported = page(r#"display=(e.name.trim().endsWith("e") ? "none" : "flex")"#);
+    let unsupported = page(r#"display=(e.name.trim().toLowerCase() == "home" ? "none" : "flex")"#);
     assert_eq!(refused(&unsupported), COMPUTED);
 }
 
@@ -176,10 +178,12 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
         "exact_core_plan::baked::prepare_guarded".to_owned(),
         format!("_with::<{block}>()"),
     ];
-    for guard in [PANEL, INCLUDES] {
+    for guard in [PANEL, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let links = exact_core_link::emit(&page(guard)).unwrap();
         assert_eq!(mask(&links) & block, block);
         assert_eq!(links.contains("calls::includes"), guard == INCLUDES);
+        assert_eq!(links.contains("calls::starts_with"), guard == STARTS_WITH);
+        assert_eq!(links.contains("calls::ends_with"), guard == ENDS_WITH);
         for name in &selected {
             assert!(links.contains(name), "{name}: {links}");
         }
@@ -193,6 +197,50 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
             assert!(!links.contains(name), "{name}: {links}");
         }
     }
+}
+
+fn check_tab_switch<const DATA: bool, const SELECT: u32>(
+    mut session: exact_core_plan::Session<DATA, SELECT>,
+) {
+    // A panel's text has its lines' height where its panel is shown, and none where hidden.
+    let laid_out = |session: &exact_core_plan::Session<DATA, SELECT>| {
+        let reader = session.reader();
+        let mut panels = Vec::new();
+        for node in (0..).map_while(|at| reader.node_at(at)) {
+            for name in ["home", "cart"] {
+                if node.text == name {
+                    let frame = node.layout.expect("each panel's text is laid out");
+                    panels.push((name, frame.rect.height != 0));
+                }
+            }
+        }
+        panels
+    };
+    assert_eq!(laid_out(&session), [("cart", false), ("home", true)]);
+    session
+        .action(exact_plan::ActionsId(0), &[])
+        .expect("the cart tab is selected");
+    assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
+}
+
+#[test]
+fn retained_panels_follow_prefix_and_suffix_guards_on_a_tab_change() {
+    let guard = concat!(
+        r#"display=(e.name.trim().startsWith("ho") && top(nav).name == "home" ? "flex" : "#,
+        r#"(e.name.endsWith("rt") && top(nav).name == "cart" ? "flex" : "none"))"#,
+    );
+    let plan = page(guard);
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for call in ["calls::trim", "calls::starts_with", "calls::ends_with"] {
+        assert!(emitted.contains(call), "{call}");
+    }
+    check_tab_switch(
+        exact_core_link::boot(&plan, 7, Default::default(), StyleColumn::Web).unwrap(),
+    );
+    let unsupported = guard.replace(r#"endsWith("rt")"#, r#"toLowerCase() == "cart""#);
+    assert_eq!(refused(&page(&unsupported)), COMPUTED);
+    let grid = guard.replace(r#""none""#, r#""grid""#);
+    assert_eq!(refused(&page(&grid)), COMPUTED[1..]);
 }
 
 /// The product of the panel page: its emitted links are the fixture's, they boot its plan
@@ -214,36 +262,20 @@ fn a_product_shows_the_panel_its_route_selects() {
         exact_core_plan::GUARD_CALLS
     );
     let links = LINKS.in_column(StyleColumn::Web);
-    let mut session =
+    let session =
         exact_core_plan::boot_linked::<false, SELECT>(&plan, 7, Default::default(), "/", 0., links)
             .unwrap();
-    // A panel's text has its lines' height where its panel is shown, and none where hidden.
-    let laid_out = |session: &exact_core_plan::Session<false, SELECT>| {
-        let reader = session.reader();
-        let mut panels = Vec::new();
-        for node in (0..).map_while(|at| reader.node_at(at)) {
-            for name in ["home", "cart"] {
-                if node.text == name {
-                    let frame = node.layout.expect("each panel's text is laid out");
-                    panels.push((name, frame.rect.height != 0));
-                }
-            }
-        }
-        panels
-    };
-    assert_eq!(laid_out(&session), [("cart", false), ("home", true)]);
-    session
-        .action(exact_plan::ActionsId(0), &[])
-        .expect("the cart tab is selected");
-    assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
-    let foreign = page(INCLUDES);
-    let refused = links.admit_linked::<false, SELECT>(&foreign).unwrap();
-    assert_eq!(
-        refused.missing.keys().collect::<Vec<_>>(),
-        ["evaluator.body-unlinked"]
-    );
+    check_tab_switch(session);
+    for guard in [INCLUDES, STARTS_WITH, ENDS_WITH] {
+        let refused = links.admit_linked::<false, SELECT>(&page(guard)).unwrap();
+        assert_eq!(
+            refused.missing.keys().collect::<Vec<_>>(),
+            ["evaluator.body-unlinked"],
+            "{guard}"
+        );
+    }
     let unsupported = links
-        .admit_linked::<false, SELECT>(&page(STARTS_WITH))
+        .admit_linked::<false, SELECT>(&page(UNSUPPORTED))
         .unwrap();
     assert!(unsupported.missing.contains_key("style-binding.computed"));
     // The entry's own selection: these links, with both solvers, in an entry compiled

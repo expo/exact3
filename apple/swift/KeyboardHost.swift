@@ -90,7 +90,11 @@ final class KeyboardHost: NSObject {
     } else {
       local = host.convert(screenRect, from: nil)
     }
+    // A floating keyboard may cross the bottom of a smaller window. Only
+    // a keyboard spanning its usable width creates a shared bottom inset.
+    let safe = host.bounds.inset(by: host.safeAreaInsets)
     guard (local.origin.x + local.origin.y + local.size.width + local.size.height).isFinite,
+      local.minX <= safe.minX + 1, local.maxX >= safe.maxX - 1,
       local.maxY >= host.bounds.maxY - 1
     else { return .zero }
     let overlap = host.bounds.intersection(local)

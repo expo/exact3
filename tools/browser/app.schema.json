@@ -311,6 +311,19 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "web_worlds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["dir"],
+        "additionalProperties": false,
+        "properties": {
+          "dir": { "type": "string", "minLength": 1 }
+        }
+      },
+      "description": "Built game directories inside the app, keyed by Contract canvas surface name.",
+      "x-ios-impact": "metadata-only"
+    },
     "web_drawers": {
       "type": "object",
       "additionalProperties": {

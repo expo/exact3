@@ -3169,6 +3169,22 @@
       ]
     },
     {
+      "name": "FieldInsets",
+      "rows": "field_insets",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        ["node", "u32"],
+        ["top", "f32"],
+        ["right", "f32"],
+        ["bottom", "f32"],
+        ["left", "f32"]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -3790,8 +3806,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 37,
-  "admission_version": 38,
+  "native_version": 39,
+  "admission_version": 40,
   "field_traits": {
     "content": [
       [
@@ -4333,8 +4349,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 109,
-  "native_vector_version": 123,
-  "admission_vector_version": 124,
+  "native_vector_version": 125,
+  "admission_vector_version": 126,
   "vector_kinds": [
     {
       "name": "Svg",

@@ -196,7 +196,8 @@ pub struct CoreEngine<
     const ROUTES: bool = true,
     const SELECT: u32 = { u32::MAX },
 > {
-    /// Shared with the session and the sites: the engine borrows nothing from its caller.
+    /// The compiler publication. After a design edit, string IDs held by the
+    /// running session must be resolved in that session's own plan.
     plan: exact_core_plan::PlanRef,
     links: Links,
     /// The plan as construction admitted it under `links`, which open boots.

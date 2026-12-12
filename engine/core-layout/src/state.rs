@@ -85,7 +85,7 @@ impl CoreLayoutDriver {
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,
-                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} scroll {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
+                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
                 n.key,
                 n.parent,
                 n.kind,
@@ -98,7 +98,7 @@ impl CoreLayoutDriver {
                 n.placed_offset,
                 n.size,
                 n.baseline,
-                n.scroll,
+                n.interior,
                 n.participates,
                 n.last_delta,
                 n.style,
