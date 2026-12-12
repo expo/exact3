@@ -509,7 +509,7 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true])
   }
 
-  @MainActor static func lateTap() {
+  @MainActor static func lateTap(duringSubmission: Bool) {
     let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "tap")
     let active = DispatchQueue(label: "active")
@@ -523,16 +523,22 @@ struct WorldGamepadsTests {
     pad.handlerQueue = active
     button.setValue(1)
     active.sync {}
+    let release = {
+      old.resume()
+      old.sync {}
+    }
+    if duringSubmission { world.onButton = release }
     input.sample()
-    old.resume()
-    old.sync {}
+    world.onButton = nil
+    if !duringSubmission { release() }
     input.sample()
     precondition(world.taps == [true, false, true])
   }
 
   @MainActor static func main() {
     idleQueue()
-    lateTap()
+    lateTap(duringSubmission: false)
+    lateTap(duringSubmission: true)
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)

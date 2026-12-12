@@ -125,7 +125,7 @@ final class WorldGamepads {
     clock.lock.withLock {
       let transfers = pads.flatMap { $0.inbox.transfers }
       for pad in pads {
-        let captured = pad.inbox.pending
+        let captured = pad.inbox.snapshot()
         for edge in captured {
           if pad.controller != nil, case .button(let index, _) = edge.kind,
             transfers.contains(where: { $0.at < edge.stamp.at && $0.mask & (1 << index) != 0 })
@@ -239,7 +239,8 @@ final class WorldGamepads {
     private let clock: ButtonClock
     private var accepting = true
     private var awaiting: [UInt8: Stamp] = [:]
-    private(set) var pending: [Edge] = []
+    private static let capacity = 64
+    private var pending: [Edge] = []
     private var changed: [UInt8: Edge] = [:]
     private var latest: [UInt8: Stamp] = [:]
     private var delivered: [UInt8: (stamp: Stamp, down: Bool)] = [:]
@@ -295,16 +296,6 @@ final class WorldGamepads {
         } else {
           stamp = clock.record(at, on: queue)
         }
-        // If levels agreed at the switch, a complete tap may still be
-        // queued. Replay both halves around the level already delivered.
-        if let sent = delivered[index], stamp < sent.stamp {
-          late ^= bit
-          if late & bit == 0 {
-            enqueue(index, !sent.down, clock.record(sent.stamp.at, on: nil))
-            enqueue(index, sent.down, clock.record(sent.stamp.at, on: nil))
-          }
-          return
-        }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
           if stamp.at > checkpoint {
@@ -319,7 +310,7 @@ final class WorldGamepads {
       let edge = Edge(stamp: stamp, kind: .button(index, down))
       let place = pending.lastIndex { $0.stamp < stamp }.map { $0 + 1 } ?? 0
       pending.insert(edge, at: place)
-      if pending.count > 64 {
+      if pending.count > Self.capacity {
         let extra = pending.removeLast()
         if case .button(let button, _) = extra.kind, latest[button]?.order == extra.stamp.order {
           changed[button] = extra
@@ -337,14 +328,41 @@ final class WorldGamepads {
 
     var held: UInt32 { clock.lock.withLock { levels } }
 
+    // Delivery can finish while older callbacks arrive. Decide which
+    // callbacks are late only after the host has accepted the newer level.
+    func snapshot() -> [Edge] {
+      for edge in pending {
+        guard case .button(let index, _) = edge.kind, let sent = delivered[index],
+          edge.stamp < sent.stamp
+        else { continue }
+        pending.removeAll { $0.stamp == edge.stamp }
+        // Matching levels at a queue change can hide a complete tap.
+        // Replay both halves around the last level accepted by the host.
+        let bit = UInt32(1) << index
+        late ^= bit
+        if late & bit == 0 && pending.count + 2 <= Self.capacity {
+          enqueue(index, !sent.down, clock.record(sent.stamp.at, on: nil))
+          enqueue(index, sent.down, clock.record(sent.stamp.at, on: nil))
+        }
+      }
+      refill()
+      return pending
+    }
+
+    private func refill() {
+      while accepting, pending.count < Self.capacity,
+        let (index, edge) = changed.min(by: { $0.value.stamp < $1.value.stamp })
+      {
+        changed[index] = nil
+        pending.append(edge)
+      }
+    }
+
     func consume(_ edge: Edge) {
       clock.lock.withLock {
         if case .button(let index, let down) = edge.kind { delivered[index] = (edge.stamp, down) }
         pending.removeAll { $0.stamp == edge.stamp }
-        if accepting, let (index, edge) = changed.min(by: { $0.value.stamp < $1.value.stamp }) {
-          changed[index] = nil
-          pending.append(edge)
-        }
+        refill()
       }
     }
   }
