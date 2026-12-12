@@ -811,10 +811,10 @@ test('invalid or retired modes never fall back to serving a directory', async ()
   writeFileSync(join(out, '.exact-build.json'), '{"target":"js","release":true}');
   const document = join(out, 'index.html');
   writeFileSync(document, '<h1>Release</h1>');
-  for (const mode of [['--origin'], ['--pubication'], ['--publication', out, '--publication']]) {
-    await refusesToListen(out, /unexpected option/, {mode});
+  await refusesToListen('--origin', /pass --publication/, {mode: []});
+  for (const mode of [['--origin'], ['--pubication'], ['--publication', out], ['--publication', out, '--publication']]) {
+    await refusesToListen(out, /pass --publication/, {mode});
   }
-  await refusesToListen(out, /pass --publication/, {mode: ['--publication', out]});
   assert.equal(readFileSync(document, 'utf8'), '<h1>Release</h1>');
 }, 60000);
 
