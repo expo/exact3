@@ -109,11 +109,7 @@ pub(super) fn engine(
     ))]
     let has_plan = plan.clone();
     #[allow(unused_mut)]
-    let mut engine = Interim::product(plan, id, host, LINKS)?;
-    #[cfg(all(feature = "ibex-carrier", unix))]
-    supply_launch_time(&mut engine)?;
-    #[cfg(exact_host_appkit)]
-    engine.set_native_button_sizing(true);
+    let mut engine = apple_product(plan, id, host)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -136,11 +132,7 @@ pub(super) fn engine_in_app(
         column,
     };
     #[allow(unused_mut)]
-    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
-    #[cfg(all(feature = "ibex-carrier", unix))]
-    supply_launch_time(&mut engine)?;
-    #[cfg(exact_host_appkit)]
-    engine.set_native_button_sizing(true);
+    let mut engine = apple_product(app.plan().clone(), id, host)?;
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -163,11 +155,7 @@ pub(super) fn engine_styled_in_app(
         column,
     };
     #[allow(unused_mut)]
-    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
-    #[cfg(all(feature = "ibex-carrier", unix))]
-    supply_launch_time(&mut engine)?;
-    #[cfg(exact_host_appkit)]
-    engine.set_native_button_sizing(true);
+    let mut engine = apple_product(app.plan().clone(), id, host)?;
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -196,15 +184,23 @@ pub(super) fn engine_styled(
     ))]
     let has_plan = plan.clone();
     #[allow(unused_mut)]
-    let mut engine = Interim::product(plan, id, host, LINKS)?;
-    #[cfg(all(feature = "ibex-carrier", unix))]
-    supply_launch_time(&mut engine)?;
-    #[cfg(exact_host_appkit)]
-    engine.set_native_button_sizing(true);
+    let mut engine = apple_product(plan, id, host)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     crate::tier2_text::install(&mut engine, &has_plan);
+    Ok(engine)
+}
+
+fn apple_product(
+    plan: impl exact_core_plan::IntoPlan,
+    id: u64,
+    host: HostInputs,
+) -> Result<Interim, String> {
+    let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "ibex-carrier", unix))]
+    supply_launch_time(&mut engine)?;
+    engine.set_native_button_sizing(true);
     Ok(engine)
 }
 

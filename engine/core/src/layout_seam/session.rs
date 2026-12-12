@@ -175,16 +175,15 @@ impl SessionInputs {
         result.layout_links.text.0 = self
             .measure
             .map(|f| Rc::new(HostText::Platform(points::PlatformText(f))));
+        result.layout.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
-        if self.native_button_sizing {
-            result.set_native_button_sizing(true);
-        }
         result
     }
 }
 impl CoreSession {
-    /// Enable native button caption sizing on the active layout driver (`LLP 1258.003` D1).
+    /// Set the session’s caption sizing policy for current and future layout drivers (`LLP 1258.003` D1).
     pub fn set_native_button_sizing(&mut self, enabled: bool) {
+        self.layout.native_button_sizing = enabled;
         if let Some(driver) = self.layout_links.driver.as_mut() {
             driver.set_native_button_sizing(enabled);
         }
@@ -208,6 +207,7 @@ impl CoreSession {
     pub fn set_layout_driver(&mut self, mut driver: Option<Box<dyn LayoutDriver>>) {
         if let Some(driver) = &mut driver {
             driver.set_text_source(&self.layout_links.text);
+            driver.set_native_button_sizing(self.layout.native_button_sizing);
             if let Some(insets) = self.layout.insets.as_deref() {
                 let _ = driver.set_env(&insets.env);
             }

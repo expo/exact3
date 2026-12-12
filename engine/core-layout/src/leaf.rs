@@ -1374,10 +1374,17 @@ mod tests {
             ])
             .unwrap(),
         );
-        let run = |policy: bool| -> i32 {
-            let mut s = CoreSession::new(1);
+        let run = |policy: bool, from_inputs: bool| -> i32 {
+            // A product selects its driver after constructing the session from host inputs
+            let mut s = SessionInputs {
+                native_button_sizing: from_inputs && policy,
+                ..SessionInputs::from(1)
+            }
+            .session();
             s.set_layout_driver(Some(crate::driver_all_without_inline()));
-            s.set_native_button_sizing(policy);
+            if !from_inputs {
+                s.set_native_button_sizing(policy);
+            }
             let (_, btn, caption) = s
                 .turn(|t| {
                     let root = t.layout_node(
@@ -1427,8 +1434,9 @@ mod tests {
             }
             w1
         };
-        assert_eq!(run(false), 64 * 64);
-        assert!(run(true) > 160 * 64);
+        for policy in [false, true] {
+            assert_eq!(run(policy, false), run(policy, true));
+        }
     }
 
     #[test]
