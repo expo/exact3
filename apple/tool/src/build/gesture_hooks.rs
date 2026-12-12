@@ -1,4 +1,4 @@
-//! Gesture bridge C header for Apple Swift hooks.
+//! Gesture commit selection and C declarations for the Apple bridge.
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
@@ -30,3 +30,22 @@ bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
 bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
+
+/// Commit handlers need native input even when no other control uses it (LLP 1215.003 D1, LLP 1215.004).
+pub fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::EventKind;
+    plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            EventKind::Swiperight
+                | EventKind::Swipeleft
+                | EventKind::Detentrelease
+                | EventKind::Heightrelease
+                | EventKind::Transformrelease
+                | EventKind::Longpress
+                | EventKind::Dblclick
+                | EventKind::Panrelease
+                | EventKind::Reorderdrop
+        )
+    })
+}
