@@ -80,10 +80,11 @@ fn prefixes_skip_repeated_records_across_chunks() {
         {
             // One directory search and one in-chunk search per occupied prefix.
             let limit = u64::from(size.ilog2() + 2) * keys.len() as u64;
-            let bounded = || list.planning_work() <= limit;
+            let bounded = || (1..=limit).contains(&list.planning_work());
             assert!(bounded(), "{}", list.planning_work());
-            // Seed a scan that finds exactly the same keys.
+            // Refuse missing counts as well as a scan that finds the same keys.
             list.planning_steps.set(0);
+            assert!(!bounded());
             let mut last = None;
             let scan = list
                 .chunks
