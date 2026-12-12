@@ -11,7 +11,7 @@ import { Steps, deadlineSeeds } from './tests/steps.mjs';
 import { serve, servedFile } from './build.mjs';
 import { heardChecks } from './tests/heard.mjs';
 import { cases as banks } from './tests/banks.mjs';
-import { startChecks, startServed } from './tests/start.mjs';
+import { authoredShaders, startChecks, startServed } from './tests/start.mjs';
 import { checkRequestedGame } from './tests/page.mjs';
 import { Owner } from '../scripts/check-owner.mjs';
 import { ownedDirectory, ownedServer, reportCleanup } from '../scripts/check-resources.mjs';
@@ -60,6 +60,7 @@ const outcome = await owner.run(async () => {
     throw Error('seed was not refused');
   }
   await run([process.execPath, 'game/web/tests/wire.mjs']);
+  if (!seed) await authoredShaders(steps, selected.executable);
   // The layered example: a page's frames are a window's, and the ring draws them (LLP 1183.006 lane 0).
   await run([process.execPath, 'game/2d/tests/layered.mjs']);
   await run([process.execPath, 'game/post/tests/lit.mjs']);
