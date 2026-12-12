@@ -158,11 +158,6 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
-            if let Some(name) =
-                StyleId::from_bit(b.id.into()).and_then(crate::projection::styles::local_inset_name)
-            {
-                return Err(format!("style {name} projection"));
-            }
             return Err(format!("resource style {} projection", b.id));
         }
         if census.pointer.binding(id.0) {

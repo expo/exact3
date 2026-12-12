@@ -3,8 +3,8 @@ css/CSS2	18	4	0	14	0	0	3ce5b03b6433665e08578d0caedff66153c11948b6b8e0736279bf3a5
 css/css-align	107	58	0	49	0	0	06e1d4a65ff1f0b23950636221054b041cfffda2f2d070ab9f3685d95e5bb21d
 css/css-box	8	0	0	8	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	83	0	152	0	0	1101f59aab7e20ca7b8d65c5bb74e991dfdb803401a97c0b0f74c8030ddd3e5e
-css/css-grid	574	190	0	384	0	0	90bf9bcc0e958b2c3c29eb24e6a61cd0816e8bb56025caef9721f31017bfee5b
+css/css-flexbox	235	85	0	150	0	0	5c611d92a6748cfa7b714a88d4d881b35271b2413b00cd85e08361f1e92f9515
+css/css-grid	574	196	0	378	0	0	dd1b9636ce2de49c0c53e1087a5ee2cc9407cfd87ca4455b82bae1312c7cf0b5
 css/css-position	4	0	0	4	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 css/css-sizing	100	16	0	84	0	0	63a5cbc7e99e01e125d9fdaeda639d3f42f008e1465b297b08ea4f0be80f5a3e
 css/css-values	10	0	0	10	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -84,6 +84,8 @@ css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-002.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-003.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html
+css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-001.html
+css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-002.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-003.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-004.html
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-001.html
@@ -217,9 +219,13 @@ css/css-grid/alignment/grid-block-axis-alignment-auto-margins-001.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-002.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-003.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-004.html
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-005.html
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-006.html
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-007.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-001.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-002.html
+css/css-grid/alignment/grid-column-axis-alignment-positioned-items-003.html
+css/css-grid/alignment/grid-column-axis-alignment-positioned-items-004.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-005.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-006.html
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-007.html
@@ -235,6 +241,8 @@ css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-001.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-002.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-003.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-004.html
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-005.html
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-006.html
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-007.html
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html

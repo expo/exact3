@@ -24,7 +24,7 @@ pub type MathResolver =
 /// immutable even when one expression combines both kinds of inset.
 pub struct MathEnv<'a> {
     document: &'a LayoutEnv,
-    local: [i32; 4],
+    local: [i32; 5],
     read: Option<&'a Cell<bool>>,
 }
 
@@ -32,7 +32,7 @@ impl<'a> From<&'a LayoutEnv> for MathEnv<'a> {
     fn from(document: &'a LayoutEnv) -> Self {
         Self {
             document,
-            local: [0; 4],
+            local: [0; 5],
             read: None,
         }
     }
@@ -46,6 +46,13 @@ impl core::ops::Deref for MathEnv<'_> {
 }
 
 impl MathEnv<'_> {
+    fn edge_depth(&self, edge: u8) -> Option<f64> {
+        if edge >= 4 {
+            return None;
+        }
+        self.depth(edge)
+    }
+
     fn depth(&self, edge: u8) -> Option<f64> {
         if let Some(read) = self.read {
             read.set(true);
@@ -84,6 +91,7 @@ pub enum MathOp {
     ViewportF64(ViewportAxis, f64),
     EnvInset(u8),
     LocalInset(u8),
+    KeyboardBottom,
     /// `env(-exact-<region>-inset-<edge>)`: `(region 0..5, edge 0..4)`.
     Region(u8, u8),
     /// `env(-exact-<region>-inset-<edge>) + plus`: compact form `(region, edge, plus)`.
@@ -184,7 +192,8 @@ fn eval_scalar(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<f64> {
         MathOp::Env(edge, plus) => {
             Some(f64::from(*env.safe_area.get(usize::from(edge))?) + f64::from(plus))
         }
-        MathOp::LocalInset(edge) => env.depth(edge),
+        MathOp::LocalInset(edge) => env.edge_depth(edge),
+        MathOp::KeyboardBottom => env.depth(4),
         MathOp::EnvInset(edge) => Some(f64::from(*env.safe_area.get(usize::from(edge))?)),
         MathOp::Region(region, edge) => Some(f64::from(env.regions.inset_or(
             region,
@@ -272,7 +281,8 @@ fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
         MathOp::Env(edge, plus) => Some(linear_px(
             f64::from(*env.safe_area.get(usize::from(edge))?) + f64::from(plus),
         )),
-        MathOp::LocalInset(edge) => Some(linear_px(env.depth(edge)?)),
+        MathOp::LocalInset(edge) => Some(linear_px(env.edge_depth(edge)?)),
+        MathOp::KeyboardBottom => Some(linear_px(env.depth(4)?)),
         MathOp::EnvInset(edge) => {
             Some(linear_px(f64::from(*env.safe_area.get(usize::from(edge))?)))
         }

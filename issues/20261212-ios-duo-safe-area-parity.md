@@ -28,7 +28,9 @@ Reference snapshot `3ff4608c9e`, exact3 base `95002b6e25` plus the owner changes
 | Check | Result | Scope |
 |---|---|---|
 | `cargo test --locked -p contract --test behavior duo_lab` | 2 passed | The 23 files emit the same tests arrays as the reference. The comparison includes 74 cases, 774 steps, 82 layout assertions, six focus assertions, 25 folds and 12 turns. It validates the test inputs. |
-| `cargo test --locked -p exact-core-engine --test layout_env_1245` | 21 passed | Core samples, local inset expressions, rollback and keyboard policies. The Fold tab uses two supplied items. The pane test mounts the complete Pane component twice with the app's 40 rows, edits one draft and presses in the other. |
+| `cargo test --locked -p exact-core-engine --test layout_env_1245` | 26 passed | Core samples, local inset expressions, rollback and keyboard policies. The Fold tab uses two supplied items. The pane test mounts the complete Pane component twice with the app's 40 rows, edits one draft and presses in the other. |
+| `cargo test --locked -p exact-android --lib` | 16 passed | Hostless IME samples for three keyboard policies, cover and safe placement, duplicate updates, dismissal and refusal. Kotlin compiled against API 36. |
+| `cargo test --locked -p exact-static-web --test dimensions local_inset_owners` | 3 passed | Generated CSS for inherited edge overrides and typed fallbacks. Refuse invalid lengths and unknown nested variables. |
 | `cargo test --locked -p exact-apple-session --test window_abi_1212` | 2 passed | Includes a sheet override, stale generation, duplicate report return to group bounds and revision checks on scroll queries through the C ABI. |
 | `cargo test --locked -p exact-apple-tool --test s1_fold_host` | Passed on iOS 27.1 | Simulator probe with supplied frames and the actual viewport bridge. Also exercises controller callbacks and scroll and indicator changes on UIKit views with a test bridge. |
 | Reference `cargo test --locked -p contract --test it -- duo_lab` | 14 passed at the pin, 15 with one fixture repair | `KeyboardResizeScreen` requires `autoEdit`. Supply `autoEdit=false` only at its call in the test wrapper. No assertions changed. |
@@ -90,6 +92,14 @@ at y = 82 and measured 382 × 562. A cover variant with the navigation
 bar hidden and the title in an ordinary column kept the full route
 frame. Both runs used a dismissed keyboard.
 
+A second closed Duo run added a fit-content sheet and presented the
+software keyboard. Increasing the content from 140 to 240 points moved
+the sheet button from y = 496 to 396. The list stayed at (0, 82) with
+size 382 × 562. The 21-point text field moved from y = 607 to 337.
+The keyboard began at 418. Presenting the sheet dismissed the keyboard.
+After sheet dismissal and scrolling back, the field was at 607 with
+its edit intact. This probe used an adapted route on iOS 27.1.
+
 ### The 15 reference checks
 
 Each row corresponds in order to a test in
@@ -101,8 +111,8 @@ and 34 below. The strip variant adds 84 on the right.
 | Input | Observation to retain |
 |---|---|
 | Keyboard resize | Root, ordinary, ignore container, ignore keyboard, ignore both end at 840, 840, 874, 840, 874. With keys they end at 546, 546, 546, 840, 874. Dismissal restores the first set. |
-| Overlay composer | Composer stays at 840. Field ends at 840 → 546 → 840. |
-| Visual resize, partial | List keeps its frame. Bottom reach is 34 and keyboard overlap is 328. Core ends the list at 840 and retains the frame and edited field through dismissal. Core reports both terms. A live keyboard run remains open. |
+| Overlay composer | Composer stays at 840. Field ends at 840 → 546 → 840. A Core test includes an intermediate 200-point overlap with the field ending at 674. |
+| Visual resize, partial | List keeps its frame. Bottom reach is 34 and keyboard overlap is 328. Core ends the list at 840 and retains the frame and edited field through dismissal. Core reports both terms. The adapted simulator route above exercises a live docked keyboard. |
 | Four bars | Filters and toolbar end at x = 318. Toolbar bottom is 840. Center the second bar over it and leave 8 above it for the list. |
 | Bar grammar | One side before options. Accept `left edge-effect region`. Refuse reversed options, missing side and two sides. |
 | Margins | Left and right pairs are 8/8, 16/16 and 30/17.5. |
@@ -144,10 +154,21 @@ self-moving box without publishing intermediate frames. The nested
 scroll test checks all three keyboard policies.
 
 Static Apple builds select the new path for a literal keyboard policy
-or a local safe-area style read. Other builds retain their current
-policy. Nested reservations, fit-content sheet measurement with owners,
-the remaining scroll transitions and device checks for `nav-large`
-and `sheet-page` remain open.
+or a local safe-area or keyboard style read. A fit sheet keeps intrinsic
+height through growth, width changes and owner withdrawal. Nested
+padding clears an 84-point strip once. A child that reaches back 20
+points observes 20. When the strip narrows to 8 it observes at most 8.
+
+For a non-routed composer the host reports the gap below the session
+with the keyboard height. At 328 points of keyboard, 34 points already
+cleared leave 294 for the composer. With content resize, all 328 are
+already clear. Both cases keep the original keyboard height available.
+Combining a document fallback and a keyboard read with `max()` tracks
+34 → 328 → 34 as the keyboard moves.
+
+Stacked bar reservations, local owner segments, automatic web tab and
+sheet overrides, the remaining scroll transitions and device checks for
+`nav-large` and `sheet-page` remain open.
 Use `kernel/src/kernel/content_root_tests.rs` and `observe_tests.rs`
 at the reference snapshot for those cases.
 
@@ -239,3 +260,35 @@ test. The other two index entries are `web-owners` (V6) and `mac-window` (C47).
    an unsupported simulator and can skip software keyboard checks. Mark
    missing runs as pending. Keep severe failures open under LLP 1245 D4–D5
    until the regression test passes and its negative control fails.
+
+## Landmarks acceptance case
+
+Use the Landmarks template at `51e32047c05ce77a530ec71136fa15f784523e82`
+with the reference engine at `7fdeb616b6670b0822ca693bec2df2beaed8c82e`.
+Keep the 31 general cases and both open Duo cases intact. Run each on
+its declared platforms. The open Duo tests need platform touches.
+
+1. Migrate a copy of `landmarks/app/app.contract`. Check that the window
+   and map declarations remain on their original elements. Syntax
+   migration succeeds. Lowering still refuses the six uses of the five
+   capture names. Moving the local reads to the moving children changes
+   their meaning.
+2. The alternative in LLP 1245.000 S3 uses a document environment length
+   in the hero and a padded overlay with a positioned inner box for the
+   badges. This clears the six name errors in a trial build. The iOS build
+   still refuses safe-area ignore and extend, keyboard geometry events,
+   search placement, the inspector, drag and drop, and `escapeHtml`.
+   Keep those behaviors in the app while resolving the diagnostics.
+3. With the build runnable, compare the compact map, hero pull, search,
+   detail transition, favorites, editing and inspector on a phone and
+   closed Duo. Open the Duo to 180 degrees and replay both cases in
+   `duo/open.test.contract`. Check the single Back action and the restored
+   40-point search gap. Compare keyboard and sheet transitions as well as
+   settled frames.
+
+The Core map case isolates the window term using a fixed 200-point
+base. It does not exercise container units or the pull gesture. The
+UIKit test uses a nested controller, a grouped list and an injected
+84-point side band. It counts invalidations added by the writer after
+UIKit settles each top change. It leaves total work during a live
+navigation transition and full app parity open.

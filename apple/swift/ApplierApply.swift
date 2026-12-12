@@ -589,6 +589,7 @@ extension SessionView {
     #if VIEWPORT
       fitViewport(cover: cover)
     #endif
+    refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
     updateDocumentTitle(
       whole: whole, rootsChanged: rootsChanged, reordered: reordered, revision: revision)
@@ -688,29 +689,26 @@ extension SessionView {
       retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
-    #if SCROLL && VIEWPORT
-      scrollInsets.remove(id)
-    #endif
+    let view = views.removeValue(forKey: id)
     #if NAVIGATION && BACK_GUARDS
-      if let view = views.removeValue(forKey: id) { retireNavigationView(id, view) }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
-          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+      let departing = view.map { retireNavigationView($0) } ?? false
     #else
-      if let view = views.removeValue(forKey: id), !poolRemovedView(id, view) {
-        view.removeFromSuperview()
-      }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
+      let departing = false
+    #endif
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, view, keepingDisplay: departing)
+    #endif
+    if let view, !departing && !poolRemovedView(id, view) { view.removeFromSuperview() }
+    #if APPEARANCE
+      if let layer = layers.removeValue(forKey: id) {
+        paintCache.removeValue(forKey: ObjectIdentifier(layer))
+        #if NAVIGATION && BACK_GUARDS
+          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
+        #else
           poolRemovedLayer(layer)
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+        #endif
+      }
+      retireBoxShadowHook(self, id)
     #endif
   }
   func platformFont(_ id: UInt32) -> UIFont {
@@ -1163,7 +1161,9 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
   nil
 }
 @inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) func boxShadowLayerHook<T: UIView>(_: T, _: UInt32) -> CALayer? { nil }
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 @inline(__always) private func applyTransformOnlyHook<T: UIView>(
   _: T, _: SceneRevision, _: UInt64, _: Bool
 ) -> Bool { false }
@@ -1171,3 +1171,4 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func refreshFitDetents<T: UIView>(_: T, _: [UInt32]) {}

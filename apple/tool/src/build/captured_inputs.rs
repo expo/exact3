@@ -288,6 +288,12 @@ impl CapturedInputs {
         );
         emit(
             native,
+            "resize_placed",
+            "int32_t",
+            "void *, const ExactViewportSample *, float",
+        );
+        emit(
+            native,
             "column_rects",
             "size_t",
             "void *, ExactColumnRect *, size_t",
