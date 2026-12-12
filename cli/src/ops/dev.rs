@@ -1086,11 +1086,24 @@ component Example:
         assert_eq!(builds, 2);
 
         fs::create_dir_all(dir.join(".exact/dev-web")).unwrap();
-        fs::write(dir.join(".exact/dev-web/marker"), "x").unwrap();
+        let staged = dir.join(".exact/dev-web/marker");
+        fs::write(&staged, SAMPLE_MANIFEST.replace("Example", "Updated")).unwrap();
         inputs.rebuild(&dir, false, || panic!("build output triggered a reload"));
+
+        #[cfg(unix)]
+        {
+            let path = dir.join("app.json");
+            let time = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::File::open(&staged).unwrap().set_modified(time).unwrap();
+            fs::rename(staged, path).unwrap();
+            inputs.rebuild(&dir, false, || builds += 1);
+            assert_eq!(builds, 3);
+        }
+
         fs::remove_file(dir.join("app.json")).unwrap();
+        let before = builds;
         inputs.rebuild(&dir, false, || builds += 1);
-        assert_eq!(builds, 3);
+        assert_eq!(builds, before + 1);
 
         let _ = fs::remove_dir_all(&dir);
     }
