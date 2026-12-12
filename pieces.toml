@@ -155,6 +155,7 @@ grow = [
   [83, "Observe element border boxes and resolve frame and measure within keyed rows (LLP 1172.011)."],
   [78, "Deliver pointer samples and retain the pressed row through capture (LLP 1172.011)."],
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
+  [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
 ]
 
 [[piece]]

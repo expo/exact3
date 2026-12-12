@@ -160,6 +160,64 @@ pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
     Some(format!("{LOCAL_PREFIX}{}", edge.name()))
 }
 
+pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
+    match id {
+        StyleId::PressBackgroundColor => Some((":active", StyleId::BackgroundColor)),
+        StyleId::PressColor => Some((":active", StyleId::TextColor)),
+        StyleId::PlaceholderColor => Some(("::placeholder", StyleId::TextColor)),
+        _ => None,
+    }
+}
+
+pub(crate) fn control_paint(
+    plan: &crate::plan::Plan,
+    census: &mut crate::census::Census,
+) -> Result<(), (usize, String)> {
+    let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
+    let mut paint = |site: usize, selector: &str, b: exact_plan::BindingsRow| {
+        let value = crate::expr::constant(plan, b.expr, &Default::default())
+            .ok_or_else(|| (site, format!("a literal {selector} style")))?;
+        let (css, _) =
+            crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
+        census.paired_paint |= css.paired;
+        let rule = census.control_paint.entry(site).or_default();
+        let target = format!("[data-exact-control=\"{site}\"]");
+        if selector == "::placeholder" {
+            rule.push_str(&format!("{target}{selector}{{{}opacity:1}}", css.text));
+        } else {
+            // State paint wins over inline base declarations. Plan order puts
+            // keyboard focus above hover, then press above both.
+            let declaration = css.text.trim_end_matches(';');
+            rule.push_str(&format!(
+                "{target}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"
+            ));
+        }
+        Ok(())
+    };
+    for look in plan.looks.iter() {
+        let selector = match look.state {
+            1 => ":hover",
+            2 => ":focus-visible",
+            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+        };
+        for id in look.bindings.iter() {
+            paint(look.node.0 as usize, selector, plan.binding(id))?;
+        }
+    }
+    for (site, node) in plan.view_nodes() {
+        for id in node.bindings.iter() {
+            let mut b = plan.binding(id);
+            if b.kind == exact_plan::BindingKind::Style {
+                if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
+                    b.id = property as u16;
+                    paint(site, selector, b)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     site: u32,
@@ -186,7 +244,7 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if census.pointer.style(site, id) {
+        if part(id).is_some() || census.pointer.style(site, id) {
             census.record(key, "markup");
             continue;
         }
@@ -448,7 +506,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Fit => Behaviour("text shrinking needs measured font scaling; CSS has no equivalent property"),
         S::Zoom => NotYet("zoom is admitted only on WebView, whose navigation and message policy is not projected"),
         S::VerticalAlign | S::BaselineShift | S::OutlineWidth | S::OutlineColor | S::OutlineOffset => NotYet("inline image and atom paint rows need the paragraph atom projection"),
-        S::PlaceholderColor => NotYet("needs a ::placeholder rule, not an element declaration"),
+        S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
         S::FontSmoothing => NotYet("-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux"),
         S::Rotate | S::RotateAxis => NotYet("rotation needs the axis and angle rows combined with a deg unit"),
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),

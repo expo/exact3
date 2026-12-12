@@ -90,7 +90,11 @@ impl Site<'_> {
             paint_parts,
         } = parts;
         let site = format!("binding:{}", id.0);
-        if crate::mode::pin(b) {
+        if crate::mode::pin(b)
+            || StyleId::from_bit(b.id.into())
+                .and_then(crate::projection::styles::part)
+                .is_some()
+        {
             return Ok(());
         }
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {

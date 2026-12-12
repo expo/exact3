@@ -472,6 +472,57 @@ function replaceOne(html, anchor, replacement) {
   return html.replace(anchor, replacement);
 }
 
+test('control paint follows press, placeholder and keyboard focus', async () => {
+  const html = publish('control-paint', `component App:
+  view:
+    column:
+      button "Save" background-color="#ffffff":
+        :active:
+          background-color="#333333"
+      view tabindex=0 testId="item" background-color="#ffffff":
+        :hover:
+          background-color="#abcdef"
+        :focus-visible:
+          background-color="#123456"
+        text "Item"
+      input aria-label="Field" placeholder="Search" color="#111111":
+        ::placeholder:
+          color="#333333"
+      button "Disabled" disabled=true background-color="#ffffff":
+        :active:
+          background-color="#333333"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const save = page.getByRole('button', { name: 'Save' });
+    const item = page.getByTestId('item');
+    const field = page.getByRole('textbox');
+    const background = node => node.evaluate(n => getComputedStyle(n).backgroundColor);
+    await save.hover();
+    await page.mouse.down();
+    expect(await background(save)).toBe('rgb(51, 51, 51)');
+    await page.mouse.up();
+    expect(await background(save)).toBe('rgb(255, 255, 255)');
+    const bounds = await item.boundingBox();
+    await item.hover();
+    expect(await background(item)).toBe('rgb(171, 205, 239)');
+    await save.focus();
+    await page.keyboard.press('Tab');
+    expect(await background(item)).toBe('rgb(18, 52, 86)');
+    expect(await item.boundingBox()).toEqual(bounds);
+    await page.keyboard.press('Tab');
+    expect(await background(item)).toBe('rgb(171, 205, 239)');
+    expect(await field.evaluate(n => getComputedStyle(n, '::placeholder').color)).toBe('rgb(51, 51, 51)');
+    await field.fill('Query');
+    expect(await field.evaluate(n => getComputedStyle(n).color)).toBe('rgb(17, 17, 17)');
+    const disabled = page.getByRole('button', { name: 'Disabled' });
+    await disabled.hover();
+    await page.mouse.down();
+    expect(await background(disabled)).toBe('rgb(255, 255, 255)');
+    await page.mouse.up();
+  });
+});
+
 test('the cold scalar carrier admits a fitting list and refuses an oversized write', async () => {
   const out = join(work, 'cold-scalar.html');
   const fixture = Bun.spawnSync(['cargo', 'test', '-p', 'exact-static-web', '--lib',
