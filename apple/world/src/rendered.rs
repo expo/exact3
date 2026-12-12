@@ -12,12 +12,14 @@ use crate::{
     AppleDeviceEvent, Sides, WorldAnchor, WorldSurface, MAX_ANCHORS, MAX_PENDING_HAPTICS,
     MAX_RECORD_BYTES,
 };
+use exact_game_core::Player;
 use exact_game_host::{
     Event, Failed, Format, Frame, FrameAnswer, FrameClock, Input, Level, Made, RecordAnswer,
     Refusal, RegisterBundle, Reply, ViewFacts, WallTime, World,
 };
 use exact_game_hosted::{DeviceEvent, HostedWorld as GameHostedWorld, VIEW};
 use exact_game_session::{At, GamepadAxis, GamepadButton, Pad};
+use std::sync::atomic::Ordering;
 
 /// An [`exact_game_hosted::HostedWorld`] adapted to [`AppleDeviceEvent`] and
 /// Apple [`Sides`] side channels (anchors, haptics, and optional custom JSON
@@ -71,6 +73,13 @@ impl RenderedWorld {
         at: WallTime,
     ) -> Result<Made<AppleDeviceEvent>, Refusal> {
         hosted.into_made_with(kept, at, move |inner| {
+            if inner
+                .session()
+                .device_bindings()
+                .is_some_and(|bindings| bindings.wants_gamepad(Player(0)))
+            {
+                sides.status.wants_gamepad.store(true, Ordering::SeqCst);
+            }
             if let Some(audio) = inner.audio_output() {
                 *sides.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
                 (sides.wake)();
@@ -182,6 +191,7 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                         ratio: 1.0,
                         phase,
                     }),
+                    AppleDeviceEvent::PadLeft { pad } => DeviceEvent::Pad(pad, Pad::Left),
                     AppleDeviceEvent::Action { name, down } => DeviceEvent::Key(name, down),
                     AppleDeviceEvent::PadButton { pad, button, down } => {
                         DeviceEvent::Pad(pad, Pad::Button(gamepad_button_from_index(button), down))

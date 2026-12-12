@@ -373,7 +373,10 @@ fn light(w: &mut World, player: Entity, seeded: Seeded) {
 
 /// The window: the field's start, its producers and sound, its bindings and its
 /// view's size in points. `fn main() { exact_game_native::run(window()) }`.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(all(
+    feature = "native-window",
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 pub fn window() -> exact_game_native::Options<Greybox> {
     let start = exact_game_native::Start::new(IDENTITY, Args::default())
         .seed(SEED)
@@ -394,3 +397,6 @@ pub use hosted::{
     hosted, hosted_from_args, hosted_with_bundle, hosted_with_bundle_for, hosted_world,
     make_hosted, make_hosted_with_bundle,
 };
+
+#[cfg(target_vendor = "apple")]
+pub use hosted::apple_world;

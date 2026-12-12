@@ -82,6 +82,14 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
+/* When the input queue is ready, write whether player zero binds a controller
+   and return true. A mount that requests controllers wakes the view at readiness. */
+bool exact_world_gamepad_ready(ExactWorldHandle *handle, bool *enabled);
+
+/* Gamepad calls return false when disabled, closed or full. Retry a full
+   queue after a tick. Leave releases only the named pad's buttons and axes. */
+bool exact_world_gamepad_left(ExactWorldHandle *handle, uint32_t pad, double timestamp_s);
+
 /* Forwards a gamepad button press/release (`button` in 0..=16 matching
    canonical GamepadButton order); returns false if out of range or closed. */
 bool exact_world_gamepad_button(
@@ -139,7 +147,8 @@ uint64_t exact_world_frame_count(ExactWorldHandle *handle);
 
 void exact_world_set_visible(ExactWorldHandle *handle, bool visible);
 void exact_world_set_suspended(ExactWorldHandle *handle, bool suspended);
-void exact_world_set_focus(ExactWorldHandle *handle, bool focused);
+/* A focus gain needs an input slot. Retry a refused gain before fresh presses. */
+bool exact_world_set_focus(ExactWorldHandle *handle, bool focused);
 
 /* Reports host memory and thermal pressure levels (0..=3: Nominal..Critical)
    to the world's rate governor; returns false on out-of-range level or closed handle. */

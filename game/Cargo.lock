@@ -941,9 +941,11 @@ dependencies = [
 name = "exact-game-greybox"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-world",
  "exact-game-2d",
  "exact-game-3d",
  "exact-game-audio",
+ "exact-game-bake",
  "exact-game-camera",
  "exact-game-collide",
  "exact-game-core",
