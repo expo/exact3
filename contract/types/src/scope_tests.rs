@@ -657,3 +657,19 @@ fn option_record_field_access_and_placeholder_zero_give_actionable_hints() {
         "{errs2:?}"
     );
 }
+
+#[test]
+fn a_refused_build_traces_forward_reads_to_the_first_declaration() {
+    let mut source = String::from("component App\n");
+    for i in (1..128).rev() {
+        source.push_str(&format!("  derive d{i} = d{}\n", i - 1));
+    }
+    source.push_str("  derive d0 = 1\n  derive d0 = missing\n  view\n    Child(label=d127)\n");
+    source.push_str("component Child\n  props\n    label: string\n  view\n    text label\n");
+    let file = contract_syntax::parse(&source).unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .unwrap();
+    assert_eq!(errors[0].id, "type-prop", "{errors:?}");
+    assert_eq!(errors[1].id, "type-duplicate-name", "{errors:?}");
+}

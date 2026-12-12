@@ -120,14 +120,18 @@ pub(crate) fn after_patch(head_nonempty: bool, split: bool, media: bool) -> &'st
     }
 }
 
-/// Append adoption hooks for worlds, media, and app-owned native views.
-pub(crate) fn push_adopt_hooks(plan: &Plan, adopt_site: &mut String) {
+fn push_surface_hooks(plan: &Plan, site: &mut String) {
     if plan.facts.worlds.enabled() {
-        adopt_site.push_str("if(row.world)worldMount(node,row.world);");
+        site.push_str("if(row.world)worldMount(node,row.world);");
     }
     if plan.facts.media.enabled() {
-        adopt_site.push_str("if(row.media)mediaSync(node,row.media);");
+        site.push_str("if(row.media)mediaSync(node,row.media);");
     }
+}
+
+/// Append adoption hooks for worlds, media, and app-owned native views.
+pub(crate) fn push_adopt_hooks(plan: &Plan, adopt_site: &mut String) {
+    push_surface_hooks(plan, adopt_site);
     if plan.facts.modules.has_views() {
         adopt_site.push_str("if(row.nativeView)$modMountView(node,row.nativeView);");
     }
@@ -135,22 +139,8 @@ pub(crate) fn push_adopt_hooks(plan: &Plan, adopt_site: &mut String) {
 
 /// Append per-row mount/update hooks for worlds, media, and app-owned native views.
 pub(crate) fn push_row_hooks(plan: &Plan, row_hooks: &mut crate::control_emission::RowHooks) {
-    if plan.facts.worlds.enabled() {
-        row_hooks
-            .record
-            .push_str("if(row.world)worldMount(node,row.world);");
-    }
-    if plan.facts.media.enabled() {
-        row_hooks
-            .record
-            .push_str("if(row.media)mediaSync(node,row.media);");
-    }
-    if plan.facts.modules.has_views() {
-        row_hooks.native_views = true;
-        row_hooks
-            .record
-            .push_str("if(row.nativeView)$modMountView(node,row.nativeView);");
-    }
+    push_surface_hooks(plan, &mut row_hooks.record);
+    row_hooks.native_views = plan.facts.modules.has_views();
 }
 
 /// Collect surface retirement calls (`worldUnmount`, `mediaUnmount`, `$modUnmountView`) for removed rows.

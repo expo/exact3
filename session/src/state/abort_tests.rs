@@ -9,6 +9,7 @@ struct AbortingSibling {
     inner: CoreEngine,
     abort_before_deliver: Option<Ticket>,
     extra: Vec<Turn>,
+    detail_reads: std::cell::Cell<usize>,
 }
 
 impl Engine for AbortingSibling {
@@ -147,6 +148,7 @@ impl crate::Resolved for AbortingSibling {
 
 impl crate::Provenance for AbortingSibling {
     fn detail(&self, turn: u64) -> Option<exact_core_engine::Detail> {
+        self.detail_reads.set(self.detail_reads.get() + 1);
         self.inner.detail(turn).cloned()
     }
     fn declared(&self, kind: exact_core_engine::Declaration, name: &str) -> Option<String> {
@@ -209,6 +211,7 @@ component Notes:
         inner: CoreEngine::compiled(&compiled, 7).unwrap(),
         abort_before_deliver: None,
         extra: Vec::new(),
+        detail_reads: Default::default(),
     };
     let mut state = State::new(engine, Box::new(|| unreachable!()), None, String::new());
     assert!(matches!(
@@ -245,4 +248,9 @@ component Notes:
     );
     assert!(!state.test_live(aborted));
     assert!(!state.test_live(live));
+
+    state.engine.detail_reads.set(0);
+    let last = state.record(&crate::api::Range::Last).unwrap();
+    assert_eq!(last[0].completed, Some(live));
+    assert_eq!(state.engine.detail_reads.get(), 1);
 }

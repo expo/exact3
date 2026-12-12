@@ -57,72 +57,53 @@ pub(crate) fn viewport_style(space: Constraints) -> BoxStyle {
 }
 
 impl CoreLayoutDriver {
-    /// Apply native modal-dialog `HostBlock { width: Is(W), height: Fit(H) }` rules to `out`.
-    pub(crate) fn apply_dialog_style(&self, out: &mut BoxStyle) {
-        if out.position == Position::Static {
-            out.position = Position::Relative;
-        }
-        out.inset[0] = LengthValue::Auto;
-        out.inset[2] = LengthValue::Auto;
-        if matches!(out.margin[0], LengthValue::Auto) {
-            out.margin[0] = LengthValue::Px(0.);
-        }
-        if matches!(out.margin[2], LengthValue::Auto) {
-            out.margin[2] = LengthValue::Px(0.);
-        }
-        if matches!(out.size[1], LengthValue::Auto) {
-            let h = self.viewport_space.height as f32 / 64.;
-            let edges_v = if out.box_sizing == BoxSizing::ContentBox {
-                let w = self.viewport_space.width as f32 / 64.;
-                let resolve = |l: LengthValue| match l {
-                    LengthValue::Px(n) => n,
-                    LengthValue::AuthoredPercent(p) => p.fraction() as f32 * w,
-                    LengthValue::Percent(p) => p * w,
-                    _ => 0.,
-                };
-                resolve(out.padding[0])
-                    + resolve(out.padding[2])
-                    + out.border.top.to_f64() as f32
-                    + out.border.bottom.to_f64() as f32
-            } else {
-                0.
-            };
-            let limit = (h - edges_v).max(0.);
-            out.max_size[1] = match out.max_size[1] {
-                LengthValue::Px(own) => LengthValue::Px(own.min(limit)),
-                LengthValue::AuthoredPercent(p) => {
-                    LengthValue::Px(((p.fraction() as f32) * h).min(limit))
-                }
-                LengthValue::Percent(p) => LengthValue::Px((p * h).min(limit)),
-                _ => LengthValue::Px(limit),
-            };
+    pub(crate) fn document(&self, mut id: SlotId) -> Option<(SlotId, Constraints)> {
+        loop {
+            let meta = self.nodes.find(&slot_key(id))?;
+            match meta.parent {
+                Some(parent) => id = parent,
+                None => return Some((id, meta.root_space().unwrap_or_default())),
+            }
         }
     }
 
-    /// Apply HTML top-layer popover `HostBlock { width: Fit(W), height: Fit(H) }` rules.
-    pub(crate) fn apply_popover_style(&self, out: &mut BoxStyle) {
-        out.position = Position::Absolute;
-        out.inset = [LengthValue::Auto; 4];
-        for side in [0, 1, 2, 3] {
-            if matches!(out.margin[side], LengthValue::Auto) {
-                out.margin[side] = LengthValue::Px(0.);
-            }
+    /// Dialogs fit the block axis. Popovers fit both axes.
+    pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+        let dialog = kind == LayoutKind::Dialog;
+        if !dialog {
+            out.position = Position::Absolute;
+        } else if out.position == Position::Static {
+            out.position = Position::Relative;
         }
-        let vp = [
-            self.viewport_space.width as f32 / 64.,
-            self.viewport_space.height as f32 / 64.,
-        ];
-        for axis in 0..2 {
+        let resolve = |value, basis, fallback| match value {
+            LengthValue::Px(n) => n,
+            LengthValue::AuthoredPercent(p) => p.fraction() as f32 * basis,
+            LengthValue::Percent(p) => p * basis,
+            _ => fallback,
+        };
+        let width = space.width as f32 / 64.;
+        for (axis, basis) in [width, space.height as f32 / 64.].into_iter().enumerate() {
+            if axis == 0 && dialog {
+                continue;
+            }
+            for side in if axis == 0 { [1, 3] } else { [0, 2] } {
+                out.inset[side] = LengthValue::Auto;
+                if matches!(out.margin[side], LengthValue::Auto) {
+                    out.margin[side] = LengthValue::Px(0.);
+                }
+            }
             if matches!(out.size[axis], LengthValue::Auto) {
-                let limit = vp[axis].max(0.);
-                out.max_size[axis] = match out.max_size[axis] {
-                    LengthValue::Px(own) => LengthValue::Px(own.min(limit)),
-                    LengthValue::AuthoredPercent(p) => {
-                        LengthValue::Px(((p.fraction() as f32) * vp[axis]).min(limit))
-                    }
-                    LengthValue::Percent(p) => LengthValue::Px((p * vp[axis]).min(limit)),
-                    _ => LengthValue::Px(limit),
+                let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
+                    resolve(out.padding[0], width, 0.)
+                        + resolve(out.padding[2], width, 0.)
+                        + out.border.top.to_f64() as f32
+                        + out.border.bottom.to_f64() as f32
+                } else {
+                    0.
                 };
+                let limit = (basis - edges).max(0.);
+                let own = resolve(out.max_size[axis], basis, limit);
+                out.max_size[axis] = LengthValue::Px(own.min(limit));
             }
         }
     }
@@ -133,16 +114,15 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
-        if self.covered.contains(&id) {
-            return Ok((
-                Rc::new(style.clone()),
-                Rc::new(BoxStyle {
-                    display: Display::None,
-                    ..Default::default()
-                }),
-            ));
-        }
-        self.styled(kind, style)
+        let space = if kind.is_top_layer() {
+            self.nodes
+                .find(&slot_key(id))
+                .and_then(|m| m.root_space())
+                .unwrap_or_default()
+        } else {
+            Constraints::default()
+        };
+        self.styled(id, kind, style, space)
     }
 
     pub(crate) fn apply_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
@@ -187,37 +167,22 @@ impl CoreLayoutDriver {
         }
     }
 
-    /// Update every out-of-flow modal dialog viewport when the document viewport resizes.
-    pub(crate) fn resize_modal_blocks(&mut self, space: Constraints) -> Result<(), CoreFault> {
-        self.set_viewport_space(space);
-        let modals: Vec<SlotId> = self
-            .roots
-            .iter()
-            .copied()
-            .filter(|&slot| {
-                self.nodes
-                    .find(&slot_key(slot))
-                    .is_some_and(|m| m.kind.is_top_layer() && m.parent.is_some())
-            })
-            .collect();
-        for slot in modals {
-            let Some(meta) = self.nodes.find(&slot_key(slot)) else {
-                continue;
-            };
-            let (kind, key, viewport, style) =
-                (meta.kind, meta.key, meta.viewport(), meta.style.clone());
-            self.save_meta(slot);
-            self.nodes
-                .find_mut(&slot_key(slot))
-                .unwrap()
-                .root_mut()
-                .space = Some(space);
-            if let Some(viewport) = viewport {
-                self.job.txn_set_style(viewport, viewport_style(space));
-            }
-            if let Some(key) = key {
-                let (_, box_style) = self.styled_for(slot, kind, &style)?;
-                self.job.txn_set_shared_style(key, box_style);
+    /// The document and its top-layer boxes each have a solver viewport.
+    pub(crate) fn resize_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
+        self.save_meta(id);
+        let meta = self
+            .nodes
+            .find_mut(&slot_key(id))
+            .ok_or(CoreFault::StaleSlot)?;
+        meta.root_mut().space = Some(space);
+        if let Some(viewport) = meta.viewport() {
+            self.job.txn_set_style(viewport, viewport_style(space));
+        }
+        if meta.kind.is_top_layer() {
+            if let Some(key) = meta.key {
+                let (kind, style) = (meta.kind, meta.style.clone());
+                let (_, solved) = self.styled(id, kind, &style, space)?;
+                self.job.txn_set_shared_style(key, solved);
             }
         }
         Ok(())
@@ -238,7 +203,7 @@ impl CoreLayoutDriver {
             return Ok(());
         };
         if !old_kind.is_top_layer() && new_kind.is_top_layer() {
-            let space = self.viewport_space;
+            let space = self.document(parent).ok_or(CoreFault::StaleSlot)?.1;
             let viewport = self.job.txn_insert(None, viewport_style(space));
             self.job.txn_reparent(key, viewport, 0);
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();

@@ -79,6 +79,23 @@ fn event_payloads_and_attachments_follow_the_runner() {
 }
 
 #[test]
+fn wheel_observer_publishes_without_commands_or_resources() {
+    let (site, result) = build_source(
+        r#"component App:
+  state distance = 0
+  action move(e: WheelEvent):
+    distance = e.deltaY
+  view:
+    column wheel=move:
+      text distance.toString()
+"#,
+    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(site.path().join("site/index.html")).unwrap();
+    assert!(!html.contains("browserCommands"));
+}
+
+#[test]
 fn seeded_route_landing_hooks_refuse_missing_and_duplicate_anchors() {
     let landing = include_str!("../src/route-focus.js");
     let commit = include_str!("../src/route-commit.js");
@@ -524,6 +541,17 @@ fn cases() -> serde_json::Value {
             .iter()
             .map(|h| format!("{:?}", h.event)),
     );
+    let wheel = include_str!("fixtures/wheel.contract");
+    let (wheel_site, wheel_result) = build_source(wheel);
+    assert_eq!(wheel_result.exit_code, 0, "{:?}", wheel_result.findings);
+    let wheel_html = std::fs::read_to_string(wheel_site.path().join("site/index.html")).unwrap();
+    actual.extend(
+        contract::compile(wheel)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
     let extra_gestures = include_str!("fixtures/gestures-extra.contract");
     let (_extra_site, extra_result) = build_source(extra_gestures);
     assert_eq!(extra_result.exit_code, 0, "{:?}", extra_result.findings);
@@ -671,7 +699,7 @@ fn cases() -> serde_json::Value {
     let (active_temp, active_result) = build_source(&active_source);
     assert_eq!(active_result.exit_code, 0, "{:?}", active_result.findings);
     let active_html = std::fs::read_to_string(active_temp.path().join("site/index.html")).unwrap();
-    let data = serde_json::json!({"html":html,"states":states,"active_html":active_html,"active_states":active_states,"accepted_kinds":12,"awaited_kinds":["navigate","submit"]});
+    let data = serde_json::json!({"html":html,"wheel_html":wheel_html,"states":states,"active_html":active_html,"active_states":active_states,"accepted_kinds":12,"awaited_kinds":["navigate","submit"]});
     data
 }
 #[test]

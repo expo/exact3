@@ -162,8 +162,8 @@ fn candidate_route(plan: &Plan, url: &str) -> Option<usize> {
         .route_pattern(url)
         .or_else(|| plan.route_index().fallback())?;
     let row = &plan.routes[selected];
-    (row.render == RenderPolicy::Build
-        && (!plan.str(row.pattern).contains(':') || plan.route_static_pages(row).is_some()))
+    (crate::static_pages::is_static_pages_route(plan, row)
+        || row.render == RenderPolicy::Build && !plan.str(row.pattern).contains(':'))
     .then_some(selected)
 }
 
@@ -822,6 +822,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn projection_classifies_static_routes_without_decoding_pages_again() {
+        let entry = Path::new("../apps/web-fixture/static-blog/app.contract");
+        let (raw, _) = contract::compile_path_mapped(entry).unwrap();
+        let plan = Plan::new(&raw);
+        plan.route_table();
+        // Keep the checked route table but remove the encoded list to catch a second decode.
+        let mut booted = raw.clone();
+        booted.routes[1].pages_args.len = 0;
+        let projected = Plan::for_projection(&plan, &booted);
+        assert!(crate::static_pages::has_static_pages(&projected));
+        assert!(is_candidate(&projected, "/articles/layout-solvers"));
+    }
+
+    #[test]
     fn persisted_slot_and_parameterized_build_route_report_exact_outcomes() {
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join("app.contract");
@@ -871,20 +885,13 @@ mod tests {
         .unwrap();
         let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
         let plan = Plan::new(&raw);
-        assert_eq!(
-            prove(&plan, &map, dir.path(), "/", None),
-            Proof::NotCandidate
-        );
-        assert_eq!(
-            prove(&plan, &map, dir.path(), "/unmatched", None),
-            Proof::NotCandidate
-        );
-        assert_eq!(
-            prove(&plan, &map, dir.path(), "/about", None),
-            Proof::Static
-        );
-        assert!(!is_candidate(&plan, "/"));
-        assert!(!is_candidate(&plan, "/unmatched"));
-        assert!(is_candidate(&plan, "/about"));
+        for (url, expected) in [
+            ("/", Proof::NotCandidate),
+            ("/unmatched", Proof::NotCandidate),
+            ("/about", Proof::Static),
+        ] {
+            assert_eq!(is_candidate(&plan, url), expected == Proof::Static, "{url}");
+            assert_eq!(prove(&plan, &map, dir.path(), url, None), expected, "{url}");
+        }
     }
 }

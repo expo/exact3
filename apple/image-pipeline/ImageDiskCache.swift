@@ -83,7 +83,7 @@ final class ImageDiskCache: @unchecked Sendable {
   private let lookupQueue = DispatchQueue(
     label: "exact.image.lookup", qos: .userInitiated, attributes: .concurrent)
   private let lock = NSLock()
-  private var writeCount = 0
+  private var bytesUntilSweep: Int64 = 0
   private var activeLookups = 0
   private var pendingLookups: [(URL, (CachedEntry?) -> Void)] = []
   private let maxConcurrentLookups = 4
@@ -217,7 +217,6 @@ final class ImageDiskCache: @unchecked Sendable {
     let target = entryURL(for: url.absoluteString)
     io.async { [self] in
       writeAtomic(target: target, meta: meta, body: data)
-      maybeSweepAfterWrite()
     }
   }
 
@@ -227,14 +226,8 @@ final class ImageDiskCache: @unchecked Sendable {
     data: Data,
     nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
   ) {
-    guard !data.isEmpty, data.count <= 16 * 1024 * 1024 else { return }
-    let headers = Self.extractHeaders(response)
-    guard
-      let meta = Self.parseMeta(
-        url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
-    else { return }
-    writeAtomic(target: entryURL(for: url.absoluteString), meta: meta, body: data)
-    maybeSweepAfterWrite()
+    store(url, response: response, data: data, nowWallMs: nowWallMs)
+    io.sync {}
   }
 
   func refreshMetadata(
@@ -258,7 +251,6 @@ final class ImageDiskCache: @unchecked Sendable {
     }
     io.async { [self] in
       writeAtomic(target: target, meta: merged, body: existing.data)
-      maybeSweepAfterWrite()
     }
   }
 
@@ -298,25 +290,18 @@ final class ImageDiskCache: @unchecked Sendable {
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try payload.write(to: tmp)
-      if rename(tmp.path, target.path) != 0 {
+      guard rename(tmp.path, target.path) == 0 else {
         try? FileManager.default.removeItem(at: tmp)
+        return
       }
     } catch {
       try? FileManager.default.removeItem(at: tmp)
+      return
     }
-  }
 
-  private func maybeSweepAfterWrite() {
-    lock.lock()
-    writeCount += 1
-    // Sweep on the first write of each instance so short launches enforce the disk budget,
-    // then every 32nd write thereafter.
-    let shouldSweep = writeCount == 1 || writeCount % 32 == 0
-    lock.unlock()
-    if shouldSweep { evictIfNeeded() }
-  }
-
-  private func evictIfNeeded() {
+    // Charge replacements in full until the next scan reconciles the directory.
+    bytesUntilSweep = max(0, bytesUntilSweep - Int64(payload.count))
+    guard bytesUntilSweep == 0 else { return }
     guard
       let urls = try? FileManager.default.contentsOfDirectory(
         at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
@@ -330,6 +315,8 @@ final class ImageDiskCache: @unchecked Sendable {
       items.append((u, sz, dt))
       total = Self.saturatingAdd(total, sz)
     }
+    // Limit the gap between checks for writes by other sessions.
+    defer { bytesUntilSweep = min(max(0, maxBytes - total), maxBytes / 8) }
     guard total > maxBytes else { return }
     let target = (maxBytes / 5) * 4 + ((maxBytes % 5) * 4) / 5
     items.sort { $0.2 != $1.2 ? $0.2 < $1.2 : $0.0.lastPathComponent < $1.0.lastPathComponent }
@@ -515,12 +502,10 @@ final class ImageDiskCache: @unchecked Sendable {
     return out
   }
 
-  static func decodeImage(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
-    -> (image: UIImage, natural: CGSize, decodedOnMain: Bool)
+  static func decodeImage(_ source: CGImageSource?, limit: (CGSize) -> CGFloat) throws
+    -> (CGImage, CGSize)
   {
-    guard
-      let source = CGImageSourceCreateWithData(
-        data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+    guard let source,
       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
       let height = props[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
@@ -530,10 +515,6 @@ final class ImageDiskCache: @unchecked Sendable {
     let orientation = (props[kCGImagePropertyOrientation] as? Int) ?? 1
     let natural =
       orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-    let x = pixels.width / natural.width
-    let y = pixels.height / natural.height
-    let factor = fit == 4 ? 1 : min(1, fit == 2 || fit == 5 ? min(x, y) : max(x, y))
-    let longest = max(1, ceil(max(natural.width, natural.height) * factor))
     guard
       let cg = CGImageSourceCreateThumbnailAtIndex(
         source, 0,
@@ -541,10 +522,24 @@ final class ImageDiskCache: @unchecked Sendable {
           kCGImageSourceCreateThumbnailFromImageAlways: true,
           kCGImageSourceCreateThumbnailWithTransform: true,
           kCGImageSourceShouldCacheImmediately: true,
-          kCGImageSourceThumbnailMaxPixelSize: longest,
+          kCGImageSourceThumbnailMaxPixelSize: limit(natural),
         ] as CFDictionary)
     else {
       throw NSError(domain: "image pixels cannot be decoded", code: 1)
+    }
+    return (cg, natural)
+  }
+
+  static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
+    -> LoadedImage
+  {
+    let source = CGImageSourceCreateWithData(
+      data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+    let (cg, natural) = try decodeImage(source) { natural in
+      let x = pixels.width / natural.width
+      let y = pixels.height / natural.height
+      let factor = fit == 4 ? 1 : min(1, fit == 2 || fit == 5 ? min(x, y) : max(x, y))
+      return max(1, ceil(max(natural.width, natural.height) * factor))
     }
     if fit == 4 {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
@@ -567,14 +562,9 @@ final class ImageDiskCache: @unchecked Sendable {
       guard let visible = context.makeImage() else {
         throw NSError(domain: "image crop cannot be retained", code: 1)
       }
-      return (
-        UIImage(cgImage: visible, scale: safeScale, orientation: .up).withRenderingMode(
-          .alwaysOriginal), natural, Thread.isMainThread
-      )
+      return LoadedImage(visible, natural: natural, mode: .alwaysOriginal, scale: safeScale)
     }
-    let image = UIImage(cgImage: cg, scale: CGFloat(cg.width) / natural.width, orientation: .up)
-      .withRenderingMode(.alwaysOriginal)
-    return (image, natural, Thread.isMainThread)
+    return LoadedImage(cg, natural: natural, mode: .alwaysOriginal)
   }
 
   static func makeRequest(_ url: URL, revalidating: CachedEntry? = nil) -> URLRequest {
