@@ -742,20 +742,6 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
         )
         .into());
     }
-    if expanded(plan)
-        && !plan.mutations.is_empty()
-        && plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Input && h.args.len > 0)
-    {
-        return Err(refusal(
-            STATIC,
-            "Routed inputs with captured arguments and mutations need parameter-frame lowering",
-            "Move the mutation or the captured input argument outside the child component",
-        )
-        .into());
-    }
     if !stateful(plan)
         && (!plan.resources.is_empty()
             || !plan.mutations.is_empty()
