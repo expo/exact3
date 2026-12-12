@@ -1015,7 +1015,7 @@ where
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         let live = self
             .plan
-            .with_design(&plan)
+            .with_design(plan)
             .ok_or("the app structure changed; reload before editing a token")?;
         let shared = exact_core_plan::PlanRef::new(live);
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;

@@ -114,19 +114,20 @@ fn design_edits_keep_the_live_programs_string_ids() {
     };
     let a = build(["label", "#112233"], "#112233", &["#112233", "#112233"]);
     let b = build(["#112233", "label"], "#224466", &["#224466", "#6688aa"]);
+    let split = build(["#112233", "label"], "#113355", &["#224466", "#6688aa"]);
     assert_ne!(a.code, b.code);
     let mut live = a.clone();
-    for next in [&b, &a, &b] {
-        live = live.with_design(next).unwrap();
+    for next in [&b, &b, &split, &a, &b] {
+        live = live.with_design(next.clone()).unwrap();
         assert_eq!(live.code, a.code);
         assert_eq!(live.structure(), next.structure());
         assert_eq!(live.str(live.theme[0].value), next.str(next.theme[0].value));
         for (old, new) in live.theme_slices.iter().zip(&next.theme_slices) {
             assert_eq!(live.str(old.value), next.str(new.value));
         }
-        assert!(live.strings.len() <= a.strings.len() + 3);
+        assert_eq!(live.strings.len(), next.strings.len());
     }
-    assert!(live.with_design(&sample()).is_none());
+    assert!(live.with_design(sample()).is_none());
 }
 
 #[test]

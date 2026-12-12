@@ -1277,30 +1277,35 @@ impl Plan {
 
     /// Apply the values of a structurally equivalent design without renumbering
     /// strings used by retained bytecode or by other tables.
-    pub fn with_design(&self, next: &Plan) -> Option<Plan> {
-        let (structure, values) = self.structure_parts();
+    pub fn with_design(&self, next: Plan) -> Option<Plan> {
+        let (structure, mut values) = self.structure_parts();
         if structure != next.structure() {
             return None;
         }
+        if self.code == next.code
+            && self
+                .strings
+                .iter()
+                .enumerate()
+                .all(|(i, text)| values[i] || next.strings.get(i) == Some(text))
+        {
+            return Some(next);
+        }
         // A token may share a string with an instruction or another token.
         // Only the slots omitted from the structure are free to overwrite.
-        let mut free = values
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| v.then_some(i));
+        let mut assigned = BTreeMap::new();
         let mut live = self.clone();
         let mut replace = |id: &mut StrId, source| {
-            let text = next.str(source);
-            if text.contains("(--") {
-                return;
-            }
-            if let Some(i) = free.next() {
-                live.strings.set(i, text);
-                *id = StrId(i as u32);
-            } else {
+            let i = id.0 as usize;
+            if core::mem::take(&mut values[i]) {
+                live.strings.set(i, next.str(source));
+            } else if let Some(previous) = assigned.get(&source) {
+                *id = *previous;
+            } else if &live.strings[i] != next.str(source) {
                 *id = StrId(live.strings.len() as u32);
-                live.strings.push(text);
+                live.strings.push(next.str(source));
             }
+            assigned.insert(source, *id);
         };
         for (row, new) in live.theme.iter_mut().zip(&next.theme) {
             replace(&mut row.value, new.value);
