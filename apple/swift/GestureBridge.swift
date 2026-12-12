@@ -219,7 +219,9 @@ final class GestureSessionHost {
     var ctx = SyncCtx(sv: sv, reported: initialScrollReported)
     let now = CACurrentMediaTime()
     let active = exact_gesture_reorder_sync_snapshot(
-      raw, snap.raw, now, &ctx,
+      raw, snap.raw,
+      { rawSnap, visitCtx, emit in exact_snapshot_visit_reorders(rawSnap, visitCtx, emit) },
+      now, &ctx,
       { ptr, lid, out in
         guard let ptr, let out else { return false }
         let p = ptr.assumingMemoryBound(to: SyncCtx.self)

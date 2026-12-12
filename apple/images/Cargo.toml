@@ -21,6 +21,7 @@ serde_json = "1"
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-apple-session = { path = "..", features = ["gestures"] }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
 
 [lints.rust]

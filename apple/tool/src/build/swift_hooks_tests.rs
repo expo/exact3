@@ -191,10 +191,22 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
         .windows(2)
         .any(|w| w[0] == "--features" && w[1] == "gestures,ibex-carrier"));
 
-    // Gesture C header must match Rust's 5-parameter `exact_gesture_reorder_step_scroll`.
+    // Gesture C header must match Rust's 5-parameter `exact_gesture_reorder_step_scroll`
+    // and visitor-based `exact_gesture_reorder_sync_snapshot`.
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
         "bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);"
     ));
+    assert!(super::GESTURE_BRIDGE_C_HEADER
+        .contains("typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);"));
+    assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
+        "bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);"
+    ));
+    let (image_header, image_swift) = crate::build::images::image_api().unwrap();
+    assert!(image_header.contains(
+        "void exact_images_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);"
+    ));
+    assert!(image_swift
+        .contains("let exact_snapshot_visit_reorders = exact_images_snapshot_visit_reorders"));
 
     let mut delivered = String::new();
     SwiftHooks {

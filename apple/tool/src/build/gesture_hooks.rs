@@ -7,6 +7,7 @@ typedef void (*ExactReorderOffsetEmit)(void *, uint64_t, double);\n\
 typedef void (*ExactReorderTargetEmit)(void *, uint64_t, const uint8_t *, size_t);\n\
 typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
 typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
+typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_session_free(void *);\n\
 uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
@@ -20,7 +21,7 @@ size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
 bool exact_gesture_observe_style(void *, uint64_t, uint32_t, double, double, double);\n\
 bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
 bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n\
-bool exact_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
+bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
 uint32_t exact_gesture_reorder_step_pointer(void *, uint32_t, uint32_t, double, double, double, const uint64_t *, size_t);\n\
 bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);\n\
 void exact_gesture_reorder_reject_hold(void *, double);\n\

@@ -3,6 +3,8 @@ pub use exact_apple_inputs::captured;
 pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
 use exact_apple_session::{CoreEngine, Measure, SessionLoader, StyledMeasure};
+#[cfg(exact_native)]
+use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit};
 pub use exact_core_scene::Target;
 use exact_engine_api::*;
 use exact_image_api::*;

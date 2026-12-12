@@ -104,6 +104,13 @@ ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
 const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t *);
 
+typedef struct {
+    uint32_t node, role, parent_list, row_node, flags, index, id_len;
+    float row_y, row_height;
+} ExactReorderRow;
+typedef void (*ExactReorderRowEmit)(void *, const ExactReorderRow *, const uint8_t *, size_t);
+void exact_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);
+
 typedef struct { float top, right, bottom, left; } ExactSafeAreaInsets;
 typedef struct { uint32_t node, generation; } ExactContentOwnerId;
 typedef struct {
