@@ -411,6 +411,8 @@ pub const CONTROLS: u32 = 1 << 21;
 pub const HOST_COMMANDS: u32 = 1 << 22;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// A native button inherits a direction and its only caption declares centre alignment.
+pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -450,6 +452,7 @@ const _: () = assert!(
         | COMPONENTS
         | CONTROLS
         | HOST_COMMANDS
+        | CENTERED_CAPTION
         | LITERAL_COLOURS)
         & (CARRIED
             | SCHEDULED
@@ -475,6 +478,7 @@ const _: () = assert!(
                 | DECODE_COMPONENTS
                 | COMPONENTS
                 | CONTROLS
+                | CENTERED_CAPTION
                 | HOST_COMMANDS
                 | LITERAL_COLOURS)
             == 0

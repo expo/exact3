@@ -281,6 +281,42 @@ fn window_start_accepts_only_the_literal_default() {
 }
 
 #[test]
+fn zero_list_radius_requires_every_eager_choice_to_be_exact() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state on = true
+  view:
+    list listStyle="none" height=48 {attrs}:
+      for i in range(4) key=i:
+        view height=24
+"#
+        )
+    };
+    for attrs in [
+        r#"border-top-left-radius="1%""#,
+        r#"border-bottom-right-radius=(on ? "0%" : "1%")"#,
+        r#"border-top-left-radius=(on ? "0%" : "1em")"#,
+        "border-top-right-radius=(on ? 0 : 4) + 1",
+        r#"virtualized=true border-bottom-left-radius="0%""#,
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(
+            gaps.get("list.percentage-box"),
+            Some(&1),
+            "{attrs}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source(
+        r#"border-top-left-radius="0%" border-bottom-right-radius=(on ? "8px" : "0%")"#,
+    ));
+    exact_core_link::emit(&plan).unwrap();
+}
+
+#[test]
 fn nested_keyed_arms_share_the_parent_in_document_order() {
     let source = include_str!("fixtures/nested.contract");
     let p = compile(source);
