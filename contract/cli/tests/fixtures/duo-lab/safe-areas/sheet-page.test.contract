@@ -1,0 +1,27 @@
+// `sheet-page`'s readouts (LLP 1123 C17): the page sheet's content root and the presenter's insets, the document kept.
+
+test "sheet-page states its expectations"
+  at "/safe-areas/sheet-page"
+  clock settle
+  expect tree has "sheet-page-content-root"
+
+test "sheet-page: the sheet has its own content root and reads its presenter, and the document keeps its size" on ios
+  at "/safe-areas/sheet-page"
+  clock settle
+  tap "sheet-page-remember"
+  tap "sheet-page-open"
+  clock settle
+  expect text "sheet-page-sheet-root-top-verdict" == "holds"
+  expect text "sheet-page-sheet-root-left-verdict" == "holds"
+  expect text "sheet-page-sheet-root-right-verdict" == "holds"
+  expect text "sheet-page-sheet-root-bottom-verdict" == "holds"
+  expect text "sheet-page-sheet-presenter-top-read-verdict" == "holds"
+  expect text "sheet-page-sheet-presenter-bottom-read-verdict" == "holds"
+  expect text "sheet-page-viewport-kept-verdict" == "holds"
+  tap "sheet-page-done"
+  clock settle
+  expect text "sheet-page-viewport-kept-verdict" == "holds"
+  expect text "sheet-page-root-top-verdict" == "holds"
+  expect text "sheet-page-root-left-verdict" == "holds"
+  expect text "sheet-page-root-right-verdict" == "holds"
+  expect text "sheet-page-root-bottom-verdict" == "holds"

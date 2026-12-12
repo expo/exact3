@@ -306,6 +306,45 @@ fn seeded_checker_calls_admit_only_the_literal_grammar() {
 }
 
 #[test]
+fn seeded_invalid_align_self_preserves_the_cascade() {
+    admit(
+        r#"<style>#t { align-self:center }</style>
+        <div style="display:flex;position:relative;height:50px">
+          <div id="t" style="align-self:LEFT !important;height:10px" data-offset-y="20"></div>
+        </div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<style>#t { align-self:end; align-self:right; -webkit-align-self:left; justify-self:right }</style>
+        <div style="display:grid;position:relative;grid-template:50px / 60px">
+          <div id="t" style="width:20px;height:10px" data-offset-x="40" data-offset-y="40"></div>
+        </div>"#,
+        CHECK,
+    );
+    let page = |declaration: &str| {
+        format!(
+            r#"<div style="display:flex;position:relative;align-items:end;height:50px">
+              <div id="t" style="{declaration};height:10px" data-expected-height="10" data-offset-y="40"></div>
+            </div>"#
+        )
+    };
+    admit(&page("align-self:left"), CHECK);
+    refuse(
+        &page("align-self:auto"),
+        r#"<script>document.getElementById('t').style.alignSelf = 'center';
+        document.getElementById('t').style.alignSelf = 'right'; checkLayout('#t');</script>"#,
+        "value align-self",
+    );
+    for declaration in [
+        "align-self:inherit",
+        "align-self:safe left",
+        "place-self:right center",
+    ] {
+        refuse(&page(declaration), CHECK, "value align-self");
+    }
+}
+
+#[test]
 fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     // Non-flex intrinsic keywords lower natively onto `LengthValue::Keyword(SizeKeyword::...)`
     // and are solved by the production block/grid/positioned solvers with zero converter hacks.
@@ -373,7 +412,7 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     );
 
     // Flex justify-content: left|right, first baseline, last baseline, and align-items/self
-    // self-start/self-end are admitted; non-grid align-self left/right stay refused.
+    // self-start/self-end are admitted.
     admit(
         r#"<div style="display:flex;width:100px;justify-content:right;position:relative"><div id="t" style="width:20px;height:10px" data-offset-x="80"></div></div>"#,
         CHECK,
@@ -397,11 +436,6 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     admit(
         r#"<div style="display:flex;align-items:last baseline;position:relative"><div style="width:20px;height:30px"></div><div id="t" style="width:20px;height:10px" data-offset-y="20"></div></div>"#,
         CHECK,
-    );
-    refuse(
-        r#"<div style="display:flex"><div id="t" style="align-self:left;height:10px" data-expected-height="10"></div></div>"#,
-        CHECK,
-        "value align-self",
     );
 
     // Viewport units (800x600), CSS color functions, z-index, scrollbar-gutter: stable with

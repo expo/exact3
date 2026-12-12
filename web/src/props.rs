@@ -480,12 +480,32 @@ fn publisher_data_names_are_reserved() {
     assert_eq!(unreserved(&seeded), [ACTIVE_SITE_WORD]);
 }
 
+pub(crate) fn backdrop_rule(plan: &Plan, name: &str, value: &str) -> Result<(), String> {
+    let Some(&(_, _, property)) = contract_lower::dataset::BACKDROP
+        .iter()
+        .find(|&&(_, key, _)| name.strip_prefix("data-") == Some(key))
+    else {
+        return Ok(());
+    };
+    if !contract_lower::dataset::backdrop_value(property, value) {
+        return Err(format!("invalid ::backdrop {property}"));
+    }
+    plan.facts.backdrop_rules.borrow_mut().insert(format!(
+        "dialog[{name}=\"{value}\"]::backdrop{{{property}:{value}}}"
+    ));
+    Ok(())
+}
+
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
     if !contract_lower::dataset::is_word(word) {
         return Err(format!("{name} needs lowercase words separated by hyphens"));
     }
-    if reserved_data(word, DATA_MARKERS) {
+    if reserved_data(word, DATA_MARKERS)
+        && !contract_lower::dataset::BACKDROP
+            .iter()
+            .any(|&(_, key, _)| word == key)
+    {
         return Err(format!(
             "{name} is reserved by the web host; choose another data word"
         ));
@@ -502,16 +522,41 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-pub(crate) fn live(plan: &Plan) -> bool {
+// Compare with the last request, since user scrolling changes the DOM value.
+pub(crate) const SCROLL_OFFSETS: &str = r#"
+function scrollOffsets(node,attrs){
+  for(const axis of ['scrollLeft','scrollTop']){
+    const value=attrs[axis];
+    if(value===undefined||node._offsets?.[axis]===value)continue;
+    (node._offsets??={})[axis]=value;
+    if(node.isConnected){
+      if(node[axis]!==value)node[axis]=value;
+    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
+  }
+}
+"#;
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
     plan.view_bindings().any(|b| {
-        (b.kind == exact_plan::BindingKind::Prop
+        b.kind == exact_plan::BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
-                Some(PropId::Editable | PropId::RetainFocus)
+                Some(PropId::ScrollTop | PropId::ScrollLeft)
             )
-            && crate::active::reads_state(plan, b.expr))
-            || (dataset(&b) && crate::active::depends(plan, b.expr))
     })
+}
+
+pub(crate) fn live(plan: &Plan) -> bool {
+    offsets(plan)
+        || plan.view_bindings().any(|b| {
+            (b.kind == exact_plan::BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::Editable | PropId::RetainFocus)
+                )
+                && crate::active::reads_state(plan, b.expr))
+                || (dataset(&b) && crate::active::depends(plan, b.expr))
+        })
 }
 
 pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
@@ -579,6 +624,9 @@ fn attribute_with_plan(
     namespace: &str,
     ids: &[String],
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
+        return Ok(String::new());
+    }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
             value
@@ -593,6 +641,9 @@ fn attribute_with_plan(
             } else {
                 data_name(&word)?
             };
+            if let Some(plan) = plan {
+                backdrop_rule(plan, &name, &value)?;
+            }
             if value.contains('\0') {
                 return Err(format!("{name} needs text without NUL"));
             }
@@ -874,6 +925,9 @@ pub(crate) fn expression_scoped(
     scope: &crate::expr::Scope,
     retained: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
+        return Ok(format!("'{}':{}", id.name(), retained()?));
+    }
     if let Disposition::AtSite(name, printer) = disposition(id) {
         return printer
             .present(plan, site, value.parse().ok())?
@@ -1323,44 +1377,25 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    let base = crate::sanitize::image_runtime_js();
-    if plan.facts.asset_urls.is_empty() {
-        return base;
-    }
-    let map: std::collections::BTreeMap<String, String> = plan
-        .facts
-        .asset_urls
-        .iter()
-        .map(|(k, v)| (k.clone(), format!("/{v}")))
-        .collect();
-    let table = crate::sanitize::escape_inline_script(&serde_json::to_string(&map).unwrap());
-    base.replacen(
-        "return s;}",
-        &format!(
-            "const a={table},p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn(a,k)?a[k]+(i<0?'':p.slice(i)):s;}}"
-        ),
-        1,
-    )
+    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    let base = crate::sanitize::media_runtime_js();
+    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+}
+fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
     if plan.facts.asset_urls.is_empty() {
         return base;
     }
-    let map: std::collections::BTreeMap<String, String> = plan
-        .facts
-        .asset_urls
-        .iter()
-        .map(|(k, v)| (k.clone(), format!("/{v}")))
-        .collect();
-    let table = crate::sanitize::escape_inline_script(&serde_json::to_string(&map).unwrap());
-    base.replacen(
+    let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
+    let table = crate::sanitize::escape_inline_script(&urls);
+    let guard = base.replacen(
         "return s;}",
         &format!(
-            "const a={table},p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn(a,k)?a[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
-    )
+    );
+    format!("const {name}={table};{guard}")
 }
 pub(crate) fn href_runtime() -> String {
     crate::sanitize::href_runtime_js(&[])

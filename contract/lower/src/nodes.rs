@@ -696,6 +696,7 @@ impl Lowerer<'_> {
             if native::leftover(tag, a)
                 || refused.contains(&a.name.as_str())
                 || a.name == "gesture"
+                || dataset::backdrop(&a.name)
                 || dataset::word(&a.name).is_some()
             {
                 continue;

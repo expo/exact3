@@ -10,6 +10,7 @@ const { assertPresented, checkPage, pageBuild } = await import('../../../web/tes
 const { make } = await import('../art/pin.mjs');
 const { hidden, starting } = await import('./hidden.mjs');
 const { migrate } = await import('./migrate.mjs');
+const { checkStyle } = await import('../tests/style.mjs');
 const { cargoArtifact } = await import('../../../scripts/artifact.mjs');
 
 /**
@@ -97,6 +98,7 @@ const SEEDS = {
   'prompt-hidden': html(['<p class="chip" id="prompt"', '<p class="visually-hidden" id="prompt"']),
   'refusal-unshown': html(["$('#error').textContent = error.message; throw error;", 'throw error;']),
   'choices-as-records': html(['<button id="overview" data-action="overview"', '<button id="overview" onclick="window.game.then(g => g.send(\'plant-life.page\', { first: 0, overview: true, smooth: true }))"']),
+  'look-drops-closeup': html(['closeup: Boolean(state.style?.closeup)', 'closeup: false']),
   'hint-frozen': html(['    if (state.plot) render.plot(state.plot);\n', "    if (state.plot) $('#prompt').textContent = prompt(state.plot.prompt);\n"]),
   'page-unfollowed': html(["if (key === 'backpack' || key === 'shown') queueMicrotask(follow);", '']),
   'notes-overwritten': html(['log.append(note); while', 'log.replaceChildren(note); while']),
@@ -228,6 +230,7 @@ async function play(browser, origin, profile, directory, owner) {
     await page.goto(`${origin}/index.html?held`);
     await page.evaluate(() => window.game.then(g => g.forget()));
     await open();
+    await checkStyle(page, settle, advance);
     let resetWarning = null;
     const cleanDialog = async dialog => { resetWarning = dialog.message(); await dialog.accept(); };
     page.on('dialog', cleanDialog);

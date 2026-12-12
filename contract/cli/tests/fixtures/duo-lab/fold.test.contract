@@ -1,0 +1,252 @@
+// Duo Lab's cases across folds, which need an iPhone Duo simulator's hinge: `bun scripts/smoke.mjs duo --only lab` runs
+// them (`bun scripts/agent.mjs ios --app duo-lab --chrome platform --test scripts/duo/fold.test.contract` on a Duo, by
+// hand). The hinge and the turn are the device's, not the session's, so each test opens the device flat before it turns
+// and ends flat. Flat, Fold's panes meet at 50% without horizontal scrolling; folded, each pane takes its own segment
+// around the Duo's 40-point hinge band (455.5 to 495.5 points) with the hairline centred in the band.
+
+test "folded like a book, the list and its detail take a segment each around the band, and the claim stays chosen" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  // Unfolded, the panes meet at 50% and the detail pane does not scroll horizontally under the side bar
+  expect layout "pane-list" right == 475.5 within 0.5
+  expect layout "pane-detail" left == 475.5 within 0.5
+  expect layout "detail-scroll" right == 951
+  expect layout "detail-title" left == 491.5 within 1
+  tap "detail-scroll" wheel 80 0
+  clock settle
+  expect layout "detail-title" left == 491.5 within 1
+  tap "item-3"
+  fold 130
+  clock settle
+  expect text "fact-said" == "Folded like a book: two segments side by side"
+  expect text "fact-h" == "2"
+  // Each pane keeps to its own segment, leaving the 40-point hinge band clear while the line stays centred in it
+  expect layout "pane-list" right == 455.5 within 0.5
+  expect layout "pane-detail" left == 495.5 within 0.5
+  expect layout "pane-line" right == 475.5 within 0.5
+  expect layout "item-list" left == 0
+  expect layout "item-list" right == 455.5 within 0.5
+  expect layout "detail-scroll" left == 495.5 within 0.5
+  expect layout "detail-scroll" right == 951
+  expect layout "fold-readout" right == 443.5 within 0.5
+  expect layout "detail-title" left == 511.5 within 1
+  expect text "detail-title" == "The list and its detail take a segment each"
+  fold 0
+  clock settle
+  expect text "detail-title" == "The list and its detail take a segment each"
+  fold 180
+  clock settle
+  expect text "detail-title" == "The list and its detail take a segment each"
+
+test "folded like a laptop, the list above and its detail below take a segment each around the band" on ios
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  fold 130
+  clock settle
+  expect text "fact-said" == "Folded like a laptop: one segment above the other"
+  expect text "fact-v" == "2"
+  expect layout "pane-list" bottom == 455.5 within 0.5
+  expect layout "pane-detail" top == 495.5 within 0.5
+  expect layout "pane-line" bottom == 475.5 within 0.5
+  expect layout "item-list" bottom == 455.5 within 0.5
+  expect layout "item-list" right == 669
+  expect layout "detail-scroll" top == 495.5 within 0.5
+  expect layout "detail-scroll" right == 669
+  expect layout "detail-title" top == 511.5 within 1
+  fold 180
+  clock settle
+
+// Folded in Authored mode, Pushed panes hides its bar, and the row in its first pane draws the Back the bar would
+test "folded in Authored mode, Pushed panes keeps a Back" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-next"
+  clock settle
+  tap "pushed-css"
+  fold 130
+  clock settle
+  // The panes keep to their segments, and a line runs along them in the middle of the band
+  expect layout "pushed-workspace-pane" top == 0
+  expect layout "pushed-workspace-pane" bottom == 669
+  expect layout "pushed-workspace-pane" left == 0
+  expect layout "pushed-workspace-pane" right == 455.5 within 0.5
+  expect layout "pushed-activity-pane" top == 0
+  expect layout "pushed-activity-pane" bottom == 669
+  expect layout "pushed-activity-pane" left == 495.5 within 0.5
+  expect layout "pushed-activity-pane" right == 951
+  expect layout "pushed-hinge-line" left == 475.5 within 0.5
+  expect layout "pushed-hinge-line" top == layout "pushed-workspace-pane" top
+  expect layout "pushed-hinge-line" bottom == layout "pushed-workspace-pane" bottom
+  tap "pushed-back"
+  clock settle
+  expect tree missing "screen-panes-next"
+  expect tree has "screen-panes"
+  fold 180
+  clock settle
+
+// Folded like a laptop in Authored mode, a line runs across Panes' panes in the middle of the band
+test "folded like a laptop in Authored mode, Panes' panes meet at a line in the band" on ios
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  tap "tab-panes"
+  tap "panes-css"
+  fold 130
+  clock settle
+  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-workspace-pane" bottom == 455.5 within 0.5
+  expect layout "panes-workspace-pane" left == 0
+  expect layout "panes-workspace-pane" right == 669
+  expect layout "panes-activity-pane" top == 495.5 within 0.5
+  expect layout "panes-activity-pane" bottom == 951
+  expect layout "panes-activity-pane" left == 0
+  expect layout "panes-activity-pane" right == 669
+  // The first pane's chrome clears the Duo's buttons, which take the top 82 points in this pose
+  expect layout "panes-header" top >= 82
+  expect layout "panes-hinge-line" top == 475.5 within 0.5
+  expect layout "panes-hinge-line" left == layout "panes-activity-pane" left
+  expect layout "panes-hinge-line" right == layout "panes-activity-pane" right
+  fold 180
+  clock settle
+
+// Opened flat, Panes' panes are laid out below the 82-point bar, in their content roots, and their scroll views reach
+// the display's top under it, as UIKit's split lays its panes out (LLP 1123 D3, D13); their content starts 16 points
+// below the bar, the first pane's with what the layout shows, which scrolls away with it; so it does in the pushed
+// route's panes. Side by side in Authored mode the route pads below the bar and the panes start a
+// hairline below it, under the line that closes the bar off.
+test "opened flat, Panes' panes start under the bar, the first with what the layout shows" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-split"
+  clock settle
+  expect layout "panes-workspace-pane" top == 82
+  expect layout "panes-activity-pane" top == 82
+  expect layout "panes-policy" top == 98 within 1
+  expect layout "panes-activity-heading" top == 98 within 1
+  tap "panes-next"
+  clock settle
+  tap "pushed-split"
+  clock settle
+  expect layout "pushed-workspace-pane" top == 82
+  expect layout "pushed-activity-pane" top == 82
+  expect layout "pushed-policy" top == 98 within 1
+  back
+  clock settle
+  tap "panes-css"
+  clock settle
+  expect layout "panes-container" top == 82
+  expect layout "panes-workspace-pane" top == 82.33 within 0.05
+  tap "panes-split"
+  clock settle
+  expect layout "panes-policy" top == 98 within 1
+  tap "panes-workspace-pane" drag 0 -200
+  clock settle
+  expect layout "panes-policy" top <= 0
+
+// Folded like a book, Split's panes start below the bar, their scroll views reaching the display's top, and the first
+// opens with what the layout shows, 16 points below the bar; closed upright, where UIKit shows the first pane alone, so
+// does that pane
+test "folded and closed, Split's first pane opens with what the layout shows" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "tab-panes"
+  tap "panes-split"
+  clock settle
+  fold 130
+  clock settle
+  expect layout "panes-workspace-pane" top == 82
+  expect layout "panes-activity-pane" top == 82
+  expect layout "panes-policy" top == 98 within 1
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  fold 0
+  clock settle
+  expect layout "panes-workspace-pane" top == 82
+  expect layout "panes-policy" top == 98 within 1
+  fold 180
+  clock settle
+
+// Folded, the sheet spans 8 to 467 points, 12 past the first segment, its Done inside it
+test "a sheet is centred flat, and folded like a book rises on the leading segment with Done off the band" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  tap "item-11"
+  tap "detail-demo"
+  clock until state navigation.popover.phase == "open" within 3000
+  expect layout "fold-sheet" centerX == 475.5 within 1
+  tap "fold-sheet-done"
+  clock until state navigation.popover == null within 3000
+  fold 130
+  clock settle
+  tap "detail-demo"
+  clock until state navigation.popover.phase == "open" within 3000
+  expect layout "fold-sheet" left <= 9
+  expect layout "fold-sheet" right <= 468
+  expect layout "fold-sheet-done" right <= 455.5
+  tap "fold-sheet-done"
+  clock until state navigation.popover == null within 3000
+  fold 180
+  clock settle
+
+// Closed on the cover screen, Pictures, A long document and the note header keep UIKit's 20-point leading layout
+// margin (aligned with the large title) and 16 points before the 84-point side strip, rather than UIKit's 52-point
+// asymmetric readable-content inset; in landscapeLeft the 59-point outer corners lie along the bottom edge that the
+// tall document reaches, so the side opposite the strip keeps 16 points inside the 17.33-point corner-adapted safe
+// area (33.33 points), whereas in landscapeRight those corners sit behind the top navigation bar and the bottom hinge
+// corners are 8 points (2.33-point inset), so the 20-point layout margin stands.
+test "closed, reading screens and the note header keep the layout margin" on ios
+  fold 180
+  clock settle
+  rotate landscapeLeft
+  clock settle
+  fold 0
+  clock settle
+  tap "tab-scroll"
+  tap "open-images"
+  clock settle
+  expect layout "image-1" left == 20 within 1
+  expect layout "image-1" right == 366 within 1
+  back
+  clock settle
+  tap "open-reflow"
+  clock settle
+  expect layout "document" left == 20 within 1
+  expect layout "document" right == 366 within 1
+  rotate landscapeLeft
+  clock settle
+  expect layout "document" left == 33.33 within 1
+  expect layout "document" right == 578 within 1
+  rotate landscapeRight
+  clock settle
+  expect layout "document" left == 100 within 1
+  expect layout "document" right == 658 within 1
+  rotate portrait
+  clock settle
+  back
+  clock settle
+  tap "tab-keyboard"
+  tap "open-note"
+  clock settle
+  expect layout "note-back" left == 20 within 1
+  expect layout "note-description" right == 382 within 1
+  tap "note-back"
+  clock settle
+  fold 180
+  clock settle

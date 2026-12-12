@@ -486,7 +486,10 @@ fn style_value(
             // but for the safe area an author reads (LLP 1123 D9).
             let read = ["top", "right", "bottom", "left"]
                 .map(|edge| format!("{}{edge}", exact_kernel_style::style::env::LOCAL_PREFIX));
-            let others = read.iter().fold(v.clone(), |v, name| v.replace(name, ""));
+            let others = read.iter().fold(
+                v.replace(exact_kernel_style::style::env::KEYBOARD_BOTTOM, ""),
+                |v, name| v.replace(name, ""),
+            );
             if others.to_ascii_lowercase().contains("--exact-") {
                 return err(
                     "lower-attr-value",

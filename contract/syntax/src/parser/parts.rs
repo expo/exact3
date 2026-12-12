@@ -1,4 +1,4 @@
-//! A CSS pseudo-element part: `::placeholder` on its own line, then an indented block of the
+//! A CSS pseudo-element part: `::placeholder` or `::backdrop` on its own line, then an indented block of the
 //! part's declarations, in a `style` (literal) or under a field (computed, as its own
 //! attributes are). Each declaration is carried as an attribute named for the part and the
 //! property (`::placeholder color`, [`part_attr`]), so a class's and the node's merge as any
@@ -33,12 +33,12 @@ impl Parser<'_> {
         };
         let part = format!("::{name}");
         let refusal = match name.as_str() {
-            "placeholder" => None,
+            name if crate::grammar_table::PART_PSEUDOS.contains(&name) => None,
             "before" | "after" => Some(format!(
                 "`{part}` has no generated box in Contract: write what it would show as a child (a `text`, an `image`), which every host lays out, draws and reads aloud"
             )),
             _ => Some(format!(
-                "`{part}` is not a part Contract has; the one it has is `::placeholder` (its `color`), on an `input` or a `textarea`"
+                "`{part}` is unsupported. Use `::placeholder` on a text field or `::backdrop` on a dialog."
             )),
         };
         if let Some(message) = refusal {

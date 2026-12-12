@@ -25,6 +25,7 @@ const STYLE: &str = "position:absolute;z-index:-1;pointer-events:none;border-rad
 struct Drawer {
     index: usize,
     layout: String,
+    pixels: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -89,43 +90,46 @@ impl Drawings {
             let served = module::check(&bytes, pages, &layout)
                 .map_err(|error| format!("Drawer {name}: {error}"))?;
             inputs.insert(relative.to_string_lossy().into_owned(), bytes);
-            modules.insert(name, served);
+            modules.insert(name, served.bytes);
             drawings.insert(
                 name.to_owned(),
                 Drawer {
                     index: 0,
                     layout: layout.javascript(&writer_args),
+                    pixels: served.pixels,
                 },
             );
         }
         if drawings.is_empty() {
             return Ok(Self::default());
         }
+        let pixels = drawings.values().any(|drawer| drawer.pixels);
+        let select = |source| crate::routes::select_template(source, "pixels", pixels);
+        let wasm = select(include_str!("drawing-wasm.js"));
         let mut carrier = match transport {
             Transport::Worker => format!(
                 "const drawingWorker={},",
-                quote(concat!(
-                    include_str!("drawing-wasm.js"),
-                    include_str!("drawing-worker.js")
-                ))
+                quote(&(wasm.clone() + include_str!("drawing-worker.js")))
             ),
             Transport::PageTrial => "const ".into(),
         };
         carrier.push_str(&format!("drawingStyle='{STYLE}',drawLayouts=["));
         for (index, (name, drawer)) in drawings.iter_mut().enumerate() {
             drawer.index = index;
-            carrier.push_str(&format!("[{},{}],", quote(name), drawer.layout));
+            let mode = if drawer.pixels { ",true" } else { "" };
+            carrier.push_str(&format!("[{},{}{mode}],", quote(name), drawer.layout));
         }
         carrier.push_str("];");
         Writer::emit(&mut carrier, &writers, &writer_args);
-        carrier.push_str(match transport {
+        let adapter = match transport {
             Transport::Worker => include_str!("drawing-transport.js"),
-            Transport::PageTrial => concat!(
-                include_str!("drawing-wasm.js"),
+            Transport::PageTrial => {
+                carrier.push_str(&wasm);
                 include_str!("../tests/caltrain-home/drawing-on-page.js")
-            ),
-        });
-        carrier.push_str(include_str!("drawing.js"));
+            }
+        };
+        carrier.push_str(adapter);
+        carrier.push_str(&select(include_str!("drawing.js")));
         let mut hash = Sha256::new();
         hash.update(Sha256::digest(carrier.as_bytes()));
         for module in modules.values() {

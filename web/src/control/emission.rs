@@ -158,6 +158,14 @@ impl RowHooks {
                 ("attrs", &self.attrs),
                 ("record", &self.record),
                 (
+                    "native-view",
+                    if self.native_views {
+                        "else if(row.nativeView)$modMountView(node,row.nativeView);"
+                    } else {
+                        ""
+                    },
+                ),
+                (
                     "window-children",
                     if self.window_items {
                         // A band can place existing slots without replaying their accepted contents.

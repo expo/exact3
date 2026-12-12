@@ -133,6 +133,7 @@ pub struct Footnote {
 }
 
 /// The analysis in bytes, shared by styling, editing and plain text.
+#[derive(Default)]
 pub(crate) struct Analysis {
     pub blocks: Vec<Block>,
     pub spans: Vec<(B, u8, String)>,
@@ -176,7 +177,7 @@ fn flatten(marks: &[Mark], hidden: &[B], spans: &mut Vec<(B, u8, String)>) {
     let mut open: Vec<usize> = Vec::new();
     let mut covered = 0usize;
     let mut at = 0usize;
-    for (n, &(pos, delta, mark)) in events.iter().enumerate() {
+    for (pos, delta, mark) in events {
         if pos > at && !open.is_empty() && covered == 0 {
             let mut flags = 0u8;
             let mut best: Option<&Mark> = None;
@@ -203,27 +204,28 @@ fn flatten(marks: &[Mark], hidden: &[B], spans: &mut Vec<(B, u8, String)>) {
         } else if let Some(i) = open.iter().position(|&m| m == mark) {
             open.swap_remove(i);
         }
-        let _ = n;
     }
 }
 
-pub(crate) fn analyze(source: &str, reveal: Option<B>) -> Analysis {
-    analyze_with(source, reveal, &Atoms::default())
+/// Keep every block for list renumbering. Inline syntax cannot cross a
+/// block boundary, so edits and toolbar queries need only the selected blocks.
+pub(crate) fn analyze_selection(source: &str, sel: &B) -> Analysis {
+    analyze(source, sel, None, &Atoms::default())
 }
 
-/// The analysis with `atoms` recognized: inside an atom no marker is hidden,
-/// revealed or replaced, so the atom is one run a host draws as its pill.
 pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> Analysis {
-    let blocks = block::scan(source);
+    analyze(source, &(0..source.len()), reveal, atoms)
+}
+
+fn analyze(source: &str, scope: &B, reveal: Option<B>, atoms: &Atoms) -> Analysis {
     let mut analysis = Analysis {
-        blocks: Vec::new(),
-        spans: Vec::new(),
-        hidden: Vec::new(),
-        replaced: Vec::new(),
-        constructs: Vec::new(),
-        footnotes: Vec::new(),
-        atoms: Vec::new(),
+        blocks: block::scan(source),
+        ..Analysis::default()
     };
+    let blocks = &mut analysis.blocks;
+    let start = blocks.partition_point(|b| b.range.end < scope.start);
+    let end = blocks.partition_point(|b| b.range.start <= scope.end);
+    let blocks = &mut blocks[start..end];
     // Footnotes number by first reference in document order, whatever their
     // labels say, and never by what the selection reveals. A definition with
     // no reference numbers after every referenced one.
@@ -239,7 +241,7 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
             footnotes.len() - 1
         })
     }
-    for block in &blocks {
+    for block in blocks.iter() {
         if matches!(
             block.kind,
             BlockKind::Fence | BlockKind::Code | BlockKind::Rule | BlockKind::Table
@@ -262,7 +264,7 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
             footnotes[at].1.push(range);
         }
     }
-    for block in &blocks {
+    for block in blocks.iter() {
         for (_, kind) in &block.markers {
             if let MarkerKind::FootnoteLabel(label) = kind {
                 let at = index(&mut footnotes, &mut ordinals, label);
@@ -276,8 +278,7 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
             .map_or_else(|| "?".to_string(), |at| (at + 1).to_string())
     };
 
-    let mut figures = Vec::new();
-    for (n, block) in blocks.iter().enumerate() {
+    for block in blocks {
         let mut out = inline::Out::default();
         let revealed = touches(&reveal, &block.group);
         let first_hidden = analysis.hidden.len();
@@ -288,17 +289,14 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
                 href: None,
             };
             match kind {
-                MarkerKind::Hide if revealed => out.marks.push(dim()),
+                _ if revealed => out.marks.push(dim()),
                 MarkerKind::Hide => analysis.hidden.push(range.clone()),
-                MarkerKind::Bullet | MarkerKind::TaskBox(_) if revealed => out.marks.push(dim()),
                 MarkerKind::Bullet => analysis.replaced.push((range.clone(), Replacement::Bullet)),
                 MarkerKind::TaskBox(checked) => analysis
                     .replaced
                     .push((range.clone(), Replacement::TaskBox(*checked))),
                 MarkerKind::Ordered => out.marks.push(dim()),
-                MarkerKind::Rule if revealed => out.marks.push(dim()),
                 MarkerKind::Rule => analysis.replaced.push((range.clone(), Replacement::Rule)),
-                MarkerKind::FootnoteLabel(_) if revealed => out.marks.push(dim()),
                 MarkerKind::FootnoteLabel(label) => {
                     analysis
                         .replaced
@@ -333,13 +331,9 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
                     block.kind,
                     BlockKind::Embed | BlockKind::Image | BlockKind::Video
                 ) {
-                    figures.push(n);
+                    block.kind = BlockKind::Body;
                 }
-                let inside = |r: &B| {
-                    found
-                        .iter()
-                        .any(|f| f.range.start <= r.start && r.end <= f.range.end)
-                };
+                let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
@@ -393,11 +387,6 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
     analysis.hidden = merged;
     analysis.replaced.sort_by_key(|r| r.0.start);
     analysis.footnotes = footnotes;
-    let mut blocks = blocks;
-    for n in figures {
-        blocks[n].kind = BlockKind::Body;
-    }
-    analysis.blocks = blocks;
     analysis
 }
 
@@ -408,22 +397,22 @@ pub fn style(source: &str, reveal: Option<Range>) -> Styled {
     style_with(source, reveal, &Atoms::default())
 }
 
+// Disjoint atoms end in source order. Only the first to reach r.end can contain r.
+fn in_atom(found: &[atoms::Found], r: &B) -> bool {
+    let i = found.partition_point(|a| a.range.end < r.end);
+    found.get(i).is_some_and(|a| a.range.start <= r.start)
+}
+
 /// How to draw `source` with `atoms` recognized (LLP 1045.000 D1).
 pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled {
     let offsets = Offsets::new(source);
     let analysis = analyze_with(source, reveal.map(|r| offsets.range8(r)), atoms);
-    let in_atom = |r: &B| {
-        analysis
-            .atoms
-            .iter()
-            .any(|a| a.range.start <= r.start && r.end <= a.range.end)
-    };
     // A link's label is scanned before the link, so an image in it comes first.
     let mut links: Vec<LinkSyntax> = analysis
         .constructs
         .iter()
         .filter(|c| c.kind & (LINK | IMAGE) != 0 && source[c.inner.end..].starts_with("]("))
-        .filter(|c| !in_atom(&c.outer))
+        .filter(|c| !in_atom(&analysis.atoms, &c.outer))
         .map(|c| LinkSyntax {
             open: offsets.range16(&(c.outer.start..c.inner.start)),
             close: offsets.range16(&(c.inner.end..c.outer.end)),
@@ -490,7 +479,7 @@ pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled 
             .constructs
             .iter()
             .filter(|c| c.kind & (crate::BOLD | crate::ITALIC | crate::CODE | crate::STRIKE) != 0)
-            .filter(|c| !in_atom(&c.outer))
+            .filter(|c| !in_atom(&analysis.atoms, &c.outer))
             .map(|c| {
                 (
                     offsets.range16(&(c.outer.start..c.inner.start)),
@@ -518,4 +507,12 @@ pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled 
             })
             .collect(),
     }
+}
+
+#[test]
+fn editing_only_styles_selected_blocks() {
+    let a = analyze_selection("**one**\n\n**two**\n\n**three**", &(12..12));
+    assert_eq!(a.blocks.len(), 3);
+    assert_eq!(a.constructs.len(), 1);
+    assert_eq!(a.constructs[0].inner, 11..14);
 }

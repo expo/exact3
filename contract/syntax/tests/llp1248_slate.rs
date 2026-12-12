@@ -326,3 +326,10 @@ component App:
     assert!(a.components[0].resources[0].keep);
     assert!(b.components[0].resources[0].keep);
 }
+
+#[test]
+fn matches_in_ternary_arms_keep_their_braces() {
+    let source = "fn f(x: number?) -> number = true ? match x {\n  case some(y) => y,\n  case none => 0\n} : match x {\n  case some(y) => 1,\n  case none => 2\n}\n";
+    let slate = format_slate(source).unwrap();
+    assert_eq!(format_slate(&slate).unwrap(), slate);
+}

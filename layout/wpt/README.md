@@ -97,8 +97,12 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [Selectors 4 §§6, 13, 15](https://www.w3.org/TR/selectors-4/#structural-pseudos)
   CSS whitespace is space, tab, LF, CR, or form feed. A rule supplies declarations
   only when its selector matches an element. Unmodelled selectors, applicable
-  declarations and inline declarations are refused by name. The cascade applies
-  importance, inline precedence, specificity and source order.
+  declarations and inline declarations are refused by name. Before ranking
+  declarations, the converter discards a literal `left` or `right` on
+  `align-self` or its `-webkit-` alias. These keywords are valid on
+  `justify-self`. The cascade applies importance, inline precedence, specificity
+  and source order.
+  [CSS Align 3 §6](https://www.w3.org/TR/css-align-3/#self-alignment) ·
   [CSS Cascade 5 §5](https://www.w3.org/TR/css-cascade-5/#filtering)
 - **Properties.** [The declaration and value allowlist](tests/values.rs) covers
   horizontal sizing, box edges, display, positioning, floats, flex and grid,

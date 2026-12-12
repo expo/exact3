@@ -987,7 +987,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_back(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_resize(
+pub unsafe extern "C" fn Java_exact_android_Native_resizeWindow(
     _env: JNIEnv,
     _class: JClass,
     handle: JLong,
@@ -998,26 +998,32 @@ pub unsafe extern "C" fn Java_exact_android_Native_resize(
     inset_right: JFloat,
     inset_bottom: JFloat,
     inset_left: JFloat,
+    keyboard: JFloat,
     now_ms: JLong,
-) -> JBoolean {
+) -> JFloat {
     if handle == 0 {
-        return 0;
+        return f32::NAN;
     }
     let session = &mut *(handle as *mut Session);
-    u8::from(session.resize(
-        Viewport {
-            width,
-            height,
-            font,
-        },
-        SafeAreaInsets {
-            top: inset_top,
-            right: inset_right,
-            bottom: inset_bottom,
-            left: inset_left,
-        },
-        now_ms.max(0) as u64,
-    ))
+    let safe = !session.viewport_cover();
+    session
+        .resize_window(
+            Viewport {
+                width,
+                height,
+                font,
+            },
+            SafeAreaInsets {
+                top: inset_top,
+                right: inset_right,
+                bottom: inset_bottom,
+                left: inset_left,
+            },
+            keyboard,
+            safe,
+            now_ms.max(0) as u64,
+        )
+        .unwrap_or(f32::NAN)
 }
 
 #[no_mangle]
