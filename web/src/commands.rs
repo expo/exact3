@@ -285,7 +285,9 @@ pub(crate) fn lower(
         let [text, target] = args else {
             return Err("postMessage needs a command string and a surface target".into());
         };
-        return Ok(format!("worldPost({text},{target});"));
+        return Ok(format!(
+            "browserCommands.push([worldPost,{text},{target}]);"
+        ));
     }
     if let Some((ext, op)) = plan.facts.modules.operation(name) {
         return Ok(format!(
@@ -368,7 +370,7 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur || self.event_commands
+        self.focus || self.blur || self.event_commands || self.post_message
     }
 }
 
