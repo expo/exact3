@@ -95,6 +95,7 @@ for (const [name, cargo, rustc, more] of pages) {
   }
   if (models || animated) await run([process.execPath, 'game/scripts/optimizer.mjs', `${dist}/${name}.wasm`, `${dist}/${name}-optimized.wasm`]);
   if (models) {
+    assertUnopted(ledger(await readFile(`${dist}/${name}-optimized.wasm`)).functions);
     for (const [example, file] of [['sampling_wasm', 'sampling'], ['material_maps_wasm', 'material-maps']]) {
       const module = await cargoArtifact(['build', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--example', example, '--target', 'wasm32-unknown-unknown', ...cargo], { name: example, kind: 'example', extension: 'wasm' }, { env: {
         ...more, MODEL_MAPS_ASSETS: `${dist}/material-maps.bin`, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: [...remaps, ...rustc].join('\x1f'),

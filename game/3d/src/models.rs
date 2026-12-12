@@ -415,7 +415,7 @@ type PoseOrder = fn(u64, &Pose) -> u64;
 type StandIns = Vec<(Owner, Option<Solid>, u64)>;
 
 pub(crate) struct Hooks<M: Mode> {
-    pub register: fn(&mut Attached<M>, &mut Solids<M>, &mut Registrar<'_>, &mut &'static Hooks<M>),
+    pub register: fn(&mut Attached<M>, &mut Solids<M>, &mut Registrar<'_>),
     #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Attached<M>, &mut String),
     pub sync: fn(&Attached<M>, &Changes<'_>, &mut Records<'_>, PoseOrder, &mut StandIns),
@@ -430,7 +430,7 @@ static HOOKS: Hooks<()> = Hooks {
     register: draw::register,
     #[cfg(not(exact_baked_shaders))]
     text: draw::text,
-    sync: sync_parts::<false>,
+    sync: sync_parts,
     sync_effects: crate::effects::Effects::sync_models,
     count,
     draw: draw::draw,
@@ -699,7 +699,7 @@ fn count(a: &Attached<()>, old: Option<u64>, new: Option<u64>) {
         }
     }
 }
-fn sync_parts<const CULL: bool>(
+fn sync_parts(
     a: &Attached<()>,
     changes: &Changes<'_>,
     out: &mut Records<'_>,
@@ -783,12 +783,8 @@ fn sync_parts<const CULL: bool>(
         let turned = rule(CLASS << 56, &pose) >> 56 & MIRRORED != 0;
         m.drawn[drawn_slot(class)][usize::from(turned)] += 1;
         for (part, &shared) in m.payloads.iter().enumerate() {
-            let sort = rule(
-                class << 56 | u64::from(m.first + part as u32) << 32 | u64::from(tie),
-                &pose,
-            );
-            let bound = CULL.then(|| culling.as_ref().unwrap().id(m.first + part as u32));
-            let sort = bound.map_or(sort, |id| out.spatial_key(id, pose, sort));
+            let index = m.first + part as u32;
+            let sort = rule(class << 56 | u64::from(index) << 32 | u64::from(tie), &pose);
             let counted = if part == 0 && turned { TURNED } else { 0 };
             let words = [
                 shared.index(),
@@ -798,16 +794,12 @@ fn sync_parts<const CULL: bool>(
                 .payload(payload.unwrap_or(shared))
                 .words(words)
                 .ordered_by_pose(true);
-            let old = out.record(owner, part as u32 + 1);
-            if old.is_none_or(|old| {
-                old.sort != sort
-                    || old.payload != Some(payload.unwrap_or(shared))
-                    || old.words != words
-            }) {
-                out.set(owner, part as u32 + 1, draw);
-                if let Some(id) = bound {
-                    out.bound_part(owner, part as u32 + 1, Some(id));
-                }
+            let at = (owner, part as u32 + 1);
+            let old = out.record(owner, at.1);
+            if let Some(bounds) = culling {
+                bounds.put(out, at, index, pose, draw, old);
+            } else {
+                ().put(out, at, index, pose, draw, old);
             }
         }
         if let Some(own) = own.filter(|p| Some(*p) != payload) {
@@ -888,15 +880,25 @@ impl Moving for Animated {
     }
 }
 
-trait PartBounds {
-    fn id(&self, part: u32) -> exact_game_render_core::BoundId;
+trait PartBounds: ShapeOrder {
     fn arrive(&self, r: &mut exact_game_render_core::Renderer, state: &State, models: &[usize]);
 }
 
-impl PartBounds for Vec<exact_game_render_core::BoundId> {
-    fn id(&self, part: u32) -> exact_game_render_core::BoundId {
-        self[part as usize]
+impl ShapeOrder for Vec<exact_game_render_core::BoundId> {
+    fn put(
+        &self,
+        out: &mut Records<'_>,
+        at: (&Owner, u32),
+        index: u32,
+        pose: Pose,
+        draw: Draw,
+        old: Option<exact_game_render_core::Record>,
+    ) {
+        culling::put(out, at, Some(self[index as usize]), pose, draw, old);
     }
+}
+
+impl PartBounds for Vec<exact_game_render_core::BoundId> {
     fn arrive(&self, r: &mut exact_game_render_core::Renderer, state: &State, models: &[usize]) {
         let mut bounds = Vec::new();
         for &i in models {
@@ -910,7 +912,7 @@ impl PartBounds for Vec<exact_game_render_core::BoundId> {
     }
 }
 
-pub(super) fn register_bounds(state: &mut State, r: &mut Registrar<'_>) -> &'static Hooks<()> {
+pub(super) fn register_bounds(state: &mut State, r: &mut Registrar<'_>) {
     let mut bounds = Vec::new();
     for m in &state.models {
         for _ in &m.kinds {
@@ -918,11 +920,6 @@ pub(super) fn register_bounds(state: &mut State, r: &mut Registrar<'_>) -> &'sta
         }
     }
     state.culling = Some(Box::new(bounds));
-    static SPATIAL: Hooks<()> = Hooks {
-        sync: sync_parts::<true>,
-        ..HOOKS
-    };
-    &SPATIAL
 }
 
 impl<M: Mode> Solids<M> {

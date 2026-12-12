@@ -15,13 +15,8 @@ impl ShapeOrder for Culling {
             self.shapes.push(r.bound(held.bounds.0, held.bounds.1));
         }
     }
-    fn models(
-        &self,
-        s: &mut models::State,
-        r: &mut Registrar<'_>,
-        hooks: &mut &'static models::Hooks<()>,
-    ) {
-        *hooks = models::register_bounds(s, r);
+    fn models(&self, s: &mut models::State, r: &mut Registrar<'_>) {
+        models::register_bounds(s, r);
     }
     fn put(
         &self,
@@ -29,18 +24,28 @@ impl ShapeOrder for Culling {
         (owner, part): (&Owner, u32),
         shape: u32,
         pose: Pose,
-        mut draw: Draw,
+        draw: Draw,
         old: Option<Record>,
     ) {
         let bound = (part != STAND_PART || !self.sockets).then(|| self.shapes[shape as usize]);
-        if let Some(id) = bound {
-            draw.sort = out.spatial_key(id, pose, draw.sort);
-        }
-        if old.is_none_or(|r| (r.sort, r.words, r.payload) != (draw.sort, draw.words, draw.payload))
-        {
-            out.set(owner, part, draw);
-            out.bound_part(owner, part, bound);
-        }
+        put(out, (owner, part), bound, pose, draw, old);
+    }
+}
+
+pub(super) fn put(
+    out: &mut Records<'_>,
+    (owner, part): (&Owner, u32),
+    bound: Option<BoundId>,
+    pose: Pose,
+    mut draw: Draw,
+    old: Option<Record>,
+) {
+    if let Some(id) = bound {
+        draw.sort = out.spatial_key(id, pose, draw.sort);
+    }
+    if old.is_none_or(|r| (r.sort, r.words, r.payload) != (draw.sort, draw.words, draw.payload)) {
+        out.set(owner, part, draw);
+        out.bound_part(owner, part, bound);
     }
 }
 
