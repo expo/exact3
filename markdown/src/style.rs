@@ -335,11 +335,7 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
                 ) {
                     figures.push(n);
                 }
-                let inside = |r: &B| {
-                    found
-                        .iter()
-                        .any(|f| f.range.start <= r.start && r.end <= f.range.end)
-                };
+                let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
@@ -408,22 +404,22 @@ pub fn style(source: &str, reveal: Option<Range>) -> Styled {
     style_with(source, reveal, &Atoms::default())
 }
 
+// Disjoint atoms end in source order. Only the first to reach r.end can contain r.
+fn in_atom(found: &[atoms::Found], r: &B) -> bool {
+    let i = found.partition_point(|a| a.range.end < r.end);
+    found.get(i).is_some_and(|a| a.range.start <= r.start)
+}
+
 /// How to draw `source` with `atoms` recognized (LLP 1045.000 D1).
 pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled {
     let offsets = Offsets::new(source);
     let analysis = analyze_with(source, reveal.map(|r| offsets.range8(r)), atoms);
-    let in_atom = |r: &B| {
-        analysis
-            .atoms
-            .iter()
-            .any(|a| a.range.start <= r.start && r.end <= a.range.end)
-    };
     // A link's label is scanned before the link, so an image in it comes first.
     let mut links: Vec<LinkSyntax> = analysis
         .constructs
         .iter()
         .filter(|c| c.kind & (LINK | IMAGE) != 0 && source[c.inner.end..].starts_with("]("))
-        .filter(|c| !in_atom(&c.outer))
+        .filter(|c| !in_atom(&analysis.atoms, &c.outer))
         .map(|c| LinkSyntax {
             open: offsets.range16(&(c.outer.start..c.inner.start)),
             close: offsets.range16(&(c.inner.end..c.outer.end)),
@@ -490,7 +486,7 @@ pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled 
             .constructs
             .iter()
             .filter(|c| c.kind & (crate::BOLD | crate::ITALIC | crate::CODE | crate::STRIKE) != 0)
-            .filter(|c| !in_atom(&c.outer))
+            .filter(|c| !in_atom(&analysis.atoms, &c.outer))
             .map(|c| {
                 (
                     offsets.range16(&(c.outer.start..c.inner.start)),
