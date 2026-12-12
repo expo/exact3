@@ -37,11 +37,27 @@ type Respond = unsafe extern "C" fn(*mut c_void, *const u8, usize);
 pub type Service =
     unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut c_void, Respond) -> bool;
 
-#[derive(Clone, Copy)]
-struct BundledService(Service);
+struct BundledService {
+    handler: Service,
+    memory: String,
+}
 
 impl exact_js_ibex::TurnHost for BundledService {
     fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
+        match op {
+            "session.read" => return Ok(self.memory.clone()),
+            "session.replace" => {
+                if text.len() > 64 * 1024 {
+                    return Err(
+                        "Session data exceeds 64 KiB. Store larger records in the app database."
+                            .into(),
+                    );
+                }
+                self.memory = text.to_owned();
+                return Ok(String::new());
+            }
+            _ => {}
+        }
         unsafe extern "C" fn respond(context: *mut c_void, bytes: *const u8, len: usize) {
             let reply = &mut *context.cast::<Option<String>>();
             if len == 0 {
@@ -55,7 +71,7 @@ impl exact_js_ibex::TurnHost for BundledService {
         let mut reply: Option<String> = None;
         // Swift copies its reply before returning and never retains the stack slot.
         let accepted = unsafe {
-            (self.0)(
+            (self.handler)(
                 op.as_ptr(),
                 op.len(),
                 text.as_ptr(),
@@ -93,14 +109,17 @@ pub unsafe extern "C" fn exact_ibex_carrier_bind_service(
         return false;
     };
     holder.carrier = Some(carrier.with_turn_host());
-    holder.service = Some(BundledService(service));
+    holder.service = Some(std::rc::Rc::new(std::cell::RefCell::new(BundledService {
+        handler: service,
+        memory: String::new(),
+    })));
     true
 }
 
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
 pub struct AppleIbexCarrier {
     carrier: Option<IbexAppCarrier>,
-    service: Option<BundledService>,
+    service: Option<std::rc::Rc<std::cell::RefCell<BundledService>>>,
     reply: Vec<u8>,
     error: String,
 }
@@ -124,15 +143,11 @@ impl AppleIbexCarrier {
     /// Execute one app call and return its [`Reply`].
     pub fn call(&mut self, source: &str, args_bytes: &[u8]) -> Reply {
         match self.carrier.as_mut() {
-            Some(carrier) => match self.service {
+            Some(carrier) => match &self.service {
                 None => carrier.call_reply(source, args_bytes),
                 Some(service) => Reply::Called(
                     carrier
-                        .invoke_bytes_with_host(
-                            source,
-                            args_bytes,
-                            std::rc::Rc::new(std::cell::RefCell::new(service)),
-                        )
+                        .invoke_bytes_with_host(source, args_bytes, service.clone())
                         .map(|(bytes, _)| bytes)
                         .map_err(|fault| fault.to_call_failure(source)),
                 ),

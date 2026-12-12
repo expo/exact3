@@ -563,6 +563,11 @@ fn bundled_service_stays_on_its_carrier_and_releases_replies() {
         assert_eq!(run(other, "echo"), None);
         assert_eq!(run(local, "denied"), None);
         assert_eq!(run(local, "echo"), Some(Value::Number(4.0)));
+        assert_eq!(run(local, "session.read"), Some(Value::Number(0.0)));
+        assert_eq!(run(local, "session.replace"), Some(Value::Number(0.0)));
+        assert_eq!(run(local, "session.read"), Some(Value::Number(4.0)));
+        assert!(exact_ibex_carrier_bind_service(other, service));
+        assert_eq!(run(other, "session.read"), Some(Value::Number(0.0)));
         exact_ibex_carrier_free(local);
         exact_ibex_carrier_free(other);
     }
