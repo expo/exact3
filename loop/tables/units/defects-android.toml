@@ -1,0 +1,15 @@
+check = "cargo run --offline --quiet -p exact-loop --bin exact-loop -- defects --platform android"
+# The sum of its candidates' estimates: android-pointer-occlusion-defect (3.0 s).
+# Hourly derives the run deadline from the sum of its distinct candidates' effective phase allowances plus wrapper overhead.
+hourly_seconds = 3.0
+
+gate = false
+platform = "linux"
+whole_tables = true
+cargo_inputs = true
+
+builds = "The candidates compile and run the Android defect witnesses."
+
+paths = ["defects/defects.toml", "loop", "android/hybrid", "engine", "scene", "loader"]
+
+reason = "Re-run the active Android defect candidates and require their recorded refusal diagnostics."

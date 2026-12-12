@@ -1,0 +1,13 @@
+check = "cargo test -p exact-android --test defect_pointer_occlusion -- --nocapture"
+hourly_seconds = 3.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "linux"
+
+package = "exact-android"
+
+paths = ["android/hybrid"]
+
+reason = "Verify Android hybrid pointer occlusion across opaque sibling overlays, clip containers, and covered routes, refusing seeded hit-test bypasses."
