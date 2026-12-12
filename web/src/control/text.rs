@@ -87,11 +87,6 @@ impl Hooks {
         let live = pick(self.removable, "if(!n._retired)");
         let closed = self.closed();
         let open = closed.map_or_else(String::new, |closed| format!("!n.matches('{closed}')"));
-        let write = if self.text_writer {
-            "writeTextarea(n,n.model);"
-        } else {
-            "n.value=n.model;"
-        };
         let mut runtime = String::new();
         if self.text_writer {
             runtime.push_str(include_str!("textarea.js"));
@@ -111,7 +106,7 @@ impl Hooks {
                         "delete n._restored;",
                     ),
                 ),
-                ("write", write),
+                ("write", self.write_value()),
                 ("guard", guard),
                 ("hold", hold),
                 ("work", visits),

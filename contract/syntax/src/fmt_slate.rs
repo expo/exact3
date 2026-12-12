@@ -388,9 +388,11 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
 
         // Keep inline `use { ... }`, `type X = { ... }`, test JSON lines (`expect request ... { ... }`),
         // and inline `match x { ... }` (single-line or multi-line expression `match`) braced!
-        let is_inline_match_expr = code_trimmed.starts_with("match ")
-            && code_trimmed.ends_with('{')
-            && next_line_has_fat_arrow(&lines, i + 1, indent);
+        let is_inline_match_expr = code_trimmed.ends_with('{')
+            && next_line_has_fat_arrow(&lines, i + 1, indent)
+            && scan_raw(code_trimmed)
+                .iter()
+                .any(|t| t.text(code_trimmed) == "match");
         if code_trimmed.starts_with("use ")
             || code_trimmed.starts_with("type ")
             || code_trimmed.starts_with("expect ")
@@ -402,27 +404,14 @@ fn rewrite_declarations_and_blocks_slate(src: &str) -> String {
             || (code_trimmed.contains("=> match ") && code_trimmed.ends_with('{'))
             || ends_with_record_update_open_brace(code_trimmed)
             || is_inline_match_expr
-        {
-            if code_trimmed.ends_with('{') && !code_trimmed.ends_with('}') {
-                brace_stack.push((indent, BraceKind::KeepBraced));
-            }
-            let (dp, db) = line_paren_bracket_delta(code_part);
-            paren_depth = (paren_depth + dp).max(0);
-            bracket_depth = (bracket_depth + db).max(0);
-            out.push_str(raw_line);
-            out.push('\n');
-            i += 1;
-            continue;
-        }
-        // Inside an active KeepBraced inline `match ... { case ... => ... }`: preserve lines verbatim
-        // (tracking nested KeepBraced opens/closes like `case some(x) => match ... {`).
-        if brace_stack
-            .last()
-            .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
+            || brace_stack
+                .last()
+                .is_some_and(|&(_, k)| k == BraceKind::KeepBraced)
         {
             if code_trimmed.starts_with('}') {
                 brace_stack.pop();
-            } else if code_trimmed.ends_with('{') {
+            }
+            if code_trimmed.ends_with('{') {
                 brace_stack.push((indent, BraceKind::KeepBraced));
             }
             let (dp, db) = line_paren_bracket_delta(code_part);
@@ -751,17 +740,10 @@ fn strip_trailing_open_brace_unbalanced(s: &str) -> Option<&str> {
 fn is_attr_assignment_line(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0usize;
-    if s.starts_with("-webkit-")
-        || s.starts_with("-apple-")
-        || s.starts_with("-exact-")
-        || s.starts_with("--exact-")
-    {
-        while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
-        {
-            i += 1;
-        }
-    } else if bytes
+    if s.starts_with('-') {
+        return crate::lex_raw::vendor_attr_dashes(s, 0).is_some();
+    }
+    if bytes
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
     {
@@ -1235,29 +1217,23 @@ fn prev_non_ws(raw: &[RawToken], i: usize) -> Option<usize> {
     None
 }
 
-fn line_first_ident<'a>(raw: &[RawToken], i: usize, src: &'a str) -> Option<&'a str> {
-    let line = raw[i].line;
+fn line_head(raw: &[RawToken], i: usize) -> usize {
     let mut j = i;
-    while j > 0 && raw[j - 1].line == line {
+    while j > 0 && raw[j - 1].line == raw[i].line {
         j -= 1;
     }
-    while j < raw.len()
-        && raw[j].line == line
-        && matches!(raw[j].kind, RawKind::Whitespace | RawKind::Bom)
-    {
+    while j < i && matches!(raw[j].kind, RawKind::Whitespace | RawKind::Bom) {
         j += 1;
     }
-    raw.get(j)
-        .filter(|t| t.kind == RawKind::Ident)
-        .map(|t| t.text(src))
+    j
 }
 
 fn is_source_header_line(raw: &[RawToken], i: usize, src: &str) -> bool {
-    line_first_ident(raw, i, src) == Some("source")
+    raw[line_head(raw, i)].text(src) == "source"
 }
 
 fn is_fn_return_colon(raw: &[RawToken], i: usize, src: &str) -> bool {
-    if line_first_ident(raw, i, src) != Some("fn") {
+    if raw[line_head(raw, i)].text(src) != "fn" {
         return false;
     }
     // Only the `:` directly after the parameter list's `)` BEFORE `=` (never a ternary `:` after `=`)!
@@ -1273,28 +1249,13 @@ fn is_fn_return_colon(raw: &[RawToken], i: usize, src: &str) -> bool {
 }
 
 fn is_opaque_word_line(raw: &[RawToken], i: usize, src: &str) -> bool {
-    let line = raw[i].line;
-    let mut j = i;
-    while j > 0 && raw[j - 1].line == line {
-        j -= 1;
-    }
-    while j < raw.len()
-        && raw[j].line == line
-        && matches!(raw[j].kind, RawKind::Whitespace | RawKind::Bom)
-    {
-        j += 1;
-    }
-    let Some(first) = raw.get(j).filter(|t| t.kind == RawKind::Ident) else {
-        return false;
-    };
-    // An assignment statement (`open = not open`, `type = ...`) is Contract code, not a test step.
-    if next_non_ws(raw, j + 1).is_some_and(|n| {
-        raw[n].line == line && raw[n].kind == RawKind::Punct && raw[n].text(src) == "="
-    }) {
+    let head = line_head(raw, i);
+    // An assignment such as `open = not open` still takes an expression.
+    if next_non_ws(raw, head + 1).is_some_and(|n| raw[n].text(src) == "=") {
         return false;
     }
     matches!(
-        first.text(src),
+        raw[head].text(src),
         "url"
             | "method"
             | "header"
@@ -1307,7 +1268,6 @@ fn is_opaque_word_line(raw: &[RawToken], i: usize, src: &str) -> bool {
             | "press"
             | "clock"
             | "fail"
-            | "scroll"
             | "drag"
             | "swipe"
             | "viewport"

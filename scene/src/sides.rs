@@ -165,15 +165,18 @@ impl Pass<'_> {
             }
         }
         if commit {
+            if incoming.is_empty() {
+                return;
+            }
             #[cfg(any(test, exact_canvas_measure))]
             {
                 *self.touched += incoming.len();
             }
-            held.extend(incoming.iter().map(|(k, v)| {
-                #[cfg(test)]
-                incoming.count(|work| work.record_copies += 1);
-                (*k, v.clone())
-            }));
+            if held.is_empty() {
+                core::mem::swap(held, incoming);
+            } else {
+                held.extend(incoming.iter_mut().map(|(&k, v)| (k, core::mem::take(v))));
+            }
         } else if R::BY_NODE {
             for &k in incoming.keys() {
                 #[cfg(any(test, exact_canvas_measure))]

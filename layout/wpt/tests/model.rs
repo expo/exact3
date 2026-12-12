@@ -16,6 +16,8 @@ use crate::{
 use exact_layout::*;
 use std::{collections::BTreeMap, rc::Rc};
 
+mod inline_spacing;
+
 #[derive(Clone, Copy)]
 struct FontStyle {
     ahem: bool,
@@ -48,6 +50,7 @@ impl Default for FontStyle {
 struct Resolved {
     css: String,
     reading: String,
+    unstyled: bool,
     font: FontStyle,
     display: Display,
     writing: Writing,
@@ -77,10 +80,8 @@ pub struct Case {
     tree: SimpleTree,
     pub nodes: Vec<NodeKey>,
     pub hidden: Vec<bool>,
-    /// Each element's computed style as the browser reads CSS, for the reading replay.
-    pub reading: Vec<String>,
-    /// Optional generated `::before` pseudo-element reading CSS per DOM element.
-    pub before_reading: Vec<Option<String>>,
+    pub verified_font: Vec<bool>,
+    pub reading: crate::reading::Styles,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
     /// Inner boxes using `overflow: auto` that must not overflow their scrollport.
@@ -110,6 +111,7 @@ fn compute(
             styles.push(Resolved {
                 css: String::new(),
                 reading: String::new(),
+                unstyled: false,
                 font: parent.map_or(FontStyle::default(), |p| p.font),
                 display: Display::None,
                 writing: parent.map_or(Writing::default(), |p| p.writing),
@@ -668,7 +670,11 @@ fn compute(
         if name == "body" && overflow != [Overflow::Visible; 2] && display == Display::None {
             return Err("scrollbar geometry".into());
         }
-        let mut reading = browser_css(&css);
+        let inherits_size = authored_size.is_none()
+            && heading.is_none()
+            && parent.is_some()
+            && monospace == inherited.monospace;
+        let mut reading = browser_css(&css, inherits_size);
         if name == "html" || (name == "body" && root_overflow == [Overflow::Visible; 2]) {
             // The viewport takes this overflow; the browser propagates it the same way.
             for (axis, value) in ["overflow-x", "overflow-y"].into_iter().zip(overflow) {
@@ -717,6 +723,7 @@ fn compute(
         styles.push(Resolved {
             css,
             reading,
+            unstyled: rules.is_empty(),
             font,
             display,
             writing,
@@ -989,9 +996,9 @@ pub fn convert_with_overrides(
     } else {
         "block"
     };
-    let sizes = styles.iter().map(|style| style.font.size).collect();
+    let verified_font = styles.iter().map(|style| style.font.ready(doc)).collect();
     let hidden = styles.iter().map(|style| style.hidden).collect();
-    let reading = styles.iter().map(|style| style.reading.clone()).collect();
+    let elements = styles.iter().map(|style| style.reading.clone()).collect();
     let rtl = styles.iter().enumerate().any(|(index, style)| {
         matches!(doc.elements[index].name.as_str(), "html" | "body")
             && (style.writing.direction == Direction::Rtl
@@ -1009,12 +1016,15 @@ pub fn convert_with_overrides(
         tree,
         nodes,
         hidden,
-        reading,
-        before_reading,
+        verified_font,
+        reading: crate::reading::Styles {
+            elements,
+            before: before_reading,
+        },
         rtl,
         auto_overflow,
         area,
-        shaper: Ahem::new(sizes, glyphs),
+        shaper: Ahem::new(glyphs),
     })
 }
 
@@ -1201,6 +1211,8 @@ impl Build<'_, '_, '_> {
         let rendered_children = children
             .iter()
             .any(|child| matches!(child, Child::Element(_)));
+        let body_atomic_gaps =
+            node.name == "body" && !maintained_space && self.body_atomic_gaps(index, &children);
         for (child_index, child) in children.iter().enumerate() {
             match child {
                 Child::Element(id)
@@ -1230,23 +1242,7 @@ impl Build<'_, '_, '_> {
                 }
                 Child::Text(text) => {
                     let collapsible = css_whitespace(text) && !maintained_space;
-                    let body_atomic_gap = node.name == "body"
-                        && collapsible
-                        && children.iter().all(|c| match c {
-                            Child::Text(t) => css_whitespace(t),
-                            Child::Element(id) => {
-                                let cs = &self.styles[*id];
-                                cs.hidden
-                                    || cs.positioned
-                                    || cs.float != FloatSide::None
-                                    || self.doc.elements[*id].name == "br"
-                                    || (inline(cs.display)
-                                        && cs.display != Display::Inline
-                                        && (!self.subtree_has_text(*id)
-                                            || (cs.font.ready(self.doc) && atomic(cs.display))))
-                            }
-                        });
-                    if body_atomic_gap
+                    if (collapsible && body_atomic_gaps)
                         || (atomic(style.display) && css_whitespace(text))
                         || (collapsible
                             && style.display != Display::Inline

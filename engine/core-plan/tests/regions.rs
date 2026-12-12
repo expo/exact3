@@ -33,6 +33,42 @@ fn compile(source: &str) -> Plan {
 }
 
 #[test]
+fn prefix_row_background_requires_a_closed_choice_and_selected_guard() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, paint, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            paint: Some(&const { paint::bound_with::<GUARD_CALLS>() }),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = include_str!("fixtures/prefix-rows.contract");
+    let missing = |p: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(p)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace("startsWith", "endsWith"),
+        source.replace(r#""light-dark(#fff, #222)""#, "code"),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0);
+        let refused = missing(&plan);
+        for key in ["style-binding.computed", "regions.style-binding.computed"] {
+            assert_eq!(refused.get(key), Some(&1), "{refused:?}");
+        }
+    }
+}
+
+#[test]
 fn each_keeps_handles_and_disambiguates_repeated_keys() {
     let p = compile(EACH);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
@@ -67,6 +103,46 @@ fn each_keeps_handles_and_disambiguates_repeated_keys() {
     assert_eq!(repeated.get(0), order.get(0));
     assert_ne!(repeated.get(0), repeated.get(1));
 }
+
+#[test]
+fn zero_list_padding_checks_every_eager_alternative() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state on = true
+  view:
+    row:
+      list listStyle="none" width=120 height=48 {attrs}:
+        for i in range(4) key=i:
+          view height=24
+"#
+        )
+    };
+    for attrs in [
+        r#"padding-left="1%""#,
+        r#"padding-left="calc(-1% + 2px)""#,
+        r#"padding-right=(on ? "0%" : "1%")"#,
+        "padding-left=(on ? 0 : 4) + 1",
+        r#"virtualized=true padding-left="0%""#,
+        r#"flex-basis="10%""#,
+        r#"border-top-left-radius="10%""#,
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(
+            gaps.get("list.percentage-box"),
+            Some(&1),
+            "{attrs}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source(
+        r#"padding-left=(on ? "0%" : "4px") padding-right="0%""#,
+    ));
+    exact_core_link::emit(&plan).unwrap();
+}
+
 #[test]
 fn scroll_contains_the_retained_keyed_rows() {
     let p = compile(&EACH.replace("    view\n", "    scroll height=100\n"));
@@ -76,6 +152,57 @@ fn scroll_contains_the_retained_keyed_rows() {
     s.action(ActionsId(0), &[]).unwrap();
     assert_eq!(visible(&s), ["c", "a", "new"]);
     assert_eq!(s.reader().child_order(root).get(1), first);
+}
+
+#[test]
+fn window_padding_accepts_only_literal_zero_percent_on_horizontal_edges() {
+    use exact_plan::BindingKind;
+    use exact_schema::StyleId;
+
+    let source = include_str!("fixtures/window-padding.contract");
+    let mut plan = compile(source);
+    exact_core_link::emit(&plan).unwrap();
+    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+
+    let edges = r#"padding-left="0%" padding-right="0%""#;
+    for seed in [
+        r#"padding-left="1%""#,
+        r#"padding-left="0%" padding-right="1%""#,
+        r#"padding-right="1px""#,
+        r#"padding-left=(rows.length > 0 ? "0%" : "1%")"#,
+        "padding-left=rows.length",
+        "padding-top=1",
+    ] {
+        let missing = gaps(&contract::compile(&source.replace(edges, seed)).unwrap());
+        assert_eq!(
+            missing.get("list.window-insets"),
+            Some(&1),
+            "{seed}: {missing:?}"
+        );
+    }
+    // Contract rejects percentages on the main axis and gaps before admission.
+    let left = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Style && b.id == StyleId::PaddingLeft as u16)
+        .unwrap();
+    for style in [
+        StyleId::PaddingTop,
+        StyleId::PaddingBottom,
+        StyleId::RowGap,
+        StyleId::ColumnGap,
+    ] {
+        plan.bindings.to_mut()[left].id = style as u16;
+        assert_eq!(gaps(&plan).get("list.window-insets"), Some(&1), "{style:?}");
+    }
+    let row = source.replace(
+        r#"display="block""#,
+        r#"display="flex" flex-direction="row""#,
+    );
+    assert_eq!(
+        gaps(&contract::compile(&row).unwrap()).get("list.percentage-box"),
+        Some(&2)
+    );
 }
 
 #[test]
@@ -98,6 +225,95 @@ fn when_publishes_just_the_selected_arm() {
             .unwrap()
         )
     );
+}
+
+#[test]
+fn window_start_accepts_only_the_literal_default() {
+    use exact_plan::{BindingKind, BindingsRow};
+    use exact_schema::PropId;
+
+    fn prop(p: &mut Plan, id: PropId) -> &mut BindingsRow {
+        p.bindings
+            .to_mut()
+            .iter_mut()
+            .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
+            .unwrap()
+    }
+
+    let source = include_str!("fixtures/window-start.contract");
+    let start = r#"scroll-start="start""#;
+    exact_core_link::emit(&compile(source)).unwrap();
+    compile(&source.replace(start, r#"scroll-start="start" display="block""#));
+    let horizontal = source.replace(
+        "estimated-item-height=40",
+        r#"display="flex" flex-direction="row""#,
+    );
+    let gaps = admit(&contract::compile(&horizontal).unwrap())
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    assert!(!gaps.contains_key("list.window-policy"));
+    let refused = |plan: &Plan| {
+        let missing = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
+    };
+    for option in [
+        r#"scroll-start="end""#,
+        r#"scroll-start="start" scroll-restoration="manual""#,
+        r#"scroll-start="start" keep-mounted=[79]"#,
+    ] {
+        refused(&contract::compile(&source.replace(start, option)).unwrap());
+    }
+
+    // Contract checks the start keyword and estimate axis before producing a plan.
+    for value in [r#""block""#, r#"(rows.length > 0 ? "start" : "end")"#] {
+        let mut p =
+            contract::compile(&source.replace(r#"testId="list""#, &format!("testId={value}")))
+                .unwrap();
+        prop(&mut p, PropId::ScrollStart).expr = prop(&mut p, PropId::TestId).expr;
+        refused(&p);
+    }
+    let mut p = contract::compile(source).unwrap();
+    prop(&mut p, PropId::EstimatedItemHeight).id = PropId::EstimatedItemWidth as u16;
+    refused(&p);
+}
+
+#[test]
+fn zero_list_radius_requires_every_eager_choice_to_be_exact() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state on = true
+  view:
+    list listStyle="none" height=48 {attrs}:
+      for i in range(4) key=i:
+        view height=24
+"#
+        )
+    };
+    for attrs in [
+        r#"border-top-left-radius="1%""#,
+        r#"border-bottom-right-radius=(on ? "0%" : "1%")"#,
+        r#"border-top-left-radius=(on ? "0%" : "1em")"#,
+        "border-top-right-radius=(on ? 0 : 4) + 1",
+        r#"virtualized=true border-bottom-left-radius="0%""#,
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(
+            gaps.get("list.percentage-box"),
+            Some(&1),
+            "{attrs}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source(
+        r#"border-top-left-radius="0%" border-bottom-right-radius=(on ? "8px" : "0%")"#,
+    ));
+    exact_core_link::emit(&plan).unwrap();
 }
 
 #[test]
@@ -215,6 +431,71 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
     assert!(!admit(&bad).unwrap().missing.is_empty());
 }
 
+#[test]
+fn derived_row_estimate_requires_a_positive_exact_literal() {
+    let source = include_str!("fixtures/row-estimate.contract");
+    for (pitch, maximum) in [("40", 3000.), ("40.015625", 3001.25), ("64", 4920.)] {
+        let p = compile(&source.replace("pitch = 40", &format!("pitch = {pitch}")));
+        exact_core_link::emit(&p).unwrap();
+        let s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
+        let list = s.virtualized_list_slots()[0];
+        assert_eq!(s.window_position(list), Some((0., maximum)), "{pitch}");
+    }
+
+    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+    for (declaration, reason) in [
+        ("state pitch = 40", "list.estimate"),
+        ("derive pitch = rows.length / 2", "list.estimate"),
+        ("derive base = 40\n  derive pitch = base", "list.estimate"),
+        ("derive pitch = 0", "list.estimate"),
+        ("derive pitch = -1", "list.estimate"),
+        ("derive pitch = 40.01", "list.estimate-precision"),
+        ("derive pitch = 33554432", "list.estimate-precision"),
+    ] {
+        let source = source.replace("derive pitch = 40", declaration);
+        let p = contract::compile(&source).unwrap();
+        let missing = gaps(&p);
+        assert_eq!(missing.get(reason), Some(&1), "{declaration}: {missing:?}");
+    }
+    let mut p = contract::compile(source).unwrap();
+    p.derives[0].unsettled = true;
+    assert_eq!(gaps(&p).get("list.estimate"), Some(&1));
+    p.derives[0].unsettled = false;
+    p.derives[0].ty = p.slot(exact_plan::SlotsId(0)).ty;
+    assert_eq!(gaps(&p).get("list.estimate"), Some(&1));
+}
+
+#[test]
+fn other_window_options_still_require_literals() {
+    use exact_core_plan::vocab::PropId;
+    use exact_plan::BindingKind;
+
+    let source = include_str!("fixtures/row-estimate.contract").replace(
+        "virtualized=true",
+        r#"virtualized=true initial-item-count=5 reach-margin="30px 10%" scrollFollowEnd=true"#,
+    );
+    let p = compile(&source);
+    let prop =
+        |b: &exact_plan::BindingsRow, id: PropId| b.kind == BindingKind::Prop && b.id == id as u16;
+    let read = p
+        .bindings
+        .iter()
+        .find(|b| prop(b, PropId::EstimatedItemHeight))
+        .unwrap()
+        .expr;
+    for (id, reason) in [
+        (PropId::InitialItemCount, "list.initial-count"),
+        (PropId::ReachMargin, "list.reach-margin"),
+        (PropId::ScrollFollowEnd, "list.follow-end"),
+    ] {
+        let mut bad = p.clone();
+        let bindings = bad.bindings.to_mut();
+        bindings.iter_mut().find(|b| prop(b, id)).unwrap().expr = read;
+        let missing = admit(&bad).unwrap().missing;
+        assert_eq!(missing.get(reason), Some(&1), "{reason}: {missing:?}");
+    }
+}
+
 /// Rows share one evaluated string; the candidate's total is checked before
 /// any row is materialized, at boot and in a turn, and a refused turn keeps
 /// the published rows.
@@ -247,6 +528,39 @@ fn rows_showing_one_large_string_are_bounded_together() {
     .err()
     .unwrap();
     assert!(refused.contains("ValueTooLarge"), "{refused}");
+}
+
+#[test]
+fn zero_row_insets_require_exact_values_on_every_eager_branch() {
+    let source = r#"component App:
+  state on = true
+  view:
+    list listStyle="none" width=101 height=40:
+      for i in range(3) key=i:
+        view height=24 padding-top="0%"
+"#;
+    let missing = |candidate: &str| {
+        let plan = contract::compile(candidate).unwrap();
+        admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing
+    };
+    for candidate in [
+        source.replace(r#""0%""#, r#""1%""#),
+        source.replace(r#""0%""#, r#"(on ? "0%" : "1%")"#),
+        source.replace(r#""0%""#, r#""calc(1% + 2px)""#),
+        source.replace(r#""0%""#, "(on ? 0 : 4) + 1"),
+        source.replace("list listStyle", "list virtualized=true listStyle"),
+    ] {
+        let gaps = missing(&candidate);
+        assert_eq!(
+            gaps.get("list.row-percentage-inset"),
+            Some(&1),
+            "{candidate}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source.replace(r#""0%""#, r#"(on ? "0%" : "4px")"#));
+    exact_core_link::emit(&plan).unwrap();
 }
 
 #[test]

@@ -144,6 +144,32 @@ grow = [
   [29, "Resolve opaque binding:<id> sites in web.static-required diagnostics to authored style/prop names and add resource-to-derive fix hint in web/src/census.rs."],
   [12, "Skip Origin::Builtin (`exact:*`) inputs in web/src/lib.rs, handle `exact:*` paths in dev provenance, and include the offending path in web.input-invalid (#383)."],
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
+  [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
+  [8, "Keep the focused element local when specializing the cold patch cursor."],
+  [10, "Deliver image errors without linking the playback runtime."],
+  [21, "Share focus target resolution and committed command ordering with selectText."],
+  [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
+  [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
+  [66, "Resolve element scroll commands after commit and apply changes to bound offsets (LLP 1172.011)."],
+  [36, "Carry keyboard records and commit scoped shortcut commands during dispatch (LLP 1172.011)."],
+  [83, "Observe element border boxes and resolve frame and measure within keyed rows (LLP 1172.011)."],
+  [78, "Deliver pointer samples and retain the pressed row through capture (LLP 1172.011)."],
+  [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
+  [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
+  [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
+  [2, "Publish checked background images and select the development CSS name where used."],
+  [71, "Publish SVG pattern geometry as checked length attributes during first paint and live updates."],
+  [19, "Observe the reduced-motion media query for selected viewport reads."],
+  [-20, "Publish inherited owner lengths and typed keyboard fallbacks (LLP 1245.000 S3)."],
+  [4, "Include development CSS names only for owner edges used by the page (LLP 1245.000 S3)."],
+  [9, "Preserve a Boolean alias when proving a conditional length across cached derives."],
+  [24, "Check a compiled editor buffer with the release publisher."],
+  [123, "Link and validate local TypeScript modules for browser app sources (LLP 1172.011)."],
+  [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
+  [82, "Project native range parts and update the fill on input and model writes."],
+  [8, "Expire pending world mounts and commands with their canvas."],
+  [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
 ]
 
 [[piece]]
@@ -179,6 +205,8 @@ grow = [
   [80, "Wire exact build web to exact_static_web::build_recorded with --plan dry-run support and expand exact migrate --from-exact2 checklist (#385, #387, #388)."],
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
+  [18, "Report web publication refusals for the selected editor entry."],
+  [36, "Preview parser migrations for project files and print the migration checklist."],
 ]
 
 [[piece]]
@@ -230,6 +258,7 @@ grow = [
   [85, "Collect bundled .ttf/.otf fonts for UIAppFonts, delegate shared font-stacks.json serialization, and gate custom-font stamping in apple/stamp (LLP 1019)."],
   [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
   [15, "Fail closed in apple/stamp when a prebuilt host cannot stamp app-owned Swift native views (LLP 1024)."],
+  [21, "Mark SVG descendants in plan order when no arm enters their subtree (LLP 1242 D4)."],
 ]
 
 [[piece]]
@@ -400,6 +429,25 @@ grow = [
   [79, "Add bounded priority-split network fetch gate in ImageLoader (24 visible / 6 lookahead), velocity-gated remote warming in RasterRowHostView, and wider RowRaster guard band for 48k-96k pt/s scroll."],
   [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
+  [5, "Call a launch-observation foreground hook from the only sceneWillEnterForeground, with an empty Links.swift stub when launch marks are off, so launch-mark builds compile."],
+  [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
+  [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
+  [24, "Embed Simulator Keychain entitlements when linking app-owned Swift native views without an origin.account product."],
+  [1, "Explain why FoldHost ignores inactive division regions on the flat Duo panel (LLP 1245.000 S1)."],
+  [2, "Keep folded posture when a division misses the child viewport (LLP 1245.000 S1)."],
+  [20, "Retry delayed divider activity at fixed size on the fold host (LLP 1245.000 S1)."],
+  [59, "Expose mounted route allocations through the navigation C ABI (LLP 1245.000 S3)."],
+  [262, "Report controller allocations and apply keyboard and scroll clearance on selected plans (LLP 1245.000 S3)."],
+  [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
+  [129, "Add opt-in Apple KeyboardHost (apple/swift/KeyboardHost.swift) wired via Links.swift hooks and P9 symbol isolation so ScreenController and FoldHost resize on UIKit keyboard show, height change, and dismiss without adding bytes to apps without inputs (P1, P9, P11, P12)."],
+  [211, "Add opt-in Apple <image load=...> host delivery (apple/swift/ImageLoad.swift), Links.swift hooks, one-per-turn flush with acknowledgement resume, stale-source/generation fencing, and P9 symbol gate with 0 B delta when unused."],
+  [20, "Refresh fit detents after content geometry changes and select keyboard readers (LLP 1245.000 S3)."],
+  [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
+  [3, "Zero baselineOffset only on boundingRect attributes in apple/swift/TextMeasureTypography.swift so NSAttributedString.boundingRect matches UILabel wrapped line counts under explicit line-height."],
+  [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
+  [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
+  [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
+  [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -623,6 +671,21 @@ grow = [
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
+  [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
+  [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
+  [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],
+  [245, "Evaluate local inset expressions against mounted frames and query scroll clearance per revision (LLP 1245.000 S3)."],
+  [134, "Select the literal zero-minimum viewport proof for direct absolute children and check that their containing block stays fixed (LLP 1190)."],
+  [3, "Share the window inset check between admission and eager fallback for literal zero-percent horizontal padding."],
+  [-5, "Share the window axis and start policy between admission and eager fallback."],
+  [15, "Read a settled numeric literal derive for a virtual list row estimate and share literal decoding across window options (LLP 1190)."],
+  [104, "Prove the literal display choices of a conditional slot assignment and select the proof in products that use it (LLP 1190)."],
+  [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
+  [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
+  [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
+  [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
+  [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
+  [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
 ]
 
 [[piece]]
@@ -1069,6 +1132,13 @@ grow = [
     [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
+    [818, "Grey Box native dusk scene and agent playtest, feedback by cause, pixel bounds and verified playtest frames for inspect (LLP 1183.015 A3, LLP 1226.003 D1, LLP 1232.007 D2 and D3)."],
+    [986, "Grey Box native Glass Hall study with editable camera and light, reflected architecture and an articulated walk (LLP 1232.007 D3)."],
+    [719, "Glass Hall walk, slide, named scene instances and optional geometry picking on a held frame (LLP 1232.007 D3)."],
+    [418, "Glass Hall live shot edits and held previews with player clearance checks (LLP 1232.007 D3)."],
+    [123, "Glass Hall lighting, held image comparisons and stable edges for the pool and window grid (LLP 1232.007 D3)."],
+    [191, "Glass Hall surface separation, facial features and reflected daylight (LLP 1232.007 D3)."],
+    [324, "Glass Hall live material editing, reference views and held visual comparisons (LLP 1232.007 D3)."],
 ]
 
 [[piece]]
@@ -1118,6 +1188,8 @@ interface = "game/3d/src/lib.rs"
 ceiling = 11736
 grow = [
   [44, "Validate finite Emitter3D kinematics, colors, and non-negative sizes before mutating Particles3D state."],
+  [137, "Opt-in diffuse bounce patches and directional timber (LLP 1183.007 L2)."],
+  [45, "Reusable finishes and per-solid surface parameters (LLP 1183.007 L7)."],
 ]
 
 [[piece]]
@@ -1126,6 +1198,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-post --lib"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-post --lib seeded_"
 interface = "game/post/src/lib.rs"
 ceiling = 2395
+grow = [
+    [10, "Opt-in scene coverage for compositing a background after the lit resolve (LLP 1183.007 L2)."],
+]
 
 [[piece]]
 path = "game/session"
@@ -1254,6 +1329,7 @@ grow = [
     [530, "LLP 1226.003 D1 reusable run_stdio_jsonl driver, capsule export/replay, verify_held_save, and geometry-backed pick_pixel"],
     [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
     [48, "Account for mod/use submodule headers from splitting game/playtest/src/{session,json}.rs strictly below 1,100 lines (LLP 1233.000 D3.1)."],
+    [1, "Include the world hash in each export_save reply for native frame verification (LLP 1226.003 D1)."],
 ]
 
 [[piece]]
@@ -1407,6 +1483,10 @@ grow = [
   [24, "Check current turn text before allocating an equal replacement."],
   [49, "Safe-area visibility subscriptions, per-axis grid limits and compact text measurement."],
   [45, "Read candidate document order and prepare instance retirements before commit."],
+  [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
+  [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
+  [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
+  [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
 ]
 
 [[piece]]
@@ -1563,6 +1643,8 @@ grow = [
   [887, "Implement P9-gated (--cfg exact_dialogs) native <dialog> / alertdialog closed-state hiding (FLAG_DIALOG_ROOT), incremental EXDG dialog tail with projection dirty tracking, declarative invokers, imperative showModal/close with Close events, stacked modal chains, P9 ExactDialogHost/ExactDialogHostStub with DialogNative JNI isolation, AlertDialog list+message/prompt-field/outside-touch interception, sheet ExactFieldHost, API 33+ predictive Back, and hostless dialog tests in android/hybrid."],
   [172, "Fix Android hybrid P0/P1 dialog refusal/stale-snapshot invokers, UTF-16 JNI strings, session-owned Tier2Shaper JNI wiring, and empty EXGL glyph removal."],
   [217, "Fix Android P2 video stack Z-order/position/error redaction, ExactWorldHost boot-order postMessage state, and RAII ScopedEnv/JniWakeBox exception guards."],
+  [100, "Apply the declared keyboard policy to system bars and IME samples in one turn (LLP 1245.000 S3)."],
+  [5, "Report bottom clearance from native placement and content resize (LLP 1245.000 S3)."],
 ]
 
 [[piece]]

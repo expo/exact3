@@ -85,6 +85,119 @@ fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
 }
 
 #[test]
+fn optional_display_has_only_two_closed_forms() {
+    let p = compile(include_str!("fixtures/optional-display.contract"));
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn optional_display_refuses_open_arms_and_malformed_matches() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/optional-display.contract");
+    let refused = |plan: &Plan| {
+        let missing = admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    };
+    for seed in [
+        source.replace(r#""flex""#, r#""grid""#),
+        source.replace(r#""none""#, r#""unset""#),
+        source.replace(r#""flex""#, r#""none""#),
+        source
+            .replace("some(24)", r#"some("flex")"#)
+            .replace(r#"=> "flex""#, "=> h"),
+        source
+            .replace("  action show:", "  derive alias = fixed\n  action show:")
+            .replace("display=(match fixed", "display=(match alias"),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].late = true;
+    refused(&p);
+    p.slots[0].late = false;
+    p.slots[0].ty = p.type_(p.slots[0].ty).elem.unwrap();
+    refused(&p);
+
+    let region = compile(&source.replace(
+        "      view display=",
+        "      if true:\n        view display=",
+    ));
+    assert_eq!(exact_core_plan::optional_displays(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for target in [
+        Opcode::JumpIfNone,
+        Opcode::Jump,
+        Opcode::BindLocal,
+        Opcode::DropLocal,
+        Opcode::Pop,
+    ] {
+        let mut p = compile(source);
+        let expr = p
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_core_plan::vocab::StyleId::Display as u16
+            })
+            .unwrap()
+            .expr;
+        let mut r = exact_plan::bytes::Reader::new(p.code(expr));
+        let mut instructions = Vec::new();
+        while !r.is_empty() {
+            instructions.push((
+                r.position(),
+                exact_core_eval::instruction(&mut r).unwrap().0,
+            ));
+        }
+        let position = |op| {
+            instructions
+                .iter()
+                .rev()
+                .find(|(_, code)| *code == op)
+                .unwrap()
+                .0
+        };
+        let offset = expr.offset as usize + position(target);
+        // Redirect each jump to the last literal, skipping Pop or overwriting the some arm.
+        match target {
+            Opcode::JumpIfNone | Opcode::Jump => p.code.to_mut()[offset + 1..offset + 5]
+                .copy_from_slice(&(position(Opcode::Str) as u32).to_le_bytes()),
+            Opcode::Pop => p.code.to_mut()[offset] = Opcode::DropLocal as u8,
+            _ => p.code.to_mut()[offset] = Opcode::Pop as u8,
+        }
+        refused(&p);
+    }
+}
+
+#[test]
 fn explicit_content_width_with_padding_requires_content_box() {
     let source = "component App\n  view\n    view width=100 padding=4\n      view\n";
     let plan = compile(source);
@@ -267,6 +380,225 @@ fn an_absolute_box_is_placed_at_its_insets_in_its_containing_block() {
 }
 
 #[test]
+fn viewport_zero_minima_require_a_full_static_root() {
+    let missing = |root: &str| {
+        let source = format!(
+            "component App\n  state wide = false\n  view\n    {root}\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n"
+        );
+        admit(&compile(&source)).unwrap().missing
+    };
+    let full = r#"view width="100%" height="100%""#;
+    for limits in [
+        "min-width=0",
+        "min-height=0",
+        "min-width=0 min-height=0",
+        r#"display="block" min-height="0px""#,
+        r#"position="static" min-width=0"#,
+        r#"min-height=0 padding-left=0 margin-bottom="0px" border-top-width=0"#,
+    ] {
+        let gaps = missing(&format!("{full} {limits}"));
+        assert!(gaps.is_empty(), "{limits}: {gaps:?}");
+    }
+    let root = format!("{full} min-width=0");
+    for seed in [
+        root.replacen("100%", "90%", 1),
+        root.replace(r#" height="100%""#, ""),
+        root.replace("view", "dl"),
+        format!("{root} min-height=1"),
+        format!("{root} max-width=0"),
+        format!("{root} max-height=0"),
+        format!("{root} min-height=(wide ? 40 : 0)"),
+        format!(r#"{root} min-height="0%""#),
+        format!("{root} padding-left=(wide ? 4 : 0)"),
+        format!("{root} padding-top=1"),
+        format!("{root} margin-left=1"),
+        format!(r#"{root} border-top-width=1 border-top-style="solid""#),
+        format!("{root} display=\"none\""),
+        format!(r#"{root} display=(wide ? "flex" : "none")"#),
+        format!(r#"{root} position=(wide ? "relative" : "static") top=10"#),
+        format!(r#"{root} popover="auto""#),
+    ] {
+        let gaps = missing(&seed);
+        assert_eq!(
+            gaps.get("layout.positioned-viewport-geometry"),
+            Some(&1),
+            "{seed}: {gaps:?}"
+        );
+    }
+    let nested = compile(&format!(
+        "component App\n  view\n    {root}\n      {root}\n        view position=\"absolute\" right=0 width=20 height=20\n"
+    ));
+    assert_eq!(
+        admit(&nested)
+            .unwrap()
+            .missing
+            .get("layout.positioned-viewport-geometry"),
+        Some(&1)
+    );
+    let mixed = |position: &str| {
+        let plan = compile(&format!(
+            r#"component App:
+  state wide = true
+  view:
+    {root}:
+      view position="absolute" right=0 width=20 height=20
+      view:
+        view position={position} right=0 width=20 height=20
+"#
+        ));
+        admit(&plan).unwrap()
+    };
+    let key = "layout.positioned-viewport-geometry";
+    let admission = mixed(r#""absolute""#);
+    assert_eq!(admission.used.get(key), Some(&2));
+    assert_eq!(admission.missing.get(key), Some(&1));
+    let computed = mixed(r#"(wide ? "absolute" : "relative")"#);
+    assert_eq!(computed.missing.get(key), Some(&1));
+    assert!(mixed(r#""static""#).missing.is_empty());
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_surface_or_a_themed_viewport_size() {
+    use exact_plan::builder::PlanBuilder;
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let mut surface = compile(source);
+    surface.nodes.to_mut()[0].surface = Some(exact_plan::SurfacesId(0));
+    let mut surface = PlanBuilder::from_plan(surface);
+    surface.surface("canvas", &[]);
+    let mut themed = compile(source);
+    let size = themed.strings.iter().position(|s| s == "100%").unwrap();
+    themed.strings.set(size, "box.full%");
+    let mut themed = PlanBuilder::from_plan(themed);
+    themed.theme_token("box.full%", "", "100%", 1, &[]);
+    let mut shadowed = PlanBuilder::from_plan(compile(source));
+    shadowed.theme_token("100%", "", "100%", 1, &[]);
+    for builder in [surface, themed, shadowed] {
+        let plan = builder.finish().unwrap();
+        let gaps = admit(&plan).unwrap().missing;
+        assert_eq!(
+            gaps.get("layout.positioned-viewport-geometry"),
+            Some(&1),
+            "{gaps:?}"
+        );
+    }
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_cleared_border_width() {
+    use exact_kernel_style::StyleId;
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 border-top-style="solid" border-top-width=0 border-right-width=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let control = compile(source);
+    assert!(admit(&control).unwrap().missing.is_empty());
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(control);
+    let unset = builder.constant(&exact_plan::Value::str("unset"));
+    let mut plan = builder.finish().unwrap();
+    let later = plan
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Style && b.id == StyleId::BorderWidthRight as u16
+        })
+        .unwrap();
+    later.id = StyleId::BorderWidthTop as u16;
+    later.expr = unset;
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let gaps = admit(&plan).unwrap().missing;
+    assert_eq!(
+        gaps.get("layout.positioned-viewport-geometry"),
+        Some(&1),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn viewport_zero_minima_need_fixed_descendant_positions() {
+    use exact_kernel_style::{PropId, StyleId};
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0:
+      view position="absolute" right=0 width=20 height=20
+      view position="relative" testId="unset" width=100 height=100:
+        view position="absolute" right=0 width=20 height=20
+"#;
+    let mut plan = compile(source);
+    let key = "layout.positioned-viewport-geometry";
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    assert_eq!(layout(&plan)[3].x, (100 - 20) * 64);
+    let mut themed = exact_plan::builder::PlanBuilder::from_plan(plan.clone());
+    themed.theme_token("relative", "", "relative", 0, &[]);
+    let later = plan
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::TestId as u16)
+        .unwrap();
+    later.kind = exact_plan::BindingKind::Style;
+    later.id = StyleId::PositionType as u16;
+    let cleared = Plan::decode(&plan.encode()).unwrap();
+    let themed = themed.finish().unwrap();
+    let gaps = |p: &Plan| admit(p).unwrap().missing.get(key).copied();
+    assert_eq!((gaps(&cleared), gaps(&themed)), (Some(1), Some(1)));
+}
+
+#[test]
+fn viewport_zero_minima_require_a_document_root_with_a_fixed_origin() {
+    let key = "layout.positioned-viewport-geometry";
+    let gaps = |s: &str| admit(&compile(s)).unwrap().missing.get(key).copied();
+    let arm = r#"component App:
+  state wide = false
+  view:
+    view max-width=100:
+      if wide:
+        view width="100%" height="100%" min-width=0:
+          view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    assert_eq!(gaps(arm), Some(1));
+    for first in [
+        "view height=10 margin-top=8",
+        "view:\n        view margin-top=(wide ? 8 : 0)",
+        "view margin-bottom=8",
+        "dl:\n        dt\n        dd",
+        "if wide:\n        view height=10 margin-top=8",
+    ] {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  view:
+    view width="100%" height="100%" min-width=0:
+      {first}
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#
+        );
+        assert_eq!(gaps(&source), Some(1), "{first}");
+    }
+    let component = compile(
+        r#"component App:
+  state wide = false
+  view:
+    view width="100%" height="100%" min-width=0:
+      Card(active=wide)
+      Card(active=wide)
+      view position="absolute" right=0 bottom=0 width=20 height=20
+component Card(active: bool):
+  view:
+    view margin-top=(active ? 8 : 0):
+      text "Card"
+"#,
+    );
+    assert_eq!(component.component_uses.len(), 2);
+    assert_eq!(admit(&component).unwrap().missing.get(key), Some(&1));
+}
+
+#[test]
 fn indefinite_row_alignment_requires_the_flex_line_cross_size() {
     let row = |style: &str| {
         compile(&format!(
@@ -317,6 +649,125 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn display_includes_requires_supported_values_on_both_branches() {
+    let source = r#"component App:
+  state tags = ["work"]
+  state mode = "none"
+  action setMode(value: string):
+    mode = value
+  view:
+    view display=(tags.includes("work") ? "flex" : "none")
+"#;
+    for candidate in [
+        source.replace("flex", "grid"),
+        source.replace(r#": "none""#, ": mode"),
+    ] {
+        let missing = admit(&compile(&candidate)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+    let plan = compile(source);
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(
+        exact_core_plan::guard_calls(&plan),
+        exact_core_plan::GUARD_CALLS
+    );
+}
+
+#[test]
+fn display_slot_toggle_has_only_two_possible_keywords() {
+    let source = include_str!("fixtures/display-toggle.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn display_slot_toggle_refuses_unproven_writes() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/display-toggle.contract");
+    let refused = |p: &Plan| {
+        let gaps = admit(p).unwrap().missing;
+        assert_eq!(gaps.get("style-binding.computed"), Some(&1), "{gaps:?}");
+    };
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#": "flex")"#, r#": "unset")"#),
+        source.replace(r#""none""#, "shown"),
+        source
+            .replace(r#""none""#, "mode")
+            .replace("action toggle:", "action toggle(mode: string):")
+            .replace("press=toggle", r#"press=toggle("none")"#),
+        source.replace(r#"shown == "flex""#, r#"shown.endsWith("x")"#),
+        source
+            .replace(
+                "  action toggle:",
+                "  derive alias = shown\n  action toggle:",
+            )
+            .replace("display=shown", "display=alias"),
+        source.replacen(
+            "  view:",
+            "  action set(mode: string):\n    shown = mode\n  view:",
+            1,
+        ),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].persist = true;
+    refused(&p);
+    p.slots[0].persist = false;
+    p.surface = "terminal".into();
+    assert_eq!(exact_core_plan::display_toggles(&p), 0);
+
+    let region = compile(&source.replace(
+        "      view display=shown",
+        "      if shown == \"flex\":\n        view display=shown",
+    ));
+    assert_eq!(exact_core_plan::display_toggles(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for jump in [Opcode::JumpIfFalse, Opcode::Jump] {
+        let mut p = compile(source);
+        let body = p.actions[0].body;
+        let mut reader = exact_plan::bytes::Reader::new(p.code(body));
+        let operand = loop {
+            let pc = reader.position();
+            if exact_core_eval::instruction(&mut reader).unwrap().0 == jump {
+                break body.offset as usize + pc + 1;
+            }
+        };
+        p.code.to_mut()[operand..operand + 4].copy_from_slice(&(body.len - 1).to_le_bytes());
+        refused(&p);
+    }
+}
+
+#[test]
 fn gap_separates_flex_children_only() {
     let source = "component App\n  view\n    view gap=4 height=100\n      view height=10\n      view height=10\n";
     let block = layout(&compile(source));
@@ -325,6 +776,42 @@ fn gap_separates_flex_children_only() {
         "view display=\"flex\" flex-direction=\"column\" gap",
     )));
     assert_eq!((block[2].y, flex[2].y), (10 * 64, 14 * 64));
+}
+
+#[test]
+fn display_empty_guards_require_closed_keywords() {
+    let source = r#"component App:
+  state query = " "
+  action edit(value: string):
+    query = value
+  view:
+    view display=(query.trim().isEmpty() ? "flex" : "none")
+"#;
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#""none""#, "query"),
+        source.replace(r#""none""#, "query.trim()"),
+        source.replace("isEmpty()", r#"endsWith("x")"#),
+    ] {
+        let gaps = admit(&compile(&seed)).unwrap().missing;
+        assert_eq!(
+            gaps.get("style-binding.computed"),
+            Some(&1),
+            "{seed}: {gaps:?}"
+        );
+    }
+    for guard in [
+        r#"query.trim() == """#,
+        "query.isEmpty()",
+        "query.trim().isEmpty()",
+    ] {
+        let plan = compile(&source.replace("query.trim().isEmpty()", guard));
+        assert_eq!(admit(&plan).unwrap().missing, Default::default(), "{guard}");
+        assert_eq!(
+            exact_core_plan::guard_calls(&plan),
+            exact_core_plan::GUARD_CALLS
+        );
+    }
 }
 
 #[test]
@@ -493,6 +980,51 @@ fn review_duplicate_computed_placeholder_colours_are_refused() {
 }
 
 #[test]
+fn numeric_grid_lines_admit_literals_and_closed_choices() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::{BindingKind, Value};
+    let source = include_str!("fixtures/grid-lines.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    for (axis, id) in [("column", StyleId::GridColumn), ("row", StyleId::GridRow)] {
+        let binding = p
+            .bindings
+            .iter()
+            .find(|b| b.kind == BindingKind::Style && b.id == id as u16)
+            .unwrap();
+        let parse = |v| exact_core_link::parse_style(&p, &binding, &v);
+        for n in [-10000., -2., -1., 1., 2., 10000.] {
+            let text = parse(Value::str(&n.to_string())).unwrap();
+            assert_eq!(parse(Value::Number(n)), Some(text), "{axis} {n}");
+        }
+        for n in [0., 1.5, -10001., 10001., f64::NAN, f64::INFINITY] {
+            assert!(parse(Value::Number(n)).is_none(), "{axis} {n}");
+        }
+        for value in [r#"(right ? "rail" : "1")"#, "line"] {
+            let invalid = format!(
+                r#"component App:
+  state right = false
+  state line = 1
+  action move:
+    right = !right
+    line = line + 1
+  view:
+    view display="grid":
+      view grid-{axis}={value}
+"#
+            );
+            let missing = admit(&compile(&invalid)).unwrap().missing;
+            assert_eq!(
+                missing.get("style-binding.computed"),
+                Some(&1),
+                "{axis} {value}: {missing:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn review_grid_track_limit_counts_axes_separately() {
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
     for (columns, children, refused) in [
@@ -558,6 +1090,54 @@ fn styled_head_does_not_count_as_a_grid_child() {
     let plan = Plan::decode(&plan.encode()).unwrap();
     let missing = admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn route_text_colour_has_two_closed_alternatives() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            bind: Some(exact_core_plan::bind_guarded_style),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = r##"routes nav:
+  tab home "/"
+  tab cart "/cart"
+  notfound
+
+component App:
+  view:
+    text "Title" color=(top(nav).name == "home" ? "#111" : "#222")
+"##;
+    let missing = |plan: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(plan)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace(r##""#222""##, "top(nav).name"),
+        source.replace(
+            r#"top(nav).name == "home""#,
+            r#"top(nav).name.endsWith("e")"#,
+        ),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0, "{seed}");
+        assert_eq!(
+            missing(&plan).get("style-binding.computed"),
+            Some(&1),
+            "{seed}"
+        );
+    }
 }
 
 #[test]
@@ -654,6 +1234,91 @@ fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_contro
         "dynamic ancestor weight must stop at native field"
     );
     let _ = StylePropId::COLOR;
+}
+
+#[test]
+fn centered_caption_requires_an_explicit_stable_alignment() {
+    let source = r#"component App:
+  state on = true
+  view:
+    view direction="rtl":
+      button:
+        text "Save" text-align="center"
+"#;
+    let aligned = r#" text-align="center""#;
+    for candidate in [
+        source.replace(aligned, ""),
+        source.replace(aligned, r#" text-align="start""#),
+        source.replace(aligned, r#" text-align=(on ? "center" : "start")"#),
+        format!("{source}        text \"Later\"\n"),
+        format!("{source}        if on:\n          text \"Later\"\n"),
+    ] {
+        let gaps = admit(&compile(&candidate)).unwrap().missing;
+        assert_eq!(
+            gaps.get("layout.button-text-direction"),
+            Some(&1),
+            "{candidate}: {gaps:?}"
+        );
+    }
+    let plan = compile(source);
+    let mut implied = plan.clone();
+    let alignment = implied
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_schema::StyleId::TextAlign as u16
+                && b.written
+        })
+        .unwrap();
+    alignment.written = false;
+    assert_eq!(
+        admit(&implied)
+            .unwrap()
+            .missing
+            .get("layout.button-text-direction"),
+        Some(&1)
+    );
+    let admission = admit(&plan).unwrap();
+    assert_eq!(admission.missing, Default::default());
+    assert_eq!(admission.used.get("layout.button-text-direction"), Some(&1));
+}
+
+#[test]
+fn centered_caption_uses_the_last_alignment() {
+    use exact_plan::{BindingKind, BindingsRange, NodesId};
+    use exact_schema::StyleId;
+
+    // The compiler folds repeated styles. Give the wire plan both declarations.
+    let mut plan = compile(
+        r#"component App:
+  view:
+    view direction="rtl" text-align="start":
+      button:
+        text "Save" text-align="center"
+"#,
+    );
+    let start = plan
+        .node(NodesId(0))
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .find(|b| b.kind == BindingKind::Style && b.id == StyleId::TextAlign as u16)
+        .unwrap();
+    let caption = plan.node(NodesId(2));
+    let mut bindings = vec![start];
+    bindings.extend(caption.bindings.iter().map(|id| plan.binding(id)));
+    let at = plan.bindings.len();
+    plan.nodes.to_mut()[2].bindings = BindingsRange {
+        start: at as u32,
+        len: bindings.len() as u32,
+    };
+    plan.bindings.to_mut().extend(bindings);
+    let missing = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+    assert!(missing(&plan).is_empty());
+    plan.bindings.to_mut()[at..].rotate_left(1);
+    assert_eq!(missing(&plan).get("layout.button-text-direction"), Some(&1));
 }
 
 #[test]
