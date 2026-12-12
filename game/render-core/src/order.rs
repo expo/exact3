@@ -305,45 +305,61 @@ impl List {
         marked
     }
 
+    #[inline]
+    fn first_chunk(&self, key: u64) -> usize {
+        self.chunks.partition_point(|chunk| {
+            self.planning_step();
+            chunk.entries.last().unwrap().0 .0 < key
+        })
+    }
+
+    fn lower_bound(&self, chunk: &Chunk, key: u64) -> usize {
+        #[cfg(test)]
+        let search = self.search_full_chunks;
+        #[cfg(not(test))]
+        let search = false;
+        if !search {
+            if chunk.entries[0].0 .0 >= key {
+                return 0;
+            }
+            if chunk.entries.last().unwrap().0 .0 < key {
+                return chunk.entries.len();
+            }
+        }
+        chunk.entries.partition_point(|entry| {
+            self.planning_step();
+            #[cfg(debug_assertions)]
+            self.span_searches.set(self.span_searches.get() + 1);
+            entry.0 .0 < key
+        })
+    }
+
+    /// Seek past each run with the same two searches that locate a batch.
+    pub fn prefixes(list: Option<&Self>) -> impl Iterator<Item = u32> + '_ {
+        let mut next = Some(0u32);
+        std::iter::from_fn(move || {
+            let list = list?;
+            let key = u64::from(next?) << 32;
+            let chunk = list.chunks.get(list.first_chunk(key))?;
+            let entry = &chunk.entries[list.lower_bound(chunk, key)];
+            let prefix = (entry.0 .0 >> 32) as u32;
+            next = prefix.checked_add(1);
+            Some(prefix)
+        })
+    }
+
     /// The instances that draw the records whose keys are in `keys`: one span a
     /// chunk, in order.
     pub fn spans(&self, keys: &Range<u64>) -> Vec<(u32, u32)> {
-        let below = |chunk: &Chunk| {
-            self.planning_step();
-            chunk
-                .entries
-                .last()
-                .is_some_and(|last| last.0 .0 < keys.start)
-        };
-        let first = self.chunks.partition_point(below);
+        let first = self.first_chunk(keys.start);
         let mut spans = Vec::new();
         for chunk in &self.chunks[first..] {
             self.planning_step();
             if chunk.entries[0].0 .0 >= keys.end {
                 break;
             }
-            let bounds = |key| {
-                chunk.entries.partition_point(|entry| {
-                    self.planning_step();
-                    #[cfg(debug_assertions)]
-                    self.span_searches.set(self.span_searches.get() + 1);
-                    entry.0 .0 < key
-                }) as u32
-            };
-            #[cfg(test)]
-            let search = self.search_full_chunks;
-            #[cfg(not(test))]
-            let search = false;
-            let start = if !search && chunk.entries[0].0 .0 >= keys.start {
-                0
-            } else {
-                bounds(keys.start)
-            };
-            let end = if !search && chunk.entries.last().unwrap().0 .0 < keys.end {
-                chunk.entries.len() as u32
-            } else {
-                bounds(keys.end)
-            };
+            let start = self.lower_bound(chunk, keys.start) as u32;
+            let end = self.lower_bound(chunk, keys.end) as u32;
             if start < end {
                 spans.push((chunk.id * CHUNK + start, chunk.id * CHUNK + end));
             }
