@@ -423,7 +423,7 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     );
 
     // W1 seed: restoring positive baselineOffset in measurement attributes must fail.
-    let seed_anchor = "if height != nil { built[.baselineOffset] = 0 }";
+    let seed_anchor = "if useBounds, height != nil { built[.baselineOffset] = 0 }";
     let seeded_tmt = tmt_src.replacen(seed_anchor, "", 1);
     assert_ne!(
         seeded_tmt, tmt_src,
