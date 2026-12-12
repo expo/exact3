@@ -476,6 +476,7 @@ grow = [
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
     [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
     [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
+    [5, "Name the page resource when a state wait reads its tail status (LLP 1262)."],
 ]
 
 [[piece]]
@@ -863,6 +864,7 @@ ceiling = 800
 grow = [
   [1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
   [1350, "Relocate zero-kernel viewport and viewport_reads static analysis modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+  [5, "Mark row reads of independent page status as opaque (LLP 1262)."],
 ]
 
 [[piece]]
