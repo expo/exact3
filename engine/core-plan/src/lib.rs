@@ -1090,6 +1090,21 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
+            if SELECT & BOUND_STYLE != 0
+                && bindings[id.0 as usize].3
+                && b.kind == BindingKind::Style
+                && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
+            {
+                // A wire binding may be shared by nodes in different arms.
+                scan.walk(p.code(b.expr), |step| {
+                    if step.op == Opcode::LoadSlot {
+                        let owner = p.slot(SlotsId(step.operand as u32)).owner;
+                        if owner.is_some() && p.frame_cut(n.arm, owner).is_none() {
+                            mapped("style-binding.computed".into(), 1);
+                        }
+                    }
+                });
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {

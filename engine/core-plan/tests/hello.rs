@@ -856,7 +856,7 @@ fn grid_column_choices_require_every_template() {
 }
 
 #[test]
-fn grid_column_choices_require_a_boolean_guard() {
+fn grid_column_choices_refuse_a_derive_guard() {
     use exact_plan::Opcode;
     let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
     let binding = plan
@@ -874,6 +874,32 @@ fn grid_column_choices_require_a_boolean_guard() {
     assert_eq!(
         missing.get("style-binding.computed"),
         Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn grid_column_choices_require_the_guard_in_scope() {
+    let mut plan = compile(
+        r#"component App:
+  state right = false
+  derive columns = right ? "1fr" : "2fr"
+  view:
+    view:
+      if true:
+        view display="grid" grid-template-columns=(right ? "1fr" : "2fr")
+      view display="grid" grid-template-columns=(right ? "1fr" : "2fr")
+      view display="grid" grid-template-columns=columns
+"#,
+    );
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    plan.slots[0].owner = Some(plan.regions[0].arms.iter().next().unwrap());
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&wire).unwrap().missing;
+    // Only the direct binding in the owning arm can read the slot.
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&2),
         "{missing:?}"
     );
 }
