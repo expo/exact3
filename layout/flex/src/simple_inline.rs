@@ -468,6 +468,10 @@ fn solve_simple_flex_items(
         if cs.display == Display::None || cs.position == Position::Absolute {
             continue;
         }
+        // The general solver keeps separate container and line stretch sizes.
+        if cs.size[b].is_stretch() {
+            return None;
+        }
         let item_align = align(s, cs);
         let cdeps = cinfo.deps;
         let has_kids = !cinfo.children.is_empty();

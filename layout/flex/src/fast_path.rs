@@ -163,7 +163,9 @@ impl Admission {
         let stretch_indefinite = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
             && s.size[1 - a] == LengthValue::Auto
             && !c.definite[1 - c.main];
-        let property = if s.order != 0
+        let property = if !c.definite[1 - c.main] && s.size[1 - a].is_stretch() {
+            Some(SIZE[physical(1 - a, s.writing)])
+        } else if s.order != 0
             || alignment == AlignItems::Baseline
             || auto_margin
             || s.aspect_ratio.is_some()

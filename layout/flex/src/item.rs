@@ -96,10 +96,13 @@ impl Item {
                 }
             }
         }
-        let stretch = matches!(align, AlignItems::Stretch | AlignItems::Normal)
-            && keywords.preferred(other).is_none()
-            && s.size[other] == LengthValue::Auto
-            && cross_sides.iter().all(|&i| !auto[i]);
+        // A preferred stretch size uses the container for measurement and
+        // the flex line for final layout, independently of self-alignment.
+        let stretch = s.size[other].is_stretch()
+            || (matches!(align, AlignItems::Stretch | AlignItems::Normal)
+                && keywords.preferred(other).is_none()
+                && s.size[other] == LengthValue::Auto
+                && cross_sides.iter().all(|&i| !auto[i]));
         let inner_base = |v: U| match s.box_sizing {
             BoxSizing::ContentBox => v.max(ZERO),
             // CSS Box Sizing 3 §3.1: the content box is floored at zero.
