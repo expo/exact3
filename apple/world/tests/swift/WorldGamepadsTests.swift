@@ -271,7 +271,34 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: []])
   }
 
+  @MainActor static func delayedTakeover() {
+    let pad = GCController.withExtendedGamepad()
+    let queue = DispatchQueue(label: "takeover")
+    pad.handlerQueue = queue
+    let center = NotificationCenter()
+    let button = pad.extendedGamepad!.buttonA
+    let first = World()
+    let second = World()
+    let one = connect(first, center, [pad])
+    queue.suspend()
+    button.setValue(1)
+    button.pressedChangedHandler = nil
+    button.setValue(0)
+    let two = connect(second, center, [pad])
+    queue.resume()
+    queue.sync {}
+    one.sample()
+    two.sample()
+    precondition(first.buttons.isEmpty && second.buttons.isEmpty)
+    button.setValue(1)
+    queue.sync {}
+    one.sample()
+    two.sample()
+    precondition(first.buttons == [0: [0]] && second.buttons == [0: [0]])
+  }
+
   @MainActor static func main() {
+    delayedTakeover()
     changeDuringSubmission()
     overflow()
     secondListener()

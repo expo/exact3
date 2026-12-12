@@ -159,6 +159,8 @@ final class WorldGamepads {
   // A profile can call its handler on a private queue. Capture the transition
   // there, before a main-thread disconnect can retire the subscription.
   private final class Buttons: @unchecked Sendable {
+    final class Source: Sendable {}
+    private var sources: [UInt8: Source] = [:]
     let activated = ProcessInfo.processInfo.systemUptime
     private let lock: NSLock
     private var accepting = true
@@ -169,8 +171,13 @@ final class WorldGamepads {
 
     init(_ lock: NSLock) { self.lock = lock }
 
-    func capture(_ index: UInt8, down: Bool, at: TimeInterval) {
+    func listen(_ index: UInt8, to source: Source) {
+      lock.withLock { sources[index] = source }
+    }
+
+    func capture(_ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil) {
       lock.withLock {
+        if let source, sources[index] !== source { return }
         let bit = UInt32(1) << index
         guard accepting, at >= activated, down != (held & bit != 0) else { return }
         held ^= bit
@@ -221,7 +228,6 @@ final class WorldGamepads {
     let inbox: Buttons
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
-    private var buttonStamp: TimeInterval = 0
     private var axisStamp: TimeInterval?
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ lock: NSLock) {
@@ -241,9 +247,6 @@ final class WorldGamepads {
     }
 
     func readButtons(_ now: TimeInterval, initial: Bool = false) {
-      let stamp = profile.lastEventTimestamp
-      if stamp != 0 && stamp == buttonStamp { return }
-      buttonStamp = stamp
       let previous = initial ? nil : inbox.levels
       for (i, input) in buttons.enumerated() {
         guard let input else { continue }
@@ -299,6 +302,7 @@ final class WorldGamepads {
       weak var inbox: Buttons?
     }
     private struct Handler {
+      let source: Buttons.Source
       weak var button: GCControllerButtonInput?
       let previous: GCControllerButtonValueChangedHandler?
       let installed: AnyObject?
@@ -330,14 +334,15 @@ final class WorldGamepads {
     // GameController calls this block on the device's handler queue, which
     // can be different from the main actor that installs it.
     private nonisolated static func callback(
-      _ index: UInt8, _ profile: GCExtendedGamepad, _ listeners: [Listener],
+      _ index: UInt8, _ profile: GCExtendedGamepad, _ source: Buttons.Source,
+      _ listeners: [Listener],
       _ previous: GCControllerButtonValueChangedHandler?
     ) -> GCControllerButtonValueChangedHandler {
       { [weak profile] button, value, down in
         let stamp = profile?.lastEventTimestamp ?? 0
         let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
         for listener in listeners {
-          listener.inbox?.capture(index, down: down, at: at)
+          listener.inbox?.capture(index, down: down, at: at, from: source)
         }
         previous?(button, value, down)
       }
@@ -349,11 +354,17 @@ final class WorldGamepads {
       for (index, element) in pad.buttons.enumerated() {
         guard let button = element else { continue }
         let old = handlers[index]
-        let owned = old?.ownsHandler == true
-        let previous = owned ? old?.previous : button.pressedChangedHandler
+        let current = old.flatMap { $0.ownsHandler ? $0 : nil }
+        let previous = current == nil ? button.pressedChangedHandler : current?.previous
+        // Joining an uninterrupted subscription preserves queued callbacks.
+        // Reclaiming it retires callbacks from before the missing changes.
+        let source = current?.source ?? Buttons.Source()
+        for listener in listeners {
+          listener.inbox?.listen(UInt8(index), to: source)
+        }
         button.pressedChangedHandler = Self.callback(
-          UInt8(index), pad.profile, listeners, previous)
-        if old != nil && !owned {
+          UInt8(index), pad.profile, source, listeners, previous)
+        if old != nil && current == nil {
           // Existing views may have missed a release while another client
           // owned the handler. The new view reads its own initial levels.
           let down = button.isPressed
@@ -366,7 +377,8 @@ final class WorldGamepads {
         // Objective-C block so teardown preserves any newer handler.
         let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)
         handlers[index] = Handler(
-          button: button, previous: previous, installed: button.value(forKey: key) as AnyObject?)
+          source: source, button: button, previous: previous,
+          installed: button.value(forKey: key) as AnyObject?)
       }
     }
 
