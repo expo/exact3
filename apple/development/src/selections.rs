@@ -14,7 +14,7 @@ fn hash(bytes: &[u8], work: &mut Work) -> [u8; 32] {
 // publication only after checking the old binding and checksum; the runner checks structure.
 // For B retained metadata bytes and O/N old/new publication bytes: four hashes and
 // at most 3B + O + N byte operations, including the copy and two digest writes.
-// Including the listener's metadata load and old-plan encoding: 4B + 2O + N.
+// The listener also loads the metadata and encodes both plans, for 4B + 2O + 2N.
 pub(super) fn bind(
     table: &[u8],
     old: &[u8],
@@ -67,7 +67,7 @@ mod tests {
             };
             let started = std::time::Instant::now();
             let (bound, work) = listener.bound_selections(&old, &new, false).unwrap();
-            let ceiling = 4 * table.len() + 2 * old.len() + new.len();
+            let ceiling = 4 * table.len() + 2 * old.len() + 2 * new.len();
             assert!(accepts(&bound));
             accepted += 1;
             assert!(!accepts(&table));

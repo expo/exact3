@@ -1012,6 +1012,16 @@ where
     /// Replace only the design/theme publication of the running plan while preserving state
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.replace_design_plan_with(bytes, |_, _| Ok(()))
+    }
+
+    /// Prepare publication metadata against the live string IDs before committing
+    /// an edit. A failed metadata check leaves the running design intact.
+    pub fn replace_design_plan_with<T>(
+        &mut self,
+        bytes: &[u8],
+        prepare: impl FnOnce(&Plan, &Plan) -> Result<T, String>,
+    ) -> Result<T, String> {
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         let live = self
             .plan
@@ -1019,6 +1029,7 @@ where
             .ok_or("the app structure changed; reload before editing a token")?;
         let shared = exact_core_plan::PlanRef::new(live);
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
+        let metadata = prepare(&self.plan, &shared)?;
         let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_canvas_images)]
@@ -1035,7 +1046,7 @@ where
         self.view.sites = sites;
         self.view.last = None;
         self.view.status.changed(true);
-        Ok(())
+        Ok(metadata)
     }
 
     pub(super) fn edit_design_token(

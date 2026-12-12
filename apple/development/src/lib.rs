@@ -189,8 +189,8 @@ impl Listener {
     ) -> Result<(Vec<u8>, selections::Work), String> {
         let input = self.selections()?;
         let (table, mut work) = selections::bind(&input, old, new, excess)?;
-        // Include the metadata load/copy and the old publication's encoding.
-        work.bytes += input.len() + old.len();
+        // Both publications are encoded from the live string pool.
+        work.bytes += input.len() + old.len() + new.len();
         Ok((table, work))
     }
     fn selections(&self) -> Result<Vec<u8>, String> {
@@ -455,19 +455,16 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
         {
             let bytes: Vec<u8> = serde_json::from_value(wire["set_token"]["publication"].clone())
                 .map_err(|e| e.to_string())?;
-            let old = (&mut *session.cast::<Session>())
-                .engine()?
-                .engine
-                .read_development(|plan, _| Ok(plan.encode()))?;
-            let (table, _) = l.bound_selections(&old, &bytes, false)?;
             #[cfg(not(exact_apple_canvas))]
             if !cfg!(test) || !SKIP_DRAIN {
                 exact_apple_images::drain_input(session)?;
             }
-            (&mut *session.cast::<Session>())
+            let (table, _) = (&mut *session.cast::<Session>())
                 .engine()?
                 .engine
-                .replace_design_plan(&bytes)?;
+                .replace_design_plan_with(&bytes, |old, live| {
+                    l.bound_selections(&old.encode(), &live.encode(), false)
+                })?;
             l.selections = Some(table);
             l.kept = true;
         }
