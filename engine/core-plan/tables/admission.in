@@ -395,3 +395,6 @@ admission! {
     field_events {
     }
 }
+
+// This command changes layout in the action's own turn.
+const ROOT_FONT_COMMAND: &str = "setRootFontSize";
