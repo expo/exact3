@@ -921,6 +921,7 @@ class SceneState {
             if (rootOverride != 0 && at == rootOverride) break
             at = nodes[at]?.parentId ?: return false
         }
+        val matrices = arrayOfNulls<Matrix>(5)
         val parentMatrix = Matrix()
         var parentAlpha = 1f
         val topIdx = depth - 1
@@ -953,7 +954,7 @@ class SceneState {
                 ) {
                     continue
                 }
-                if (subtreeCovers(sib, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
+                if (subtreeCovers(sib, matrices, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
             }
             val cur = nodes[childId] ?: return false
             val gt = transformFor(childId)
@@ -998,6 +999,7 @@ class SceneState {
 
     private fun subtreeCovers(
         id: Int,
+        matrices: Array<Matrix?>,
         parentMatrix: Matrix,
         parentAlpha: Float,
         l: Float,
@@ -1009,12 +1011,15 @@ class SceneState {
         viewHeightDp: Float,
     ): Boolean {
         val n = nodes[id] ?: return false
+        val solid = n.bgColor ushr 24 >= 0xF0
+        if (!solid && (n.children.isEmpty() || depth >= matrices.lastIndex)) return false
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
-        val nodeMatrix = Matrix(parentMatrix)
+        val nodeMatrix = matrices[depth]?.apply { set(parentMatrix) }
+            ?: Matrix(parentMatrix).also { matrices[depth] = it }
         nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
@@ -1025,9 +1030,8 @@ class SceneState {
         ) {
             return false
         }
-        val opaque = ((n.bgColor ushr 24) and 0xFF) >= 0xF0 && effAlpha >= 0.99f
-        if (opaque && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
-        if (depth >= 4) return false
+        if (solid && effAlpha >= 0.99f && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
+        if (depth >= matrices.lastIndex) return false
         if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 0f)) {
             return false
         }
@@ -1036,13 +1040,11 @@ class SceneState {
         ) {
             return false
         }
-        val childMatrix = if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
-            Matrix(nodeMatrix).apply { preTranslate(-n.scrollX, -n.scrollY) }
-        } else {
-            nodeMatrix
+        if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
+            nodeMatrix.preTranslate(-n.scrollX, -n.scrollY)
         }
         for (c in n.children) {
-            if (subtreeCovers(c, childMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
+            if (subtreeCovers(c, matrices, nodeMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
         }
         return false
     }
