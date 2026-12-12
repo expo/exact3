@@ -33,6 +33,12 @@ component App:
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),
     ("binding", "component App\n  state a = 40\n  action resize\n    a = 50\n  view\n    button \"Size\" press=resize testId=\"apply\" width=a\n", "width=a", "width=40"),
+    (
+        "display-toggle",
+        include_str!("../../../core-plan/tests/fixtures/display-toggle.contract"),
+        r#"(shown == "flex" ? "none" : "flex")"#,
+        r#""none""#,
+    ),
     ("paint", "component App\n  view\n    view width=80 background-color=\"red\"\n", " background-color=\"red\"", ""),
     ("borders", "component App\n  view\n    view width=80 border-top-width=2 border-top-style=\"solid\"\n", " border-top-style=\"solid\"", ""),
     ("words", "component App\n  view\n    text \"A\" testId=\"a\" role=\"status\"\n", " role=\"status\"", ""),
