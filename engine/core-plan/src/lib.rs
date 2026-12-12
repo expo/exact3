@@ -41,8 +41,9 @@ pub use panels::{native_bar, tabs};
 mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
-    app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    list_seek_required, needs_dialogs, never_wakes, surface_resource_reads,
+    app_source_names, app_sources, back_guards_required, dialog_commands_required,
+    haptic_commands_required, has_app_sources, list_seek_required, needs_dialogs, never_wakes,
+    surface_resource_reads,
 };
 mod regions;
 mod sites;

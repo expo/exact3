@@ -402,6 +402,7 @@ grow = [
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
   [444, "Check AHAP events, controls and bundle resources in the iOS builder and target admission (LLP 1226.002 D3.1)."],
   [4, "Pass the selected row pairing to the projected origin test session."],
+  [34, "Drain committed haptic kinds from ordinary, captured and collection sessions (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]
@@ -625,6 +626,7 @@ grow = [
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
+  [22, "Select haptic commands and deliver their indices in action order (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

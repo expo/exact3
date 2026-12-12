@@ -14,6 +14,11 @@ impl Collecting {
         &self.engine
     }
 
+    /// Drain committed feedback from the collection's current engine.
+    pub fn take_haptics(&mut self, emit: impl FnMut(u8)) {
+        self.engine.take_haptics(emit);
+    }
+
     /// Acknowledge a presented revision and return any pending imperative dialog commands
     /// (`showModal` / `close`), publishing any owed origin work afterwards.
     #[cfg(exact_native)]

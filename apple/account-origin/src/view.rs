@@ -225,6 +225,13 @@ entry!(exact_account_view_take(v) -> *mut c_void {
         .map_or(std::ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 
+entry!(exact_account_view_take_haptics(v, context: *mut c_void, emit: exact_apple_session::HapticEmit) -> () {
+    let mount = v.mount;
+    if let (Some(emit), Ok(engine)) = (emit, v.origin().engine_for(mount)) {
+        engine.take_haptics(|kind| emit(context, kind));
+    }
+});
+
 entry!(exact_account_view_identifiers(v, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let mount = v.mount;
     match v.origin().engine_for(mount).ok().filter(|engine| engine.is_open()) {

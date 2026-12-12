@@ -475,6 +475,12 @@ entry!(exact_origin_view_take(s) -> *mut c_void {
         .map_or(ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 
+entry!(exact_origin_view_take_haptics(s, context: *mut c_void, emit: exact_apple_session::HapticEmit) -> () {
+    if let Some(emit) = emit {
+        s.started.engine.0.take_haptics(|kind| emit(context, kind));
+    }
+});
+
 entry!(exact_origin_view_identifiers(s, cursor: *mut Cursor, context: *mut c_void, receive: Receive) -> *mut Cursor {
     let engine = &s.started.engine.0;
     if engine.is_open() {

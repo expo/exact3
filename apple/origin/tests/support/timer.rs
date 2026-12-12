@@ -115,8 +115,13 @@ macro_rules! host_clock {
 
 #[test]
 fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock() {
+    extern "C" fn record(context: *mut c_void, code: u8) {
+        unsafe { (*context.cast::<Vec<u8>>()).push(code) }
+    }
+    let mut cues = Vec::<u8>::new();
+    let context = std::ptr::from_mut(&mut cues).cast();
     let app = timed(
-        "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n",
+        "  state fired = false\n  action tick\n    fired = true\n    haptic(\"success\")\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n",
     );
     let (raw, _directory) = mounted(&app);
     host_clock!(now, 50_000., 50_000.);
@@ -124,12 +129,19 @@ fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, true);
         assert_eq!(deadline(raw, 50_000.), Some((50_250., 25.)));
+        exact_origin_view_take_haptics(raw, context, Some(record));
+        assert!(cues.is_empty());
         set_host!(50_250.);
         assert!(exact_origin_view_wake(raw, 50_250.));
         assert_eq!(deadline(raw, 50_250.), None);
         assert_eq!(slot(raw, "fired"), Some(Value::Bool(true)));
+        exact_origin_view_take_haptics(raw, context, Some(record));
+        assert_eq!(cues.len(), 1);
+        exact_origin_view_take_haptics(raw, context, Some(record));
         exact_origin_view_free(raw);
     }
+    assert_eq!(cues.len(), 1);
+    assert_eq!(exact_plan::HAPTIC_KINDS[usize::from(cues[0])], "success");
 }
 
 const AFTER_250: &str = "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n";

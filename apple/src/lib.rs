@@ -627,6 +627,26 @@ pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {
     (*raw.cast::<Session>()).run()
 }
 
+/// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
+pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
+
+/// # Safety
+/// The session is live and exclusive. The callback may write to its supplied
+/// context and must not reenter the session.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_take_haptics(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: HapticEmit,
+) {
+    let (Some(session), Some(emit)) = (raw.cast::<Session>().as_mut(), emit) else {
+        return;
+    };
+    if let Ok(loaded) = session.engine() {
+        loaded.engine.take_haptics(|kind| emit(context, kind));
+    }
+}
+
 /// # Safety
 /// Session is live and exclusive. Call before the first development drive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
