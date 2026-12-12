@@ -233,6 +233,64 @@ fn host_bounded_input_drains_in_order_without_effects() {
 }
 
 #[test]
+fn eager_percentage_height_updates_the_scene_and_scroll_range() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    let plan = contract::compile(
+        r#"component App:
+  state full = true
+  action toggle:
+    full = !full
+  view:
+    view:
+      button "Toggle" press=toggle
+      list listStyle="none" height=48 width=120 overflow-y="auto":
+        view height=64:
+          view height="100%"
+        for i in range(2) key=i:
+          view height=(full ? "100%" : "0%")
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut button = None;
+    for height in [48., 0., 48.] {
+        if let Some(node) = button {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        button = Some(root.children[0]);
+        let list = scene.item(root.children[1]).unwrap();
+        let first = scene.item(list.children[0]).unwrap();
+        assert_eq!(scene.item(first.children[0]).unwrap().node.height, 64.);
+        assert_eq!(list.children.len(), 3);
+        for &row in &list.children[1..] {
+            assert_eq!(scene.item(row).unwrap().node.height, height);
+        }
+        let end = Event::Scroll {
+            node: list.node.node,
+            motion: ScrollMotion::End,
+            position: None,
+        };
+        assert_eq!(engine.post(end), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let Cause::Event(Event::Scroll {
+            position: Some(pos),
+            ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        let maximum = 16. + 2. * f64::from(height);
+        assert_eq!((pos.offset, pos.maximum), (maximum, maximum));
+    }
+}
+
+#[test]
 fn host_resize_aborts_layout_overflow_and_retries_from_the_committed_viewport() {
     let plan = contract::compile(TALL).unwrap();
     let wide = sample(25_000_000.);
