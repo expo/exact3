@@ -51,6 +51,9 @@ const PAINTER_HANDLE_BASE: u32 = 0x3000_0000;
 /// Disjoint tag base for `Painter`'s 1-texel completion readback (distinct from host IDs).
 const PAINTER_FIRST_TAG: u64 = 0x1000_0000;
 
+// One workgroup covers both 32-bit masks in cull_swarm.wgsl.
+const _: () = assert!(MAX_DRONES == 64);
+
 /// Six triangles forming a 6-point neon star/hex drone mesh (7 vertices, 18 indices).
 pub const DRONE_INDEX_COUNT: u32 = 18;
 const DRONE_VERTEX_STRIDE: u64 = 12; // (x: f32, y: f32, radial: f32)
@@ -711,17 +714,15 @@ impl SwarmOverlay {
                 drone_bytes.extend_from_slice(&f.to_le_bytes());
             }
         }
-        let mut cull_params = Vec::with_capacity(16);
-        cull_params.extend_from_slice(&(count as u32).to_le_bytes());
-        cull_params.extend_from_slice(&aspect.to_le_bytes());
-        cull_params.extend_from_slice(&time.to_le_bytes());
-        cull_params.extend_from_slice(&0u32.to_le_bytes());
-
-        let mut view_params = Vec::with_capacity(16);
-        view_params.extend_from_slice(&aspect.to_le_bytes());
-        view_params.extend_from_slice(&arena.pulse_radius.to_le_bytes());
-        view_params.extend_from_slice(&arena.pulse_alpha.to_le_bytes());
-        view_params.extend_from_slice(&time.to_le_bytes());
+        let direct_count = if use_indirect { 0 } else { alive_count };
+        let cull_params = [
+            (count as u32).to_le_bytes(),
+            aspect.to_le_bytes(),
+            time.to_le_bytes(),
+            direct_count.to_le_bytes(),
+        ];
+        let view_params =
+            [aspect, arena.pulse_radius, arena.pulse_alpha, time].map(f32::to_le_bytes);
 
         let (vb, ib, cull_params_buf, view_params_buf, input_buf, indirect_buf) = (
             g.vb,
@@ -736,8 +737,8 @@ impl SwarmOverlay {
         let vb_size = 7 * DRONE_VERTEX_STRIDE;
         let ib_size = u64::from(DRONE_INDEX_COUNT) * 2;
 
-        let cull_params_r = push_bytes(frame, &cull_params);
-        let view_params_r = push_bytes(frame, &view_params);
+        let cull_params_r = push_bytes(frame, cull_params.as_flattened());
+        let view_params_r = push_bytes(frame, view_params.as_flattened());
 
         frame.commands.push(Command::WriteBuffer {
             buffer: cull_params_buf,
