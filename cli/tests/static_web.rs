@@ -173,18 +173,7 @@ fn seeded_static_web_agent_manifest_flag_is_opt_in() {
 #[test]
 fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
     let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Repro","app":{"id":"org.example.repro","name":"Repro"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        "component App:\n  view:\n    text \"Hi\"\n",
-    )
-    .unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
 
     // `exact build web --out DIR` actually builds the static site and reports real artifacts.
     let out = temp.path().join("site");
@@ -215,14 +204,9 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
     let plan_out = temp.path().join("plan-out");
     let planned = Command::new(env!("CARGO_BIN_EXE_exact"))
         .current_dir(&app)
-        .args([
-            "build",
-            "web",
-            "--plan",
-            "--out",
-            plan_out.to_str().unwrap(),
-            "--json",
-        ])
+        .args(["build", "web", "--plan", "--out"])
+        .arg(&plan_out)
+        .arg("--json")
         .output()
         .unwrap();
     assert_eq!(planned.status.code(), Some(0));
@@ -233,13 +217,9 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
     std::fs::create_dir(&empty).unwrap();
     let refused = Command::new(env!("CARGO_BIN_EXE_exact"))
         .current_dir(&empty)
-        .args([
-            "build",
-            "web",
-            "--out",
-            temp.path().join("empty-out").to_str().unwrap(),
-            "--json",
-        ])
+        .args(["build", "web", "--out"])
+        .arg(temp.path().join("empty-out"))
+        .arg("--json")
         .output()
         .unwrap();
     assert_ne!(refused.status.code(), Some(0), "missing app must refuse");

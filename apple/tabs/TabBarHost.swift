@@ -640,9 +640,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         nav.view.frame = container.view.bounds
       }
       adoptedNav = nav
-      // Hide and show the tab bar after a navigation controller shown outside the tab controller
-      // moves into a tab. After such a move, an unfolded iPhone Duo shows no floating tab bar until
-      // the bar is hidden and shown or the size class changes.
+      // Hide and show the tab bar after a navigation controller that no tab slot held moves into a
+      // tab. After a shown navigation controller moves into a tab, an unfolded iPhone Duo on iOS
+      // 27.1 shows no floating tab bar until the bar is hidden and shown or the size class changes.
       if enteredFromOutside, #available(iOS 18.0, *), !tbc.isTabBarHidden {
         tbc.setTabBarHidden(true, animated: false)
         tbc.setTabBarHidden(false, animated: false)

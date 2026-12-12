@@ -344,3 +344,19 @@ fn the_target_is_found_from_the_end_of_the_command() {
     let range = e.findings[0].range.clone().unwrap();
     assert_eq!(range.start, "exact --dry-run fix ".len(), "{range:?}");
 }
+
+/// Oversized records must leave every target untouched, even if the JSON is valid.
+#[test]
+fn records_file_obeys_the_stdin_limit() {
+    let edit = edit_fix(vec![edit("notes.txt", BLUE, 9, 13, "red")]);
+    let mut records = serde_json::to_vec(&[record("a", vec![edit])]).unwrap();
+    records.resize(16 * 1024 * 1024 + 1, b' ');
+    let s = Scratch::new(&[("records.json", &records), ("notes.txt", BLUE.as_bytes())]);
+    let e = run("exact fix records.json", &s.0);
+    assert_eq!(files(&s.0), tree(&[("notes.txt", BLUE)]));
+    assert_eq!(e.findings[0].id, "fix.records-malformed");
+    records.pop();
+    std::fs::write(s.0.join("records.json"), records).unwrap();
+    assert_eq!(run("exact fix records.json", &s.0).verdict, Verdict::Pass);
+    assert_eq!(files(&s.0), tree(&[("notes.txt", "colour = red\n")]));
+}

@@ -587,25 +587,9 @@ final class MacImageLoader {
     }
   }
 
-  private var decodeWaiters = 0
-  private var onDrain: [() -> Void] = []
+  private var assetWaiters: [NSString: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
 
-  var hasPendingLoads: Bool { !flights.isEmpty || decodeWaiters > 0 }
-
-  func whenIdle(_ block: @escaping () -> Void) {
-    if !hasPendingLoads {
-      block()
-    } else {
-      onDrain.append(block)
-    }
-  }
-
-  private func checkDrained() {
-    guard !hasPendingLoads, !onDrain.isEmpty else { return }
-    let callbacks = onDrain
-    onDrain.removeAll()
-    for cb in callbacks { cb() }
-  }
+  var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
 
   func loadBundledAsset(
     _ relPath: String, pixels: CGSize, fit: UInt32 = 0, scale: CGFloat,
@@ -621,7 +605,8 @@ final class MacImageLoader {
       return
     }
     let fileURL = resDir.appendingPathComponent(relPath)
-    decodeWaiters += 1
+    assetWaiters[key, default: []].append(done)
+    guard assetWaiters[key]?.count == 1 else { return }
     decodeQueue.async { [weak self] in
       guard let self else { return }
       let result: Result<MacLoadedImage, Error>
@@ -632,10 +617,9 @@ final class MacImageLoader {
         result = .failure(error)
       }
       DispatchQueue.main.async {
-        self.decodeWaiters = max(0, self.decodeWaiters - 1)
+        let waiters = self.assetWaiters.removeValue(forKey: key) ?? []
         if case .success(let img) = result { self.remember(img, key) }
-        done(result)
-        self.checkDrained()
+        for waiter in waiters { waiter(result) }
       }
     }
   }

@@ -3,7 +3,7 @@ use super::*;
 #[cfg(exact_native)]
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
 #[cfg(exact_native)]
-use exact_scene::flag;
+use exact_scene::{flag, Text};
 #[cfg(exact_native)]
 use exact_schema::{NodeType, PropId};
 
@@ -15,7 +15,9 @@ pub(super) struct Receiver {
     #[cfg(all(test, debug_assertions, exact_native))]
     pub held_visits: usize,
     #[cfg(exact_native)]
-    composing: std::collections::BTreeMap<u32, (u32, u32, String)>,
+    held_text: bool,
+    #[cfg(exact_native)]
+    composing: std::collections::BTreeMap<u32, (u32, u32, Option<String>)>,
 }
 impl Receiver {
     pub fn new(epoch: reply_authority::ReplyEpoch) -> Self {
@@ -27,12 +29,15 @@ impl Receiver {
             #[cfg(all(test, debug_assertions, exact_native))]
             held_visits: 0,
             #[cfg(exact_native)]
+            held_text: false,
+            #[cfg(exact_native)]
             composing: Default::default(),
         }
     }
     #[cfg(exact_native)]
-    pub fn has_composing(&self) -> bool {
-        !self.composing.is_empty()
+    /// Compare tables while text is held and once more to release the last overlay.
+    pub fn needs_text_comparison(&self) -> bool {
+        self.held_text || !self.composing.is_empty()
     }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
@@ -44,9 +49,6 @@ impl Receiver {
         session: &Session<DATA, SELECT>,
     ) -> Vec<u32> {
         let mut retired = Vec::new();
-        if self.composing.is_empty() {
-            return retired;
-        }
         for (&node, (generation, _, text)) in &self.composing {
             #[cfg(all(test, debug_assertions))]
             {
@@ -54,8 +56,10 @@ impl Receiver {
             }
             if session.shown_target(numbers, node, *generation).is_none() {
                 retired.push(node);
-            } else if let Some((_, value)) = tables.sides.texts.get_mut(&u64::from(node)) {
-                value.clone_from(text);
+            } else if let Some(text) = text {
+                publication::insert(&mut tables.sides, Text::new(node), text.clone());
+            } else {
+                tables.sides.texts.remove(&u64::from(node));
             }
         }
         retired
@@ -65,6 +69,7 @@ impl Receiver {
         for node in retired {
             self.composing.remove(&node);
         }
+        self.held_text = !self.composing.is_empty();
     }
 }
 
@@ -486,13 +491,9 @@ where
                 .composing
                 .entry(record.node)
                 .or_insert_with(|| {
-                    let held = self
-                        .view
-                        .scene
-                        .snapshot()
-                        .row::<exact_scene::Text>(record.node)
-                        .map_or("", |(_, t)| t.as_str());
-                    (target.generation, record.interaction, held.into())
+                    let row = self.view.scene.snapshot().row::<Text>(record.node);
+                    let held = row.map(|(_, value)| value.clone());
+                    (target.generation, record.interaction, held)
                 });
             return Verdict::Accepted;
         }

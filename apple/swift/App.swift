@@ -110,8 +110,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
     guard let screen = window?.rootViewController as? ScreenController else { return }
-    screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
+    screen.sessions.forEach { $0.syncWindowAuthFence() }
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }

@@ -286,27 +286,10 @@ final class SessionView: NSView {
       }
       if firstFrameTime == nil {
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
-        let delayMs: Int = {
-          if let waitIdx = ProcessInfo.processInfo.arguments.firstIndex(
-            of: "--exact-probe-wait-ms"),
-            waitIdx + 1 < ProcessInfo.processInfo.arguments.count,
-            let parsed = Int(ProcessInfo.processInfo.arguments[waitIdx + 1]), parsed > 0
-          {
-            return parsed
-          }
-          return 0
-        }()
-        // Defer probe script execution to the next main-queue turn so `take()` unwinds cleanly
-        // and the `beforeWaiting` transport observer / GCD completions never re-enter `take()`
-        // or block behind nested `RunLoop.main.run` (`Wave 4c B6`).
-        if delayMs > 0 {
-          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
-            self?.emitProbeIfRequested()
-          }
-        } else {
-          DispatchQueue.main.async { [weak self] in
-            self?.emitProbeIfRequested()
-          }
+        // Let take() unwind before delivering any probe events.
+        let delay = max(0, probeArgument("--exact-probe-wait-ms").flatMap(Int.init) ?? 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+          self?.emitProbeIfRequested()
         }
       }
     } catch {
@@ -404,6 +387,11 @@ final class SessionView: NSView {
     }
   }
 
+  private func probeArgument(_ flag: String) -> String? {
+    let args = ProcessInfo.processInfo.arguments
+    return args.firstIndex(of: flag).flatMap { args.dropFirst($0 + 1).first }
+  }
+
   /// Optional outside-process verification probe (`--exact-probe <path>`), emitting launch time,
   /// work-law counters, and mounted node summary once the first frame has presented (`P16`).
   /// Supports optional `--exact-script <ops>` (semicolon-separated: `press:<testId>`,
@@ -412,12 +400,9 @@ final class SessionView: NSView {
   /// `request-close:<testId>`, `bench-press:<testId>:<count>`) executed asynchronously across
   /// main-queue turns so `URLCarrier` deliveries and timers dispatch naturally (`Wave 4c B6`).
   private func emitProbeIfRequested() {
-    guard isPrimaryWindow else { return }
-    let args = ProcessInfo.processInfo.arguments
-    guard let idx = args.firstIndex(of: "--exact-probe"), idx + 1 < args.count else { return }
-    let outPath = args[idx + 1]
-    if let sIdx = args.firstIndex(of: "--exact-script"), sIdx + 1 < args.count {
-      runProbeScriptAsync(args[sIdx + 1]) { [weak self] scriptMetrics in
+    guard isPrimaryWindow, let outPath = probeArgument("--exact-probe") else { return }
+    if let script = probeArgument("--exact-script") {
+      runProbeScriptAsync(script) { [weak self] scriptMetrics in
         self?.finishProbeEmission(outPath: outPath, scriptMetrics: scriptMetrics)
       }
     } else {
@@ -425,8 +410,20 @@ final class SessionView: NSView {
     }
   }
 
-  private func finishProbeEmission(outPath: String, scriptMetrics: [String: Any]) {
-    let args = ProcessInfo.processInfo.arguments
+  private func finishProbeEmission(
+    outPath: String, scriptMetrics: [String: Any], deadline: DispatchTime = .now() + 1.5
+  ) {
+    let snapshotPath = probeArgument("--exact-snapshot-png")
+    // Image completions need the main queue. A nested run loop cannot drain it.
+    if snapshotPath != nil, DispatchTime.now() < deadline,
+      macImagesPending(self) || macWorldsPendingSnapshot(self)
+    {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+        self?.finishProbeEmission(
+          outPath: outPath, scriptMetrics: scriptMetrics, deadline: deadline)
+      }
+      return
+    }
     let start = exact_process_start()
     let now = firstFrameTime ?? (CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
     let launchMs = start > 0 ? max(0, (now - start) * 1000.0) : -1
@@ -485,14 +482,8 @@ final class SessionView: NSView {
     if let transportMetrics = appTransportProbeMetrics(self) {
       payload["transport"] = transportMetrics
     }
-    if let snapIdx = args.firstIndex(of: "--exact-snapshot-png"), snapIdx + 1 < args.count {
-      // Wait briefly (up to 1.5 s) for any in-flight bundled/local image decodes and mounted
-      // dev Metal world snapshots to complete before calling `cacheDisplay` (`LLP 1258.000` D3).
-      let deadline = Date(timeIntervalSinceNow: 1.5)
-      while (macImagesPending(self) || macWorldsPendingSnapshot(self)) && Date() < deadline {
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-      }
-      let worldCaptured = captureSnapshotPNG(to: args[snapIdx + 1])
+    if let snapshotPath {
+      let worldCaptured = captureSnapshotPNG(to: snapshotPath)
       if macWorldsMounted(self) {
         payload["world_snapshot_captured"] = worldCaptured
         if !worldCaptured {
@@ -505,7 +496,7 @@ final class SessionView: NSView {
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       try? data.write(to: URL(fileURLWithPath: outPath))
     }
-    if args.contains("--exact-exit-after-probe") {
+    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         // Dismiss any active foreground modal sheet before terminating so `NSApp.terminate`
         // cannot stall waiting on a modal sheet run loop (`B7`).

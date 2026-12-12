@@ -1117,7 +1117,7 @@ fn style_entries(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
-                    named |= matches!(decl, Declaration::Set(StyleValue::NamedFont(_)));
+                    named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
                     paints |= paint && matches!(decl, Declaration::Paint(_));
                     let expr = render_decl(decl)?;
                     let (guard, not) = (style_guard_for(p, &v)?, if b.written { "" } else { "!" });

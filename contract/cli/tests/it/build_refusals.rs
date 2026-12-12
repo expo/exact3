@@ -30,10 +30,9 @@ fn typescript_requires_tools_and_widget_entries_refuse_the_module() {
     };
     let errors = diagnostics(&run(), 1);
     assert_eq!(errors[0]["id"], "contract-ts-tools-missing");
-    assert!(errors[0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("exact toolchain install ts-tools"));
+    let msg = errors[0]["message"].as_str().unwrap();
+    assert!(msg.contains("EXACT_TS_TOOLS_DIR") && msg.contains("bin/exact-ts-build"));
+    assert!(!msg.contains("toolchain install"));
     let widget = app.run(&[
         "app.contract",
         "--json",

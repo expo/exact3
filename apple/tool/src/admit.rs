@@ -11,19 +11,40 @@ pub struct IosAdmissionRefusal {
     pub guidance: Option<String>,
 }
 
+/// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
+pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
+    for (key, hint) in [
+        ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"),
+        ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
+        ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
+    ] {
+        if raw.contains(key) {
+            return (Some(key.into()), Some(hint.into()));
+        }
+    }
+    (None, None)
+}
+
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
-    if is_origin {
-        return Ok(());
-    }
+    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
     let mut refusals = Vec::new();
+    for (site, name) in crate::selection::style_refusals_for_tier(plan, tier2) {
+        refusals.push(IosAdmissionRefusal {
+            key: Some(format!("host.ios.node.{site}.style.{name}")),
+            message: format!("UIKit cannot present {name} on plan node {site}"),
+            guidance: Some(format!("remove {name} from this node")),
+        });
+    }
+    if is_origin {
+        return refusals.is_empty().then_some(()).ok_or(refusals);
+    }
     let vectors = crate::selection::native(plan, "Svg");
     let images = crate::selection::native(plan, "Image") || vectors;
-    let tier2 = crate::selection::needs_tier2_text(plan);
     let scene_admission = crate::selection::native(plan, "Head")
         || crate::selection::landmarks(plan)
         || crate::selection::colour_scopes(plan)
@@ -65,29 +86,16 @@ pub fn admit_ios_plan(
         }
     }
 
-    if let Err(err) =
-        exact_core_link::emit_native_with_colours(plan, images, tier2, native_hints, scene_admission, true)
-    {
+    if let Err(err) = exact_core_link::emit_native_with_colours(
+        plan,
+        images,
+        tier2,
+        native_hints,
+        scene_admission,
+        true,
+    ) {
         let raw = err.to_string();
-        let (key, guidance) = if raw.contains("style.backdrop_filter") {
-            (
-                Some("style.backdrop_filter".into()),
-                Some(
-                    "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"
-                        .into(),
-                ),
-            )
-        } else if raw.contains("list.window-insets") {
-            (
-                Some("list.window-insets".into()),
-                Some(
-                    "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"
-                        .into(),
-                ),
-            )
-        } else {
-            (None, None)
-        };
+        let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {
             Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
             None => format!("exact-core-link did not admit plan whole: {raw}"),
@@ -99,9 +107,5 @@ pub fn admit_ios_plan(
         });
     }
 
-    if refusals.is_empty() {
-        Ok(())
-    } else {
-        Err(refusals)
-    }
+    refusals.is_empty().then_some(()).ok_or(refusals)
 }

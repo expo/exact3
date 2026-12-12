@@ -763,9 +763,31 @@ fn core_links_resolve_system_colours_to_literal_pairs() {
     let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
     let (mut header, mut registry) = (String::new(), String::new());
     selected
-        .register(&plan, false, false, false, false, &mut header, &mut registry)
+        .register(
+            &plan,
+            false,
+            false,
+            false,
+            false,
+            &mut header,
+            &mut registry,
+        )
         .unwrap();
     let links = selected.links.as_deref().unwrap();
     assert!(!links.contains("ColorRole("), "{links}");
     assert!(links.contains("ColorPair("), "{links}");
+}
+
+#[test]
+fn unchanged_core_links_keep_cargos_input_timestamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let generate = |source| core_links(dir.path(), source).unwrap();
+    let path = generate("first");
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    file.set_modified(stamp).unwrap();
+    generate("first");
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp);
+    generate("other");
+    assert_eq!(fs::read_to_string(path).unwrap(), "other");
 }
