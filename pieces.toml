@@ -157,6 +157,7 @@ grow = [
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [1, "Exclude scoped_ids plans from coldPatch attribute skipping in web/src/tx_opt.rs so repeated id and idref attributes stamp runtime instance_id values."],
 ]
 
 [[piece]]

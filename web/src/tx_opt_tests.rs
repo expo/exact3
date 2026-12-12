@@ -519,3 +519,36 @@ component App:
         "lazy /catering template must retain faqs locally and prune unused menu field"
     );
 }
+
+#[test]
+fn cold_patch_skips_plans_with_scoped_ids() {
+    let dialog_copy = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/dialog-copy.contract"),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("dist");
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"name":"DialogCopy","app":{"id":"com.example.dialogcopy","name":"DialogCopy"}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("app.contract"), &dialog_copy).unwrap();
+    let built = crate::build(&crate::Build {
+        app: dir.path().into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(
+        !html.contains("coldPatch=true"),
+        "scoped_ids plans must not enable coldPatch attribute skipping"
+    );
+    assert!(
+        html.contains("adopt(r,view())"),
+        "scoped_ids plans must adopt and stamp runtime instance_id attributes at boot"
+    );
+}
