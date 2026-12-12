@@ -108,6 +108,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   grid properties, with whitespace around the operators. Terms cancel in
   double precision before the result narrows. Calculations
   requiring a nonnegative range clamp or a zero percentage basis are refused.
+  For static width, height and logical size declarations, including their
+  minimum and maximum bounds, the converter follows pinned Chrome. It drops
+  `-moz-available` before the cascade and maps `-webkit-fill-available` to
+  `stretch`. Scripted assignments still require the standard value.
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)

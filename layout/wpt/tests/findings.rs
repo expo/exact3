@@ -86,6 +86,35 @@ fn seeded_every_selected_target_supplies_an_expectation() {
 }
 
 #[test]
+fn seeded_stretch_fallbacks_follow_the_size_cascade() {
+    let page = |style: &str| {
+        format!(
+            r#"<div style="display:flex;align-items:start"><div id="t" style="{style}" data-expected-height="60"></div><div style="height:60px"></div></div>"#
+        )
+    };
+    admit(
+        &page("height:-moz-available!important;height:-webkit-fill-available;height:stretch"),
+        CHECK,
+    );
+    admit(&page("block-size:-webkit-fill-available"), CHECK);
+    admit(
+        r#"<div style="height:90px"><div id="t" style="height:60px;height:-moz-available!important" data-expected-height="60"></div></div>"#,
+        CHECK,
+    );
+    refuse(
+        &page("height:60px"),
+        r#"<script>document.body.offsetTop; document.getElementById('t').style.height = '-moz-available'; checkLayout('#t');</script>"#,
+        "value height",
+    );
+    refuse(&page("height:-unknown-available"), CHECK, "value height");
+    refuse(
+        &page("flex-basis:-webkit-fill-available"),
+        CHECK,
+        "value flex-basis",
+    );
+}
+
+#[test]
 fn seeded_titled_style_elements_are_refused() {
     refuse(
         r#"<style title="first">#t{width:20px}</style><style title="second">#t{width:40px}</style><div id="t" data-expected-width="20"></div>"#,

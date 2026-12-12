@@ -129,7 +129,7 @@ impl<'i> DeclarationParser<'i> for Declarations {
             parse_important(input)?;
         }
         Ok(RawDeclaration {
-            expanded: values::expand(&name.to_ascii_lowercase(), value.trim_matches(space))
+            expanded: values::expand_static(&name.to_ascii_lowercase(), value.trim_matches(space))
                 .map_err(ParseError::custom)?,
             important,
         })

@@ -342,6 +342,11 @@ css/css-sizing/stretch/content-contribution-001.html	pass	5	1
 css/css-sizing/stretch/flex-item-height-001.html	pass	2	1
 css/css-sizing/stretch/flex-item-height-002.html	pass	1	1
 css/css-sizing/stretch/flex-item-height-003.html	pass	1	1
+css/css-sizing/stretch/flex-line-001.html	pass	4	1
+css/css-sizing/stretch/flex-line-002.html	pass	4	1
+css/css-sizing/stretch/flex-line-003.html	pass	4	1
+css/css-sizing/stretch/flex-line-004.html	pass	4	1
+css/css-sizing/stretch/flex-line-005.html	pass	1	1
 css/css-sizing/stretch/grid-item-height-001.html	pass	2	1
 css/css-sizing/stretch/indefinite-1.html	pass	2	1
 css/css-sizing/stretch/indefinite-5.html	pass	2	1
