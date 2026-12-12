@@ -9,7 +9,9 @@ pub(super) struct Validation {
 }
 
 // Serde also accepts positional arrays for ordinary structs. AHAP requires dictionaries.
+// The wrapper sees any keys left over after flattening the payload.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Dictionary<T> {
     #[serde(flatten)]
     data: T,
@@ -20,6 +22,8 @@ struct Dictionary<T> {
 struct Ahap {
     version: f64,
     pattern: Vec<Entry>,
+    #[serde(default, rename = "Metadata")]
+    _metadata: serde::de::IgnoredAny,
 }
 
 #[derive(Deserialize)]
@@ -40,16 +44,27 @@ enum Entry {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+#[serde(rename_all = "PascalCase")]
 struct Event {
     event_type: String,
     time: f64,
-    event_duration: Option<f64>,
+    #[serde(default)]
+    event_duration: f64,
     #[serde(default)]
     event_parameters: Vec<Dictionary<EventParameter>>,
+    #[serde(default, deserialize_with = "present")]
     event_waveform_path: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     event_waveform_loop_enabled: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
     event_waveform_use_volume_envelope: Option<bool>,
+}
+
+// AHAP permits omission, but an explicit null is not a waveform value.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -176,7 +191,7 @@ impl Control {
 impl Event {
     fn validate(self, result: &mut Validation) -> Result<(), String> {
         let kind = self.event_type.as_str();
-        let duration = self.event_duration.unwrap_or(0.0);
+        let duration = self.event_duration;
         if self.time < 0.0 || duration < 0.0 || !(self.time + duration).is_finite() {
             return Err("use nonnegative Time and EventDuration in seconds".into());
         }
@@ -215,8 +230,7 @@ impl Event {
             }
             let value = value
                 .as_f64()
-                .ok_or_else(|| format!("{id} needs a numeric ParameterValue"))?
-                as f32;
+                .ok_or_else(|| format!("{id} needs a numeric ParameterValue"))?;
             let valid = match id.as_str() {
                 "HapticIntensity" | "HapticSharpness" => !audio,
                 "AudioVolume" | "AudioPan" | "AudioPitch" | "AudioBrightness" => audio,
@@ -227,7 +241,7 @@ impl Event {
                 "Sustained" => true,
                 _ => false,
             };
-            if !valid || !value.is_finite() {
+            if !valid || !(value as f32).is_finite() {
                 return Err(format!("invalid {kind} event parameter {id} = {value}"));
             }
         }
@@ -266,21 +280,51 @@ mod tests {
     }
 
     #[test]
-    fn apple_ahap_accepts_trailing_commas_and_boolean_sustain() {
+    fn apple_ahap_trailing_commas_and_sustained_values() {
         let pattern = r#"{"Version":1, "Pattern":[
           {"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"haptics/,].wav",
             "EventParameters":[{"ParameterID":"Sustained","ParameterValue":false,}],}},
         ]}"#;
         let result = validate(pattern.as_bytes()).unwrap();
         assert_eq!(result.waveforms, ["haptics/,].wav"]);
+        for value in ["true", "0", "1"] {
+            validate(pattern.replace("false", value).as_bytes()).unwrap();
+        }
+        for value in ["0.99999999", "1e-60", "-1e-60"] {
+            let error = validate(pattern.replace("false", value).as_bytes()).unwrap_err();
+            assert!(error.contains("Sustained"), "{error}");
+        }
         assert!(validate(pattern.replace("Sustained", "AudioPan").as_bytes()).is_err());
         assert!(validate(pattern.replace("false,", "false,,").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn ahap_optional_event_fields_reject_null() {
+        for field in [
+            "EventDuration",
+            "EventWaveformPath",
+            "EventWaveformLoopEnabled",
+            "EventWaveformUseVolumeEnvelope",
+        ] {
+            let pattern = json!({"Version":1,"Pattern":[{"Event":{
+                "Time":0,"EventType":"HapticTransient",field:null}}]});
+            assert!(validate(pattern.to_string().as_bytes()).is_err(), "{field}");
+        }
     }
 
     #[test]
     fn seeded_ahap_invalid_patterns() {
         for (entry, field) in [
             (json!({"Event":{"Time":0,"EventType":"Tap"}}), "Tap"),
+            (
+                json!({"Event":{"Time":0,"EventType":"HapticTransient","EventParameter":[]}}),
+                "EventParameter",
+            ),
+            (
+                json!({"ParameterCurve":{"Time":0,"ParameterID":"AudioVolumeControl",
+                "ParameterCurveControlPoints":[{"Time":0,"ParameterValue":0,"Bogus":1}]}}),
+                "Bogus",
+            ),
             (
                 json!({"Event":{"Time":-1,"EventType":"HapticTransient"}}),
                 "Time",
