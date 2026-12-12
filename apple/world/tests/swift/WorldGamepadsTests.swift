@@ -574,24 +574,28 @@ struct WorldGamepadsTests {
     }
   }
 
-  @MainActor static func handoffBeforeMarker(insideSetter: Bool) {
+  @MainActor static func handoffBeforeMarker(insideSetter: Bool, joinDuringMove: Bool) {
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
     let shared = DispatchQueue(label: "shared")
+    let separate = DispatchQueue(label: "separate")
     a.handlerQueue = shared
-    b.handlerQueue = shared
+    b.handlerQueue = joinDuringMove ? separate : shared
     a.extendedGamepad!.buttonA.setValue(1)
     let world = World()
     let input = connect(world, NotificationCenter(), [a, b])
     shared.suspend()
-    b.extendedGamepad!.buttonA.setValue(1)
-    a.extendedGamepad!.buttonA.setValue(0)
-    // Stop after both callbacks but before the marker that clears the move.
     let drained = DispatchSemaphore(value: 0)
     let resume = DispatchSemaphore(value: 0)
-    shared.async {
-      drained.signal()
-      resume.wait()
+    let handoff: @MainActor @Sendable () -> Void = {
+      if joinDuringMove { b.handlerQueue = shared }
+      b.extendedGamepad!.buttonA.setValue(1)
+      a.extendedGamepad!.buttonA.setValue(0)
+      // Stop after both callbacks but before the marker that clears the move.
+      shared.async {
+        drained.signal()
+        resume.wait()
+      }
     }
     let sample: @MainActor @Sendable () -> Void = {
       shared.resume()
@@ -601,10 +605,12 @@ struct WorldGamepadsTests {
       resume.signal()
       precondition(world.buttons == [0: [0], 1: [0]])
     }
-    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
-      if insideSetter { MainActor.assumeIsolated { sample() } }
+    if !joinDuringMove { handoff() }
+    let observation = a.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+      if note.isPrior && joinDuringMove { MainActor.assumeIsolated { handoff() } }
+      if !note.isPrior && insideSetter { MainActor.assumeIsolated { sample() } }
     }
-    a.handlerQueue = DispatchQueue(label: "separate")
+    a.handlerQueue = separate
     observation.invalidate()
     if !insideSetter { sample() }
     shared.sync {}
@@ -686,8 +692,7 @@ struct WorldGamepadsTests {
       input.sample()
     }
     precondition(world.buttons == [0: [5], 1: []])
-    precondition(world.taps.count == 3 && world.stamps == world.stamps.sorted())
-    if !delayed { precondition(world.taps == [true, false, true]) }
+    precondition(world.taps == [true, false, true] && world.stamps == world.stamps.sorted())
   }
 
   @MainActor static func leaveMainQueue() {
@@ -847,8 +852,10 @@ struct WorldGamepadsTests {
       }
     }
     leaveSharedQueue()
-    handoffBeforeMarker(insideSetter: false)
-    handoffBeforeMarker(insideSetter: true)
+    for inside in [false, true] {
+      handoffBeforeMarker(insideSetter: inside, joinDuringMove: false)
+      handoffBeforeMarker(insideSetter: inside, joinDuringMove: true)
+    }
     overlappingMoves(swap: true, unchanged: false)
     overlappingMoves(swap: true, unchanged: true)
     overlappingMoves(swap: false, unchanged: false)
