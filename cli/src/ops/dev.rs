@@ -75,6 +75,10 @@ pub fn run(request: &Request) -> Outcome {
         return run_once(&app, host, sim_arg.as_deref());
     }
 
+    // A save during startup must still be visible to the first poll.
+    let mut inputs = Snapshot::capture(&app);
+    let mut last_poll = Instant::now();
+
     // `exact dev macos` runs strictly native without starting `DevServer` or invoking
     // `exact-static-web` unless the user explicitly presses `w` (`LLP 1258.002` D1).
     let mut server: Option<DevServer> = if host == Some("macos") {
@@ -137,12 +141,11 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar();
     }
 
-    let mut last_snapshot = Snapshot::capture(&app);
-    let mut last_poll = Instant::now();
     let mut stdin = io::stdin();
     let mut byte = [0u8; 1];
 
     loop {
+        let mut manual = false;
         if interactive {
             match stdin.read(&mut byte) {
                 Ok(0) => {
@@ -169,24 +172,7 @@ pub fn run(request: &Request) -> Outcome {
                             open_browser(&url);
                         }
                     }
-                    b'r' => {
-                        eprintln!("exact dev: rebuilding...");
-                        if let Some(s) = server.as_mut() {
-                            let out = s.rebuild();
-                            report_build(&out);
-                        }
-                        if ios.is_active() {
-                            if let Err(err) = ios.reload() {
-                                eprintln!("exact dev (iOS): {err}");
-                            }
-                        }
-                        if macos.is_active() {
-                            if let Err(err) = macos.reload() {
-                                eprintln!("exact dev (macOS): {err}");
-                            }
-                        }
-                        last_snapshot = Snapshot::capture(&app);
-                    }
+                    b'r' => manual = true,
                     b'm' => {
                         if let Err(err) = macos.launch() {
                             eprintln!("exact dev (macOS): {err}");
@@ -217,34 +203,24 @@ pub fn run(request: &Request) -> Outcome {
             thread::sleep(Duration::from_millis(200));
         }
 
-        if last_poll.elapsed() >= Duration::from_millis(300) {
+        if manual || last_poll.elapsed() >= Duration::from_millis(300) {
             last_poll = Instant::now();
-            let next = Snapshot::capture(&app);
-            if next != last_snapshot {
-                last_snapshot = next;
-                eprintln!("exact dev: change detected, rebuilding...");
-                loop {
-                    if let Some(s) = server.as_mut() {
-                        let out = s.rebuild();
-                        report_build(&out);
-                    }
-                    if ios.is_active() {
-                        if let Err(err) = ios.reload() {
-                            eprintln!("exact dev (iOS): {err}");
-                        }
-                    }
-                    if macos.is_active() {
-                        if let Err(err) = macos.reload() {
-                            eprintln!("exact dev (macOS): {err}");
-                        }
-                    }
-                    let after = Snapshot::capture(&app);
-                    if after == last_snapshot {
-                        break;
-                    }
-                    last_snapshot = after;
+            inputs.rebuild(&app, manual, || {
+                eprintln!("exact dev: rebuilding...");
+                if let Some(s) = server.as_mut() {
+                    report_build(&s.rebuild());
                 }
-            }
+                if ios.is_active() {
+                    if let Err(err) = ios.reload() {
+                        eprintln!("exact dev (iOS): {err}");
+                    }
+                }
+                if macos.is_active() {
+                    if let Err(err) = macos.reload() {
+                        eprintln!("exact dev (macOS): {err}");
+                    }
+                }
+            });
         }
     }
 
@@ -1032,10 +1008,8 @@ component Example:
 
         let (status, _, root_html) = http_get(port, "/");
         assert_eq!(status, 200);
-        assert!(
-            root_html.contains("/__exact_dev/version"),
-            "HTML response should carry dev-server reload script"
-        );
+        assert!(root_html.contains("/__exact_dev/version"));
+        assert!(root_html.contains(&version1));
 
         let (status, _, item_html) = http_get(port, "/items/42");
         assert_eq!(status, 200);
@@ -1076,6 +1050,7 @@ component Example:
         assert_eq!(status, 500);
         assert!(err_body.contains("Exact dev: build failed"));
         assert!(err_body.contains("/__exact_dev/version"));
+        assert!(err_body.contains(&fail.revision));
 
         let (_, _, ver_fail) = http_get(server.port(), "/__exact_dev/version");
         assert_eq!(ver_fail, fail.revision);
@@ -1089,6 +1064,7 @@ component Example:
         let (status, _, ok_body) = http_get(server.port(), "/");
         assert_eq!(status, 200);
         assert!(ok_body.contains("/__exact_dev/version"));
+        assert!(ok_body.contains(&ok2.revision));
 
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
@@ -1098,17 +1074,36 @@ component Example:
     fn dev_watch_detects_edits_and_new_optional_files() {
         let dir = temp_dir("watch");
         fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
-        let s1 = Snapshot::capture(&dir);
-        // Adding a new optional file triggers change detection.
-        fs::write(dir.join("app.json"), r#"{"id":"demo"}"#).unwrap();
-        let s2 = Snapshot::capture(&dir);
-        assert_ne!(s1, s2);
+        let mut inputs = Snapshot::capture(&dir);
+        let mut builds = 0;
+        inputs.rebuild(&dir, true, || {
+            builds += 1;
+            if builds == 1 {
+                // Adding an optional input during a manual build needs one follow-up.
+                fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+            }
+        });
+        assert_eq!(builds, 2);
 
-        // Files under .exact/ are ignored so dev builds do not self-trigger.
         fs::create_dir_all(dir.join(".exact/dev-web")).unwrap();
-        fs::write(dir.join(".exact/dev-web/marker"), "x").unwrap();
-        let s3 = Snapshot::capture(&dir);
-        assert_eq!(s2, s3);
+        let staged = dir.join(".exact/dev-web/marker");
+        fs::write(&staged, SAMPLE_MANIFEST.replace("Example", "Updated")).unwrap();
+        inputs.rebuild(&dir, false, || panic!("build output triggered a reload"));
+
+        #[cfg(unix)]
+        {
+            let path = dir.join("app.json");
+            let time = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::File::open(&staged).unwrap().set_modified(time).unwrap();
+            fs::rename(staged, path).unwrap();
+            inputs.rebuild(&dir, false, || builds += 1);
+            assert_eq!(builds, 3);
+        }
+
+        fs::remove_file(dir.join("app.json")).unwrap();
+        let before = builds;
+        inputs.rebuild(&dir, false, || builds += 1);
+        assert_eq!(builds, before + 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

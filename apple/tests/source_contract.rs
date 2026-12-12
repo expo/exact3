@@ -579,7 +579,16 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     assert!(view.contains("func setImagePriority("));
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
-    assert!(loader.contains("touch(cacheKey)"));
+    let lookup = loader
+        .split_once("func lookupDecoded(")
+        .unwrap()
+        .1
+        .split_once("\n  }")
+        .unwrap()
+        .0;
+    assert!(lookup.contains("touch(key)"));
+    let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
+    assert_eq!(hits.count(), 2);
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
