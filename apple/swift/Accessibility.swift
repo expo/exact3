@@ -193,6 +193,9 @@ import UIKit
           // UIKit owns the presented subtree. A sheet asks for its own contents.
           if nativeDialogOwnsAccessibility(id) { return id == root ? children() : [] }
           if role == .none {
+            if let view = views[id], isNativeViewHook(self, view) {
+              return [view]
+            }
             #if TEST_IDENTIFIERS
               if let identified = identifiedContainer(
                 id, forAutomation: forAutomation, children: children)
@@ -517,3 +520,5 @@ import UIKit
   }
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
 #endif
+
+@inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
