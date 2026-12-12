@@ -697,6 +697,13 @@ fn nested(
                 _ => false,
             };
             let event = match crate::active::events::admit_for(h.event, in_window) {
+                Ok(mut event)
+                    if node.node_type == NodeType::Image as u8
+                        && h.event == exact_plan::EventKind::Error =>
+                {
+                    event.carried = crate::active::events::Carried::ImageError;
+                    event
+                }
                 Ok(event) => {
                     if node.node_type == NodeType::Control as u8 {
                         crate::active::events::on_control(

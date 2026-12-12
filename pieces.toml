@@ -145,6 +145,8 @@ grow = [
   [12, "Skip Origin::Builtin (`exact:*`) inputs in web/src/lib.rs, handle `exact:*` paths in dev provenance, and include the offending path in web.input-invalid (#383)."],
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
+  [8, "Keep the focused element local when specializing the cold patch cursor."],
+  [10, "Deliver image errors without linking the playback runtime."],
 ]
 
 [[piece]]
@@ -443,6 +445,7 @@ grow = [
   [-6, "Drain complete gesture batches during reorder autoscroll and generate test rows from their keys (LLP 1215.002 D2)."],
   [1, "Check scene activity for each cue before dispatch (LLP 1226.002 D3.1)."],
   [-1, "Use the generated foreground hook for routed launches too (LLP 1240.002 D3)."],
+  [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
 ]
 
 [[piece]]
