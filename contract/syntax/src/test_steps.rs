@@ -74,6 +74,22 @@ macro_rules! steps {
     };
 }
 
+/// The right side of a comparison in viewport points.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutOperand {
+    /// A viewport coordinate or length.
+    Points(f64),
+    /// A measurement on another node, optionally moved by a signed offset in points.
+    BoxMeasure {
+        /// The other node's testId.
+        target: String,
+        /// The coordinate or size to measure.
+        dimension: String,
+        /// Signed offset in viewport points (`+ <points>` or `- <points>`).
+        offset: Option<f64>,
+    },
+}
+
 steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
@@ -311,6 +327,29 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Turn an iOS simulator and wait for the scene.
+    Rotate {
+        /// The requested interface orientation, as reported by `layout`.
+        orientation: String,
+        /// Where.
+        span: Span,
+    },
+    /// Move the iOS simulator's hinge and wait for its angle.
+    Fold {
+        /// Hinge angle from closed (0) to fully open (180).
+        degrees: f64,
+        /// Where.
+        span: Span,
+    },
+    /// `await keyboard overlap` / `await keyboard no overlap` (LLP 1039 D11):
+    /// wait on iOS simulator or Android API 31+ for the current generation's
+    /// accepted resting overlap to be > 0 or == 0.
+    AwaitKeyboard {
+        /// `true` for `overlap` (> 0), `false` for `no overlap` (== 0).
+        overlap: bool,
+        /// Where.
+        span: Span,
+    },
     /// `resize 800x600`: the window (a desktop's, the browser's), mid-test,
     /// as the driver's `resize` (reader: repagination on resize).
     Resize {
@@ -359,6 +398,21 @@ pub enum Step {
     ExpectFocused {
         /// The node, by `testId`.
         target: String,
+        /// Where.
+        span: Span,
+    },
+    /// A comparison between measurements of presented boxes in viewport points (LLP 1012).
+    ExpectLayout {
+        /// The node, by `testId`.
+        target: String,
+        /// The measurement to read from the box.
+        dimension: String,
+        /// `Equal`, `AtLeast` or `AtMost`.
+        comparison: StateComparison,
+        /// The expected measurement.
+        value: LayoutOperand,
+        /// The allowed difference, in viewport points.
+        tolerance: Option<f64>,
         /// Where.
         span: Span,
     },

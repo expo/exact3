@@ -17,9 +17,24 @@ final class FoldHost {
   private var lastRegions = ExactLayoutRegions()
   private var lastFold = FoldHost.continuousFold()
   private var lastKeyboardHeight: Float = 0
+  private var lastKeyboardGap: Float = 0
   private var lastVerticalBarEdgeRaw: Int = 0
   private var hasCommittedSample = false
-  private var hingeFolded = false
+  private var hinge = Hinge()
+  private var retryPending = false
+
+  struct Hinge {
+    var bent: Bool? {
+      didSet { if bent != oldValue { remaining = 5 } }
+    }
+    private var remaining = 0
+
+    mutating func needsRetry(active: Bool) -> Bool {
+      guard let bent, bent != active, remaining > 0 else { return false }
+      remaining -= 1
+      return true
+    }
+  }
 
   private static func assocKey() -> UnsafeRawPointer {
     UnsafeRawPointer(Unmanaged.passUnretained(FoldHostAssocKey.token).toOpaque())
@@ -52,11 +67,7 @@ final class FoldHost {
     if #available(iOS 27.1, *) {
       let interaction = UIHingeInteraction { [weak self] _, update in
         guard let self else { return }
-        if let hinge = update.hinge {
-          self.hingeFolded = hinge.status == .partiallyOpen
-        } else {
-          self.hingeFolded = false
-        }
+        self.hinge.bent = update.hinge.map { $0.status == .partiallyOpen }
         self.view?.scheduleViewportUpdate()
       }
       view.addInteraction(interaction)
@@ -125,27 +136,30 @@ final class FoldHost {
     let w = max(CGFloat(0), bounds.width)
     let h = max(CGFloat(0), bounds.height)
     guard w > 0, h > 0 else { return continuousFold() }
-    var xSplit: (start: CGFloat, end: CGFloat, active: Bool)?
-    var ySplit: (start: CGFloat, end: CGFloat, active: Bool)?
-    for div in divisions {
+    var xSplit: (start: CGFloat, end: CGFloat)?
+    var ySplit: (start: CGFloat, end: CGFloat)?
+    var folded = hingeFolded
+    // UIKit also describes the crease while flat. Only active regions divide content.
+    for div in divisions where div.active {
       let f = div.frame
       guard f.origin.x.isFinite, f.origin.y.isFinite, f.width.isFinite, f.height.isFinite,
-        f.width >= 0, f.height >= 0
+        f.size.width >= 0, f.size.height >= 0, f.width > 0 || f.height > 0
       else { continue }
+      folded = true
+      // The hinge can miss a child viewport. Test overlap along the band
+      // separately so a zero-width crease can still cut across the view.
       let relX = f.minX - bounds.minX
       let relY = f.minY - bounds.minY
-      let verticalCandidate =
-        f.height >= h * 0.5 && relX > 0 && relX + f.width < w && f.width <= w * 0.5
-      let horizontalCandidate =
-        f.width >= w * 0.5 && relY > 0 && relY + f.height < h && f.height <= h * 0.5
-      if verticalCandidate && (!horizontalCandidate || f.height >= f.width) {
-        if xSplit == nil || (div.active && xSplit?.active == false) {
-          xSplit = (relX, relX + f.width, div.active)
+      if f.height >= f.width {
+        if xSplit == nil, f.maxY > bounds.minY, f.minY < bounds.maxY,
+          relX > 0, relX + f.width < w
+        {
+          xSplit = (relX, relX + f.width)
         }
-      } else if horizontalCandidate {
-        if ySplit == nil || (div.active && ySplit?.active == false) {
-          ySplit = (relY, relY + f.height, div.active)
-        }
+      } else if ySplit == nil, f.maxX > bounds.minX, f.minX < bounds.maxX,
+        relY > 0, relY + f.height < h
+      {
+        ySplit = (relY, relY + f.height)
       }
     }
     var xSpans: [(CGFloat, CGFloat)] = [(0, w)]
@@ -178,7 +192,7 @@ final class FoldHost {
     fold.hinge_w = hingeW
     fold.hinge_y = hingeY
     fold.hinge_h = hingeH
-    fold.posture = (separating || hingeFolded) ? 1 : 0
+    fold.posture = folded ? 1 : 0
     if total > 1 {
       fold.segment_count = UInt8(total)
       var idx = 0
@@ -200,13 +214,23 @@ final class FoldHost {
     return fold
   }
 
-  static func sampleFold(of view: UIView, hingeFolded: Bool) -> ExactViewportFold {
+  func sampleFold(of view: UIView) -> ExactViewportFold {
     if #available(iOS 27.1, *) {
       let regions = view.reservedRegions(kind: .division, options: .includeInactive)
       let divisions = regions.map { (frame: $0.frame, active: $0.isActive) }
-      return computeFold(bounds: view.bounds, divisions: divisions, hingeFolded: hingeFolded)
+      // UIKit can change division activity after the last hinge callback without resizing.
+      if !retryPending && hinge.needsRetry(active: divisions.contains { $0.active }) {
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+          guard let self else { return }
+          self.retryPending = false
+          self.view?.scheduleViewportUpdate()
+        }
+      }
+      return Self.computeFold(
+        bounds: view.bounds, divisions: divisions, hingeFolded: hinge.bent == true)
     }
-    return continuousFold()
+    return Self.continuousFold()
   }
 
   static func sampleKeyboardHeight(of view: UIView) -> Float {
@@ -216,6 +240,11 @@ final class FoldHost {
       return Float(max(0, host.bounds.maxY - kbMinY))
     }
     return 0
+  }
+
+  static func keyboardGap(of view: UIView, height: Float) -> Float {
+    guard let host = view.superview else { return 0 }
+    return min(height, Float(max(0, host.bounds.maxY - view.frame.maxY)))
   }
 
   static func verticalBarEdgeRaw(of view: UIView) -> Int {
@@ -247,11 +276,12 @@ final class FoldHost {
   func needsReport(for view: SessionView) -> Bool {
     guard hasCommittedSample else { return true }
     let regions = Self.sampleRegions(of: view)
-    let fold = Self.sampleFold(of: view, hingeFolded: hingeFolded)
+    let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
+    let gap = Self.keyboardGap(of: view, height: kb)
     let barEdge = Self.verticalBarEdgeRaw(of: view)
     return !Self.sameRegions(regions, lastRegions) || !Self.sameFold(fold, lastFold)
-      || kb != lastKeyboardHeight || barEdge != lastVerticalBarEdgeRaw
+      || kb != lastKeyboardHeight || gap != lastKeyboardGap || barEdge != lastVerticalBarEdgeRaw
   }
 
   func sendSample(
@@ -262,8 +292,9 @@ final class FoldHost {
     insets: ExactSafeAreaInsets
   ) -> Int32 {
     let regions = Self.sampleRegions(of: view)
-    let fold = Self.sampleFold(of: view, hingeFolded: hingeFolded)
+    let fold = sampleFold(of: view)
     let kb = Self.sampleKeyboardHeight(of: view)
+    let gap = Self.keyboardGap(of: view, height: kb)
     let barEdge = Self.verticalBarEdgeRaw(of: view)
     var sample = ExactViewportSample(
       width: Float(size.width),
@@ -274,11 +305,12 @@ final class FoldHost {
       keyboard_height: kb,
       fold: fold
     )
-    let result = exact_session_resize_with_sample(session, &sample)
+    let result = exact_session_resize_placed(session, &sample, gap)
     if result >= 0 {
       lastRegions = regions
       lastFold = fold
       lastKeyboardHeight = kb
+      lastKeyboardGap = gap
       lastVerticalBarEdgeRaw = barEdge
       hasCommittedSample = true
     }

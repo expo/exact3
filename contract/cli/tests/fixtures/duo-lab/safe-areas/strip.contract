@@ -1,0 +1,27 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, safe, band, said from "./readouts.contract"
+
+// `strip` (LLP 1123 C13, C14): on the iPhone Duo's cover screen the system places toolbars and tab bars in a strip on
+// one side, 84 points wide; open in landscape the inner screen's bars are a side strip too, and in portrait they lie
+// along the top and bottom. Every owner's content root clears the strip on whichever side it is, while the route's
+// background and its scroller reach under it, the scroller with a side content inset, as UIKit's own do (D3, D13, D14).
+// Nothing assumes which edge carries the bars.
+component StripScreen
+  props
+    routeKey: string
+  resource row = exactGeometry("strip-row") as shape BoxGeometry
+  resource chain = exactNativeChain("strip-root") as shape OwnerChain
+  view
+    column navigationKey=routeKey navigationScroll="strip-scroll" id="strip-root" class=Route background-color="-exact-grouped-background" testId="strip-root"
+      header testId="strip-header"
+        text "Strip" role="heading" aria-level=2
+      scroll id="strip-scroll" flex=1 min-height=0 testId="strip-scroll"
+        column padding=16 gap=8
+          text "Closed, or open on its side, the bars stand in a strip at one side. The content root clears it; the background and the scroller reach under it, and the scroller's content rests clear of it."
+          Reading(id="strip-band-sides", label="Band left and right", value=`${said(band(chain, "left"))}, ${said(band(chain, "right"))}`)
+          ContentRoot(id="strip-root", name="strip")
+          column id="strip-row" padding=12 background-color="-exact-secondary-grouped-background" testId="strip-row"
+            text "This row lies in the content root"
+          Expect(id="strip-row-observes-left", says="It observes no safe area on the left", got=safe(row, "left"), want=some(0))
+          Expect(id="strip-row-observes-right", says="nor on the right", got=safe(row, "right"), want=some(0))
+          for n in range(16) key=n
+            text `Row ${n + 1}` font-variant-numeric="tabular-nums" padding-top=12 padding-bottom=12

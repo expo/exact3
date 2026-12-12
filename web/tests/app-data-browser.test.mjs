@@ -107,3 +107,102 @@ for (const mode of ['release', 'development']) {
     }
   }, 15000);
 }
+
+test('the published page calls a local TypeScript helper through a Contract resource', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-local-import-'));
+  let browser, server, site;
+  try {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    writeFileSync(join(app, 'label.ts'), 'export function label(n: number) { return "Gain " + n; }');
+    writeFileSync(join(app, 'app.ts'), "import { label } from './label'; export function load(n: number) { return label(n); }");
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state gain = 1
+  resource label = load(gain) as shape string
+  action raise:
+    gain = gain + 1
+  view:
+    column:
+      text label testId="label"
+      button press=raise:
+        text "Raise"
+`);
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(join(site, path === '/' ? 'index.html' : path)));
+    }});
+    browser = await suiteBrowser();
+    for (const development of [false, true]) {
+      site = join(app, development ? 'dev' : 'release');
+      const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site,
+        ...(development ? ['--dev'] : [])]);
+      expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+      const page = await browser.newPage();
+      try {
+        await page.goto(server.url.href);
+        const label = page.getByTestId('label');
+        await label.filter({hasText: 'Gain 1'}).waitFor();
+        await page.getByRole('button', {name: 'Raise'}).click();
+        await label.filter({hasText: 'Gain 2'}).waitFor();
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
+test('app source families settle in key order and discard retired answers', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-keyed-app-'));
+  const site = join(app, 'site');
+  let server, browser, page, held = false;
+  try {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    const fixture = readFileSync('apps/web-fixture/src3-items/app.contract', 'utf8');
+    writeFileSync(join(app, 'app.contract'), fixture.slice(fixture.indexOf('component App:')));
+    writeFileSync(join(app, 'app.ts'), 'export async function read(id: string) { return id + "!" }');
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
+    expect(build.exitCode, build.stderr.toString() + build.stdout.toString()).toBe(0);
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === '/') return new Response(Bun.file(join(site, 'index.html')));
+      if (path.startsWith('/assets/') && path.endsWith('.mjs')) {
+        const body = held ? 'export function read(id){ return new Promise(resolve => window.calls.push({id,resolve})); }'
+          : Bun.file(join(site, path));
+        return new Response(body, { headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' } });
+      }
+      return new Response(null, { status: 404 });
+    } });
+    browser = await suiteBrowser();
+    page = await browser.newPage();
+    const answers = value => page.waitForFunction(value =>
+      document.querySelector('[data-testid=answers]')?.textContent === value, value);
+    await page.goto(server.url.href);
+    await answers('a!,b!');
+    held = true;
+    await page.addInitScript(() => { window.calls = []; });
+    await page.reload();
+    await page.waitForFunction(() => window.calls.length === 2);
+    await page.getByTestId('remove').click();
+    await page.getByTestId('restore').click();
+    await page.waitForFunction(() => window.calls.length === 3);
+    expect(await page.evaluate(() => window.calls.map(call => call.id))).toEqual(['a', 'b', 'a']);
+    await page.evaluate(() => { window.calls[2].resolve('new'); window.calls[1].resolve('kept'); });
+    await answers('new,kept');
+    await page.evaluate(async () => { window.calls[0].resolve('stale'); await new Promise(requestAnimationFrame); });
+    expect(await page.getByTestId('answers').textContent()).toBe('new,kept');
+    await page.getByTestId('refresh').click();
+    await page.waitForFunction(() => window.calls.length === 5);
+    await page.evaluate(() => { window.calls[3].resolve(17); window.calls[4].resolve('fresh'); });
+    await page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'true');
+    expect(await page.getByTestId('pending').textContent()).toBe('false');
+    expect(await page.getByTestId('answers').textContent()).toBe('new,fresh');
+  } finally {
+    await page?.close();
+    await browser?.close();
+    server?.stop(true);
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 90000);

@@ -64,6 +64,7 @@ pub(crate) struct Page {
     pub covered: bool,
     pub split_style: String,
     pub grouped_style: String,
+    pub part_style: String,
     pub paired_paint: bool,
     pub destructive_ink: bool,
     pub head: exact_plan_kernel_helpers::head::Head,
@@ -504,8 +505,21 @@ pub(crate) fn project_plan<'p>(
     if !page.shape_data.is_empty() {
         page.html.push_str(&page.shape_data);
     }
+    if plan
+        .facts
+        .part_rules
+        .borrow()
+        .iter()
+        .any(|rule| rule.starts_with("input[data-exact-slider-fill="))
+    {
+        page.html.push_str("<script>");
+        page.html.push_str(include_str!("slider.js"));
+        page.html.push_str("</script>");
+        page.has_inline_script = true;
+    }
     page.html.push_str(&page.activation);
     page.control_needs = crate::control::needs(plan, context.map, context.app);
+    page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     context.census.local_insets |= plan.facts.local_insets.get();
     Ok(page)
 }
@@ -902,12 +916,27 @@ fn emit_checked(
     } else {
         String::new()
     } + if pressable { " type=\"button\"" } else { "" };
+    if tag == "pattern" {
+        for id in node
+            .style
+            .mask
+            .iter()
+            .filter(|&id| styles::pattern_length(id))
+        {
+            let value =
+                styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
+            attrs.push_str(&format!(" {}=\"{}\"", styles::css_name(id), escape(&value)));
+        }
+    }
     if *live && crate::mode::has_pin(plan, site) && crate::mode::folded(plan, site).is_none() {
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
     if crate::height_drag::target(plan, site) {
         attrs.push_str(" data-exact-height-target");
+    }
+    if census.control_paint.contains_key(&(site.0 as usize)) {
+        attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
     if census.pointer.marks(site.0) {
         attrs.push_str(&format!(" data-exact-pointer=\"{}\"", site.0));

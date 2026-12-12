@@ -12,6 +12,31 @@ use crate::{
     provenance,
 };
 
+/// Check a saved or unsaved Contract entry with the release web publisher.
+pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
+    let app = entry.parent().unwrap_or(Path::new("."));
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(entry, source);
+    let compiled = match session.compile_path_mapped_with_omissions(entry, false) {
+        Ok(compiled) => compiled,
+        Err(errors) => {
+            return errors
+                .into_iter()
+                .map(|e| compile_refusal(e, entry, app))
+                .collect()
+        }
+    };
+    let options = crate::Build {
+        app: app.to_owned(),
+        out: Default::default(),
+        development: false,
+        fragment: None,
+    };
+    crate::prepare_checked(&options, &mut Default::default(), Some(&compiled))
+        .err()
+        .unwrap_or_default()
+}
+
 enum Source<'a> {
     Node(usize),
     Declaration(&'a str),
@@ -213,6 +238,8 @@ pub(crate) fn admit(
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     authored_hatches(plan, manifest, map, app, census);
+    crate::projection::styles::control_paint(plan, census)
+        .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
         crate::resource::sources::viewport_admit(plan, census.fragment.is_some())
     {
@@ -267,11 +294,6 @@ pub(crate) fn admit(
             unsupported_surface.is_some(),
             "a drawing surface",
             unsupported_surface.map(Source::Node),
-        ),
-        (
-            !plan.looks.is_empty(),
-            "an interactive look",
-            plan.looks.first().map(|l| Source::Node(l.node.0 as usize)),
         ),
         (!plan.faces.is_empty(), "an external font", None),
         (!plan.keyframes.is_empty(), "an animation", None),

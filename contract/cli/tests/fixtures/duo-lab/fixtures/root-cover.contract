@@ -1,0 +1,37 @@
+use Expect, Reading, BoxGeometry, OwnerChain, frameHeight, frameWidth, safe, relationInset, relationSaid from "./readouts.contract"
+
+// Duo Lab's `root-cover` (LLP 1123 C1, C2, D1, D3, D9): a root with `viewport-fit="cover"` and no native primary
+// container. The document covers the session view, and `env(safe-area-inset-*)` is the view's safe-area insets, which
+// the author pads by. A box laid over the page outside every owner observes the session view's band where it overlaps
+// it: along the top, the top inset; turned on its side, the sensor housing's inset on the left or right too (C2).
+shape CoverViewport
+  width: number
+  height: number
+
+component RootCover
+  resource viewport = exactViewport() as shape CoverViewport
+  resource envTop = exactGeometry("root-cover-env-top") as shape BoxGeometry
+  resource envLeft = exactGeometry("root-cover-env-left") as shape BoxGeometry
+  resource envRight = exactGeometry("root-cover-env-right") as shape BoxGeometry
+  resource overlay = exactGeometry("root-cover-overlay") as shape BoxGeometry
+  resource chain = exactNativeChain("root-cover-overlay") as shape OwnerChain
+  view
+    main viewport-fit="cover" width="100%" height="100%" font-family="system-ui" testId="root"
+      scroll width="100%" height="100%" testId="root-cover-scroll"
+        column gap=8 position="relative" padding-top="calc(env(safe-area-inset-top) + 72px)" padding-bottom="calc(env(safe-area-inset-bottom) + 16px)" padding-left="calc(env(safe-area-inset-left) + 16px)" padding-right="calc(env(safe-area-inset-right) + 16px)"
+          text "Root, cover" role="heading" aria-level=1
+          text "The document covers the screen and env() reads the session view's insets, which this page pads by. The bar along the top lies over the page outside every owner and observes the band where it overlaps it. Turn the device to see the side insets."
+          Reading(id="root-cover-viewport", label="Viewport", value=`${viewport.width} × ${viewport.height}`)
+          Reading(id="root-cover-session", label="Session view's insets", value=relationSaid(chain, "session"))
+          Expect(id="root-cover-env-top-read", says="env(safe-area-inset-top) is the session view's top inset", got=frameHeight(envTop), want=relationInset(chain, "session", "top"))
+          Expect(id="root-cover-env-left-read", says="env(safe-area-inset-left) is its left inset", got=frameWidth(envLeft), want=relationInset(chain, "session", "left"))
+          Expect(id="root-cover-env-right-read", says="env(safe-area-inset-right) is its right inset", got=frameWidth(envRight), want=relationInset(chain, "session", "right"))
+          Expect(id="root-cover-overlay-top", says="The overlay observes the session view's top inset", got=safe(overlay, "top"), want=relationInset(chain, "session", "top"))
+          Expect(id="root-cover-overlay-left", says="and its left inset", got=safe(overlay, "left"), want=relationInset(chain, "session", "left"))
+          Expect(id="root-cover-overlay-right", says="and its right inset", got=safe(overlay, "right"), want=relationInset(chain, "session", "right"))
+          column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
+            column id="root-cover-env-top" position="absolute" width=1 height="env(safe-area-inset-top)" testId="root-cover-env-top"
+            column id="root-cover-env-left" position="absolute" height=1 width="env(safe-area-inset-left)" testId="root-cover-env-left"
+            column id="root-cover-env-right" position="absolute" height=1 width="env(safe-area-inset-right)" testId="root-cover-env-right"
+      column id="root-cover-overlay" position="fixed" top=0 left=0 right=0 height="calc(env(safe-area-inset-top) + 56px)" box-sizing="border-box" padding-top="env(safe-area-inset-top)" padding-left="calc(env(safe-area-inset-left) + 16px)" padding-right="calc(env(safe-area-inset-right) + 16px)" justify-content="center" background-color="-exact-secondary-background" testId="root-cover-overlay"
+        text "An overlay outside every owner"

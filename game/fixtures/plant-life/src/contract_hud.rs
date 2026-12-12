@@ -933,15 +933,20 @@ pub fn select_asset_family(
     assets: &[u8],
     capabilities: exact_gpu_device::Capabilities,
 ) -> Result<SelectedAssets, String> {
-    let bundle = exact_game_asset::AssetBundle::decode(assets)
+    let mut bundle = exact_game_asset::AssetBundle::decode(assets)
         .map_err(|e| format!("invalid plant-life asset bundle: {}", e.code()))?;
     let family = bundle
         .select(capabilities)
+        .cloned()
         .ok_or_else(|| "plant-life asset bundle contains no matching family".to_string())?;
-    let records = bundle
-        .records_for(family)
+    // Decode checked every family and verified digest order. Retain the
+    // selected buffers in that order and drop the other encodings in place.
+    let digests = exact_game_asset::catalogue::digests(&family.catalogue)
         .map_err(|e| format!("incomplete plant-life asset bundle: {}", e.code()))?;
-    Ok((family.catalogue.clone(), records, family.encoding))
+    bundle
+        .records
+        .retain(|r| digests.binary_search(&r.0).is_ok());
+    Ok((family.catalogue, bundle.records, family.encoding))
 }
 
 /// Unified Plant Life producer registration (LLP 1226.001 D3): registers
@@ -956,8 +961,7 @@ pub fn contract_producers_with_assets(
     if let Some(bytes) = assets {
         let (catalogue, records, _) = select_asset_family(bytes, capabilities)?;
         crate::host::producers(renderer);
-        crate::art::arrive_all(renderer, &catalogue, &records)?;
-        Ok(())
+        crate::art::arrive_all(renderer, &catalogue, &records)
     } else {
         contract_producers(renderer);
         Ok(())
@@ -1106,14 +1110,10 @@ pub fn hosted_with_assets_for(
     capabilities: exact_gpu_device::Capabilities,
     eager_pipelines: bool,
 ) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
-    let selected_assets = match assets {
-        Some(bytes) => {
-            let (catalogue, records, _) =
-                select_asset_family(bytes, capabilities).map_err(exact_game_host::Refusal)?;
-            Some((catalogue, records))
-        }
-        None => None,
-    };
+    let selected_assets = assets
+        .map(|bytes| select_asset_family(bytes, capabilities))
+        .transpose()
+        .map_err(exact_game_host::Refusal)?;
     let mut session = exact_game_session::Session::new(0, 0);
     if bundle.is_some() {
         session
@@ -1130,7 +1130,7 @@ pub fn hosted_with_assets_for(
                     contract_producers,
                 );
                 Ok(match selected_assets {
-                    Some((catalogue, records)) => {
+                    Some((catalogue, records, _)) => {
                         origin.drawn_by(std::sync::Arc::new(move |renderer| {
                             crate::host::producers(renderer);
                             crate::art::arrive_all(renderer, &catalogue, &records)

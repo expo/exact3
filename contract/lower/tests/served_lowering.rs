@@ -338,6 +338,28 @@ fn a_paged_source_is_refused_at_each_single_reply_use() {
     }
 }
 
+#[test]
+fn a_json_source_cannot_request_only_event_streams() {
+    let with_header = |value| {
+        PRODUCTS.replace(
+            "collection items:",
+            &format!("  header \"aCcEpT\" \"{value}\"\ncollection items:"),
+        )
+    };
+    for value in ["text/event-stream", " Text/Event-Stream; charset=utf-8 "] {
+        let (_, line, message) = refusal(&with_header(value)).expect("incompatible response");
+        assert_eq!(line, 6);
+        assert!(message.contains("one JSON response"), "{message}");
+    }
+    for value in [
+        "application/json",
+        "application/json, text/event-stream",
+        "text/event-streaming",
+    ] {
+        assert!(lower(&with_header(value)).is_ok(), "{value}");
+    }
+}
+
 fn paging_settings(kind: u8, pointer: &str, query: &str) -> Vec<u8> {
     let mut settings = exact_plan::bytes::Writer::default();
     settings.u8(kind);
