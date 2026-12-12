@@ -359,7 +359,7 @@ fn frames(laid: &LaidOut) -> HashMap<NodeKey, BoxGeometry> {
         stack.extend(fragment.children.iter().map(|child| {
             let offset_in_parent = [child.offset.x.to_f64(), child.offset.y.to_f64()];
             (
-                child.fragment,
+                laid.job.live_fragment(child.fragment),
                 [
                     origin[0] + offset_in_parent[0],
                     origin[1] + offset_in_parent[1],

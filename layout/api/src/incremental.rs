@@ -556,9 +556,7 @@ impl LayoutJob {
                     self.state.txn.retiring.push(children);
                 } else {
                     for frag in inline_ids[..inline_len].iter().flatten().copied() {
-                        let node = self.state.arena.with(frag, |f| f.node);
-                        let live = self.state.patched_live.get(&node).map(|&(live, _)| live);
-                        let next = Retiring::Fragment(live.unwrap_or(frag));
+                        let next = Retiring::Fragment(self.live_fragment(frag));
                         self.state.txn.retiring.push(next);
                     }
                 }
@@ -571,9 +569,7 @@ impl LayoutJob {
                     self.state.txn.retiring.push(Retiring::Children(children));
                 }
                 for child in chunk.iter() {
-                    let node = self.state.arena.with(child.fragment, |f| f.node);
-                    let live = self.state.patched_live.get(&node).map(|&(live, _)| live);
-                    let next = Retiring::Fragment(live.unwrap_or(child.fragment));
+                    let next = Retiring::Fragment(self.live_fragment(child.fragment));
                     self.state.txn.retiring.push(next);
                 }
             }
@@ -1214,6 +1210,13 @@ impl LayoutJob {
                 slices.charge().await;
             }
         }
+    }
+
+    /// Follow a child placement in the accepted layout. When revalidation stops
+    /// at the child, its parent retains the placement and the previous fragment ID.
+    pub fn live_fragment(&self, placed: FragmentId) -> FragmentId {
+        let node = self.state.arena.with(placed, |f| f.node);
+        self.state.patched_live.get(&node).map_or(placed, |p| p.0)
     }
 
     /// Read the currently accepted fragment for `node` (works for both layout roots and

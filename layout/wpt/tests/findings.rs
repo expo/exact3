@@ -12,6 +12,20 @@ const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
 
 #[test]
+fn seeded_flex_width_updates_inside_an_unchanged_parent() {
+    let page = r#"<div id="t" style="display:flex;width:max-content" data-expected-width="30">
+        <div id="child" style="width:10px" data-expected-width="25"></div>
+        <div style="width:5px"></div></div>"#;
+    let script = r#"<script>
+        child.style.width = "15px";
+        child.offsetWidth;
+        child.style.width = "25px";
+        checkLayout('#t');
+    </script>"#;
+    admit(page, script);
+}
+
+#[test]
 fn grid_auto_margins_follow_direct_and_inherited_font_size() {
     let page = format!(
         r#"{AHEM}<div id="grid" style="display:grid;position:relative;width:120px;height:80px;font:10px/1 Ahem">
