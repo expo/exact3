@@ -85,6 +85,20 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         Fill | Stroke | StopColor | FloodColor | LightingColor => {
             return quoted(&["red", "#008000", "currentcolor", "none"])
         }
+        BackgroundImage => return pairs(&[
+            (
+                "\"linear-gradient(to right, white, black)\"",
+                "linear-gradient(90deg, white 0%, black 100%)",
+            ),
+            (
+                "\"radial-gradient(circle, white 1px, transparent 1px)\"",
+                "radial-gradient(circle farthest-corner at 50% 50%, white 1px, transparent 1px)",
+            ),
+            (
+                "\"repeating-linear-gradient(90deg, black 0px, transparent 18px)\"",
+                "repeating-linear-gradient(90deg, black 0px, transparent 18px)",
+            ),
+        ]),
         BoxShadow => {
             return quoted(&[
                 "none",
@@ -339,11 +353,25 @@ fn style_of(page: &str, index: usize) -> String {
     let at = page
         .find(&format!("data-testid=\"c{index}\""))
         .expect("each case is emitted");
-    let rest = &page[at..page[at..].find('>').map(|end| at + end).unwrap()];
-    let style = rest.split(" style=\"").nth(1).unwrap_or("\"");
-    let style = &style[..style.find('"').unwrap_or(style.len())];
-    style
-        .replace("&quot;", "\"")
+    let tag = &page[page[..at].rfind('<').unwrap()..at + page[at..].find('>').unwrap()];
+    let attr = |name| {
+        tag.split_once(name)
+            .and_then(|(_, rest)| rest.split('"').next())
+    };
+    let mut css = String::new();
+    if let Some(classes) = attr(" class=\"") {
+        for class in classes.split_whitespace() {
+            let rule = format!(".{class}{{");
+            if let Some((_, body)) = page.split_once(&rule) {
+                css.push_str(body.split_once('}').unwrap().0);
+                if !css.ends_with(';') {
+                    css.push(';');
+                }
+            }
+        }
+    }
+    css.push_str(attr(" style=\"").unwrap_or(""));
+    css.replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")

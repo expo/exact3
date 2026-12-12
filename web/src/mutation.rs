@@ -1149,7 +1149,8 @@ pub(crate) fn script(
         let css_names: std::collections::BTreeMap<_, _> = crate::projection::STYLES
             .iter()
             .filter(|(id, ..)| match id {
-                exact_kernel_style::StyleId::BoxShadow => false,
+                exact_kernel_style::StyleId::BoxShadow
+                | exact_kernel_style::StyleId::BackgroundImage => false,
                 exact_kernel_style::StyleId::Transition => plan.facts.transition_css.get(),
                 _ => true,
             })

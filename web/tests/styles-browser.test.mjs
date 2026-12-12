@@ -167,6 +167,7 @@ async function compare(cases, mutate, publicationStyle, styleDifferences) {
       const snapshots = [];
       for (const side of ['generated', 'reference']) {
         const e = original.cloneNode(true);
+        if (side === 'reference') e.removeAttribute('class');
         const style = side === 'generated' ? (mutate[c.testid] ?? c.generated) : c.reference;
         e.setAttribute('style', mode === 'set' ? style : c.base);
         const holder = box(e, c, mode === 'inherited' ? style : '');
