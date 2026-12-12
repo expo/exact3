@@ -58,6 +58,7 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
         timed(&mut engine, "cold", rows as u64, |e| {
             assert!(e.take_revision().unwrap().is_some());
         });
+        timed(&mut engine, "geometry", 0, |e| e.sync_geometry_frames());
         timed(&mut engine, "blocked", 0, |e| {
             assert!(e.take_revision().unwrap().is_none());
         });
