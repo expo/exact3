@@ -381,6 +381,12 @@ mod tests {
         let release_plain = super::super::launch_hooks(false, false, false, false, false);
         assert!(release_plain.contains("typealias LaunchAppDelegate = UIResponder"));
         assert!(!release_plain.contains("TransportAppDelegate"));
+        // `LaunchObservation.swift` defines the foreground hook when launch marks are on
+        assert!(
+            release_plain.contains("func observeLaunchForeground(_ screen: ScreenController) {}")
+        );
+        let marked = super::super::launch_hooks(true, false, true, false, true);
+        assert!(!marked.contains("observeLaunchForeground"));
 
         let mut deliv = String::new();
         SwiftHooks {
