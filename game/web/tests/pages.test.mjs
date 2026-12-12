@@ -17,6 +17,15 @@ export function gamesNamed(source) {
 }
 
 describe('the build reads every game from its description', () => {
+  test('an app packaging its HUD outside the repository root sees the same workspace pages', () => {
+    const pages = JSON.stringify(join(import.meta.dir, '../pages.mjs'));
+    const result = Bun.spawnSync([process.execPath, '-e',
+      `import { games } from ${pages}; console.log(JSON.stringify(Object.keys(games)))`,
+    ], { cwd: tmpdir() });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    assert.deepEqual(JSON.parse(result.stdout), Object.keys(games));
+  });
+
   test('build.mjs names no game, and a seeded branch for one is refused', async () => {
     const source = await readFile('game/web/build.mjs', 'utf8');
     assert.deepEqual(gamesNamed(source), []);
@@ -56,6 +65,8 @@ describe('a description is refused before anything compiles', () => {
     try {
       const seeds = [
         ['good', good, null],
+        ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],
+        ['non-string command', good.replace('  keys:', "  embed: { html: 'web/embed.html', command: 3 },\n  keys:"), /embed is invalid/],
         ['no tier', good.replace(" tier: 'simple',", ''), /page\.mjs has no tier; fix: add tier: simple \| sound \| capabilities \| whole/],
         ['no start', good.replace(/ {2}start: .*\n/, ''), /page\.mjs has no start; fix: add start: options => \(\{ \.\.\.its arguments \}\)/],
         ['tier', good.replace("tier: 'simple'", "tier: 'huge'"), /names the tier "huge"; fix: name one of simple, sound, capabilities, whole/],

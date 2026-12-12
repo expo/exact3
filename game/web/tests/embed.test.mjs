@@ -2,7 +2,19 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { publication } from '../plain.mjs';
-import { bridgePublication } from '../build.mjs';
+import { bridgePublication, embedSource } from '../build.mjs';
+
+test('embed commands must name a text input in the compiled game schema', () => {
+  const messagesIn = { 'plant-life.say': { str: 4096 }, 'plant-life.away': 'U64', '$&': 'Str' };
+  const embed = topic => embedSource('send(EMBED_COMMAND, text)', topic, messagesIn, true);
+  assert.equal(embed('plant-life.say'), 'send("plant-life.say", text)');
+  assert.throws(() => embed('plant-life.typo'), /plant-life.typo.*text input/);
+  assert.throws(() => embed('plant-life.away'), /plant-life.away.*text input/);
+  assert.equal(embed('$&'), 'send("$&", text)');
+  assert.throws(() => embed(undefined), /text input/);
+  assert.throws(() => embedSource('EMBED_COMMAND', 'commands', undefined, false), /text input/);
+  assert.equal(embedSource('EMBED_COMMAND', undefined, undefined, false), 'null');
+});
 
 test('embed source stays within its fixed interface ceiling', async () => {
   const lines = (await readFile('game/web/embed.mjs', 'utf8')).trimEnd().split('\n').length;

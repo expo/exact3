@@ -23,10 +23,10 @@ export const LINKED = {
   whole: ['exact-game-clips', 'exact-game-tiles', 'exact-game-scene', 'exact-game-input'],
 };
 const FIELDS = { name: 'a short name for --game', package: 'its Cargo package', title: 'what the page is called', tier: Object.keys(TIERS).join(' | '), start: 'options => ({ ...its arguments })', keys: "{ KeyCode: 'action', ... }" };
-/** The workspace's members, each with its package and the page it describes (`page.mjs`), if any; and so the games in the tree by name. */
-const members = await Promise.all(Bun.TOML.parse(await readFile('game/Cargo.toml', 'utf8')).workspace.members.map(async member => {
-  const dir = `game/${member}`, page = await Bun.file(`${dir}/page.mjs`).exists() && (await import(resolve(dir, 'page.mjs'))).default;
-  return { dir, pkg: Bun.TOML.parse(await readFile(`${dir}/Cargo.toml`, 'utf8')).package?.name, page };
+const engine = resolve(import.meta.dir, '..');
+const members = await Promise.all(Bun.TOML.parse(await readFile(join(engine, 'Cargo.toml'), 'utf8')).workspace.members.map(async member => {
+  const file = join(engine, member, 'page.mjs'), page = await Bun.file(file).exists() && (await import(file)).default;
+  return { dir: `game/${member}`, pkg: Bun.TOML.parse(await readFile(join(engine, member, 'Cargo.toml'), 'utf8')).package?.name, page };
 }));
 /** The games by their pages' names. Two pages of one name are refused: `--game NAME` would build one and say nothing of the other. */
 export function gamesOf(members) {
@@ -35,6 +35,13 @@ export function gamesOf(members) {
   return Object.fromEntries(paged.map(m => [m.page.name, { ...m.page, dir: m.dir }]));
 }
 export const games = gamesOf(members);
+/** A bridge accepts a text command. A page with no bridge can still mount its assets. */
+export function embedSource(source, command, messagesIn, bridge) {
+  const shape = typeof command === 'string' && Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
+  assert(bridge ? shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0) : command === undefined,
+    `embed.command "${command}" must name a text input in the game's schema`);
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null));
+}
 /** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
@@ -87,7 +94,7 @@ export async function readPage(dir) {
     assert(save !== settings, `${file}'s store save and settings names are the same; fix: give each a distinct name`);
   }
   if (page.away !== undefined) assert(typeof page.away?.topic === 'string' && page.away.topic.length > 0 && Number.isSafeInteger(page.away.most) && page.away.most > 0, `${file}'s away is invalid; fix: write away: { topic: 'a duration topic', most: positive milliseconds }`);
-  if (page.embed !== undefined) assert(typeof page.embed?.html === 'string' && typeof page.embed?.command === 'string', `${file}'s embed is invalid; fix: write embed: { html: 'web/embed.html', command: 'the-message-topic' }`);
+  if (page.embed !== undefined) assert(typeof page.embed?.html === 'string' && (page.embed.command === undefined || typeof page.embed.command === 'string'), `${file}'s embed is invalid; fix: write embed: { html: 'web/embed.html', command: 'the-message-topic' }`);
   const start = parseAst(text).body.find(s => s.type === 'ExportDefaultDeclaration')?.declaration.properties?.find(p => p.key?.name === 'start')?.value;
   assert(start?.type === 'ArrowFunctionExpression' && !start.async && start.params.map(p => p.name).join() === 'options' && start.body.type === 'ObjectExpression', `${file}'s start is not written options => ({ ... }); fix: write it so, an object of the game's arguments over the page's options`);
   const loose = notAlone(start.body, text);

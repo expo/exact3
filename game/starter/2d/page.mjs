@@ -4,6 +4,7 @@ export default {
   package: 'exact-game-starter-2d',
   title: 'Starter 2D',
   tier: 'simple',
+  check: { singleView: true },
   html: 'web/index.html',
   // The seed a page's world starts from: `SEED` in src/lib.rs, which the build holds this to.
   seed: 1,

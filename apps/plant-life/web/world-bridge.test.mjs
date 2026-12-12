@@ -38,6 +38,9 @@ function writeFakeWorldDist(dir, { development = false, corruptBridge = false } 
       : 'export function open() {}\n',
   );
   writeFileSync(join(dir, 'worker.mjs'), 'export {};\n');
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'assets/catalogue'), 'bake');
+  writeFileSync(join(dir, 'assets/facts'), 'facts');
   writeFileSync(join(dir, 'fixture.wasm'), new Uint8Array([0x00, 0x61, 0x73, 0x6d]));
   writeFileSync(
     join(dir, 'bridge.json'),
@@ -46,6 +49,7 @@ function writeFakeWorldDist(dir, { development = false, corruptBridge = false } 
         ? { command: 'wrong.topic', publications: {} }
         : {
             command: 'plant-life.say',
+            files: ['assets/catalogue', 'assets/facts'],
             publications: { hud_json: { plain: { type: 'string' }, maxEncodedBytes: 65004 } },
           },
     ),
@@ -298,7 +302,7 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
     expect(extractHudJson({ hud_json: '{"coins":42}' })).toBe('{"coins":42}');
     expect(extractHudJson('{"coins":7}')).toBe('{"coins":7}');
     expect(extractHudJson({ status: { coins: 10 } })).toBeNull();
-    const src = readFileSync(join(import.meta.dir, 'world-bridge.mjs'), 'utf8');
+    const src = readFileSync(join(ROOT, 'web/game/world-bridge.mjs'), 'utf8');
     expect(src).not.toContain('formatHudRecord');
     expect(src).not.toContain('LOOK_NAMES');
     expect(src).not.toContain('RARITIES');
