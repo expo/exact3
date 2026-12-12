@@ -400,7 +400,7 @@ fn excluded(field: &str) -> Option<&'static str> {
     if field.starts_with("hit_slop_") {
         Some("host hit testing has no CSS property")
     } else if field.starts_with("local_inset_") {
-        Some("local inset overrides need an inherited content-owner projection")
+        Some("custom properties use the separate inherited owner test")
     } else if field == "baseline_shift" {
         Some("inline atoms need the paragraph atom projection")
     } else if field == "contain_intrinsic_height" {
@@ -1109,9 +1109,9 @@ fn generated_length_contexts() {
                 "--external",
             ),
             (
-                "local-with-default",
-                "var(--exact-safe-area-inset-left, 41px)",
-                "--exact-safe-area-inset-left",
+                "invalid-local-edge",
+                "var(--exact-safe-area-inset-middle, 41px)",
+                "--exact-safe-area-inset-middle",
             ),
         ] {
             for bound in [false, true] {
@@ -1414,20 +1414,56 @@ fn unknown_inset_in_a_comparison_names_the_variable() {
 }
 
 #[test]
-fn a_local_inset_override_is_refused_by_its_custom_property_name() {
+fn local_inset_owners_publish_inherited_edges_and_keep_siblings_independent() {
     let source = fixture_start()
-        + r#"      box --exact-safe-area-inset-left="41px" padding-left="calc(var(--exact-safe-area-inset-left) + 8px)"
+        + r#"      column --exact-safe-area-inset-left="41px" --exact-safe-area-inset-bottom="0px":
+        box padding-left="calc(var(--exact-safe-area-inset-left) + 8px)"
+      column --exact-safe-area-inset-top="0px" --exact-safe-area-inset-right="12px":
+        box padding-top="var(--exact-safe-area-inset-top)"
 "#;
     for development in [false, true] {
         let (dir, result) = publish(&source, development);
-        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = html(dir.path());
+        for token in [
+            "--exact-safe-area-inset-left:41px",
+            "--exact-safe-area-inset-right:12px",
+            "--exact-safe-area-inset-top:0px",
+            "--exact-safe-area-inset-bottom:0px",
+            "var(--exact-safe-area-inset-left)",
+            "--exact-safe-area-inset-top:env(safe-area-inset-top)",
+        ] {
+            assert!(html.contains(token), "{token} missing in {html}");
+        }
+    }
+}
+
+#[test]
+fn local_inset_owners_accept_typed_fallbacks() {
+    let source = fixture_start()
+        + r#"      box height="var(--exact-safe-area-inset-top, 1px)" padding-bottom="var(--exact-keyboard-inset-bottom, 0px)"
+"#;
+    let (dir, result) = publish(&source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = html(dir.path());
+    for token in [
+        "var(--exact-safe-area-inset-top, 1px)",
+        "var(--exact-keyboard-inset-bottom, 0px)",
+        "--exact-keyboard-inset-bottom:env(keyboard-inset-height)",
+    ] {
+        assert!(html.contains(token), "{token} missing in {html}");
+    }
+}
+
+#[test]
+fn local_inset_owners_refuse_untyped_or_unknown_fallbacks() {
+    for value in [
+        "var(--exact-safe-area-inset-left, nonsense)",
+        "var(--exact-keyboard-inset-bottom, var(--exact-missing))",
+    ] {
+        let source = fixture_start() + &format!("      box height=\"{value}\"\n");
+        let (dir, result) = publish(&source, false);
+        assert_eq!(result.exit_code, 1, "{value}");
         assert!(!dir.path().join("site").exists());
-        assert!(
-            result.findings.iter().any(|d| {
-                d.message.contains("--exact-safe-area-inset-left") && !d.fixes.is_empty()
-            }),
-            "{:?}",
-            result.findings
-        );
     }
 }
