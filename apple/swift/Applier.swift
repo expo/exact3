@@ -389,15 +389,12 @@ final class SessionView: UIView {
       controlFace(id)
     }
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
-    #if CANVAS && COLOUR_SCOPES
-      if colourChanged {
-        DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }
-      } else {
-        refreshAppearance()
-      }
-    #else
+    // Resolve layer colors after descendants inherit their new traits
+    if colourChanged {
+      DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }
+    } else {
       refreshAppearance()
-    #endif
+    }
     setNeedsLayout()
     #if CANVAS
       if colourChanged, let session,

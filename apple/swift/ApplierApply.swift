@@ -462,18 +462,6 @@ extension SessionView {
     }
     orderIndex = nil
     orderKeeps.removeAll(keepingCapacity: true)
-    #if SCROLL || NOTES
-      for id in scrolls {
-        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
-          refresh(scroll)
-          #if APPEARANCE
-            if let sceneScroll = scroll as? SceneScroll {
-              sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
-            }
-          #endif
-        }
-      }
-    #endif
     var gateSubtrees = snapshot.subtree(movedChildren)
     #if NAVIGATION
       if navChanged {
@@ -587,6 +575,20 @@ extension SessionView {
       var itemRoutes = removedChromeItemRoutes
       for row in revision.chrome_items { itemRoutes.insert(row.route) }
       applyNavigationChrome(changed: chromeChanged, coverage: coverage, itemRoutes: itemRoutes)
+    #endif
+    // Let UIKit establish the origin under the bar before assigning contentSize.
+    // Otherwise a short list can open at its bottom and collapse the large title.
+    #if SCROLL || NOTES
+      for id in scrolls {
+        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
+          refresh(scroll)
+          #if APPEARANCE
+            if let sceneScroll = scroll as? SceneScroll {
+              sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
+            }
+          #endif
+        }
+      }
     #endif
     #if VIEWPORT
       fitViewport(cover: cover)
@@ -1186,4 +1188,6 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
 
-@inline(__always) private func beginFrameBatch<T: UIView>(_: T, _: Revision) -> (() -> Void)? { nil }
+@inline(__always) private func beginFrameBatch<T: UIView>(_: T, _: Revision) -> (() -> Void)? {
+  nil
+}

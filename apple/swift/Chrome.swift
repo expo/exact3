@@ -90,6 +90,10 @@ private func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
 
 extension SessionView {
   func chrome(_ id: UInt32) -> ExactSceneChrome? { snapshot?.row(id, .chrome) }
+  func applyTitle(to controller: UIViewController, node: UInt32, chrome: ExactSceneChrome?) {
+    controller.title = chromeTitle(node)
+    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never
+  }
   func chromeTitle(_ id: UInt32) -> String {
     guard let s = snapshot else { return "" }
     let title = stringBytes {
@@ -248,8 +252,7 @@ extension SessionView {
       for entry in modalGroup.entries {
         guard let c = controllers[entry.visit] else { continue }
         let r = chrome(entry.node)
-        c.title = chromeTitle(entry.node)
-        c.navigationItem.largeTitleDisplayMode = r?.large == 1 ? .always : .never
+        applyTitle(to: c, node: entry.node, chrome: r)
         let scroll = r.flatMap { $0.scroll != 0 ? views[$0.scroll] as? UIScrollView : nil }
         c.setContentScrollView(scroll, for: .top)
         if r?.mode == 2 {
@@ -285,8 +288,7 @@ extension SessionView {
           guard let c = controllers[entry.visit] else { continue }
           worked("chrome", entry.node)
           let r = chrome(entry.node)
-          c.title = chromeTitle(entry.node)
-          c.navigationItem.largeTitleDisplayMode = r?.large == 1 ? .always : .never
+          applyTitle(to: c, node: entry.node, chrome: r)
           let zeroIsView = allowZeroScrollSeed()
           let scroll = r.flatMap {
             $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil

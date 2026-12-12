@@ -92,13 +92,13 @@ import UIKit
       scrollInsets.cover = cover
     }
     private func isNestedHorizontalScroll(_ scroll: UIScrollView) -> Bool {
-      let horizontal =
-        scroll.contentSize.width > scroll.bounds.width
-        && scroll.contentSize.height <= scroll.bounds.height
-      guard horizontal else { return false }
       var parent = scroll.superview
       while let view = parent, view !== self {
-        if view is UIScrollView { return true }
+        if view is UIScrollView {
+          // New scrolls have no contentSize until the navigation bar has laid out
+          let size = snapshot?.scrollExtent(UInt32(scroll.tag)) ?? scroll.contentSize
+          return size.width > scroll.bounds.width && size.height <= scroll.bounds.height
+        }
         parent = view.superview
       }
       return false

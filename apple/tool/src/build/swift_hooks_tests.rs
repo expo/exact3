@@ -543,3 +543,23 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
     ));
 }
+
+#[test]
+fn only_visual_resize_keeps_the_navigation_viewport_full_height() {
+    for (policy, visual) in [("resizes-content", false), ("resizes-visual", true)] {
+        let plan = contract::compile(&format!("component App\n  view\n    main interactive-widget=\"{policy}\" viewport-fit=\"cover\"\n      scroll height=300\n        text \"Form\"\n")).unwrap();
+        let mut hooks = SwiftHooks {
+            viewport: true,
+            scroll: true,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        assert_eq!(
+            source.contains("func usesVisualViewport("),
+            visual,
+            "{policy}"
+        );
+    }
+}

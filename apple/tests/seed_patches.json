@@ -906,8 +906,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "          c.title = chromeTitle(entry.node)\n          c.navigationItem.largeTitleDisplayMode = r?.large == 1 ? .always : .never\n          let zeroIsView = allowZeroScrollSeed()\n",
-      "replace": "          c.title = chromeTitle(entry.node)\n          c.navigationItem.largeTitleDisplayMode =\n            r?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n          let zeroIsView = allowZeroScrollSeed()\n"
+      "find": "    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never\n",
+      "replace": "    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n"
     },
     {
       "file": "Chrome.swift",
@@ -1992,8 +1992,8 @@
         "forces-back-title"
       ],
       "infrastructure": false,
-      "find": "      controller.view = content\n      controllers[entry.visit] = controller\n",
-      "replace": "      controller.view = content\n      if seeded(\"forces-back-title\") { controller.navigationItem.backButtonTitle = \"Back\" }\n      controllers[entry.visit] = controller\n"
+      "find": "      controller.view = content\n",
+      "replace": "      controller.view = content\n      if seeded(\"forces-back-title\") { controller.navigationItem.backButtonTitle = \"Back\" }\n"
     },
     {
       "file": "Navigation.swift",

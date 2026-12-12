@@ -45,6 +45,8 @@ final class FoldHost {
 
   private init(view: SessionView) {
     self.view = view
+    // Sample the same system margins as the owning view controller from the first layout
+    view.preservesSuperviewLayoutMargins = true
     installHingeObserver(on: view)
   }
 

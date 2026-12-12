@@ -527,6 +527,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       content.tag = Int(entry.node)
       content.backgroundColor = .systemBackground
       controller.view = content
+      #if NAV_CHROME
+        // UIKit computes the initial safe area when the controller joins the stack
+        applyTitle(to: controller, node: entry.node, chrome: chrome(entry.node))
+      #endif
       controllers[entry.visit] = controller
       return controller
     }

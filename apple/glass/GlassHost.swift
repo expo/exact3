@@ -84,14 +84,15 @@ final class GlassHost {
       return
     }
     guard let row: ExactSceneMaterial = snapshot.row(id, .material) else {
-      clearButtonStyleIfNeeded(id, view: hostView)
       retire(id, restoringTo: hostView, on: session)
       return
     }
 
     // Native button styles (`buttonStyle="glass"`, `"prominent-glass"`, etc.) apply to `UIButton`.
     if let button = hostView as? UIButton, row.button_style != 0 {
-      retire(id, restoringTo: hostView, on: session)
+      // Replace a live configuration directly. Clearing it would run UIKit's
+      // configuration update handler with no configuration to update.
+      if entries[id] != nil { retire(id, restoringTo: hostView, on: session) }
       styledButtons.insert(id)
       applyButtonStyle(button, id: id, row: row, session: session)
       return

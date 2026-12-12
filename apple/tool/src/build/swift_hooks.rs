@@ -102,36 +102,6 @@ pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-impl SwiftHooks {
-    pub(super) fn configure_window_hosts(
-        &mut self,
-        plan: &exact_plan::Plan,
-        navigation: bool,
-        in_app_abi: bool,
-        styled: bool,
-        development: bool,
-        dynamic_core: bool,
-    ) {
-        self.window_host = navigation;
-        self.in_app_abi = in_app_abi;
-        self.in_app_styled = styled;
-        self.route_split = !plan.route_splits.is_empty();
-        self.modal_sheets = navigation
-            && (self.resident
-                || dynamic_core
-                || plan.routes.iter().any(|r| {
-                    matches!(
-                        r.presentation,
-                        exact_plan::RoutePresentation::Sheet
-                            | exact_plan::RoutePresentation::ModalOnCompact
-                    )
-                }));
-        self.route_splits = window_hooks::route_split_specs(plan);
-        self.route_detents = window_hooks::route_detent_specs(plan);
-        self.window_split_acceptance = navigation && development && self.route_split;
-    }
-}
-
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
     vectors: bool,
@@ -306,6 +276,7 @@ pub(super) struct SwiftHooks {
     pub scroll: bool,
     pub scroll_touch: bool,
     pub viewport: bool,
+    pub visual_viewport: bool,
     pub fold_env: bool,
     pub clock: bool,
     pub alerts: bool,
@@ -1124,6 +1095,11 @@ impl SwiftHooks {
                     "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) }\n",
                 );
             }
+        }
+        if self.visual_viewport && self.viewport && self.scroll {
+            out.push_str(
+                "@MainActor func usesVisualViewport(_ session: SessionView) -> Bool { true }\n",
+            );
         }
         if self.fold_env {
             out.push_str(

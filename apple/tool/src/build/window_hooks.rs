@@ -3,6 +3,46 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+impl super::SwiftHooks {
+    pub(in super::super) fn configure_window_hosts(
+        &mut self,
+        plan: &exact_plan::Plan,
+        navigation: bool,
+        in_app_abi: bool,
+        styled: bool,
+        development: bool,
+        dynamic_core: bool,
+    ) {
+        self.window_host = navigation;
+        self.visual_viewport = navigation
+            && plan
+                .bindings
+                .iter()
+                .find(|b| {
+                    b.kind == exact_plan::BindingKind::Prop
+                        && b.id == exact_schema::PropId::InteractiveWidget as u16
+                })
+                .and_then(|b| exact_core_plan::literal_value(plan, &b))
+                .is_some_and(|value| value.as_str() == Some("resizes-visual"));
+        self.in_app_abi = in_app_abi;
+        self.in_app_styled = styled;
+        self.route_split = !plan.route_splits.is_empty();
+        self.modal_sheets = navigation
+            && (self.resident
+                || dynamic_core
+                || plan.routes.iter().any(|r| {
+                    matches!(
+                        r.presentation,
+                        exact_plan::RoutePresentation::Sheet
+                            | exact_plan::RoutePresentation::ModalOnCompact
+                    )
+                }));
+        self.route_splits = route_split_specs(plan);
+        self.route_detents = route_detent_specs(plan);
+        self.window_split_acceptance = navigation && development && self.route_split;
+    }
+}
+
 /// Extracts `(route_one_based, width, min_pane, max_pane)` entries for `Links.swift`.
 pub(super) fn route_split_specs(plan: &exact_plan::Plan) -> Vec<(u32, u32, u32, u32)> {
     plan.route_splits

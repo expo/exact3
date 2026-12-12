@@ -176,6 +176,8 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
   return kb.minY
 }
 
+@MainActor private func usesVisualViewport<T: UIView>(_ session: T) -> Bool { false }
+
 final class ScreenController: LaunchScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
@@ -202,6 +204,20 @@ final class ScreenController: LaunchScreen {
   override func loadView() {
     view = UIView()
     view.backgroundColor = .systemBackground
+    if #available(iOS 15, *) {
+      // Make layout depend on the keyboard guide so interactive dismissal and
+      // navigation away from a first responder both trigger a new layout.
+      let visible = UIView()
+      visible.isHidden = true
+      visible.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(visible)
+      NSLayoutConstraint.activate([
+        visible.topAnchor.constraint(equalTo: view.topAnchor),
+        visible.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+        visible.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        visible.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+      ])
+    }
   }
   private func keyboardAdjustedArea(_ base: CGRect) -> CGRect {
     if let kbMinY = openKeyboardMinY(in: view), kbMinY < base.maxY, kbMinY > base.minY {
@@ -282,10 +298,35 @@ final class ScreenController: LaunchScreen {
     }
   }
   #if VIEWPORT
+    #if NAV_CHROME && SCROLL
+      // Keep the tab and navigation controllers at their normal size. Only the
+      // part of the keyboard that UIKit has not already inset obscures content.
+      private func insetRouteScrolls(_ session: SessionView, above bottom: CGFloat) {
+        for (route, ids) in session.scrollInsets.scrolls {
+          guard let route, let id = session.chrome(route)?.scroll, ids.contains(id),
+            let scroll = session.views[id] as? UIScrollView, scroll.window != nil
+          else { continue }
+          let frame = scroll.convert(scroll.bounds, to: view)
+          let automatic = scroll.adjustedContentInset.bottom - scroll.contentInset.bottom
+          let inset = max(0, frame.maxY - bottom - automatic)
+          if scroll.contentInset.bottom != inset {
+            scroll.contentInset.bottom = inset
+            scroll.verticalScrollIndicatorInsets.bottom = inset
+          }
+        }
+      }
+    #endif
     func fitViewport(_ session: SessionView, cover: Bool) {
       let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keyboardAdjustedArea(raw)
       let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
+      #if NAV_CHROME && SCROLL
+        if usesVisualViewport(session) {
+          _ = session.resize(slot(idx, of: raw))
+          insetRouteScrolls(session, above: area.maxY)
+          return
+        }
+      #endif
       _ = session.resize(slot(idx, of: area))
     }
   #endif
