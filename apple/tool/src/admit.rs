@@ -11,6 +11,20 @@ pub struct IosAdmissionRefusal {
     pub guidance: Option<String>,
 }
 
+/// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
+pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
+    for (key, hint) in [
+        ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"),
+        ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
+        ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
+    ] {
+        if raw.contains(key) {
+            return (Some(key.into()), Some(hint.into()));
+        }
+    }
+    (None, None)
+}
+
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
 pub fn admit_ios_plan(
     plan: &Plan,
@@ -106,25 +120,7 @@ pub fn admit_ios_plan(
         exact_core_link::emit_native(plan, images, tier2, native_hints, scene_admission)
     {
         let raw = err.to_string();
-        let (key, guidance) = if raw.contains("style.backdrop_filter") {
-            (
-                Some("style.backdrop_filter".into()),
-                Some(
-                    "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) on Apple hosts instead of CSS `backdrop-filter`"
-                        .into(),
-                ),
-            )
-        } else if raw.contains("list.window-insets") {
-            (
-                Some("list.window-insets".into()),
-                Some(
-                    "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"
-                        .into(),
-                ),
-            )
-        } else {
-            (None, None)
-        };
+        let (key, guidance) = format_refusal_guidance(&raw);
         let message = match &guidance {
             Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
             None => format!("exact-core-link did not admit plan whole: {raw}"),

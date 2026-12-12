@@ -390,3 +390,27 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
         assert_eq!(range.line, 3, "{cmd}: {range:?}");
     }
 }
+
+#[test]
+fn ios_geometry_refusal_shows_the_release_only_gesture() {
+    let photo = r#"component App
+  state value = 0
+  action receive(x: number, y: number, scale: number, vx: number, vy: number, vs: number)
+    value = 1
+  action geometry(bw: number, bh: number, pw: number, ph: number)
+    value = 2
+  view
+    column overflow="hidden"
+      column id="photo" width="100%" height="100%" box-sizing="border-box""#;
+    let check = |suffix: &str| {
+        let src = format!("{photo}{suffix}\n");
+        let app = [("app.contract", src.as_bytes())];
+        run("exact check ios app.contract", &app).0
+    };
+    let handle = check("\n        column transformDragFor=\"photo\" transformrelease=receive transformgeometry=geometry");
+    assert_eq!(handle.verdict, Verdict::Findings);
+    let gesture = r#"gesture="photo-transform()""#;
+    assert!(handle.findings[0].message.contains(gesture));
+    let release = check(&format!(" {gesture} transformrelease=receive"));
+    assert_eq!(release.verdict, Verdict::Pass);
+}
