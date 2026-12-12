@@ -152,28 +152,24 @@ fn builtin_exact_content_builds_on_static_web_and_out_of_tree_input_names_path()
     let dev_html = std::fs::read_to_string(temp.path().join("dev/index.html")).unwrap();
     assert!(dev_html.contains("Quiet"), "dev: {dev_html}");
 
-    // `EmptyState` reads `viewport.accessibilityTextSize` (not yet provided on static web):
-    // it must pass input provenance (no `web.input-invalid`) and reach the honest viewport diagnostic
-    // citing `exact:content`.
     std::fs::write(
         app.join("app.contract"),
         "use EmptyState from \"exact:content\"\ncomponent App:\n  view:\n    EmptyState(symbol=\"symbol:info\", title=\"Nothing yet\", message=\"Add something.\")\n",
     )
     .unwrap();
-    let empty_state = build(&Build {
-        app: app.clone(),
-        out: temp.path().join("empty-state"),
-        development: false,
-        fragment: None,
-    });
-    assert!(
-        empty_state
-            .findings
-            .iter()
-            .all(|f| f.id != "web.input-invalid"),
-        "exact:content must never be refused as web.input-invalid: {:?}",
-        empty_state.findings
-    );
+    for development in [false, true] {
+        let out = temp.path().join(format!("empty-{development}"));
+        let result = build(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains("Nothing yet") && html.contains("Add something."));
+        assert!(html.contains("<svg "), "missing EmptyState symbol");
+    }
 
     // Out-of-tree input must refuse with web.input-invalid naming the offending path.
     let outside = temp.path().join("outside.contract");

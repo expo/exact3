@@ -6,30 +6,19 @@ use crate::{
 const KINDS: &str = r#"[{"name":"citation","link":"t3-citation:"},{"name":"file","link":"relative"},{"name":"mention","prefix":"@","role":"link"},{"name":"skill","prefix":"$€"}]"#;
 
 fn atoms(faces: &[(&str, &str)]) -> Atoms {
-    let faces: Vec<String> = faces
-        .iter()
-        .map(|(s, l)| {
-            format!(
-                r#"{{"source":{},"label":{},"icon":"","title":""}}"#,
-                json(s),
-                json(l)
-            )
-        })
-        .collect();
-    Atoms::parse(KINDS, &format!("[{}]", faces.join(",")))
-}
-
-fn json(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
+    let mut rows = String::from("[");
+    for (i, (source, label)) in faces.iter().enumerate() {
+        if i > 0 {
+            rows.push(',');
         }
+        rows.push_str(r#"{"source":"#);
+        crate::wire::json_string(&mut rows, source);
+        rows.push_str(r#","label":"#);
+        crate::wire::json_string(&mut rows, label);
+        rows.push_str(r#","icon":"","title":""}"#);
     }
-    out.push('"');
-    out
+    rows.push(']');
+    Atoms::parse(KINDS, &rows)
 }
 
 /// (source text, kind name, label) of each atom.
@@ -105,6 +94,9 @@ fn a_scheme_link_is_an_atom_without_a_face_and_its_syntax_is_not_hidden_inside()
     assert_eq!(styled.atoms[0].href, "T3-Citation://v1/abc");
     assert!(styled.hidden.is_empty(), "{:?}", styled.hidden);
     assert!(styled.links.is_empty());
+    let mixed = style_with("[a](t3-citation:1)[b](url)[c](t3-citation:2)", None, &a);
+    assert_eq!(mixed.links.len(), 1);
+    assert_eq!(mixed.links[0].open, Range::new(18, 19));
     // Without atoms the same link hides its syntax as before.
     assert_eq!(crate::style(s, None).hidden.len(), 2);
     // A face's label wins; an empty one keeps the default.
@@ -173,6 +165,10 @@ fn a_quoted_token_takes_escapes_and_a_prefix_may_name_several_characters() {
     );
     assert_eq!(found("run €tidy ", &a), one("€tidy", "skill", "tidy"));
     assert_eq!(found("run $tidy ", &a), one("$tidy", "skill", "tidy"));
+    let quoted = "@\"with\t@x inside\"";
+    let faces = atoms(&[(quoted, ""), ("@x", "")]);
+    let result = found(&format!("{quoted} "), &faces);
+    assert_eq!(result, one(quoted, "mention", "with\t@x inside"));
     // An unclosed quote, or one across a line break, is none.
     assert!(found("@\"a b", &a).is_empty());
 }

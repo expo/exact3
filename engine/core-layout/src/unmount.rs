@@ -126,11 +126,9 @@ impl CoreLayoutDriver {
         // roots, as the core makes them.
         if old.is_caption {
             if let Some(p) = old.parent {
-                if let Some(btn) = self.owning_button_slot(p) {
-                    self.mark_button_dirty(btn);
-                }
+                self.mark_button_dirty(p);
+                self.captions_mut(p)?.retain(|&c| c != id);
             }
-            self.captions_mut().retain(|&(_, c)| c != id);
         }
         self.clear_intrinsic(id);
         self.clear_reservation(id);
@@ -141,7 +139,7 @@ impl CoreLayoutDriver {
             }
             self.covered.remove(&id);
         }
-        let captions = self.take_captions(id);
+        let captions = old.captions.clone();
         if self.txn_active {
             self.undo.push(DriverUndo::Remove {
                 slot: id,
@@ -151,8 +149,10 @@ impl CoreLayoutDriver {
                 old_button,
             });
         }
-        for caption in captions {
-            self.uncaption(caption, None)?;
+        if let Some(children) = captions {
+            for &caption in children.iter() {
+                self.uncaption(caption, None)?;
+            }
         }
         Ok(true)
     }
