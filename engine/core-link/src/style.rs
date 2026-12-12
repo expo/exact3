@@ -351,6 +351,12 @@ fn set(
         };
     }
     if let Some(p) = box_property {
+        // The math evaluator still reads rem at 16 points.
+        if exact_kernel_style::style::env::root_font_readers(&patch).has(id)
+            && super::root_font_command_required(plan)
+        {
+            return None;
+        }
         return box_values::lower(p, id, &patch, value).map(Declaration::Set);
     }
     let typed = match id {

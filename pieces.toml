@@ -692,6 +692,7 @@ grow = [
   [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
   [35, "Select literal user-select and outline-style suppression only on plain text and keep both rows out of unused products."],
   [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
+  [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
 ]
 
 [[piece]]
@@ -1494,6 +1495,7 @@ grow = [
   [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
   [5, "Record session placement alongside the raw keyboard height in the layout environment (LLP 1245.000 S3)."],
   [1, "Report the text child that needs the button caption alignment check (LLP 1190)."],
+  [10, "Reuse body font subscriptions for root-relative lengths under fixed-size parents."],
 ]
 
 [[piece]]
