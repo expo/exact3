@@ -312,12 +312,15 @@ final class WorldGamepads {
 
     private func enqueue(_ index: UInt8, _ down: Bool, _ stamp: Stamp) {
       let edge = Edge(stamp: stamp, kind: .button(index, down))
-      let place = pending.lastIndex { $0.stamp < stamp }.map { $0 + 1 } ?? 0
+      let place = pending.lastIndex { $0.stamp <= stamp }.map { $0 + 1 } ?? 0
       pending.insert(edge, at: place)
       if pending.count > Self.capacity {
         let extra = pending.removeLast()
         if case .button(let button, _) = extra.kind, latest[button]?.order == extra.stamp.order {
-          changed[button] = extra
+          // An overflow can displace either half of a late tap. Retain
+          // the final captured level even if both halves leave the queue.
+          let held = captured & (1 << button) != 0
+          changed[button] = Edge(stamp: extra.stamp, kind: .button(button, held))
         }
       }
     }
@@ -346,8 +349,10 @@ final class WorldGamepads {
         let bit = UInt32(1) << index
         late ^= bit
         if late & bit == 0 && pending.count + 2 <= Self.capacity {
-          enqueue(index, !sent.down, clock.record(sent.stamp.at, on: nil))
-          enqueue(index, sent.down, clock.record(sent.stamp.at, on: nil))
+          // Keep both halves at the accepted position, before any
+          // later callback with the same profile timestamp.
+          enqueue(index, !sent.down, sent.stamp)
+          enqueue(index, sent.down, sent.stamp)
         }
       }
       refill()
@@ -365,8 +370,12 @@ final class WorldGamepads {
 
     func consume(_ edge: Edge) {
       clock.lock.withLock {
-        if case .button(let index, let down) = edge.kind { delivered[index] = (edge.stamp, down) }
-        pending.removeAll { $0.stamp == edge.stamp }
+        if case .button(let index, let down) = edge.kind,
+          delivered[index]?.stamp.order != edge.stamp.order
+        {
+          delivered[index] = (edge.stamp, down)
+        }
+        if let i = pending.firstIndex(where: { $0.stamp == edge.stamp }) { pending.remove(at: i) }
         refill()
       }
     }

@@ -429,6 +429,7 @@ grow = [
   [18, "Reconcile late taps after the host accepts or refuses a button change (LLP 1226.002 D3)."],
   [3, "Keep the captured controller level separate from queue change observations (LLP 1226.002 D3)."],
   [2, "Mark the outgoing controller queue before a new queue can deliver an event (LLP 1226.002 D3)."],
+  [9, "Keep delayed taps at their accepted position and preserve the final level on overflow (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

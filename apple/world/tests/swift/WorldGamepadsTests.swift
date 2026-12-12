@@ -580,7 +580,64 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false, true])
   }
 
+  @MainActor static func tiedTaps() {
+    // A stick update can give both halves of a tap one profile time.
+    let inbox = WorldGamepads.Buttons(WorldGamepads.ButtonClock(), [])
+    let t = inbox.activated
+    inbox.capture(0, down: true, at: t + 2)
+    inbox.capture(0, down: false, at: t + 2)
+    inbox.consume(inbox.snapshot()[0])
+    inbox.capture(0, down: true, at: t)
+    inbox.capture(0, down: false, at: t + 1)
+    for expected in [false, true, false] {
+      guard let next = inbox.snapshot().first, case .button(0, expected) = next.kind else {
+        preconditionFailure("A delayed tap must finish before the pending release")
+      }
+      inbox.consume(next)
+    }
+    precondition(inbox.snapshot().isEmpty)
+  }
+
+  @MainActor static func displacedTap() {
+    for count in 62...65 {
+      let pad = GCController.withExtendedGamepad()
+      let first = DispatchQueue(label: "first")
+      let second = DispatchQueue(label: "second")
+      let third = DispatchQueue(label: "third")
+      pad.handlerQueue = first
+      let profile = pad.extendedGamepad!
+      let world = World()
+      let input = connect(world, NotificationCenter(), [pad])
+      first.suspend()
+      for i in 0..<count { profile.buttonA.setValue(i.isMultiple(of: 2) ? 1 : 0) }
+      second.suspend()
+      pad.handlerQueue = second
+      profile.rightShoulder.setValue(1)
+      profile.rightShoulder.setValue(0)
+      pad.handlerQueue = third
+      profile.rightShoulder.setValue(1)
+      third.sync {}
+      input.sample()
+      precondition(world.taps == [true])
+      second.resume()
+      second.sync {}
+      world.slots = 0
+      input.sample()
+      first.resume()
+      first.sync {}
+      for _ in 0..<(count + 3) {
+        world.slots = 1
+        input.sample()
+      }
+      precondition(world.buttons[0]?.contains(0) == profile.buttonA.isPressed)
+      precondition(world.buttons[0]?.contains(5) == true)
+      precondition(world.taps == (count < 64 ? [true, false, true] : [true]))
+    }
+  }
+
   @MainActor static func main() {
+    tiedTaps()
+    displacedTap()
     idleQueue()
     lateTap(duringSubmission: false)
     lateTap(duringSubmission: true)
