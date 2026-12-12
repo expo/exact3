@@ -144,6 +144,7 @@ mod domain {
     #[cfg(exact_core_no_std)]
     #[allow(unused_imports)]
     use crate::vocab::no_std_prelude::*;
+    use alloc::collections::BTreeSet;
     use exact_plan::{BindingsRow, Opcode, Plan, SlotsId, Value};
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
@@ -156,12 +157,25 @@ mod domain {
 
     type Step = (u64, Opcode, u64);
 
+    fn decode(code: &[u8]) -> Option<(Vec<Step>, u64)> {
+        let mut r = exact_plan::bytes::Reader::new(code);
+        let mut steps = Vec::new();
+        while !r.is_empty() {
+            let pc = r.position() as u64;
+            let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
+            steps.push((pc, op, args[0]));
+        }
+        let (ret, op, _) = steps.pop()?;
+        (op == Opcode::Return).then_some((steps, ret))
+    }
+
     fn branch<const SELECT: u32>(
         p: &Plan,
         row: &BindingsRow,
         steps: &[Step],
         join: u64,
         values: &mut Vec<Value>,
+        seen: &mut BTreeSet<(u64, usize)>,
         depth: usize,
     ) -> Option<()> {
         if depth == 32 {
@@ -170,26 +184,19 @@ mod domain {
         // Inlined pure helper calls bind parameters before branching and drop
         // those locals at the join point without changing the returned value.
         let (mut steps, mut join) = (steps, join);
-        while steps.len() > 1 {
-            let Some(&(pc, Opcode::DropLocal, _)) = steps.last() else {
-                break;
-            };
-            steps = &steps[..steps.len() - 1];
-            join = pc;
+        while let [rest @ .., (pc, Opcode::DropLocal, _)] = steps {
+            steps = rest;
+            join = *pc;
         }
         if let [(_, Opcode::LoadDerive, derive_id)] = steps {
-            let body = p.derives.get(*derive_id as usize)?.body;
-            let mut r = exact_plan::bytes::Reader::new(p.code(body));
-            let mut inner = Vec::new();
-            while !r.is_empty() {
-                let pc = r.position() as u64;
-                let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
-                inner.push((pc, op, args[0]));
+            // A shared arm adds its alternatives once. A longer path must still
+            // respect the depth limit even if a shorter path reached it first.
+            if !seen.insert((*derive_id, depth)) {
+                return Some(());
             }
-            let (ret, Opcode::Return, _) = inner.pop()? else {
-                return None;
-            };
-            return branch::<SELECT>(p, row, &inner, ret, values, depth + 1);
+            let body = p.derives.get(*derive_id as usize)?.body;
+            let (inner, ret) = decode(p.code(body))?;
+            return branch::<SELECT>(p, row, &inner, ret, values, seen, depth + 1);
         }
         let value = match steps {
             [(_, op, arg)] => Some(literal(p, *op, *arg)?),
@@ -209,37 +216,27 @@ mod domain {
             }
             return Some(());
         }
-        let conditional = {
-            let first = steps
-                .iter()
-                .position(|&(_, op, _)| op == Opcode::JumpIfFalse)?;
-            // Short-circuit `&&`/`||` inside a style ternary guard emits internal
-            // JumpIfFalse/Jump instructions before the decision branch whose arm is a literal.
-            steps
-                .iter()
-                .enumerate()
-                .find_map(|(idx, &(_, op, other))| {
-                    if op != Opcode::JumpIfFalse {
-                        return None;
-                    }
-                    let [(_, a, x), (_, Opcode::Jump, end), tail @ ..] = &steps[idx + 1..] else {
-                        return None;
-                    };
-                    (*end == join
-                        && (literal(p, *a, *x).is_some() || *a == Opcode::LoadDerive)
-                        && tail.first().map(|&(pc, _, _)| pc) == Some(other))
-                    .then_some(idx)
-                })
-                .unwrap_or(first)
-        };
+        // Short-circuit guards may jump before the decision with a literal or derived arm.
+        let conditional = steps
+            .array_windows()
+            .position(|&[test, (_, op, arg), skip, tail]| {
+                test.1 == Opcode::JumpIfFalse
+                    && test.2 == tail.0
+                    && skip.1 == Opcode::Jump
+                    && skip.2 == join
+                    && (op == Opcode::LoadDerive || literal(p, op, arg).is_some())
+            })
+            .or_else(|| steps.iter().position(|s| s.1 == Opcode::JumpIfFalse))?;
         let (guard, tail) = steps.split_at(conditional);
-        let [(decision, Opcode::JumpIfFalse, other), rest @ ..] = tail else {
-            return None;
-        };
+        let ((decision, _, other), rest) = tail.split_first()?;
         // A predicate may compute local values and branch within itself. Every branch
         // must finish at the final decision before either literal arm can be read.
         if guard.is_empty()
             || !guard.iter().all(|&(at, op, arg)| {
+                let jump = matches!(
+                    op,
+                    Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Filter
+                );
                 matches!(
                     op,
                     Opcode::LoadSlot
@@ -286,21 +283,12 @@ mod domain {
                         | Opcode::Concat
                         | Opcode::List
                         | Opcode::Record
-                ) || (matches!(
-                    op,
-                    Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Filter
-                ) && at < arg
+                ) || (jump
+                    && at < arg
                     && arg <= *decision
                     && (arg == *decision || guard.binary_search_by_key(&arg, |s| s.0).is_ok()))
                     || (p.surface == "terminal"
-                        && matches!(
-                            op,
-                            Opcode::Jump
-                                | Opcode::JumpIfFalse
-                                | Opcode::JumpIfNone
-                                | Opcode::Filter
-                                | Opcode::Map
-                        )
+                        && (jump || op == Opcode::Map)
                         && (arg <= *decision || arg == *other))
                     || (const { SELECT & crate::GUARD_CALLS != 0 }
                         && super::guard_call(row, op, arg))
@@ -315,14 +303,30 @@ mod domain {
         }
         let otherwise = rest.binary_search_by_key(other, |s| s.0).ok()?;
         let (yes, no) = rest.split_at(otherwise);
-        let (&(skip, Opcode::Jump, end), yes) = yes.split_last()? else {
-            return None;
-        };
-        if end != join {
+        let (&(skip, op, end), yes) = yes.split_last()?;
+        if op != Opcode::Jump || end != join {
             return None;
         }
-        branch::<SELECT>(p, row, yes, skip, values, depth + 1)?;
-        branch::<SELECT>(p, row, no, join, values, depth + 1)
+        branch::<SELECT>(p, row, yes, skip, values, seen, depth + 1)?;
+        branch::<SELECT>(p, row, no, join, values, seen, depth + 1)
+    }
+
+    #[test]
+    fn shared_derive_is_expanded_once_per_depth() {
+        let p =
+            contract::compile("component App:\n  derive label = \"a\"\n  view:\n    text label\n")
+                .unwrap();
+        let b = p.bindings.get(0).unwrap();
+        let arm = [(0, Opcode::LoadDerive, 0)];
+        let mut seen = BTreeSet::new();
+        let mut visit = |depth| {
+            let mut values = Vec::new();
+            branch::<0>(&p, &b, &arm, 5, &mut values, &mut seen, depth)?;
+            Some(values)
+        };
+        assert_eq!(visit(1).unwrap(), [Value::str("a")]);
+        assert!(visit(1).unwrap().is_empty());
+        assert!(visit(31).is_none());
     }
 
     pub(super) fn values<const SELECT: u32>(
@@ -339,18 +343,9 @@ mod domain {
             expr = p.derives.get(derive_id as usize)?.body;
         }
         let Some(slot) = direct(p.code(expr), Opcode::LoadSlot).map(SlotsId) else {
-            let mut r = exact_plan::bytes::Reader::new(p.code(expr));
-            let mut steps = Vec::new();
-            while !r.is_empty() {
-                let pc = r.position() as u64;
-                let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
-                steps.push((pc, op, args[0]));
-            }
-            let (ret, Opcode::Return, _) = steps.pop()? else {
-                return None;
-            };
+            let (steps, ret) = decode(p.code(expr))?;
             let mut values = Vec::new();
-            branch::<SELECT>(p, b, &steps, ret, &mut values, 0)?;
+            branch::<SELECT>(p, b, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
             if values.len() < 2 && !allow_identical_arms {
                 return None;
             }

@@ -46,6 +46,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// A hook can evaluate write arguments outside the admitted plan.
+    pub fn needs_geometry(&self, used: &crate::Counts) -> bool {
+        let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
+        hooked || used.contains_key("stdlib.frame") || used.contains_key("stdlib.measure")
+    }
+
     /// Update the laid-out border-box frames (`[x, y, width, height]`) indexed by element `id`,
     /// used to answer `measure(id)` and `frame(id)` calls during action evaluation.
     pub fn set_geometry_frames(&mut self, frames: BTreeMap<String, [f64; 4]>) {

@@ -288,6 +288,42 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
     None
 }
 
+/// Reserved dataset keys carry literal dialog paint without adding layout nodes.
+pub const BACKDROP: [(&str, &str, &str); 2] = [
+    (
+        "::backdrop background-color",
+        "exact-backdrop-color",
+        "background-color",
+    ),
+    (
+        "::backdrop backdrop-filter",
+        "exact-backdrop-filter",
+        "backdrop-filter",
+    ),
+];
+
+/// Check the literal before using it in both a CSS attribute selector and a declaration.
+pub fn backdrop_value(property: &str, value: &str) -> bool {
+    match property {
+        "background-color" => value.strip_prefix('#').is_some_and(|hex| {
+            matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        }),
+        "backdrop-filter" => value
+            .strip_prefix("blur(")
+            .and_then(|s| s.strip_suffix("px)"))
+            .is_some_and(|s| {
+                s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                    && !s.ends_with('.')
+                    && s.parse::<f32>().is_ok_and(|n| (0.0..=64.0).contains(&n))
+            }),
+        _ => false,
+    }
+}
+
+pub(crate) fn backdrop(name: &str) -> bool {
+    name.starts_with("::backdrop ")
+}
+
 impl Lowerer<'_> {
     /// An element's `data-` words (and declarative `gesture` attribute, `LLP 1215.002` D1),
     /// lowered beside its other bindings (a refusal joins the run's errors); `head` takes none.
@@ -317,6 +353,22 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        for a in attrs.iter().filter(|a| backdrop(&a.name)) {
+            if tag == "dialog"
+                && BACKDROP.iter().any(|&(name, _, property)| {
+                    name == a.name
+                        && matches!(&a.value, Expr::Str(text, _) if backdrop_value(property, text))
+                })
+            {
+                words.push(a);
+            } else {
+                self.errors.push(LowerError {
+                    id: "lower-attr-tag",
+                    message: "A dialog's `::backdrop` accepts literal `background-color` (#RRGGBB or #RRGGBBAA) and `backdrop-filter` (blur from 0px to 64px).".into(),
+                    span: a.span,
+                });
+            }
+        }
         if gesture_ok {
             if let Some(g) = gesture_attr {
                 words.push(g);
@@ -361,6 +413,10 @@ impl Lowerer<'_> {
         for a in attrs {
             if a.name == "gesture" {
                 keyed.insert("exact-gesture", a);
+                continue;
+            }
+            if let Some(&(_, key, _)) = BACKDROP.iter().find(|&&(name, ..)| a.name == name) {
+                keyed.insert(key, a);
                 continue;
             }
             if let Some(e) = refused(a) {

@@ -723,12 +723,13 @@ impl Sheet {
     }
 
     /// Resolve all placeholder tokens in `text`, recording any hoisted class IDs used
-    /// and returning exact `(old_end, new_end)` breakpoints for remapping byte offsets.
+    /// and, for region scripts only, breakpoints for remapping byte offsets.
     fn resolve_mapped(
         &self,
         text: &str,
         allowed: &BTreeSet<usize>,
         used: &mut BTreeSet<usize>,
+        record_offsets: bool,
     ) -> (String, Vec<(usize, usize)>) {
         if !text.contains(Self::MARK) {
             return (text.to_owned(), Vec::new());
@@ -828,7 +829,9 @@ impl Sheet {
                     out.push(Self::MARK);
                 }
             }
-            map.push((next_pos, out.len()));
+            if record_offsets {
+                map.push((next_pos, out.len()));
+            }
             pos = next_pos;
         }
         out.push_str(&text[pos..]);
@@ -842,7 +845,15 @@ impl Sheet {
         allowed: &BTreeSet<usize>,
         used: &mut BTreeSet<usize>,
     ) -> String {
-        self.resolve_mapped(text, allowed, used).0
+        self.resolve_mapped(text, allowed, used, false).0
+    }
+
+    fn install(&self, mut html: String, used: &BTreeSet<usize>) -> String {
+        if let Some(start) = html.find(Self::SHEET_SLOT) {
+            let rules = crate::sanitize::escape_inline_style(&self.rules_css(used));
+            html.replace_range(start..start + Self::SHEET_SLOT.len(), &rules);
+        }
+        html
     }
 
     /// Emit `.e<id>{...}` CSS rules for the given hoisted IDs (sorted deterministically).
@@ -913,29 +924,18 @@ impl Sheet {
                 let head_and_markup = self.resolve(&html[..shape_start], &allowed, &mut used);
                 let shape = self.resolve(&html[shape_start..act_start], &allowed, &mut used);
                 let (act, act_map) =
-                    self.resolve_mapped(&html[act_start..act_end], &allowed, &mut used);
+                    self.resolve_mapped(&html[act_start..act_end], &allowed, &mut used, true);
                 let tail = self.resolve(&html[act_end..], &allowed, &mut used);
-                let rules = crate::sanitize::escape_inline_style(&self.rules_css(&used));
-                let head_and_markup = head_and_markup.replacen(Self::SHEET_SLOT, &rules, 1);
+                let head_and_markup = self.install(head_and_markup, &used);
                 let new_act_start = head_and_markup.len() + shape.len();
                 let new_act_end = new_act_start + act.len();
                 doc.shape_bytes = shape.len();
                 doc.activation = new_act_start..new_act_end;
-                if !act_map.is_empty() {
-                    let remap = |old: usize| -> usize {
-                        let mut prev_old = 0usize;
-                        let mut prev_new = 0usize;
-                        for &(old_end, new_end) in &act_map {
-                            if old < old_end {
-                                return prev_new + (old - prev_old);
-                            }
-                            prev_old = old_end;
-                            prev_new = new_end;
-                        }
-                        prev_new + (old - prev_old)
-                    };
-                    doc.remap_ranges(&remap);
-                }
+                doc.remap_ranges(&|old| {
+                    let i = act_map.partition_point(|&(end, _)| end <= old);
+                    let (before, after) = act_map[..i].last().copied().unwrap_or_default();
+                    after + (old - before)
+                });
                 format!("{head_and_markup}{shape}{act}{tail}")
             } else if let Some(range) = data_activations.get_mut(file) {
                 let act_start = range.start.min(html.len());
@@ -943,15 +943,13 @@ impl Sheet {
                 let head_and_markup = self.resolve(&html[..act_start], &allowed, &mut used);
                 let act = self.resolve(&html[act_start..act_end], &allowed, &mut used);
                 let tail = self.resolve(&html[act_end..], &allowed, &mut used);
-                let rules = crate::sanitize::escape_inline_style(&self.rules_css(&used));
-                let head_and_markup = head_and_markup.replacen(Self::SHEET_SLOT, &rules, 1);
+                let head_and_markup = self.install(head_and_markup, &used);
                 let new_act_start = head_and_markup.len();
                 *range = new_act_start..new_act_start + act.len();
                 format!("{head_and_markup}{act}{tail}")
             } else {
                 let resolved = self.resolve(html, &allowed, &mut used);
-                let rules = crate::sanitize::escape_inline_style(&self.rules_css(&used));
-                resolved.replacen(Self::SHEET_SLOT, &rules, 1)
+                self.install(resolved, &used)
             };
             *bytes = resolved.into_bytes();
         }
@@ -1007,6 +1005,7 @@ mod tests {
         });
         assert_eq!(res.exit_code, 0, "{:?}", res.findings);
         let html = std::fs::read_to_string(standalone_out.join("index.html")).unwrap();
+        assert!(!html.contains(Sheet::MARK));
         assert!(html.contains(".e0{"), "hoisted class emitted: {html}");
         assert!(
             html.contains("letter-spacing:-0.3px;"),

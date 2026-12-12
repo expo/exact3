@@ -7,6 +7,38 @@ use exact_plan_analysis::{
 };
 use std::collections::BTreeMap;
 
+pub(crate) fn page_answer(plan: &Plan, shape: exact_plan::TypesId) -> Result<Value, String> {
+    let ty = plan.type_(shape);
+    if ty.kind != TypeKind::Record {
+        return Err("exactPage() answers a record".into());
+    }
+    let page = page::Page::default();
+    let mut values = Vec::with_capacity(ty.fields.len as usize);
+    for f in ty.fields.iter() {
+        let field = plan.field(f);
+        let name = plan.str(field.name);
+        let value = match name {
+            "name" => Value::str(""),
+            _ => page.field(name).ok_or_else(|| {
+                format!(
+                    "exactPage() has no field `{name}`. Choose from {}.",
+                    page::FIELDS.join(", ")
+                )
+            })?,
+        };
+        if !value.conforms(plan, field.ty) {
+            let expected = match value {
+                Value::Bool(_) => "bool",
+                Value::Number(_) => "number",
+                _ => "string",
+            };
+            return Err(format!("exactPage() expects `{name}: {expected}`"));
+        }
+        values.push(value);
+    }
+    Ok(Value::record(values))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn host_fact_answer(
     plan: &Plan,
@@ -21,59 +53,48 @@ pub(super) fn host_fact_answer(
     grants: &str,
 ) -> Result<Option<Value>, BakeRunError> {
     let row = &plan.resources[index];
-    let resource = plan.str(row.name).to_string();
     let err = |error| BakeRunError::Data {
-        resource: resource.clone(),
+        resource: plan.str(row.name).to_string(),
         error,
     };
-    let require_no_args = |src: &str| {
-        if !args.is_empty() {
-            Err(err(DataError::BadArguments(format!(
-                "{src} takes no arguments"
-            ))))
-        } else {
-            Ok(())
-        }
-    };
+    let unavailable = |message| err(DataError::Unavailable(message));
+    let missing = |name: &str| unavailable(format!("{source} has no field `{name}`"));
     let ty = plan.type_(row.ty);
+    let require_record = || {
+        if !args.is_empty() {
+            return Err(err(DataError::BadArguments(format!(
+                "{source} takes no arguments"
+            ))));
+        }
+        if ty.kind != TypeKind::Record {
+            return Err(unavailable(format!(
+                "{source} answers a record; this one is declared `{}`",
+                plan.str(ty.name)
+            )));
+        }
+        Ok(())
+    };
     match source {
         "exactTime" => {
-            require_no_args(source)?;
-            if ty.kind != TypeKind::Record {
-                return Err(err(DataError::Unavailable(format!(
-                    "{source} answers a record; this one is declared `{}`",
-                    plan.str(ty.name)
-                ))));
-            }
+            require_record()?;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
                 let v = match name {
                     "epochAtZero" => Value::Number(epoch_at_zero),
                     "utcOffset" => Value::Number(utc_offset),
-                    "locale" => Value::str("en-US"),
-                    "formatLocale" => Value::str("en-US"),
+                    "locale" | "formatLocale" => Value::str("en-US"),
                     "resolvedLocale" => Value::str(resolved_locale),
                     "timeZone" => Value::str("UTC"),
                     "seed" => Value::Number(0.0),
-                    _ => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
+                    _ => return Err(missing(name)),
                 };
                 fields.push(v);
             }
             Ok(Some(Value::record(fields)))
         }
         s if s == viewport::SOURCE => {
-            require_no_args(source)?;
-            if ty.kind != TypeKind::Record {
-                return Err(err(DataError::Unavailable(format!(
-                    "{source} answers a record; this one is declared `{}`",
-                    plan.str(ty.name)
-                ))));
-            }
+            require_record()?;
             let default_page = page::Page::default();
             let a11y = root_font_size >= 21.0;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
@@ -95,79 +116,40 @@ pub(super) fn host_fact_answer(
                     }
                     other => vp.field(other),
                 };
-                match v {
-                    Some(v) => fields.push(v),
-                    None => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
-                }
+                fields.push(v.ok_or_else(|| missing(name))?);
             }
             Ok(Some(Value::record(fields)))
         }
         s if s == delivery::SOURCE => {
-            require_no_args(source)?;
+            require_record()?;
             let d = delivery::Delivery::default();
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
-                let v = d.field(name).ok_or_else(|| {
-                    err(DataError::Unavailable(format!(
-                        "{source} has no field `{name}`"
-                    )))
-                })?;
-                fields.push(v);
+                fields.push(d.field(name).ok_or_else(|| missing(name))?);
             }
             Ok(Some(Value::record(fields)))
         }
         s if s == page::SOURCE => {
-            require_no_args(source)?;
-            let p = page::Page::default();
-            let mut fields = Vec::with_capacity(ty.fields.len as usize);
-            for f in ty.fields.iter() {
-                let name = plan.str(plan.field(f).name);
-                let v = if name == "name" {
-                    Some(Value::str(""))
-                } else {
-                    p.field(name)
-                };
-                match v {
-                    Some(v) => fields.push(v),
-                    None => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
-                }
-            }
-            Ok(Some(Value::record(fields)))
+            require_record()?;
+            page_answer(plan, row.ty).map(Some).map_err(unavailable)
         }
         "exactActivities" => {
-            require_no_args(source)?;
-            if ty.kind != TypeKind::Record {
-                return Err(err(DataError::Unavailable(format!(
-                    "{source} answers a record"
-                ))));
-            }
+            require_record()?;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
                 let v = match name {
                     "activities" => Value::list(Vec::new()),
                     "frequentPushesEnabled" | "linked" => Value::Bool(false),
-                    _ => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
+                    _ => return Err(missing(name)),
                 };
                 fields.push(v);
             }
             Ok(Some(Value::record(fields)))
         }
         s if s == transport::SOURCE => {
-            require_no_args(source)?;
+            require_record()?;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
@@ -175,18 +157,14 @@ pub(super) fn host_fact_answer(
                     "state" => Value::str("stopped"),
                     "reason" | "clock" => Value::str(""),
                     "bpm" | "anchorAt" | "anchorBeat" => Value::Number(0.0),
-                    _ => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
+                    _ => return Err(missing(name)),
                 };
                 fields.push(v);
             }
             Ok(Some(Value::record(fields)))
         }
         s if s == midi::SOURCE => {
-            require_no_args(source)?;
+            require_record()?;
             let access = if grants.lines().any(|l| l.trim() == "device.midi") {
                 "granted"
             } else {
@@ -198,11 +176,7 @@ pub(super) fn host_fact_answer(
                 let v = match name {
                     "state" => Value::str(access),
                     "inputs" | "outputs" | "sent" => Value::list(Vec::new()),
-                    _ => {
-                        return Err(err(DataError::Unavailable(format!(
-                            "{source} has no field `{name}`"
-                        ))))
-                    }
+                    _ => return Err(missing(name)),
                 };
                 fields.push(v);
             }
@@ -214,8 +188,7 @@ pub(super) fn host_fact_answer(
             Ok(Some(v))
         }
         s if s == canvas_performance::SOURCE => {
-            canvas_performance::validate(plan, row.ty)
-                .map_err(|msg| err(DataError::Unavailable(msg)))?;
+            canvas_performance::validate(plan, row.ty).map_err(unavailable)?;
             let empty = BTreeMap::new();
             let v = surface_record::answer(plan, &empty, index).map_err(err)?;
             Ok(Some(v))

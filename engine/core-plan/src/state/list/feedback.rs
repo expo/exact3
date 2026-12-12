@@ -376,7 +376,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            next.offset = index.restore_anchor(&anchor, height)?;
+            next.offset = index.restore_anchor(&anchor, height, Some)?;
             next.port = Some((height, width, body));
             next.remeasure = false;
             Ok(())

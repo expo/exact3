@@ -23,28 +23,22 @@ pub(super) fn inline_non_compiled_body_uses(
     capture_callers: bool,
 ) -> Vec<SyntaxError> {
     let mut errors = Vec::new();
-    let targets: Vec<usize> = called
-        .components
-        .iter()
-        .enumerate()
-        .skip(1)
-        .filter(|(_, c)| {
-            compiled.contains(&c.name)
-                && !Node::walk(&c.view)
-                    .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. }))
-                && Node::walk(&c.view)
-                    .any(|n| matches!(n, Node::Use { name, .. } if !compiled.contains(name)))
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    for idx in targets {
-        let mut sub_file = called.clone();
-        // Drop root routes so `expand_prepared` does not inject a synthetic router slot into the
-        // body component's standalone expansion.
-        sub_file.routes = None;
-        sub_file.components[0] = called.components[idx].clone();
+    // Expand each body as the root without injecting the app's router slot.
+    let routes = called.routes.take();
+    for idx in 1..called.components.len() {
+        let c = &called.components[idx];
+        if !compiled.contains(&c.name)
+            || Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. }))
+            || !Node::walk(&c.view)
+                .any(|n| matches!(n, Node::Use { name, .. } if !compiled.contains(name)))
+        {
+            continue;
+        }
+        let body = c.clone();
+        let root = std::mem::replace(&mut called.components[0], body);
         let (mut sub_ex, mut sub_err) =
-            expand_prepared(&sub_file, capture_callers, false, Some(compiled), sites);
+            expand_prepared(called, capture_callers, false, Some(compiled), sites);
+        called.components[0] = root;
         let c = &mut called.components[idx];
         if sub_err.is_empty()
             && sub_ex.root.states.len() == c.states.len()
@@ -58,6 +52,7 @@ pub(super) fn inline_non_compiled_body_uses(
             errors.append(&mut sub_err);
         }
     }
+    called.routes = routes;
     for c in called.components.iter_mut().skip(1) {
         if compiled.contains(&c.name) {
             calls::hygiene(&mut c.actions, records);

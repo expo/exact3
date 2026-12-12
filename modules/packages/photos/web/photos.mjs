@@ -73,7 +73,6 @@ export function createPhotosSession({
   }
   const boundedMax = Math.min(maxCount, MAX_SCHEMA_SELECTION);
   let destroyed = false;
-  let activeInput = null;
   const objectUrls = new Set();
   const staged = [];
 
@@ -90,27 +89,24 @@ export function createPhotosSession({
   // Resolves with the files the user chose, or none on `cancel`; listeners leave on settle.
   const awaitSelection = (input) =>
     new Promise((resolve, reject) => {
-      const settle = () => {
+      const settle = (complete, value) => {
         input.removeEventListener("change", onChange);
         input.removeEventListener("cancel", onCancel);
         pending = null;
+        input.remove?.();
+        complete(value);
       };
-      const onChange = () => {
-        settle();
-        resolve(Array.from(input.files ?? []));
-      };
-      const onCancel = () => {
-        settle();
-        resolve([]);
-      };
-      pending = { settle, reject };
+      const onChange = () => settle(resolve, Array.from(input.files ?? []));
+      const onCancel = () => settle(resolve, []);
+      pending = (error) => settle(reject, error);
       input.addEventListener("change", onChange);
       input.addEventListener("cancel", onCancel);
       try {
-        input.click();
+        // Unlike click(), showPicker() reports a missing user gesture.
+        if (input.showPicker) input.showPicker();
+        else input.click();
       } catch (err) {
-        settle();
-        reject(err);
+        settle(reject, err);
       }
     });
 
@@ -129,7 +125,6 @@ export function createPhotosSession({
     input.type = "file";
     input.accept = accept;
     input.multiple = boundedMax > 1;
-    activeInput = input;
 
     const files = await awaitSelection(input);
     ensureAlive();
@@ -175,20 +170,12 @@ export function createPhotosSession({
 
   const destroy = () => {
     destroyed = true;
-    if (pending) {
-      const { settle, reject } = pending;
-      settle();
-      reject(new Error(`${PACKAGE_ID} session ${sessionId} is destroyed`));
-    }
+    pending?.(new Error(`${PACKAGE_ID} session ${sessionId} is destroyed`));
     for (const url of objectUrls) {
       revokeObjectURL(url);
     }
     objectUrls.clear();
     staged.length = 0;
-    if (activeInput && typeof activeInput.remove === "function") {
-      activeInput.remove();
-    }
-    activeInput = null;
   };
 
   return {

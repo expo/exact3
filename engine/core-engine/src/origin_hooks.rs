@@ -116,42 +116,30 @@ where
         }
     }
 
-    /// Snapshot root-relative laid-out border-box frames for mounted nodes carrying `id="..."`,
-    /// so `measure(id)` / `frame(id)` read the current scene's geometry during action dispatch.
+    /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
-        let (Some(projection), Some(session)) = (self.view.last.as_ref(), self.session.as_mut())
-        else {
+        use exact_core::scene_delta::StringProperty;
+        let (Some(view), Some(session)) = (&self.view.last, &mut self.session) else {
             return;
         };
-        let mut origins = alloc::collections::BTreeMap::new();
-        let mut frames = alloc::collections::BTreeMap::new();
+        if !session.needs_geometry(self.admitted.used()) {
+            return;
+        }
         let reader = session.reader();
-        for item in &projection.tables.items {
-            if let Some(slot) = self.view.numbers.resolve(&reader, item.node.node) {
-                if let Some(row) = reader.get(slot) {
-                    let parent = row
-                        .layout
-                        .and_then(|l| l.parent)
-                        .and_then(|p| origins.get(&p).copied())
-                        .unwrap_or((0.0, 0.0));
-                    let abs_x = parent.0 + item.node.x as f64;
-                    let abs_y = parent.1 + item.node.y as f64;
-                    origins.insert(slot, (abs_x, abs_y));
-                    if let Ok(Some(id)) = row
-                        .properties
-                        .owned(exact_core::scene_delta::StringProperty::Id)
-                    {
-                        if !id.is_empty() {
-                            frames.insert(
-                                id,
-                                [
-                                    abs_x,
-                                    abs_y,
-                                    item.node.width as f64,
-                                    item.node.height as f64,
-                                ],
-                            );
-                        }
+        let mut origins = std::collections::BTreeMap::new();
+        let mut frames = std::collections::BTreeMap::new();
+        for item in &view.tables.items {
+            let n = &item.node;
+            if let Some(row) = reader.resolve(n.node).and_then(|id| reader.get(id)) {
+                let parent = row.layout.and_then(|l| l.parent);
+                let (px, py) = parent
+                    .and_then(|p| origins.get(&p).copied())
+                    .unwrap_or_default();
+                let (x, y) = (px + n.x as f64, py + n.y as f64);
+                origins.insert(row.id, (x, y));
+                if let Ok(Some(id)) = row.properties.owned(StringProperty::Id) {
+                    if !id.is_empty() {
+                        frames.insert(id, [x, y, n.width as f64, n.height as f64]);
                     }
                 }
             }

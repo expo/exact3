@@ -4,6 +4,6 @@ component App:
   action snap(height: number, velocity: number):
     count = count + 1
   view:
-    column id="sheet" height=sheetPx transition="none" box-sizing="border-box":
-      column height=40 touch-action="none" heightDragFor="sheet" heightrelease=snap
+    column id="sheet" height=sheetPx box-sizing="border-box":
+      column height=40 heightDragFor="sheet" heightrelease=snap
       text `${count}` testId="count"

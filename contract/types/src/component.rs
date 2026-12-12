@@ -1324,7 +1324,7 @@ fn member_path(e: &Expr, name: &str) -> Option<String> {
 /// The first free name in `e` (not bound by a `let`, a `match` or an arrow
 /// inside it) that `hit` accepts, or the first name a call is made by that
 /// `calls` accepts, with where.
-fn first_free(
+pub(super) fn first_free(
     e: &Expr,
     calls: &dyn Fn(&str) -> bool,
     hit: &mut dyn FnMut(&str) -> bool,

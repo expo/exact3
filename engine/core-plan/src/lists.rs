@@ -225,6 +225,8 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
         let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
         let root_list = parent.is_none();
+        let flex_basis = |v: &Value| absolute(v) || zero(v);
+        let flex_padding = |v: &Value| absolute(v) || !window && zero(v);
         let refusal = match name {
             "top" | "right" | "bottom" | "left" if root_list && !every_value(p, &b, zero) => {
                 "list.root-inset"
@@ -250,10 +252,8 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             "margin_top" | "margin_bottom" if block && !every_value(p, &b, zero) => {
                 "list.collapsing-margin"
             }
-            "flex_basis" if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
-                "list.percentage-box"
-            }
-            "padding_left" | "padding_right" if horizontal && !every_value(p, &b, absolute) => {
+            "flex_basis" if flex && !every_value(p, &b, flex_basis) => "list.percentage-box",
+            "padding_left" | "padding_right" if horizontal && !every_value(p, &b, flex_padding) => {
                 "list.percentage-box"
             }
             n if n.starts_with("border_radius_") && !every_value(p, &b, absolute) => {
