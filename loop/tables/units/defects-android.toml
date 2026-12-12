@@ -1,5 +1,7 @@
 check = "cargo run --offline --quiet -p exact-loop --bin exact-loop -- defects --platform android"
-hourly_seconds = 90.0
+# The sum of its candidates' estimates: android-assistive-tree-defect and android-ime-composition-defect (90.0 s each).
+# Hourly derives the run deadline from the sum of its distinct candidates' effective phase allowances plus wrapper overhead.
+hourly_seconds = 180.0
 
 unavailable_exit = 77
 
@@ -8,12 +10,17 @@ platform = "macos"
 whole_tables = true
 cargo_inputs = true
 
+builds = "The candidates build and drive the Android hybrid APK on an attached Android emulator."
+
 requires = ["command -v adb"]
 
 paths = [
     "defects/defects.toml",
     "defects/witnesses.jsonl",
-    "loop/tables/units",
+    "loop",
+    "engine",
+    "scene",
+    "loader",
     "android",
 ]
 
