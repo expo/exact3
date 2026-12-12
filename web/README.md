@@ -1034,7 +1034,14 @@ A bound length can choose between finite string alternatives and interpolate
 them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
-A bound length admits at most 16 distinct numeric stops, including its initial value.
+The publisher keeps up to 16 distinct numeric stops for a bound length.
+Offsets, box dimensions, flex basis, flex factors and scale can also read
+continuous numbers. Offsets and scale allow negative values. Sizes and flex
+factors must be nonnegative. Each number must be finite.
+
+Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
+and columns accept up to 16 tracks in `px` or `fr`. Write the units in the
+template and interpolate only the numbers.
 
 The page publishes its initial lengths in markup. In an accepted turn the
 shared style writer assigns the `style` attribute once per node with at least

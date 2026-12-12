@@ -154,6 +154,7 @@ grow = [
   [36, "Carry keyboard records and commit scoped shortcut commands during dispatch (LLP 1172.011)."],
   [83, "Observe element border boxes and resolve frame and measure within keyed rows (LLP 1172.011)."],
   [78, "Deliver pointer samples and retain the pressed row through capture (LLP 1172.011)."],
+  [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
 ]
 
 [[piece]]
