@@ -539,8 +539,8 @@ impl<V: crate::ViewStorage> Session<V> {
     #[inline(always)]
     pub fn device(&mut self, event: DeviceEvent) -> Result<(), Refusal> {
         match event {
-            DeviceEvent::Motion(v) => self.travel::<false>(v, 1.0),
-            DeviceEvent::Wheel(v) => self.travel::<true>(v, 1.0),
+            DeviceEvent::Motion(v) => self.travel::<false, false>(v, 1.0),
+            DeviceEvent::Wheel(v) => self.travel::<true, false>(v, 1.0),
             event => self.control(event),
         }
     }
@@ -548,15 +548,28 @@ impl<V: crate::ViewStorage> Session<V> {
     /// Admits physical wheel displacement against one line's distance. Refuses
     /// nonfinite travel and a nonpositive or nonfinite distance while captured.
     pub fn wheel_pixels(&mut self, delta: [f64; 2], distance: f64) -> Result<(), Refusal> {
-        self.travel::<true>(delta, distance)
+        self.travel::<true, false>(delta, distance)
     }
 
-    fn travel<const WHEEL: bool>(&mut self, delta: [f64; 2], distance: f64) -> Result<(), Refusal> {
+    /// Adds a host control's rightward and downward displacement to the
+    /// PointerMotion binding for this tick. It grants no mouse capture.
+    pub fn virtual_motion(&mut self, delta: [f64; 2]) -> Result<(), Refusal> {
+        self.travel::<false, true>(delta, 1.0)
+    }
+
+    fn travel<const WHEEL: bool, const VIRTUAL: bool>(
+        &mut self,
+        delta: [f64; 2],
+        distance: f64,
+    ) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
             s.run_resume_before_input()?;
-            if !s.supplied && !s.sim_mut().is_paused() && s.rules()?.locked {
+            if !s.supplied && !s.sim_mut().is_paused() {
                 let rules = s.rules()?;
+                if !(rules.locked || VIRTUAL && rules.focused && rules.wants_pointer) {
+                    return Ok(());
+                }
                 if WHEEL {
                     if !rules.wheel {
                         return Err(wheel_unavailable());

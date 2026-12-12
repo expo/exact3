@@ -1135,6 +1135,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [10, "Admit virtual motion into the tick sum without granting mouse capture (LLP 1183.008 F5)."],
 ]
 
 [[piece]]
