@@ -405,6 +405,7 @@ grow = [
   [27, "Retry refused controller departures and focus gains and suspend hidden UIKit views (LLP 1226.002 D3)."],
   [82, "Preserve timed gamepad button edges for each Apple view and share the profile subscription (LLP 1226.002 D3)."],
   [16, "Order button edges before physical departures and reconcile button levels only on activation or overflow (LLP 1226.002 D3)."],
+  [3, "Capture gamepad buttons while a view waits for focus (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

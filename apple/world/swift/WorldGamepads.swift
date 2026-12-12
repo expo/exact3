@@ -96,10 +96,11 @@ final class WorldGamepads {
     // Retain a refused leave until the mount has room. A reconnect gets a
     // fresh id so that retry can never release the replacement's controls.
     pads.removeAll { pad in
+      guard !needsFocus else { return false }
       guard pad.controller != nil else {
         return pad.flushButtons(handle) && exact_world_gamepad_left(handle, pad.id, pad.leftAt)
       }
-      if !needsFocus { pad.sendChanges(handle, now) }
+      pad.sendChanges(handle, now)
       return false
     }
     // A visible world can still tick after losing key-window focus. Keep
@@ -128,7 +129,7 @@ final class WorldGamepads {
     private var queued: [(UInt8, Bool, TimeInterval)] = []
     private var readLevels = true
     private var sampled: TimeInterval?
-    private var activated: TimeInterval = 0
+    private let activated = ProcessInfo.processInfo.systemUptime
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32) {
       self.controller = controller
@@ -141,6 +142,15 @@ final class WorldGamepads {
         pad.buttonOptions, pad.buttonMenu, pad.leftThumbstickButton, pad.rightThumbstickButton,
         pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
       ]
+      edges = ButtonEdges.listen(self)
+      readButtons(activated)
+    }
+
+    private func readButtons(_ at: TimeInterval) {
+      readLevels = false
+      for (i, input) in buttons.enumerated() {
+        button(UInt8(i), down: input?.isPressed == true, at: at)
+      }
     }
 
     func button(_ index: UInt8, down: Bool, at: TimeInterval) {
@@ -174,20 +184,13 @@ final class WorldGamepads {
     }
 
     func sendChanges(_ handle: OpaquePointer, _ now: TimeInterval) {
-      if edges == nil {
-        activated = now
-        edges = ButtonEdges.listen(self)
-      }
       let stamp = profile.lastEventTimestamp
       let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
       guard flushButtons(handle) else { return }
       // Read levels only on activation or overflow. Between those points
       // callbacks own every edge, including ones still on the device queue.
       if readLevels {
-        readLevels = false
-        for (i, button) in buttons.enumerated() {
-          self.button(UInt8(i), down: button?.isPressed == true, at: at)
-        }
+        readButtons(at)
         guard flushButtons(handle) else { return }
       }
       guard stamp == 0 || stamp != sampled else { return }

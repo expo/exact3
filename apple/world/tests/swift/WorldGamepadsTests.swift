@@ -166,15 +166,23 @@ struct WorldGamepadsTests {
     first.refuseFocus = true
     observer!.setActive(true) { [b] }
     precondition(first.calls == calls)
+    let tapsBeforeRetry = outside.count
+    shoulder.setValue(1)
+    shoulder.setValue(0)
+    until { outside.count == tapsBeforeRetry + 2 }
+    observer!.sample()
+    precondition(first.calls == calls)
     first.refuseFocus = false
-    until { first.focused && first.buttons.values.contains([3]) }
+    observer!.sample()
+    precondition(first.focused && first.buttons.values.contains([3]))
+    precondition(first.taps == [true, false, true, false])
     precondition(first.buttons.count == 1)
     let released = { [weak observer] in observer == nil }
     observer = nil
     precondition(released())
     shoulder.setValue(1)
-    until { second.taps.count == 3 }
-    precondition(first.taps == [true, false])
+    until { second.taps.count == 5 }
+    precondition(first.taps == [true, false, true, false])
     var replacement = false
     shoulder.pressedChangedHandler = { _, _, _ in replacement = true }
     center.post(name: .GCControllerDidDisconnect, object: b)
@@ -193,6 +201,6 @@ struct WorldGamepadsTests {
     center.post(name: .GCControllerDidDisconnect, object: pad)
     second.full = false
     until { second.departures.count == 3 }
-    precondition(second.taps == [true, false, true, true, false])
+    precondition(second.taps == [true, false, true, false, true, true, false])
   }
 }
