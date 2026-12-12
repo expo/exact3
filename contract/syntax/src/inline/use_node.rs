@@ -827,7 +827,10 @@ fn share_instance_props(
         .chain(&c.injects)
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
-        .filter(|p| !reads_clock(&child_subst[&p.name], ctx.file, &mut BTreeSet::new()))
+        .filter(|p| {
+            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
+            !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
+        })
         .map(|p| p.name.clone())
         .collect();
     if shared.is_empty() {
@@ -871,28 +874,41 @@ fn computed(mut e: &Expr) -> bool {
     )
 }
 
-fn reads_clock(root: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
-    let mut stack = vec![root];
-    while let Some(e) = stack.pop() {
-        match e {
-            Expr::Call(name, _, _) if name == "performanceNow" => return true,
-            Expr::Call(name, _, _) => {
-                if seen.insert(format!("fn:{name}")) {
-                    if let Some(f) = file.fns.iter().find(|f| &f.name == name) {
-                        stack.push(&f.body);
-                    }
-                }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Reader<'a> {
+    Call(&'a str),
+    Derive(&'a str),
+}
+
+fn reads(e: &Expr) -> impl Iterator<Item = Reader<'_>> {
+    e.walk().filter_map(|e| match e {
+        Expr::Call(name, _, _) => Some(Reader::Call(name)),
+        Expr::Ident(name, _) => Some(Reader::Derive(name)),
+        _ => None,
+    })
+}
+
+/// Follow dependencies from the clock to its readers once per expansion.
+fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
+    use Reader::{Call, Derive};
+    let fns = file.fns.iter().map(|f| (Call(&f.name), &f.body));
+    let derives = &file.components[0].derives;
+    let mut declared = BTreeSet::new();
+    let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (name, expr) in fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr))) {
+        if declared.insert(name) {
+            for read in reads(expr) {
+                users.entry(read).or_default().push(name);
             }
-            Expr::Ident(name, _) if seen.insert(format!("derive:{name}")) => {
-                if let Some(d) = file.components[0].derives.iter().find(|d| &d.name == name) {
-                    stack.push(&d.expr);
-                }
-            }
-            _ => {}
         }
-        stack.extend(e.operands());
     }
-    false
+    let mut readers = BTreeSet::new();
+    let mut pending = vec![Call("performanceNow")];
+    while let Some(name) = pending.pop() {
+        readers.insert(name);
+        pending.extend(users.remove(&name).unwrap_or_default());
+    }
+    readers
 }
 
 /// Sharing stays within one binding, and so within one evaluation: the plan
