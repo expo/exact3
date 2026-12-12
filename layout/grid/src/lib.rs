@@ -387,30 +387,13 @@ impl GridFrame {
             (offset + i64::from(parent.start[axis].raw()), width)
         });
         let child = ctx.tree.style(item.node);
-        let calc = ctx.tree.calc_table();
-        let mut geometry = ItemGeometry::new(
+        ItemGeometry::new(
             (parent, ctx.tree.style(ctx.node)),
             (child, ctx.tree.has_measured_leaf(item.node)),
             areas,
             measure,
-            calc,
-        )?;
-        // CSS Grid 2 §11.5 excludes items whose size depends on the
-        // intrinsic track their baseline group would grow.
-        if !measure && child.writing.mode.is_vertical() && depends_on_inline_track(child, calc) {
-            let axis = usize::from(!parent.writing.mode.is_vertical());
-            let tracks = self.axes[axis].as_ref().unwrap();
-            if tracks.contribution_need(&self.range(item, axis)) != sizing::ContributionNeed::None {
-                let fallback = match geometry.align[axis] {
-                    AlignSelf::Baseline => AlignSelf::Start,
-                    AlignSelf::LastBaseline => AlignSelf::End,
-                    _ => return Ok(geometry),
-                };
-                geometry.align[axis] = fallback;
-                geometry.safe[axis] = true;
-            }
-        }
-        Ok(geometry)
+            ctx.tree.calc_table(),
+        )
     }
 
     #[inline(never)]
@@ -754,9 +737,15 @@ impl GridFrame {
                 let last = align == AlignSelf::LastBaseline;
                 // Orthogonal items answer an intrinsic inline question, so
                 // their clamped border box supplies the horizontal baseline.
-                let contribution = if orthogonal {
-                    (!parent.writing.mode.is_vertical() && !depends_on_inline_track(style, calc))
-                        .then_some((max_content, max_content))
+                let lines = measured_baseline
+                    .map(|(_, lines)| lines)
+                    .unwrap_or_default();
+                let contribution = if !parent.writing.mode.is_vertical()
+                    && cyclic_baseline(style, lines, last, calc)
+                {
+                    None
+                } else if orthogonal {
+                    (!parent.writing.mode.is_vertical()).then_some((max_content, max_content))
                 } else {
                     measured_baseline.map(|(size, lines)| {
                         let line = lines.for_alignment(last);
@@ -961,7 +950,7 @@ impl GridFrame {
         &mut self,
         ctx: &StepContext<'_>,
         index: usize,
-        geometry: ItemGeometry,
+        mut geometry: ItemGeometry,
         id: FragmentId,
         already_retained: bool,
     ) {
@@ -970,6 +959,29 @@ impl GridFrame {
         let (size, lines) = ctx
             .arena
             .with(id, |f| (logical_size(parent.writing, f.size), f.baselines));
+        let axis = usize::from(!parent.writing.mode.is_vertical());
+        let align = geometry.align[axis];
+        let last = align == AlignSelf::LastBaseline;
+        if (last || align == AlignSelf::Baseline)
+            && cyclic_baseline(
+                ctx.tree.style(item.node),
+                lines,
+                last,
+                ctx.tree.calc_table(),
+            )
+            && self.axes[axis]
+                .as_ref()
+                .unwrap()
+                .contribution_need(&self.range(item, axis))
+                != sizing::ContributionNeed::None
+        {
+            geometry.align[axis] = if last {
+                AlignSelf::End
+            } else {
+                AlignSelf::Start
+            };
+            geometry.safe[axis] = true;
+        }
         for (axis, sz) in size.into_iter().enumerate() {
             let Some((b, use_end)) = geometry.baseline(parent.writing, axis, sz, lines) else {
                 continue;

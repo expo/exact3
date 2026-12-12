@@ -728,3 +728,22 @@ fn seeded_grid_horizontal_baseline_sizes_auto_rows_and_excludes_cycles() {
         admit(&page, CHECK);
     }
 }
+
+#[test]
+fn synthesized_grid_baselines_depend_on_the_physical_height() {
+    for (align, height, row, top) in [
+        ("first", "50%", "auto", 0),
+        ("first", "0;min-height:50%", "auto", 0),
+        ("first", "50%;max-height:50%", "auto", 0),
+        ("last", "200%", "auto", 0),
+        ("first", "50%", "100px", 50),
+    ] {
+        let page = format!(
+            r#"<div id="t" data-expected-height="100"
+            style="display:grid;position:relative;grid-template-columns:150px 150px;grid-template-rows:{row};align-items:{align} baseline">
+            <div style="writing-mode:vertical-rl;height:100px"></div>
+            <div style="height:{height}" data-offset-y="{top}"></div></div>"#
+        );
+        admit(&page, CHECK);
+    }
+}

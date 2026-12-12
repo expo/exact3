@@ -322,10 +322,20 @@ impl BoxGeometry {
     }
 }
 
-pub(crate) fn depends_on_inline_track(style: &BoxStyle, calc: &CalcTable) -> bool {
-    style.size[0].reads_basis(calc)
-        || style.min_size[0].reads_basis(calc)
-        || style.max_size[0].reads_basis(calc)
+// CSS Grid 2 §11.5 excludes a synthesized horizontal baseline if
+// the height of the border box depends on the track it would grow.
+pub(crate) fn cyclic_baseline(
+    style: &BoxStyle,
+    lines: Baselines,
+    last: bool,
+    calc: &CalcTable,
+) -> bool {
+    let vertical = style.writing.mode.is_vertical();
+    let height = usize::from(!vertical);
+    (vertical || lines.for_alignment(last).is_none())
+        && [style.size, style.min_size, style.max_size]
+            .iter()
+            .any(|size| size[height].reads_basis(calc))
 }
 
 pub(crate) fn item_alignment(

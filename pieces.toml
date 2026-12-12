@@ -1447,6 +1447,7 @@ grow = [
   [4, "Admit Tier-2 synthetic inline spans inside compound ButtonFrame labels in layout/block/src/button_scope.rs (Wave 6h macOS dogfood)."],
   [32, "Share horizontal flex and grid baselines across writing modes and size grid rows by baseline group."],
   [7, "Exclude percentage-dependent inline bounds from grid baseline sharing and keep overflow on the safe edge (LLP 1186.000 S6.8)."],
+  [22, "Resolve percentage-dependent synthesized baselines on the physical height axis (LLP 1186.000 S6.8)."],
 ]
 
 [[piece]]
