@@ -68,6 +68,33 @@ pub(super) struct State {
     registered: bool,
 }
 
+impl State {
+    fn model_index(&self, look: &ModelLook) -> usize {
+        let i = self
+            .models
+            .binary_search_by_key(&look.model.0, |m| m.entry.handle)
+            .expect("M-absent: declare the model in assets");
+        let Cells::Grid([_, materials]) = self.models[i].entry.cells else {
+            unreachable!()
+        };
+        assert!(
+            look.material < materials,
+            "M-material: name a material index in the model"
+        );
+        let unit = |f: f32| (0.0..=1.0).contains(&f);
+        assert!(
+            look.base.is_none_or(|rgba| rgba.iter().copied().all(unit))
+                && look.metallic.is_none_or(unit)
+                && look.roughness.is_none_or(unit)
+                && look
+                    .emissive
+                    .is_none_or(|rgb| rgb.iter().all(|f| (0.0..60000.0).contains(f))),
+            "M-factor: give finite base, metallic and roughness in 0..1 and emission in 0..60000"
+        );
+        i
+    }
+}
+
 pub trait Motion {
     fn sockets(&self) -> bool;
     fn admit(
@@ -693,34 +720,7 @@ fn sync_parts<const CULL: bool>(
         let own = had
             .filter(|h| h.words[1] & OWN != 0)
             .and_then(|h| h.payload);
-        let next = look.map(|look| {
-            let i = s
-                .models
-                .binary_search_by_key(&look.model.0, |m| m.entry.handle)
-                .expect("M-absent: declare the model in assets");
-            let Cells::Grid([_, materials]) = s.models[i].entry.cells else {
-                unreachable!()
-            };
-            assert!(
-                look.material < materials,
-                "M-material: name a material index in the model"
-            );
-            assert!(
-                look.base
-                    .into_iter()
-                    .flatten()
-                    .chain(look.metallic)
-                    .chain(look.roughness)
-                    .all(|f| (0.0..=1.0).contains(&f))
-                    && look
-                        .emissive
-                        .into_iter()
-                        .flatten()
-                        .all(|f| f.is_finite() && (0.0..60000.0).contains(&f)),
-                "M-factor: give finite base, metallic and roughness in 0..1 and emission in 0..60000"
-            );
-            i
-        });
+        let next = look.map(|look| s.model_index(look));
         let previous = had.map(|h| (h.words[1] & SHAPE) as usize);
         if let Some(i) = previous.filter(|i| Some(*i) != next) {
             for part in 0..s.models[i].payloads.len() {
@@ -731,18 +731,18 @@ fn sync_parts<const CULL: bool>(
         // until its owner's look changes, and not drawn once the model is.
         let stands = look
             .zip(next)
-            .and_then(|(l, i)| l.stand_in.clone().filter(|_| !s.models[i].ready));
+            .and_then(|(l, i)| l.stand_in.as_ref().filter(|_| !s.models[i].ready));
         if stands.is_some() || out.record(owner, stand_part).is_some() {
             let i = next.unwrap_or(0);
             assert!(
-                i < 1 << 16 && stands.as_ref().is_none_or(|solid| solid.shape.0 < 256),
+                i < 1 << 16 && stands.is_none_or(|solid| solid.shape.0 < 256),
                 "M-stand: a stand-in names shape {:?} of model {i}: give one of the first 256 shapes, under 65,536 models",
-                stands.as_ref().map(|solid| solid.shape.0)
+                stands.map(|solid| solid.shape.0)
             );
             let no_cast = look.is_some_and(|l| !l.casts_shadows());
             stand.push((
                 owner.clone(),
-                stands.clone(),
+                stands.cloned(),
                 (STAND | (NO_CAST * u64::from(no_cast))) << 56 | (i as u64) << 40,
             ));
         }
