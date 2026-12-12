@@ -20,6 +20,7 @@ exact-static-web = { path = "../web" }
 exact-toolchain = { path = "../toolchain" }
 exact-toolchain-api = { path = "../toolchain/api" }
 exact-diag = { path = "../diag" }
+exact-location = { path = "../location" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
 exact-session = { path = "../session" }

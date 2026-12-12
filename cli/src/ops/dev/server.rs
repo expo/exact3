@@ -23,10 +23,13 @@ const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct RouteRow {
+    #[serde(alias = "url")]
     pub pattern: String,
-    pub document: String,
+    pub document: Option<String>,
+    #[serde(default)]
+    param_map: String,
     pub status: Option<u16>,
     pub redirect: Option<String>,
 }
@@ -260,35 +263,16 @@ fn read_routes(dir: &Path) -> Vec<RouteRow> {
     match value {
         serde_json::Value::Array(items) => items
             .into_iter()
-            .filter_map(|item| {
-                let pattern = item
-                    .get("pattern")
-                    .or_else(|| item.get("url"))
-                    .and_then(|v| v.as_str())?
-                    .to_string();
-                let document = item.get("document")?.as_str()?.to_string();
-                let status = item
-                    .get("status")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|n| u16::try_from(n).ok());
-                let redirect = item
-                    .get("redirect")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string);
-                Some(RouteRow {
-                    pattern,
-                    document,
-                    status,
-                    redirect,
-                })
-            })
+            .filter_map(|item| serde_json::from_value::<RouteRow>(item).ok())
+            .filter(|row| row.document.is_some() || row.redirect.is_some())
             .collect(),
         serde_json::Value::Object(map) => map
             .into_iter()
             .filter_map(|(pattern, doc)| {
                 Some(RouteRow {
                     pattern,
-                    document: doc.as_str()?.to_string(),
+                    document: Some(doc.as_str()?.to_string()),
+                    param_map: String::new(),
                     status: None,
                     redirect: None,
                 })
@@ -604,7 +588,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &RwLock<ActiveStat
         return;
     };
 
-    match resolve_request(dir, &state.routes, path) {
+    match resolve_request(dir, &state.routes, &raw_target) {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 write_response(
@@ -663,59 +647,63 @@ enum Resolved {
     },
 }
 
-fn resolve_request(dir: &Path, routes: &[RouteRow], raw_path: &str) -> Resolved {
-    // 1. Check routes.json exact redirects & patterns first for canonical handling.
-    if let Some(row) = match_route(routes, raw_path) {
-        if let Some(ref target) = row.redirect {
-            return Resolved::Redirect {
-                status: row.status.unwrap_or(308),
-                location: target.clone(),
-            };
-        }
-        if let Some((file, body)) = read_confined_file(dir, &row.document) {
-            return Resolved::File {
-                status: row.status.unwrap_or(200),
-                content_type: content_type_for(&file),
-                body,
-            };
-        }
-    }
-
-    // 2. Direct static asset under `dir`.
-    let trimmed = raw_path.trim_start_matches('/');
-    let rel = if trimmed.is_empty() {
-        "index.html".to_string()
-    } else {
-        trimmed.to_string()
+fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolved {
+    let raw_path = raw_target.split('?').next().unwrap_or("/");
+    let file = |name: &str, status| {
+        read_confined_file(dir, name).map(|(path, body)| Resolved::File {
+            status,
+            content_type: content_type_for(&path),
+            body,
+        })
     };
-    if let Some((file, body)) = read_confined_file(dir, &rel) {
-        return Resolved::File {
-            status: 200,
-            content_type: content_type_for(&file),
-            body,
-        };
+    if let Some(row) = match_route(routes, raw_path) {
+        if let Some(target) = &row.redirect {
+            if let Some(location) = row.location(raw_target, target) {
+                return Resolved::Redirect {
+                    status: row.status.unwrap_or(308),
+                    location,
+                };
+            }
+        } else if let Some(response) = row
+            .document
+            .as_ref()
+            .and_then(|doc| file(doc, row.status.unwrap_or(200)))
+        {
+            return response;
+        }
     }
-    let nested_rel = format!("{}/index.html", rel.trim_end_matches('/'));
-    if let Some((_, body)) = read_confined_file(dir, &nested_rel) {
-        return Resolved::File {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            body,
-        };
-    }
-
-    // 3. Dedicated 404.html when present, else plain 404.
-    if let Some((_, body)) = read_confined_file(dir, "404.html") {
-        return Resolved::File {
+    let path = raw_path.trim_start_matches('/');
+    let rel = if path.is_empty() { "index.html" } else { path };
+    file(rel, 200)
+        .or_else(|| file(&format!("{}/index.html", rel.trim_end_matches('/')), 200))
+        .or_else(|| file("404.html", 404))
+        .unwrap_or_else(|| Resolved::File {
             status: 404,
             content_type: "text/html; charset=utf-8",
-            body,
+            body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
+        })
+}
+
+impl RouteRow {
+    fn location(&self, raw: &str, target: &str) -> Option<String> {
+        // Escaped literal aliases name a document and already have a final URL.
+        if self.document.is_some() {
+            return Some(target.to_owned());
+        }
+        let map: Vec<_> = self
+            .param_map
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .collect();
+        let rule = exact_location::Redirect {
+            from_pattern: &self.pattern,
+            to_route: target,
+            param_map: &map,
+            status: self.status.unwrap_or(308),
         };
-    }
-    Resolved::File {
-        status: 404,
-        content_type: "text/html; charset=utf-8",
-        body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
+        let (url, status) =
+            exact_location::RedirectTable::rewrite(&[rule], raw, |_| Ok(target)).ok()?;
+        status.map(|_| url)
     }
 }
 
@@ -724,26 +712,15 @@ pub fn match_route<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRo
     if let Some(exact) = routes.iter().find(|r| r.pattern == path) {
         return Some(exact);
     }
-    let req_parts: Vec<&str> = path
-        .trim_matches('/')
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .collect();
+    fn parts(path: &str) -> impl Iterator<Item = &str> {
+        path.split('/').filter(|s| !s.is_empty())
+    }
     routes.iter().find(|row| {
-        if !row.pattern.contains(':') {
-            return false;
-        }
-        let pat_parts: Vec<&str> = row
-            .pattern
-            .trim_matches('/')
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .collect();
-        pat_parts.len() == req_parts.len()
-            && pat_parts
-                .iter()
-                .zip(&req_parts)
-                .all(|(p, r)| p.starts_with(':') || p == r)
+        let mut request = parts(path);
+        row.pattern.contains(':')
+            && parts(&row.pattern)
+                .all(|p| request.next().is_some_and(|r| p.starts_with(':') || p == r))
+            && request.next().is_none()
     })
 }
 
@@ -851,6 +828,9 @@ fn content_type_for(path: &Path) -> &'static str {
 fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        301 => "Moved Permanently",
+        302 => "Found",
+        307 => "Temporary Redirect",
         308 => "Permanent Redirect",
         400 => "Bad Request",
         403 => "Forbidden",
