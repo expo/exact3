@@ -356,7 +356,9 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         r#"        let mut r = Reader::new(&self.code);
         let mut whole = true;
         let mut code_strings = Vec::new();
+        let mut starts = vec![false; self.code.len()];
         'code: while !r.is_empty() {
+            starts[r.position()] = true;
             let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
                 whole = false;
                 break;
@@ -386,6 +388,13 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
                 }
             }
         }
+        // Validation frames each body separately. A body starting inside an
+        // operand can read a string that the pooled scan did not see.
+        self.each_code(&mut |c| {
+            if c.len != 0 && starts.get(c.offset as usize) != Some(&true) {
+                whole = false;
+            }
+        });
 "#,
     );
     let _ = writeln!(

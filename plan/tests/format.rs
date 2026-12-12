@@ -100,6 +100,30 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
 }
 
 #[test]
+fn design_edits_cannot_replace_a_string_in_an_overlapping_body() {
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::String);
+    let code = b.constant(&Value::str("#112233"));
+    b.derive("label", ty, code);
+    b.theme_entry("ink", "", "#112233");
+    let mut plan = b.finish().unwrap();
+    // The pooled scan sees one number. The derive starts inside its operand.
+    let body = plan.code(code).to_vec();
+    assert_eq!(body.len(), 6);
+    let mut pool = vec![Opcode::Number as u8];
+    pool.extend(body);
+    pool.extend([0, 0]);
+    *plan.code.to_mut() = pool;
+    plan.derives[0].body.offset = 1;
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let mut edited = plan.clone();
+    edited
+        .strings
+        .set(plan.theme[0].value.0 as usize, "#445566");
+    assert!(plan.with_design(edited).is_none());
+}
+
+#[test]
 fn design_edits_keep_the_live_programs_string_ids() {
     let build = |words: [&str; 2], colour: &str, slices: &[&str]| {
         let mut b = PlanBuilder::new(0, 0);
