@@ -14,8 +14,8 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 mod session;
 pub use driver::{
-    DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutRefusalKey,
-    LayoutRetirement, OwnerBlock, ScrollBounds,
+    DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
+    LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
 };
 pub(crate) use session::LayoutLinks;
 pub use session::SessionInputs;
@@ -312,6 +312,8 @@ pub struct Extended {
     /// The scroll port and extent the solver settled, from which a host's clip is built;
     /// `None` where the box is its own port.
     pub scroll: Option<ScrollBounds>,
+    #[cfg(exact_native)]
+    pub field_insets: [i32; 4],
     pub typography: crate::style_ir::TypographyRows,
     pub interactive: Option<bool>,
     /// Native decoration propagated through ancestors, kept beside the authored wire row.
@@ -325,6 +327,10 @@ impl Extended {
     pub(crate) fn has_extra(&self) -> bool {
         #[cfg(exact_typography)]
         if self.decoration != 0 {
+            return true;
+        }
+        #[cfg(exact_native)]
+        if self.field_insets != [0; 4] {
             return true;
         }
         self.snap != 0
@@ -465,7 +471,7 @@ pub(crate) struct LayoutRow {
     content_baseline: u32,
     rect: Rect,
     baseline: i32,
-    scroll: Option<ScrollBounds>,
+    interior: Option<LayoutInterior>,
     participates: bool,
 }
 /// A box before its first style: what a mount is given.
@@ -513,7 +519,15 @@ impl LayoutRow {
     fn extended(&self, borders: Option<BorderReader>) -> Option<Extended> {
         let e = Extended {
             border: borders.map_or_else(Default::default, |read| read(&self.style.get())),
-            scroll: self.scroll,
+            #[cfg(exact_native)]
+            field_insets: match self.interior {
+                Some(LayoutInterior::FieldInsets(edges)) => edges,
+                _ => [0; 4],
+            },
+            scroll: match self.interior {
+                Some(LayoutInterior::Scroll(bounds)) => Some(bounds),
+                _ => None,
+            },
             typography: self.style.get().typography(),
             interactive: self.style.get().interactive(),
             #[cfg(exact_typography)]
@@ -883,7 +897,7 @@ impl LayoutSeam {
             content_baseline: 0,
             rect: Rect::default(),
             baseline: 0,
-            scroll: None,
+            interior: None,
             participates: false,
         };
         self.rows.insert(id, row)?;
@@ -1293,7 +1307,7 @@ impl LayoutSeam {
         if cur.rect == delta.rect
             && cur.baseline == delta.baseline
             && cur.participates == delta.participates
-            && cur.scroll == delta.scroll
+            && cur.interior == delta.interior
             && first_line
         {
             return Ok(());
@@ -1309,7 +1323,7 @@ impl LayoutSeam {
         r.rect = delta.rect;
         r.baseline = delta.baseline;
         r.participates = delta.participates;
-        r.scroll = delta.scroll;
+        r.interior = delta.interior;
         #[cfg(exact_typography)]
         {
             r.content_baseline = points(delta.first_line).to_bits();

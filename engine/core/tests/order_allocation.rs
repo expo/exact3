@@ -399,7 +399,7 @@ impl Fixed {
                     baseline: height,
                     first_line: 0,
                     participates: true,
-                    scroll: None,
+                    interior: None,
                 })?;
             }
             self.staged.sent[at] = held;

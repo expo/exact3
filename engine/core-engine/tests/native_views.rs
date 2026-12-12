@@ -269,3 +269,52 @@ fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generatio
         .expect("updated status text");
     assert_eq!(loaded_text, "loaded");
 }
+
+#[test]
+fn field_insets_follow_the_content_box_through_restyle() {
+    let manifest = r#"{"name":"Fields","app":{"id":"org.example.fields","name":"Fields"}}"#;
+    let plan = compile_app(
+        manifest,
+        include_str!("../../../apps/apple-fields/app.contract"),
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Ios,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+    let mut find = |name: &str| match engine
+        .sync(Question::Find {
+            test_id: name.into(),
+        })
+        .unwrap()
+    {
+        Answered::Node(Some(id)) => id,
+        _ => panic!("missing {name}"),
+    };
+    let field = find("name");
+    let advance = find("advance");
+    for (i, expected) in [Some([14.; 4]), Some([3., 7., 5., 19.]), None]
+        .into_iter()
+        .enumerate()
+    {
+        if i != 0 {
+            assert_eq!(engine.post(Event::Press { node: advance }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut snapshot);
+        }
+        let row = snapshot.row::<exact_scene::FieldInsets>(field);
+        assert_eq!(
+            row.map(|(r, _)| [r.top, r.right, r.bottom, r.left]),
+            expected
+        );
+    }
+}

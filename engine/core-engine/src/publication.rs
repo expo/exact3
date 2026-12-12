@@ -800,6 +800,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
             let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
             crate::native::field(sides, node, kind, site, control, row, linked)?;
+            if let Some(edges) = extended.map(|e| e.field_insets).filter(|e| *e != [0; 4]) {
+                let [top, right, bottom, left] = edges.map(|v| v as f32 / 64.0);
+                side(
+                    sides,
+                    exact_scene::FieldInsets::new(node, top, right, bottom, left),
+                );
+            }
             if let Some(tables) = linked {
                 if let Some(viewport) = tables.viewport {
                     viewport(&row.properties, node, sides)?;
