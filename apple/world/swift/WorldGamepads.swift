@@ -198,6 +198,8 @@ final class WorldGamepads {
       let stream: Stream
       let start: TimeInterval
       var at = ProcessInfo.processInfo.systemUptime
+      var before: UInt32 = 0
+      var first: [UInt8: TimeInterval] = [:]
       var unseen: UInt32 = 0
       var uncertain: UInt32 = 0
       var mask: UInt32 { unseen | uncertain }
@@ -352,6 +354,7 @@ final class WorldGamepads {
     fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
       guard accepting else { return }
       if transfers.isEmpty { parity = captured }
+      move.before = actual
       move.unseen = parity ^ actual
       assignments.append(move)
       transfers.append(move)
@@ -375,9 +378,11 @@ final class WorldGamepads {
         transfers.removeAll { $0 === move }
         return
       }
-      // A new discrepancy between notifications can belong to either
-      // queue. Leave earlier discrepancies for their callbacks to resolve.
-      move.uncertain |= (parity ^ actual) & ~move.unseen
+      // A change between notifications can belong to either queue.
+      // The first callback after the move settles which one.
+      var unresolved = (parity ^ actual) & ~move.unseen
+      for index in move.first.keys { unresolved &= ~(1 << index) }
+      move.uncertain |= unresolved
     }
 
     func listen(_ index: UInt8, to source: Source) {
@@ -404,17 +409,16 @@ final class WorldGamepads {
           guard let start, down || latest[index] != nil else { return }
           stamp = start
         } else {
+          stamp = clock.record(at, on: queue, input: self)
           if source == nil {
             // An external handler owns this button. Its polled level
             // cannot depend on our former queue draining.
             for move in transfers {
+              move.first[index] = stamp.at
               move.unseen &= ~bit
               move.uncertain &= ~bit
             }
-          } else if down == (captured & bit != 0) {
-            assignments.last?.uncertain |= bit
           }
-          stamp = clock.record(at, on: queue, input: self)
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
@@ -424,9 +428,22 @@ final class WorldGamepads {
           parity = (parity & ~bit) | (captured & bit)
         } else {
           parity ^= bit
-          // A late callback changes the comparison at every later
-          // assignment. Its own queue still waits for its marker.
-          for move in transfers where stamp.at <= move.start { move.unseen ^= bit }
+          for move in transfers {
+            if stamp.at <= move.start {
+              move.unseen ^= bit
+            } else if !move.confirmed {
+              move.before = (move.before & ~bit) | (captured & bit)
+            } else if stamp.at > move.at, stamp.at < move.first[index, default: .infinity] {
+              // A repeated level implies an intervening change on the
+              // old queue. A nested move can deliver an earlier edge later.
+              move.first[index] = stamp.at
+              if down == (move.before & bit != 0) {
+                move.uncertain |= bit
+              } else {
+                move.uncertain &= ~bit
+              }
+            }
+          }
         }
         enqueue(index, down, stamp)
       }

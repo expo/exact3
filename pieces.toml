@@ -442,6 +442,7 @@ grow = [
   [8, "Mark a controller’s departure before a nested setter can return to the same queue (LLP 1226.002 D3)."],
   [4, "Reconcile button levels when a controller setter finishes after its queue marker (LLP 1226.002 D3)."],
   [6, "Count button transitions across nested controller queue changes (LLP 1226.002 D3)."],
+  [17, "Use the earliest transition after a controller queue change to resolve a pending button level (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

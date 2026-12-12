@@ -822,6 +822,41 @@ struct WorldGamepadsTests {
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
   }
 
+  @MainActor static func idleOuterQueue(repress: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let idle = DispatchQueue(label: "idle")
+    let middle = DispatchQueue(label: "middle")
+    let new = DispatchQueue(label: "new")
+    pad.handlerQueue = idle
+    pad.extendedGamepad!.rightShoulder.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    idle.suspend()
+    defer { idle.resume() }
+    middle.suspend()
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { controller, _ in
+      guard controller.handlerQueue === middle else { return }
+      let button = controller.extendedGamepad!.rightShoulder
+      button.setValue(0)
+      controller.handlerQueue = new
+      if repress {
+        // The second press arrives before the release, both inside the setter.
+        button.setValue(1)
+        new.sync {}
+        middle.resume()
+        middle.sync {}
+      }
+    }
+    pad.handlerQueue = middle
+    observation.invalidate()
+    if !repress {
+      middle.resume()
+      middle.sync {}
+    }
+    input.sample()
+    precondition(world.taps == (repress ? [true, false, true] : [true, false]))
+  }
+
   @MainActor static func nestedRepress(drainDuringPrior: Bool, pendingRelease: Bool) {
     let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
@@ -1104,6 +1139,8 @@ struct WorldGamepadsTests {
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)
     earlyMarker(repress: false)
+    idleOuterQueue(repress: false)
+    idleOuterQueue(repress: true)
     for drainDuringPrior in [false, true] {
       nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: false)
       nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
