@@ -117,19 +117,61 @@ final class WorldGamepads {
     }
   }
 
+  // A profile can call its handler on a private queue. Capture the transition
+  // there, before a main-thread disconnect can retire the subscription.
+  private final class Buttons: @unchecked Sendable {
+    let activated = ProcessInfo.processInfo.systemUptime
+    private let lock = NSLock()
+    private var accepting = true
+    private var held: UInt32 = 0
+    private var pending: [(UInt8, Bool, TimeInterval)] = []
+    private var overflow = false
+
+    func capture(_ index: UInt8, down: Bool, at: TimeInterval) {
+      lock.withLock {
+        let bit = UInt32(1) << index
+        guard accepting, at >= activated, down != (held & bit != 0) else { return }
+        guard pending.count < 64 else {
+          overflow = true
+          return
+        }
+        held ^= bit
+        pending.append((index, down, at))
+      }
+    }
+
+    func close(cancel: Bool) {
+      lock.withLock {
+        accepting = false
+        if cancel { pending.removeAll() }
+      }
+    }
+
+    func needsLevels() -> Bool {
+      lock.withLock {
+        guard overflow && pending.isEmpty else { return false }
+        overflow = false
+        return true
+      }
+    }
+
+    var first: (UInt8, Bool, TimeInterval)? { lock.withLock { pending.first } }
+
+    func consume() {
+      lock.withLock { _ = pending.removeFirst() }
+    }
+  }
+
   @MainActor private final class Pad {
     private(set) var controller: GCController?
     private(set) var leftAt: TimeInterval = 0
     let id: UInt32
     let profile: GCExtendedGamepad
     let buttons: [GCControllerButtonInput?]
-    var held: UInt32 = 0
+    let inbox = Buttons()
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
-    private var queued: [(UInt8, Bool, TimeInterval)] = []
-    private var readLevels = true
     private var sampled: TimeInterval?
-    private let activated = ProcessInfo.processInfo.systemUptime
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32) {
       self.controller = controller
@@ -143,32 +185,19 @@ final class WorldGamepads {
         pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
       ]
       edges = ButtonEdges.listen(self)
-      readButtons(activated)
+      readButtons(inbox.activated)
     }
 
     private func readButtons(_ at: TimeInterval) {
-      readLevels = false
       for (i, input) in buttons.enumerated() {
-        button(UInt8(i), down: input?.isPressed == true, at: at)
+        inbox.capture(UInt8(i), down: input?.isPressed == true, at: at)
       }
-    }
-
-    func button(_ index: UInt8, down: Bool, at: TimeInterval) {
-      let bit = UInt32(1) << index
-      // Match the host queue bound. After a burst, resample the live levels.
-      guard controller != nil, at >= activated, down != (held & bit != 0) else { return }
-      guard queued.count < 64 else {
-        readLevels = true
-        return
-      }
-      held ^= bit
-      queued.append((index, down, at))
     }
 
     func disconnect(cancel: Bool = false) {
       // Losing activity cancels input. A physical disconnect follows any
       // captured edges for this connection in the same world queue.
-      if cancel { queued.removeAll() }
+      inbox.close(cancel: cancel)
       guard controller != nil else { return }
       leftAt = ProcessInfo.processInfo.systemUptime
       controller = nil
@@ -176,20 +205,21 @@ final class WorldGamepads {
     }
 
     func flushButtons(_ handle: OpaquePointer) -> Bool {
-      while let (index, down, time) = queued.first {
+      while let (index, down, time) = inbox.first {
         guard exact_world_gamepad_button(handle, id, index, down, time) else { return false }
-        queued.removeFirst()
+        inbox.consume()
       }
       return true
     }
 
     func sendChanges(_ handle: OpaquePointer, _ now: TimeInterval) {
       let stamp = profile.lastEventTimestamp
+      let activated = inbox.activated
       let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
       guard flushButtons(handle) else { return }
       // Read levels only on activation or overflow. Between those points
       // callbacks own every edge, including ones still on the device queue.
-      if readLevels {
+      if inbox.needsLevels() {
         readButtons(at)
         guard flushButtons(handle) else { return }
       }
@@ -208,59 +238,69 @@ final class WorldGamepads {
     }
   }
 
-  // The framework has a single pressedChangedHandler per button. Share a
-  // subscription only between views of this profile and preserve other clients.
+  // Each queued callback keeps the listeners present when it was scheduled.
+  // A later activation gets a new inbox, even on a shared, unstamped profile.
   @MainActor private final class ButtonEdges {
     private static let key = NSObject()
     private final class Link {
       weak var source: ButtonEdges?
     }
-    private let pads = NSHashTable<Pad>.weakObjects()
-    private var restore: [() -> Void] = []
+    private struct Listener {
+      weak var inbox: Buttons?
+    }
+    private struct Handler {
+      weak var button: GCControllerButtonInput?
+      let previous: GCControllerButtonValueChangedHandler?
+      let installed: AnyObject?
+
+      var ownsHandler: Bool {
+        (button?.value(forKey: #keyPath(GCControllerButtonInput.pressedChangedHandler))
+          as AnyObject?)
+          === installed
+      }
+    }
+
+    private var listeners: [Listener] = []
+    private var handlers: [Int: Handler] = [:]
 
     static func listen(_ pad: Pad) -> ButtonEdges {
       let key = Unmanaged.passUnretained(Self.key).toOpaque()
       let link = objc_getAssociatedObject(pad.profile, key) as? Link ?? Link()
-      let source = link.source ?? ButtonEdges(pad)
-      source.pads.add(pad)
+      let source = link.source ?? ButtonEdges()
+      source.add(pad)
       link.source = source
       objc_setAssociatedObject(pad.profile, key, link, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       return source
     }
 
-    private init(_ pad: Pad) {
+    private func add(_ pad: Pad) {
+      listeners.removeAll { $0.inbox == nil }
+      listeners.append(Listener(inbox: pad.inbox))
       for (index, element) in pad.buttons.enumerated() {
         guard let button = element else { continue }
-        let previous = button.pressedChangedHandler
+        let old = handlers[index]
+        let previous = old?.ownsHandler == true ? old?.previous : button.pressedChangedHandler
         button.pressedChangedHandler = {
-          [weak self, weak profile = pad.profile] button, value, down in
+          [listeners, weak profile = pad.profile] button, value, down in
           let stamp = profile?.lastEventTimestamp ?? 0
           let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
+          for listener in listeners {
+            listener.inbox?.capture(UInt8(index), down: down, at: at)
+          }
           previous?(button, value, down)
-          let deliver = { @MainActor [weak self] in
-            guard let self else { return }
-            for pad in self.pads.allObjects { pad.button(UInt8(index), down: down, at: at) }
-          }
-          if Thread.isMainThread {
-            MainActor.assumeIsolated { deliver() }
-          } else {
-            DispatchQueue.main.async { deliver() }
-          }
         }
-        // The Swift getter bridges the block to a new closure. Compare the
-        // original Objective-C blocks so teardown leaves a newer handler alone.
+        // Swift bridges the block to a new closure on read. Check the original
+        // Objective-C block so teardown preserves any newer handler.
         let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)
-        let installed = button.value(forKey: key) as AnyObject?
-        restore.append { [weak button] in
-          if let button, (button.value(forKey: key) as AnyObject?) === installed {
-            button.pressedChangedHandler = previous
-          }
-        }
+        handlers[index] = Handler(
+          button: button, previous: previous, installed: button.value(forKey: key) as AnyObject?)
       }
     }
 
     deinit {
-      for remove in restore { remove() }
+      for handler in handlers.values where handler.ownsHandler {
+        handler.button?.pressedChangedHandler = handler.previous
+      }
     }
   }
 }

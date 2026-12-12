@@ -86,7 +86,68 @@ struct WorldGamepadsTests {
     precondition(condition())
   }
 
+  @MainActor static func capturedBeforeDeparture() {
+    let center = NotificationCenter()
+    let pad = GCController.withExtendedGamepad()
+    let background = DispatchQueue(label: "controller-events")
+    pad.handlerQueue = background
+    let world = World()
+    let input = connect(world, center, [pad])
+    defer { withExtendedLifetime(input) {} }
+    let button = pad.extendedGamepad!.rightShoulder
+    button.setValue(1)
+    button.setValue(0)
+    background.sync {}
+    center.post(name: .GCControllerDidDisconnect, object: pad)
+    precondition(world.departures == [0] && world.taps == [true, false])
+  }
+
+  @MainActor static func reactivation() {
+    let center = NotificationCenter()
+    let pad = GCController.withExtendedGamepad()
+    let queue = DispatchQueue(label: "delayed", target: .main)
+    pad.handlerQueue = queue
+    let button = pad.extendedGamepad!.rightShoulder
+    button.setValue(1)
+    var previous: [Bool] = []
+    button.pressedChangedHandler = { _, _, down in previous.append(down) }
+    let first = World()
+    let second = World()
+    let one = connect(first, center, [pad])
+    let two = connect(second, center, [pad])
+    queue.suspend()
+    button.setValue(0)
+    button.setValue(1)
+    one.setActive(false)
+    one.setActive(true) { [pad] }
+    queue.resume()
+    until { previous.count == 2 }
+    one.sample()
+    two.sample()
+    precondition(first.taps == [true, true])
+    precondition(second.taps == [true, false, true])
+    button.setValue(0)
+    until { previous.count == 3 }
+    one.sample()
+    two.sample()
+    precondition(first.taps == [true, true, false] && second.taps == [true, false, true, false])
+  }
+
+  @MainActor private static func connect(
+    _ world: World, _ center: NotificationCenter, _ pads: [GCController]
+  ) -> WorldGamepads {
+    world.ready = true
+    world.enabled = true
+    var mount = WorldGamepadMount()
+    precondition(mount.attachIfReady(world, center: center))
+    let input = mount.input!
+    input.setActive(true) { pads }
+    return input
+  }
+
   @MainActor static func main() {
+    capturedBeforeDeparture()
+    reactivation()
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
