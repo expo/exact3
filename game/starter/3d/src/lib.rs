@@ -511,132 +511,132 @@ pub fn solids() -> Solids {
         [0.40, 0.84],
     ];
 
-    let shapes = [
-        terrain,
-        Shape::beveled_cuboid(Vec3::new(6.4, 0.56, 6.4), 0.14),
-        Shape::beveled_cuboid(Vec3::new(5.8, 0.09, 5.8), 0.04),
-        Shape::beveled_cuboid(Vec3::new(5.8, 0.24, 0.24), 0.06),
-        Shape::beveled_cuboid(Vec3::new(0.24, 0.24, 5.32), 0.06),
-        Shape::arch(2.1, 3.1, 0.42, 0.58, 16),
-        Shape::beveled_cuboid(Vec3::new(1.12, 1.54, 1.12), 0.08),
-        Shape::gable_roof(1.16, 1.38, 1.18, 0.26),
-        Shape::beveled_cuboid(Vec3::new(0.26, 0.85, 0.26), 0.05),
-        Shape::beveled_cuboid(Vec3::new(1.62, 0.14, 1.22), 0.05),
-        Shape::plane(1.44, 1.04),
-        Shape::cylinder(0.14, 0.65, 12),
-        Shape::cone(0.72, 1.15, 12),
-        Shape::lathe(&brazier_profile, 20),
-        Shape::torus(0.36, 0.06, 20, 10),
-        Shape::sphere(0.26, 20),
-        Shape::capsule(0.28, 0.26, 20),
-        Shape::grass_tuft(9, 0.34, 0.52),
-        Shape::wedge(Vec3::new(1.1, 0.52, 0.95)),
-    ];
-    for (shape, id) in shapes.into_iter().zip([
-        TERRAIN,
-        PLINTH,
-        COURT,
-        CURB_X,
-        CURB_Z,
-        ARCHWAY,
-        TOWER,
-        GABLE,
-        CHIMNEY,
-        BASIN_RIM,
-        BASIN_WATER,
-        TRUNK,
-        FOLIAGE,
-        BRAZIER,
-        RING,
-        ORB,
-        ROVER_BODY,
-        TUFT,
-        RAMP,
-    ]) {
-        assert_eq!(solids.shape(shape), id, "shapes registered in order");
-    }
+    let mut shape = |id, value| {
+        assert_eq!(solids.shape(value), id, "shapes registered in order");
+    };
+    let beveled = |x, y, z, bevel| Shape::beveled_cuboid(Vec3::new(x, y, z), bevel);
+    shape(TERRAIN, terrain);
+    shape(PLINTH, beveled(6.4, 0.56, 6.4, 0.14));
+    shape(COURT, beveled(5.8, 0.09, 5.8, 0.04));
+    shape(CURB_X, beveled(5.8, 0.24, 0.24, 0.06));
+    shape(CURB_Z, beveled(0.24, 0.24, 5.32, 0.06));
+    shape(ARCHWAY, Shape::arch(2.1, 3.1, 0.42, 0.58, 16));
+    shape(TOWER, beveled(1.12, 1.54, 1.12, 0.08));
+    shape(GABLE, Shape::gable_roof(1.16, 1.38, 1.18, 0.26));
+    shape(CHIMNEY, beveled(0.26, 0.85, 0.26, 0.05));
+    shape(BASIN_RIM, beveled(1.62, 0.14, 1.22, 0.05));
+    shape(BASIN_WATER, Shape::plane(1.44, 1.04));
+    shape(TRUNK, Shape::cylinder(0.14, 0.65, 12));
+    shape(FOLIAGE, Shape::cone(0.72, 1.15, 12));
+    shape(BRAZIER, Shape::lathe(&brazier_profile, 20));
+    shape(RING, Shape::torus(0.36, 0.06, 20, 10));
+    shape(ORB, Shape::sphere(0.26, 20));
+    shape(ROVER_BODY, Shape::capsule(0.28, 0.26, 20));
+    shape(TUFT, Shape::grass_tuft(9, 0.34, 0.52));
+    shape(RAMP, Shape::wedge(Vec3::new(1.1, 0.52, 0.95)));
 
-    let materials = [
+    let mut material = |id, value| {
+        assert_eq!(solids.material(value), id, "materials registered in order");
+    };
+    material(
+        GRASS,
         Material::new([0.16, 0.30, 0.11])
             .roughness(0.90)
             .pattern(SurfacePattern::Grass, 3.5, 0.85),
+    );
+    material(
+        LIMESTONE,
         Material::new([0.66, 0.60, 0.51]).roughness(0.84).pattern(
             SurfacePattern::Stone,
             1.25,
             0.72,
         ),
+    );
+    material(
+        FLAGSTONE,
         Material::new([0.74, 0.66, 0.55]).roughness(0.80).pattern(
             SurfacePattern::Cobble,
             1.125,
             0.55,
         ),
+    );
+    material(
+        STUCCO,
         Material::new([0.86, 0.80, 0.70]).roughness(0.84).pattern(
             SurfacePattern::Stucco,
             1.5,
             0.75,
         ),
+    );
+    material(
+        TERRACOTTA,
         Material::new([0.62, 0.23, 0.13])
             .roughness(0.62)
             .clearcoat(0.16)
             .pattern(SurfacePattern::Shingles, 0.875, 0.85),
+    );
+    material(
+        BRICK,
         Material::new([0.52, 0.22, 0.16]).roughness(0.82).pattern(
             SurfacePattern::Brick,
             0.75,
             0.85,
         ),
+    );
+    material(
+        CEDAR,
         Material::new([0.34, 0.21, 0.12]).roughness(0.80).pattern(
             SurfacePattern::Planks,
             0.75,
             0.80,
         ),
+    );
+    material(
+        WATER,
         Material::new([0.07, 0.32, 0.42])
             .roughness(0.08)
             .clearcoat(0.92)
             .pattern(SurfacePattern::Water, 1.0, 0.90),
+    );
+    material(
+        PINE_DARK,
         Material::new([0.14, 0.32, 0.15])
             .roughness(0.76)
             .sway(0.05)
             .translucency(0.45),
+    );
+    material(
+        PINE_BRIGHT,
         Material::new([0.24, 0.46, 0.17])
             .roughness(0.72)
             .sway(0.08)
             .translucency(0.62),
+    );
+    material(
+        TUFT_GREEN,
         Material::new([0.22, 0.44, 0.14])
             .roughness(0.74)
             .sway(0.11)
             .translucency(0.70),
+    );
+    material(
+        BRASS,
         Material::new([0.88, 0.68, 0.26])
             .metallic(0.90)
             .roughness(0.24),
+    );
+    material(
+        GLAZE,
         Material::new([0.10, 0.48, 0.56])
             .roughness(0.26)
             .clearcoat(0.55),
+    );
+    material(
+        LANTERN,
         Material::new([1.0, 0.90, 0.72])
             .roughness(0.20)
             .casts(false),
-    ];
-    for (material, id) in materials.into_iter().zip([
-        GRASS,
-        LIMESTONE,
-        FLAGSTONE,
-        STUCCO,
-        TERRACOTTA,
-        BRICK,
-        CEDAR,
-        WATER,
-        PINE_DARK,
-        PINE_BRIGHT,
-        TUFT_GREEN,
-        BRASS,
-        GLAZE,
-        LANTERN,
-    ]) {
-        assert_eq!(
-            solids.material(material),
-            id,
-            "materials registered in order"
-        );
-    }
+    );
     solids
 }
 
