@@ -411,6 +411,8 @@ pub const CONTROLS: u32 = 1 << 21;
 pub const HOST_COMMANDS: u32 = 1 << 22;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// Implied margins on description lists and descriptions mounted by the region renderer.
+pub const CONDITIONAL_DESCRIPTIONS: u32 = 1 << 31;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -430,6 +432,7 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
     (UNREAD_ROWS
+        | CONDITIONAL_DESCRIPTIONS
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
@@ -454,6 +457,7 @@ const _: () = assert!(
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
             & (GUARD_CALLS
+                | CONDITIONAL_DESCRIPTIONS
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER

@@ -449,19 +449,8 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
         return Ok(program);
     };
     let root = panels.binary_search(&span.parent.0).is_ok();
-    // The forest renders a declaration in an arm and one at or under the regions' interval:
-    // a statically declared panel among them waits as a listed one does.
-    let inside = |&n: &u32| {
-        let mut at = Some(NodesId(n));
-        while let Some(id) = at {
-            let node = p.node(id);
-            if node.arm.is_some() || span.contains(node.parent, node.order) {
-                return true;
-            }
-            at = node.parent;
-        }
-        false
-    };
+    // A fixed panel in the interval waits for the same mount as a listed panel.
+    let inside = |&n: &u32| crate::sites::in_region(p, p.node(NodesId(n)), Some(span));
     if !root && !panels.iter().any(inside) {
         return Ok(program);
     }

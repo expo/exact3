@@ -1,0 +1,17 @@
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    view width=200 font-size=16:
+      view height=8
+      if shown:
+        view height=12
+      dl:
+        dt:
+          text "Day" height=16
+        dd:
+          text "24 h" height=16
+      if shown:
+        view height=12
+      button "Toggle" press=toggle testId="apply"

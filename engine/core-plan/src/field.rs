@@ -125,6 +125,15 @@ pub(super) fn repeated<'a, const SELECT: u32>(
     paint: Option<&'a crate::paint::PaintRows>,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
     move |field, turn, node, value| {
+        if SELECT & crate::CONDITIONAL_DESCRIPTIONS != 0
+            && matches!(
+                field,
+                Field::String(exact_core::scene_delta::StringProperty::SemanticTag)
+            )
+            && matches!(value.and_then(Value::as_str), Some("dl" | "dd"))
+        {
+            crate::tags::mount(plan, turn, node)?;
+        }
         if let Field::HostStyle(style_id) = field {
             let none = Value::Option(None);
             let val = value.unwrap_or(&none);
