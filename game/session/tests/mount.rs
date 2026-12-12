@@ -147,7 +147,8 @@ fn inset_only_resizes<const PIXELS: bool>(
     const ALLOCATIONS_PER_TURN: usize = 40;
     const BYTES_PER_TURN: usize = 8192;
 
-    const PIXEL_COMPARISONS_PER_TURN: usize = 16;
+    // A report looks up its grid once. Catch even the eight-view scan.
+    const PIXEL_COMPARISONS_PER_TURN: usize = 8;
     const GEOMETRY_PROBES_PER_TURN: u64 = 2;
 
     fn id(at: u32) -> ViewId {
