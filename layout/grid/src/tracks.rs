@@ -233,6 +233,8 @@ impl Track {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Contribution {
+    /// Sharing edge (true for end) and distance from the outer edge to the baseline.
+    pub baseline: Option<(bool, LayoutUnit)>,
     pub cap_automatic_minimum: bool,
     pub minimum: LayoutUnit,
     pub authored_minimum: LayoutUnit,

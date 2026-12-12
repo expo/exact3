@@ -747,3 +747,47 @@ fn synthesized_grid_baselines_depend_on_the_physical_height() {
         admit(&page, CHECK);
     }
 }
+
+#[test]
+fn seeded_orthogonal_baselines_preserve_min_content_and_track_limits() {
+    for align in ["first baseline", "last baseline"] {
+        for (track, height) in [
+            ("min-content", 20),
+            (
+                "max-content",
+                if align == "first baseline" { 20 } else { 60 },
+            ),
+            ("minmax(auto, 20px)", 20),
+            ("fit-content(20px)", 20),
+            ("minmax(auto, 10px)", 10),
+        ] {
+            let page = format!(
+                r#"{AHEM}<div id="t" data-expected-height="{height}"
+                style="display:grid;grid-template-columns:100px;grid-template-rows:{track};align-items:{align};font:20px/1 Ahem">
+                <div style="writing-mode:vertical-lr">A B</div></div>"#
+            );
+            admit(&page, READY);
+        }
+    }
+}
+
+#[test]
+fn horizontal_baseline_groups_size_auto_columns_in_vertical_grids() {
+    for (align, height, size, first, second) in [
+        ("first", "60px", 70, 10, 0),
+        ("last", "60px", 70, 0, 10),
+        ("first", "50%", 60, 0, 0),
+        ("last", "200%", 60, 0, 0),
+    ] {
+        let page = format!(
+            r#"<style>
+            #t {{display:grid;position:relative;writing-mode:vertical-lr;grid-template-rows:150px 150px;justify-items:{align} baseline;line-height:0}}
+            span {{display:inline-block;width:1em;height:1em}}
+            </style><div id="t" data-expected-height="{size}">
+            <div style="writing-mode:horizontal-tb;font-size:20px;padding-bottom:10px;margin-bottom:10px" data-offset-y="{first}"><span></span><br><span></span></div>
+            <div style="height:{height}" data-offset-y="{second}"></div>
+            </div>"#
+        );
+        admit(&page, CHECK);
+    }
+}

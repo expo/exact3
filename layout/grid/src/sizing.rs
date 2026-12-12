@@ -195,8 +195,8 @@ pub(crate) struct AxisSizing {
     single_flex_slot: Vec<u32>,
     single_flex_item_slot: Vec<u32>,
     has_spanning_flex: bool,
-    baselines: Vec<(usize, LayoutUnit, LayoutUnit)>,
-    baseline_slot: Vec<[u32; 2]>,
+    baselines: Vec<(usize, Contribution)>,
+    baseline_groups: Vec<[LayoutUnit; 2]>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
@@ -260,7 +260,7 @@ impl AxisSizing {
             single_flex_item_slot: Vec::new(),
             has_spanning_flex: false,
             baselines: Vec::new(),
-            baseline_slot: Vec::new(),
+            baseline_groups: Vec::new(),
             group_key: (false, 0),
             group_serial: 0,
             group: Vec::new(),
@@ -312,6 +312,16 @@ impl AxisSizing {
     }
 
     pub fn contribution(&mut self, span: Range<usize>, mut contribution: Contribution) {
+        if let Some((end, distance)) = contribution.baseline {
+            if self.baseline_groups.is_empty() {
+                self.baseline_groups
+                    .resize(self.count, [LayoutUnit::MIN; 2]);
+            }
+            let shared = &mut self.baseline_groups[span.start][usize::from(end)];
+            *shared = (*shared).max(distance);
+            self.baselines.push((span.start, contribution));
+            return;
+        }
         let start = self.counts[span.start];
         let end = self.counts[span.end];
         let flexible = start.flexible != end.flexible;
@@ -395,27 +405,6 @@ impl AxisSizing {
             g.push((span, contribution));
         } else {
             self.span_groups.push((key, vec![(span, contribution)]));
-        }
-    }
-
-    pub fn include_baseline(
-        &mut self,
-        row: usize,
-        last: bool,
-        ascent: LayoutUnit,
-        descent: LayoutUnit,
-    ) {
-        if self.baseline_slot.is_empty() {
-            self.baseline_slot.resize(self.count, [u32::MAX; 2]);
-        }
-        let slot = &mut self.baseline_slot[row][usize::from(last)];
-        if *slot == u32::MAX {
-            *slot = self.baselines.len() as u32;
-            self.baselines.push((row, ascent, descent));
-        } else {
-            let entry = &mut self.baselines[*slot as usize];
-            entry.1 = entry.1.max(ascent);
-            entry.2 = entry.2.max(descent);
         }
     }
 
@@ -556,19 +545,17 @@ impl AxisSizing {
                 self.phase = Phase::BaselineContributions;
             }
             Phase::BaselineContributions => {
-                if let Some((row, ascent, descent)) = self.baselines.pop() {
-                    let size = ascent + descent;
-                    self.contribution(
-                        row..row + 1,
-                        Contribution {
-                            minimum: size,
-                            authored_minimum: size,
-                            explicit_minimum: size,
-                            min_content: size,
-                            max_content: size,
-                            ..Default::default()
-                        },
-                    );
+                if let Some((track, mut item)) = self.baselines.pop() {
+                    // CSS Grid 2 §12.5 adds the baseline shim to each item's
+                    // contributions before capping its automatic minimum.
+                    let (end, distance) = item.baseline.take().unwrap();
+                    let shim = self.baseline_groups[track][usize::from(end)] - distance;
+                    item.minimum = item.minimum + shim;
+                    item.authored_minimum = item.authored_minimum + shim;
+                    item.explicit_minimum = item.explicit_minimum + shim;
+                    item.min_content = item.min_content + shim;
+                    item.max_content = item.max_content + shim;
+                    self.contribution(track..track + 1, item);
                 } else {
                     self.phase = Phase::BeginGroup;
                 }

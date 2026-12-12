@@ -727,39 +727,31 @@ impl GridFrame {
                 .min(max_bound)
         };
         let min_content = clamp(min_content);
-        let max_content = clamp(max_content).max(min_content);
+        let mut max_content = clamp(max_content).max(min_content);
         let span = self.range(item, axis);
-        if axis == 1 && span.len() == 1 {
+        let horizontal = axis == usize::from(!parent.writing.mode.is_vertical());
+        let mut baseline = None;
+        if span.len() == 1 && (horizontal || (axis == 1 && measured_baseline.is_some())) {
             let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
-            let auto_margin =
-                logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto);
-            if matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline) && !auto_margin {
-                let last = align == AlignSelf::LastBaseline;
-                // Orthogonal items answer an intrinsic inline question, so
-                // their clamped border box supplies the horizontal baseline.
-                let lines = measured_baseline
-                    .map(|(_, lines)| lines)
-                    .unwrap_or_default();
-                let contribution = if !parent.writing.mode.is_vertical()
-                    && cyclic_baseline(style, lines, last, calc)
-                {
-                    None
-                } else if orthogonal {
-                    (!parent.writing.mode.is_vertical()).then_some((max_content, max_content))
+            let last = align == AlignSelf::LastBaseline;
+            let (size, lines) = measured_baseline.unwrap_or((min_content, Baselines::default()));
+            if (last || align == AlignSelf::Baseline)
+                && !logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto)
+                && !(horizontal && cyclic_baseline(style, lines, last, calc))
+            {
+                let offset = if horizontal {
+                    // A vertical item's first horizontal baseline comes from
+                    // the border box measured under the min-content constraint.
+                    if orthogonal && !last && style.writing.mode.is_vertical() {
+                        max_content = min_content;
+                    }
+                    lines.horizontal(parent.writing.mode, style.writing.mode, size, last)
                 } else {
-                    measured_baseline.map(|(size, lines)| {
-                        let line = lines.for_alignment(last);
-                        (size, line.unwrap_or(size))
-                    })
+                    lines.for_alignment(last).unwrap_or(size)
                 };
-                if let Some((size, baseline)) = contribution {
-                    self.axes[axis].as_mut().unwrap().include_baseline(
-                        span.start,
-                        last,
-                        baseline + margin[axis][0],
-                        size - baseline + margin[axis][1],
-                    );
-                }
+                let end = last ^ (horizontal && parent.writing.reversed_physical_axes()[1]);
+                let distance = if last { size - offset } else { offset };
+                baseline = Some((end, distance + margin[axis][usize::from(end)]));
             }
         }
         let content_minimum = matches!(
@@ -774,6 +766,7 @@ impl GridFrame {
             edges
         };
         let contribution = Contribution {
+            baseline,
             cap_automatic_minimum: content_minimum
                 && specified.is_none()
                 && style.min_size[child_axis] == LengthValue::Auto,
