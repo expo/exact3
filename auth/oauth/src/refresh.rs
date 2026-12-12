@@ -347,9 +347,9 @@ fn rotate(
     if tokens.issuer != login.issuer || tokens.subject != login.subject {
         return Err(AuthError::InvalidTokenResponse);
     }
-    let refresh = match tokens.refresh_token.clone() {
+    let refresh = match &tokens.refresh_token {
         Some(token) => token,
-        None => login
+        None => &login
             .read_refresh(lease)?
             .ok_or(AuthError::CredentialRecovery)?,
     };
@@ -357,7 +357,7 @@ fn rotate(
         &login.issuer,
         &login.subject,
         &tokens.access_token,
-        Some(&refresh),
+        Some(refresh),
     ) {
         return Err(AuthError::InvalidTokenResponse);
     }
@@ -382,7 +382,7 @@ fn rotate(
             .checked_add(1)
             .ok_or(AuthError::GenerationExhausted)?,
         expires_at,
-        refresh_hash: Some(token_hash(&refresh)),
+        refresh_hash: Some(token_hash(refresh)),
         ..login.clone()
     };
     let raw = encode(&next)?;
@@ -393,7 +393,7 @@ fn rotate(
         &access_key,
         Some(&format!("{tag}\n{}", tokens.access_token)),
     )?;
-    write_confirmed(lease, &refresh_key, Some(&refresh))?;
+    write_confirmed(lease, &refresh_key, Some(refresh))?;
     write_confirmed(lease, SESSION, Some(&raw))?;
     let _ = clear_slot(lease, &login.access_secret, login.slot);
     Ok(Refreshed::Committed)
@@ -410,10 +410,9 @@ fn sign_out(lease: &impl CredentialLease, login: &Login) -> Result<Refreshed, Au
         cleanup: vec![0, 1],
     };
     write_confirmed(lease, SESSION, Some(&encode(&tombstone)?))?;
-    let access_secret = tombstone.access_secret.clone();
     tombstone
         .cleanup
-        .retain(|&slot| clear_slot(lease, &access_secret, slot).is_err());
+        .retain(|&slot| clear_slot(lease, &login.access_secret, slot).is_err());
     if tombstone.cleanup.len() < 2 {
         // A controller finishes what is left when it next reads the record.
         let _ = write_confirmed(lease, SESSION, Some(&encode(&tombstone)?));
