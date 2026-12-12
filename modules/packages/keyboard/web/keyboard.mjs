@@ -13,19 +13,16 @@ function makeError(code, message) {
   return err;
 }
 
-function clamp(value, lo, hi) {
-  return Math.max(lo, Math.min(hi, Math.round(value)));
-}
-
 function computeMetrics(win) {
   const vv = win?.visualViewport;
   const innerHeight = Number(win?.innerHeight ?? 0);
   if (!vv || !Number.isFinite(innerHeight) || innerHeight <= 0) {
     return { visible: false, heightPx: 0, durationMs: 0 };
   }
-  const height = Number(vv.height ?? innerHeight);
+  // Pinch zoom shrinks the visual viewport without covering the page.
+  const height = Number(vv.height ?? innerHeight) * Math.max(1, vv.scale ?? 1);
   const offsetTop = Number(vv.offsetTop ?? 0);
-  const inset = clamp(innerHeight - height - offsetTop, 0, 4096);
+  const inset = Math.min(4096, Math.round(innerHeight - height - offsetTop));
   // An inset under 80 px is address-bar movement, not a software keyboard.
   const visible = inset >= 80;
   return { visible, heightPx: visible ? inset : 0, durationMs: 0 };

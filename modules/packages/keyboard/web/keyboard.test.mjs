@@ -314,9 +314,9 @@ describe("@exact/keyboard web adapter", () => {
     expect(count).toBe(0);
   });
 
-  test("isolates two sessions' viewports", () => {
+  test("isolates two sessions' viewports and ignores pinch zoom", () => {
     const vvA = makeViewport(800);
-    const vvB = makeViewport(900);
+    const vvB = { ...makeViewport(450), scale: 2 };
     const sA = createKeyboardSession({ window: { innerHeight: 800, visualViewport: vvA } });
     const sB = createKeyboardSession({ window: { innerHeight: 900, visualViewport: vvB } });
     vvA.height = 500;
@@ -324,6 +324,7 @@ describe("@exact/keyboard web adapter", () => {
     expect(sA.getMetrics().heightPx).toBe(300);
     expect(sB.getMetrics().heightPx).toBe(0);
     sA.destroy();
+    vvB.scale = 1;
     vvB.height = 600;
     vvB.dispatch("resize");
     expect(sB.getMetrics().heightPx).toBe(300);
