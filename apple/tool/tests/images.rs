@@ -219,6 +219,14 @@ fn loader_product(
     exact_apple_tool::run_swift(&args, out)?;
     fs::write(bundle.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.exact.images.acceptance</string><key>CFBundleExecutable</key><string>Images</string><key>CFBundleName</key><string>Images</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>MinimumOSVersion</key><string>16.0</string><key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>"#).unwrap();
     fs::write(bundle.join("sample.png"), network::png(40, 20)).unwrap();
+    // TIFF orientation 6 turns this 40 by 20 PNG a quarter turn clockwise.
+    let rotated = fs::File::create(bundle.join("rotated.png")).unwrap();
+    let orientation = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    let encoder = png::Encoder::new(rotated, 40, 20);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_chunk(png::chunk::eXIf, orientation).unwrap();
+    writer.write_image_data(&[128; 800]).unwrap();
+    writer.finish().unwrap();
     run(
         "/usr/bin/codesign",
         &[
