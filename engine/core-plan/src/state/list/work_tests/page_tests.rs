@@ -27,6 +27,9 @@ fn boot_feed(p: &Plan) -> Session {
     const LINKS: crate::Links = crate::Links {
         property_mask: crate::DYNAMIC.property_mask | crate::PAGINATED,
         data: Some(&crate::SOURCES.with_pages()),
+        fetches: Some(exact_core_fetch::with_pages(
+            exact_core_fetch::FAILURE_RECORDS,
+        )),
         ..crate::DYNAMIC
     };
     crate::boot_selected(p, 1, Constraints::new(120 * 64, 120 * 64), "/", 0., LINKS).unwrap()
@@ -394,4 +397,54 @@ fn appending_a_page_through_default_list_cells_keeps_the_window() {
     deliver(&mut s, 64..96, 2);
     assert_eq!(s.list(id).unwrap().len(), 96);
     assert_eq!(rows(&s, id), mounted);
+}
+
+#[test]
+fn a_page_reply_reserves_the_prefix_and_a_refresh_starts_over() {
+    let plan = contract::compile(
+        r#"type Row = { first: string?, second: string? }
+type Page = { rows: Row[][], token: number? }
+source read(n: number) -> Page:
+  url "https://requests.example/pages/{n}"
+component App:
+  resource feed = read(cursor ?? 0) pages cursor: number next p => p.token limit 3
+  action advance:
+    more feed
+  action again:
+    retry feed
+  action reload:
+    refresh feed
+  view:
+    text `${feed.length} ${failedMore(feed)}` testId="count"
+"#,
+    )
+    .unwrap();
+    let mut s = boot_feed(&plan);
+    // Each shared list counts as 4,096 nodes at every occurrence.
+    // The first page and its enclosing chain leave 4,092 nodes.
+    let row = Value::record(vec![Value::NONE, Value::NONE]);
+    let group = Value::list(vec![row; 1365]);
+    let head = Value::record(vec![
+        Value::list(vec![group; 4095]),
+        Value::some(Value::Number(1.)),
+    ]);
+    let work = s.take_http().pop().unwrap();
+    s.settle_work(work.capability, Some(head)).unwrap();
+    let ask = |s: &mut Session, action, n| {
+        s.action(ActionsId(action), &[]).unwrap();
+        let work = s.take_http().pop().unwrap();
+        let json = format!(r#"{{"rows":[[{}]]}}"#, vec!["{}"; n].join(","));
+        let answer = s.http_answer(work.capability, json.as_bytes());
+        let accepted = answer.is_ok();
+        let result = s.deliver_answer_at(work.capability, answer, None).unwrap();
+        assert_eq!(result.answer_committed, accepted);
+        assert_eq!(result.refused.is_some(), !accepted);
+        accepted
+    };
+    assert!(!ask(&mut s, 0, 1363));
+    assert_eq!(count(&s), "1 true");
+    assert!(ask(&mut s, 1, 1362));
+    assert_eq!(count(&s), "2 false");
+    assert!(ask(&mut s, 2, 1363));
+    assert_eq!(count(&s), "1 false");
 }

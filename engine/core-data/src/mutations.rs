@@ -99,7 +99,7 @@ impl Mutation {
             None => out.push(0),
             Some(f) => {
                 out.push(1);
-                let bytes = f.0.to_bytes();
+                let bytes = f.report().to_bytes();
                 out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 out.extend_from_slice(&bytes);
             }
@@ -309,13 +309,10 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
                     return Err(CoreFault::InvalidPlan);
                 }
                 #[cfg(not(exact_core_no_std))]
-                let built = match (self.account.as_deref(), link.sealed_request) {
-                    (Some(acc), Some(req)) => req(plan, decl, &args, &acc.seal),
-                    _ => (link.request)(plan, decl, &args),
-                };
+                let seal = self.account_seal();
                 #[cfg(exact_core_no_std)]
-                let built = (link.request)(plan, decl, &args);
-                built.map(|request| {
+                let seal = None;
+                (link.request)(plan, decl, &args, seal).map(|request| {
                     Work::Http(HttpWork {
                         target: plan.str(row.name).into(),
                         request,

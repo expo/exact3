@@ -393,12 +393,17 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
                 mapped("resources.members-unlinked".into(), 1);
             }
-            // A page or a family member settles one element of the aggregate.
-            let answer = if r.each.len == 0
-                && (SELECT & PAGINATED == 0
-                    || p.pagination(exact_plan::ResourcesId(index as u32))
-                        .is_none())
+            let page = SELECT & PAGINATED != 0
+                && p.pagination(exact_plan::ResourcesId(index as u32))
+                    .is_some();
+            if page
+                && p.fetch_named(p.str(r.source)).is_some()
+                && links.fetches.is_some_and(|f| f.page.is_none())
             {
+                mapped("fetches.page-unlinked".into(), 1);
+            }
+            // A page or a family member settles one element of the aggregate.
+            let answer = if r.each.len == 0 && !page {
                 Some(r.ty)
             } else {
                 p.type_(r.ty).elem

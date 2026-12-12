@@ -126,6 +126,7 @@ Transitions:
   - `max_pages: u32`
 - **Opcodes:** `Opcode::MoreResource(u32)`, `Opcode::RetryResource(u32)`, `Opcode::HasMoreResource(u32)`, `Opcode::CappedResource(u32)`, `Opcode::PendingMoreResource(u32)`, `Opcode::FailedMoreResource(u32)`, `Opcode::FailureMoreResource(u32)`.
 - **Native Engine (`engine/core-data/src/pages.rs`):** Follows `members::Family`'s pay-for-use `Box<dyn Any>` + `PAGINATED` const-generic bit so plans without paginated resources link zero pagination code (`P9`). Propagates request abort on generation bump when the host carrier supports cancellation (`P14`).
+- The native HTTP decoder subtracts the retained pages from the aggregate node and string byte limits. It reserves each selected record field before allocating the record, including absent optional fields. A replacement head starts with the empty chain. An oversized reply refuses settlement and keeps the previous pages available for retry.
 - **Static Web (`web/src/sources-pages.js`):** Opt-in runtime helper (0 B when unused) implementing the identical dual-generation state machine with `AbortController` cancellation and verified by a cross-host differential test against `CoreEngine` (`P11`).
 
 ## 3. Staged Implementation Slices

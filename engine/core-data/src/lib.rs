@@ -47,16 +47,29 @@ pub use pages::projection;
 
 /// The failure value visible to Contract, with fields in declaration order.
 #[derive(Clone, Debug)]
-pub struct Failure(Value);
+pub struct Failure(Cause);
+
+#[derive(Clone, Debug)]
+enum Cause {
+    Report(Value),
+    PageLimit,
+}
 
 impl Failure {
     pub fn new(code: &str, message: &str, reason: &str) -> Self {
         let exposed = if reason.is_empty() { code } else { reason };
-        Self(Value::record(vec![
+        Self(Cause::Report(Value::record(vec![
             Value::str(exposed),
             Value::str(message),
             Value::str(reason),
-        ]))
+        ])))
+    }
+
+    fn report(&self) -> &Value {
+        match &self.0 {
+            Cause::Report(value) => value,
+            Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
+        }
     }
 
     pub fn unspecified() -> Self {
@@ -64,12 +77,12 @@ impl Failure {
     }
 
     pub fn option(cause: Option<&Self>) -> Value {
-        cause.map_or(Value::NONE, |why| Value::some(why.0.clone()))
+        cause.map_or(Value::NONE, |why| Value::some(why.report().clone()))
     }
 
     pub fn message(&self) -> Option<&str> {
         match &self.0 {
-            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
+            Cause::Report(Value::Record(fields)) => fields.get(1).and_then(Value::as_str),
             _ => None,
         }
     }
@@ -115,9 +128,13 @@ pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
     }
 }
 
-pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Result<HttpRequest, Failure>;
-pub type SealedFetchRequest =
-    fn(&Plan, &FetchesRow, &[Value], &str) -> Result<HttpRequest, Failure>;
+pub type FetchRequest =
+    fn(&Plan, &FetchesRow, &[Value], Option<&str>) -> Result<HttpRequest, Failure>;
+/// Nodes and string bytes left after the committed prefix. A size refusal
+/// bypasses shape diagnostics, which would otherwise expand the reply again.
+pub struct PageLimit;
+pub type PageReply =
+    fn(&Plan, &FetchesRow, TypesId, &[u8], (u64, usize)) -> Result<Option<Value>, PageLimit>;
 /// A reply decoded against the value its target holds: what the reply leaves equal is the
 /// held value's own allocation.
 pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
@@ -125,7 +142,7 @@ pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> 
 #[derive(Clone, Copy)]
 pub struct FetchLink {
     pub request: FetchRequest,
-    pub sealed_request: Option<SealedFetchRequest>,
+    pub page: Option<PageReply>,
     pub reply: FetchReply,
     pub failure: Option<fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure>,
 }
@@ -349,11 +366,7 @@ impl Resource {
         seal: Option<&str>,
     ) -> Question {
         let work = if let Some((row, fetch)) = &self.fetch {
-            let built = match (seal, fetch.sealed_request) {
-                (Some(seal), Some(req)) => req(plan, row, &args, seal),
-                _ => (fetch.request)(plan, row, &args),
-            };
-            let request = match built {
+            let request = match (fetch.request)(plan, row, &args, seal) {
                 Ok(request) => request,
                 Err(cause) => return Question::Rejected { args, cause },
             };
@@ -398,9 +411,21 @@ impl Resource {
         self.fetch.is_some()
     }
 
-    pub fn decode(&self, plan: &Plan, body: &[u8], held: Option<&Value>) -> Option<Value> {
-        let (row, fetch) = self.fetch.as_ref()?;
-        (fetch.reply)(plan, row, self.ty, body, held)
+    fn decode<const PAGINATED: bool>(
+        &self,
+        plan: &Plan,
+        body: &[u8],
+        held: Option<&Value>,
+    ) -> Result<Option<Value>, Failure> {
+        let (row, fetch) = self.fetch.as_ref().ok_or_else(Failure::unspecified)?;
+        if PAGINATED {
+            if let Some(pages) = self.pages() {
+                let decode = fetch.page.ok_or_else(Failure::unspecified)?;
+                return decode(plan, row, self.ty, body, pages.remaining())
+                    .map_err(|_| Failure(Cause::PageLimit));
+            }
+        }
+        Ok((fetch.reply)(plan, row, self.ty, body, held))
     }
 }
 

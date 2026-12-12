@@ -31,7 +31,17 @@ fn assert_failure_reader(source: &str) {
         !plan.resource_pages.is_empty()
     );
     assert!(emitted.contains("exact_core_fetch::FAILURE_RECORDS"));
+    let paginated = !plan.resource_pages.is_empty();
+    assert_eq!(emitted.contains("exact_core_fetch::with_pages("), paginated);
     links.fetches = Some(exact_core_fetch::FETCHES);
+    assert_eq!(
+        links
+            .admit(&plan)
+            .unwrap()
+            .missing
+            .contains_key("fetches.page-unlinked"),
+        paginated
+    );
     assert!(links
         .admit(&plan)
         .unwrap()

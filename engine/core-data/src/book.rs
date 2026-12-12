@@ -138,13 +138,7 @@ pub trait Book: Any {
     /// The type a reply to this target settles: the resource's or the mutation's.
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId;
     /// The reply to `target`, decoded against `held`, the value a resource holds.
-    fn decode(
-        &self,
-        plan: &Plan,
-        target: Target,
-        body: &[u8],
-        held: Option<&Value>,
-    ) -> Option<Value>;
+    fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer;
     fn member_answer(
         &self,
         family: usize,
@@ -445,21 +439,16 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
         }
     }
 
-    fn decode(
-        &self,
-        plan: &Plan,
-        target: Target,
-        body: &[u8],
-        held: Option<&Value>,
-    ) -> Option<Value> {
-        match target {
+    fn decode(&self, plan: &Plan, target: Target, body: &[u8], held: Option<&Value>) -> Answer {
+        let value = match target {
             Target::Resource(index) | Target::Member { family: index, .. } => {
-                self.resources[index].decode(plan, body, held)
+                self.resources[index].decode::<PAGINATED>(plan, body, held)?
             }
             Target::Mutation { index, fetch, .. } => {
-                self.decode_mutation(plan, index, fetch?, body)
+                self.decode_mutation(plan, index, fetch.ok_or_else(Failure::unspecified)?, body)
             }
-        }
+        };
+        value.ok_or_else(|| self.body_failure(plan, target, body))
     }
 
     fn member_answer(
@@ -732,7 +721,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
                     out.extend_from_slice(&(*index as u64).to_le_bytes());
                 }
             }
-            let bytes = failure.0.to_bytes();
+            let bytes = failure.report().to_bytes();
             out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             out.extend_from_slice(&bytes);
         }

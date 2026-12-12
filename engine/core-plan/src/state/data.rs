@@ -459,40 +459,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .is_some_and(|(data, target)| data.is_http(target))
     }
 
-    /// A reply decoded against the value its resource holds.
-    pub(super) fn decode_held(&self, cap: Capability, body: &[u8]) -> Option<Value> {
-        let target = self.work_target(cap)?;
-        let held = match target {
-            exact_core_data::Target::Resource(index)
-                if SELECT & crate::PAGINATED != 0
-                    && self
-                        .plan
-                        .pagination(exact_plan::ResourcesId(index as u32))
-                        .is_some() =>
-            {
-                None
-            }
-            exact_core_data::Target::Resource(index) => self.resource_value(index),
-            exact_core_data::Target::Member { family, id } => {
-                self.state.as_ref()?.data.as_ref()?.member_value(family, id)
-            }
-            _ => None,
-        };
-        self.state
-            .as_ref()?
-            .data
-            .as_ref()?
-            .decode(&self.plan, target, body, held)
-    }
-
-    pub fn body_failure(&self, target: crate::WorkTarget, body: &[u8]) -> crate::WorkFailure {
-        self.state
-            .as_ref()
-            .and_then(|s| s.data.as_ref())
-            .expect("live ticket")
-            .body_failure(&self.plan, target, body)
-    }
-
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.state
             .as_mut()

@@ -1,7 +1,7 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
-use exact_core_data::{Failure, FetchLink, HttpRequest};
+use exact_core_data::{Failure, FetchLink, HttpRequest, PageLimit};
 use exact_js_value::{PlanShapes, Shape};
 
 mod select;
@@ -16,7 +16,7 @@ use std::fmt::Write;
 
 pub const FETCHES: FetchLink = FetchLink {
     request,
-    sealed_request: Some(request_sealed),
+    page: None,
     reply,
     failure: None,
 };
@@ -36,26 +36,11 @@ fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_cor
     }
 }
 
-fn request(plan: &Plan, row: &FetchesRow, args: &[Value]) -> Result<HttpRequest, Failure> {
-    request_with_secrets(plan, row, args, |_| None)
-}
-
-fn request_sealed(
+fn request(
     plan: &Plan,
     row: &FetchesRow,
     args: &[Value],
-    seal: &str,
-) -> Result<HttpRequest, Failure> {
-    request_with_secrets(plan, row, args, |name| {
-        Some(format!("\u{1}{seal}{name}\u{1}"))
-    })
-}
-
-fn request_with_secrets(
-    plan: &Plan,
-    row: &FetchesRow,
-    args: &[Value],
-    secret: impl Fn(&str) -> Option<String>,
+    seal: Option<&str>,
 ) -> Result<HttpRequest, Failure> {
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let fields: Vec<_> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
@@ -78,7 +63,7 @@ fn request_with_secrets(
     let mut headers = Vec::new();
     for (name, expression) in plan.fetch_parts(row.headers) {
         let value = expand(expression, |part| match part.strip_prefix("secret:") {
-            Some(secret_name) => secret(secret_name),
+            Some(secret_name) => seal.map(|seal| format!("\u{1}{seal}{secret_name}\u{1}")),
             None => argument(part),
         })
         .ok_or_else(|| Failure::new("refused", &format!("{source}: the kept secret `` its header `{name}` names is absent or not granted, so nothing was sent"), ""))?;
@@ -185,6 +170,30 @@ fn encode_json(json: &Json, out: &mut String) {
         }
         value => out.push_str(&value.to_string()),
     }
+}
+
+pub const fn with_pages(link: FetchLink) -> FetchLink {
+    FetchLink {
+        page: Some(page),
+        ..link
+    }
+}
+
+fn page(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    budget: (u64, usize),
+) -> Result<Option<Value>, PageLimit> {
+    let left = std::cell::Cell::new(Some(budget));
+    let (value, _) = with_selection(plan, row, ty, None, |sel| {
+        select::select_with(body, sel, select::Page(&left))
+    });
+    if left.get().is_none() {
+        return Err(PageLimit);
+    }
+    Ok(value.filter(|v| v.conforms(plan, ty)))
 }
 
 fn reply(

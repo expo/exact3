@@ -439,6 +439,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     if failed {
                         return reader.skip(depth + 1);
                     }
+                    reader.numbers.charge(1, 0)?;
                     let Some(mut v) = reader.project(inner, depth + 1, kept.get(cursor))? else {
                         failed = true;
                         if P::FLAT_FAILURE {
@@ -540,6 +541,8 @@ impl<'b, P: Numbers> Reader<'b, P> {
             }
             (Shape::Record(fields), b'{') => {
                 self.open(depth)?;
+                // An absent optional field still occupies one slot in the record.
+                self.numbers.charge(fields.len(), 0)?;
                 // A record of up to eight fields reads its names and values in place.
                 let mut names: Vec<&str> = Vec::new();
                 let mut short = [""; 8];
@@ -632,6 +635,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
         let limit = self.limit;
         let (mut len, mut out) = (0usize, None::<String>);
         self.json.string(|part| {
+            self.numbers.charge(0, part.len())?;
             if part.len() > limit - len {
                 return Err(Bad);
             }
@@ -860,7 +864,7 @@ fn json_kind(byte: u8) -> &'static str {
 
 mod bound;
 pub use bound::MappedFieldFailure;
-pub(crate) use bound::{conforms_spelled, select_mapped, Converted, Numbers, Spelled};
+pub(crate) use bound::{conforms_spelled, select_mapped, Converted, Numbers, Page, Spelled};
 
 #[cfg(all(test, debug_assertions))]
 mod tests;

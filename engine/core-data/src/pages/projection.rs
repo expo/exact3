@@ -111,11 +111,18 @@ impl Cache {
         Self { views, costs: None }
     }
 
+    pub(super) fn prefix_size(&self, previous: usize) -> ValueSize {
+        self.costs
+            .as_ref()
+            .filter(|_| previous != 0)
+            .map_or_else(ValueSize::container, |costs| costs.size)
+    }
+
     pub(crate) fn check(&self, page: &Value, previous: usize) -> Result<Costs, Trap> {
         let prefix = self.costs.as_ref().filter(|_| previous != 0);
         // Each projected list is a subtree of the page. Its flattened result
         // cannot exceed the aggregate's depth, node count or string bytes.
-        let mut size = prefix.map_or_else(ValueSize::container, |costs| costs.size);
+        let mut size = self.prefix_size(previous);
         size.add_value(page, 0)?;
         let mut lengths = Vec::new();
         lengths.push(Value::Number((previous + 1) as f64));

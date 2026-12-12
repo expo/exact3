@@ -1061,9 +1061,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ))
                 }
             }
-            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
-                .decode_http(cap.record, &body)
-                .ok_or_else(|| session.body_failure(target, &body)),
+            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => {
+                session.http_answer(cap.record, &body)
+            }
             (true, Reply::Response { status, .. }) => {
                 let row = self.plan.fetch_named(source).expect("declared HTTP source");
                 Err(WorkFailure::new(

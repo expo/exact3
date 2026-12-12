@@ -144,7 +144,7 @@ pub const DYNAMIC: Links = Links {
             .with_host_facts(),
     ),
     fetches: Some(exact_core_fetch::listing(
-        exact_core_fetch::FAILURE_RECORDS,
+        exact_core_fetch::with_pages(exact_core_fetch::FAILURE_RECORDS),
         |p, row, ty, body, held| {
             exact_core_fetch::listed(p, row, ty, body, held, |p, resource| {
                 delivered(p).any(|fed| fed.1 == resource)
@@ -840,6 +840,14 @@ fn emit_for(
     let link = match failures {
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
+    };
+    let link = if p.resource_pages.iter().any(|page| {
+        p.fetch_named(p.str(p.resources[page.resource.0 as usize].source))
+            .is_some()
+    }) {
+        format!("exact_core_fetch::with_pages({link})")
+    } else {
+        link.into()
     };
     let fetches = match (p.fetches.is_empty(), delivers) {
         (true, _) => "None".to_owned(),

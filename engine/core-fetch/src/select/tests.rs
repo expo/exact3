@@ -190,3 +190,28 @@ fn an_empty_record_or_list_is_built_against_a_held_value_of_another_shape() {
         "{record:?}"
     );
 }
+
+#[test]
+fn a_page_reserves_missing_fields_before_expanding_its_records() {
+    let optional = Shape::option(Shape::String);
+    let shape = Shape::list(Shape::record(vec![
+        ("first".into(), optional.clone()),
+        ("second".into(), optional),
+    ]));
+    let selection = Selection {
+        pointer: &[],
+        shape: &shape,
+        errors: false,
+        held: None,
+        repeat: false,
+    };
+    // Each row costs three nodes, even when both optional fields are absent.
+    let body = br#"[{},{"first":"\u03c0"}]"#;
+    for (nodes, bytes, built) in [(6, 2, 1), (7, 1, 1), (7, 2, 4)] {
+        let remaining = std::cell::Cell::new(Some((nodes, bytes)));
+        let (value, counts) = select_with(body, &selection, Page(&remaining));
+        assert_eq!(counts.built, built, "{nodes} nodes, {bytes} bytes");
+        assert_eq!(value.is_some(), built == 4);
+        assert_eq!(remaining.get(), value.map(|_| (0, 0)));
+    }
+}

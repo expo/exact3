@@ -371,12 +371,18 @@ impl<const SELECT: u32> Session<true, SELECT> {
     /// A reply decoded against the value its resource holds. A list is asked for its places,
     /// and what the decoder answers is kept for the turn that delivers it, until one commits.
     pub fn decode_http(&mut self, cap: Capability, body: &[u8]) -> Option<Value> {
-        if SELECT & DELIVERED == 0 {
-            return self.decode_held(cap, body);
-        }
-        let target = self.work_target(cap)?;
+        self.http_answer(cap, body).ok()
+    }
+
+    pub fn http_answer(&mut self, cap: Capability, body: &[u8]) -> Answer {
+        let missing = exact_core_data::Failure::unspecified;
+        let target = self.work_target(cap).ok_or_else(missing)?;
         let held = self.held(target);
-        let state = self.state.as_ref()?;
+        let state = self.state.as_ref().ok_or_else(missing)?;
+        let data = state.data.as_ref().ok_or_else(missing)?;
+        if SELECT & DELIVERED == 0 {
+            return data.decode(&self.plan, target, body, held);
+        }
         let ask = match (target, held, state.landing(&self.plan)) {
             (
                 Target::Resource(index),
@@ -389,13 +395,16 @@ impl<const SELECT: u32> Session<true, SELECT> {
             _ => None,
         };
         let held = ask.as_ref().or(held);
-        let answer = (state.data.as_ref()?).decode(&self.plan, target, body, held)?;
+        let answer = data.decode(&self.plan, target, body, held)?;
         if ask.is_none() {
-            return Some(answer);
+            return Ok(answer);
         }
-        let reply = Value::List(Landing::of(&answer)?.reply.clone());
-        self.state.as_mut()?.set_landing(&self.plan, answer);
-        Some(reply)
+        let reply = Value::List(Landing::of(&answer).ok_or_else(missing)?.reply.clone());
+        self.state
+            .as_mut()
+            .ok_or_else(missing)?
+            .set_landing(&self.plan, answer);
+        Ok(reply)
     }
 
     /// Before the turn that delivers `answer`: where it is what its decoder read, the landing
