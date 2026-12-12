@@ -19,7 +19,7 @@ final class ImageLoader {
     let pixels: CGSize
     let fit: UInt32
     let scale: CGFloat
-    let priority: ImagePriority
+    var priority: ImagePriority
     let done: (Result<LoadedImage, Error>) -> Void
   }
   // A flight stays registered through its decodes and a same-turn gap between waiters.
@@ -34,11 +34,6 @@ final class ImageLoader {
     var inSession = false
     var detached = false
     var lastCacheDemand: (pixels: CGSize, fit: UInt32, scale: CGFloat)?
-    var networkPending = false
-
-    var effectivePriority: ImagePriority {
-      demands.values.map(\.priority).max() ?? .behind
-    }
   }
   let session: URLSession
   let diskCache: ImageDiskCache
@@ -197,11 +192,7 @@ final class ImageLoader {
       flight.detached = false
       flight.lastCacheDemand = (pixels, fit, scale)
       flight.demands[ticket] = demand
-      let nextPriority = flight.effectivePriority
-      flight.setEffectivePriority(nextPriority)
-      if let jobId = flight.decodeJobId {
-        scheduler.updatePriority(jobId, to: nextPriority)
-      }
+      refreshPriority(flight)
       decodeNext(url, flight)
       return ticket
     }
@@ -329,13 +320,29 @@ final class ImageLoader {
     #endif
     flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)
   }
+  func refreshPriority(_ flight: Flight) {
+    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
+    flight.lock.lock()
+    let promoted = nextPriority == .visible && flight.trackedPriority != .visible
+    flight.trackedPriority = nextPriority
+    let task = flight.task
+    flight.lock.unlock()
+    task?.priority = nextPriority.taskPriority
+    // A queued image can use a visible slot without waiting for a fetch to finish.
+    if promoted && task == nil {
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
+    }
+    if let jobId = flight.decodeJobId {
+      scheduler.updatePriority(jobId, to: nextPriority)
+    }
+  }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let flight = flights[url], flight.demands.removeValue(forKey: ticket) != nil else {
       return
     }
     if !flight.demands.isEmpty {
-      flight.setEffectivePriority(flight.effectivePriority)
+      refreshPriority(flight)
       return
     }
     guard !flight.cancellationPosted else { return }
@@ -346,7 +353,7 @@ final class ImageLoader {
       if flight.demands.isEmpty {
         if flight.shouldPreserveInFlight(activeDetached: self.detachedFlightCount()) {
           flight.detached = true
-          flight.setEffectivePriority(.prefetch)
+          refreshPriority(flight)
           return
         }
         flight.cancelAndTakeTask()?.cancel()
