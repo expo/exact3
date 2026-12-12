@@ -63,7 +63,7 @@ prop.popover	A node sets `popover`: the current engine lays it out as hidden unt
 prop.virtualized	The selection admits literal true and false on a list. A binding on another node or an open computed flag is refused as value.prop.virtualized.	Put a literal flag on the list and move changing contents into the keyed row.
 prop.reachMargin	A threshold on an eager list or another node has no virtual window. Admission names value.prop.reachMargin.	Attach a literal margin to a virtualized list.
 prop.initialItemCount	A bootstrap count on an eager list or another node has no virtual window. Admission names value.prop.initialItemCount.	Attach the count to a virtualized list.
-list.row-percentage-inset	Rounding percentage padding or margins on each row accumulates in the scroll range.	Give vertical padding and margins inside the row fixed point lengths.
+list.row-percentage-inset	Rounding percentage padding or margins on each row accumulates in the scroll range.	Use fixed lengths for vertical padding and margins. Eager rows and their contents also accept `0%`.
 list.window-flex-percentage-height	A percentage height bound beneath an automatic-height flex row can resolve against different cross sizes.	Give the flex row a fixed height or its descendants fixed height bounds.
 list.row-percentage-height	An eager row or its content can resolve a percentage height bound to a fraction between grid points.	Use fixed minimum, preferred and maximum row heights.
 list.row-image	An image in list content needs image layout and publication.	Use a row with supported content until the image entry is available.
