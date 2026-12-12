@@ -169,11 +169,9 @@ export function withoutAssets(source) {
   assert(!/(?<!`)\bASSETS\b(?!`)/.test(out), 'an engine ASSETS gate has no deletable form; fix: write it as a guarded statement, value or object');
   return out;
 }
-/** Deletes engine-only embed branches before any authored text is inserted. */
-export function withoutEmbed(source) {
-  const edits = [];
-  const value = node => {
-    if (node?.type === 'Identifier' && node.name === 'EMBED') return false;
+function disabledFlag(flag) {
+  return function value(node) {
+    if (node?.type === 'Identifier' && node.name === flag) return false;
     if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
     if (node?.type === 'LogicalExpression') {
       const a = value(node.left), b = value(node.right);
@@ -181,6 +179,11 @@ export function withoutEmbed(source) {
       if (node.operator === '||' && (a === true || b === true)) return true;
     }
   };
+}
+/** Deletes engine-only embed branches before any authored text is inserted. */
+export function withoutEmbed(source) {
+  const edits = [];
+  const value = disabledFlag('EMBED');
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'IfStatement' && value(node.test) === false) { edits.push([node.start, node.end, node.alternate ? source.slice(node.alternate.start, node.alternate.end) : '']); return; }
@@ -196,15 +199,7 @@ export function withoutEmbed(source) {
 function withoutFlag(source, flag, tag) {
   source = source.replace(new RegExp(`/\\* ${tag} \\*/[\\s\\S]*?/\\* ${tag}_END \\*/\\s*`, 'g'), '');
   const edits = [];
-  const value = node => {
-    if (node?.type === 'Identifier' && node.name === flag) return false;
-    if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
-    if (node?.type === 'LogicalExpression') {
-      const a = value(node.left), b = value(node.right);
-      if (node.operator === '&&' && (a === false || b === false)) return false;
-      if (node.operator === '||' && (a === true || b === true)) return true;
-    }
-  };
+  const value = disabledFlag(flag);
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'ExportNamedDeclaration' && node.declaration?.declarations?.some(d => d.id.name === flag)) { edits.push([node.start, node.end, `export const ${flag} = false;`]); return; }
