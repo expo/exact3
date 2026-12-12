@@ -104,6 +104,62 @@ fn one_the_fixture_is_the_same_world_and_frames_as_a_hostless_renderer() {
     same_world(None).unwrap();
 }
 
+#[test]
+fn a_report_counts_only_the_successful_final_draw() {
+    use exact_game_render_core::{
+        Changes, Pass, Producer, Records, Registrar, Reported, Role, ViewMath,
+    };
+    use std::sync::atomic::Ordering;
+
+    // The scripted draw and the missed presentation have only meshes. The retry adds sprites.
+    struct Retry(exact_game_2d::Sprites, Count);
+    impl Producer for Retry {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            self.0.register(r);
+        }
+        fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+            self.0.sync(changes, out);
+        }
+        fn draw(&self, role: Role, pass: &mut Pass<'_>) {
+            match self.1.frames() {
+                1 => self.1.missed.store(1, Ordering::SeqCst),
+                2 => self.0.draw(role, pass),
+                _ => {}
+            }
+        }
+        fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
+            self.0.report(view, out);
+        }
+    }
+
+    let count = Count::default();
+    let display = count.clone();
+    let mut options = drift(DriftArgs::default());
+    options.start = options.start.producers(move |r| {
+        r.add(Retry(exact_game_drift::sprites(), display.clone()));
+        r.add(exact_game_drift::meshes());
+    });
+    let script = scratch("earlier.script");
+    std::fs::write(&script, "1 draw 0.25\n").unwrap();
+    let command = exact_game_native::Command {
+        input: Some(script),
+        report: Some(scratch("shot.json")),
+        ..held(2)
+    };
+    let (_send, events) = mpsc::channel();
+    let mut time = Simulated::new(Duration::from_secs(1), vec![]);
+    let window = Some((
+        Box::new(count.clone()) as Box<dyn exact_game_native::Display>,
+        &events,
+    ));
+    let (_, drawn) = held::run_on(&options, &command, window, &mut time).unwrap();
+    assert_eq!((count.frames(), count.presented()), (3, 2));
+    let work = drawn.render_workload.unwrap();
+    assert_eq!(work.render_passes, 1);
+    assert_eq!(work.direct_indices, 3 * 3 * 6);
+    assert!(work.direct_vertices > 0);
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn seeded_one_a_phase_from_the_wall_clock_is_refused() {
