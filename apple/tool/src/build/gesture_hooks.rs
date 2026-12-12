@@ -33,7 +33,9 @@ bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, dou
 
 /// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
 pub(in crate::build) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
-    (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")
+    plan.nodes
+        .iter()
+        .any(|node| crate::selection::has_gesture(plan, &node))
 }
 
 /// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).

@@ -228,11 +228,25 @@ mod tests {
         )
         .unwrap();
         fs::write(app.join("app.json"), manifest(path).to_string()).unwrap();
-        let silent = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-        let check = |plan| crate::admit_ios_plan(plan, app, false);
-        let issue = &check(&silent).unwrap_err()[0];
-        assert_eq!(issue.key.as_deref(), Some("apple.haptics"));
-        assert!(issue.message.contains("haptic action"), "{issue:?}");
+        let check = |plan: &exact_plan::Plan| crate::admit_ios_plan(plan, app, false);
+        for text in [
+            r#"text "exact-gesture""#,
+            r#"text "Hello" data-title="exact-gesture""#,
+            r#"text "Hello" data-count=(1 + 2) data-title=(show ? "exact-gesture" : "none")"#,
+        ] {
+            let silent = contract::compile(&format!(
+                "component App:\n  state show = true\n  view:\n    {text}\n"
+            ))
+            .unwrap();
+            let issue = &check(&silent).unwrap_err()[0];
+            assert_eq!(issue.key.as_deref(), Some("apple.haptics"));
+            assert!(issue.message.contains("haptic action"), "{issue:?}");
+        }
+        let gesture = contract::compile(
+            "component App:\n  state show = true\n  view:\n    column data-count=(show ? 1 : 2) gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n",
+        )
+        .unwrap();
+        check(&gesture).unwrap();
         let source = app.join("app.contract");
         fs::write(&source, PLAY).unwrap();
         let active = contract::compile_path(&source).unwrap();
