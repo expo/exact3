@@ -187,3 +187,30 @@ fn deferred_storage_is_bounded_by_names_at_eightfold_sizes() {
         assert!(std::panic::catch_unwind(|| bounded(waiting, true)).is_err());
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn seeded_outgoing_names_must_fit_the_packet_refusal() {
+    let refusal = HostRecord::refused("", "<packet>", 0, 65_536, 0);
+    let limit = 65_536 - data::encode(&vec![refusal]).len();
+    let name = std::str::from_utf8(&[b'x'; 65_536]).unwrap();
+    let fits = Publication::<u8>::named(&name[..limit]);
+    let over = Publication::<u8>::named(&name[..=limit]);
+    crate::schema::Bridge::new(&[])
+        .publication(fits)
+        .message_out(fits)
+        .render::<Deferred>(7)
+        .unwrap();
+    for bridge in [
+        crate::schema::Bridge::new(&[]).publication(over),
+        crate::schema::Bridge::new(&[]).message_out(over),
+    ] {
+        let Err(err) = bridge.render::<Deferred>(7) else {
+            panic!("one byte too long");
+        };
+        assert!(
+            err.contains(&limit.to_string()) && err.contains("fix:"),
+            "{err}"
+        );
+    }
+}
