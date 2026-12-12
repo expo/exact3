@@ -899,6 +899,10 @@ What goes wrong: a script given without `--held` is refused as “a script needs
 
 ## 16. When it is slow or large
 
+Run `./game inspect --report --ticks 1,45` to see the render commands for each screenshot. Add `--json` to read `shots[].render_workload` from standard output. The same counts appear in `target/inspect/report.json`.
+
+Each shot counts only its final frame. `render_passes` counts render passes and `draws` counts draw commands across them. `direct_indices` counts indices in indexed draws and `direct_vertices` counts vertices in nonindexed draws, each multiplied by the number of instances. For example, drawing ten instances of a six-index quad adds 60 indices and one draw. The `indirect_draws` subset contributes to the draw count. Its input counts are unknown. These counts describe submitted work and give no GPU timing.
+
 First inspect scenario budgets and core counters for rows written, rows propagated, and pages copied; renderer measurement separates `sync` from `frame`; the delivery build reports code, data, and compressed bytes. Then check the common expensive mistakes:
 
 1. A cell far from the common query radius scans crowds or many keys. Match the cell to radius and density, then batch.

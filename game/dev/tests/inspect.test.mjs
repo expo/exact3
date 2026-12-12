@@ -264,6 +264,7 @@ test('inspect builds once, captures multiple shots, writes report.json, and refu
   assert(calls[0].includes('--held') && calls[0].includes('--size') && calls[0].includes('320x180'));
   assert(calls[1].includes('--input') && calls[1].includes(scriptPath));
   assert.equal(report.shots.length, 2);
+  assert(!calls[0].includes('--report') && !('render_workload' in report.shots[0]));
   assert.equal(report.shots[0].metrics.changed_pct, null);
   assert(report.shots[1].metrics.changed_pct > 90);
   assert.deepEqual(report.shots[1].metrics.warnings, []);
@@ -289,6 +290,8 @@ test('inspect builds once, captures multiple shots, writes report.json, and refu
   );
 });
 
+const workload = { render_passes: 3, draws: 7, direct_indices: 90, direct_vertices: 12, indirect_draws: 2 };
+
 /** Exact `game/native/src/held.rs::json` payload shape. */
 function makeHeldJson({
   tick = 1,
@@ -302,6 +305,7 @@ function makeHeldJson({
   ],
   total_entries = seen.length,
   truncated = false,
+  render_workload = workload,
 } = {}) {
   return JSON.stringify({
     tick,
@@ -311,6 +315,7 @@ function makeHeldJson({
     view_id,
     total_entries,
     truncated,
+    render_workload,
     seen,
     frames: [{ tick, phase, digest: 'aaaaaaaaaaaaaaaa' }],
     colours: [{ rgba: [20, 40, 70, 255], drawn: pixels[0] * pixels[1] }],
@@ -335,7 +340,8 @@ test('inspect --report fuses real held::json output on the same invocation and r
 
   const seenArgs = [];
   let staleExistedDuringRun = true;
-  const result = await inspect(game, ['--shot', 'hero:1', '--report', '--out', outDir], {
+  let printed;
+  const result = await inspect(game, ['--shot', 'hero:1', '--report', '--json', '--out', outDir], {
     buildBin: async () => '/fake/report-game',
     runShot: async (_exe, args) => {
       seenArgs.push(args);
@@ -347,7 +353,7 @@ test('inspect --report fuses real held::json output on the same invocation and r
       writeFileSync(outJson, makeHeldJson({ tick: 1, hash: '0123456789abcdef', pixels: [16, 12] }));
       return { hash: '0123456789abcdef' };
     },
-    print: () => {},
+    print: line => { printed = line; },
   });
 
   assert.equal(staleExistedDuringRun, false, 'preexisting stale report must be removed before native run');
@@ -369,6 +375,9 @@ test('inspect --report fuses real held::json output on the same invocation and r
     producers: { solids: 1, sprites: 1 },
   });
   assert.match(formatReport(result, dir), /looks=1\/2/);
+  assert.deepEqual(JSON.parse(printed).shots[0].render_workload, workload);
+  assert.deepEqual(JSON.parse(readFileSync(result.reportPath, 'utf8')).shots[0].render_workload, workload);
+  assert.match(formatReport(result, dir), /render passes=3 draws=7 direct indices=90 nonindexed vertices=12 indirect draws=2 \(inputs unknown\)/);
 });
 
 test('inspect --report emits no_on_screen_looks warning and refuses mismatched pixels, tick, hash, missing, or malformed JSON', async () => {
@@ -452,6 +461,30 @@ test('inspect --report emits no_on_screen_looks warning and refuses mismatched p
 
   // 6. Malformed JSON.
   await expectRefusal('malformed json', 'malformed-json', p => writeFileSync(p, '{not valid json'), /malformed report JSON/);
+
+  await expectRefusal('missing workload', 'missing-workload', p => writeFileSync(p, makeHeldJson({
+    tick: 5, hash: '1111222233334444', render_workload: null,
+  })), /render_workload/);
+  for (const [field, value] of Object.entries({
+    render_passes: undefined, draws: -1, direct_indices: 2 ** 53, direct_vertices: 0.5, indirect_draws: 8,
+  })) {
+    await expectRefusal(field, field, p => writeFileSync(p, makeHeldJson({
+      tick: 5, hash: '1111222233334444', render_workload: { ...workload, [field]: value },
+    })), /render_workload/);
+  }
+
+  // A fresh report alone cannot identify an old PNG of the right dimensions.
+  const stale = join(dir, 'stale');
+  mkdirSync(stale);
+  writeFileSync(join(stale, 's.png'), encodePng(makeRichRgba(16, 12), 16, 12));
+  await assert.rejects(inspect(game, ['--shot', 's:1', '--report', '--out', stale], {
+    buildBin: async () => '/fake/bin',
+    runShot: async (_exe, args) => {
+      writeFileSync(args[args.indexOf('--report') + 1], makeHeldJson());
+      return { hash: '0123456789abcdef' };
+    },
+    print: () => {},
+  }), /wrote no PNG/);
 
   // Direct unit check on verifyLookReport for non-finite phase & missing --hash.
   assert.throws(
