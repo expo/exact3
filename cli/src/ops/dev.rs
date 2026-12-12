@@ -1106,9 +1106,18 @@ component Example:
 
         // Files under .exact/ are ignored so dev builds do not self-trigger.
         fs::create_dir_all(dir.join(".exact/dev-web")).unwrap();
-        fs::write(dir.join(".exact/dev-web/marker"), "x").unwrap();
-        let s3 = Snapshot::capture(&dir);
-        assert_eq!(s2, s3);
+        let staged = dir.join(".exact/dev-web/marker");
+        fs::write(&staged, r#"{"id":"next"}"#).unwrap();
+        assert_eq!(s2, Snapshot::capture(&dir));
+
+        #[cfg(unix)]
+        {
+            let path = dir.join("app.json");
+            let time = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::File::open(&staged).unwrap().set_modified(time).unwrap();
+            fs::rename(staged, path).unwrap();
+            assert_ne!(s2, Snapshot::capture(&dir));
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

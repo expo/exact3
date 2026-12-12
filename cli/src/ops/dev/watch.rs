@@ -6,55 +6,44 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::SystemTime,
 };
 
-const SKIP_DIRS: &[&str] = &[".exact", ".git", "target", "node_modules"];
-const OPTIONAL_ROOTS: &[&str] = &["app.contract", "app.forma", "app.json", "app.ts"];
+type Stamp = (u64, Option<SystemTime>, u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Snapshot {
-    entries: BTreeMap<PathBuf, Option<(u64, u128)>>,
-}
+pub struct Snapshot(BTreeMap<PathBuf, Stamp>);
 
 impl Snapshot {
     pub fn capture(app: &Path) -> Self {
         let mut entries = BTreeMap::new();
-        for name in OPTIONAL_ROOTS {
-            entries.insert(PathBuf::from(name), None);
-        }
         walk(app, app, &mut entries);
-        Self { entries }
+        Self(entries)
     }
 }
 
-fn walk(root: &Path, dir: &Path, entries: &mut BTreeMap<PathBuf, Option<(u64, u128)>>) {
+fn walk(root: &Path, dir: &Path, entries: &mut BTreeMap<PathBuf, Stamp>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if SKIP_DIRS.contains(&name) || name.starts_with('.') {
+        if matches!(name, "target" | "node_modules") || name.starts_with('.') {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
         if meta.is_dir() {
             walk(root, &path, entries);
         } else if meta.is_file() {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            entries.insert(rel, Some((meta.len(), modified)));
+            #[cfg(unix)]
+            let id = std::os::unix::fs::MetadataExt::ino(&meta);
+            #[cfg(not(unix))]
+            let id = 0;
+            entries.insert(rel, (meta.len(), meta.modified().ok(), id));
         }
     }
 }
