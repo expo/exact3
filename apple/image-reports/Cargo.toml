@@ -14,3 +14,6 @@ ibex-carrier = ["exact-apple-images/ibex-carrier"]
 
 [dependencies]
 exact-apple-images = { path = "../images", features = ["reports"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }

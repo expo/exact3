@@ -7,9 +7,10 @@ use core::ffi::c_void;
 use exact_motion::gesture::{
     format_reorder_drop_payload, EdgeDistances, GestureCommit, GestureCommitKind, GestureEventKind,
     GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
-    PointerPhase, PointerSample, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase,
-    ReorderSlot, ReorderStepAction, ScrollAxes,
+    PointerPhase, PointerSample, ProgramId, ReorderPhase, ReorderStepAction, ScrollAxes,
 };
+#[cfg(any(exact_native, test))]
+use exact_motion::gesture::{ReorderHandleDesc, ReorderListDesc, ReorderSlot};
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
@@ -606,6 +607,139 @@ pub type ExactReorderListQuery =
 /// Callback invoked once per mounted reorder handle `(handle_node, disabled)`.
 pub type ExactReorderHandleEmit = extern "C" fn(ctx: *mut c_void, handle_node: u32, disabled: bool);
 
+/// Scene-independent projection of a single `Table::Reorder` row, decoupling reorder sync
+/// from the concrete snapshot layout (`exact_scene::Snapshot` vs `exact_scene_images::Snapshot`).
+#[cfg(exact_native)]
+#[derive(Clone, Copy)]
+pub struct ReorderRowInput<'a> {
+    pub node: u32,
+    pub parent_list: u32,
+    pub row_node: u32,
+    pub role: u32,
+    pub index: u32,
+    pub id_len: u32,
+    pub flags: u32,
+    pub text: &'a str,
+}
+
+#[cfg(exact_native)]
+fn finish_sync_reorder(
+    session: &mut AppleGestureSession,
+    mut lists: Vec<ReorderListDesc>,
+    handles: Vec<ReorderHandleDesc>,
+    now_s: f64,
+) -> bool {
+    for list in &mut lists {
+        list.slots.sort_by_key(|s| s.logical_index);
+    }
+    let evs = session
+        .runtime
+        .reorder_mut()
+        .sync_lists(lists, handles, &mut session.engine, now_s);
+    session.record_events(evs);
+    session.runtime.reorder().is_active()
+}
+
+/// Synchronizes `ReorderSession` from pre-extracted reorder rows and a row-bounds lookup.
+///
+/// # Safety
+/// `raw` must be a live `AppleGestureSession` handle; `ctx`, `query_list`, and `emit_handle`
+/// must satisfy the C callback contract.
+#[cfg(exact_native)]
+pub unsafe fn sync_reorder_rows<'a, I>(
+    raw: *mut c_void,
+    rows: I,
+    row_y_height: impl Fn(u32) -> Option<(f32, f32)>,
+    now_s: f64,
+    ctx: *mut c_void,
+    query_list: Option<ExactReorderListQuery>,
+    emit_handle: Option<ExactReorderHandleEmit>,
+) -> bool
+where
+    I: IntoIterator<Item = ReorderRowInput<'a>> + Clone,
+{
+    if raw.is_null() {
+        return false;
+    }
+    let session = &mut *raw.cast::<AppleGestureSession>();
+    let has_rows = rows.clone().into_iter().next().is_some();
+    if !has_rows && !session.runtime.reorder().has_lists() {
+        return false;
+    }
+    let Some(query_list) = query_list else {
+        return false;
+    };
+    let mut lists: Vec<ReorderListDesc> = Vec::new();
+    for row in rows.clone() {
+        if row.role != 0 {
+            continue;
+        }
+        let mut geom = [0.0f64; 7];
+        if !query_list(ctx, row.node, geom.as_mut_ptr()) {
+            continue;
+        }
+        let split = (row.id_len as usize).min(row.text.len());
+        let list_id = row.text.get(..split).unwrap_or(row.text).to_owned();
+        let group = row
+            .text
+            .get(split..)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        lists.push(ReorderListDesc {
+            list_node: u64::from(row.node),
+            list_id,
+            group,
+            viewport_origin: [geom[0], geom[1]],
+            viewport_size: [geom[2], geom[3]],
+            scroll_y: geom[4],
+            max_scroll_y: geom[5],
+            content_extent: geom[6],
+            total_count: row.index as usize,
+            slots: Vec::new(),
+        });
+    }
+    for row in rows.clone() {
+        if row.role != 1 {
+            continue;
+        }
+        let Some((y, height)) = row_y_height(row.row_node) else {
+            continue;
+        };
+        if height <= 0.0 {
+            continue;
+        }
+        if let Some(list) = lists
+            .iter_mut()
+            .find(|l| l.list_node == u64::from(row.parent_list))
+        {
+            list.slots.push(ReorderSlot {
+                row_node: u64::from(row.row_node),
+                logical_index: row.index as usize,
+                key: row.text.to_owned(),
+                y: f64::from(y),
+                height: f64::from(height),
+            });
+        }
+    }
+    let mut handles: Vec<ReorderHandleDesc> = Vec::new();
+    for row in rows {
+        if row.role != 2 {
+            continue;
+        }
+        let disabled = row.flags != 0;
+        handles.push(ReorderHandleDesc {
+            handle_node: u64::from(row.node),
+            row_node: u64::from(row.row_node),
+            list_node: u64::from(row.parent_list),
+            disabled,
+        });
+        if let Some(emit) = emit_handle {
+            emit(ctx, row.node, disabled);
+        }
+    }
+    finish_sync_reorder(session, lists, handles, now_s)
+}
+
 /// Synchronizes `ReorderSession` directly from the held `exact_scene::Snapshot`'s `Table::Reorder`
 /// side table, querying Swift only for each mounted list's live viewport rect and scroll offset.
 ///
@@ -630,92 +764,34 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
         if raw.is_null() || snapshot_raw.is_null() {
             return false;
         }
-        let session = &mut *raw.cast::<AppleGestureSession>();
         let held = &*snapshot_raw.cast::<crate::snapshot::Held>();
-        let reorders = held.scene.rows::<exact_scene::Reorder>();
-        if reorders.is_empty() && !session.runtime.reorder().has_lists() {
-            return false;
-        }
-        let Some(query_list) = query_list else {
-            return false;
-        };
-        let mut lists: Vec<ReorderListDesc> = Vec::new();
-        for (row, text) in reorders.values() {
-            if row.role != 0 {
-                continue;
-            }
-            let mut geom = [0.0f64; 7];
-            if !query_list(ctx, row.node, geom.as_mut_ptr()) {
-                continue;
-            }
-            let split = (row.id_len as usize).min(text.len());
-            let list_id = text.get(..split).unwrap_or(text).to_owned();
-            let group = text
-                .get(split..)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            lists.push(ReorderListDesc {
-                list_node: u64::from(row.node),
-                list_id,
-                group,
-                viewport_origin: [geom[0], geom[1]],
-                viewport_size: [geom[2], geom[3]],
-                scroll_y: geom[4],
-                max_scroll_y: geom[5],
-                content_extent: geom[6],
-                total_count: row.index as usize,
-                slots: Vec::new(),
+        let rows = held
+            .scene
+            .rows::<exact_scene::Reorder>()
+            .values()
+            .map(|(row, text)| ReorderRowInput {
+                node: row.node,
+                parent_list: row.parent_list,
+                row_node: row.row_node,
+                role: row.role,
+                index: row.index,
+                id_len: row.id_len,
+                flags: row.flags,
+                text: text.as_str(),
             });
-        }
-        for (row, text) in reorders.values() {
-            if row.role != 1 {
-                continue;
-            }
-            let Some(item) = held.scene.item(row.row_node) else {
-                continue;
-            };
-            if item.node.height <= 0.0 {
-                continue;
-            }
-            if let Some(list) = lists
-                .iter_mut()
-                .find(|l| l.list_node == u64::from(row.parent_list))
-            {
-                list.slots.push(ReorderSlot {
-                    row_node: u64::from(row.row_node),
-                    logical_index: row.index as usize,
-                    key: text.clone(),
-                    y: f64::from(item.node.y),
-                    height: f64::from(item.node.height),
-                });
-            }
-        }
-        for list in &mut lists {
-            list.slots.sort_by_key(|s| s.logical_index);
-        }
-        let mut handles: Vec<ReorderHandleDesc> = Vec::new();
-        for (row, _) in reorders.values() {
-            if row.role != 2 {
-                continue;
-            }
-            let disabled = row.flags != 0;
-            handles.push(ReorderHandleDesc {
-                handle_node: u64::from(row.node),
-                row_node: u64::from(row.row_node),
-                list_node: u64::from(row.parent_list),
-                disabled,
-            });
-            if let Some(emit) = emit_handle {
-                emit(ctx, row.node, disabled);
-            }
-        }
-        let evs =
-            session
-                .runtime
-                .reorder_mut()
-                .sync_lists(lists, handles, &mut session.engine, now_s);
-        session.record_events(evs);
-        session.runtime.reorder().is_active()
+        sync_reorder_rows(
+            raw,
+            rows,
+            |id| {
+                held.scene
+                    .item(id)
+                    .map(|item| (item.node.y, item.node.height))
+            },
+            now_s,
+            ctx,
+            query_list,
+            emit_handle,
+        )
     }
 }
 

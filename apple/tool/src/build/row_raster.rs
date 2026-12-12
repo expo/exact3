@@ -251,15 +251,16 @@ pub(super) fn attach_row_raster_sources(
     enabled
 }
 
-/// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
+/// Appends optional Swift bridge headers, registry aliases, and sources for selected capabilities (`P9`).
 pub(crate) fn attach_optional_bridges(
     app_dir: &Path,
-    flags: (bool, bool, bool, bool),
+    flags: (bool, bool, bool, bool, bool),
     root: &Path,
     header: &mut String,
+    registry: &mut String,
     sources: &mut Vec<PathBuf>,
 ) -> (bool, bool) {
-    let (gestures, reports, development, simulator) = flags;
+    let (gestures, companion, reports, development, simulator) = flags;
     let ibex_carrier = app_dir.join("app.ibc").is_file();
     if ibex_carrier {
         header.push_str(super::IBEX_CARRIER_C_HEADER);
@@ -267,6 +268,10 @@ pub(crate) fn attach_optional_bridges(
     }
     if gestures {
         header.push_str(super::GESTURE_BRIDGE_C_HEADER);
+        if companion {
+            header.push_str(super::gesture_hooks::GESTURE_REORDER_IMAGES_C_HEADER);
+            registry.push_str(super::gesture_hooks::GESTURE_REORDER_IMAGES_SWIFT);
+        }
         sources.push(root.join("apple/swift/GestureBridge.swift"));
     }
     let row_raster =
