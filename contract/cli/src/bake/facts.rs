@@ -322,7 +322,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
     let resources: Vec<Vec<Ref>> = plan
         .resources
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
+            if let Some(page) = plan.pagination(exact_plan::ResourcesId(index as u32)) {
+                return code_refs(plan, page.query_key_expr);
+            }
             row.args
                 .iter()
                 .flat_map(|arg| code_refs(plan, plan.arg(arg).expr))
