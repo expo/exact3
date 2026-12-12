@@ -15,6 +15,20 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
+    (
+        "display-includes",
+        r#"component App:
+  state filter = "friends"
+  action toggle:
+    filter = (filter == "friends" ? "work" : "friends")
+  view:
+    column:
+      view height=24 display=(filter.includes("friend") ? "flex" : "none")
+      button "Toggle" press=toggle testId="apply"
+"#,
+        "filter.includes",
+        "!filter.includes",
+    ),
     ("routes", "routes nav\n  tab home \"/\" render=build\n\ncomponent App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a\n", "routes nav\n  tab home \"/\" render=build\n\n", ""),
     ("clips", "component App\n  view\n    scroll height=40\n      view height=100\n", "scroll", "view"),
     ("theme", "component App\n  view\n    text \"A\" color=\"ink\"\n", "color=\"ink\"", "color=\"#123456\""),
