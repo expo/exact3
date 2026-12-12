@@ -139,6 +139,26 @@ impl BoxStyle {
     pub fn sized_image(&self) -> bool {
         matches!(self.style.width, V::Length(_)) && matches!(self.style.height, V::Length(_))
     }
+
+    #[inline(always)]
+    fn fills_viewport(&self) -> bool {
+        self.style.width == V::Percent(10_000)
+            && self.style.height == V::Percent(10_000)
+            && self.style.margin == [V::Length(0); 4]
+            && self.style.padding == [V::Length(0); 4]
+            && self.style.painted_border() == [0.; 4]
+    }
+
+    /// A zero minimum cannot enlarge a block that already fills the viewport.
+    pub fn viewport_with_zero_minima(&self) -> bool {
+        let [min, max] = self.style.limits;
+        !self.computed_limit
+            && !self.computed_root_edge
+            && self.style.display == crate::style_ir::Display::Block
+            && max == [V::Auto; 2]
+            && min.iter().all(|v| matches!(v, V::Auto | V::Length(0)))
+            && self.fills_viewport()
+    }
 }
 
 /// The buttons whose caption the core would align wrongly. The host centres a
@@ -232,12 +252,7 @@ fn viewport_containing_block(
             // the viewport's geometry, even along a chain of only children.
             let constrained =
                 root.computed_limit || root.computed_root_edge || style.limits != [[V::Auto; 2]; 2];
-            let viewport = !constrained
-                && style.width == V::Percent(10_000)
-                && style.height == V::Percent(10_000)
-                && style.margin == [V::Length(0); 4]
-                && style.padding == [V::Length(0); 4]
-                && style.painted_border() == [0.; 4];
+            let viewport = !constrained && root.fills_viewport();
             return (!viewport).then_some(PositionedGap::ViewportGeometry { constrained });
         }
     }

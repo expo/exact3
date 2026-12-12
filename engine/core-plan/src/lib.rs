@@ -73,7 +73,8 @@ pub use links::{
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
+    VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -178,6 +179,7 @@ impl Links {
                     | GUARD_CALLS
                     | NATIVE_BAR
                     | PAINT_ORDER
+                    | VIEWPORT_MINIMA
                     | TABS
                     | DECODE_COMPONENTS
                     | COMPONENTS))
@@ -1107,9 +1109,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
-        mapped(key.into(), 1)
-    });
+    let zero_minima = style_selection::positioned_gaps::<SELECT>(
+        p,
+        links,
+        &boxes,
+        &children,
+        layout_parent,
+        |key| mapped(key.into(), 1),
+    );
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
@@ -1134,6 +1141,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             && links.property_mask & LITERAL_COLOURS == 0,
         |key| mapped(key.into(), 1),
     );
+    if zero_minima != 0 {
+        a.count(
+            "layout.positioned-viewport-geometry".into(),
+            zero_minima,
+            true,
+        );
+    }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
     }

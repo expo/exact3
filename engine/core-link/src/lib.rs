@@ -92,6 +92,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
+        | exact_core_plan::VIEWPORT_MINIMA
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
@@ -887,6 +888,12 @@ fn emit_for(
     property_mask |= rows | exact_core_plan::native_bar(p) | exact_core_plan::tabs(p);
     if exact_core_plan::needs_paint_order(&admission.used) {
         property_mask |= exact_core_plan::PAINT_ORDER;
+    }
+    if admission
+        .used
+        .contains_key("layout.positioned-viewport-geometry")
+    {
+        property_mask |= exact_core_plan::VIEWPORT_MINIMA;
     }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;

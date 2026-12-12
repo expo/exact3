@@ -267,6 +267,60 @@ fn an_absolute_box_is_placed_at_its_insets_in_its_containing_block() {
 }
 
 #[test]
+fn viewport_zero_minima_require_a_full_static_root() {
+    let missing = |root: &str| {
+        let source = format!(
+            "component App\n  state wide = false\n  view\n    {root}\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n"
+        );
+        admit(&compile(&source)).unwrap().missing
+    };
+    let full = r#"view width="100%" height="100%""#;
+    for limits in [
+        "min-width=0",
+        "min-height=0",
+        "min-width=0 min-height=0",
+        r#"display="block" min-height="0px""#,
+    ] {
+        let gaps = missing(&format!("{full} {limits}"));
+        assert!(gaps.is_empty(), "{limits}: {gaps:?}");
+    }
+    let root = format!("{full} min-width=0");
+    for seed in [
+        root.replacen("100%", "90%", 1),
+        root.replace(r#" height="100%""#, ""),
+        root.replace("view", "dl"),
+        format!("{root} min-height=1"),
+        format!("{root} max-width=0"),
+        format!("{root} max-height=0"),
+        format!("{root} min-height=(wide ? 40 : 0)"),
+        format!(r#"{root} min-height="0%""#),
+        format!("{root} padding-left=(wide ? 4 : 0)"),
+        format!("{root} padding-top=1"),
+        format!("{root} margin-left=1"),
+        format!(r#"{root} border-top-width=1 border-top-style="solid""#),
+        format!("{root} display=\"none\""),
+        format!(r#"{root} display=(wide ? "flex" : "none")"#),
+    ] {
+        let gaps = missing(&seed);
+        assert_eq!(
+            gaps.get("layout.positioned-viewport-geometry"),
+            Some(&1),
+            "{seed}: {gaps:?}"
+        );
+    }
+    let nested = compile(&format!(
+        "component App\n  view\n    {root}\n      {root}\n        view position=\"absolute\" right=0 width=20 height=20\n"
+    ));
+    assert_eq!(
+        admit(&nested)
+            .unwrap()
+            .missing
+            .get("layout.positioned-viewport-geometry"),
+        Some(&1)
+    );
+}
+
+#[test]
 fn indefinite_row_alignment_requires_the_flex_line_cross_size() {
     let row = |style: &str| {
         compile(&format!(

@@ -190,6 +190,32 @@ fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::No
         })
 }
 
+fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
+    use crate::vocab::{NodeType, PropId, StyleId};
+    let root = p.node(id);
+    root.parent.is_none()
+        && root.arm.is_none()
+        && root.surface.is_none()
+        && root.node_type == NodeType::View as u8
+        && root.bindings.iter().all(|id| {
+            let b = p.binding(id);
+            // Semantic tags can add margins or cell padding after admission.
+            if b.kind == BindingKind::Prop {
+                return b.id != PropId::SemanticTag as u16;
+            }
+            match StyleId::from_bit(u32::from(b.id)) {
+                Some(StyleId::Display) => {
+                    crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("block"))
+                }
+                Some(StyleId::MinWidth | StyleId::MinHeight) => crate::literal_value(p, &b)
+                    .is_some_and(|v| v.as_number() == Some(0.) || v.as_str() == Some("0px")),
+                Some(StyleId::Width | StyleId::Height) => crate::literal_value(p, &b)
+                    .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
+                _ => true,
+            }
+        })
+}
+
 pub(super) fn positioned_gaps<const SELECT: u32>(
     p: &Plan,
     links: crate::Links,
@@ -197,8 +223,10 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
     children: &[usize],
     layout_parent: impl Fn(usize) -> Option<usize>,
     mut gap: impl FnMut(&'static str),
-) {
+) -> usize {
     use exact_core::layout_seam::eligibility::{paint_gaps, PositionedGap};
+    let mut zero_minima = 0;
+    let mut roots = alloc::collections::BTreeMap::new();
     paint_gaps(boxes, layout_parent, |node, reason| {
         let declaration = exact_plan::NodesId(node as u32);
         // Terminal and native modal dialogs are anchored against the viewport
@@ -213,6 +241,17 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
             reason,
             PositionedGap::ViewportGeometry { constrained: true }
         ) {
+            if SELECT & links.property_mask & crate::VIEWPORT_MINIMA != 0
+                && p.node(declaration).parent.is_some_and(|id| {
+                    *roots.entry(id.0).or_insert_with(|| {
+                        boxes[id.0 as usize].viewport_with_zero_minima()
+                            && plain_viewport_root(p, id)
+                    })
+                })
+            {
+                zero_minima += 1;
+                return;
+            }
             gap("layout.positioned-viewport-geometry");
             return;
         }
@@ -247,4 +286,5 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
         };
         gap(key)
     });
+    zero_minima
 }
