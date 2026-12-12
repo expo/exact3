@@ -15,6 +15,7 @@ pub fn space(c: char) -> bool {
 type Specificity = (usize, usize, usize);
 
 pub struct Selectors {
+    reads_style: bool,
     normal: Vec<(Selector, Specificity)>,
     before: Vec<(Selector, Specificity)>,
 }
@@ -84,7 +85,12 @@ impl Selectors {
                 normal.push((parsed, specificity));
             }
         }
-        Ok(Self { normal, before })
+        static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[\s*style\b").unwrap());
+        Ok(Self {
+            normal,
+            before,
+            reads_style: STYLE.is_match(source),
+        })
     }
 
     pub fn matches(&self, element: ElementRef<'_>) -> bool {
@@ -185,6 +191,12 @@ fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
 }
 
 pub struct Rule(Selectors, Result<Vec<RawDeclaration>, String>);
+impl Rule {
+    pub fn reads_style(&self) -> bool {
+        self.0.reads_style
+    }
+}
+
 struct Rules;
 impl<'i> AtRuleParser<'i> for Rules {
     type Prelude = ();

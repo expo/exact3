@@ -1,11 +1,12 @@
-//! Bounded parser for declarative `support/style-change.js` scripts and
-//! straight-line `.style.<prop> = "..."` + `checkLayout(...)` mutation sequences.
-//!
-//! No arbitrary JavaScript execution is attempted: any unrecognized statement,
-//! loop, branch, or DOM call fails closed with `"script"`.
+//! Bounded parser for declarative style changes and literal size edits.
+//! Unrecognized statements and DOM calls fail closed.
 
-use crate::css::Selectors;
-use std::collections::BTreeMap;
+use crate::{
+    css::Selectors,
+    document::{Child, Document},
+};
+use regex::Regex;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 /// Exact SHA-256 of pinned `css/css-grid/alignment/support/style-change.js`.
 pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
@@ -39,9 +40,10 @@ pub enum ScriptAction {
 pub enum ElementRef {
     Body,
     Id(String),
+    Index(usize),
 }
 
-/// Parsed straight-line script block.
+/// Actions in execution order, including any expanded size loop.
 pub struct ParsedScript {
     pub actions: Vec<ScriptAction>,
     pub has_done_call: bool,
@@ -319,17 +321,167 @@ pub fn extract_named_function<'a>(
     Ok(Some(&body[..end]))
 }
 
-/// Parse a bounded straight-line sequence of style mutations, forced layouts,
-/// `setAttribute`, `evaluateStyleChange`, `evaluateStyleChangeMultiple`, `checkLayout`, and `done()`.
-pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<ParsedScript, String> {
-    let mut body = skip_comments(source)?;
+const MAX_ACTIONS: usize = 256;
+
+enum SizeStep<'a> {
+    Read,
+    Write {
+        first_child: bool,
+        prop: &'a str,
+        value: &'a str,
+    },
+}
+
+impl<'a> SizeStep<'a> {
+    fn parse(statement: &'a str) -> Option<Self> {
+        let statement = statement.trim_end_matches(js_space);
+        if matches!(statement, "offsetWidth" | "offsetHeight") {
+            return Some(Self::Read);
+        }
+        let child = statement.strip_prefix("firstElementChild.");
+        let write = child.unwrap_or(statement).strip_prefix("style.")?;
+        let (prop, rhs) = write.split_once('=')?;
+        let prop = prop.trim_end_matches(js_space);
+        let (value, end) = parse_string_lit(rhs)?;
+        if !end.is_empty() || !matches!(prop, "width" | "height") {
+            return None;
+        }
+        if value != "max-content" {
+            let n = value.strip_suffix("px")?;
+            if n.len() > 10 || !n.bytes().all(|b| b.is_ascii_digit()) || n.parse::<u32>().is_err() {
+                return None;
+            }
+        }
+        Some(Self::Write {
+            first_child: child.is_some(),
+            prop,
+            value,
+        })
+    }
+
+    fn action(&self, doc: &Document<'_>, index: usize) -> Option<ScriptAction> {
+        let Self::Write {
+            first_child,
+            prop,
+            value,
+        } = *self
+        else {
+            return Some(ScriptAction::ForceLayout);
+        };
+        let target = if first_child {
+            doc.elements[index]
+                .children
+                .iter()
+                .find_map(|node| match node {
+                    Child::Element(id) => Some(*id),
+                    Child::Text(_) => None,
+                })?
+        } else {
+            index
+        };
+        // Appending an ordinary override cannot replace an inline !important.
+        if doc.elements[target]
+            .attrs
+            .get("style")
+            .is_some_and(|s| s.contains('!'))
+        {
+            return None;
+        }
+        Some(ScriptAction::SetStyle {
+            target: ElementRef::Index(target),
+            prop: prop.into(),
+            value: value.into(),
+        })
+    }
+}
+
+/// A class query has a static result. Size writes cannot change its membership,
+/// so we can expand in document order without executing a script.
+fn size_loop<'a>(
+    source: &'a str,
+    doc: &Document<'_>,
+    actions: &mut Vec<ScriptAction>,
+) -> Option<(&'a str, &'a str)> {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?-u:for\s*\(\s*const\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s+of\s+document\.querySelectorAll\s*\()").unwrap()
+    });
+    let header = HEADER.captures(source)?;
+    let binding = header.get(1)?.as_str();
+    const RESERVED: &str =
+        "document arguments eval await break case catch class const continue debugger \
+        default delete do else enum export extends false finally for function if implements import \
+        in instanceof interface let new null package private protected public return static super \
+        switch this throw true try typeof var void while with yield";
+    if RESERVED
+        .split_ascii_whitespace()
+        .any(|word| word == binding)
+        || doc.rules.iter().any(crate::css::Rule::reads_style)
+    {
+        return None;
+    }
+    let (selector, tail) = parse_string_lit(&source[header[0].len()..])?;
+    let class = selector.strip_prefix('.')?;
+    if !class
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let indices = doc.select_indices(&Selectors::parse(selector).ok()?);
+    if indices.is_empty() {
+        return None;
+    }
+    let tail = tail.trim_start_matches(js_space).strip_prefix(')')?;
+    let tail = tail.trim_start_matches(js_space).strip_prefix(')')?;
+    let mut body = skip_comments(tail).ok()?;
+    let braced = body.starts_with('{');
+    if braced {
+        body = skip_comments(&body[1..]).ok()?;
+    }
+    // Reserve a slot for the final check before expanding any steps.
+    let limit = MAX_ACTIONS.checked_sub(actions.len() + 1)? / indices.len();
+    let mut steps = Vec::new();
+    loop {
+        if steps.len() >= limit {
+            return None;
+        }
+        let (statement, rest) = body
+            .strip_prefix(binding)?
+            .strip_prefix('.')?
+            .split_once(';')?;
+        steps.push(SizeStep::parse(statement)?);
+        body = skip_comments(rest).ok()?;
+        if !braced {
+            break;
+        }
+        if let Some(rest) = body.strip_prefix('}') {
+            body = skip_comments(rest).ok()?;
+            break;
+        }
+    }
+    for index in indices {
+        for step in &steps {
+            actions.push(step.action(doc, index)?);
+        }
+    }
+    Some((selector, body))
+}
+
+/// Parse a bounded sequence of style mutations, forced layouts and checks.
+pub fn parse_mutation_body(
+    source: &str,
+    allow_style_change: bool,
+    doc: &Document<'_>,
+) -> Result<ParsedScript, String> {
+    let source = skip_comments(source)?;
+    let mut body = source;
     let mut vars: BTreeMap<String, ElementRef> = BTreeMap::new();
     let mut obj_vars: BTreeMap<String, MultiObj> = BTreeMap::new();
     let mut actions = Vec::new();
     let mut has_done_call = false;
 
     while !body.is_empty() {
-        if actions.len() > 256 {
+        if actions.len() >= MAX_ACTIONS {
             return Err("script".into());
         }
         // `var/let/const x = ...;`
@@ -381,6 +533,20 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
             }
         }
 
+        let mut loop_class = None;
+        if body.starts_with("for") && body[3..].starts_with(['(', ' ', '\n', '\t', '\r']) {
+            let prefix = skip_comments(source.strip_suffix(body).ok_or("script")?)?;
+            if !matches!(
+                prefix,
+                "" | "document.body.offsetHeight;" | "document.body.offsetWidth;"
+            ) {
+                return Err("script".into());
+            }
+            let (class, rest) = size_loop(body, doc, &mut actions).ok_or("script")?;
+            loop_class = Some(class);
+            body = rest;
+        }
+
         // `[window.]checkLayout('sel'[, true|false]);`
         let check_tail = body
             .strip_prefix("window.")
@@ -410,13 +576,19 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
                 .trim_start_matches(js_space)
                 .strip_prefix(')')
                 .ok_or("script")?;
+            let tail = skip_comments(tail)?;
+            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+            if loop_class.is_some_and(|class| class != selector || !done || !body.is_empty()) {
+                return Err("script".into());
+            }
             actions.push(ScriptAction::Check {
                 selectors: Selectors::parse(selector)?,
                 done,
             });
-            let tail = skip_comments(tail)?;
-            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
             continue;
+        }
+        if loop_class.is_some() {
+            return Err("script".into());
         }
 
         // `evaluateStyleChange(element, phase, expectedProperty, expectedResult);`
@@ -574,7 +746,7 @@ pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<Par
         return Err("script".into());
     }
 
-    if actions.is_empty() {
+    if actions.is_empty() || actions.len() > MAX_ACTIONS {
         return Err("script".into());
     }
     Ok(ParsedScript {
