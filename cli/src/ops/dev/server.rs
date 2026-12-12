@@ -15,7 +15,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;setInterval(function(){fetch("/__exact_dev/version",{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){if(v===null){v=t}else if(v!==t){location.reload()}}).catch(function(){})},400)})();</script>"#;
 const MAX_CONNECTIONS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADER_LINE: usize = 8 * 1024;
@@ -598,7 +597,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
         return;
     }
     if let Some(ref error_html) = state.error_html {
-        let body = inject_reload(error_html.as_bytes());
+        let body = inject_reload(error_html.as_bytes(), &state.revision);
         write_response(
             &mut stream,
             500,
@@ -653,7 +652,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
             body,
         } => {
             let payload = if content_type.starts_with("text/html") {
-                inject_reload(&body)
+                inject_reload(&body, &state.revision)
             } else {
                 body
             };
@@ -826,19 +825,17 @@ fn read_confined_file(base: &Path, relative: &str) -> Option<(PathBuf, Vec<u8>)>
     Some((path, bytes))
 }
 
-fn inject_reload(html_bytes: &[u8]) -> Vec<u8> {
+fn inject_reload(html_bytes: &[u8], revision: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(html_bytes);
-    if let Some(at) = text.rfind("</body>") {
-        let mut out = String::with_capacity(text.len() + RELOAD_SCRIPT.len());
-        out.push_str(&text[..at]);
-        out.push_str(RELOAD_SCRIPT);
-        out.push_str(&text[at..]);
-        out.into_bytes()
-    } else {
-        let mut out = text.into_owned();
-        out.push_str(RELOAD_SCRIPT);
-        out.into_bytes()
-    }
+    let (before, after) = text.split_at(text.rfind("</body>").unwrap_or(text.len()));
+    // A rebuild can finish between serving the page and its first poll.
+    format!(
+        "{before}<script>setInterval(async()=>{{try{{\
+         const r=await fetch('/__exact_dev/version',{{cache:'no-store'}});\
+         if(r.ok && await r.text() !== '{revision}') location.reload()\
+         }}catch{{}}}},400)</script>{after}"
+    )
+    .into_bytes()
 }
 
 fn render_error_page(diagnostics: &str) -> String {

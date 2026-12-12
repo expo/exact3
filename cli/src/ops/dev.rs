@@ -1008,10 +1008,8 @@ component Example:
 
         let (status, _, root_html) = http_get(port, "/");
         assert_eq!(status, 200);
-        assert!(
-            root_html.contains("/__exact_dev/version"),
-            "HTML response should carry dev-server reload script"
-        );
+        assert!(root_html.contains("/__exact_dev/version"));
+        assert!(root_html.contains(&version1));
 
         let (status, _, item_html) = http_get(port, "/items/42");
         assert_eq!(status, 200);
@@ -1052,6 +1050,7 @@ component Example:
         assert_eq!(status, 500);
         assert!(err_body.contains("Exact dev: build failed"));
         assert!(err_body.contains("/__exact_dev/version"));
+        assert!(err_body.contains(&fail.revision));
 
         let (_, _, ver_fail) = http_get(server.port(), "/__exact_dev/version");
         assert_eq!(ver_fail, fail.revision);
@@ -1065,6 +1064,7 @@ component Example:
         let (status, _, ok_body) = http_get(server.port(), "/");
         assert_eq!(status, 200);
         assert!(ok_body.contains("/__exact_dev/version"));
+        assert!(ok_body.contains(&ok2.revision));
 
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
