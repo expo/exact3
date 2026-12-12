@@ -8,6 +8,11 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[example]]
+name = "virtual_controls"
+crate-type = ["cdylib"]
+test = false
+
 [features]
 screen-hud = ["dep:exact-game-2d"]
 

@@ -1,0 +1,150 @@
+import '../bun-pin.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { cargoArtifact } from '../../scripts/artifact.mjs';
+import { optimizeWasm, ownCopy } from '../../scripts/optimizer.mjs';
+import { games, readPage } from '../pages.mjs';
+import { compile, gameWorker } from './lifecycle-cases.mjs';
+import { test } from 'bun:test';
+import { devicePage, pointer } from './device-harness.mjs';
+
+// Leave the left stick to the game's pointer reader. The other fingers
+// can turn the camera and hold buttons, even over the stick.
+function touch({ startX, dx, dy }) {
+  if (startX < 200) return null;
+  if (startX < 400) return { motion: [dx, dy] };
+  return { actions: [startX < 600 ? 'act' : 'jump'] };
+}
+
+function finger(page, phase, id, x, y = 120) {
+  page.canvas.dispatch(phase, { ...pointer(id, 1, [10 + x, 20 + y]), pointerType: 'touch' });
+}
+
+async function contacts(mutate) {
+  const page = await devicePage({ pointerLock: true, touch, mutate, bridge: true, actions: ['act', 'jump'] });
+  try {
+    const ids = [];
+    page.canvas.setPointerCapture = id => ids.push(id);
+    for (const [id, x] of [[1, 80], [2, 350], [3, 540], [4, 680], [5, 570]]) finger(page, 'pointerdown', id, x);
+    finger(page, 'pointermove', 2, 150);
+    finger(page, 'pointercancel', 3, 0);
+    finger(page, 'lostpointercapture', 4, 0);
+    finger(page, 'pointerup', 5, 0);
+    assert.deepEqual(ids, [1, 2, 3, 4, 5], 'each finger owns its contact');
+    assert.deepEqual(page.events().filter(e => e.name === 'Action').map(e => [e[0], e[1]]),
+      [['act', true], ['jump', true], ['jump', false], ['act', false]], 'only the last finger releases');
+    assert.deepEqual(page.events().filter(e => e.name === 'VirtualMotion').map(e => e[0]), [[-200, 0]], 'motion follows the initial region');
+    assert.equal(page.events().filter(e => e.name === 'Pointer').length, 1);
+    assert.equal(page.grants(), 0);
+  } finally { await page.game.close(); }
+}
+
+test('a stick, look and buttons capture and end independently', () => contacts());
+
+for (const [name, from, to, reason] of [
+  ['one owner', 'if (options.touch && virtualTouch', 'if (owner === null && options.touch && virtualTouch', /each finger owns/],
+  ['first release', 'other !== id && finger.held.has(name)', 'false', /only the last finger/],
+  ['region drift', 'previous?.startX ?? x', 'x', /only the last finger|motion follows/],
+  ['lost capture', 'phase > 1) contacts.delete(id)', 'phase === 2) contacts.delete(id)', /only the last finger/],
+]) test('seeded: ' + name, async () => {
+  await assert.rejects(contacts(source => {
+    assert.equal(source.split(from).length, 2, 'seed has one target');
+    return source.replace(from, to);
+  }), reason);
+});
+
+// Use the game's exported schema and production Wasm. Only the browser, GPU
+// and audio are absent. Read the world's held controls through its bridge.
+test('Grey Box plays simultaneous contacts through the device worker and release Wasm', async () => {
+  const description = await readPage(games.greybox.dir);
+  const build = ['build', '--locked', '--manifest-path', 'game/Cargo.toml', '-p', description.package, '--example'];
+  const file = await cargoArtifact([...build, 'virtual_controls', '--release', '--target', 'wasm32-unknown-unknown'],
+    { name: 'virtual_controls', kind: 'example', extension: 'wasm' });
+  const schema = await cargoArtifact([...build, 'schema'], { name: 'schema', kind: 'example', executable: true });
+  const shapes = compile(execFileSync(schema, { encoding: 'utf8' }), {}, '({ input, argumentsShape, seed, tickRate, actions })');
+  const wire = compile(await readFile('game/web/wire.mjs', 'utf8'), { BRIDGE: true }, '({ encode, decode })');
+  const refusalSource = await readFile('game/web/refusal.mjs', 'utf8');
+  const module = await WebAssembly.compile(await optimizeWasm(await ownCopy(file), false));
+  const wasm = new WebAssembly.Instance(module).exports;
+  assert.equal(typeof wasm.devices_virtual_motion, 'function', 'the page exports virtual motion');
+  const pointer = wasm.session_new(1, 0n);
+  const page = await devicePage({
+    touch, actions: shapes.actions, pointerLock: !!wasm.devices_lock, wheel: !!wasm.devices_wheel,
+    bridge: true, devices: description.devices, startText: description.startText,
+    connect(built, receive) {
+      const port = gameWorker(built['./worker.mjs'], { receive, refusalSource, flags: { BRIDGE: true } });
+      Object.assign(port.env, shapes, wire, { bindEncoder: () => ({ wasm, pointer, device: port.device, draw() {} }) });
+      return port;
+    },
+  });
+  const { game, canvas } = page;
+  const held = async () => {
+    await game.advance(1);
+    assert.equal(wasm.bridge_holding(pointer), 0);
+    const bytes = new Uint8Array(wasm.memory.buffer, wasm.output(pointer), wasm.output_len(pointer));
+    const kinds = wire.decode(bytes, { seq: shapes.input }).map(e => e.kind);
+    return {
+      buttons: kinds.filter(k => k.name === 'Pressed').map(k => k[0]).sort(),
+      stick: kinds.some(k => k.name === 'Pointer'),
+      look: kinds.find(k => k.name === 'Axis' && k[0] === 'look')?.[1] ?? [0, 0],
+    };
+  };
+  try {
+    const down = (id, x) => finger(page, 'pointerdown', id, x);
+    const move = (id, x, y) => finger(page, 'pointermove', id, x, y);
+    const idle = { buttons: [], stick: false, look: [0, 0] };
+    const save = await game.save();
+    down(1, 70);
+    move(1, 70, 24);
+    down(2, 300);
+    down(3, 520);
+    down(4, 650);
+    down(5, 510);
+    down(6, 340);
+    move(2, 318, 124.5);
+    move(6, 333, 118.75);
+    move(2, 318.004, 124.504);
+    move(6, 333.004, 118.754);
+    finger(page, 'pointercancel', 3, 0);
+    finger(page, 'lostpointercapture', 6, 0);
+    const both = { buttons: ['act', 'jump'], stick: true, look: [0, 0] };
+    assert.deepEqual(await held(), { ...both, look: [11.015625, -3.265625].map(x => Math.fround(x * Math.fround(0.0025))) });
+    assert.deepEqual(await held(), both);
+    canvas.dispatch('keydown', { code: 'KeyE' });
+    finger(page, 'pointerup', 5, 0);
+    finger(page, 'lostpointercapture', 4, 0);
+    move(6, 400, 50);
+    assert.deepEqual(await held(), { ...both, buttons: ['act'] });
+    down(7, 500);
+    canvas.dispatch('keyup', { code: 'KeyE' });
+    assert.deepEqual(await held(), { ...both, buttons: ['act'] });
+    await game.press('act');
+    finger(page, 'pointercancel', 7, 0);
+    assert.deepEqual(await held(), { ...both, buttons: ['act'] });
+    await game.release('act');
+    assert.deepEqual(await held(), { ...idle, stick: true });
+    down(8, 540);
+    move(2, 390, 50);
+    page.win.dispatch('blur');
+    move(2, 330, 80);
+    assert.deepEqual(await held(), idle);
+    canvas.dispatch('focusin');
+    down(2, 320);
+    down(8, 540);
+    move(2, 390, 60);
+    await game.load(save);
+    move(2, 330, 80);
+    move(8, 540, 150);
+    assert.deepEqual(await held(), idle);
+    down(8, 540);
+    assert.deepEqual(await held(), { ...idle, buttons: ['act'] });
+    await game.suspend(true);
+    down(9, 510);
+    await game.suspend(false);
+    assert.deepEqual(await held(), idle);
+    down(2, 280);
+    move(2, 380, 120);
+    assert.deepEqual(await held(), { ...idle, look: [0.25, 0] });
+  } finally { await game.close(); }
+}, 600000);

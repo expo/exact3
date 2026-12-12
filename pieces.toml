@@ -1069,6 +1069,7 @@ grow = [
     [15, "Feature-gate standalone native-window/wgpu path in exact-game-plant-life so Apple baked Metal world builds omit wgpu/naga on macOS (P9, LLP 1252 Slice 3)."],
     [54, "Use checked addition in game/foresight PNG/envelope decoders to prevent wasm32 release overflow panics."],
     [420, "Add generation-tagged audio reconnect and bounded RT command queue in game/player, forward device_event in game/native Both<G>, serialize game/dev web build/lifecycle/worker loops and generate schema.mjs, and fix Cargo policy EOF regex."],
+    [4, "Build the Grey Box virtual controls example with the production device exports (LLP 1183.008 F5)."],
 ]
 
 [[piece]]
@@ -1170,6 +1171,7 @@ grow = [
     [21, "Support page-controlled backing-store render scale (maxPixelRatio, renderScale, and serialized live handle.renderScale committing only after worker ack) in game/web/host.mjs, update build.mjs ceilings and resize seed, and add W1 seeded tests."],
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
+    [64, "Generate per-contact virtual actions and relative motion only for pages that export them (LLP 1183.008 F5)."],
 ]
 
 [[piece]]
