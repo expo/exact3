@@ -316,3 +316,13 @@ fn seeded_sixteen_bits_cut_to_their_high_byte_are_refused() {
     let got = decode(&file, Seeds::seeded(Seed::SixteenTruncated)).map(|i| i.rgba);
     assert_ne!(got, Ok(rgba));
 }
+
+#[test]
+fn a_small_texture_needs_at_most_two_complete_chains() {
+    let file = common::encode::rgba_png(2, 1, &[0, 0, 0, 0, 255, 255, 255, 255]);
+    let start = HELD.with(|h| h.get().0);
+    HELD.with(|h| h.set((start, start)));
+    let record = exact_game_asset_bake::model_picture::bake(&file, true, Seeds::default()).unwrap();
+    let peak = HELD.with(|h| h.get().1 - start);
+    assert!(peak <= 2 * record.len(), "held {peak} bytes");
+}
