@@ -625,6 +625,7 @@ class SceneControlView: SceneBoxView {
     layer.borderWidth = 1
     layer.borderColor =
       (dark ? NSColor(white: 0.42, alpha: 1) : NSColor(white: 0.78, alpha: 1)).cgColor
+    paintMacChoice(self, layer, pressed)
   }
 
   override func mouseDown(with event: NSEvent) {

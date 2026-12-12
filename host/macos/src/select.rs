@@ -25,6 +25,7 @@ pub struct SelectedPlan {
     pub textarea: bool,
     pub form_controls: bool,
     pub tab_strips: bool,
+    pub choice_states: bool,
     pub vectors: bool,
     pub transport: bool,
     pub clock: bool,
@@ -320,6 +321,13 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         textarea,
         form_controls,
         tab_strips: plan_uses_tab_strips(plan),
+        choice_states: [
+            PropId::AccessibilityChecked,
+            PropId::AccessibilityPressed,
+            PropId::AccessibilitySelected,
+        ]
+        .into_iter()
+        .any(|id| plan_uses_prop(plan, id)),
         vectors,
         transport,
         clock,
@@ -388,6 +396,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         textarea: true,
         form_controls: true,
         tab_strips: true,
+        choice_states: true,
         vectors: true,
         transport: true,
         clock: true,
