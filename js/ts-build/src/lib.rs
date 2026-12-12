@@ -310,6 +310,7 @@ fn bundle(
                 "--platform=neutral",
                 "--main-fields=module,main",
                 "--sourcemap=external",
+                "--sources-content=false",
                 "--metafile=meta.json",
                 "--tsconfig-raw={}",
             ])
