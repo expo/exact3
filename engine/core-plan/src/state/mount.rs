@@ -712,11 +712,11 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .kept
             .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
             .filter(|_| !windowed || direct);
-        let any_window = p.nodes.iter().enumerate().any(|(i, _)| {
-            let id = exact_plan::NodesId(i as u32);
-            crate::lists::enabled(p, id) && !(contextual && crate::lists::fallback_eager(p, id))
-        });
         let windows = if const { SELECT & crate::WINDOWS != 0 } {
+            let any_window = p.nodes.iter().enumerate().any(|(i, _)| {
+                let id = exact_plan::NodesId(i as u32);
+                crate::lists::enabled(p, id) && !(contextual && crate::lists::fallback_eager(p, id))
+            });
             (any_window && !direct)
                 .then(|| Windows::new(p, state.graph.clock_source() + 1, window_link))
         } else {

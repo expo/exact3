@@ -17,15 +17,15 @@ pub use catalog::CATALOGUE;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 mod code;
-pub use code::closed_words;
+pub use code::{closed_words, display_toggles, optional_displays};
 mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_style, display_forms, flex_columns, forms, guard_calls, guarded_forms, literal_value,
-    open_style_supported, parse_scalar_open, solvers, BoundStyle, Declaration, GridLink, StyleLink,
-    StyleUnit, SCALAR_STYLES,
+    bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
+    guarded_forms, literal_value, open_style_supported, parse_scalar_open, solvers, BoundStyle,
+    Declaration, GridLink, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -54,7 +54,8 @@ pub use sites::{button_box, needs_clips, Site};
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, types_compatible, ActionError,
-    Admitted, CarryReport, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    Admitted, CarryReport, OwnerBlock, Session, TabGuardVerdict, TerminalCarry, WindowFeedback,
+    MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 
@@ -71,10 +72,11 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
-    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
+    DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
+    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -88,9 +90,9 @@ pub struct Links {
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
-    /// table with no unit, has a guard that calls, sets a native bar, or declares a tab: the
-    /// bits [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`], [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`],
-    /// [`NATIVE_BAR`] and [`TABS`].
+    /// table with no unit, makes a call in a guard, toggles display or matches an option, sets a
+    /// native bar, or declares a tab. The bits are [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`],
+    /// [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`], [`DISPLAY_TOGGLE`], [`OPTIONAL_DISPLAY`], [`NATIVE_BAR`] and [`TABS`].
     pub property_mask: u32,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -171,6 +173,7 @@ impl Links {
                 & (PROPERTY_WORDS
                     | LISTS
                     | WINDOWS
+                    | CENTERED_CAPTION
                     | IMAGES
                     | TIMERS
                     | CONTROLS
@@ -178,8 +181,11 @@ impl Links {
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
+                    | DISPLAY_TOGGLE
+                    | OPTIONAL_DISPLAY
                     | NATIVE_BAR
                     | PAINT_ORDER
+                    | VIEWPORT_MINIMA
                     | TABS
                     | DECODE_COMPONENTS
                     | PAGINATED
@@ -317,7 +323,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 
 pub use style_selection::{
     grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -1146,15 +1152,24 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
-        mapped(key.into(), 1)
-    });
+    let zero_minima = style_selection::positioned_gaps::<SELECT>(
+        p,
+        links,
+        &boxes,
+        &children,
+        layout_parent,
+        |key| mapped(key.into(), 1),
+    );
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
-    caption_gaps(&boxes, layout_parent, |_| {
-        mapped("layout.button-text-direction".into(), 1)
-    });
+    // Keep the ordinary refusal separate so products without the caption check
+    // share the existing row lookup and link none of the alignment proof.
+    if SELECT & CENTERED_CAPTION == 0 {
+        caption_gaps(&boxes, layout_parent, |_, _| {
+            mapped("layout.button-text-direction".into(), 1)
+        });
+    }
     style_selection::solver_gaps(p, styles, &boxes, layout_parent, |key| {
         mapped(key.into(), 1)
     });
@@ -1177,6 +1192,22 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
             a.missing.insert(key.clone(), n);
         }
+    }
+    // Only unproved children count as missing. The generator also needs the proved uses.
+    if zero_minima != 0 {
+        a.count(POSITIONED_VIEWPORT_GEOMETRY.into(), zero_minima, true);
+    }
+    if SELECT & CENTERED_CAPTION != 0 {
+        caption_gaps(&boxes, layout_parent, |button, text| {
+            let centered = links.property_mask & CENTERED_CAPTION != 0
+                && boxes[button].button
+                && children[button] == 1
+                && children[text] == 0
+                && style_selection::centered_caption(p, button, text, |id| {
+                    bindings[id.0 as usize].2.as_ref()
+                });
+            a.count("layout.button-text-direction".into(), 1, centered);
+        });
     }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);

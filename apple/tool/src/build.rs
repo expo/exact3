@@ -126,7 +126,7 @@ pub mod account_origin;
 mod auth;
 mod canvas;
 mod delivery;
-pub(crate) mod native_views;
+pub mod native_views;
 mod sdui;
 mod world;
 mod world_target;
@@ -153,7 +153,7 @@ mod products;
 use products::app_product;
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, product_directory,
+    compile_app, compile_app_from, product_directory,
 };
 mod paths;
 use paths::{list_fixtures, source_paths};
@@ -690,9 +690,12 @@ fn build_at(
             sources.push(root().join("apple/swift/Head.swift"));
         }
         hrefs |= crate::selection::hrefs(&plan);
-        let fold_env = resident.is_some() || crate::selection::fold_env(&plan);
+        let owner = swift_hooks::owner_policy(&plan);
+        let fold_env = owner.enabled || resident.is_some() || crate::selection::fold_env(&plan);
         viewport |= crate::selection::viewport(&plan) || fold_env;
-        nav_chrome |= crate::selection::navigation_chrome(&plan) || native_tab_bar;
+        nav_chrome |= crate::selection::navigation_chrome(&plan)
+            || native_tab_bar
+            || (owner.enabled && owner.routed);
         if hrefs {
             sources.push(root().join("apple/swift/Href.swift"));
         }
@@ -803,6 +806,9 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         navigation = router || dynamic_core;
+        if owner.enabled && navigation {
+            sources.push(root().join("apple/swift/ContentOwners.swift"));
+        }
         own.register(
             &plan,
             navigation,
@@ -1192,6 +1198,7 @@ fn build_at(
             scroll_touch,
             viewport,
             fold_env,
+            owner,
             clock,
             alerts,
             captured_shown: ordinary_resident

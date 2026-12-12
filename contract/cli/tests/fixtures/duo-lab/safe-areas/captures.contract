@@ -1,0 +1,55 @@
+use Box, Chain, Readout, frameOf, ownerRaw, safeOf, insetsSaid, cssTop, near, topOf, pt from "./facts.contract"
+
+// The `captures` screen (LLP 1123 C41, D5): a runtime property that reads an observation captures it where it is
+// declared and hands it to the subtree under the author's name. The strip at the top takes the band and captures its
+// own top, `--strip-top: var(--exact-safe-area-inset-top)`; a box inside it, which observes nothing itself, is that
+// tall. The route captures its navigation controller's top, and a sheet the route presents reads it, its logical
+// ancestry kept across owners. A name no ancestor declares, and two names that read each other, are invalid, so each
+// reader's fallback applies: 13 and 11 points. A raw target is refused in a reservation, directly, through a capture
+// or in a fallback; the compiler says so, which `duo_lab.rs` checks.
+
+component CapturesScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-cap-strip") as shape Chain
+  resource strip = exactGeometry("sa-cap-strip") as shape Box
+  resource held = exactGeometry("sa-cap-held") as shape Box
+  resource missing = exactGeometry("sa-cap-missing") as shape Box
+  resource cycle = exactGeometry("sa-cap-cycle") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  view
+    column navigationKey=routeKey navigationScroll="sa-cap-scroll" position="absolute" inset=0 display="flex" flex-direction="column" --route-navigation-top="var(--exact-navigation-safe-area-inset-top, 1px)" testId="screen-sa-captures"
+      header
+        text "Captures" role="heading" aria-level=1
+      // The strip stands on the route's top, where it takes the band; inside the list the list's inset would take it
+      // exact-accept lower-list-beside-fixed
+      row id="sa-cap-strip" -exact-safe-area-ignore="container top" --strip-top="var(--exact-safe-area-inset-top)" align-items="flex-start" gap=8 padding-left=16 background-color="-exact-secondary-background" testId="sa-cap-strip"
+        column id="sa-cap-held" width=8 height="var(--strip-top)" background-color="-exact-system-teal" aria-hidden=true testId="sa-cap-held"
+        text "Captured" padding-top="var(--strip-top)"
+      scroll id="sa-cap-scroll" flex=1 min-height=0 testId="sa-cap-scroll"
+        column padding=16 gap=4 --cycle-a="var(--cycle-b, 5px)" --cycle-b="var(--cycle-a, 7px)"
+          Readout(label="The strip observes, at its top", value=pt(topOf(safeOf(strip))), expected=(native ? `${pt(topOf(raw))}, the band` : "unavailable on the web"), ok=(native ? near(topOf(safeOf(strip)), topOf(raw)) : true), testId="sa-cap-strip")
+          Readout(label="The box inside it, as tall as the capture", value=pt(frameOf(held).height), expected=(native ? pt(topOf(raw)) : ""), ok=(native ? near(frameOf(held).height, topOf(raw)) : true), testId="sa-cap-held")
+          Readout(label="A name no ancestor declares, and two names in a cycle", value=`${pt(frameOf(missing).height)} ${pt(frameOf(cycle).height)}`, expected="13 and 11, each reader's fallback", ok=(near(frameOf(missing).height, 13) and near(frameOf(cycle).height, 11)), testId="sa-cap-invalid")
+          row gap=4 align-items="flex-start" aria-hidden=true
+            column id="sa-cap-missing" width=4 height="var(--sheet-only, 13px)" testId="sa-cap-missing"
+            column id="sa-cap-cycle" width=4 height="var(--cycle-a, 11px)" testId="sa-cap-cycle"
+          button command="show-modal" commandfor=`sa-cap-sheet-${routeKey}` buttonStyle="tinted" align-self="flex-start" testId="sa-cap-open"
+            text "Read the route's capture from a sheet"
+      dialog id=`sa-cap-sheet-${routeKey}` --sheet-only="2px" testId="sa-cap-sheet"
+        header
+          text "Captured Across Owners" role="heading" aria-level=2
+          button command="close" commandfor=`sa-cap-sheet-${routeKey}` testId="sa-cap-done"
+            text "Done"
+        SheetCapture()
+
+// Inside the sheet, a box as tall as the route's capture of its navigation controller's top, which the route's chain
+// gives
+component SheetCapture
+  resource chain = exactNativeChain("sa-cap-strip") as shape Chain
+  resource across = exactGeometry("sa-cap-across") as shape Box
+  view
+    column padding=16 gap=4
+      Readout(label="The route's capture, read in the sheet", value=pt(frameOf(across).height), expected=(chain.available ? `${pt(cssTop(chain, "navigation"))}, the route's navigation controller's top` : "1, unavailable on the web"), ok=(chain.available ? near(frameOf(across).height, cssTop(chain, "navigation")) : near(frameOf(across).height, 1)), testId="sa-cap-across")
+      column id="sa-cap-across" width=4 height="var(--route-navigation-top)" aria-hidden=true testId="sa-cap-across"

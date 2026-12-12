@@ -253,6 +253,8 @@ pub struct LayoutEnv {
     pub fold: ViewportFold,
     /// Software keyboard occlusion height in CSS points (`0.0` when hidden).
     pub keyboard_height: f32,
+    /// Distance from the placed document bottom to the host bottom, in points.
+    pub keyboard_gap: f32,
 }
 
 impl Default for LayoutEnv {
@@ -263,6 +265,7 @@ impl Default for LayoutEnv {
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
             keyboard_height: 0.0,
+            keyboard_gap: 0.0,
         }
     }
 }
@@ -296,6 +299,9 @@ impl LayoutEnv {
             if !v.is_finite() || v < 0.0 {
                 return Err("viewport dimension must be finite and non-negative");
             }
+        }
+        if !self.keyboard_gap.is_finite() || self.keyboard_gap < 0.0 {
+            return Err("keyboard_gap must be finite and non-negative");
         }
         if !self.keyboard_height.is_finite() || self.keyboard_height < 0.0 {
             return Err("keyboard_height must be finite and non-negative");

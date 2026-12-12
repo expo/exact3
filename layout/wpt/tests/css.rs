@@ -128,9 +128,19 @@ impl<'i> DeclarationParser<'i> for Declarations {
         if important {
             parse_important(input)?;
         }
+        let name = name.to_ascii_lowercase();
+        let value = value.trim_matches(space);
+        // CSS Align §6.2 excludes left and right from align-self. Filter them
+        // before ranking declarations so even !important keeps the fallback.
+        let expanded = if matches!(name.as_str(), "align-self" | "-webkit-align-self")
+            && (value.eq_ignore_ascii_case("left") || value.eq_ignore_ascii_case("right"))
+        {
+            Vec::new()
+        } else {
+            values::expand(&name, value).map_err(ParseError::custom)?
+        };
         Ok(RawDeclaration {
-            expanded: values::expand(&name.to_ascii_lowercase(), value.trim_matches(space))
-                .map_err(ParseError::custom)?,
+            expanded,
             important,
         })
     }

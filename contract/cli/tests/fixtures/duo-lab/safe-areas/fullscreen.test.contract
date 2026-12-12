@@ -1,0 +1,27 @@
+// `fullscreen`'s readouts (LLP 1123 C21): the presented owner's band is the window's insets; the screen behind stays.
+
+test "fullscreen states its expectations"
+  at "/safe-areas/fullscreen"
+  clock settle
+  expect tree has "fullscreen-content-root"
+
+test "fullscreen: the presentation clears the window's insets itself, and the screen behind stays mounted" on ios
+  at "/safe-areas/fullscreen"
+  clock settle
+  tap "fullscreen-open"
+  clock settle
+  expect text "fullscreen-band-top-verdict" == "holds"
+  expect text "fullscreen-band-right-verdict" == "holds"
+  expect text "fullscreen-band-bottom-verdict" == "holds"
+  expect text "fullscreen-band-left-verdict" == "holds"
+  expect text "fullscreen-cover-root-top-verdict" == "holds"
+  expect text "fullscreen-cover-root-left-verdict" == "holds"
+  expect text "fullscreen-cover-root-right-verdict" == "holds"
+  expect text "fullscreen-cover-root-bottom-verdict" == "holds"
+  expect tree has "fullscreen-root"
+  tap "fullscreen-done"
+  clock settle
+  expect text "fullscreen-root-top-verdict" == "holds"
+  expect text "fullscreen-root-left-verdict" == "holds"
+  expect text "fullscreen-root-right-verdict" == "holds"
+  expect text "fullscreen-root-bottom-verdict" == "holds"

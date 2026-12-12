@@ -49,6 +49,13 @@ impl Template {
     }
 }
 
+fn checked_number(js: &str, prop: &str, signed: bool) -> String {
+    let domain = if signed { "" } else { "||v<0" };
+    format!(
+        "((v)=>{{if(!Number.isFinite(v){domain})throw Error('Invalid {prop}');return v}})({js})"
+    )
+}
+
 fn numeric_css(id: exact_kernel_style::StyleId, value: &Entry) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = if id == Translate {
@@ -56,10 +63,7 @@ fn numeric_css(id: exact_kernel_style::StyleId, value: &Entry) -> Checked<String
     } else {
         crate::projection::styles::css_name(id)
     };
-    let checked = |js: &str, signed: bool| {
-        let domain = if signed { "" } else { "||v<0" };
-        format!("((v)=>{{if(!Number.isFinite(v){domain})throw Error('Invalid {prop}');return v}})({js})")
-    };
+    let checked = |js: &str, signed: bool| checked_number(js, prop, signed);
     let mut css = format!("'{prop}:'");
     if matches!(id, Translate | GridTemplateColumns | GridTemplateRows) {
         let error = || format!("{prop} needs numeric slots in a fixed template");
@@ -289,6 +293,14 @@ pub(super) fn finite_lower(
                 u
             };
             visit(&unfolded, dimension, path, cx, map)
+        } else if let Some(id) = cx.scope.svg_length {
+            use exact_kernel_style::StyleId::{X, Y};
+            *cx.traps = true;
+            Ok(checked_number(
+                &value.js,
+                crate::projection::styles::css_name(id),
+                matches!(id, X | Y),
+            ))
         } else if let Some(id) = cx.scope.numeric_style {
             *cx.traps = true;
             numeric_css(id, value)
@@ -371,6 +383,17 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     let d = &plan.derives[id as usize];
+    // A direct Boolean alias retains the condition identity of its source.
+    // Expanding an alias follows one edge, even when the source is a cached derive.
+    if scope.dimension_strings
+        && plan.type_(d.ty).kind == TypeKind::Bool
+        && matches!(
+            crate::bindings::stops::direct_read(plan, d.body),
+            Some((Opcode::LoadSlot | Opcode::LoadDerive, _))
+        )
+    {
+        return Ok(None);
+    }
     let js = crate::derive::call(plan, id, scope)?;
     if facts
         .derive_traps

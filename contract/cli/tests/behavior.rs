@@ -18,3 +18,6 @@ mod conditional_attribute_selection;
 
 #[path = "../../tests/account.rs"]
 mod account;
+
+#[path = "behavior/duo_lab.rs"]
+mod duo_lab;

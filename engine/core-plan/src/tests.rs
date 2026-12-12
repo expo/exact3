@@ -12,11 +12,15 @@ pub(crate) const DYNAMIC: Links = Links {
     product: None,
     opcodes: exact_core_eval::supports,
     property_mask: PAINT_ORDER
+        | VIEWPORT_MINIMA
         | PROPERTY_WORDS
         | LISTS
         | UNREAD_ROWS
         | GUARD_CALLS
+        | DISPLAY_TOGGLE
+        | OPTIONAL_DISPLAY
         | NATIVE_BAR
+        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | TIMERS,

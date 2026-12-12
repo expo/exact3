@@ -1,0 +1,203 @@
+// What every safe-area screen prints (LLP 1123 §"Duo Lab"): a box's geometry as the layout just committed left it
+// (`exactGeometry`, D6), its owner's native chain (`exactNativeChain`, D9), and each expectation beside the values it
+// compares, so a screenshot is its own evidence. A screen's test reads the verdicts.
+
+shape SafeInsets
+  top: number
+  right: number
+  bottom: number
+  left: number
+shape SafeRect
+  x: number
+  y: number
+  width: number
+  height: number
+shape SafeObservations
+  safeArea: option<SafeInsets>
+  safeAreaCorners: option<SafeInsets>
+  layoutMargins: option<SafeInsets>
+shape SafeChrome
+  verticalBarEdge: option<string>
+shape SafeRegion
+  kind: string
+  frame: option<SafeRect>
+  active: bool
+shape BoxGeometry
+  available: bool
+  generation: number
+  frame: option<SafeRect>
+  observations: option<SafeObservations>
+  chrome: option<SafeChrome>
+  regions: option<SafeRegion[]>
+// A native target: an entry of the owner's chain by `number` from 1, or a relational one by `relation`
+shape ChainEntry
+  number: option<number>
+  relation: option<string>
+  kinds: string[]
+  frame: option<SafeRect>
+  insets: option<SafeInsets>
+shape OwnerChain
+  available: bool
+  generation: number
+  entries: option<ChainEntry[]>
+
+style Readout
+  font-variant-numeric="tabular-nums"
+  font-family="monospace"
+  font-size=13
+
+// A length as a screen prints it, to a tenth of a point
+fn said(v: option<number>): string = match v { case some(n) => `${round(n * 10) / 10}`, case none => "unavailable" }
+// Whether a value read agrees with the one expected within half a point, where UIKit rounds a frame to the display's
+// pixels; "unavailable" where either is
+fn agree(got: option<number>, want: option<number>): string = match got { case some(g) => match want { case some(w) => (max(g - w, w - g) <= 0.5 ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+fn agreeText(got: string, want: string): string = got == want ? "holds" : "differs"
+
+// A box's edges in its owner's space, and its observed safe area
+fn frameTop(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.y), case none => none }
+fn frameLeft(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.x), case none => none }
+fn frameRight(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.x + f.width), case none => none }
+fn frameBottom(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.y + f.height), case none => none }
+fn frameWidth(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.width), case none => none }
+fn frameHeight(g: BoxGeometry): option<number> = match g.frame { case some(f) => some(f.height), case none => none }
+fn safe(g: BoxGeometry, edge: string): option<number> = match g.observations { case some(o) => match o.safeArea { case some(i) => some(edge == "top" ? i.top : edge == "right" ? i.right : edge == "bottom" ? i.bottom : i.left), case none => none }, case none => none }
+fn barEdge(g: BoxGeometry): string = match g.chrome { case some(c) => match c.verticalBarEdge { case some(e) => e, case none => "unavailable" }, case none => "unavailable" }
+
+// A target's raw inset on `edge`: the chain's entry `number`, or the target related as `relation`
+fn edgeOf(i: SafeInsets, edge: string): number = edge == "top" ? i.top : edge == "right" ? i.right : edge == "bottom" ? i.bottom : i.left
+fn entryInset(c: OwnerChain, number: number, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == number, case none => false }).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+fn relationInset(c: OwnerChain, relation: string, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => match e.relation { case some(r) => r == relation, case none => false }).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+// The nearest entry of a kind (`navigation`, `tab`, `split`, `column`), as `--exact-<kind>-safe-area-inset-*` names it
+fn kindInset(c: OwnerChain, kind: string, edge: string): option<number> = match c.entries { case some(es) => match es.filter(e => e.kinds.includes(kind)).at(0) { case some(e) => match e.insets { case some(i) => some(edgeOf(i, edge)), case none => none }, case none => none }, case none => none }
+fn kindNumber(c: OwnerChain, kind: string): string = match c.entries { case some(es) => match es.filter(e => e.kinds.includes(kind)).at(0) { case some(e) => said(e.number), case none => "none" }, case none => "unavailable" }
+// The owner's band: its controller view's raw safe area, entry 1 of its chain
+fn band(c: OwnerChain, edge: string): option<number> = entryInset(c, 1, edge)
+fn plus(a: option<number>, b: option<number>): option<number> = match a { case some(x) => match b { case some(y) => some(x + y), case none => none }, case none => none }
+fn minus(a: option<number>, b: option<number>): option<number> = match a { case some(x) => match b { case some(y) => some(x - y), case none => none }, case none => none }
+
+// One expectation: what the screen expects, in words; the value read and the value expected; and whether they agree
+component Expect
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text agree(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected ${said(want)}` class=Readout testId=`${id}-read`
+
+// One expectation on a word, as a vertical bar's edge
+component ExpectWord
+  props
+    id: string
+    says: string
+    got: string
+    want: string
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text agreeText(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${got}, expected ${want}` class=Readout testId=`${id}-read`
+
+// A readout with no expectation of its own: a value the screen shows so the reader can compare it with UIKit's
+component Reading
+  props
+    id: string
+    label: string
+    value: string
+  view
+    row gap=8 align-items="baseline" padding-top=2 padding-bottom=2
+      text label
+      text value class=Readout testId=id
+
+// The four edges of a target's raw insets, as a line
+fn insetsSaid(c: OwnerChain, number: number): string = `top ${said(entryInset(c, number, "top"))}, right ${said(entryInset(c, number, "right"))}, bottom ${said(entryInset(c, number, "bottom"))}, left ${said(entryInset(c, number, "left"))}`
+fn relationSaid(c: OwnerChain, relation: string): string = `top ${said(relationInset(c, relation, "top"))}, right ${said(relationInset(c, relation, "right"))}, bottom ${said(relationInset(c, relation, "bottom"))}, left ${said(relationInset(c, relation, "left"))}`
+fn kindSaid(c: OwnerChain, kind: string): string = `top ${said(kindInset(c, kind, "top"))}, right ${said(kindInset(c, kind, "right"))}, bottom ${said(kindInset(c, kind, "bottom"))}, left ${said(kindInset(c, kind, "left"))}`
+fn frameSaid(g: BoxGeometry): string = match g.frame { case some(f) => `x ${said(some(f.x))}, y ${said(some(f.y))}, ${said(some(f.width))} × ${said(some(f.height))}`, case none => "unavailable" }
+
+// The owner's allocation, entry 1's bounds in its window
+fn allocationWidth(c: OwnerChain): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == 1, case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.width), case none => none }, case none => none }, case none => none }
+fn allocationHeight(c: OwnerChain): option<number> = match c.entries { case some(es) => match es.filter(e => match e.number { case some(n) => n == 1, case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.height), case none => none }, case none => none }, case none => none }
+
+// A route's authored root, filling its content root: the box every screen's checks start from
+style Route
+  position="absolute"
+  inset=0
+  display="flex"
+  flex-direction="column"
+
+// D3's content root, which every screen shows first: the owner's root box lies in its allocation less its band, the
+// controller view's raw safe area (D3), on each edge. `id` is the root box's, and `name` prefixes the checks' test ids
+component ContentRoot
+  props
+    id: string
+    name: string
+  resource root = exactGeometry(id) as shape BoxGeometry
+  resource chain = exactNativeChain(id) as shape OwnerChain
+  view
+    column testId=`${name}-content-root`
+      Reading(id=`${name}-band`, label="Band", value=insetsSaid(chain, 1))
+      Reading(id=`${name}-allocation`, label="Allocation", value=`${said(allocationWidth(chain))} × ${said(allocationHeight(chain))}`)
+      Reading(id=`${name}-root-frame`, label="Root box", value=frameSaid(root))
+      Expect(id=`${name}-root-top`, says="The root box starts at the band's top edge", got=frameTop(root), want=band(chain, "top"))
+      Expect(id=`${name}-root-left`, says="and at its left edge", got=frameLeft(root), want=band(chain, "left"))
+      Expect(id=`${name}-root-right`, says="It ends at the band's right edge", got=frameRight(root), want=minus(allocationWidth(chain), band(chain, "right")))
+      Expect(id=`${name}-root-bottom`, says="and at its bottom edge", got=frameBottom(root), want=minus(allocationHeight(chain), band(chain, "bottom")))
+
+// Whether a value read agrees with the one expected within `within` points
+fn near(got: option<number>, want: option<number>, within: number): string = match got { case some(g) => match want { case some(w) => (max(g - w, w - g) <= within ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+
+// Whether a value read is at least the one expected within half a point
+fn atLeast(got: option<number>, want: option<number>): string = match got { case some(g) => match want { case some(w) => (g + 0.5 >= w ? "holds" : "differs"), case none => "unavailable" }, case none => "unavailable" }
+
+// One expectation that a value is at least another, as a route's band holding its embedder's inset
+component ExpectAtLeast
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text atLeast(got, want) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected at least ${said(want)}` class=Readout testId=`${id}-read`
+
+// One expectation within a tolerance the screen names, as a fitted sheet's value rounded up to whole points
+component ExpectNear
+  props
+    id: string
+    says: string
+    got: option<number>
+    want: option<number>
+    within: number
+  view
+    column gap=2 padding-top=6 padding-bottom=6 testId=id
+      text says
+      row gap=8 align-items="baseline"
+        text near(got, want, within) font-weight=600 testId=`${id}-verdict`
+        text `read ${said(got)}, expected ${said(want)} within ${within}` class=Readout testId=`${id}-read`
+
+// What a sheet's content reads of the screen that presented it: each probe as tall or as wide as one of the
+// presenter's raw insets, read by its relation in CSS, beside the chain's report of the same
+component PresenterReads
+  props
+    id: string
+    name: string
+  resource chain = exactNativeChain(id) as shape OwnerChain
+  resource top = exactGeometry(`${name}-presenter-top`) as shape BoxGeometry
+  resource bottom = exactGeometry(`${name}-presenter-bottom`) as shape BoxGeometry
+  view
+    column position="relative"
+      Reading(id=`${name}-presenter`, label="Presenter's insets", value=relationSaid(chain, "presenter"))
+      Expect(id=`${name}-presenter-top-read`, says="var(--exact-presenter-safe-area-inset-top) is the presenter's top inset", got=frameHeight(top), want=relationInset(chain, "presenter", "top"))
+      Expect(id=`${name}-presenter-bottom-read`, says="and its bottom one", got=frameHeight(bottom), want=relationInset(chain, "presenter", "bottom"))
+      column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
+        column id=`${name}-presenter-top` position="absolute" width=1 height="var(--exact-presenter-safe-area-inset-top)" testId=`${name}-presenter-top`
+        column id=`${name}-presenter-bottom` position="absolute" width=1 height="var(--exact-presenter-safe-area-inset-bottom)" testId=`${name}-presenter-bottom`

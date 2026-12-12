@@ -2485,13 +2485,13 @@
    "inherited": false
   },
   "line_clamp=2": {
-   "generated": "position:relative;display:flex;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:2;",
+   "generated": "position:relative;display:flex;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;",
    "same": true,
    "absent": false,
    "inherited": false
   },
   "line_clamp=3": {
-   "generated": "position:relative;display:flex;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:3;",
+   "generated": "position:relative;display:flex;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;",
    "same": true,
    "absent": false,
    "inherited": false
@@ -2545,7 +2545,7 @@
    "inherited": true
   },
   "text_color=\"currentcolor\"": {
-   "generated": "position:relative;display:flex;color:unset;",
+   "generated": "position:relative;display:flex;",
    "same": true,
    "absent": false,
    "inherited": true
@@ -4584,6 +4584,30 @@
    "absent": true,
    "inherited": true
   },
+  "background_image=\"linear-gradient(to right, white, black)\"": {
+   "generated": "position:relative;display:flex;background-image:linear-gradient(90deg, #ffffffff 0%, #000000ff 100%);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "background_image=\"radial-gradient(circle, white 1px, transparent 1px)\"": {
+   "generated": "position:relative;display:flex;background-image:radial-gradient(circle farthest-corner at 50% 50%, #ffffffff 1px, #00000000 1px);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "background_image=\"repeating-linear-gradient(90deg, black 0px, transparent 18px)\"": {
+   "generated": "position:relative;display:flex;background-image:repeating-linear-gradient(90deg, #000000ff 0px, #00000000 18px);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "background_image=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": false
+  },
   "accent_color=\"#ff0000\"": {
    "generated": "position:relative;display:flex;accent-color:#ff0000ff;",
    "same": true,
@@ -6265,7 +6289,7 @@
    "inherited": false
   },
   "backdrop_filter=<absent>": {
-   "generated": "",
+   "generated": "position:relative;display:flex;",
    "same": true,
    "absent": true,
    "inherited": false

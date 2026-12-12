@@ -1,0 +1,31 @@
+use Expect, Reading, BoxGeometry, OwnerChain, frameHeight, safe, relationSaid from "./readouts.contract"
+
+// Duo Lab's `root-auto` (LLP 1123 C1, D1, D3): a root with `viewport-fit="auto"` and no native primary container. The
+// host fits the document inside the session view's safe area on every edge, so no obstruction overlaps it and
+// `env(safe-area-inset-*)` is 0. The session root is no owner and has no content root; a box laid over the page
+// outside every owner observes none of the margin the fitting cleared. (Duo Lab itself is the other two rules: its
+// tabs are a native primary container under `viewport-fit="cover"`.)
+shape AutoViewport
+  width: number
+  height: number
+
+component RootAuto
+  resource viewport = exactViewport() as shape AutoViewport
+  resource env = exactGeometry("root-auto-env") as shape BoxGeometry
+  resource overlay = exactGeometry("root-auto-overlay") as shape BoxGeometry
+  resource chain = exactNativeChain("root-auto-overlay") as shape OwnerChain
+  derive sessionWidth = match chain.entries { case some(es) => match es.filter(e => match e.relation { case some(r) => r == "session", case none => false }).at(0) { case some(e) => match e.frame { case some(f) => some(f.width), case none => none }, case none => none }, case none => none }
+  view
+    main viewport-fit="auto" width="100%" height="100%" font-family="system-ui" testId="root"
+      scroll width="100%" height="100%" testId="root-auto-scroll"
+        column padding=16 gap=8 position="relative" padding-top=72
+          text "Root, auto" role="heading" aria-level=1
+          text "The document is fitted inside the safe area, so env() reads 0 and no obstruction overlaps the page. The bar along the top is laid over the page outside every owner."
+          Reading(id="root-auto-viewport", label="Viewport", value=`${viewport.width} × ${viewport.height}`)
+          Reading(id="root-auto-session", label="Session view's insets", value=relationSaid(chain, "session"))
+          Expect(id="root-auto-env-top", says="env(safe-area-inset-top) is 0", got=frameHeight(env), want=some(0))
+          Expect(id="root-auto-overlay-top", says="The overlay observes no safe area at the top: the fitting cleared it", got=safe(overlay, "top"), want=some(0))
+          column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
+            column id="root-auto-env" position="absolute" width=1 height="env(safe-area-inset-top)" testId="root-auto-env"
+      column id="root-auto-overlay" position="fixed" top=0 left=0 right=0 height=56 padding-left=16 padding-right=16 justify-content="center" background-color="-exact-secondary-background" testId="root-auto-overlay"
+        text "An overlay outside every owner"

@@ -67,6 +67,7 @@ impl Site<'_> {
         b: &BindingsRow,
         census: &mut Census,
         parts: &mut Parts,
+        attrs: &mut Vec<String>,
     ) -> Result<(), String> {
         let Self {
             scope,
@@ -100,6 +101,43 @@ impl Site<'_> {
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
+        if let Some(row) = StyleId::from_bit(b.id.into())
+            .filter(|&id| tag == "pattern" && crate::projection::styles::pattern_length(id))
+        {
+            let mut length_scope = scope.clone();
+            length_scope.svg_length = Some(row);
+            let name = crate::projection::styles::css_name(row);
+            let (length, _) = crate::expr::finite(plan, b.expr, &length_scope, &mut |value| {
+                let length = |tuple| {
+                    let (style, _) = mode::read(plan, b, value, tuple)?;
+                    if !style.mask.has(row) {
+                        return Ok(String::from("0"));
+                    }
+                    crate::projection::styles::value(
+                        &style,
+                        row,
+                        crate::projection::styles::Printer::Length,
+                        plan,
+                    )
+                };
+                let mut values = tuples.iter().copied().map(length);
+                let first = values.next().expect("a style has a tuple")?;
+                for other in values {
+                    if other? != first {
+                        return Err(format!("SVG pattern {name} needs the same tile length in each theme mode or an explicit state binding"));
+                    }
+                }
+                Ok(quote(&first))
+            })?;
+            let length = if shaped {
+                length
+            } else {
+                crate::bindings::value(plan, b.expr, scope, id, length, census)?
+            };
+            attrs.push(format!("{name}:{length}"));
+            census.record(format!("binding {}", id.0), "script");
+            return Ok(());
+        }
         let translation = matches!(
             StyleId::from_bit(b.id.into()),
             Some(StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ)
@@ -119,11 +157,6 @@ impl Site<'_> {
                     live_styles.push((b.id, css_expr));
                     return Ok(());
                 }
-            }
-            if let Some(name) =
-                StyleId::from_bit(b.id.into()).and_then(crate::projection::styles::local_inset_name)
-            {
-                return Err(format!("style {name} projection"));
             }
             return Err(format!("resource style {} projection", b.id));
         }

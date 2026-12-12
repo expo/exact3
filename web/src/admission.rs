@@ -12,6 +12,31 @@ use crate::{
     provenance,
 };
 
+/// Check a saved or unsaved Contract entry with the release web publisher.
+pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
+    let app = entry.parent().unwrap_or(Path::new("."));
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(entry, source);
+    let compiled = match session.compile_path_mapped_with_omissions(entry, false) {
+        Ok(compiled) => compiled,
+        Err(errors) => {
+            return errors
+                .into_iter()
+                .map(|e| compile_refusal(e, entry, app))
+                .collect()
+        }
+    };
+    let options = crate::Build {
+        app: app.to_owned(),
+        out: Default::default(),
+        development: false,
+        fragment: None,
+    };
+    crate::prepare_checked(&options, &mut Default::default(), Some(&compiled))
+        .err()
+        .unwrap_or_default()
+}
+
 enum Source<'a> {
     Node(usize),
     Declaration(&'a str),

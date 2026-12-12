@@ -9,7 +9,7 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel_style::style::env::{Edge, LOCAL_PREFIX};
+use exact_kernel_style::style::env::{Edge, KEYBOARD_BOTTOM, LOCAL_PREFIX};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -57,15 +57,13 @@ impl LengthReads {
                 if var {
                     let invalid = match nested.try_parse(|p| p.expect_ident_cloned()) {
                         Ok(name)
-                            if name
+                            if name == KEYBOARD_BOTTOM || name
                                 .strip_prefix(LOCAL_PREFIX)
                                 .and_then(Edge::from_name)
                                 .is_some() =>
                         {
                             self.local_inset = true;
-                            (!nested.is_exhausted()).then(|| {
-                                format!("{name} is always defined; remove its var() fallback")
-                            })
+                            None
                         }
                         Ok(name) => Some(format!(
                             "unmapped custom property {name}; use a declared token or an Exact local inset"
@@ -146,18 +144,7 @@ pub(crate) fn local_insets(css: &mut String, selector: &str) {
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
-    css.push('}');
-}
-
-pub(crate) fn local_inset_name(id: StyleId) -> Option<String> {
-    let edge = match id {
-        StyleId::LocalInsetTop => Edge::Top,
-        StyleId::LocalInsetRight => Edge::Right,
-        StyleId::LocalInsetBottom => Edge::Bottom,
-        StyleId::LocalInsetLeft => Edge::Left,
-        _ => return None,
-    };
-    Some(format!("{LOCAL_PREFIX}{}", edge.name()))
+    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height);}}").unwrap();
 }
 
 pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
@@ -218,6 +205,14 @@ pub(crate) fn control_paint(
     Ok(())
 }
 
+/// SVG pattern tiles take geometry from XML length attributes.
+pub(crate) fn pattern_length(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
+    )
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     site: u32,
@@ -244,7 +239,10 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some() || census.pointer.style(site, id) {
+        if part(id).is_some()
+            || census.pointer.style(site, id)
+            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+        {
             census.record(key, "markup");
             continue;
         }
@@ -461,9 +459,10 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::CornerShape | S::BoxShadow | S::BackdropFilter => Print(Text),
+        S::CornerShape | S::BoxShadow | S::BackdropFilter | S::BackgroundImage => Print(Text),
         S::FontFamily => Print(FontStack),
 
+        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
         S::TintColor => Print(Color),
         S::PositionArea => NotYet(POPOVER),
         S::Transition => Print(Text),
@@ -471,8 +470,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressHaptic => Behaviour(PRESS),
         S::HoverEffect | S::ScrollEdgeEffect | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
         | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolValue
-        | S::SymbolEffect | S::Mode | S::SafeArea | S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom
-        | S::LocalInsetLeft | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
+        | S::SymbolEffect | S::Mode | S::SafeArea
+        | S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour(NATIVE),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor
         | S::StrokeDasharray | S::PaintOrder | S::MarkerStart | S::MarkerMid | S::MarkerEnd | S::SvgMask
         | S::AspectRatio | S::GridTemplateColumns | S::GridTemplateRows | S::GridColumn | S::GridRow
@@ -512,7 +511,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
+        S::ClipPath | S::ShapeOutside | S::Filter
         | S::TextShadow | S::MaskImage | S::PositionTryFallbacks
         | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
     }
@@ -551,7 +550,7 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         let (name, from, target) = &STYLE_NAMES[at];
         let css = matches!(from.as_bytes(), [b'c', b's', b's', b' ', ..]);
         if let AttrTarget::Styles([row]) = target {
-            if css && *row as u8 == id as u8 {
+            if (css || matches!(name.as_bytes(), [b'-', b'-', ..])) && *row as u8 == id as u8 {
                 return name;
             }
         }
@@ -593,11 +592,7 @@ pub(crate) fn declaration(
                 return Ok(css);
             }
         }
-        let name = local_inset_name(id);
-        return Err(format!(
-            "style {} projection",
-            name.as_deref().unwrap_or(id.name())
-        ));
+        return Err(format!("style {} projection", id.name()));
     };
     let text = value(style, id, printer, plan)?;
     // Symbol ink already reads the computed colour; currentcolor must not reset it.
@@ -712,6 +707,7 @@ pub(crate) fn value(
             v.css()
         }
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
+        (Printer::Text, RowValue::BackgroundImage(image)) => image.css(),
         (Printer::Text, RowValue::Paint(v)) => v.css(),
         (Printer::Text, RowValue::DashArray(v)) => v.css(),
         (Printer::Text, RowValue::PaintOrder(v)) => v.css(),
