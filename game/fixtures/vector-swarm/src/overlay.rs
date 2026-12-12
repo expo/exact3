@@ -51,6 +51,9 @@ const PAINTER_HANDLE_BASE: u32 = 0x3000_0000;
 /// Disjoint tag base for `Painter`'s 1-texel completion readback (distinct from host IDs).
 const PAINTER_FIRST_TAG: u64 = 0x1000_0000;
 
+// One workgroup covers both 32-bit masks in cull_swarm.wgsl.
+const _: () = assert!(MAX_DRONES == 64);
+
 /// Six triangles forming a 6-point neon star/hex drone mesh (7 vertices, 18 indices).
 pub const DRONE_INDEX_COUNT: u32 = 18;
 const DRONE_VERTEX_STRIDE: u64 = 12; // (x: f32, y: f32, radial: f32)
@@ -481,6 +484,10 @@ impl SwarmOverlay {
             }
         };
 
+        // Only instance_count changes, and the culler writes it even for an empty swarm.
+        let mut args = [0u8; 20];
+        args[..4].copy_from_slice(&DRONE_INDEX_COUNT.to_le_bytes());
+        let indirect_r = push_bytes(frame, &args);
         let input_buf_size = (MAX_DRONES * 32) as u64;
         let vis_buf_size = (MAX_DRONES * 32) as u64;
 
@@ -544,6 +551,11 @@ impl SwarmOverlay {
                     usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
                 },
             ),
+            Command::WriteBuffer {
+                buffer: g.indirect_args,
+                offset: 0,
+                bytes: indirect_r,
+            },
             cull_shader_cmd,
             mesh_shader_cmd,
             Command::CreateBindGroupLayout(
@@ -686,9 +698,21 @@ impl SwarmOverlay {
         let time = arena.phase_ticks as f32 / 60.0;
 
         let count = drones.len().min(MAX_DRONES);
-        let alive_count = drones.iter().take(count).filter(|d| d.alive).count() as u32;
-        let mut drone_bytes = Vec::with_capacity(count * 32);
+        let input_bytes = count * 32;
+        let upload_bytes = input_bytes + 2 * 16;
+        if frame.bytes.len() > u32::MAX as usize - upload_bytes {
+            return Err(Refusal(
+                "Vector Swarm uploads exceed the frame byte range".into(),
+            ));
+        }
+        let drones_r = ByteRange {
+            offset: frame.bytes.len() as u32,
+            length: input_bytes as u32,
+        };
+        frame.bytes.reserve(upload_bytes);
+        let mut alive_count = 0u32;
         for d in drones.iter().take(count) {
+            alive_count += u32::from(d.alive);
             let vals = [
                 d.x,
                 d.y,
@@ -700,24 +724,22 @@ impl SwarmOverlay {
                 0.0,
             ];
             for f in vals {
-                drone_bytes.extend_from_slice(&f.to_le_bytes());
+                frame.bytes.extend_from_slice(&f.to_le_bytes());
             }
         }
-        let mut cull_params = Vec::with_capacity(16);
-        cull_params.extend_from_slice(&(count as u32).to_le_bytes());
-        cull_params.extend_from_slice(&aspect.to_le_bytes());
-        cull_params.extend_from_slice(&time.to_le_bytes());
-        cull_params.extend_from_slice(&0u32.to_le_bytes());
-
-        let mut view_params = Vec::with_capacity(16);
-        view_params.extend_from_slice(&aspect.to_le_bytes());
-        view_params.extend_from_slice(&arena.pulse_radius.to_le_bytes());
-        view_params.extend_from_slice(&arena.pulse_alpha.to_le_bytes());
-        view_params.extend_from_slice(&time.to_le_bytes());
-
-        // Seed 20-byte DrawIndexedIndirectArgs: indexCount=18, instanceCount=0, firstIndex=0, baseVertex=0, firstInstance=0.
-        let mut indirect_seed = [0u8; 20];
-        indirect_seed[0..4].copy_from_slice(&DRONE_INDEX_COUNT.to_le_bytes());
+        let direct_count = if use_indirect { 0 } else { alive_count };
+        let cull_params = [
+            (count as u32).to_le_bytes(),
+            aspect.to_le_bytes(),
+            time.to_le_bytes(),
+            direct_count.to_le_bytes(),
+        ];
+        let view_params = [
+            aspect.to_le_bytes(),
+            arena.pulse_radius.to_le_bytes(),
+            arena.pulse_alpha.to_le_bytes(),
+            time.to_le_bytes(),
+        ];
 
         let (vb, ib, cull_params_buf, view_params_buf, input_buf, indirect_buf) = (
             g.vb,
@@ -732,9 +754,8 @@ impl SwarmOverlay {
         let vb_size = 7 * DRONE_VERTEX_STRIDE;
         let ib_size = u64::from(DRONE_INDEX_COUNT) * 2;
 
-        let cull_params_r = push_bytes(frame, &cull_params);
-        let view_params_r = push_bytes(frame, &view_params);
-        let indirect_r = push_bytes(frame, &indirect_seed);
+        let cull_params_r = push_bytes(frame, cull_params.as_flattened());
+        let view_params_r = push_bytes(frame, view_params.as_flattened());
 
         frame.commands.push(Command::WriteBuffer {
             buffer: cull_params_buf,
@@ -746,13 +767,7 @@ impl SwarmOverlay {
             offset: 0,
             bytes: view_params_r,
         });
-        frame.commands.push(Command::WriteBuffer {
-            buffer: indirect_buf,
-            offset: 0,
-            bytes: indirect_r,
-        });
-        if !drone_bytes.is_empty() {
-            let drones_r = push_bytes(frame, &drone_bytes);
+        if count != 0 {
             frame.commands.push(Command::WriteBuffer {
                 buffer: input_buf,
                 offset: 0,
@@ -760,7 +775,7 @@ impl SwarmOverlay {
             });
         }
 
-        // Compute pass: cull + compact visible drones and increment indirect.instance_count.
+        // One workgroup compacts the whole snapshot and writes the instance count.
         frame.commands.extend([
             Command::BeginComputePass(ComputePassDesc {
                 reads: vec![],

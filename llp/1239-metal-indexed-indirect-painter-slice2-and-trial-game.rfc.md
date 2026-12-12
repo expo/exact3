@@ -47,7 +47,7 @@ Per `rules/DEFERRED.md` (owner waiver recorded 2026-12-09) and `LLP 1207` D9, th
 - Support `[package.metadata.exact.world] capabilities = true` in `android/tool/src/world_table.rs` so capability-aware Android worlds receive live negotiated `Capabilities` via `hosted_world_with_assets` without requiring an `EXASBND1` asset bundle.
 - Build `game/fixtures/vector-swarm` (`exact-game-vector-swarm`) + `apps/vector-swarm` (full-bleed `viewport-fit="cover"` Contract HUD) combining:
   - Deterministic `exact-game-core::Game` neon arena simulation (`pulse`, `spawn`, `toggle_blur`, `reset`, pointer steering).
-  - Compute shader `cull_swarm.wgsl` compacting visible drone instances and atomically incrementing 20-byte `DrawIndexedIndirectArgs`, drawn via `Command::DrawIndexedIndirect` (with honest `DrawIndexed` fallback when `INDIRECT_FIRST_INSTANCE` is absent).
+  - One 64-lane workgroup in `cull_swarm.wgsl` marks rejected inputs in the two zero offset words of the 20-byte `DrawIndexedIndirectArgs`. Storage barriers separate marking, reading and restoring the offsets. Subtracting earlier rejections from each input index preserves snapshot order at opaque overlaps. The host initializes the arguments once per buffer. Lane zero writes the visible count even for an empty draw. Without `INDIRECT_FIRST_INSTANCE`, `DrawIndexed` uses the live count and the shader collapses any unused tail to zero radius.
   - Same-frame `exact-gpu-painter` Slice 2 overlay drawing analytic vector rings + ship, GPU two-pass Gaussian blurred HUD glass banner, and `EXGL` v3 alpha text + RGBA8 color badge glyphs.
   - Full `exact-game-bake` `examples/bake_shaders.rs` baking all 6 shaders for Vulkan and Metal with zero WGSL/naga in `--cfg exact_baked_shaders` release builds.
 
