@@ -127,6 +127,27 @@ fn seeded_fallback_root_hook_refuses_missing_and_duplicate_anchors() {
 }
 
 #[test]
+fn fragment_link_tracks_page_failure_messages() {
+    let compiled = contract::compile(
+        r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  derive message = match failureMore(feed) { case some(f) => f.message, case none => "" }
+  derive status = failedMore(feed)
+  view:
+    text message
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert!(fragment_link(&plan, plan.derives[0].body));
+    assert!(!fragment_link(&plan, plan.derives[1].body));
+}
+
+#[test]
 fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
     let source = include_str!("route-href.js");
     let anchor = "function routeHref(";
