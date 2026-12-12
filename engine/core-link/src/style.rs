@@ -309,7 +309,8 @@ fn set(
             || text.contains("-exact-platform-color(")
             || (box_property.is_some()
                 && lower.contains("-exact-")
-                && !lower.contains("env(-exact-"))
+                && !lower.contains("env(-exact-")
+                && !lower.contains("var(--exact-safe-area-inset-"))
             || (!fixed_family_token
                 && exact_kernel_style::style::theme::names(text.trim())
                 && exact_kernel_style::style::roles::role(text).is_none())

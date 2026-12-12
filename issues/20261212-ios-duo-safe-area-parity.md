@@ -1,0 +1,241 @@
+# Duo Lab can meet the six-tab exit criteria without exercising its safe-area screens
+
+**Status** Open · 2026-12-12
+
+**Systems** Apple, Core layout, Contract, Duo Lab, Caltrain
+
+**Related** LLP 1245 D4–D5, LLP 1245.000 S3–S4, LLP 1123
+
+## What the audit found
+
+At exact3 `b30982aabe5dd61b494d99506519dbce19b9b61f`, the waiver in
+`rules/DEFERRED.md` includes Duo Lab and Caltrain. S1 and S2 cover viewport
+sampling and multiline input. S3 and S4 have partial coverage. S4 names six tabs
+and omits `/safe-areas`. The fixture in `copied/fixture.toml` comes from
+exact2 `9d95ed765` (November 14). Its compile check cannot exercise the
+native screens added in December.
+
+The source snapshot for this inventory is exact2
+`3ff4608c9ec9538a639d0df5b39ff49fbf5367ad`. Native hosts switched to content
+roots in `1131a8318a`. The safe-area smoke suite arrived in `89fa14b886`.
+The design reference is LLP 1123 at `c7d8e9962a28d2ca92757d7063f445793e6cd57b`
+in its design repository. The local LLP 1123 is a stub. The [commit index](20261212-duo-commit-index.md) lists the focused checks and the remaining work. Full screen comparisons are pending.
+
+## Measurements on 2026-12-12
+
+Reference snapshot `3ff4608c9e`, exact3 base `95002b6e25` plus the owner changes. Rerun the focused checks from the repository root.
+
+| Check | Result | Scope |
+|---|---|---|
+| `cargo test --locked -p contract --test behavior duo_lab` | 2 passed | The 23 files emit the same tests arrays as the reference. The comparison includes 74 cases, 774 steps, 82 layout assertions, six focus assertions, 25 folds and 12 turns. It validates the test inputs. |
+| `cargo test --locked -p exact-core-engine --test layout_env_1245` | 21 passed | Core samples, local inset expressions, rollback and keyboard policies. The Fold tab uses two supplied items. The pane test mounts the complete Pane component twice with the app's 40 rows, edits one draft and presses in the other. |
+| `cargo test --locked -p exact-apple-session --test window_abi_1212` | 2 passed | Includes a sheet override, stale generation, duplicate report return to group bounds and revision checks on scroll queries through the C ABI. |
+| `cargo test --locked -p exact-apple-tool --test s1_fold_host` | Passed on iOS 27.1 | Simulator probe with supplied frames and the actual viewport bridge. Also exercises controller callbacks and scroll and indicator changes on UIKit views with a test bridge. |
+| Reference `cargo test --locked -p contract --test it -- duo_lab` | 14 passed at the pin, 15 with one fixture repair | `KeyboardResizeScreen` requires `autoEdit`. Supply `autoEdit=false` only at its call in the test wrapper. No assertions changed. |
+| Reference UIKit tests on iPhone 18 Pro, iOS 27.0 | 27 passed | LocalInsets, ScrollInsetsCrossAxis and ScrollInsetsTransition. |
+| Reference UIKit tests on Duo, iOS 27.1 | 88 passed, four skipped | The same three classes plus ArrangementSizing and ContentOwners. Includes unfolded sheet bottoms, scroll position through a deeper inset and pane focus. The skips cover overlay rows, an overlay tap, full-screen presentation and tab-bar reach. |
+
+Run the reference UIKit classes using
+`bun host/apple/build.mjs --ios --test --sim <udid> --only <classes>` in
+the reference checkout. Use the class names above with the suffix
+`IOSTests`. The pane and unfolded sheet files extend `ContentOwnersIOSTests`.
+
+### Viewport comparison
+
+A temporary UIKit probe ran both Swift fold computations on the same
+view. The reference used the division query, viewport conversion and
+`Segments.split`. Exact3 used the FoldHost observer and sampler with a
+view double that requested a reading on layout or a viewport update.
+Both reported the same posture, counts and rectangles in the settled
+samples. The insets below are UIKit's, in top, right, bottom, left order.
+
+| Display and angle | Window in points | Safe area | Segments |
+|---|---:|---|---|
+| iPhone 18 Pro | 402 × 874 | 62, 0, 34, 0 | One |
+| Duo closed, 0° | 466 × 678 | 0, 84, 34, 0 | One |
+| Duo open, 180° | 951 × 669 | 0, 84, 34, 0 | One |
+| Duo book, 130° | 951 × 669 | 0, 84, 34, 0 | Width 455.5 each, second starts at 495.5 |
+| Duo turned open, 180° | 669 × 951 | 82, 0, 34, 0 | One |
+| Duo laptop, 130° | 669 × 951 | 82, 0, 34, 0 | Height 455.5 each, second starts at 495.5 |
+
+The Duo started closed. Open, bend, open, turn, bend, open, turn back,
+close and reopen. The keyboard stayed down. The two 130° readings each
+had one active division. The closed panel's corner-adjusted margins were
+20 on the left and 84 on the right. This compares geometry after each
+action. It does not exercise the full app on either device. Screenshots
+of this probe cannot qualify the 40 screens or their transitions.
+
+### Route clearance in Core
+
+Run `cargo test --locked -p exact-core-engine --test layout_env_1245 duo_visual`.
+The original `keyboard-visual.contract` boots in a 402 × 874 document.
+Without a route report the list ends at 874. With 62 above and 34 below,
+the route starts at 62, occupies 778 points and ends the list at 840.
+The draft and list frame survive keyboard presentation and dismissal.
+
+The Core test supplies the report and checks 34 points of bottom reach
+and 328 of keyboard overlap. The Swift probe writes the remaining 294
+to both content and indicator insets, repeats the update, then dismisses
+the keyboard. It checks the reader in the middle and at the bottom.
+It also checks a 34-point gap below the session with zero port reach,
+and a cover bar moving from 106 to 47 to zero without a new revision.
+The C test queries an in-flight snapshot and refuses a stale revision
+and a non-scroll node without overwriting the output.
+
+A generated Core app on the closed Duo simulator (iOS 27.1) used
+`keyboard-visual.contract` with a back action on the outlet and a local
+top padding read on the header. The native title was visible. The
+document measured 466 × 678. The route and native list each started
+at y = 82 and measured 382 × 562. A cover variant with the navigation
+bar hidden and the title in an ordinary column kept the full route
+frame. Both runs used a dismissed keyboard.
+
+### The 15 reference checks
+
+Each row corresponds in order to a test in
+`contract/cli/tests/it/duo_lab.rs` at the reference snapshot. Preserve
+these observations when porting the wrapper. Unless marked partial,
+the exact3 behavior check is pending. Use the 402 × 874 phone, 62 above
+and 34 below. The strip variant adds 84 on the right.
+
+| Input | Observation to retain |
+|---|---|
+| Keyboard resize | Root, ordinary, ignore container, ignore keyboard, ignore both end at 840, 840, 874, 840, 874. With keys they end at 546, 546, 546, 840, 874. Dismissal restores the first set. |
+| Overlay composer | Composer stays at 840. Field ends at 840 → 546 → 840. |
+| Visual resize, partial | List keeps its frame. Bottom reach is 34 and keyboard overlap is 328. Core ends the list at 840 and retains the frame and edited field through dismissal. Core reports both terms. A live keyboard run remains open. |
+| Four bars | Filters and toolbar end at x = 318. Toolbar bottom is 840. Center the second bar over it and leave 8 above it for the list. |
+| Bar grammar | One side before options. Accept `left edge-effect region`. Refuse reversed options, missing side and two sides. |
+| Margins | Left and right pairs are 8/8, 16/16 and 30/17.5. |
+| Container units | 201 × 77.8 becomes 150 wide under a 300-point owner with unchanged viewport. |
+| Ignore | Full box reads the strip. Side and bottom probes read 84 and 34 respectively. The aligned 44-point child ends at 874. |
+| Safe-area padding | Minimum 16 leaves 84 on the strip side. Parent and cleared child read zero. A child that reaches back sees 20. |
+| Additional inset | Removing the addition leaves both boxes at 874 and both readings at 34. |
+| Attribute lowering | Keep keyboard-bottom/top alignment distinct from both regions/center. Expand the addition to 0 above and 20 below and padding to auto above and 0 left. |
+| Keyboard variables | Lower docked, undocked and fallback forms. Refuse an unknown nested variable. |
+| Outside overlay | Reads 62 above, then 62 on each side after rotation, with no bottom overlap. |
+| Owner segments, partial | Endpoints 7/7 → 455.5/495.5 → 7/7 at fixed size. Document folds work. Local owner segments remain open. |
+| Moving edge | Both start at 168. Collapsing the title moves the live edge to 116 and keeps the held one at 168. |
+
+The app inputs are retained separately from the shipping lab. The
+reference asserts 39 distinct iOS routes explicitly and covers
+`geometry` with a host-independent test. The other two menu entries
+target web and desktop. Migration alone does not make the screens run.
+The remaining dependencies include local geometry and native chain
+readings, presenter and keyboard variables, fixed overlays and the
+native scroll writer. Keep each screen open until the relevant host
+has executed its assertions.
+
+## S3 acceptance case
+
+The `caltrain_cover_and_sheet_clear_once` test takes the deck padding
+from Caltrain and mounts it in a small routed app. Cover leaves the
+deck button at 82 points (62 from document `env()` plus 20 authored).
+A sheet takes its own 390 × 844 allocation. Under a 106-point top bar,
+the cleared button observes zero and an overlapping sibling observes 106.
+After collapse the readings are zero and 47. Dismissing the sheet leaves
+the deck in place and invalidates the old target.
+
+`owner_refusal_keeps_the_previous_allocation_and_reactive_restore`
+forces layout overflow, retries with a valid allocation, then withdraws
+the report after an authored change. The scroll probe checks a partial
+overlap and zero below the scroll port. The Contract probes combine
+document and local lengths, follow a bar collapse and refuse a
+self-moving box without publishing intermediate frames. The nested
+scroll test checks all three keyboard policies.
+
+Static Apple builds select the new path for a literal keyboard policy
+or a local safe-area style read. Other builds retain their current
+policy. Nested reservations, fit-content sheet measurement with owners,
+the remaining scroll transitions and device checks for `nav-large`
+and `sheet-page` remain open.
+Use `kernel/src/kernel/content_root_tests.rs` and `observe_tests.rs`
+at the reference snapshot for those cases.
+
+## Screen inventory
+
+Each name is a suffix of `/safe-areas/` in exact2's
+`apps/duo-lab/safe-areas/screens.contract`. The case IDs come from that
+index. These are targets for comparison. Some source tests check only part
+of the behavior. Retain each original assertion when adapting a screen.
+
+| Screen | Cases | What to compare |
+|---|---|---|
+| `status-bar` | C3 | Hide and restore the status bar. The content returns to its original position. |
+| `nav-inline` | C7, C12 | A header moved into the bar leaves no second gap. |
+| `nav-large` | C8, C9 | First row, inset and header agree through collapse and push. |
+| `nav-search` | C10 | Search activation changes the space under the bar. |
+| `nav-toolbar` | C11b | The last control stays above the native toolbar. |
+| `more` | C11, C41 | The route reads the correct navigation and tab controllers under More. |
+| `vertical-bar` | C12a | Toggle the vertical bar and check its side and the space left for content. |
+| `strip` | C13, C14 | Content clears the cover strip while the scroll view reaches the edge. |
+| `carousel` | C14, C33 | The rail scrolls under the strip while its end items remain reachable. |
+| `camera` | C14a | Compare the inner camera exclusion with the actual reserved region. |
+| `segments` | C15 | Change posture at fixed bounds. Route segments update and disappear when flat. |
+| `sheet-page` | C16, C17, C23 | The sheet owns its dimensions while the underlying document keeps its size. |
+| `sheet-detents` | C18, C20, C24a, C26 | Check each stop with and without the keyboard and test input behind an undimmed sheet. |
+| `sheet-form` | C19 | Only the attached sheet inherits the window's bottom obstruction. |
+| `sheet-fitted` | C24 | Changing content resizes the sheet and its height settles. |
+| `sheet-nested` | C22 | The inner sheet reads its immediate presenter. |
+| `fullscreen` | C21 | The presented route clears its own window edges. |
+| `popover` | C24b | Verify the anchor and presenter when a compact width changes the presentation. |
+| `dialog` | C24b | A centered box reads zero and a top banner sees the top inset. |
+| `panes` | C24c | Grow and shrink the lower pane. Only that pane takes the bottom inset. |
+| `moving-edge` | C8, C11a | One hero follows the collapsing title while the other keeps the largest inset. |
+
+The 21 screens above each have a sibling `<screen>.test.contract`. The next
+19 use `apps/duo-lab/safe-area-screens.test.contract`. Together the files
+contain 40 explicitly iOS tests. Keyboard has two and geometry has a shared
+test. The other two index entries are `web-owners` (V6) and `mac-window` (C47).
+
+| Screen | Cases | What to compare |
+|---|---|---|
+| `keyboard` | C25, C27, C28 | Check the field and last row with docked, floating, hardware and dismissed keyboards. |
+| `keyboard-resize` | C29 | Both columns end at the keyboard while the document keeps its height. |
+| `keyboard-tracking` | C29a | Compare the composer with the keyboard frame as it approaches and leaves. |
+| `composer` | C33a | Keep the list between the controls and the moving composer. |
+| `edge-art` | C30 | Artwork fills the unsafe edges while text stays clear. |
+| `ignore` | C31 | Each edge opted out of clearance reports its overlap. |
+| `padding` | C32, C36 | Compare minimum spacing with the local inset and check what children read. |
+| `additional` | C36 | Add, reduce and remove an inset without feeding it back into the next measurement. |
+| `bars` | C37 | Check the list against authored bars on all four edges. |
+| `extended-layout` | C38 | Check the visible route's bar preference and bounds after each toggle. |
+| `reach` | C39 | Painting beyond an edge leaves geometry and observations unchanged. |
+| `extend` | C39 | Reflected pixels stay behind children and leave layout unchanged. |
+| `scroll-policies` | C40 | Check adjusted content and indicator insets separately in each mode. |
+| `ancestors` | C41 | Compare each reported inset with the matching controller in the chain. |
+| `captures` | C41 | A sheet can read the measurement captured by its ancestor. |
+| `margins` | C34 | Compare margins, readable width and corner adjustments with UIKit. |
+| `geometry` | C35 | Check container units in local space and the next update after reading geometry. |
+| `native-views` | C42 | Check the native view's visible edge separately from its layout box. |
+| `feedback` | C44 | An unstable measurement reports the chain responsible. |
+
+## Evidence for closing the issue
+
+1. Map each case to an exact3 test or an explicit scope decision in S3 or S4.
+   Start with the 15 hostless tests in `contract/cli/tests/it/duo_lab.rs`
+   and the separate `apps/duo-lab/fixtures/` for root auto, cover, embedded
+   controllers, split views, aspect fit and keyboards. Keep fast tests in
+   the gate. Retain a failing mutation for each claimed behavior.
+2. Preserve native assertions from `host/apple/tests/ExactKitTests/`,
+   especially `LocalInsetsIOSTests`, `ContentOwnersUnfoldedSheetIOSTests`,
+   `ScrollInsetsCrossAxisIOSTests` and `ScrollInsetsTransitionIOSTests`.
+   Include the indicator change during a fold (`4c413a23f9`), keyboard
+   focus during a back swipe (`4cd2df5554`) and both pane bottoms on a
+   book fold (`e84a195b1b`). Review later changes to these paths at cutover.
+3. In the device tier, compare the same actions on both builds with
+   UIKit as the reference for disputed behavior. Use exact2's
+   `scripts/duo/safe-areas.mjs` for open and closed, and
+   `scripts/duo/fold.test.contract` for book and laptop folds. Check on a
+   conventional iPhone too. Record build, OS, pose, keyboard state, frames,
+   offsets, reachable taps and screenshots. Check focus, selection and
+   scroll position through transitions.
+4. Check native scroll frames independently of the app's own verdicts.
+   On `nav-large`, `strip` and `carousel`, compare the distance from the
+   frame to the scrollport with the obstruction to within half a point.
+   On the closed Duo with a 34-point bottom inset, the lower pane should
+   measure 234 → 284 → 234 points. The open layout hides that pane.
+5. Record executed cases by pose. The exact2 driver in
+   `scripts/smoke-duo.mjs` can exit zero on
+   an unsupported simulator and can skip software keyboard checks. Mark
+   missing runs as pending. Keep severe failures open under LLP 1245 D4–D5
+   until the regression test passes and its negative control fails.

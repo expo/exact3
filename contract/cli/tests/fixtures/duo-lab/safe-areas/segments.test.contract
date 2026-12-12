@@ -1,0 +1,16 @@
+// `segments`'s readouts (LLP 1123 C15): flat, the route's segments are unavailable.
+
+test "segments states its expectations"
+  at "/safe-areas/segments"
+  clock settle
+  expect tree has "segments-content-root"
+
+test "segments: flat, the route's segments are unavailable and its fallbacks apply" on ios
+  at "/safe-areas/segments"
+  clock settle
+  expect text "segments-root-top-verdict" == "holds"
+  expect text "segments-root-left-verdict" == "holds"
+  expect text "segments-root-right-verdict" == "holds"
+  expect text "segments-root-bottom-verdict" == "holds"
+  expect text "segments-first-end-verdict" == "holds"
+  expect text "segments-second-start-verdict" == "holds"

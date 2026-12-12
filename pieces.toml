@@ -157,6 +157,7 @@ grow = [
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
   [19, "Observe the reduced-motion media query for selected viewport reads."],
 ]
 
@@ -419,6 +420,12 @@ grow = [
   [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
   [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
   [24, "Embed Simulator Keychain entitlements when linking app-owned Swift native views without an origin.account product."],
+  [1, "Explain why FoldHost ignores inactive division regions on the flat Duo panel (LLP 1245.000 S1)."],
+  [2, "Keep folded posture when a division misses the child viewport (LLP 1245.000 S1)."],
+  [20, "Retry delayed divider activity at fixed size on the fold host (LLP 1245.000 S1)."],
+  [59, "Expose mounted route allocations through the navigation C ABI (LLP 1245.000 S3)."],
+  [262, "Report controller allocations and apply keyboard and scroll clearance on selected plans (LLP 1245.000 S3)."],
+  [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -643,6 +650,9 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
+  [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
+  [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],
+  [245, "Evaluate local inset expressions against mounted frames and query scroll clearance per revision (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -1439,6 +1449,7 @@ grow = [
   [24, "Check current turn text before allocating an equal replacement."],
   [49, "Safe-area visibility subscriptions, per-axis grid limits and compact text measurement."],
   [45, "Read candidate document order and prepare instance retirements before commit."],
+  [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
 ]
 
 [[piece]]

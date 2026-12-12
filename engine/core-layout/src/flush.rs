@@ -37,91 +37,113 @@ impl CoreLayoutDriver {
             };
             root_specs.push((viewport, cs, Solver::Block));
         }
-        let mut res = self
-            .job
-            .txn_revalidate_roots(&root_specs, slices)
-            .await
-            .map_err(refused)?;
-        let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
-
         let mut dirty_emit: Vec<SlotId> = core::mem::take(&mut self.releafed);
         let mut dirty_seen = FlushMarks(NodeMarks::default(), self.job.arena().clone());
-        for index in 0..dirty_emit.len() {
-            if index % 32 == 0 {
-                slices.charge().await;
-            }
-            let slot = dirty_emit[index];
-            dirty_seen.0.insert(slot_key(slot));
-            let first = self
-                .nodes
-                .get(&slot_key(slot))
-                .and_then(|meta| meta.first_line.as_ref());
-            if let Some(first) = first.map(|cell| cell.get()) {
-                if self.nodes.find(&slot_key(slot)).unwrap().first_baseline != first {
-                    self.save_meta(slot);
-                    self.nodes.find_mut(&slot_key(slot)).unwrap().first_baseline = first;
+        let mut stats = DriverStats::default();
+        let mut remaining = 8;
+        loop {
+            let mut res = self
+                .job
+                .txn_revalidate_roots(&root_specs, slices)
+                .await
+                .map_err(refused)?;
+            let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
+
+            for index in 0..dirty_emit.len() {
+                if index % 32 == 0 {
+                    slices.charge().await;
+                }
+                let slot = dirty_emit[index];
+                dirty_seen.0.insert(slot_key(slot));
+                let first = self
+                    .nodes
+                    .get(&slot_key(slot))
+                    .and_then(|meta| meta.first_line.as_ref());
+                if let Some(first) = first.map(|cell| cell.get()) {
+                    if self.nodes.find(&slot_key(slot)).unwrap().first_baseline != first {
+                        self.save_meta(slot);
+                        self.nodes.find_mut(&slot_key(slot)).unwrap().first_baseline = first;
+                    }
                 }
             }
-        }
-        let mut any_moved = false;
-        let removals = receipts.0.iter().flat_map(|(_, _, receipt)| &receipt.ops);
-        let removals = removals.map(|op| match *op {
-            ReceiptOp::Remove { key } => Some(key),
-            _ => None,
-        });
-        for (i, key) in res
-            .retired
-            .iter()
-            .copied()
-            .map(Some)
-            .chain(removals)
-            .enumerate()
-        {
-            if i % 32 == 0 {
-                slices.charge().await;
-            }
-            let Some(key) = key else { continue };
-            let Some(slot) = self.scene_slot(key) else {
-                continue;
-            };
-            self.save_meta(slot);
-            if let Some(meta) = self.nodes.find_mut(&slot_key(slot)) {
-                meta.participates = false;
-                meta.size = LayoutSize::default();
-                meta.placed_offset = LayoutPoint::default();
-                meta.placed_parent = None;
-                meta.baseline = LayoutUnit::ZERO;
-                meta.scroll = None;
-            }
-            self.clear_inline_lines(slot);
-            self.set_abs(slot, false);
-            if dirty_seen.0.insert(slot_key(slot)) {
-                dirty_emit.push(slot);
-            }
-        }
-        for (receipt_root, is_layout_root, receipt) in &receipts.0 {
-            let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
-            for (i, op) in receipt.ops.iter().enumerate() {
+            let mut any_moved = false;
+            let removals = receipts.0.iter().flat_map(|(_, _, receipt)| &receipt.ops);
+            let removals = removals.map(|op| match *op {
+                ReceiptOp::Remove { key } => Some(key),
+                _ => None,
+            });
+            for (i, key) in res
+                .retired
+                .iter()
+                .copied()
+                .map(Some)
+                .chain(removals)
+                .enumerate()
+            {
                 if i % 32 == 0 {
                     slices.charge().await;
                 }
-                let (slot, moved) = self.apply_geometry_op(op, receipt_root, is_layout_root);
-                any_moved |= moved;
-                if let Some(slot) = slot {
+                let Some(key) = key else { continue };
+                let Some(slot) = self.scene_slot(key) else {
+                    continue;
+                };
+                self.save_meta(slot);
+                if let Some(meta) = self.nodes.find_mut(&slot_key(slot)) {
+                    meta.participates = false;
+                    meta.size = LayoutSize::default();
+                    meta.placed_offset = LayoutPoint::default();
+                    meta.placed_parent = None;
+                    meta.baseline = LayoutUnit::ZERO;
+                    meta.scroll = None;
+                }
+                self.clear_inline_lines(slot);
+                self.set_abs(slot, false);
+                if dirty_seen.0.insert(slot_key(slot)) {
+                    dirty_emit.push(slot);
+                }
+            }
+            for (receipt_root, is_layout_root, receipt) in &receipts.0 {
+                let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
+                for (i, op) in receipt.ops.iter().enumerate() {
+                    if i % 32 == 0 {
+                        slices.charge().await;
+                    }
+                    let (slot, moved) = self.apply_geometry_op(op, receipt_root, is_layout_root);
+                    any_moved |= moved;
+                    if let Some(slot) = slot {
+                        if dirty_seen.0.insert(slot_key(slot)) {
+                            dirty_emit.push(slot);
+                        }
+                    }
+                }
+            }
+            if any_moved {
+                for (i, &slot) in self.abs_nodes.iter().enumerate() {
+                    if i % 32 == 0 {
+                        slices.charge().await;
+                    }
                     if dirty_seen.0.insert(slot_key(slot)) {
                         dirty_emit.push(slot);
                     }
                 }
             }
-        }
-        if any_moved {
-            for (i, &slot) in self.abs_nodes.iter().enumerate() {
-                if i % 32 == 0 {
-                    slices.charge().await;
-                }
-                if dirty_seen.0.insert(slot_key(slot)) {
-                    dirty_emit.push(slot);
-                }
+
+            stats.solver_work += u64::from(res.spent);
+            stats.nodes_revalidated += u64::from(res.nodes_revalidated);
+            stats.full_roots += u64::from(res.full_roots);
+            stats.short_circuits += u64::from(res.short_circuits);
+            stats.child_questions += u64::from(res.child_questions);
+            #[cfg(debug_assertions)]
+            {
+                stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
+            }
+            if !self.refresh_observations(slices).await? {
+                break;
+            }
+            // A self-moving inset can oscillate. Refuse the entire turn before emitting any frames.
+            remaining -= 1;
+            if remaining == 0 {
+                return Err(CoreFault::InvalidPlan);
             }
         }
         for (i, slot) in dirty_emit.into_iter().enumerate() {
@@ -162,15 +184,7 @@ impl CoreLayoutDriver {
                 emit(delta)?;
             }
         }
-        Ok(DriverStats {
-            solver_work: u64::from(res.spent),
-            nodes_revalidated: u64::from(res.nodes_revalidated),
-            full_roots: u64::from(res.full_roots),
-            short_circuits: u64::from(res.short_circuits),
-            child_questions: u64::from(res.child_questions),
-            #[cfg(debug_assertions)]
-            measured_leaf_questions: u64::from(res.measured_leaf_questions),
-            host_measurements: self.asked.get(),
-        })
+        stats.host_measurements = self.asked.get();
+        Ok(stats)
     }
 }
