@@ -6,7 +6,7 @@ import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, dec, enc} from './route-pattern.js';
 
 const HTML = /\.html?$/i;
-const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?; worker-src 'none'(?![\s\S])/;
+const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'(?![\s\S])/;
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
