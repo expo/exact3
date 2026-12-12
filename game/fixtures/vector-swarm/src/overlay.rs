@@ -698,11 +698,18 @@ impl SwarmOverlay {
         let time = arena.phase_ticks as f32 / 60.0;
 
         let count = drones.len().min(MAX_DRONES);
+        let input_bytes = count * 32;
+        let upload_bytes = input_bytes + 2 * 16;
+        if frame.bytes.len() > u32::MAX as usize - upload_bytes {
+            return Err(Refusal(
+                "Vector Swarm uploads exceed the frame byte range".into(),
+            ));
+        }
         let drones_r = ByteRange {
             offset: frame.bytes.len() as u32,
-            length: (count * 32) as u32,
+            length: input_bytes as u32,
         };
-        frame.bytes.reserve(count * 32);
+        frame.bytes.reserve(upload_bytes);
         let mut alive_count = 0u32;
         for d in drones.iter().take(count) {
             alive_count += u32::from(d.alive);
