@@ -224,6 +224,7 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
         let zero =
             |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
         let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
+        let corner = |v: &Value| fixed(v).is_some() || v.as_str() == Some("0%");
         let root_list = parent.is_none();
         let refusal = match name {
             "top" | "right" | "bottom" | "left" if root_list && !every_value(p, &b, zero) => {
@@ -256,7 +257,10 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             "padding_left" | "padding_right" if horizontal && !every_value(p, &b, absolute) => {
                 "list.percentage-box"
             }
-            n if n.starts_with("border_radius_") && !every_value(p, &b, absolute) => {
+            n if n.starts_with("border_radius_")
+                && !every_value(p, &b, absolute)
+                && (window || !every_value(p, &b, corner)) =>
+            {
                 "list.percentage-box"
             }
             _ => continue,
