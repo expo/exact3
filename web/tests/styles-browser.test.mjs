@@ -7,6 +7,9 @@
 // web/tests/styles-chrome.json, which the blocking slice holds the build to.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { decodePng } from '../../tools/browser/png.mjs';
+import { fixtureReady } from './support/browser.mjs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { publicationStyle, styleDifferences } from './support/publication-style.mjs';
@@ -264,3 +267,62 @@ test('every SVG paint and geometry probe changes pixels across accepted values',
 });
 
 import './shadow-browser.test.mjs';
+
+test('SVG pattern tiles stay aligned through pan, zoom and resize', async () => {
+  const fixture = Bun.spawn(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web',
+    '--test', 'dimensions', 'svg_pattern_lengths_reach_the_tile_attributes'], {
+    cwd: root, env: {...process.env, EXACT_DIMENSION_SHEET: temp}, stdout: 'inherit', stderr: 'inherit',
+  });
+  expect(await fixture.exited).toBe(0);
+  for (const mode of ['release', 'development']) {
+    const url = pathToFileURL(resolve(temp, 'pattern-' + mode + '.html')).href;
+    const {targetId, sessionId} = await browser.page(url);
+    const call = (name, params) => browser.cdp.send(name, params, sessionId);
+    const evaluate = async expression => {
+      const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+      if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    try {
+      const resize = width => call('Emulation.setDeviceMetricsOverride', {width, height: 240, deviceScaleFactor: 1, mobile: false});
+      const click = id => evaluate("document.querySelector('[data-testid=" + id + "]').click()");
+      await resize(480);
+      await fixtureReady({evaluate}, url, "document.readyState==='complete' && !!document.querySelector('pattern')");
+      await evaluate(`globalThis.sameTiles = (() => {
+        const svg = document.querySelector('svg'), original = [...svg.querySelectorAll('*')];
+        return () => {
+          const current = svg.querySelectorAll('*');
+          return current.length === original.length && original.every((node, i) => node === current[i]);
+        };
+      })()`);
+      async function pixels(origin, spacing, viewportWidth) {
+        await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+        const rect = await evaluate("document.querySelector('svg').getBoundingClientRect().toJSON()");
+        expect(rect.width).toBe(viewportWidth);
+        const image = await call('Page.captureScreenshot', {
+          format: 'png', clip: {x: rect.x, y: rect.y, width: 120, height: 48, scale: 1},
+        });
+        const {data, width} = decodePng(Buffer.from(image.data, 'base64'));
+        function stripe(x, y) {
+          return [1, 2, 3].flatMap(n => [0, 4].map(delta => data[4 * (width * y + x + n * spacing + delta)] > 200));
+        }
+        const marks = [true, false, true, false, true, false];
+        expect(stripe(origin + 3, origin + 3), mode + ' dots').toEqual(marks);
+        expect(stripe(origin, 35), mode + ' ruler').toEqual(marks);
+        expect(stripe(origin, 43), mode + ' row').toEqual(marks);
+        expect(await evaluate('sameTiles()')).toBe(true);
+      }
+      await pixels(0, 18, 480);
+      await click('pan');
+      await pixels(3, 18, 480);
+      await click('zoom');
+      await pixels(3, 24, 480);
+      await resize(320);
+      await pixels(3, 24, 320);
+      await click('back');
+      await pixels(-3, 24, 320);
+    } finally {
+      await browser.cdp.send('Target.closeTarget', {targetId});
+    }
+  }
+}, 120000);

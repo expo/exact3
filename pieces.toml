@@ -159,6 +159,7 @@ grow = [
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
   [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
   [2, "Publish checked background images and select the development CSS name where used."],
+  [71, "Publish SVG pattern geometry as checked length attributes during first paint and live updates."],
 ]
 
 [[piece]]

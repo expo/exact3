@@ -218,6 +218,14 @@ pub(crate) fn control_paint(
     Ok(())
 }
 
+/// SVG pattern tiles take geometry from XML length attributes.
+pub(crate) fn pattern_length(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
+    )
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     site: u32,
@@ -244,7 +252,10 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some() || census.pointer.style(site, id) {
+        if part(id).is_some()
+            || census.pointer.style(site, id)
+            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+        {
             census.record(key, "markup");
             continue;
         }
