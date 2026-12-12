@@ -31,7 +31,7 @@ pub(crate) struct Selection {
     select_text: bool,
     reveal: bool,
     blur: bool,
-    prevent_default: bool,
+    event_commands: bool,
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
@@ -133,7 +133,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.reveal |= name == "scrollIntoView";
                     seen.select_text |= name == "selectText";
                     seen.blur |= name == "blur";
-                    seen.prevent_default |= name == "preventDefault";
+                    seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
         }
@@ -167,6 +167,13 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
         .filter(|i| i.op == Opcode::Command)
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)))
 }
+pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    crate::events::keyboard(handler.event)
+        && (crate::events::key_record(plan, handler)
+            || reached(plan, vec![plan.action(handler.action).body])
+                .any(|name| matches!(name, "preventDefault" | "stopPropagation")))
+}
+
 pub(crate) fn show_modal(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
     i.op == Opcode::Command && plan.str(exact_plan::StrId(i.args[0] as u32)) == "showModal"
 }
@@ -274,6 +281,11 @@ pub(crate) fn lower(
         ));
     }
     match (name, args) {
+        ("preventDefault" | "stopPropagation", [])
+            if handler.is_some_and(|site| crate::events::keyboard(site.event)) =>
+        {
+            return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
+        }
         ("preventDefault", [])
             if handler.is_some_and(|site| site.event == exact_plan::EventKind::Wheel) =>
         {
@@ -341,7 +353,7 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur || self.prevent_default
+        self.focus || self.blur || self.event_commands
     }
 }
 

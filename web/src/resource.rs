@@ -48,6 +48,9 @@ fn independent_turns(plan: &Plan) -> bool {
                     || !plan.mutations.is_empty())
                     && !crate::active::admits_text_plan(plan))
         || crate::commands::enabled(plan)
+        || plan
+            .view_handlers()
+            .any(|h| crate::events::key_record(plan, &h))
         || crate::drawing::Drawings::any_surface(plan)
         || crate::active::events::hover(plan)
         || crate::admission::clock::enabled(plan)
@@ -785,8 +788,13 @@ fn nested(
                     if control_result {
                         crate::control::admission::writer();
                     }
+                    let stop = if crate::commands::handles_key(plan, &h) {
+                        ""
+                    } else {
+                        "e.stopPropagation();"
+                    };
                     format!(
-                        "e=>{{e.stopPropagation();{}{turn}}}",
+                        "e=>{{{stop}{}{turn}}}",
                         if control_result
                             || matches!(
                                 h.event,
