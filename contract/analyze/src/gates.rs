@@ -3,12 +3,13 @@
 //! or through a `fn` body, is refused (`analyze-task-gate-clock`).
 
 use super::AnalyzeError;
-use contract_syntax::{Component, Expr, FnDecl, Span, Stmt, TaskKind};
-use std::collections::BTreeSet;
+use contract_syntax::inline::routes::collect_expr_idents;
+use contract_syntax::{Component, Expr, FnDecl, Stmt, TaskKind};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Every gate or key of `c`'s tasks that reads the clock.
 pub(super) fn check(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
-    let mut errors = change_cycles(c);
+    let mut errors = reactive_cycles(c, fns);
     for t in &c.tasks {
         for (what, e) in [("gate", &t.gate), ("key", &t.key)] {
             let Some(e) = e else { continue };
@@ -128,72 +129,79 @@ fn shown(name: &str) -> String {
     name.split('#').next().unwrap_or(name).to_string()
 }
 
-/// A change action cannot feed its own trigger, even through another change
-/// task, derive, resource argument, called action, or mutation's `then`.
-fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
+/// Both change tasks and page requests depend on the free inputs of every
+/// derive and resource they read. A write back into that set retriggers them.
+fn reactive_cycles(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
     let tasks: Vec<_> = c
         .tasks
         .iter()
         .filter(|t| t.kind == TaskKind::Change)
         .collect();
-    if tasks.is_empty() {
+    if tasks.is_empty() && !c.resources.iter().any(|r| r.pages.is_some()) {
         return Vec::new();
     }
-    let names: BTreeSet<&str> = c
-        .states
-        .iter()
-        .map(|s| s.name.as_str())
-        .chain(c.derives.iter().map(|d| d.name.as_str()))
-        .chain(c.resources.iter().map(|r| r.name.as_str()))
-        .chain(c.mutations.iter().map(|m| m.name.as_str()))
-        .collect();
-    fn inputs<'a>(
-        e: &'a Expr,
-        names: &BTreeSet<&str>,
-        out: &mut BTreeSet<&'a str>,
-        bound: &[&'a str],
-    ) {
-        let mut found = Vec::new();
-        trigger_reads(e, names, &mut bound.to_vec(), &mut found);
-        out.extend(found.into_iter().map(|(n, _, _)| n));
+    let mut dependencies = BTreeMap::new();
+    for d in &c.derives {
+        let mut free = BTreeSet::new();
+        collect_expr_idents(&d.expr, &mut BTreeSet::new(), &mut free);
+        dependencies.insert(d.name.as_str(), free);
+    }
+    for r in &c.resources {
+        dependencies.insert(r.name.as_str(), r.request_reads());
+    }
+    let inputs = |roots: &BTreeSet<String>| {
+        let mut pending: Vec<_> = roots.iter().cloned().collect();
+        let mut read = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if read.contains(&name) {
+                continue;
+            }
+            if let Some(more) = dependencies.get(name.as_str()) {
+                pending.extend(more.iter().cloned());
+            }
+            read.insert(name);
+        }
+        read
+    };
+    let mut errors = Vec::new();
+    for r in &c.resources {
+        let Some(pages) = &r.pages else { continue };
+        if inputs(&dependencies[r.name.as_str()]).contains(&r.name) {
+            errors.push(AnalyzeError {
+                id: "analyze-resource-pages-cycle",
+                message: format!("`{}` reads its own result or status. Base the request and gate on independent inputs and use the reply parameter in `next`.", shown(&r.name)),
+                span: pages.span,
+                related: Vec::new(),
+            });
+        }
+        let mut seen = BTreeSet::new();
+        let request = BTreeSet::from([pages.cursor.as_str()]);
+        let mut next = BTreeSet::from([pages.page.as_str()]);
+        next.extend(pages.prev.as_deref());
+        if r.args
+            .iter()
+            .any(|e| clock(e, c, fns, &mut seen, &request).is_some())
+            || r.gate
+                .as_ref()
+                .is_some_and(|e| clock(e, c, fns, &mut seen, &BTreeSet::new()).is_some())
+            || clock(&pages.next, c, fns, &mut seen, &next).is_some()
+        {
+            errors.push(AnalyzeError {
+                id: "analyze-resource-pages-clock",
+                message: format!("the query for `{}` reads `performanceNow()`. Sample the clock into state in an action so the query stays stable between pages.", shown(&r.name)),
+                span: pages.span,
+                related: Vec::new(),
+            });
+        }
     }
     let reads: Vec<_> = tasks
         .iter()
         .map(|t| {
-            let mut read = BTreeSet::new();
+            let mut free = BTreeSet::new();
             for e in t.gate.iter().chain(t.key.iter()) {
-                inputs(e, &names, &mut read, &[]);
+                collect_expr_idents(e, &mut BTreeSet::new(), &mut free);
             }
-            loop {
-                let before = read.len();
-                for d in &c.derives {
-                    if read.contains(d.name.as_str()) {
-                        inputs(&d.expr, &names, &mut read, &[]);
-                    }
-                }
-                for r in &c.resources {
-                    if !read.contains(r.name.as_str()) {
-                        continue;
-                    }
-                    let bound: Vec<_> = r.each.iter().map(|e| e.item.as_str()).collect();
-                    for e in &r.args {
-                        inputs(e, &names, &mut read, &bound);
-                    }
-                    if let Some(e) = &r.gate {
-                        inputs(e, &names, &mut read, &[]);
-                    }
-                    if let Some(each) = &r.each {
-                        inputs(&each.list, &names, &mut read, &[]);
-                        if let Some(e) = &each.key {
-                            inputs(e, &names, &mut read, &bound);
-                        }
-                    }
-                }
-                if read.len() == before {
-                    break;
-                }
-            }
-            read
+            inputs(&free)
         })
         .collect();
     // `sends` holds the mutations a body sends. Only a send runs a mutation's refreshes and
@@ -205,7 +213,10 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
                     out.insert(target);
                     sends.insert(target);
                 }
-                Stmt::Assign { target, .. } | Stmt::Refresh { target, .. } => {
+                Stmt::Assign { target, .. }
+                | Stmt::Refresh { target, .. }
+                | Stmt::More { target, .. }
+                | Stmt::Retry { target, .. } => {
                     out.insert(target);
                 }
                 Stmt::If {
@@ -263,11 +274,12 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
             reads
                 .iter()
                 .enumerate()
-                .filter_map(|(i, read)| (!written.is_disjoint(read)).then_some(i))
+                .filter_map(|(i, read)| {
+                    written.iter().any(|name| read.contains(*name)).then_some(i)
+                })
                 .collect()
         })
         .collect();
-    let mut errors = Vec::new();
     for (start, task) in tasks.iter().enumerate() {
         let mut pending = edges[start].clone();
         let mut visited = BTreeSet::new();
@@ -286,32 +298,42 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
     errors
 }
 
-fn trigger_reads<'e>(
-    e: &'e Expr,
-    slots: &BTreeSet<&str>,
-    bound: &mut Vec<&'e str>,
-    out: &mut Vec<(&'e str, Span, Option<&'e str>)>,
-) {
-    match e {
-        Expr::Ident(n, span) => {
-            if slots.contains(n.as_str()) && !bound.contains(&n.as_str()) {
-                out.push((n, *span, None));
-            }
-        }
-        Expr::Member(x, field, _) if matches!(&**x, Expr::Ident(..)) => {
-            let at = out.len();
-            trigger_reads(x, slots, bound, out);
-            if let Some(read) = out.get_mut(at) {
-                read.2 = Some(field);
-            }
-        }
-        _ => {
-            for (x, binds) in e.scoped_operands() {
-                let depth = bound.len();
-                bound.extend(binds.iter());
-                trigger_reads(x, slots, bound, out);
-                bound.truncate(depth);
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_feed(next: &str, extra: &str) -> Vec<AnalyzeError> {
+        let src = format!(
+            "component App:
+  state step = 1
+  resource feed = fetch(cursor)
+    pages cursor: number
+    next (page, prev) => {next}
+    limit 4
+    as shape number
+  {extra}
+  view:
+    text \"ok\"
+"
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let checked = contract_types::check(&file, |_| false).unwrap();
+        check(&checked.expanded.root, &file.fns)
+    }
+
+    #[test]
+    fn page_requests_cannot_change_their_own_identity() {
+        let capture = "some(page + step)";
+        let action = "action advance\n    more feed";
+        assert!(check_feed(capture, action).is_empty());
+        for (next, extra, id) in [
+            ("some(feed.length)", action, "analyze-resource-pages-cycle"),
+            ("some(size)", "derive size = feed.length", "analyze-resource-pages-cycle"),
+            ("some(tick)", "derive tick = performanceNow()", "analyze-resource-pages-clock"),
+            (capture, "task load key=hasMore(feed):\n    change(increase)\n  action increase\n    step = step + 1", "analyze-change-cycle"),
+        ] {
+            let errors = check_feed(next, extra);
+            assert_eq!(errors.iter().map(|e| e.id).collect::<Vec<_>>(), [id], "{next}");
         }
     }
 }

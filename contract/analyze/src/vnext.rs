@@ -396,7 +396,11 @@ fn check_stmt_capabilities<'a>(
             Stmt::Call { body, .. } => {
                 check_stmt_capabilities(body, named_caps, module_names, app_root, push_once);
             }
-            Stmt::Assign { .. } | Stmt::Let { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Assign { .. }
+            | Stmt::Let { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

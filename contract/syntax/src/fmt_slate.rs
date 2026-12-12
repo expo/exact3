@@ -650,7 +650,8 @@ fn should_add_block_colon(code: &str, lines: &[&str], line_idx: usize, indent: u
     if matches!(
         first,
         "mutation" | "resource" | "tool" | "query" | "state" | "derive"
-    ) {
+    ) || (first == "next" && code.contains("=>"))
+    {
         return false;
     }
     // `atom Name attr=val` with indented `:hover` rows: atom does not take `:`.

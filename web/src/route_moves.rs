@@ -42,7 +42,8 @@ pub(super) fn stores_live(
         let Some(values) = &mut stack else { continue };
         let id = inst.args[0];
         let (pop, push) = match inst.op {
-            O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh | O::Return => (0, None),
+            O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh
+            | O::MoreResource | O::RetryResource | O::Return => (0, None),
             O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, None),
             O::Command => (inst.args[1], None),
             O::Send => (inst.args[2], None),
@@ -68,7 +69,9 @@ pub(super) fn stores_live(
             O::LoadSlot => (0, Some(if id == router { Live } else { Other })),
             O::Number | O::Bool | O::Str | O::None | O::Unit | O::LoadDerive | O::LoadResource
             | O::LoadParam | O::LoadItem | O::LoadIndex | O::LoadBound | O::LoadLocal
-            | O::PendingResource | O::FailedResource | O::CurrentResource | O::FailureResource
+            | O::PendingResource | O::FailedResource | O::CurrentResource
+            | O::HasMoreResource | O::CappedResource | O::FailedMoreResource
+            | O::FailureMoreResource | O::PendingMoreResource | O::FailureResource
             | O::PendingMutation | O::FailedMutation | O::FailureMutation => (0, Some(Other)),
             O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, Some(Other)),
             O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Eq | O::Ne | O::Lt | O::Le | O::Gt
@@ -89,7 +92,7 @@ pub(super) fn stores_live(
         }
         values.truncate(values.len().checked_sub(pop as usize)?);
         values.extend(push);
-        if matches!(inst.op, O::StoreSlot | O::Command | O::Send | O::Refresh) {
+        if matches!(inst.op, O::StoreSlot | O::Command | O::Send | O::Refresh | O::MoreResource | O::RetryResource) {
             values.fill(Other);
         }
         if matches!(

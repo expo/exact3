@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(notes_res.exit_code, 0, "{:?}", notes_res.findings);
 
         let shop_out = temp.path().join("shop");
-        let shop_res = crate::build(&crate::Build {
+        let shop_res = crate::build_unmeasured(&crate::Build {
             app: root.join("apps/shop"),
             out: shop_out.clone(),
             development: false,

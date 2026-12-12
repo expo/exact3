@@ -96,6 +96,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::FailureResource => Lowered("resources[i].failure"),
         O::LoadParam | O::StoreSlot | O::Send | O::Refresh | O::PendingMutation | O::FailedMutation
         | O::FailureMutation => Elsewhere(ACTION),
+        O::HasMoreResource | O::CappedResource | O::FailedMoreResource | O::PendingMoreResource
+        | O::FailureMoreResource | O::MoreResource | O::RetryResource => Refused("resource pagination requires a page-aware source"),
         O::CurrentResource => Refused("the page's resource keeps no record of the call arguments its value answers"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::NativeProps => Refused(NATIVE),
@@ -1435,6 +1437,9 @@ fn lower_checked(
         } else if matches!(i.op, Opcode::Str | Opcode::Number | Opcode::Bool) {
             return Err(unlowered());
         }
+    }
+    if !choices.is_empty() || !joins.is_empty() {
+        return Err("unclosed resource branch".into());
     }
     match (statements.is_empty(), stack.len()) {
         (true, 0)

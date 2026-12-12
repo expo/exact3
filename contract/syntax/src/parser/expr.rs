@@ -728,23 +728,32 @@ impl Parser<'_> {
         punct(k, ")") && punct(k + 1, "=>")
     }
 
-    /// An arrow function: its parameters, `=>`, and one expression.
-    pub(super) fn arrow(&mut self) -> R<Expr> {
-        let start = self.pos;
-        let span = self.peek().span;
+    pub(super) fn arrow_params(&mut self) -> R<Vec<(String, Span)>> {
         let mut params = Vec::new();
         if self.eat_punct("(") {
             while !self.at_punct(")") {
-                params.push(self.ident()?.0);
+                params.push(self.ident()?);
                 if !self.eat_punct(",") {
                     break;
                 }
             }
             self.expect_punct(")")?;
         } else {
-            params.push(self.ident()?.0);
+            params.push(self.ident()?);
         }
         self.expect_punct("=>")?;
+        Ok(params)
+    }
+
+    /// An arrow function: its parameters, `=>`, and one expression.
+    pub(super) fn arrow(&mut self) -> R<Expr> {
+        let start = self.pos;
+        let span = self.peek().span;
+        let params = self
+            .arrow_params()?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         let body = self.expr()?;
         // `x => text x.name`: a view node where a value goes.
         if matches!(body, Expr::Ident(..)) && !self.at_punct(",") && !self.at_punct(")") {

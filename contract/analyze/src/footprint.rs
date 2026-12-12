@@ -503,7 +503,7 @@ fn scan_stmt_reads_and_sources(
                     scan_stmt_reads_and_sources(c, &arm.body, fp, seen_derives);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }
@@ -648,7 +648,7 @@ fn walk_stmts(
                     walk_stmts(root, &arm.body, active, chain, out);
                 }
             }
-            Stmt::Let { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Let { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }

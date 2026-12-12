@@ -1024,7 +1024,9 @@ fn collect_action_footprint(
                     reads.extend(collect_ident_refs(a));
                 }
             }
-            Stmt::Refresh { target, .. } => {
+            Stmt::Refresh { target, .. }
+            | Stmt::More { target, .. }
+            | Stmt::Retry { target, .. } => {
                 refreshes.insert(target.clone());
             }
             Stmt::Let { expr, .. } => {

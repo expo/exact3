@@ -427,7 +427,10 @@ pub(super) fn infer_owned_state_initializers(
     }
     // One scope for every initializer, its second frame grown as each state
     // settles: copying the names for each state is quadratic in a large root.
-    let mut base = Scope::default();
+    let mut base = Scope {
+        paginated: crate::pages::indices(c),
+        ..Scope::default()
+    };
     base.push(settled);
     base.push(names);
     for (i, state) in c.states.iter().enumerate() {

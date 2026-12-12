@@ -147,6 +147,8 @@ grow = [
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
   [10, "Deliver image errors without linking the playback runtime."],
+  [3, "Refuse incomplete branches before emitting a guarded retry (LLP 1262)."],
+  [31, "Classify page demand and tail reads and refuse pagination until lowering is linked (LLP 1262)."],
   [21, "Share focus target resolution and committed command ordering with selectText."],
   [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
   [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
@@ -262,6 +264,7 @@ grow = [
   [13, "Fail closed on prebuilt iOS hosts that do not link native video playback when a plan uses <video> (LLP 1042)."],
   [15, "Fail closed on prebuilt iOS hosts that do not link native glass/material views when a plan uses backgroundMaterial, glassGroup, -exact-glass-tint, or buttonStyle (LLP 1053.000)."],
   [15, "Fail closed on prebuilt iOS hosts that do not link native UITabBarController projection when a plan uses a symbol root tablist (LLP 1059, LLP 1212)."],
+  [2, "Exclude pagination from prebuilt hosts until the engine is linked (LLP 1262)."],
   [85, "Collect bundled .ttf/.otf fonts for UIAppFonts, delegate shared font-stacks.json serialization, and gate custom-font stamping in apple/stamp (LLP 1019)."],
   [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
   [15, "Fail closed in apple/stamp when a prebuilt host cannot stamp app-owned Swift native views (LLP 1024)."],
@@ -506,6 +509,7 @@ grow = [
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
     [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
     [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
+    [5, "Name the page resource when a state wait reads its tail status (LLP 1262)."],
 ]
 
 [[piece]]
@@ -691,6 +695,7 @@ grow = [
   [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
+  [62, "Evaluate page status reads in baked plans and static style snapshots (LLP 1262)."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
   [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
@@ -908,6 +913,7 @@ ceiling = 800
 grow = [
   [1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
   [1350, "Relocate zero-kernel viewport and viewport_reads static analysis modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+  [5, "Mark row reads of independent page status as opaque (LLP 1262)."],
 ]
 
 [[piece]]

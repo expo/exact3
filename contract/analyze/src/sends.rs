@@ -184,7 +184,12 @@ fn assigned<'a>(stmts: &'a [Stmt], into: &mut BTreeSet<&'a str>) {
                     assigned(&arm.body, into);
                 }
             }
-            Stmt::Send { .. } | Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Send { .. }
+            | Stmt::Let { .. }
+            | Stmt::Command { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }
@@ -338,7 +343,11 @@ impl<'a> Walk<'a> {
                     self.arms -= 1;
                     *guard = common_guard;
                 }
-                Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
+                Stmt::Let { .. }
+                | Stmt::Command { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }
@@ -504,7 +513,11 @@ impl<'a> Both<'a> {
                     }
                     *guard = common_guard;
                 }
-                Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
+                Stmt::Let { .. }
+                | Stmt::Command { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }

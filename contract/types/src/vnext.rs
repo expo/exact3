@@ -89,11 +89,18 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                         span: r.span,
                     });
                 }
-                for expr in r.args.iter().chain(&r.gate) {
+                let reads = r.request_reads();
+                for expr in r
+                    .args
+                    .iter()
+                    .chain(&r.gate)
+                    .chain(r.pages.iter().map(|p| &p.next))
+                {
                     if let Some(bad) = expr.walk().find_map(|n| match n {
                         Expr::Ident(id, sp)
-                            if state_names.contains(id.as_str())
-                                || state_derives.contains(id.as_str()) =>
+                            if reads.contains(id)
+                                && (state_names.contains(id.as_str())
+                                    || state_derives.contains(id.as_str())) =>
                         {
                             Some((id.as_str(), *sp))
                         }
@@ -663,7 +670,12 @@ fn check_child_action_calls_in_stmts(
             Stmt::Call { body, .. } => {
                 check_child_action_calls_in_stmts(body, typed_props, scope, shapes, sink);
             }
-            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

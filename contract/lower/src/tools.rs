@@ -183,7 +183,11 @@ fn walk(root: &Component, body: &[Stmt], next: &mut Vec<usize>, out: &mut Vec<(S
                 next.extend(action(name));
                 walk(root, body, next, out);
             }
-            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

@@ -47,7 +47,9 @@ pub(crate) fn tool_inputs(file: &mut File, shapes: &HashMap<String, ShapeDecl>) 
                 | Stmt::Assign { .. }
                 | Stmt::Command { .. }
                 | Stmt::Send { .. }
-                | Stmt::Refresh { .. } => continue,
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => continue,
             };
             let named = |args: &[Expr], name: &str| {
                 args.iter().find_map(|arg| match arg {

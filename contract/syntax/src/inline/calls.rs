@@ -418,10 +418,13 @@ fn apart_with(
                 },
                 span: *span,
             }),
-            Stmt::Refresh { target, span } => out.push(Stmt::Refresh {
-                target: env.get(target).cloned().unwrap_or_else(|| target.clone()),
-                span: *span,
-            }),
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
+                out.push(stmt.rename_resource(|target| {
+                    env.get(target)
+                        .cloned()
+                        .unwrap_or_else(|| target.to_owned())
+                }));
+            }
             Stmt::If {
                 cond,
                 then,

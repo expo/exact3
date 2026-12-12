@@ -207,7 +207,11 @@ fn stmts(
                 }
             }
             Stmt::Call { body, .. } => stmts(body, modules, shapes, surfaces, errors),
-            Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => {}
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }
@@ -690,7 +694,11 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                     walk(body, modules, found);
                     continue;
                 }
-                Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Refresh { .. } => continue,
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => continue,
             };
             let Some(m) = modules.get(name.as_str()) else {
                 continue;

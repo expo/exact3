@@ -25,7 +25,9 @@ pub struct PlanFormatContract {
 
 impl PlanFormatContract {
     pub fn current() -> Self {
-        Self::for_admitted_mask(exact_plan::table_id::ALL_MASK)
+        Self::for_admitted_mask(
+            exact_plan::table_id::ALL_MASK & !exact_plan::table_id::PAGINATED_MASK,
+        )
     }
 
     pub fn for_admitted_mask(admitted: u128) -> Self {

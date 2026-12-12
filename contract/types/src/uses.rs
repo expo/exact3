@@ -66,7 +66,11 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
         props: c.props.iter().chain(&c.injects).map(param).collect(),
         slots: vec![Ty::Unknown; c.states.len()],
         derives: vec![Ty::Unknown; c.derives.len()],
-        resources: c.resources.iter().map(|r| resolve(&r.shape)).collect(),
+        resources: c
+            .resources
+            .iter()
+            .map(|r| crate::each::visible(r, resolve(&r.shape)))
+            .collect(),
         mutations: c.mutations.iter().map(|m| resolve(&m.shape)).collect(),
         actions: c
             .actions

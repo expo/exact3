@@ -1287,7 +1287,7 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
                     roots.extend(args);
                     statements(body, roots);
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             }
         }
     }
@@ -1307,6 +1307,7 @@ pub fn query_calls(file: &File) -> Vec<&Expr> {
         for r in &c.resources {
             roots.extend(&r.args);
             roots.extend(r.gate.iter());
+            roots.extend(r.pages.iter().map(|p| &p.next));
             if let Some(p) = &r.placeholder {
                 roots.extend(&p.args);
             }

@@ -22,6 +22,29 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 #[test]
+fn an_unclosed_condition_cannot_release_a_refresh() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, ResourcesId};
+
+    let source = include_str!("../../apps/web-fixture/requests/resource.contract")
+        .replace("  view:", "  action again:\n    retry answer\n  view:");
+    let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
+    let mut body = Asm::new();
+    let done = body.label();
+    let resource = ResourcesId(0);
+    body.failed_resource(resource)
+        .jump_if_false(done)
+        .refresh(resource)
+        .place(done);
+    let code = builder.code(body);
+    let mut plan = builder.finish().unwrap();
+    plan.actions[0].body = code;
+    assert_eq!(
+        super::expr::expr(&crate::plan::Plan::new(&plan), code).unwrap_err(),
+        "unclosed resource branch"
+    );
+}
+
+#[test]
 fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()

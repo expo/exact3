@@ -65,6 +65,18 @@ fn hello() -> Plan {
 }
 
 #[test]
+fn a_page_table_requires_explicit_admission_even_without_tail_opcodes() {
+    let plan = contract::compile(
+        "component App:\n  resource feed = fetch() pages c: string next p => none limit 3 as shape string\n  view:\n    text \"ready\"\n",
+    ).unwrap();
+    let links = Links {
+        property_mask: DYNAMIC.property_mask | CONTROLS,
+        ..DYNAMIC
+    };
+    assert!(links.admit(&plan).is_err());
+}
+
+#[test]
 fn seeded_opcode_claim_is_refused_by_translation() {
     let mut p = Plan::decode(
         &contract::compile(

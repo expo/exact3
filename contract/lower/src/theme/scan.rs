@@ -1205,7 +1205,7 @@ pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
                 args.iter().for_each(&mut *f);
                 stmts(body, f);
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
         }
     }
 }

@@ -237,6 +237,16 @@ pub(crate) fn admit(
     shadow_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(page) = plan.resource_pages.first() {
+        let name = plan.str(plan.resource(page.resource).name);
+        return Err(reject(
+            "pagination needs a web host with cursor support",
+            Some(Source::Declaration(name)),
+            map,
+            app,
+        )
+        .into());
+    }
     authored_hatches(plan, manifest, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;

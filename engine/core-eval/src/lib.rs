@@ -434,6 +434,11 @@ pub enum ResourcePart {
     Pending,
     Failed,
     Current,
+    HasMore,
+    Capped,
+    PendingMore,
+    FailedMore,
+    FailureMore,
 }
 
 #[derive(Clone)]
@@ -718,6 +723,21 @@ pub mod op {
     pub fn current_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Current)
     }
+    pub fn has_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::HasMore)
+    }
+    pub fn capped_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::Capped)
+    }
+    pub fn pending_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::PendingMore)
+    }
+    pub fn failed_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::FailedMore)
+    }
+    pub fn failure_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::FailureMore)
+    }
     pub fn refresh(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         if f.depth != 0 {
@@ -833,6 +853,11 @@ handlers! {
     Number => number, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
     LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
+    HasMoreResource => has_more_resource,
+    CappedResource => capped_resource,
+    PendingMoreResource => pending_more_resource,
+    FailedMoreResource => failed_more_resource,
+    FailureMoreResource => failure_more_resource,
     Refresh => refresh,
     Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,

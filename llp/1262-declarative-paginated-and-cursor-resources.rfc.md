@@ -1,11 +1,11 @@
 # LLP 1262: Declarative Paginated & Cursor Resources
 
 **Type:** RFC
-**Status:** Revised after Panel Pass 1, 2026-12-11
+**Status:** Compiler and Format-7, 2026-12-12
 **Scope:** Replace static `resource p0..pN` slot unrolling and manual multi-slot `mutation ... then` pagination plumbing (`apps/shop/app.contract:135-289`) with one general, demand-driven, generation-safe declarative paginated `resource` form (`P1`, `P9`, `P11`, `P12`, `P13`, `P14`, `P17`, `P18`).
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `plan/`, `engine/core-data/`, `engine/core-engine/`, `web/`
 **Related:** LLP 0000, LLP 1016.001, LLP 1017.000, LLP 1054.000.006, LLP 1161.001, LLP 1161.002, LLP 1172 (P1, P9, P11, P12, P13, P14, P17, P18), LLP 1248, LLP 1259.002
-**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/component.rs`, `engine/core-data/src/lib.rs`, `web/src/sources.rs`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/pages.rs`, `contract/lower/src/pages.rs`, `plan/tables/format.json`, `engine/core-data/src/lib.rs`, `web/src/sources.rs`
 
 ## Properties
 
@@ -58,9 +58,7 @@ resource collPages = shopApi.collection(
     ),
   )
   pages cursor: string
-  next page => page.collection?.products?.pageInfo?.hasNextPage == true
-    ? page.collection?.products?.pageInfo?.endCursor
-    : none
+  next page => collectionHasNext(page) ? collectionCursor(page) : none
   limit 16
   when collectionHandle != ""
 
@@ -77,13 +75,13 @@ Key rules (`P13`, `P17`, `P18`):
 1. **Private cursor scope (`P12`):** `pages <ident>: <C>` binds `<ident>` *only* inside `source(args...)` and optionally as the second parameter of `next (page, prev) => ...`. It is **not** in scope in `when`, other resources, derives, or the view — so advancing a page never perturbs unrelated reactive graphs (`P1`).
 2. **Non-optional token type `C` (`P13`):** The declared cursor type `C` MUST be a non-optional scalar/record type (refusing `pages c: string?` at compile time). Inside `source(args...)` and `next`'s second parameter, `<ident>` has type `option<C>` — `none` on page 0 and `some(token)` on page `k > 0`. `next` MUST return `option<C>`: `none` means the server is exhausted, `some(nextToken)` means another page exists. This eliminates `Option<Option<C>>` ambiguity completely.
 3. **Progress guard (`P13`):** On page `k > 0`, if `next` returns `some(t)` where `t == prev` (the cursor just dispatched for page `k`), the runtime refuses to advance and marks the tail failed (`non-advancing pagination cursor`), preventing runaway loops against buggy servers.
-4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), or `keep` in Slice 1 (`syntax-resource-pages-keep`; Slice 2+ may enable page-0-only persistence once dual-generation staging is proven).
+4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), `with` (`syntax-resource-pages-with` — request context is outside the query identity in LLP 1027.005), or `keep` in Slice 1 (`syntax-resource-pages-keep`; Slice 2+ may enable page-0-only persistence once dual-generation staging is proven).
 
 ### 2.3 Compile-Time Query Identity & Dual-Generation State Machine (`P12`, `P14`, `P18`)
 
 Because the cursor variable may appear nested inside a record constructor (such as `CollectionVariables(..., after=cursor)`), query identity cannot be defined as "source args excluding one top-level arg."
 
-Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)`, `when`, and any reactive captures inside `next` (or refuses non-pure `next` captures in Slice 1). Both `CoreEngine` and static-web compare that tuple by structural value equality (`P11`).
+Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)`, `when`, and any reactive captures inside `next` (or refuses non-pure `next` captures in Slice 1). Lowering emits each distinct reactive read once, in first-use order across the request, gate and continuation. A derive contributes its value. The key has no parameters. The request reads the optional cursor as parameter 0. The continuation reads the page and the optional cursor as parameters 0 and 1. Both hosts compare the tuple by structural equality (`P11`).
 
 Each paginated resource maintains a small **dual-generation state machine**:
 
@@ -103,7 +101,7 @@ Transitions:
 5. **Page `k > 0` fails:** Keep `committed.pages` (`0..k`) and `committed.nextCursor` intact; set `tailOp.status = Failed(err)`.
 6. **`refresh r` (existing general resource action statement):** Re-fetches page 0 for the *same* query identity under `gen + 1` in `headOp`, **keeping `committed.pages` visible until the new page 0 lands** (preventing pull-to-refresh flicker and preserving cached pages if the refresh fails offline). In-flight `tailOp` for the old generation is cancelled, and `more r` is a no-op while `headOp` is `Pending`. When the new page 0 lands, `committed` swaps atomically.
 7. **`retry r` (general resource action statement across all resource forms):**
-   - On a single-shot resource: retries if `failed(r)`.
+   - On a single-shot resource, the compiler emits a `refresh` guarded by `failed(r)` so the plan requires no pagination opcodes.
    - On a paginated resource: if `headOp` is `Failed`, retries page 0 (preserving `committed` if a refresh failed); else if `tailOp` is `Failed`, retries page `k` with the same `committed.nextCursor` keeping `0..k` intact; else no-op.
 
 ### 2.4 Status Predicates (`P11`, `P17`)
@@ -112,7 +110,7 @@ Transitions:
   - `pending(r)` -> `headOp` is `Pending` (initial load or `refresh r`).
   - `failed(r)` / `failure(r)` -> `headOp` is `Failed`.
   - `current(r)` -> `committed.pages` matches the active query identity.
-- **Tail predicates (paginated resources only, refused on non-paginated resources at compile time):**
+- **Tail predicates** use the same intrinsic name resolution as head predicates. The compiler requires a paginated resource.
   - `hasMore(r) -> bool`: true iff `committed.pages` is non-empty, `committed.nextCursor` is `some(_)`, and `committed.pages.len() < maxPages` (stays true when `tailOp` is `Failed` so retry UI knows more pages exist, and false when `Exhausted` or `Capped`).
   - `capped(r) -> bool`: true iff `tailOp` is `Capped` (`committed.pages.len() == maxPages` while `committed.nextCursor` was `some(_)`), letting UI distinguish *"reached local limit"* from *"end of server results"*.
   - `pendingMore(r) -> bool`: true iff `tailOp` is `Pending`.
@@ -123,8 +121,8 @@ Transitions:
 - **Format-7 (`plan/tables/format.json`):** Add one sparse optional extension table `resource_pages` (`format_extension: true`, omitted when empty -> `0 B` on `apps/hello`):
   - `resource: idx:resources`
   - `cursor_ty: idx:types`
-  - `query_key_expr: bytes` (compiled non-cursor identity tuple bytecode)
-  - `next_expr: bytes` (bytecode `(page, prev_cursor_opt) -> option<cursor>`)
+  - `query_key_expr: code` (compiled non-cursor identity tuple bytecode)
+  - `next_expr: code` (bytecode `(page, prev_cursor_opt) -> option<cursor>`)
   - `max_pages: u32`
 - **Opcodes:** `Opcode::MoreResource(u32)`, `Opcode::RetryResource(u32)`, `Opcode::HasMoreResource(u32)`, `Opcode::CappedResource(u32)`, `Opcode::PendingMoreResource(u32)`, `Opcode::FailedMoreResource(u32)`, `Opcode::FailureMoreResource(u32)`.
 - **Native Engine (`engine/core-data/src/pages.rs`):** Follows `members::Family`'s pay-for-use `Box<dyn Any>` + `PAGINATED` const-generic bit so plans without paginated resources link zero pagination code (`P9`). Propagates request abort on generation bump when the host carrier supports cancellation (`P14`).

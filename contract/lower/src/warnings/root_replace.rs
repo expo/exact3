@@ -101,7 +101,9 @@ fn open_window_activation(checked: &Checked<'_>) -> Vec<LowerError> {
                 | Stmt::Assign { .. }
                 | Stmt::Command { .. }
                 | Stmt::Send { .. }
-                | Stmt::Refresh { .. } => {}
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
             }
         }
     }
@@ -256,7 +258,7 @@ fn pushed_block<'a>(body: &'a [Stmt], nav: &str, scope: &mut Bound<'a>, out: &mu
                     selects(a, nav, scope, out);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             Stmt::Call { body, .. } => pushed_block(body, nav, scope, out),
             Stmt::If {
                 cond,
@@ -477,6 +479,8 @@ impl App<'_> {
                 | Stmt::Command { .. }
                 | Stmt::Send { .. }
                 | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. }
                 | Stmt::If { .. }
                 | Stmt::Call { .. } => false,
             })
@@ -780,7 +784,9 @@ fn every<'s>(body: &'s [Stmt], out: &mut Vec<&'s Stmt>) {
             | Stmt::Assign { .. }
             | Stmt::Command { .. }
             | Stmt::Send { .. }
-            | Stmt::Refresh { .. } => out.push(s),
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => out.push(s),
         }
     }
 }

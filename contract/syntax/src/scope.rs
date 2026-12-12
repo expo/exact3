@@ -17,7 +17,17 @@ use motion::{literal_roles, split_top, Part};
 pub use summary::{summary, FileRefSummary};
 
 /// Status intrinsics resolve their target before looking up a function.
-pub const STATUS_CALLS: &[&str] = &["pending", "failed", "failure", "current"];
+pub const STATUS_CALLS: &[&str] = &[
+    "pending",
+    "failed",
+    "failure",
+    "current",
+    "hasMore",
+    "capped",
+    "pendingMore",
+    "failedMore",
+    "failureMore",
+];
 
 /// The namespaces a top-level name lives in. Shapes and `fn`s share one:
 /// both are called as `Name(…)`.
@@ -529,7 +539,18 @@ impl Rewriter<'_> {
                     }
                     Some(inner)
                 }
-                None => None,
+                None => {
+                    if let Some(pages) = &mut res.pages {
+                        self.ty(&mut pages.cursor_ty)?;
+                        let params = self
+                            .bind(std::iter::once(pages.page.clone()).chain(pages.prev.clone()));
+                        self.expr(&mut pages.next)?;
+                        self.unbind(params);
+                        Some(self.bind([pages.cursor.clone()]))
+                    } else {
+                        None
+                    }
+                }
             };
             self.exprs(&mut res.args)?;
             if let Some(inner) = inner {
@@ -886,7 +907,7 @@ impl Rewriter<'_> {
                     self.scope.rename_source(source);
                     self.exprs(args)?
                 }
-                Stmt::Refresh { .. } => {}
+                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,
                     then,

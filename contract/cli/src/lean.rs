@@ -583,6 +583,9 @@ impl Emitter<'_> {
         let mut resources = Vec::new();
         for (i, r) in root.resources.iter().enumerate() {
             // Over a list (LLP 1017.000 P4c): its element's name, list and key.
+            if r.pages.is_some() {
+                return Err(refuse("resource pagination is outside the model", r.span));
+            }
             let each = match &r.each {
                 Some(e) => format!(
                     ", each := .some {{ item := {}, list := {}, key := {} }}",
@@ -1153,6 +1156,9 @@ impl Emitter<'_> {
                 string(source),
                 list(args, |a| self.expr(a))?
             ),
+            Stmt::More { span, .. } | Stmt::Retry { span, .. } => {
+                return Err(refuse("resource pagination is outside the model", *span))
+            }
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
             // A call by its callee's name and whole argument list (LLP 1089
             // D9), never the body the Rust compiler expanded: the semantics

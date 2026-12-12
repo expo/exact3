@@ -442,7 +442,7 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
     //    while lowering still safely falls back to expansion on `ComponentTier::Defs` (when
     //    `selective` rejects framed components that stayed unexpanded in the frontend).
     let mut routed = String::from(
-        "routes nav {\n  home \"/\" Home\n  other \"/other\" Other\n}\n\ncomponent App\n  view\n    column\n      outlet\n\ncomponent Home\n  view\n    column\n",
+        "routes nav:\n  home \"/\" Home\n  other \"/other\" Other\n\ncomponent App\n  view\n    column\n      outlet\n\ncomponent Home\n  view\n    column\n",
     );
     for i in 0..10 {
         routed.push_str(&format!("      Tile(title=\"h{i}\")\n"));

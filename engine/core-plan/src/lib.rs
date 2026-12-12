@@ -353,7 +353,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         links.styles,
         links.clips,
     );
-    p.validate()
+    p.validate_admitted::<{ exact_plan::table_id::ALL_MASK & !exact_plan::table_id::PAGINATED_MASK }>()
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
