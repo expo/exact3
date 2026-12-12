@@ -59,6 +59,11 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
     })
 }
 
+/// Select the native feedback carrier only for executable `haptic(kind)` calls.
+pub fn haptic_commands_required(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "haptic")
+}
+
 /// Whether `plan` declares a virtualized list seek (`scrollIntoView` with 7 arguments).
 pub fn list_seek_required(plan: &Plan) -> bool {
     any_command(plan, |name, argc| name == "scrollIntoView" && argc == 7)

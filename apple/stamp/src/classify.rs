@@ -496,6 +496,18 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if crate::gesture::needs_gesture_bridge(plan) {
+        push(
+            reasons,
+            "gesture_bridge_unsupported",
+            format!(
+                "host `{}` lacks the native bridge for gestures and drag to reorder",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     let app_sources: Vec<&str> = plan
         .sources
         .iter()

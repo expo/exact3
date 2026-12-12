@@ -51,6 +51,7 @@ pub(super) struct Selected {
     worlds: bool,
     gestures: bool,
     ibex_carrier: bool,
+    worker_haptics: bool,
     links: Option<String>,
 }
 
@@ -168,6 +169,7 @@ impl Selected {
             worlds: false,
             gestures: false,
             ibex_carrier: false,
+            worker_haptics: false,
             links: None,
         }
     }
@@ -283,6 +285,19 @@ impl Selected {
         self.own == Some(Own::DynamicCore)
     }
 
+    pub(super) fn select_haptic_commands(
+        &mut self,
+        plan: &exact_plan::Plan,
+        hooks: &swift_hooks::SwiftHooks,
+    ) -> bool {
+        let needed = exact_core_plan::haptic_commands_required(plan)
+            || self.is_dynamic_core()
+            || hooks.resident
+            || hooks.delivery != swift_hooks::DeliveryHooks::None;
+        self.worker_haptics = hooks.worker_engine && needed;
+        needed
+    }
+
     /// What names the product apart from the default one; nothing for the default.
     pub(super) fn suffix(&self) -> &'static str {
         self.own.map_or("", |own| own.suffix(self.observed))
@@ -389,6 +404,7 @@ impl Selected {
             appkit_host: false,
             host_requires_std,
             ibex_carrier: self.ibex_carrier,
+            worker_haptics: self.worker_haptics,
             mac_store: None,
             mac_store_sources: Vec::new(),
         }
@@ -594,6 +610,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "exact-apple-session/ibex-carrier".to_owned()
         });
     }
+    if plan.worker_haptics {
+        features.push("worker-haptics".to_owned());
+    }
     if !features.is_empty() {
         args.push("--features".into());
         args.push(features.join(","));
@@ -750,15 +769,14 @@ pub(super) fn command(
     out: &Path,
     options: Options,
     selected: (&str, &str),
-    links: &Option<String>,
+    product: &Selected,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    let plan = own.ios_plan(
+    let plan = product.ios_plan(
         options.development,
         (selected.0, catalogue::target(options.simulator), selected.1),
         false,
     );
-    archive_command(out, &plan, links.as_deref())
+    archive_command(out, &plan, product.links.as_deref())
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -783,6 +801,7 @@ pub struct CoreArchivePlan {
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
     pub ibex_carrier: bool,
+    pub worker_haptics: bool,
     pub mac_store: Option<PathBuf>,
     /// Names of app calls routed to the native store.
     pub mac_store_sources: Vec<String>,

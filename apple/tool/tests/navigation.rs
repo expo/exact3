@@ -433,6 +433,12 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
 /// the failure `ModalChainProbe.swift` gives.
 const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
+        "chain-loses-fullscreen-window",
+        "      if let window = navigation[group]?.viewIfLoaded?.window { return window }\n",
+        "      if navigation[group] != nil { return nil }\n",
+        "fullscreen feedback lost its session window",
+    ),
+    (
         // A group is recorded whether or not UIKit took it.
         "chain-records-declined",
         "        guard let host, presentModal(nav, from: host, retry: retry) else {\n",

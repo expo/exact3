@@ -73,27 +73,8 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
-pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
-pub(super) use gesture_hooks::{plan_uses_gestures, plan_uses_reorder};
-
-/// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1, `LLP 1215.004`).
-pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::EventKind;
-    plan.handlers.iter().any(|h| {
-        matches!(
-            h.event,
-            EventKind::Swiperight
-                | EventKind::Swipeleft
-                | EventKind::Detentrelease
-                | EventKind::Heightrelease
-                | EventKind::Transformrelease
-                | EventKind::Longpress
-                | EventKind::Dblclick
-                | EventKind::Panrelease
-                | EventKind::Reorderdrop
-        )
-    })
-}
+pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
+pub(super) use gesture_hooks::{plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER};
 
 impl SwiftHooks {
     pub(super) fn configure_window_hosts(
@@ -1158,7 +1139,9 @@ impl SwiftHooks {
             );
         }
         // Without delivery the session view's private generic fallbacks compile to nothing.
-        if self.delivery != DeliveryHooks::None {
+        let shared_delivery =
+            self.window_host && self.in_app_abi && self.delivery == DeliveryHooks::View;
+        if self.delivery != DeliveryHooks::None && !shared_delivery {
             out.push_str(DELIVERY_HOOKS);
         }
         match self.delivery {
@@ -1177,10 +1160,14 @@ impl SwiftHooks {
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }
-        window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
+        if self.window_host && self.in_app_abi {
+            window_hooks::emit_app_hooks(out, shared_delivery, self.ibex_carrier);
+        }
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
-            if self.delivery != DeliveryHooks::None {
+            if shared_delivery {
+                out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
+            } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
                     DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",

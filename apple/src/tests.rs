@@ -34,6 +34,59 @@ fn hello_at(id: u64, width: f32, height: f32, font: f32) -> Session {
     Session::boot::<true>(&plan.encode(), id, width, height, font, Box::new(Measured)).unwrap()
 }
 
+#[test]
+fn seeded_haptic_commands_drain_once_in_order_without_consuming_other_commands() {
+    let label = contract::compile("component App\n  view\n    text \"haptic\"\n").unwrap();
+    assert!(!exact_core_plan::haptic_commands_required(&label));
+    let plan = contract::compile(
+        r#"component App
+  state unknown = "unregistered"
+  action play
+    haptic("impact-soft")
+    reload()
+    haptic(unknown)
+    haptic("success")
+    haptic("impact-soft")
+  view
+    button "Play" press=play
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::haptic_commands_required(&plan));
+    let mut s =
+        Session::boot::<true>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let frame = presented(&mut s);
+    let target = frame
+        .nodes
+        .iter()
+        .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap();
+    assert!(s.post(Event::Press { node: target.node }));
+
+    extern "C" fn record(ctx: *mut c_void, kind: u8) {
+        unsafe { (*ctx.cast::<Vec<u8>>()).push(kind) }
+    }
+    let drain = |session: &mut Session| {
+        let mut cues = Vec::<u8>::new();
+        unsafe {
+            exact_session_take_haptics(session, ptr::from_mut(&mut cues).cast(), Some(record));
+        }
+        cues
+    };
+    assert!(drain(&mut s).is_empty(), "posting cannot play a cue");
+    assert!(s.run(), "{}", s.error);
+    let kinds: Vec<_> = drain(&mut s)
+        .into_iter()
+        .map(|code| exact_plan::HAPTIC_KINDS[usize::from(code)])
+        .collect();
+    assert_eq!(kinds, ["impact-soft", "success", "impact-soft"]);
+    assert!(drain(&mut s).is_empty());
+    assert_eq!(
+        s.engine().unwrap().engine.drain_terminal_commands(),
+        [("reload".to_string(), vec![])]
+    );
+}
+
 /// What a counter publishes over its boot, two presses, a resize, and a refusal's whole resend.
 fn published() -> Vec<Revision> {
     let source = "component Counter\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      text \"Hello world\"\n      button press=increment\n        text `${count}`\n";

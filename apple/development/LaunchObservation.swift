@@ -13,7 +13,7 @@ class LaunchScreen: TransportScreen {
   var foreground: Double?
 }
 
-func observeLaunchForeground(_ screen: ScreenController) {
+@MainActor func observeLaunchForeground(_ screen: ScreenController) {
   guard screen.foreground == nil else { return }
   screen.foreground = sinceProcessStart()
   for view in screen.sessions { writeLaunch(view) }
@@ -27,7 +27,7 @@ final class LaunchObservation {
   var replyReady = false
 }
 
-func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {
+@MainActor func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {
   guard let launch = view.transport?.launch else { return }
   let content = launch.replyReady
   guard launch.committed == nil || content && launch.content == nil else { return }
@@ -42,7 +42,7 @@ func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {
   }
 }
 
-private func writeLaunch(_ view: SessionView) {
+@MainActor private func writeLaunch(_ view: SessionView) {
   guard let launch = view.transport?.launch, let commit = launch.committed,
     let requested = launch.requested, !requested || launch.content != nil,
     let wait = launch.firstWait,

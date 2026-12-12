@@ -31,8 +31,22 @@ pub fn admit_ios_plan(
     app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
-    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
+    let manifest = contract::Manifest::read(app_dir).map_err(|message| {
+        vec![IosAdmissionRefusal {
+            key: None,
+            message,
+            guidance: Some("repair app.json before checking iOS".into()),
+        }]
+    })?;
     let mut refusals = Vec::new();
+    if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
+        refusals.push(IosAdmissionRefusal {
+            key: Some("apple.haptics".into()),
+            message,
+            guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
+        });
+    }
+    let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
     for (site, name) in crate::selection::style_refusals_for_tier(plan, tier2) {
         refusals.push(IosAdmissionRefusal {
             key: Some(format!("host.ios.node.{site}.style.{name}")),

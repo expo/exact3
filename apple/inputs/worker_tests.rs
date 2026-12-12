@@ -112,6 +112,91 @@ fn revision_texts(rev: &Revision) -> Vec<String> {
 }
 
 #[test]
+fn worker_wakes_for_committed_haptics_without_a_revision() {
+    check_haptic_wake(false);
+}
+
+#[test]
+fn worker_wakes_once_for_a_revision_with_haptics() {
+    check_haptic_wake(true);
+}
+
+fn check_haptic_wake(redraw: bool) {
+    extern "C" fn record(context: *mut c_void, code: u8) {
+        unsafe { (*context.cast::<Vec<u8>>()).push(code) }
+    }
+    let change = if redraw { "    count = count + 1" } else { "" };
+    let plan = contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action confirm:
+    haptic("selection")
+    haptic("success")
+{change}
+  view:
+    column:
+      button "Tap" press=confirm
+      text count
+"#
+    ))
+    .unwrap()
+    .encode();
+    unsafe {
+        let session = exact_worker_create_inputs(
+            plan.as_ptr(),
+            plan.len(),
+            104,
+            390.0,
+            700.0,
+            17.0,
+            Some(measure_fixed),
+            ptr::null_mut(),
+        );
+        let wake = attach_wake(session);
+        let first = wait_revision(session, &wake);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        // Fence the initial acknowledgement and each press before counting callbacks.
+        let fence = || {
+            let session = &*session.cast::<WorkerSession>();
+            session.worker.as_ref().unwrap().turns(0).unwrap();
+        };
+        fence();
+        let seen = *wake.count.lock().unwrap();
+        let mut cues = Vec::<u8>::new();
+        let context = ptr::from_mut(&mut cues).cast();
+        let mut queued = false;
+        assert!(exact_worker_press(
+            session,
+            &target,
+            ptr::null(),
+            &mut queued
+        ));
+        assert!(queued);
+        assert!(wake.wait_for_increment(seen, Duration::from_secs(5)) > seen);
+        fence();
+        assert_eq!(*wake.count.lock().unwrap(), seen + 1);
+        let revision = exact_worker_take(session);
+        assert_eq!(!revision.is_null(), redraw);
+        if redraw {
+            drop(Box::from_raw(revision.cast::<Revision>()));
+        }
+        exact_worker_take_haptics(session, context, Some(record));
+        exact_worker_take_haptics(session, context, Some(record));
+        let kinds: Vec<_> = cues
+            .into_iter()
+            .map(|i| exact_plan::HAPTIC_KINDS[i as usize])
+            .collect();
+        assert_eq!(kinds, ["selection", "success"]);
+        exact_worker_free(session);
+    }
+}
+
+#[test]
 fn worker_delivers_press_and_text_inputs_with_shown_identity() {
     let plan = contract::compile(
         r#"component App:

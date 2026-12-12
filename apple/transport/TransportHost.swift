@@ -111,7 +111,7 @@ extension SessionView {
   }
 }
 
-func prepareAppTransport(_ screen: ScreenController) {
+@MainActor func prepareAppTransport(_ screen: ScreenController) {
   if screen.shouldAttachTransport() {
     let count = CommandLine.arguments.contains("--two") ? 2 : 1
     var owners: [TransportOwner] = []
@@ -169,7 +169,6 @@ func pumpAppTransport(_ view: SessionView) {
   view.transport?.carrier.pump()
 }
 
-// Generic fallback for non-delivery apps; delivery apps emit a concrete overload in `Links.swift`
-// that opens `DeliveryHost` once on `ScreenController` and transfers it to `SessionView` (`LLP 1240.002` D1).
+// Delivery builds preload the same release the app or session will open (LLP 1240.002 D1).
 @inline(__always)
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }

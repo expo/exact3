@@ -256,10 +256,7 @@ pub(super) fn emit_session_hooks(
 }
 
 /// Emit top-level `ExactApp` lifecycle and RAII `WeakSessionBox` callbacks when linked.
-pub(super) fn emit_app_hooks(out: &mut String, window_host: bool, in_app_abi: bool) {
-    if !(window_host && in_app_abi) {
-        return;
-    }
+pub(super) fn emit_app_hooks(out: &mut String, delivery: bool, carrier: bool) {
     out.push_str(
         "final class WeakSessionBox {\n  weak var view: SessionView?\n  init(_ view: SessionView) { self.view = view }\n}\n",
     );
@@ -269,11 +266,42 @@ pub(super) fn emit_app_hooks(out: &mut String, window_host: bool, in_app_abi: bo
     out.push_str(
         "func exactDropSessionBox(_ ctx: UnsafeMutableRawPointer?) {\n  guard let ctx else { return }\n  Unmanaged<WeakSessionBox>.fromOpaque(ctx).release()\n}\n",
     );
-    out.push_str(
-        "func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {\n  if let existing = slot { return existing }\n  guard let data = try? loadBundledPlan() else { return nil }\n  let created = data.withUnsafeBytes { exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }\n  slot = created\n  return created\n}\n",
-    );
-    out.push_str(
-        "func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) {\n  if let existing = slot { exact_app_destroy(existing) }\n  slot = nil\n}\n",
+    let (selected, close) = if delivery {
+        out.push_str(include_str!("../../../delivery/swift/WindowDelivery.swift"));
+        out.push_str(if carrier {
+            include_str!("../../../delivery/swift/WindowCarrierRelease.swift")
+        } else {
+            r#"
+private struct WindowRelease {
+  let plan: Data
+  init?(_ delegate: AppDelegate) {
+    guard let data = DeliveryHost.loadPlan(attachedTo: delegate) else { return nil }
+    plan = data
+  }
+}
+"#
+        });
+        (
+            "WindowDelivery.selected(for: delegate).plan ?? ",
+            "  DeliveryHost.detach(from: delegate)\n",
+        )
+    } else {
+        ("", "")
+    };
+    let _ = writeln!(
+        out,
+        r#"@MainActor
+func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
+  if let existing = slot {{ return existing }}
+  guard let data = try? {selected}loadBundledPlan() else {{ return nil }}
+  let created = data.withUnsafeBytes {{ exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }}
+  slot = created
+  return created
+}}
+func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) {{
+  if let existing = slot {{ exact_app_destroy(existing) }}
+{close}  slot = nil
+}}"#
     );
 }
 

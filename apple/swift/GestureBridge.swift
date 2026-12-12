@@ -31,12 +31,7 @@ final class GestureSessionHost {
   private var autoScrollListId: UInt32?
   private var lastTickTime: Double = 0
   private var initialScrollReported: Set<UInt32> = []
-  private let selectionHaptic = UISelectionFeedbackGenerator()
-  private let impactHaptics = [
-    UIImpactFeedbackGenerator(style: .light),
-    UIImpactFeedbackGenerator(style: .medium),
-    UIImpactFeedbackGenerator(style: .rigid),
-  ]
+  private var feedback: HapticFeedback?
 
   init() {
     raw = exact_gesture_session_create()
@@ -48,6 +43,7 @@ final class GestureSessionHost {
       return existing
     }
     let created = GestureSessionHost()
+    created.sessionView = host as? SessionView
     objc_setAssociatedObject(
       host, gestureSessionAssocKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return created
@@ -123,13 +119,19 @@ final class GestureSessionHost {
   }
 
   func drainHaptics() {
-    guard let raw else { return }
-    var kinds = [UInt32](repeating: 0, count: 8)
-    for i in 0..<exact_gesture_take_haptics(raw, &kinds, kinds.count) {
-      if kinds[i] == 0 {
-        selectionHaptic.selectionChanged()
-      } else {
-        impactHaptics[min(Int(kinds[i]) - 1, 2)].impactOccurred()
+    withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 8) { kinds in
+      while let raw {
+        let count = exact_gesture_take_haptics(raw, kinds.baseAddress, kinds.count)
+        guard count > 0 else { return }
+        if let view = sessionView ?? bridges.values.first?.view {
+          if feedback == nil {
+            feedback = sessionView.map(HapticFeedback.forSession) ?? HapticFeedback()
+          }
+          for kind in kinds.prefix(count) {
+            if let cue = HapticCue(gesture: kind) { feedback?.play(cue, in: view) }
+          }
+        }
+        if count < kinds.count { return }
       }
     }
   }
@@ -318,6 +320,7 @@ final class GestureSessionHost {
         s.contentOffset = CGPoint(x: s.contentOffset.x, y: nextY)
         _ = exact_gesture_reorder_step_scroll(
           raw, autoList, Double(max(0, nextY - top)), Double(max(0, maxOff - top)), now)
+        drainHaptics()
         sv.reorderEnqueueScroll(s, interactive: true)
       }
       autoScrollListId = UInt32(autoList)
@@ -428,6 +431,8 @@ final class GestureSessionHost {
   }
 
   func close() {
+    if sessionView == nil { feedback?.stop() }
+    feedback = nil
     deadlineTimer?.invalidate()
     deadlineTimer = nil
     setDisplayLink(false)

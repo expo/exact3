@@ -206,6 +206,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
+    pub fn take_haptics(&mut self, mut emit: impl FnMut(u8)) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        for args in session.drain_named_commands("haptic") {
+            let [kind] = args.as_slice() else { continue };
+            let Some(kind) = kind.as_str() else { continue };
+            // Computed strings can fall outside the vocabulary checked for literals.
+            if let Some(code) = exact_plan::HAPTIC_KINDS
+                .iter()
+                .position(|&name| name == kind)
+            {
+                emit(code as u8);
+            }
+        }
+    }
+
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)

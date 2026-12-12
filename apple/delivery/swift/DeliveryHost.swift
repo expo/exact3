@@ -256,8 +256,8 @@ public final class DeliveryHost: @unchecked Sendable {
   public var onError: ((Error) -> Void)?
   /// Called on the transfer queue with each background update check's result.
   public var onUpdate: ((Result<UInt64, Error>) -> Void)?
-  /// Called after `reportUnhealthy` demotes the active generation so attached carriers reopen
-  /// against the recovered generation instead of serving demoted bytecode.
+  /// Runs after a committed demotion, outside the delivery queue. The payload is empty
+  /// if the host could not reopen the recovered generation. Carriers must still retire.
   public var onDemoted: ((Data) -> Void)?
 
   public init(configJSON: Data, priorOsBootId: UInt64 = 0, origin: URL? = nil) throws {
@@ -550,10 +550,18 @@ public final class DeliveryHost: @unchecked Sendable {
 
   public func reportUnhealthy(_ reason: String, nowMs: UInt64) throws -> Data {
     var s = reason
-    let result = try runBytes { h, p, n in
-      s.withUTF8 { exact_delivery_report_unhealthy(h, $0.baseAddress, $0.count, nowMs, p, n) }
+    var demoted = false
+    var result = Data()
+    defer { if demoted { onDemoted?(result) } }
+    result = try runBytes { h, p, n in
+      // A refused report keeps the boot attempt. Quarantine ends it before reopening.
+      let pending = exact_delivery_has_boot_attempt(h)
+      let ok = s.withUTF8 {
+        exact_delivery_report_unhealthy(h, $0.baseAddress, $0.count, nowMs, p, n)
+      }
+      demoted = pending && !exact_delivery_has_boot_attempt(h)
+      return ok
     }
-    onDemoted?(result)
     return result
   }
 

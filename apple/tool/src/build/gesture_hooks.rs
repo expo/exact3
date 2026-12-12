@@ -1,4 +1,4 @@
-//! Gesture bridge C header and plan detection helpers for Apple Swift hooks.
+//! Gesture commit selection and C declarations for the Apple bridge.
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
@@ -31,23 +31,21 @@ bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderO
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
-/// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
-pub(in crate::build) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
-    (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")
-}
-
-/// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
-pub(in crate::build) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-    use exact_schema::PropId;
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Reorderdrop)
-        || plan.bindings.iter().any(|b| {
-            b.kind == BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::ReorderFor | PropId::ReorderGroup)
-                )
-        })
+/// Commit handlers need native input even when no other control uses it (LLP 1215.003 D1, LLP 1215.004).
+pub fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::EventKind;
+    plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            EventKind::Swiperight
+                | EventKind::Swipeleft
+                | EventKind::Detentrelease
+                | EventKind::Heightrelease
+                | EventKind::Transformrelease
+                | EventKind::Longpress
+                | EventKind::Dblclick
+                | EventKind::Panrelease
+                | EventKind::Reorderdrop
+        )
+    })
 }

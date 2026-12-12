@@ -61,6 +61,8 @@ impl Drop for HostWake {
 /// Metadata published atomically alongside each revision so main never blocks on the worker.
 #[derive(Default)]
 struct PublishedMeta {
+    #[cfg(any(test, feature = "worker-haptics"))]
+    haptics: Vec<u8>,
     #[cfg(not(exact_host_appkit))]
     quiet: BTreeMap<u32, (f64, f64)>,
     #[cfg(any(exact_host_appkit, test))]
@@ -161,6 +163,26 @@ struct WorkerCore {
 }
 
 impl WorkerCore {
+    #[cfg(any(test, feature = "worker-haptics"))]
+    fn publish_haptics(&mut self) -> bool {
+        let mut cues = Vec::new();
+        self.loaded.engine.take_haptics(|code| cues.push(code));
+        if cues.is_empty() {
+            return false;
+        }
+        let mut m = self.meta.0.lock().unwrap();
+        if m.closed {
+            return false;
+        }
+        if m.haptics.is_empty() {
+            m.haptics = cues;
+            true
+        } else {
+            m.haptics.extend(cues);
+            false
+        }
+    }
+
     fn quiet_intervals(&self) -> BTreeMap<u32, (f64, f64)> {
         let mut quiet = BTreeMap::new();
         for &node in &self.live_scroll_nodes {
@@ -541,7 +563,7 @@ impl WorkerSession {
         let image_sizes_construct = pending_image_sizes.clone();
         let meta_wake = meta.clone();
 
-        let started = Worker::start(
+        let started = Worker::start_with_output(
             WORKER_QUEUE_CAPACITY,
             move || {
                 // Run the dedicated engine thread at QOS_CLASS_USER_INTERACTIVE (0x21)
@@ -623,6 +645,10 @@ impl WorkerSession {
                     w.call();
                 }
             },
+            #[cfg(any(test, feature = "worker-haptics"))]
+            WorkerCore::publish_haptics,
+            #[cfg(not(any(test, feature = "worker-haptics")))]
+            |_| false,
         );
 
         match started {
@@ -1053,6 +1079,25 @@ pub unsafe extern "C" fn exact_worker_set_wake(
         return;
     }
     (*raw.cast::<WorkerSession>()).set_wake(ctx, wake_fn, drop_fn);
+}
+
+/// # Safety
+/// The worker session is live. The receiver may write to its context and
+/// must not reenter the session.
+#[cfg(any(test, feature = "worker-haptics"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_take_haptics(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: exact_apple_session::HapticEmit,
+) {
+    let (Some(session), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) else {
+        return;
+    };
+    let cues = std::mem::take(&mut session.meta.0.lock().unwrap().haptics);
+    for code in cues {
+        emit(context, code);
+    }
 }
 
 #[no_mangle]

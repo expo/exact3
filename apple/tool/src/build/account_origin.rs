@@ -78,9 +78,8 @@ pub(super) fn record(
 pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
-    let gestures = swift_hooks::plan_uses_gestures(plan)
-        || swift_hooks::plan_uses_reorder(plan)
-        || swift_hooks::plan_uses_gesture_commits(plan);
+    let gestures =
+        swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
     let dialogs = selection::alerts(plan)
         || exact_core_plan::dialog_commands_required(plan)
         || exact_core_plan::back_guards_required(plan);

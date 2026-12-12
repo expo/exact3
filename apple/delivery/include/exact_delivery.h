@@ -22,6 +22,7 @@ void exact_delivery_crash_marker_release(void *);
 bool exact_delivery_suspend(void *);
 bool exact_delivery_resume(void *);
 bool exact_delivery_abandon(void *);
+bool exact_delivery_has_boot_attempt(const void *);
 bool exact_delivery_report_unhealthy(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_stage_metadata(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_stage_blob_file(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);

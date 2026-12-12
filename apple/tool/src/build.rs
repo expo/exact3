@@ -123,9 +123,11 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod ahap;
 mod auth;
 mod canvas;
 pub mod delivery;
+pub(crate) mod haptics;
 pub mod native_views;
 mod sdui;
 mod world;
@@ -152,7 +154,7 @@ pub use origin_product::{
     build_target_origin_archive_with_options,
 };
 mod products;
-use products::app_product;
+use products::{app_product, app_product_at};
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
     compile_app, compile_app_from, product_directory,
@@ -226,27 +228,6 @@ pub(crate) fn build_preparing(
     app_product_at(options, ("hello", source), true, false, None, action, None)
 }
 
-fn app_product_at(
-    options: Options,
-    source: (&str, &Path),
-    transport: bool,
-    unused: bool,
-    resident: Option<(&str, &Path, ResidentKind)>,
-    action: BuildAction<'_>,
-    selected_canvas: Option<&canvas::CanvasProduct>,
-) -> Result<Product> {
-    build_at(
-        options,
-        source,
-        transport,
-        unused,
-        resident,
-        action,
-        selected_canvas,
-    )?
-    .ok_or_else(|| "product build ended before linking".into())
-}
-
 fn build_at(
     options: Options,
     (app, source): (&str, &Path),
@@ -286,6 +267,7 @@ fn build_at(
     };
     let mut standalone_drawers = Vec::new();
     let mut origin = None;
+    let mut haptics = haptics::Patterns::default();
     let compiled = if reference {
         None
     } else {
@@ -304,6 +286,8 @@ fn build_at(
         if qualify_origin && selected.is_none() {
             return Err("origin qualification requires a collection envelope".into());
         }
+        haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
+            .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
         let bytes = compiled.0.encode();
         let has_ibex_carrier = app_dir.join("app.ibc").is_file();
@@ -433,9 +417,10 @@ fn build_at(
         || resident.is_some()
         || !standalone_drawers.is_empty()
         || app_dir.join("app.ibc").is_file()
-        || compiled.as_ref().is_some_and(|((plan, _), _, _)| {
-            swift_hooks::plan_uses_gestures(plan) || swift_hooks::plan_uses_reorder(plan)
-        }) {
+        || compiled
+            .as_ref()
+            .is_some_and(|((plan, _), _, _)| swift_hooks::needs_gesture_bridge(plan))
+    {
         root().join("target/skelios")
     } else if let Some(directory) = prepared {
         directory
@@ -770,7 +755,7 @@ fn build_at(
             || dynamic_core
             || field_change
             || crate::selection::field_handles(&plan, exact_plan::EventKind::Input);
-        gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
+        gestures = swift_hooks::needs_gesture_bridge(&plan);
         own.set_gestures(gestures);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         if alerts
@@ -1264,6 +1249,15 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        let haptic_commands = own.select_haptic_commands(&plan, &hooks);
+        let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
+        haptics.link(
+            haptic_commands.then_some(prefix),
+            gestures || !app_worlds.is_empty(),
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport =
             transport && resident.is_none() && (dynamic_core || !plan.fetches.is_empty());
@@ -1297,6 +1291,7 @@ fn build_at(
             app_dir,
             images || canvas || video || !app_fonts.is_empty(),
         )?;
+        haptics.stage(&bundle)?;
         let stacks_file = bundle.join("font-stacks.json");
         if stacks_file.exists() {
             let _ = fs::remove_file(&stacks_file);

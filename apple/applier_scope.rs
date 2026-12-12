@@ -7,6 +7,8 @@ const NON_APPLIER: &[&str] = &[
     "Reference.swift",
     "ImageView.swift",
     "ImageLoader.swift",
+    // ImageLoad schedules events against the applied snapshot. ImageHost applies the image revision.
+    "ImageLoad.swift",
     "Accessibility.swift",
     "TestIdentifiers.swift",
     "Reports.swift",

@@ -14,6 +14,7 @@ crate-type = ["staticlib", "rlib"]
 [features]
 default = ["captured-carrier"]
 captured-carrier = []
+worker-haptics = []
 
 [dependencies]
 exact-apple-session = { path = "..", features = ["captured-archive"] }

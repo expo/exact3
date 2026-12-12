@@ -89,3 +89,24 @@ pub(super) fn app_product(
         None,
     )
 }
+
+pub(super) fn app_product_at(
+    options: Options,
+    source: (&str, &Path),
+    transport: bool,
+    unused: bool,
+    resident: Option<(&str, &Path, ResidentKind)>,
+    action: BuildAction<'_>,
+    selected_canvas: Option<&canvas::CanvasProduct>,
+) -> Result<Product> {
+    build_at(
+        options,
+        source,
+        transport,
+        unused,
+        resident,
+        action,
+        selected_canvas,
+    )?
+    .ok_or_else(|| "product build ended before linking".into())
+}

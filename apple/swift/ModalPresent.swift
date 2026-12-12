@@ -54,6 +54,14 @@ let modalRetryDelay: TimeInterval = 0.05
   var reportedBounds: [UInt32: CGSize] = [:]
   var boundsUpdatePending = false
 
+  /// A fullscreen presentation detaches the presenter's view from its window.
+  var presentedWindow: UIWindow? {
+    for group in order.reversed() {
+      if let window = navigation[group]?.viewIfLoaded?.window { return window }
+    }
+    return nil
+  }
+
   /// The group whose navigation controller is `controller`.
   func group(of controller: UIViewController?) -> UInt32? {
     navigation.first { $0.value === controller }?.key
