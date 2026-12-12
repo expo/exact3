@@ -77,6 +77,9 @@ pub fn run(request: &Request) -> Outcome {
 
     // A save during startup must still be visible to the first poll.
     let mut inputs = Snapshot::capture(&app);
+    if host == Some("macos") {
+        inputs.watch_macos(&app);
+    }
     let mut last_poll = Instant::now();
 
     // `exact dev macos` runs strictly native without starting `DevServer` or invoking
@@ -174,6 +177,7 @@ pub fn run(request: &Request) -> Outcome {
                     }
                     b'r' => manual = true,
                     b'm' => {
+                        inputs.watch_macos(&app);
                         if let Err(err) = macos.launch() {
                             eprintln!("exact dev (macOS): {err}");
                         }

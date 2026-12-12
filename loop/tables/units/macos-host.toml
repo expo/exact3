@@ -1,12 +1,17 @@
 check = "cargo test -p exact-macos"
-measured_ms = 486
-budget_ms = 1000
-readings_ms = [486, 474, 424, 424, 424]
+measured_ms = 3431
+budget_ms = 6900
+readings_ms = [3431, 3128, 3117, 3338, 3279]
 
 gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apps/fieldbook",
+    "apps/web-fixture/data",
+    "apple/src/mac_calls.rs",
+    "apple/tool/src/build/delivery.rs",
+    "apple/tool/src/selection.rs",
     "scene/build.rs",
     "scene/tables/scene.json",
     "apple/include",

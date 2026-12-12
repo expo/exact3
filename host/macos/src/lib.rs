@@ -5,12 +5,16 @@
 
 pub mod admit;
 pub mod build;
+pub mod calls;
 pub mod links;
 mod links_desktop;
 mod links_optional;
 pub mod package;
 pub mod plist;
+mod reader;
 pub mod select;
+mod workspace;
+pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
@@ -76,11 +80,25 @@ pub struct MacosAppConfig {
     pub minimum_os: String,
     pub start_url: String,
     pub window: WindowConfig,
+    #[serde(default)]
+    pub store: bool,
+    /// Allow the engine worker when the release plan supports it.
+    #[serde(default = "default_worker_engine")]
+    pub worker_engine: bool,
+    /// In a mixed app only these calls run in the native store.
+    #[serde(default)]
+    pub store_sources: Vec<String>,
+    #[serde(default)]
+    pub workspace: Option<WorkspaceConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
     #[serde(default)]
     pub url_schemes: Vec<String>,
+}
+
+fn default_worker_engine() -> bool {
+    true
 }
 
 impl MacosAppConfig {
@@ -172,6 +190,29 @@ impl MacosAppConfig {
             {
                 config.minimum_os = min_os.to_owned();
             }
+            if let Some(enabled) = macos.get("workerEngine") {
+                config.worker_engine = enabled
+                    .as_bool()
+                    .ok_or("host.macos.workerEngine must be a boolean")?;
+            }
+            if let Some(enabled) = macos.get("store") {
+                config.store = enabled
+                    .as_bool()
+                    .ok_or("host.macos.store must be a boolean")?;
+            }
+            if let Some(names) = macos.get("storeSources") {
+                config.store_sources = serde_json::from_value(names.clone())
+                    .map_err(|e| format!("invalid host.macos.storeSources: {e}"))?;
+                if config.store_sources.is_empty() {
+                    return Err("List the native sources or omit host.macos.storeSources".into());
+                }
+            }
+            if let Some(value) = macos.get("workspace") {
+                config.workspace = Some(
+                    serde_json::from_value(value.clone())
+                        .map_err(|e| format!("invalid host.macos.workspace: {e}"))?,
+                );
+            }
             if let Some(win) = macos.get("window") {
                 let mut w = config.window;
                 if let Some(v) = win.get("width").and_then(|v| v.as_f64()) {
@@ -211,6 +252,10 @@ impl MacosAppConfig {
             minimum_os: DEFAULT_MIN_OS.to_owned(),
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
+            store: false,
+            store_sources: Vec::new(),
+            workspace: None,
+            worker_engine: default_worker_engine(),
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
         }
@@ -244,6 +289,22 @@ impl MacosAppConfig {
                 "invalid CFBundleIdentifier `{}`; use ASCII letters, digits, `.`, `-`, or `_`",
                 self.bundle_id
             ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for name in &self.store_sources {
+            if !self.store
+                || name.is_empty()
+                || name.contains(char::is_whitespace)
+                || !seen.insert(name)
+            {
+                return Err(
+                    "host.macos.storeSources requires store=true and distinct, nonempty names"
+                        .into(),
+                );
+            }
+        }
+        if let Some(workspace) = &self.workspace {
+            workspace.validate()?;
         }
         self.window.validate()
     }

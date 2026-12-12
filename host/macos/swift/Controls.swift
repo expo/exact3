@@ -561,6 +561,13 @@ class SceneControlView: SceneBoxView {
     super.init(nodeId: nodeId, frame: frame)
     isPressable = true
     isFocusableNode = true
+    focusRingType = .exterior
+  }
+
+  override var focusRingMaskBounds: NSRect { bounds }
+
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
   }
 
   required init?(coder: NSCoder) {
@@ -618,6 +625,7 @@ class SceneControlView: SceneBoxView {
     layer.borderWidth = 1
     layer.borderColor =
       (dark ? NSColor(white: 0.42, alpha: 1) : NSColor(white: 0.78, alpha: 1)).cgColor
+    paintMacChoice(self, layer, pressed)
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -643,8 +651,16 @@ class SceneControlView: SceneBoxView {
       super.keyDown(with: event)
       return
     }
-    // Space (49) or Return (36) activates a focused button natively.
-    if event.keyCode == 49 || event.keyCode == 36 {
+    let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+    if event.keyCode == 48 && (modifiers.isEmpty || modifiers == .shift) {
+      if modifiers.contains(.shift) {
+        window?.selectKeyView(preceding: self)
+      } else {
+        window?.selectKeyView(following: self)
+      }
+      return
+    }
+    if modifiers.isEmpty && (event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76) {
       enclosingSessionView()?.flushPendingFocusOut()
       onPress?()
       return

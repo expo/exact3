@@ -174,6 +174,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .compare_unchanged = true;
     }
 
+    /// A host with asynchronous viewport feedback needs a complete first
+    /// band before publication. Never simulate a scroll or a reach handler.
+    pub fn unmeasured_window_offset(&self, id: SlotId) -> Option<f64> {
+        let list = self.list(id)?;
+        let port = self.core.scroll_port(id)?;
+        if list.len() == 0
+            || port.width <= 0.
+            || port.height <= 0.
+            || list.port
+                == Some((
+                    f64::from(port.height),
+                    f64::from(port.width),
+                    self.core.body_font(),
+                ))
+            || [
+                EventKind::Reachstart,
+                EventKind::Reachend,
+                EventKind::Scroll,
+            ]
+            .iter()
+            .any(|kind| self.handler(id, *kind).is_some())
+        {
+            return None;
+        }
+        Some(list.offset)
+    }
+
     pub fn window_position(&self, id: SlotId) -> Option<(f64, f64)> {
         let l = self.list(id)?;
         let port = f64::from(self.core.scroll_port(id)?.height);
@@ -205,7 +232,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let port = self.core.scroll_port(id)?;
         let (height, width) = (f64::from(port.height), f64::from(port.width));
-        if height <= 0.0 || list.remeasure {
+        if height <= 0.0 {
             return None;
         }
         let (last_h, last_w, last_body) = list.port?;
@@ -234,7 +261,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         let index = list.index.borrow();
-        if !index.range_measured(first..(last + 1)) {
+        if list.remeasure {
+            // A paint change invalidates the height tokens too. Only skip reports
+            // if every live wrapper still matches its indexed extent. The next
+            // report must measure normally and record the current readers.
+            let reader = self.core.reader();
+            for m in &list.mounted {
+                if let Child::Row(i) = m.child {
+                    let height = reader.get(m.slot?)?.frame()[3];
+                    if f64::from(height) != index.height(i)? {
+                        return None;
+                    }
+                }
+            }
+        } else if !index.range_measured(first..(last + 1)) {
             return None;
         }
         let top_first = index.prefix(first)?;
@@ -314,33 +354,56 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let before = geometry.borrow().total_height();
         let armed = IndexTurn::arm(old);
         let mut next = old.clone();
-        // On a discontinuous teleport (> 2.5× viewport), land stage 1 with compact 0.15×
-        // overscan when the window's rows are unmeasured (or stay in compact mode while
-        // measuring the exact landing band so `settle` doesn't mount a second wave on pass 2!).
-        // Subsequent scroll motion at a new offset expands cleanly to full 1× overscan
-        // (`LLP 1250.001` D4).
-        let is_teleport = old.port.is_some() && (offset - old.observed_offset).abs() > height * 3.0;
-        let same_landing = old.jump_compact && (offset - old.observed_offset).abs() <= height * 0.5;
-        next.jump_compact = is_teleport || same_landing;
-        // Directional velocity-adaptive overscan for continuous high-speed flings:
-        // when consecutive scroll steps advance > 0.35× viewport in one direction, bias
-        // overscan ahead of travel (up to 1.8× viewport ahead, 0.5× behind) so the engine
-        // stays strictly ahead of 96k pt/s without growing total mounted row count!
+        // Keep the landing compact through repeated measurements at the same
+        // offset. A small new step is still travel and needs the normal buffer.
         let step = offset - old.observed_offset;
-        next.lead_mult = if old.port.is_none() || is_teleport {
+        let is_teleport = old.port.is_some() && step.abs() > height * 3.0;
+        let same_landing = old.jump_compact && step == 0.;
+        next.jump_compact = is_teleport || same_landing;
+        // A coalesced report can just cross the jump threshold. Grow the
+        // forward buffer continuously from one viewport to one and a half
+        // before switching to the fast-fling lead.
+        let threshold = height * 0.45;
+        next.lead_mult = if old.port.is_none() || is_teleport || height <= 0.0 {
             [1.0, 1.0]
-        } else if step.abs() >= height * 0.45 {
+        } else if step.abs() >= threshold {
+            let ramp = (step.abs() / threshold).min(1.5);
+            let lead = (step.abs() / height * 1.35).clamp(ramp, 3.2);
             if step > 0.0 {
-                let boost = ((step / height) * 1.35).clamp(1.5, 3.2);
-                [1.0, boost]
+                [1.0, lead]
             } else {
-                let boost = (((-step) / height) * 1.35).clamp(1.5, 3.2);
-                [boost, 1.0]
+                [lead, 1.0]
             }
         } else if step.abs() < 1.0 {
-            // Re-measurement pass inside scroll_window loop (`offset == observed_offset`):
-            // preserve the active directional lead_mult instead of bouncing back to [1.0, 1.0]!
-            old.lead_mult
+            match old.port {
+                // Opening a pane shortens the viewport without moving the list. Retain
+                // the settled band [offset - H, offset + 2H] while H stays within 25%
+                // of the live height. Only overscan changes. Anchors and the quiet
+                // interval always use the actual port. A further shrink resets the band.
+                Some((h, w, font))
+                    if step == 0.
+                        && !next.jump_compact
+                        && !handles_start
+                        && !handles_end
+                        && !old.options.follow_end
+                        && height > 0.
+                        && h != height
+                        && w == width
+                        && font == body =>
+                {
+                    let [above, below] = old.lead_mult;
+                    // A fling only extended one edge. Keep the symmetric part.
+                    let retained = h * above.min((1. + below) / 2.);
+                    if retained > height && retained <= height * 1.25 {
+                        let lead = retained / height;
+                        [lead, 2. * lead - 1.]
+                    } else {
+                        [1., 1.]
+                    }
+                }
+                // Preserve directional lead on subsequent measurement passes.
+                _ => old.lead_mult,
+            }
         } else {
             [1.0, 1.0]
         };

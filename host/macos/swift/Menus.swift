@@ -4,8 +4,8 @@ import Foundation
 
 /// Keyboard shortcut chord normalization and O(1) root `performKeyEquivalent` table (`LLP 1252`
 /// Slice 2, `Exact2 Traps 17, 19, 25, 26`):
-/// - Normalizes Dvorak-QWERTY ⌘, Option dead keys, and Shift punctuation via
-///   `characters(byApplyingModifiers:)`.
+/// - Uses the logical key reported by AppKit, including Shift punctuation and
+///   the base key for Option combinations.
 /// - Builds a flat `[MacKeyChord: [UInt32]]` table at menu-projection time for O(1) root lookup
 ///   instead of walking the view hierarchy per keystroke.
 /// - Opens context menus on `CFRunLoopPerformBlock(CFRunLoopGetMain(), .commonModes, ...)` —
@@ -25,9 +25,11 @@ struct MacKeyChord: Hashable {
     let shift = mods.contains(.shift)
     let opt = mods.contains(.option)
     let ctrl = mods.contains(.control)
+    // AppKit supplies the logical key with Shift preserved. Translating the physical
+    // key again can change it across layouts and initializes keyboard services here.
     let raw =
-      event.characters(byApplyingModifiers: shift ? [.shift] : [])
-      ?? event.charactersIgnoringModifiers ?? ""
+      event.charactersIgnoringModifiers
+      ?? event.characters(byApplyingModifiers: shift ? [.shift] : []) ?? ""
     guard !raw.isEmpty else { return nil }
     return MacKeyChord(
       key: raw.lowercased(), command: cmd, shift: shift, option: opt, control: ctrl)
@@ -99,6 +101,7 @@ final class MacMainMenuController {
   private weak var activeHost: MacMenuHost?
 
   func activate(_ menuHost: MacMenuHost) {
+    if activeHost !== menuHost { activeHost?.removeProjectedMenusFromMainMenu() }
     activeHost = menuHost
     menuHost.installProjectionOnMainMenu()
   }
@@ -114,9 +117,18 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   weak var host: SessionView?
   private var trackingCount = 0
   private var deferredVisibility: [(NSMenuItem, Bool)] = []
+  struct Command: Equatable {
+    let nodeId: UInt32
+    let item: MacProjectedMenuItem?
+    let chords: [MacKeyChord]
+  }
+
+  var commands = MacProjectionIndex<Command>()
   private(set) var shortcutIndex: [MacKeyChord: [UInt32]] = [:]
   private(set) var projectedItems: [MacProjectedMenuItem] = []
   private var installedTopLevelItems: [NSMenuItem] = []
+  private var insertedCommands: [NSMenuItem] = []
+  private var documentCommands: [NSMenuItem] = []
   private var activeContextMenu: NSMenu?
 
   var isTracking: Bool { trackingCount > 0 }
@@ -151,17 +163,32 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     let insertBase = max(1, mainMenu.items.count - 1)
     var offset = 0
     for (title, entries) in sections {
-      let topItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-      let submenu = NSMenu(title: title)
-      submenu.autoenablesItems = false
-      submenu.delegate = self
+      let shared = mainMenu.items.first { $0.identifier?.rawValue == "ExactWorkspace." + title }
+      let submenu = shared?.submenu ?? NSMenu(title: title)
+      if shared == nil {
+        submenu.autoenablesItems = false
+        submenu.delegate = self
+      } else {
+        // While the library owns File, only its authored command owns ⌘S.
+        for item in submenu.items
+        where item.action == #selector(NSDocument.save(_:))
+          || item.action == #selector(NSDocument.saveAs(_:))
+        {
+          documentCommands.append(item)
+          submenu.removeItem(item)
+        }
+        insertedCommands.append(.separator())
+        submenu.addItem(insertedCommands.last!)
+      }
       for entry in entries {
         if entry.isSeparator {
-          submenu.addItem(.separator())
+          let item = NSMenuItem.separator()
+          submenu.addItem(item)
+          if shared != nil { insertedCommands.append(item) }
           continue
         }
         let item = NSMenuItem(
-          title: entry.title, action: #selector(handleContextMenuItem(_:)),
+          title: entry.title, action: #selector(handleProjectedMenuItem(_:)),
           keyEquivalent: entry.keyEquivalent)
         item.keyEquivalentModifierMask = entry.modifiers
         item.target = self
@@ -170,7 +197,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         item.state = entry.checked ? .on : .off
         if !entry.toolTip.isEmpty { item.toolTip = entry.toolTip }
         submenu.addItem(item)
+        if shared != nil { insertedCommands.append(item) }
       }
+      if shared != nil { continue }
+      let topItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
       topItem.submenu = submenu
       mainMenu.insertItem(topItem, at: min(insertBase + offset, mainMenu.items.count))
       installedTopLevelItems.append(topItem)
@@ -184,6 +214,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       installedTopLevelItems.removeAll(keepingCapacity: true)
       return
     }
+    for item in insertedCommands { item.menu?.removeItem(item) }
+    insertedCommands.removeAll(keepingCapacity: true)
+    if let file = mainMenu.items.first(where: { $0.identifier?.rawValue == "ExactWorkspace.File" })?
+      .submenu
+    {
+      for item in documentCommands { file.addItem(item) }
+    }
+    documentCommands.removeAll(keepingCapacity: true)
     for item in installedTopLevelItems where mainMenu.index(of: item) != -1 {
       mainMenu.removeItem(item)
     }
@@ -217,13 +255,19 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
-  /// Rebuild the O(1) chord index from declared menu/command items in `snapshot`.
-  /// Inert or disabled commands are excluded so standard Edit ⌘C/⌘V/⌘Z continues working (`Trap 26`).
-  func rebuildShortcutIndex(items: [(nodeId: UInt32, chord: MacKeyChord, enabled: Bool)]) {
-    shortcutIndex.removeAll(keepingCapacity: true)
-    for item in items where item.enabled {
-      shortcutIndex[item.chord, default: []].append(item.nodeId)
+  /// Each owner contributes at most once to each chord, even if both side tables
+  /// describe it. Publish the empty index too when the final command disappears.
+  @MainActor
+  func publishCommands() {
+    let ordered = commands.values
+    var next: [MacKeyChord: [UInt32]] = [:]
+    for command in ordered {
+      for chord in Set(command.chords) {
+        next[chord, default: []].append(command.nodeId)
+      }
     }
+    if next != shortcutIndex { shortcutIndex = next }
+    setProjectedMenuItems(ordered.compactMap { $0.item })
   }
 
   /// O(1) root `performKeyEquivalent` lookup. Returns `false` if no active command owns the chord
@@ -232,6 +276,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let chord = MacKeyChord.from(event), let nodes = shortcutIndex[chord],
       let host, let snapshot = host.snapshot
     else { return false }
+    guard host.isWindowKey, event.window == nil || event.window === host.window else {
+      return false
+    }
+    if chord.command && !chord.control && !chord.option && chord.key == "z",
+      host.window?.firstResponder is NSTextView
+    {
+      return false
+    }
     for id in nodes {
       guard let node = snapshot.node(id), !snapshot.inert(id),
         (node.flags & SceneFlag.disabled) == 0
@@ -273,6 +325,21 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       menu.popUp(positioning: nil, at: point, in: view)
     }
     CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
+    guard validateMenuItem(sender) else { return }
+    handleContextMenuItem(sender)
+  }
+
+  @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(handleProjectedMenuItem(_:)) {
+      guard let main = NSApp.mainMenu, item.menu?.supermenu === main else { return false }
+    }
+    guard let host, host.isWindowKey, let snapshot = host.snapshot,
+      let id = UInt32(exactly: item.tag), let node = snapshot.node(id)
+    else { return false }
+    return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
   }
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {

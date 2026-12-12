@@ -4276,7 +4276,7 @@ Its result, when it passes:
 ```text
 exact build: Build a target app or stamp an iOS development host.
 
-Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--dmg]
+Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
 On iOS, `--plan` classifies stampability and native blockers in-process with
@@ -4290,21 +4290,23 @@ Arguments:
   --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
   --sdk <string>  optional. iOS SDK family: device (default) or simulator.
   --out <string>  optional. Output directory for built or stamped artifacts.
-  --host-pack <string>  optional. Path to an unpacked prebuilt iOS host pack directory.
+  --host-pack <string>  optional. Trusted unpacked iOS host pack or matching macOS release MacHostPack directory.
   --bundle-id <string>  optional. Override CFBundleIdentifier without mutating app.json.
   --version <string>  optional. Override CFBundleShortVersionString without mutating app.json.
   --build-number <string>  optional. Override CFBundleVersion without mutating app.json.
+  --notary-profile <string>  optional. Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets.
   --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
 Flags:
   --release                   Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols).
-  --plan                      Classify stampability, target host template, and native blockers without building or downloading hosts.
+  --plan                      Show stampability, host template and blockers without a build or download.
   --unsigned                  Emit an unsigned .app bundle and entitlements.plist without running codesign.
-  --allow-unpinned-host-pack  Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
+  --allow-unpinned-host-pack  Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
+  --export-host-pack          Save this macOS release Core archive and manifest in MacHostPack.
   --dmg                       Package a macOS --release .app bundle into a UDZO .dmg image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.signing-unavailable, build.stamp-refused, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.signing-unavailable, build.stamp-refused, check.finding, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4395,8 +4397,17 @@ Its result, when it passes:
         "null"
       ]
     },
+    "macos_host_pack": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "native_reasons": {
       "type": "array"
+    },
+    "notarized": {
+      "type": "boolean"
     },
     "permits_native_code_ota": {
       "type": "boolean"

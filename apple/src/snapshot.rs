@@ -481,6 +481,11 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             .row::<exact_scene::FieldHints>(node as u32)
             .map(|(_, s)| s.as_str()),
         #[cfg(exact_native)]
+        Some(exact_scene::Table::WebViewSource) => (*raw.cast::<Held>())
+            .scene
+            .row::<exact_scene::WebViewSource>(node as u32)
+            .map(|(_, s)| s.as_str()),
+        #[cfg(exact_native)]
         Some(exact_scene::Table::VideoMedia) => (*raw.cast::<Held>())
             .scene
             .row::<exact_scene::VideoMedia>(node as u32)

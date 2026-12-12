@@ -211,6 +211,9 @@ grow = [
   [18, "Report web publication refusals for the selected editor entry."],
   [36, "Preview parser migrations for project files and print the migration checklist."],
   [12, "Report standalone iOS collection selection failures at their declarations."],
+  [18, "Expose trusted Mac Core packs and opt-in notarization on the direct release command (LLP 1258.002)."],
+  [105, "Follow the imported Mac TypeScript sources and package choices across live rebuilds (LLP 1199)."],
+  [3, "Surface macOS reader admission failures as actionable findings (LLP 1253.002)."],
 ]
 
 [[piece]]
@@ -518,6 +521,12 @@ grow = [
   [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
   [16, "Share standalone collection selection with the iOS source check."],
   [4, "LLP 1263.002 D2. Reject partial-width keyboard notifications before computing shared bottom overlap."],
+  [178, "Run Mac app calls on a window worker and select the carrier, store and signed delivery in the Apple archive (LLP 1252)."],
+  [117, "Dispatch native and Ibex3 calls independently in a Mac worker and acknowledge discard without blocking AppKit (LLP 1252)."],
+  [18, "Share the Mac release ABI selection and validate reader policy and size feedback in Apple sessions."],
+  [210, "Reuse measurements of identical short labels within list windows and expose the native reader source."],
+  [254, "Publish AppKit worker frames, ordered input and owned store replies (LLP 1252)."],
+  [3, "Pass Ibex and native provider replies to the AppKit engine worker (LLP 1252)."],
 ]
 
 [[piece]]
@@ -762,6 +771,11 @@ grow = [
   [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
   [23, "Carry resolved single-line field insets through the layout receipt and native scene."],
   [22, "Route settled native field observations to Change and compare both UTF-8 ranges (LLP 1172.015)."],
+  [55, "Resolve local documents and accept intrinsic sizes only for the current shown WebView at its measured width."],
+  [35, "Project changes to the displayed frame and retain a bounded band of rows across small viewport contractions."],
+  [46, "Prepare virtualized list ports before asynchronous publication (LLP 1252)."],
+  [12, "LLP 1250.000 D3 check live wrapper heights before skipping a report after visual edits"],
+  [33, "LLP 1172.002 E3 compare retained child rows without copying their text"],
 ]
 
 [[piece]]
@@ -881,6 +895,9 @@ check = "cargo test -p exact-js-admit -p exact-js-ibex"
 seeded = "cargo test -p exact-js-admit -p exact-js-ibex seeded_"
 interface = "js/api/src/lib.rs"
 ceiling = 13500
+grow = [
+  [121, "Stage and watch app-local and shared packages per import while retaining the original diagnostic paths (LLPs 1207 and 1252)."],
+]
 
 [[piece]]
 path = "js/ibex"
@@ -1636,6 +1653,8 @@ grow = [
   [128, "Answer a cancelled Apple local-auth prompt as cancelled, write Apple clipboard HTML with a scalar-scanned plain-text alternative as one checked item, and fence Android notification posts and cancels together with a recorded-post summary."],
   [4, "Answer SESSION_DESTROYED to a local-auth evaluation that succeeds as destroy() runs, and break clipboard plain text where a block opens after inline text."],
   [-414, "Move modules/desktop-secrets into feature-gated secrets::desktop."],
+  [171, "Use one Apple web configuration and navigation delegate for the isolated, script-free local reader."],
+  [72, "Decode reactive HTML documents and invalidate previous reader loads and measurements on replacement."],
 ]
 
 [[piece]]
@@ -1871,6 +1890,19 @@ grow = [
   [1, "Place the first mounted descendants through layout-only boxes (LLP 1253.000 D1)."],
   [17, "Tie controller input to AppKit world focus, visibility and suspension (LLP 1226.002 D3)."],
   [15, "Observe AppKit ancestor visibility and wait for focus before forwarding gamepad levels (LLP 1258.000 D1)."],
+  [1523, "Bind native workspaces and document editing, deliver app calls, preserve drafts on drop, and stage verified releases with reusable archives (LLPs 1115.002, 1252 and 1258.002)."],
+  [506, "Keep menu ownership, undo, marked text, split positions and close review local to a window. Type-check and route mixed app calls (LLPs 1115.002 and 1252)."],
+  [467, "Bundle local reader documents, update AppKit projections by changed node, and keep the first list viewport and native table current."],
+  [19, "Handle data-backed documents and use the delivered logical key for shortcut lookup (LLPs 1253.002, 1258.001)."],
+  [91, "Select and connect the off-main AppKit engine for compatible list plans (LLP 1252)."],
+  [2, "Select the worker by default for compatible release lists with an explicit opt-out (LLP 1252)."],
+  [38, "Reuse matching list text images and prepare styled labels on a cache miss (LLP 1252)."],
+  [17, "Report fast AppKit list movement before coalescing triggers a large refill (LLP 1252)."],
+  [87, "Limit AppKit scroll ordering to the document and skip transparent label pixels (LLPs 1252, 1253.000)."],
+  [1, "Avoid repeated AppKit list jumps inside a widened quiet interval (LLP 1252)."],
+  [8, "Restrict menu actions to attached commands of the key window (LLP 1253.001)."],
+  [225, "Present plain single-selection tab rows as native segmented controls (LLP 1258.001)."],
+  [48, "Show choice state on AppKit buttons and report it to accessibility (LLP 1258.001)."],
 ]
 
 [[piece]]

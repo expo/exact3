@@ -241,12 +241,62 @@ fn zip_bytes(bundle: &Path, out_zip: &Path) -> u64 {
 fn windows_line_endings_collapse_to_one_space() {
     let source = include_str!("../swift/Text.swift");
     let start = source.find("func collapseWhitespace(").unwrap();
-    let end = source.find("private func clampBaselineMac(").unwrap();
+    let end = source.find("func clampBaseline(").unwrap();
     let program = format!(
         r#"import Foundation
 {}
 precondition(collapseWhitespace("  Natural\r\n  spacing  ") == "Natural spacing")
 precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")
+"#,
+        &source[start..end]
+    );
+    assert!(Command::new("swift")
+        .args(["-e", &program])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
+#[ignore = "runs the native AppKit editor with the Swift toolchain"]
+fn seeded_text_area_undo_cannot_escape_the_edited_note() {
+    let source = include_str!("../swift/Field.swift");
+    let start = source.find("final class SceneTextAreaView:").unwrap();
+    let end = source.find("final class SceneTextAreaScroll:").unwrap();
+    let program = format!(
+        r#"import AppKit
+func macViewIsDark(_ view: NSView) -> Bool {{ false }}
+final class SessionView {{
+  var changes: [String] = []
+  let isDarkAppearance = false
+  func deliverFieldText(nodeId: UInt32, value: String) {{ changes.append(value) }}
+  func flushPendingFocusOut() {{}}
+  func deliverFieldFocus(nodeId: UInt32, focused: Bool) {{}}
+  func noteFieldBlur(_ node: UInt32) {{}}
+}}
+{}
+_ = NSApplication.shared
+let host = SessionView()
+let view = SceneTextAreaView(nodeId: 1, frame: .zero)
+view.host = host
+view.applyControlledValue("one")
+view.insertText("!", replacementRange: NSRange(location: 3, length: 0))
+view.applyControlledValue("one!")
+precondition(view.editorUndo.canUndo)
+view.isEditable = false
+view.undo(nil)
+precondition(view.string == "one!", "read-only undo")
+view.isEditable = true
+view.undo(nil)
+precondition(view.string == "one" && host.changes == ["one!", "one"], "undo once")
+view.isEditable = false
+view.redo(nil)
+precondition(view.string == "one", "read-only redo")
+view.isEditable = true
+view.redo(nil)
+precondition(host.changes == ["one!", "one", "one!"], "redo once")
+view.applyControlledValue("second")
+precondition(!view.editorUndo.canUndo && !view.editorUndo.canRedo, "stale history")
 "#,
         &source[start..end]
     );
@@ -480,13 +530,16 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     let bench = build_app(&bench_dir, &release_in(out_root.join("list-bench-build")))
         .expect("build 1000-row virtualized list benchmark");
 
-    // 40 cursor moves (non-Tab!) + incremental scrolls + dataset swap.
-    let script = "bench-press:next:40;scroll:rows:2;scroll:rows:6;scroll:rows:12;scroll:rows:900;scroll:rows:1800;scroll-settle:rows;press:swap";
+    // Check quiet offsets on the first measured frame. Yield the run loop
+    // before inspecting the result of the burst and the dataset swap.
+    let script = "scroll:rows:2;scroll:rows:6;scroll:rows:12;bench-press:next:40;scroll:rows:900;scroll:rows:1800;scroll-settle:rows;wait:100;press:swap;wait:150";
     let bench_probe = run_with_probe_and_script(
         &bench.executable,
         &out_root.join("list-bench.json"),
         Some(script),
     );
+    let labels = probe_texts(&bench_probe);
+    assert!(labels.contains(&"Cursor 40") && labels.contains(&"Batch 1"));
     assert_eq!(bench_probe["tracking_areas"].as_u64(), Some(1));
     assert_eq!(
         bench_probe["key_loop_rebuilds"].as_u64(),
@@ -1191,21 +1244,8 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     );
 }
 
-#[test]
-#[ignore = "builds and signs a native macOS Origin app"]
-fn dev_host_keeps_build_products_outside_disposable_generations() {
-    let app = workspace_root().join("apps/notebook");
-    let cache = tempfile::tempdir().unwrap();
-    let dir = cache.path();
-    let build =
-        |n| exact_macos::build::build_or_stamp_dev_host_generation(&app, dir, Some(n)).unwrap();
-    let first = build(1);
-    assert!(dir.join("work").is_dir());
-    let next = build(2);
-    assert_ne!(first.bundle, next.bundle);
-    assert!(first.executable.is_file() && next.executable.is_file());
-    assert!(!dir.join("app-gen-2/work").exists());
-}
+#[path = "package/mod.rs"]
+mod package;
 
 #[test]
 fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
@@ -1231,3 +1271,221 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+#[ignore = "builds Fieldbook and exercises AppKit, TextKit, menus and persistence offscreen"]
+fn fieldbook_uses_real_appkit_editing_and_restores_the_workspace() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-fieldbook-window");
+    let home = exercise_window(
+        &ws.join("apps/fieldbook"),
+        &out,
+        "Fieldbook",
+        include_str!("FieldbookWindow.swift"),
+        false,
+    );
+    let root = home.path();
+    for name in ["light", "note", "saved", "table", "narrow", "dark"] {
+        let filename = format!("{name}.png");
+        let png = fs::read(root.join(&filename)).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{filename}");
+        fs::write(out.join(&filename), png).unwrap();
+    }
+}
+
+fn exercise_window(
+    app: &Path,
+    out: &Path,
+    name: &str,
+    exercise: &str,
+    visible: bool,
+) -> tempfile::TempDir {
+    let home = build_window_fixture(app, out, name, exercise, false);
+    run_window(&home, name, (!visible).then_some("--exact-background"));
+    home
+}
+
+fn build_window_fixture(
+    app: &Path,
+    out: &Path,
+    name: &str,
+    exercise: &str,
+    live: bool,
+) -> tempfile::TempDir {
+    let ws = workspace_root();
+    let product = build_app(app, &release_in(out.to_owned())).unwrap();
+    let (plan, _) = exact_macos::build::compile_app_plan(app).unwrap();
+    let config = exact_macos::MacosAppConfig::load(app).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    let work = out.join("work");
+    let host = ws.join("host/macos/swift");
+    let home = tempfile::tempdir_in(out).unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let contents = root.join(format!("{name}.app/Contents"));
+    let executable = contents.join("MacOS").join(name);
+    fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    let shipped = product.bundle.join("Contents");
+    fs::copy(shipped.join("Info.plist"), contents.join("Info.plist")).unwrap();
+    let suite = format!(
+        "test.{name}.{}",
+        root.file_name().unwrap().to_string_lossy().replace('.', "")
+    );
+    assert!(Command::new("/usr/bin/plutil")
+        .args(["-replace", "CFBundleIdentifier", "-string", &suite])
+        .arg(contents.join("Info.plist"))
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("/bin/cp")
+        .arg("-R")
+        .arg(shipped.join("Resources"))
+        .arg(contents.join("Resources"))
+        .status()
+        .unwrap()
+        .success());
+    // The display server is optional for a deferred window. Keep all production session,
+    // menu and view construction, replacing only presentation and the outer event loop.
+    let source = fs::read_to_string(host.join("App.swift")).unwrap();
+    assert!(source.contains("app.run()") && source.contains("win.orderBack(nil)"));
+    let fixture = if live {
+        mail::live_entry(source)
+    } else {
+        source
+            .replace(
+                "app.run()",
+                "MainActor.assumeIsolated { delegate.exerciseWindow() }",
+            )
+            .replace("defer: false)", "defer: true)")
+            .replace("win.orderBack(nil)", "_ = win.contentView")
+    };
+    let entry = root.join("App.swift");
+    fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
+    let mut compile = Command::new("xcrun");
+    compile.args(["--sdk", "macosx", "swiftc"]);
+    if selected.captured.is_some_and(|c| c.shown) {
+        compile.args(["-D", "CAPTURED_SHOWN"]);
+    }
+    compile
+        .args([
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "-target",
+            &exact_macos::select::swift_target_triple(&config.minimum_os),
+            "-whole-module-optimization",
+            "-Osize",
+            "-framework",
+            "Security",
+            "-framework",
+            "QuartzCore",
+            "-Xlinker",
+            "-dead_strip",
+            "-import-objc-header",
+        ])
+        .arg(work.join("Bridge.h"))
+        .arg("-I")
+        .arg(&work)
+        .arg("-I")
+        .arg(ws.join("apple/include"))
+        .arg(entry);
+    for source in [
+        "Snapshot",
+        "SessionView",
+        "Applier",
+        "Text",
+        "Controls",
+        "Input",
+    ] {
+        compile.arg(host.join(format!("{source}.swift")));
+    }
+    let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
+    let chrome =
+        selected.nav_chrome || selected.material || selected.multi_window || selected.router;
+    for (enabled, file) in [
+        (
+            selected.workspace || selected.field || menus || chrome,
+            "WorkspaceRules",
+        ),
+        (config.store || app.join("app.ts").is_file(), "Calls"),
+        (selected.scroll, "Scroll"),
+        (selected.scroll, "RowRecycle"),
+        (menus, "Menus"),
+        (selected.field, "DragDrop"),
+        (selected.field, "Field"),
+        (selected.workspace, "Workspace"),
+        (selected.workspace, "Documents"),
+        (selected.router, "Router"),
+        (selected.tab_strips, "TabStrip"),
+        (selected.dialogs, "Dialogs"),
+        (
+            selected.form_controls && selected.native_hints,
+            "FormControls",
+        ),
+        (chrome, "Chrome"),
+        (selected.archive_plan.images, "Images"),
+        (selected.vectors, "Vectors"),
+        (selected.clock, "Wake"),
+    ] {
+        if enabled {
+            compile.arg(host.join(format!("{file}.swift")));
+        }
+    }
+    if selected.worker_engine {
+        compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
+    }
+    if selected.webview {
+        compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
+        compile.args(["-framework", "WebKit"]);
+    }
+    if selected.vectors {
+        compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
+    }
+    let status = compile
+        .arg(work.join("Scene.swift"))
+        .arg(work.join("Links.swift"))
+        .arg(work.join("Clock.o"))
+        .arg(
+            work.join("rust-core")
+                .join(exact_macos::select::macos_target_triple())
+                .join(format!(
+                    "release/libexact_apple_{}.a",
+                    selected.archive_plan.piece
+                )),
+        )
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success(), "compile {name} AppKit fixture");
+    home
+}
+
+fn run_window(home: &tempfile::TempDir, name: &str, argument: Option<&str>) {
+    let root = home.path().canonicalize().unwrap();
+    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
+    let result = Command::new(executable)
+        .args(argument)
+        .current_dir(&root)
+        .env("HOME", &root)
+        .env("CFFIXED_USER_HOME", &root)
+        .env("TMPDIR", &root)
+        .output()
+        .unwrap();
+    if !result.status.success() {
+        let report = fs::read_to_string(root.join("report.json")).unwrap_or_default();
+        panic!(
+            "{name} window {}: {}\n{report}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[path = "mail/mod.rs"]
+mod mail;
+
+#[path = "reader/mod.rs"]
+mod reader;
+
+#[path = "tabs/mod.rs"]
+mod tabs;

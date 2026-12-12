@@ -14,6 +14,7 @@
 | `1199/human-simulator` | Human simulator selection excludes pool-owned and `exact3-*` devices, enforces iOS 16+ eligibility, supports exact and platform-scoped substring matching, persists `.exact/simulator`, and refuses ambiguity when non-interactive | `cargo test -p exact-apple-tool interactive` | holds |
 | `1199/resident-interactive` | Under `#if RESIDENT` with `--interactive` and no `--host-socket`, the iOS development host sizes the opening viewport, opens the location, sets `hostStarted`, lends the live wall clock after open, and presents frames | `cargo test -p exact-apple-tool --test resident_sources resident_interactive_launches_and_presents -- --ignored` | holds |
 | `1199/web-dev-server` | The local web dev server serves built static pages and `routes.json` entries on loopback, uses run-unique generation directories, advances build revisions on both passes and failures, and injects reload markup only in dev server responses | `cargo test -p exact-cli dev_` | holds |
+| `1199/mac-imports` | On macOS a change in an imported package, its entry metadata or a missing dependency triggers a rebuild without scanning unrelated packages (D4). | `cargo test -p exact-cli --lib dev_watch` | holds |
 | `1199/zero-release-bytes` | Shipped static web byte ratchets are unchanged by `exact dev` | `cargo test -p exact-static-web` | holds |
 
 ## Summary
@@ -166,6 +167,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Because `exact-static-web` itself is unmodified, shipped release builds carry zero dev-server bytes (P9, LLP 1172.011 E1).
 - **App input watching:**
   - Polls a fingerprint of the app's actual input closure (walking files under `<app>` excluding `.exact/`, `target/`, `node_modules/`, and VCS `.git/` — covering `app.contract`, imported `.contract` files, `app.forma`, `app.json`, `strings/`, `assets/`, `packages/`, and `app.ts`), plus tracking missing optional files so newly created files trigger a rebuild.
+  - Starting macOS directly or pressing `m` enables TypeScript dependency tracking. On startup and each rebuild the TypeScript resolver records the files, package manifests and missing candidates it checks for `app.ts`. For each package, the Mac build uses the nearest `node_modules` installation containing that package in the app or an ancestor. Installing a local version shadows the shared package until the local copy is removed. Idle polls check metadata at those paths. They skip recursive walks of dependency directories.
   - If files change mid-build, runs one coalesced follow-up rebuild immediately.
 
 ### D5 — Governance, budgets, and non-goals

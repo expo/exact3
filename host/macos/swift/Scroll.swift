@@ -20,7 +20,52 @@ struct MacWheelState {
 /// Flipped document view inside `SceneScrollView`.
 final class FlippedDocumentView: NSView {
   weak var scrollOwner: SceneScrollView?
+  fileprivate var pendingOrder: [NSView]?
   override var isFlipped: Bool { true }
+
+  // Sorting subviews rebuilds the AppKit layer tree. Disjoint, inert rows
+  // containing only static labels can keep their stacking order during motion.
+  func deferOrder(_ desired: [NSView]) -> Bool {
+    guard let scrollOwner, scrollOwner.isLiveScrolling, let host = scrollOwner.host,
+      host.rowRecycleAllowed, !macosHasVisualEffects, !macosHasMaterial,
+      desired.count == subviews.count
+    else { return false }
+    var bottom = -CGFloat.infinity
+    for child in desired {
+      guard type(of: child) == SceneBoxView.self, let row = child as? SceneBoxView,
+        !row.isPressable, !row.isFocusableNode, !row.listensHover, !row.listensKey,
+        row.layer?.zPosition == 0, row.layer?.shadowOpacity == 0,
+        row.frame.minY >= bottom,
+        row.subviews.allSatisfy({ $0 is SceneTextView && row.bounds.contains($0.frame) })
+      else { return false }
+      bottom = row.frame.maxY
+    }
+    pendingOrder = desired
+    host.scrollReports.deferredDocuments[ObjectIdentifier(self)] = self
+    return true
+  }
+
+  fileprivate func finishOrder() {
+    guard let desired = pendingOrder else { return }
+    pendingOrder = nil
+    scrollOwner?.host?.scrollReports.deferredDocuments.removeValue(forKey: ObjectIdentifier(self))
+    SessionView.sortMacSubviews(self, desired)
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    finishOrder()
+    return super.accessibilityChildren()
+  }
+
+  override func accessibilityVisibleChildren() -> [Any]? {
+    finishOrder()
+    return super.accessibilityVisibleChildren()
+  }
+
+  override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
+    finishOrder()
+    return super.accessibilityChildrenInNavigationOrder()
+  }
 }
 
 /// Subpixel-safe `NSClipView` clamping `< 1` device-pixel drift outside `[0, max]` caused by
@@ -52,12 +97,18 @@ final class SceneScrollView: NSScrollView {
   var incarnation: UInt64 = 1
   weak var host: SessionView?
   let flippedDoc = FlippedDocumentView(frame: .zero)
+  var rowImages: MacRowImages?
+  fileprivate var lastClipOffset = 0.0
+  fileprivate var lastReportedOffset = 0.0
   var snapAxis: UInt32 = 0
-  var isLiveScrolling = false
+  var isLiveScrolling = false {
+    didSet { if !isLiveScrolling { flippedDoc.finishOrder() } }
+  }
   var isKnobDragging = false
   var knobShownOrigin: NSPoint = .zero
   var knobShownAtEnd = false
   var wheelState = MacWheelState()
+  private var measuredPort: CGSize = .zero
   private var roundedMask: CAShapeLayer?
   private var observers: [NSObjectProtocol] = []
 
@@ -359,6 +410,20 @@ final class SceneScrollView: NSScrollView {
         host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
       }
     }
+    // The initial row count is only an estimate. A stationary clip need not
+    // post a bounds change when the first rows arrive or its viewport grows.
+    let viewport = size.height > 0 ? bounds.size : .zero
+    guard viewport != measuredPort else { return }
+    measuredPort = viewport
+    guard viewport.width > 0, viewport.height > 0, let host, let session = host.session else {
+      return
+    }
+    var lo = 0.0
+    var hi = 0.0
+    if !queryAppScrollQuiet(session, nodeId, &lo, &hi) {
+      host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
+      host.scrollReports.viewportPending = true
+    }
   }
 
   /// Apply rounded corner clipping at the scroller's padding edge (`Exact2 #1442` / `Trap 20`).
@@ -385,6 +450,10 @@ final class SceneScrollView: NSScrollView {
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
     host?.clearMacScrollReports(for: oldId)
+    rowImages = nil
+    lastClipOffset = 0
+    lastReportedOffset = 0
+    measuredPort = .zero
     nodeId = newId
     incarnation &+= 1
     snapAxis = 0
@@ -411,8 +480,21 @@ struct MacScrollReport {
 }
 
 final class MacScrollReports {
+  var deferredDocuments: [ObjectIdentifier: FlippedDocumentView] = [:]
+
+  // Recheck the new geometry on every revision, even if only a label changed.
+  @MainActor func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {
+    for (key, doc) in deferredDocuments {
+      doc.pendingOrder = nil
+      parents[key] = doc
+    }
+    deferredDocuments.removeAll(keepingCapacity: true)
+  }
+
   var pending: [UInt32: MacScrollReport] = [:]
   var observer: CFRunLoopObserver?
+  var viewportPending = false
+  var measuringViewport = false
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
   var skipped = Set<UInt32>()
   var settle = Set<UInt32>()
@@ -422,6 +504,7 @@ final class MacScrollReports {
   func cancel() {
     if let obs = observer { CFRunLoopObserverInvalidate(obs) }
     observer = nil
+    viewportPending = false
     pending.removeAll(keepingCapacity: true)
   }
 
@@ -463,6 +546,8 @@ extension SessionView {
     let header = snapshot.header
     let axis = scroll.mainAxis()
     let offset = axis.offset
+    let delta = offset - scroll.lastClipOffset
+    scroll.lastClipOffset = offset
     if allowQuiet, let session {
       var q = scrollReports.quiet[id]
       if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
@@ -473,9 +558,20 @@ extension SessionView {
         scrollReports.quiet[id] = q
       }
       if let q, offset >= q.lo && offset <= q.hi {
-        scrollReports.skipped.insert(id)
-        scrollReports.quietHitCount += 1
-        return
+        // A jump widens the quiet interval. Waiting for its edge can turn
+        // small steps into another jump. Stop looking ahead at document ends.
+        let last = scroll.lastReportedOffset
+        let next = min(axis.maximum, max(0, offset + delta))
+        let refill =
+          macCoreOffMain && interactive && !axis.across
+          && abs(next - last) >= 0.45 * scroll.contentView.bounds.height
+          && ((delta > 0 && offset >= last && q.hi < axis.maximum)
+            || (delta < 0 && offset <= last && q.lo > 0))
+        if !refill && scrollReports.pending[id] == nil {
+          scrollReports.skipped.insert(id)
+          scrollReports.quietHitCount += 1
+          return
+        }
       }
     }
     scrollReports.skipped.remove(id)
@@ -519,6 +615,7 @@ extension SessionView {
         session, report.session, report.publicationGeneration, &target, report.offset)
       {
         sent = true
+        scroll.lastReportedOffset = report.offset
         scrollReports.postedCount += 1
       }
     }

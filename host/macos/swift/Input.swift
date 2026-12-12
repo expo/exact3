@@ -14,8 +14,11 @@ extension SessionView {
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     for id in snapshot.order {
-      guard let view = views[id], !view.isHiddenOrHasHiddenAncestor, view.acceptsFirstResponder,
-        let node = snapshot.node(id), node.width > 0 || node.height > 0
+      guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id],
+        !view.isHiddenOrHasHiddenAncestor,
+        view.acceptsFirstResponder,
+        let node = snapshot.node(id), node.width > 0, node.height > 0,
+        node.flags & SceneFlag.disabled == 0
       else { continue }
       if snapshot.inert(id) { continue }
       focusables.append(view)
@@ -441,5 +444,6 @@ final class ExactWindow: NSWindow {
     super.resignKey()
     // Update visual window key state without blurring logical text-field focus (`LLP 1252` D3.3).
     sessionView?.isWindowKey = false
+    if let sessionView { deactivateAppWindowMenus(sessionView) }
   }
 }
