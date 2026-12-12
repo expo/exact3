@@ -19,7 +19,9 @@ pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
 }
 
 pub(crate) fn live_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    length(binding) && crate::active::depends(plan, binding.expr)
+    (length(binding)
+        || binding.kind == exact_plan::BindingKind::Style && styles::numeric(binding).is_some())
+        && crate::active::depends(plan, binding.expr)
 }
 
 fn length_writes<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {

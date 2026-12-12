@@ -172,3 +172,33 @@ fn a_promoted_child_publishes_its_rectangle_in_its_own_viewport() {
         exact_core::scene_delta::NodeEdit::Updated(n) if n.id == child && n.layout == Some(after)))
     );
 }
+
+#[test]
+fn a_dialog_tracks_only_its_own_root() {
+    use exact_core::{
+        layout_seam::{Constraints, LayoutKind::*},
+        CoreSession,
+    };
+    let bounds = |width| Constraints::new(width * 64, 480 * 64);
+    for kind in [Dialog, Container] {
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let (owner, other, dialog) = s
+            .turn(|t| {
+                let a = t.layout_node("", None, Container, bounds(320), Default::default())?;
+                let b = t.layout_node("", None, Container, bounds(400), Default::default())?;
+                let d = t.layout_node("", Some(a), kind, Default::default(), Default::default())?;
+                Ok((a, b, d))
+            })
+            .unwrap();
+        if kind == Container {
+            s.turn(|t| t.dialog_block(dialog, true)).unwrap();
+        }
+        let width = |s: &CoreSession| s.layout_output(dialog).unwrap().rect.width;
+        assert_eq!(width(&s), 320 * 64);
+        for (root, expected) in [(other, 320), (owner, 500)] {
+            s.turn(|t| t.constrain_root(root, bounds(500))).unwrap();
+            assert_eq!(width(&s), expected * 64);
+        }
+    }
+}

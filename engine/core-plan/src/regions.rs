@@ -42,6 +42,26 @@ pub struct RegionLinks {
     pub kept: Option<crate::KeptLinks>,
 }
 
+/// The keyed forest also mounts static siblings between outer regions and their descendants.
+pub(crate) fn in_forest(
+    p: &Plan,
+    span: Option<Interval<NodesId>>,
+    mut node: exact_plan::NodesRow,
+) -> bool {
+    let Some(span) = span else {
+        return node.arm.is_some();
+    };
+    loop {
+        if node.arm.is_some() || span.contains(node.parent, node.order) {
+            return true;
+        }
+        let Some(parent) = node.parent else {
+            return false;
+        };
+        node = p.node(parent);
+    }
+}
+
 /// The template of a plan's regions. `ROWS` are the rows with no unit an arm may declare:
 /// the bits of [`crate::UNREAD_ROWS`] its product selects.
 pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(

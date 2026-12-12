@@ -85,15 +85,17 @@ final class BoxShadowHost {
     let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
     let paint: ExactScenePaint? = snapshot.row(id, .paint)
 
+    let targetHostLayer: CALayer? = session.layers[id] ?? session.views[id]?.layer
+
     // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
     for (idx, spec) in outerSpecs.reversed().enumerated() {
       let layer = entry.outer[idx]
       suppressLayerActions(layer)
       session.frameLayer(layer, frame)
-      if let view = session.views[id] {
-        if !CATransform3DEqualToTransform(layer.transform, view.layer.transform) {
-          layer.transform = view.layer.transform
-        }
+      if let targetTransform = targetHostLayer?.transform,
+        !CATransform3DEqualToTransform(layer.transform, targetTransform)
+      {
+        layer.transform = targetTransform
       }
       if layer.zPosition != z { layer.zPosition = z }
       layer.backgroundColor = nil
@@ -122,7 +124,6 @@ final class BoxShadowHost {
 
     // Render inset layers inside the target box above fill and below children using an even-odd
     // inverse rounded-rect shadow path clipped to the box's rounded inner rect.
-    let targetHostLayer: CALayer? = session.layers[id] ?? session.views[id]?.layer
     if let hostLayer = targetHostLayer, !insetSpecs.isEmpty {
       let localBounds = CGRect(origin: .zero, size: frame.size)
       let baseCorner = maxCornerRadius(paint, for: localBounds.size, spread: 0)
@@ -177,8 +178,11 @@ final class BoxShadowHost {
     entries[id] = entry
   }
 
-  func layer(for id: UInt32) -> CALayer? {
-    layers[id]
+  func syncTransform(_ transform: CATransform3D, for id: UInt32) {
+    guard let outer = entries[id]?.outer else { return }
+    for layer in outer {
+      layer.transform = transform
+    }
   }
 
   func retire(_ id: UInt32) {
@@ -224,8 +228,8 @@ extension SessionView {
     BoxShadowHost.attached(to: self)?.refreshAppearance(on: self)
   }
 
-  func boxShadowLayer(_ id: UInt32) -> CALayer? {
-    BoxShadowHost.attached(to: self)?.layer(for: id)
+  func syncBoxShadowTransform(_ id: UInt32, _ transform: CATransform3D) {
+    BoxShadowHost.attached(to: self)?.syncTransform(transform, for: id)
   }
 
   func detachBoxShadowHost() {

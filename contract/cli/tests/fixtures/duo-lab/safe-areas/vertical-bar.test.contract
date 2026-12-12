@@ -1,0 +1,30 @@
+// `vertical-bar`'s readouts (LLP 1123 C12a): the route's vertical bar behavior and compression, and the bar's edge.
+
+test "vertical-bar states its expectations"
+  at "/safe-areas/vertical-bar"
+  clock settle
+  expect tree has "vertical-bar-content-root"
+  expect text "vertical-bar-behavior" == "automatic"
+
+test "vertical-bar: the content root clears the bar on its edge, allowed or disabled" on ios
+  at "/safe-areas/vertical-bar"
+  clock settle
+  expect text "vertical-bar-root-top-verdict" == "holds"
+  expect text "vertical-bar-root-left-verdict" == "holds"
+  expect text "vertical-bar-root-right-verdict" == "holds"
+  expect text "vertical-bar-root-bottom-verdict" == "holds"
+  expect text "vertical-bar-side-verdict" == "holds"
+  tap "vertical-bar-toggle"
+  clock settle
+  expect text "vertical-bar-behavior" == "disabled"
+  expect text "vertical-bar-root-top-verdict" == "holds"
+  expect text "vertical-bar-root-left-verdict" == "holds"
+  expect text "vertical-bar-root-right-verdict" == "holds"
+  expect text "vertical-bar-root-bottom-verdict" == "holds"
+  tap "vertical-bar-compress"
+  clock settle
+  expect text "vertical-bar-compression" == "prefers-bar-items"
+  expect text "vertical-bar-root-top-verdict" == "holds"
+  expect text "vertical-bar-root-left-verdict" == "holds"
+  expect text "vertical-bar-root-right-verdict" == "holds"
+  expect text "vertical-bar-root-bottom-verdict" == "holds"

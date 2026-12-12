@@ -755,7 +755,10 @@ fn lint_components(
                                 errors.push(e);
                                 continue;
                             }
-                            if a.name == "gesture" || dataset::word(&a.name).is_some() {
+                            if a.name == "gesture"
+                                || dataset::backdrop(&a.name)
+                                || dataset::word(&a.name).is_some()
+                            {
                                 errors.extend(dataset::refused(a));
                                 continue;
                             }

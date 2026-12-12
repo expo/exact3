@@ -543,3 +543,101 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
     ));
 }
+
+#[test]
+fn content_owner_links_follow_keyboard_policy_and_local_reads() {
+    let routed = contract::compile(
+        r#"
+routes nav
+  home "/"
+component App
+  action goBack
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="goBack" interactive-widget="resizes-visual"
+      text "Title"
+"#,
+    )
+    .unwrap();
+    let policy = super::owner_policy(&routed);
+    assert!(policy.routed && policy.enabled && policy.keep_height);
+    let label = contract::compile(
+        r#"
+component App
+  view
+    text "var(--exact-safe-area-inset-top)"
+"#,
+    )
+    .unwrap();
+    assert!(!super::owner_policy(&label).enabled);
+    for (attribute, enabled, keeps) in [
+        ("", false, false),
+        ("interactive-widget=\"resizes-content\"", true, false),
+        ("interactive-widget=\"resizes-visual\"", true, true),
+        ("interactive-widget=\"overlays-content\"", true, true),
+        (
+            "padding-top=\"var(--exact-safe-area-inset-top)\"",
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    main {attribute}\n      text \"Test\"\n"
+        ))
+        .unwrap();
+        let mut out = String::new();
+        SwiftHooks {
+            owner: super::owner_policy(&plan),
+            window_host: true,
+            scroll: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(out.contains("scheduleOwnerReport"), enabled, "{attribute}");
+        assert_eq!(
+            out.contains("exact_session_scroll_terms"),
+            enabled,
+            "{attribute}"
+        );
+        assert_eq!(out.contains("keepsViewportHeight"), keeps, "{attribute}");
+    }
+}
+
+#[test]
+fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes() {
+    let mut hooks = SwiftHooks {
+        window_host: true,
+        modal_sheets: true,
+        route_detents: vec![(2, vec!["large".into()])],
+        ..Default::default()
+    };
+    hooks.owner.enabled = true;
+    let mut output = String::new();
+    hooks.emit(&mut output);
+    assert!(!output.contains("refreshFitDetents"));
+    hooks
+        .route_detents
+        .push((3, vec!["fit-content".into(), "large".into()]));
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(output.contains("refreshFitDetents") && output.contains("invalidateDetents()"));
+    assert!(output.contains("[3] as [UInt32]") && output.contains("Bool { route != 0 }"));
+}
+
+#[test]
+fn box_shadow_transform_hook_is_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(!plain.contains("syncBoxShadowTransformHook"));
+    assert!(!plain.contains("BoxShadow"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        box_shadow: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains(
+        "@MainActor @inline(__always) func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) { view.syncBoxShadowTransform(id, transform) }"
+    ));
+}

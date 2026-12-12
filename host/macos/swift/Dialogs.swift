@@ -125,14 +125,7 @@ final class MacDialogHost {
 
   /// Sync dialog visibility when revisions retire a dialog node.
   func syncDialogs(in snapshot: Snapshot) {
-    let liveNodes = Set(snapshot.all)
-    for id in Array(openSheets.keys) where !liveNodes.contains(id) {
-      dismissDialog(id, notifyClose: false)
-    }
-    for id in Array(openAlertTargets.keys) where !liveNodes.contains(id) {
-      dismissDialog(id, notifyClose: false)
-    }
-    for id in Array(openPopovers) where !liveNodes.contains(id) {
+    for id in openDialogIds where snapshot.node(id) == nil {
       dismissDialog(id, notifyClose: false)
     }
   }
