@@ -34,6 +34,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub auth: Option<&'a str>,
     pub own: &'a core_product::Selected,
     pub images: bool,
+    pub image_load: bool,
     pub video: bool,
     pub native_views: bool,
     pub select_control: bool,
@@ -613,6 +614,12 @@ fn link_and_finalize(
         .collect();
     if !ctx.custom_fonts && !font_roots.is_empty() {
         return Err(format!("an app without custom fonts reaches {font_roots:?}; select FontsHost.swift only by use").into());
+    }
+    if !ctx.image_load && symbols.contains("ImageLoadHost") {
+        return Err(
+            "an app without <image load=...> reaches ImageLoadHost; select ImageLoad.swift only by use"
+                .into(),
+        );
     }
     let sites_symbol = ctx.selected_inputs.map_or_else(
         || "exact_session_development_sites".to_owned(),

@@ -429,6 +429,9 @@ where
                         | exact_scene::NativeEvent::Contextmenu
                         | exact_scene::NativeEvent::ControlInput
                         | exact_scene::NativeEvent::ControlChange
+                        | exact_scene::NativeEvent::Load
+                        | exact_scene::NativeEvent::Message
+                        | exact_scene::NativeEvent::Submit
                 ) || field_event(kind);
                 if revision != target.revision
                     || generation != target.generation
