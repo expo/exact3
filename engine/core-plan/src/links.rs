@@ -428,12 +428,15 @@ pub const NATIVE_BAR: u32 = 1 << 14;
 pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
+/// A relative percentage inset uses a block root's computed height.
+pub const OFFSET_BASES: u32 = 1 << 26;
 const _: () = assert!(
     (UNREAD_ROWS
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
+        | OFFSET_BASES
         | WINDOWS
         | IMAGES
         | TIMERS
@@ -457,6 +460,7 @@ const _: () = assert!(
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER
+                | OFFSET_BASES
                 | WINDOWS
                 | IMAGES
                 | TIMERS
