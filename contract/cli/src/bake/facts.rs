@@ -243,6 +243,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => out.push(Ref::Resource(x)),
                 _ => {}
             }
@@ -271,6 +276,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => self.resources.get(x).copied().unwrap_or(false),
                 _ => false,
             }

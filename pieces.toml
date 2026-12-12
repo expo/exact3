@@ -232,6 +232,7 @@ grow = [
   [81, "Traverse compiled-once component/slot/arm boundaries in apple/stamp ancestry and vector_sites, and enforce component-wise symlink confinement in collect_bundled_fonts."],
   [15, "Fail closed in apple/stamp when a prebuilt host cannot stamp app-owned Swift native views (LLP 1024)."],
   [2, "Exclude pagination from prebuilt hosts until the engine is linked (LLP 1262)."],
+  [-2, "Admit the page extension on linked hosts (LLP 1262)."],
 ]
 
 [[piece]]

@@ -333,6 +333,11 @@ impl Scope for BakeScope<'_> {
     fn resource(&mut self, index: u32, part: ResourcePart, _pc: usize) -> Result<Value, Trap> {
         let i = index as usize;
         match part {
+            ResourcePart::FailureMore => Ok(Value::NONE),
+            ResourcePart::HasMore
+            | ResourcePart::PendingMore
+            | ResourcePart::FailedMore
+            | ResourcePart::Capped => Ok(Value::Bool(false)),
             ResourcePart::Value => Ok(self
                 .state
                 .resources
@@ -1132,6 +1137,11 @@ fn resource_reads_store_dep(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if reads_store.get(r).copied().unwrap_or(false) {
@@ -1167,6 +1177,11 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if r < settled.len() && !settled[r] {

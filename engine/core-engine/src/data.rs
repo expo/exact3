@@ -1230,6 +1230,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 WorkTarget::Member { family, .. } => {
                     session.member_call_write(family).map(|v| (family, v))
                 }
+                // A page reply belongs to the chain. It is never a scalar slot write.
+                WorkTarget::Resource(index)
+                    if SELECT & exact_core_plan::PAGINATED != 0
+                        && self
+                            .plan
+                            .pagination(exact_plan::ResourcesId(index as u32))
+                            .is_some() =>
+                {
+                    None
+                }
                 _ => resource.map(|i| (i, answer)),
             };
             if let Some((index, value)) = landed {
