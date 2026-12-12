@@ -207,8 +207,13 @@ fn post_shown<E: ShownInputs>(
 }
 
 pub fn lend<E: Deadlines>(session: &mut Session<E>, now: Now) -> bool {
+    session.anchor_uptime(|| unsafe { now() });
+    let base = session.uptime_at_zero();
     let result = session.engine().and_then(|e| {
-        match e.engine.live_clock(Box::new(move || unsafe { now() })) {
+        match e
+            .engine
+            .live_clock(Box::new(move || unsafe { now() } - base))
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!(
                 "live clock {v:?}; select a live clock when building the session"
@@ -231,8 +236,9 @@ pub fn deadline<E: Deadlines>(
     else {
         return ptr::null_mut();
     };
-    (*when, *leeway) =
-        crate::entries::arm(Some(arm.time), now).expect("an armed deadline has timing");
+    (*when, *leeway) = crate::entries::arm(Some(arm.time), now - session.uptime_at_zero())
+        .expect("an armed deadline has timing");
+    *when += session.uptime_at_zero();
     Box::into_raw(Box::new(arm))
 }
 
@@ -282,6 +288,7 @@ pub fn run_wake<E: Engine + Deadlines>(
     ran: &mut bool,
 ) -> bool {
     let result = (|| {
+        let now = now - session.uptime_at_zero();
         let verdict = session.engine()?.engine.post_deadline(arm, now);
         let verdict = if verdict == Verdict::Queued {
             let (verdict, recorded) = run_captured(session, Engine::run)?;

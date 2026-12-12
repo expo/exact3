@@ -29,6 +29,19 @@ fn hello(id: u64) -> Session {
     hello_at(id, 390., 700., 17.)
 }
 
+#[cfg(feature = "ibex-carrier")]
+#[test]
+fn ibex_live_clock_excludes_uptime_before_the_session() {
+    let mut session = hello(1);
+    let started = std::time::Instant::now();
+    let uptime = 250_000_000.;
+    session.anchor_uptime(|| uptime);
+    let elapsed = uptime - session.uptime_at_zero();
+    assert!(elapsed >= 0. && elapsed <= started.elapsed().as_secs_f64() * 1000. + 0.001);
+    let timer = 5_000. + session.uptime_at_zero();
+    assert!((timer - uptime - (5_000. - elapsed)).abs() < 0.001);
+}
+
 fn hello_at(id: u64, width: f32, height: f32, font: f32) -> Session {
     let plan = contract::compile("component Hello\n  view\n    text \"Hello world\"\n").unwrap();
     Session::boot::<true>(&plan.encode(), id, width, height, font, Box::new(Measured)).unwrap()

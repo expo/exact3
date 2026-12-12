@@ -95,6 +95,8 @@ pub struct SessionState<E: Engine> {
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
+    #[cfg(feature = "ibex-carrier")]
+    uptime_at_zero: f64,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -160,6 +162,8 @@ impl<E: Engine> SessionState<E> {
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin: None,
+            #[cfg(feature = "ibex-carrier")]
+            uptime_at_zero: 0.,
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -179,6 +183,8 @@ impl<E: Engine> SessionState<E> {
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin: None,
+            #[cfg(feature = "ibex-carrier")]
+            uptime_at_zero: 0.,
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -220,6 +226,31 @@ impl<E: Engine> SessionState<E> {
             .get_or_insert_with(std::time::Instant::now);
         if let Some(engine) = self.engine.as_mut() {
             engine.set_now(origin.elapsed().as_millis() as u64);
+        }
+    }
+
+    /// Apple schedules timers against uptime. Bundled app time starts near zero
+    /// because its wall clock already includes all time before launch.
+    #[inline]
+    pub fn anchor_uptime(&mut self, _sample: impl FnOnce() -> f64) {
+        #[cfg(feature = "ibex-carrier")]
+        {
+            let origin = *self
+                .clock_origin
+                .get_or_insert_with(std::time::Instant::now);
+            self.uptime_at_zero = _sample() - origin.elapsed().as_secs_f64() * 1000.;
+        }
+    }
+
+    #[inline]
+    pub fn uptime_at_zero(&self) -> f64 {
+        #[cfg(feature = "ibex-carrier")]
+        {
+            self.uptime_at_zero
+        }
+        #[cfg(not(feature = "ibex-carrier"))]
+        {
+            0.
         }
     }
 
