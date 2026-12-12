@@ -449,6 +449,8 @@ grow = [
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
   [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
+  [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
+  [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
 ]
 
 [[piece]]
