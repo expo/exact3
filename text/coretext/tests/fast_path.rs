@@ -365,8 +365,10 @@ fn fast_paths_match_uncached_coretext_across_corpus() {
         }
     }
 
-    // 2. Verify full `Prepared::new` + `layout` + `word_boundaries` on all 271 corpus paragraphs.
-    for (text, dir, script, lang_tag, _) in &entries {
+    // 2. Check both edges of a number or Latin word next to CJK text.
+    let edges = ["12人", "東京NY", "税込100円"]
+        .map(|text| (text.to_owned(), Direction::Ltr, "mixed", "", ""));
+    for (text, dir, script, lang_tag, _) in edges.iter().chain(&entries) {
         let f_lang = if lang_tag.is_empty() {
             Lang(0)
         } else {

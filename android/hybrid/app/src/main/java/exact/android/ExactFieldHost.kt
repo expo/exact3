@@ -15,6 +15,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
@@ -245,14 +246,7 @@ internal class ExactFieldHost(
             }
         }
 
-        val it = bindings.entries.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (!live.contains(entry.key)) {
-                retireBinding(entry.value)
-                it.remove()
-            }
-        }
+        retireExcept(live)
     }
 
     private fun collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
@@ -821,19 +815,21 @@ internal class ExactFieldHost(
         }
     }
 
-    fun destroy() {
-        for (binding in bindings.values) {
-            retireBinding(binding)
-        }
-        bindings.clear()
-    }
+    fun destroy() = retireExcept(emptySet())
 
-    private fun retireBinding(binding: FieldBinding) {
-        if (binding.isSecure) {
-            setEditTextSafely(binding, "", preserveCursor = false)
+    private fun retireExcept(live: Set<Int>) {
+        bindings.entries.removeIf { (id, binding) ->
+            if (id in live) return@removeIf false
+            val edit = binding.view
+            if (edit.isFocused) {
+                context.getSystemService(InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(edit.windowToken, 0)
+            }
+            if (binding.isSecure) setEditTextSafely(binding, "", preserveCursor = false)
+            edit.onCompositionChanged = null
+            rootLayout.removeView(edit)
+            true
         }
-        binding.view.onCompositionChanged = null
-        rootLayout.removeView(binding.view)
     }
 
     private fun isComposing(edit: EditText): Boolean {

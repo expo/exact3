@@ -131,7 +131,9 @@ impl StyleSite {
                         v
                     };
                     match (prop, v) {
-                        (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
+                        (StylePropId::FONT_SIZE, _) if let Some(font) = v.named_font() => {
+                            named = Some(font)
+                        }
                         (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
                             style.set_font_points(parent_font * f32::from_bits(bits))?;
                         }
@@ -148,10 +150,10 @@ impl StyleSite {
                     }
                 }
             }
-            if let Some(id) = named {
+            if let Some(font) = named {
                 let own_leading =
                     (style.written | implied) & (1 << (StylePropId::LINE_HEIGHT.0 - 1)) != 0;
-                column.start(&mut style, id, shorthand, own_leading, body)?;
+                column.start(&mut style, font, shorthand, own_leading, body)?;
                 style.named = true;
             }
             for (p, multiple) in relative {

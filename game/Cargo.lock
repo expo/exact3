@@ -948,10 +948,13 @@ dependencies = [
  "exact-game-collide",
  "exact-game-core",
  "exact-game-hosted",
+ "exact-game-id-pass",
  "exact-game-input",
+ "exact-game-mesh-gen",
  "exact-game-native",
  "exact-game-native-sound",
  "exact-game-physics-kinematic",
+ "exact-game-playtest",
  "exact-game-post",
  "exact-game-render-core",
  "exact-game-replay",
@@ -961,7 +964,10 @@ dependencies = [
  "exact-game-web",
  "exact-game-web-sound",
  "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "pollster",
  "serde_json",
+ "winit",
 ]
 
 [[package]]

@@ -22,6 +22,7 @@ pub(crate) enum Printer {
     Reference,
     References,
     Image,
+    Media,
     Href,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub(crate) enum Target {
     Dialog,
     TableHeader,
     Image,
+    Media,
+    Video,
     Link,
     Svg(&'static str),
 }
@@ -204,8 +207,32 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Editable => Attribute("readonly", Printer::InversePresence, Target::Input),
         P::Datetime | P::TimeFormat => Behaviour(super::nodes::TIME_REFUSAL),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
-        P::ColSpan | P::NativeId | P::RowSpan | P::Sandbox |
-        P::Src => NotYet("this element or compound value needs its browser cases"),
+        P::ColSpan | P::NativeId | P::RowSpan | P::Sandbox => {
+            NotYet("this element or compound value needs its browser cases")
+        }
+        P::Src => Attribute("src", Printer::Media, Target::Media),
+        P::Poster => Attribute("poster", Printer::Image, Target::Video),
+        P::Autoplay => Attribute("autoplay", Printer::Presence, Target::Media),
+        P::Controls => Attribute("controls", Printer::Presence, Target::Media),
+        P::Loop => Attribute("loop", Printer::Presence, Target::Media),
+        P::Muted => Attribute("muted", Printer::Presence, Target::Media),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Video),
+        P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, Target::Media),
+        P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, Target::Media),
+        P::Preload => Attribute("preload", Printer::String, Target::Media),
+        P::Crossorigin => Attribute("crossorigin", Printer::String, Target::Media),
+        P::Controlslist => Attribute("controlslist", Printer::String, Target::Media),
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
+        | P::PlaybackVisibilityThreshold => {
+            Elsewhere("the media controller synchronizes live playback properties")
+        }
+        P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
+        | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
+        | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
+        | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
+            Inert("platform video player hints have no HTML attribute equivalent on the web")
+        }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
         P::ReachMargin => List("data-exact-margin", Printer::String),
@@ -238,13 +265,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::SwipeIndicator | P::ScrollLeft | P::NavigationPresentation | P::EmojiPicker | P::NavigationSource |
         P::NavigationDetent |
         P::ListItemKey | P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Poster |
-        P::Autoplay | P::Controls | P::Loop | P::Muted | P::Preload |
-        P::Playsinline | P::Crossorigin | P::Controlslist | P::Disablepictureinpicture | P::Disableremoteplayback |
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch |
-        P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds | P::ShowsTimecodes |
-        P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration | P::AutomaticallyWaitsToMinimizeStalling |
-        P::PreventsDisplaySleepDuringVideoPlayback | P::PlaybackVisibilityThreshold |  P::Action | P::ScrollDocument |
+        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
         P::Refreshing | P::BitmapWidth | P::BitmapHeight | P::Fe | P::In |
         P::In2 | P::Result | P::StdDeviation | P::FeDx | P::FeDy |
         P::Operator | P::K1 | P::K2 | P::K3 | P::K4 |
@@ -481,16 +502,41 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
         _ => false,
     }
 }
-pub(crate) fn live(plan: &Plan) -> bool {
+// Compare with the last request, since user scrolling changes the DOM value.
+pub(crate) const SCROLL_OFFSETS: &str = r#"
+function scrollOffsets(node,attrs){
+  for(const axis of ['scrollLeft','scrollTop']){
+    const value=attrs[axis];
+    if(value===undefined||node._offsets?.[axis]===value)continue;
+    (node._offsets??={})[axis]=value;
+    if(node.isConnected){
+      if(node[axis]!==value)node[axis]=value;
+    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
+  }
+}
+"#;
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
     plan.view_bindings().any(|b| {
-        (b.kind == exact_plan::BindingKind::Prop
+        b.kind == exact_plan::BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
-                Some(PropId::Editable | PropId::RetainFocus)
+                Some(PropId::ScrollTop | PropId::ScrollLeft)
             )
-            && crate::active::reads_state(plan, b.expr))
-            || (dataset(&b) && crate::active::depends(plan, b.expr))
     })
+}
+
+pub(crate) fn live(plan: &Plan) -> bool {
+    offsets(plan)
+        || plan.view_bindings().any(|b| {
+            (b.kind == exact_plan::BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::Editable | PropId::RetainFocus)
+                )
+                && crate::active::reads_state(plan, b.expr))
+                || (dataset(&b) && crate::active::depends(plan, b.expr))
+        })
 }
 
 pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
@@ -506,6 +552,8 @@ pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
         Target::Dialog => tag == "dialog",
         Target::TableHeader => tag == "th" && namespace == super::nodes::HTML,
         Target::Image => tag == "img",
+        Target::Media => matches!(tag, "video" | "audio") && namespace == super::nodes::HTML,
+        Target::Video => tag == "video" && namespace == super::nodes::HTML,
         Target::Link => matches!(tag, "a" | "use" | "image"),
         Target::Svg(tags) => {
             namespace == super::nodes::SVG && tags.split_ascii_whitespace().any(|t| t == tag)
@@ -556,6 +604,9 @@ fn attribute_with_plan(
     namespace: &str,
     ids: &[String],
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
+        return Ok(String::new());
+    }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
             value
@@ -605,6 +656,8 @@ fn attribute_with_plan(
     references(id, printer, &text, ids)?;
     if printer == Printer::Image {
         image_url(&text)?;
+    } else if printer == Printer::Media {
+        media_url(&text)?;
     } else if printer == Printer::Href {
         let sink = if namespace == super::nodes::SVG {
             crate::sanitize::UrlSink::SvgHref
@@ -613,7 +666,7 @@ fn attribute_with_plan(
         };
         href_url_for(&text, sink)?;
     }
-    let text = if printer == Printer::Image {
+    let text = if matches!(printer, Printer::Image | Printer::Media) {
         plan.map_or_else(
             || crate::assets::url(&text),
             |p| crate::assets::url_for(p, &text),
@@ -715,6 +768,14 @@ fn expression(
             }
             Err(_) => format!("$image({value})"),
         }
+    } else if printer == Printer::Media {
+        match serde_json::from_str::<String>(value) {
+            Ok(source) => {
+                media_url(&source)?;
+                crate::resource::quote(&crate::assets::url_for(plan, &source))
+            }
+            Err(_) => format!("$media({value})"),
+        }
     } else if printer == Printer::Href {
         let sink = if namespace == super::nodes::SVG {
             crate::sanitize::UrlSink::SvgHref
@@ -754,6 +815,18 @@ pub(crate) fn image_url(source: &str) -> Result<(), String> {
             Err("imageSource contains control characters; use a browser URL".into())
         }
         Err(_) => Err(format!("imageSource scheme in {source:?} is refused; use http, https, a raster base64 data:image/* URL, or a relative browser URL")),
+    }
+}
+
+pub(crate) fn media_url(source: &str) -> Result<(), String> {
+    match crate::sanitize::admit_url_scheme(source, crate::sanitize::UrlSink::MediaSrc, &[]) {
+        Ok(()) => Ok(()),
+        Err(crate::sanitize::UrlRefusal::ControlCharacter) => {
+            Err("media src contains control characters; use a browser URL".into())
+        }
+        Err(_) => Err(format!(
+            "media src scheme in {source:?} is refused; use http, https or a relative browser URL"
+        )),
     }
 }
 
@@ -829,6 +902,9 @@ pub(crate) fn expression_scoped(
     scope: &crate::expr::Scope,
     retained: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
+    if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
+        return Ok(format!("'{}':{}", id.name(), retained()?));
+    }
     if let Disposition::AtSite(name, printer) = disposition(id) {
         return printer
             .present(plan, site, value.parse().ok())?
@@ -1278,24 +1354,25 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    let base = crate::sanitize::image_runtime_js();
+    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
+}
+pub(crate) fn media_runtime(plan: &Plan) -> String {
+    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+}
+fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
     if plan.facts.asset_urls.is_empty() {
         return base;
     }
-    let map: std::collections::BTreeMap<String, String> = plan
-        .facts
-        .asset_urls
-        .iter()
-        .map(|(k, v)| (k.clone(), format!("/{v}")))
-        .collect();
-    let table = crate::sanitize::escape_inline_script(&serde_json::to_string(&map).unwrap());
-    base.replacen(
+    let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
+    let table = crate::sanitize::escape_inline_script(&urls);
+    let guard = base.replacen(
         "return s;}",
         &format!(
-            "const a={table},p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn(a,k)?a[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
-    )
+    );
+    format!("const {name}={table};{guard}")
 }
 pub(crate) fn href_runtime() -> String {
     crate::sanitize::href_runtime_js(&[])

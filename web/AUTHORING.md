@@ -1,17 +1,8 @@
 # Build a website
 
-To build an existing app, run Exact from the directory that contains its `app.json` and `app.contract`.
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. For links with literal paths, serve `dist` over HTTP and return `404.html` with status 404 for unknown paths.
 
-```sh
-exact --static-web build . --out dist
-```
-
-Choose an output directory that does not exist. Exact publishes it after the build succeeds.
-
-Open `dist/index.html` in your browser to see the first page. To follow links between pages with literal paths, serve the output directory with any static file server. Configure the server to return `404.html` with HTTP status 404 for unknown paths.
-From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json` and `bun web/serve/serve.mjs --publication dist` to serve the publication with its recorded per-document Content Security Policy. The server requires a valid build envelope adjacent to the publication directory.
-
-If you are building Exact from source, see the [checkout instructions](README.md).
+From an [Exact checkout](README.md), run `exact --static-web build APP --out dist --json > dist.json` and then `bun web/serve/serve.mjs --publication dist`. The server reads the build record in `dist.json` and sends each document’s Content Security Policy. Only this device can connect by default. Pass `--lan` to listen on all IPv4 interfaces.
 
 ## Start with one page
 
@@ -137,12 +128,11 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4`, `h5` | HTML element of the same name |
-| `h6`, `header`, `hr`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress`, `section`, `select` | HTML element of the same name |
-| `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `tr`, `ul` | HTML element of the same name |
+| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4` | HTML element of the same name |
+| `h5`, `h6`, `header`, `hr`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress`, `section` | HTML element of the same name |
+| `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `tr`, `ul`, `video` | HTML element of the same name |
 | `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
 | `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Refused. SvgFe projection: filter primitives need their fe tag and lighting child cases. |
-| `audio`, `video` | Refused. Video projection: media needs its playback and completion policy. |
 | `iframe` | Refused. WebView projection: an embedded document needs its navigation and message policy. |
 | `input type="date"` | Refused. control Date projection: calendar inputs need their value and accessibility projection; use a text input. |
 | `input type="datetime-local"` | Refused. control DateTimeLocal projection: calendar inputs need their value and accessibility projection; use a text input. |
@@ -180,7 +170,8 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `text-transform`, `text-wrap-style`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `visibility` | CSS property of the same name |
 | `white-space`, `widows`, `width`, `x`, `y`, `z-index` | CSS property of the same name |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
-| `flex`, `font`, `gap`, `inset`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding`, `scroll-margin`, `scroll-padding`, `text-box` | Expands to CSS longhands |
+| `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
+| `padding`, `scroll-margin`, `scroll-padding`, `text-box` | Expands to CSS longhands |
 | `-exact-mode` | Forma mode selection |
 | `outline_color`, `outline_offset`, `outline_width`, `press_background_color`, `press_color`, `press_scale` | No direct style attribute |
 | `-webkit-font-smoothing` | Refused by the CSS projector (-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux) |

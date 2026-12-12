@@ -35,6 +35,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub own: &'a core_product::Selected,
     pub images: bool,
     pub video: bool,
+    pub native_views: bool,
     pub select_control: bool,
     pub material: bool,
     pub box_shadow: bool,
@@ -504,6 +505,14 @@ fn link_and_finalize(
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
+    entitle_simulator_native_views(
+        &mut args,
+        ctx.bundle,
+        ctx.identifier,
+        simulator,
+        ctx.native_views,
+        ctx.origin.is_some_and(|origin| origin.account.is_some()),
+    )?;
     world::link_if_selected(
         &root(),
         ctx.app_dir,
@@ -570,6 +579,13 @@ fn link_and_finalize(
     }
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());
+    }
+    let native_view_roots: Vec<&str> = ["NativeViewHost", "SceneNativeViewContainer"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.native_views && !native_view_roots.is_empty() {
+        return Err(format!("an app without native views reaches {native_view_roots:?}; select NativeViewHost.swift only by use").into());
     }
     let material_roots: Vec<&str> = ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"]
         .into_iter()
@@ -643,3 +659,23 @@ fn link_and_finalize(
         simulator,
     )?))
 }
+
+/// Embed Simulator Keychain entitlements when linking app-owned `modules/apple/*.swift`
+/// (`LLP 1024`) without an `origin.account` product so `SecItem*` calls succeed on Simulator.
+pub(super) fn entitle_simulator_native_views(
+    args: &mut Vec<String>,
+    bundle: &Path,
+    identifier: &str,
+    simulator: bool,
+    native_views: bool,
+    has_account_origin: bool,
+) -> Result<()> {
+    if simulator && native_views && !has_account_origin {
+        account_origin::entitle(args, bundle, identifier)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "swift_link_tests.rs"]
+mod tests;

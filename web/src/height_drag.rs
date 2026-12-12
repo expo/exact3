@@ -31,7 +31,7 @@ pub(crate) fn admit(
             let mut error = crate::diagnostic::refusal(
                 crate::diagnostic::STATIC,
                 message,
-                "Use a single sheet with inline numeric height and a constant transition.",
+                "Use one sheet with inline numeric height. Omit the transition or write a quoted literal.",
             );
             match range {
                 Ok(range) => error.range = Some(range),
@@ -87,10 +87,8 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
             )
         })?;
         let mut targets = ancestors(plan, handle).filter(|id| {
-            props::binding(plan, id.0 as usize, PropId::Id)
-                .and_then(|b| literal(plan, b.expr))
-                .as_deref()
-                == Some(&name)
+            props::binding(plan, id.0 as usize, PropId::Id).and_then(|b| literal(plan, b.expr))
+                == Some(name)
         });
         let target = targets.next().filter(|_| targets.next().is_none()).ok_or_else(|| (
             handle,
@@ -106,12 +104,12 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
             return Err((target, "Height drag needs one target per document. Keep a single sheet with a heightDragFor handle.".into()));
         }
         let transition = crate::mode::style(plan, &plan.node(target), StyleId::Transition)
-            .and_then(|b| literal(plan, b.expr))
+            .map_or(Some("none"), |b| literal(plan, b.expr))
             .ok_or_else(|| (
                 target,
                 "Height drag target transition must be constant. Write the transition as a quoted literal on the target.".into(),
             ))?;
-        let transition = Transitions::parse(&transition).map_err(|error| (
+        let transition = Transitions::parse(transition).map_err(|error| (
             target,
             format!("Height drag transition {transition:?} is invalid ({error}). Write a quoted CSS transition."),
         ))?;
@@ -120,12 +118,12 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
     Ok(selected)
 }
 
-fn literal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
+fn literal<'a>(plan: &'a Plan, code: exact_plan::Code) -> Option<&'a str> {
     let mut ops = exact_plan::bytecode::instructions(plan.code(code));
     let value = ops.next()?.ok()?;
     let end = ops.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())
-        .then(|| plan.str(exact_plan::StrId(value.args[0] as u32)).to_owned())
+        .then(|| plan.str(exact_plan::StrId(value.args[0] as u32)))
 }
 
 fn validate(plan: &Plan, shape: Shape) -> Result<(), Refusal> {
@@ -231,7 +229,7 @@ impl Shape {
             css.push(',');
         }
         Ok(format!(
-            "[data-exact-hold-height]{{transition:{css}height 0s!important}}"
+            ":where([data-exact-height-handle]){{touch-action:pan-x pinch-zoom}}[data-exact-hold-height]{{transition:{css}height 0s!important}}"
         ))
     }
 
