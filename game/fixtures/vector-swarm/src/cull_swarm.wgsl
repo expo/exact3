@@ -15,8 +15,7 @@ struct CullParams {
     direct_count: u32,
 };
 
-// first_index and base_vertex are zero for this mesh. Use their two words
-// as rejection masks only during culling and restore both before the draw.
+// The two masks borrow first_index and base_vertex until the second barrier.
 struct DrawArgs {
     index_count: u32,
     instance_count: u32,
@@ -45,8 +44,7 @@ fn cull_main(@builtin(local_invocation_index) idx: u32) {
     }
     storageBarrier();
 
-    // Read only the words needed to count earlier rejections. Lane zero
-    // also needs the full count, even if its own input was culled.
+    // Only lane zero needs the total as well as its prefix.
     var low = 0u;
     var high = 0u;
     if visible || idx == 0u {
@@ -62,8 +60,7 @@ fn cull_main(@builtin(local_invocation_index) idx: u32) {
         indirect.instance_count = count;
         atomicStore(&indirect.rejected[0], 0u);
         atomicStore(&indirect.rejected[1], 0u);
-        // DrawIndexed includes live drones outside the bounds. Collapse
-        // those extra slots so the draw cannot reuse old instances.
+        // Collapse stale slots in the direct draw.
         for (var i = count; i < min(params.direct_count, n); i++) {
             visible_instances[i].pos_radius_angle = vec4f(0.0);
         }

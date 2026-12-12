@@ -485,8 +485,9 @@ impl SwarmOverlay {
         };
 
         // Only instance_count changes, and the culler writes it even for an empty swarm.
-        let args = [DRONE_INDEX_COUNT, 0, 0, 0, 0].map(u32::to_le_bytes);
-        let indirect_r = push_bytes(frame, args.as_flattened());
+        let mut args = [0u8; 20];
+        args[..4].copy_from_slice(&DRONE_INDEX_COUNT.to_le_bytes());
+        let indirect_r = push_bytes(frame, &args);
         let input_buf_size = (MAX_DRONES * 32) as u64;
         let vis_buf_size = (MAX_DRONES * 32) as u64;
 
@@ -697,9 +698,14 @@ impl SwarmOverlay {
         let time = arena.phase_ticks as f32 / 60.0;
 
         let count = drones.len().min(MAX_DRONES);
-        let alive_count = drones.iter().take(count).filter(|d| d.alive).count() as u32;
-        let mut drone_bytes = Vec::with_capacity(count * 32);
+        let drones_r = ByteRange {
+            offset: frame.bytes.len() as u32,
+            length: (count * 32) as u32,
+        };
+        frame.bytes.reserve(count * 32);
+        let mut alive_count = 0u32;
         for d in drones.iter().take(count) {
+            alive_count += u32::from(d.alive);
             let vals = [
                 d.x,
                 d.y,
@@ -711,7 +717,7 @@ impl SwarmOverlay {
                 0.0,
             ];
             for f in vals {
-                drone_bytes.extend_from_slice(&f.to_le_bytes());
+                frame.bytes.extend_from_slice(&f.to_le_bytes());
             }
         }
         let direct_count = if use_indirect { 0 } else { alive_count };
@@ -721,8 +727,12 @@ impl SwarmOverlay {
             time.to_le_bytes(),
             direct_count.to_le_bytes(),
         ];
-        let view_params =
-            [aspect, arena.pulse_radius, arena.pulse_alpha, time].map(f32::to_le_bytes);
+        let view_params = [
+            aspect.to_le_bytes(),
+            arena.pulse_radius.to_le_bytes(),
+            arena.pulse_alpha.to_le_bytes(),
+            time.to_le_bytes(),
+        ];
 
         let (vb, ib, cull_params_buf, view_params_buf, input_buf, indirect_buf) = (
             g.vb,
@@ -750,8 +760,7 @@ impl SwarmOverlay {
             offset: 0,
             bytes: view_params_r,
         });
-        if !drone_bytes.is_empty() {
-            let drones_r = push_bytes(frame, &drone_bytes);
+        if count != 0 {
             frame.commands.push(Command::WriteBuffer {
                 buffer: input_buf,
                 offset: 0,
