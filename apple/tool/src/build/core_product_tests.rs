@@ -747,3 +747,25 @@ fn worlds_with_gestures_preserve_world_cfg_and_canvas_link_guard() {
         "non-canvas build must not carry exact_snapshot_admits_canvas"
     );
 }
+
+/// A system colour reaches UIKit as the light and dark pair it names: the iOS engine publishes
+/// no colour roles, so a role in the links would draw the text and the box transparent.
+#[test]
+fn core_links_resolve_system_colours_to_literal_pairs() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    std::fs::write(
+        &path,
+        "component Hello:\n  view:\n    column background-color=\"-exact-secondary-grouped-background\":\n      text \"Hello\" color=\"-exact-secondary-label\"\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let (mut header, mut registry) = (String::new(), String::new());
+    selected
+        .register(&plan, false, false, false, false, &mut header, &mut registry)
+        .unwrap();
+    let links = selected.links.as_deref().unwrap();
+    assert!(!links.contains("ColorRole("), "{links}");
+    assert!(links.contains("ColorPair("), "{links}");
+}

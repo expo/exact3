@@ -309,12 +309,15 @@ impl Selected {
         }
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
-            let emitted = exact_core_link::emit_native(
+            // Resolve system colours to literal pairs: the iOS engine publishes no colour roles,
+            // so a role would reach UIKit as a transparent colour
+            let emitted = exact_core_link::emit_native_with_colours(
                 plan,
                 images,
                 self.is_tier2(),
                 native_hints,
                 scene_admission,
+                true,
             );
             self.links = Some(emitted.map_err(|refusal| {
                 Failure::finding(

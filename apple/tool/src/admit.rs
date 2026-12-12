@@ -66,7 +66,7 @@ pub fn admit_ios_plan(
     }
 
     if let Err(err) =
-        exact_core_link::emit_native(plan, images, tier2, native_hints, scene_admission)
+        exact_core_link::emit_native_with_colours(plan, images, tier2, native_hints, scene_admission, true)
     {
         let raw = err.to_string();
         let (key, guidance) = if raw.contains("style.backdrop_filter") {
