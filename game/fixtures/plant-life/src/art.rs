@@ -12,10 +12,18 @@ use exact_game_core::data::fnv1a;
 use exact_game_render_core::{Adding, Renderer};
 use exact_game_session::{refusal, Refusal};
 
+const fn group(name: &'static str) -> (&'static str, u64) {
+    (name, fnv1a(name.as_bytes()))
+}
+
 macro_rules! crops {
-    ($($id:literal)*) => {
+    ($($(#[$arrival:meta])* $id:literal)*) => {
         /// Each crop's id, as its models and its group are named.
         pub const IDS: [&str; KINDS] = [$($id),*];
+        const GROUPS: &[(&str, u64)] = &[
+            group("start"),
+            $($(#[$arrival])* group(concat!("crop-", $id)),)*
+        ];
         /// Each crop's plant at each stage, from the seedling (0) to mature (4).
         pub const PLANTS: [[Model; 5]; KINDS] = [$([
             Model::named(concat!("art/plant-", $id, "-0.glb")),
@@ -36,7 +44,10 @@ macro_rules! crops {
 }
 
 crops! {
-    "carrot" "strawberry" "blueberry" "tomato" "corn" "watermelon" "pumpkin" "apple"
+    // The late crop still has models in the catalogue, but the page never asks for them.
+    #[cfg(not(plant_life_seed_crop_late))]
+    "carrot"
+    "strawberry" "blueberry" "tomato" "corn" "watermelon" "pumpkin" "apple"
     "bamboo" "coconut" "cactus" "dragon" "mango" "grape"
 }
 
@@ -82,13 +93,7 @@ pub fn paths() -> Vec<&'static str> {
 
 /// The groups, in the order they are written: `start`, then each crop's.
 pub fn groups() -> Vec<String> {
-    let crops = IDS
-        .iter()
-        .map(|id| exact_game_core::data::text(&["crop-", id]));
-    // A page built with the seed `crop-late` never asks for its carrots' models.
-    #[cfg(plant_life_seed_crop_late)]
-    let crops = crops.filter(|g| g != "crop-carrot");
-    std::iter::once("start".to_string()).chain(crops).collect()
+    GROUPS.iter().map(|&(name, _)| name.to_owned()).collect()
 }
 
 /// What makes the art and bakes it, for a refusal of art that is not there.
@@ -98,7 +103,7 @@ pub const MADE_BY: &str = "make and bake the art again: `bun game/fixtures/plant
 /// records given, kept until the group that waits for them takes them.
 pub struct Models {
     assets: ModelAssets,
-    groups: Vec<String>,
+    groups: std::slice::Iter<'static, (&'static str, u64)>,
     arriving: Option<ModelArrival>,
     records: Vec<(u64, Vec<u8>)>,
     /// Each record of the catalogue, a model's or a picture's: its digest and handle.
@@ -179,22 +184,20 @@ fn added(
     solids.shadows(Shadows::new().cascades(2).size(2048).distance(40.0));
     renderer.add(solids);
     renderer.add(exact_game_3d::Particles3D::new());
-    let asked: Vec<u64> = groups().iter().map(|g| fnv1a(g.as_bytes())).collect();
     // A picture two models name is one record: kept once, without a sort a page would link.
     let mut every: Vec<(u64, u64)> = Vec::new();
     let named = (0..c.len()).filter_map(|i| c.entry(i)).filter(|e| {
-        e.kind == Kind::ModelPicture || (e.kind == Kind::Model && asked.contains(&e.group))
+        e.kind == Kind::ModelPicture
+            || (e.kind == Kind::Model && GROUPS.iter().any(|&(_, id)| id == e.group))
     });
     for e in named {
         if !every.iter().any(|kept| kept.0 == e.digest) {
             every.push((e.digest, e.handle));
         }
     }
-    let mut groups = groups();
-    groups.reverse();
     Ok(Models {
         assets,
-        groups,
+        groups: GROUPS.iter(),
         arriving: None,
         records: Vec::new(),
         every,
@@ -224,18 +227,19 @@ impl Models {
     fn seeded(&self, seed: ArtSeed) -> bool {
         cfg!(debug_assertions) && self.seed == Some(seed)
     }
+
+    fn outstanding(&self) -> impl Iterator<Item = &(u64, u64)> {
+        self.every
+            .iter()
+            .filter(|(digest, _)| !self.records.iter().any(|r| r.0 == *digest))
+    }
 }
 
 impl exact_game_session::Arrives for Models {
     /// Every record of every group, pictures with them: a host fetches what it
     /// is told once, and a model's pictures are known only from its record.
     fn wanted(&self) -> Vec<u64> {
-        let given = |d: &u64| self.records.iter().any(|r| r.0 == *d);
-        self.every
-            .iter()
-            .map(|e| e.0)
-            .filter(|d| !given(d))
-            .collect()
+        self.outstanding().map(|e| e.0).collect()
     }
     fn record(&mut self, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         let Some(&(_, handle)) = self.every.iter().find(|e| e.0 == digest) else {
@@ -252,8 +256,7 @@ impl exact_game_session::Arrives for Models {
         Ok(())
     }
     fn missing(&self) -> Option<u64> {
-        let first = self.wanted().first().copied()?;
-        self.every.iter().find(|e| e.0 == first).map(|e| e.1)
+        self.outstanding().next().map(|e| e.1)
     }
     /// Writes what is left of `bound` into one group after another: a group
     /// that ends inside a step leaves the rest of the bound to the next.
@@ -266,28 +269,29 @@ impl exact_game_session::Arrives for Models {
         self.written = 0;
         loop {
             let Some(arrival) = &mut self.arriving else {
-                let Some(group) = self.groups.pop() else {
+                let Some(&(group, _)) = self.groups.next() else {
                     return Ok(true);
                 };
-                let arrival = self.assets.group(&group, bound);
+                let arrival = self.assets.group(group, bound);
                 self.arriving = Some(arrival.map_err(|why| (why, 0))?);
                 continue;
             };
             // A model's record names its pictures, which the arrival then waits for too.
             loop {
                 let wanted: Vec<u64> = arrival.wanted().collect();
-                let given = self.records.iter().filter(|r| wanted.contains(&r.0));
-                let given: Vec<_> = given.collect();
-                for (digest, bytes) in &given {
-                    arrival.record(*digest, bytes.clone())?;
-                }
-                if given.is_empty() {
+                if wanted.is_empty() {
                     break;
                 }
-            }
-            if arrival.wanted().next().is_some() {
-                // A record not given, or a model's pictures it named: the host gives them.
-                return Ok(false);
+                let mut supplied = false;
+                for (digest, bytes) in &self.records {
+                    if wanted.contains(digest) {
+                        arrival.record(*digest, bytes.clone())?;
+                        supplied = true;
+                    }
+                }
+                if !supplied {
+                    return Ok(false);
+                }
             }
             arrival.bound(bound.saturating_sub(self.written * u32::from(!fresh)));
             let done = arrival.step(renderer).map_err(|why| (why, 0))?;
