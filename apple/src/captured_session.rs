@@ -76,12 +76,11 @@ macro_rules! core_entries {
             (*raw.cast::<$crate::captured_session::Session<$engine>>()).run()
         }
         /// # Safety
-        /// This archive shares the plain CoreEngine session. Its receiver
-        /// must not reenter the session during the drain.
+        /// Session is live and exclusive. The receiver must not reenter it.
         #[cfg(not(exact_apple_canvas))]
         #[export_name = concat!($prefix, "take_haptics")]
         pub unsafe extern "C" fn exact_session_take_haptics(
-            raw: *mut c_void,
+            raw: *mut $crate::captured_session::Session<$engine>,
             context: *mut c_void,
             emit: $crate::HapticEmit,
         ) {

@@ -69,11 +69,7 @@ fn seeded_haptic_commands_drain_once_in_order_without_consuming_other_commands()
     let drain = |session: &mut Session| {
         let mut cues = Vec::<u8>::new();
         unsafe {
-            exact_session_take_haptics(
-                ptr::from_mut(session).cast(),
-                ptr::from_mut(&mut cues).cast(),
-                Some(record),
-            );
+            exact_session_take_haptics(session, ptr::from_mut(&mut cues).cast(), Some(record));
         }
         cues
     };

@@ -635,11 +635,11 @@ pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
 /// context and must not reenter the session.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_take_haptics(
-    raw: *mut c_void,
+    raw: *mut Session,
     context: *mut c_void,
     emit: HapticEmit,
 ) {
-    let (Some(session), Some(emit)) = (raw.cast::<Session>().as_mut(), emit) else {
+    let (Some(session), Some(emit)) = (raw.as_mut(), emit) else {
         return;
     };
     if let Some(loaded) = session.engine.as_mut() {
