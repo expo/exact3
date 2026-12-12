@@ -301,7 +301,7 @@ fn pointer_values(pointer: &Pointer, units: f32) -> (u32, PointerPhase, Vec2, Ve
 }
 ```
 
-On a whole-game device page use `export_devices!(bindings(), motion)` for captured look or `export_devices!(bindings(), pointer)` for look and wheel. Clicking the canvas requests capture. A resume control can call `game.grabPointer()` during its gesture. Use the page option `onPointerLockLost` to show the game's pause control. Grey box uses 0.0025 radians per device unit and 0.03125 radians per tick on I, J, K and L. WASD and the arrows walk relative to the player's heading.
+On a whole-game device page use `export_devices!(bindings(), motion)` for captured look or `export_devices!(bindings(), pointer)` for look and wheel. Clicking the canvas requests capture. A resume control can call `game.grabPointer()` during its gesture. Use the page option `onPointerLockLost` to show the game's pause control. Grey box uses 0.0025 radians per device unit and 0.03125 radians per tick on I, J, K and L. WASD and the arrows walk relative to the player's heading. For simultaneous movement, look and buttons, see [touch controls](web/README.md#simultaneous-touch-controls).
 
 ## 5. What is seen
 

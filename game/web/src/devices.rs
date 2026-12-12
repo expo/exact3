@@ -327,3 +327,20 @@ macro_rules! export_gamepad {
         }
     };
 }
+
+/// Adds the page's virtual controls beside `export_devices!(bindings(), motion)`
+/// or its wheel-enabled `pointer` form.
+#[macro_export]
+macro_rules! export_virtual_controls {
+    () => {
+        $crate::calls! {
+            devices_virtual_motion(s, x: f64, y: f64) -> u32 = $crate::devices::virtual_motion(s, [x, y]);
+        }
+    };
+}
+
+/// Applies host displacement at the same timestamp as its contact.
+pub fn virtual_motion(s: &mut Session, delta: [f64; 2]) -> u32 {
+    let done = admit(s, delta, |sh, d| sh.virtual_motion(d));
+    s.done(done)
+}

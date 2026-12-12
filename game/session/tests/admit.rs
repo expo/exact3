@@ -782,6 +782,60 @@ fn seeded_a_refused_move_dropped_is_refused() {
     );
 }
 
+fn relative_axis(require_capture: bool) -> Vec<(u64, [f32; 2])> {
+    let mut s = session(None);
+    let mut b = bindings();
+    b.bind_axis(Player(0), "look", "PointerMotion", Default::default())
+        .unwrap();
+    s.devices(b).unwrap();
+    s.tape(history).unwrap();
+    let send = |s: &mut Session, delta| {
+        if require_capture {
+            s.device(DeviceEvent::Motion(delta)).unwrap();
+        } else {
+            s.virtual_motion(delta).unwrap();
+        }
+    };
+    send(&mut s, [1., 2.]);
+    s.device(DeviceEvent::Focus(false)).unwrap();
+    send(&mut s, [4., 5.]);
+    s.device(DeviceEvent::Focus(true)).unwrap();
+    s.device(DeviceEvent::Motion([8., 9.])).unwrap();
+    for delta in [[8., -4.], [0.006, -0.006], [-5., 1.], [0.006, -0.006]] {
+        send(&mut s, delta);
+    }
+    s.advance(0).unwrap();
+    s.advance(2).unwrap();
+    s.device(DeviceEvent::PointerLock(true)).unwrap();
+    s.device(DeviceEvent::Motion([9., -5.])).unwrap();
+    send(&mut s, [-8., 7.]);
+    s.advance(2).unwrap();
+    let capsule = untaped(&mut s).unwrap().capsule().unwrap();
+    assert_eq!(replayed(&capsule).unwrap(), s.hash().unwrap());
+    capsule
+        .records()
+        .iter()
+        .flat_map(|r| &r.frames)
+        .flat_map(|f| f.events())
+        .filter_map(|e| match &e.kind {
+            InputKind::Axis(name, value) if name == "look" => Some((e.at.0, *value)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn virtual_motion_records_the_sum_and_reset_without_granting_capture() {
+    let expected = [
+        (0, [3.015625, 3.015625]),
+        (1, [0.; 2]),
+        (2, [1., -2.]),
+        (3, [0.; 2]),
+    ];
+    assert_eq!(relative_axis(false), expected);
+    assert_ne!(relative_axis(true), expected);
+}
+
 fn playback_turn(revive_grant: bool) -> bool {
     let mut s = session(None);
     let mut b = bindings();
@@ -791,12 +845,14 @@ fn playback_turn(revive_grant: bool) -> bool {
     s.device(DeviceEvent::PointerLock(true)).unwrap();
     s.tape(history).unwrap();
     let capsule = untaped(&mut s).unwrap().capsule().unwrap();
+    s.virtual_motion([5., 1.]).unwrap();
     s.tape(|sim| {
         Ok(Box::new(Supplied(
             Supply::new(capsule, sim).map_err(Error::into_fragment)?,
         )))
     })
     .unwrap();
+    s.virtual_motion([7., 0.]).unwrap();
     s.untape();
     if revive_grant {
         s.device(DeviceEvent::PointerLock(true)).unwrap();

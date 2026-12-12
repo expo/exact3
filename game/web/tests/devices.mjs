@@ -16,7 +16,7 @@ export const DEVICE_RULES = [
   /^<?exact_game_session::devices::/,
   // A value of theirs that a page drops is theirs too.
   /^core::ptr::drop_(?:glue|in_place)::<exact_game_(?:input|session::devices)::/,
-  /^<exact_game_session::Session(?:<.*>)?>::(?:devices(?:_with_wheel)?|device(?:_epoch|_bindings)?|rebind(?:_with|_seeded_refusal)?|held|resume|binding_visits|rules(?:_ref)?|stamp|admit|pointer|wants_pointer|wheel_(?:pixels|scaled)|travel|control|ray|settings_bindings)(?:::|$)/,
+  /^<exact_game_session::Session(?:<.*>)?>::(?:devices(?:_with_wheel)?|device(?:_epoch|_bindings)?|rebind(?:_with|_seeded_refusal)?|held|resume|binding_visits|rules(?:_ref)?|stamp|admit|pointer|wants_pointer|virtual_motion|wheel_(?:pixels|scaled)|travel|control|ray|settings_bindings)(?:::|$)/,
 ];
 
 /** Refuses a page whose wasm links any of the device rules. */

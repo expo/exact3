@@ -8,6 +8,11 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[example]]
+name = "virtual_controls"
+crate-type = ["cdylib"]
+test = false
+
 [features]
 screen-hud = ["dep:exact-game-2d"]
 
@@ -45,12 +50,14 @@ exact-game-native-sound = { path = "../../native/sound" }
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dev-dependencies]
 winit = "0.30.13"
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 exact-game-id-pass.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true
 exact-game-mesh-gen.workspace = true
 exact-game-playtest = { path = "../../playtest" }
+
+[dev-dependencies]
 exact-game-replay = { workspace = true }
 exact-gpu-device = { workspace = true }
 
