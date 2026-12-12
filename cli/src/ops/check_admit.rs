@@ -59,6 +59,10 @@ pub(super) fn range_for_refusal_key(
     key: &str,
 ) -> Option<(String, Range)> {
     let sources: BTreeMap<&Path, &str> = ctx.map.compiled_sources().collect();
+    if let Some(site) = key.strip_prefix("host.ios.node.") {
+        let (index, name) = site.split_once(".style.")?;
+        return style_at(ctx, &sources, index.parse().ok()?, style_id_by_key(name)?);
+    }
     first_range_for_key(ctx, &sources, key)
 }
 
@@ -71,9 +75,14 @@ fn first_range_for_key(
         .strip_prefix("style.")
         .or_else(|| key.strip_prefix("value.style."))
     {
-        if let Some(style_id) = style_id_by_key(style_name) {
-            return find_style_site(ctx, sources, style_id);
-        }
+        let style = style_id_by_key(style_name)?;
+        return ctx.plan.nodes.iter().enumerate().find_map(|(idx, node)| {
+            node.bindings
+                .iter()
+                .map(|id| ctx.plan.binding(id))
+                .find(|b| b.kind == BindingKind::Style && b.id == style as u16)?;
+            style_at(ctx, sources, idx, style)
+        });
     }
     if let Some(event_name) = key.strip_prefix("handlers.event.") {
         return find_handler_site(ctx, sources, event_name);
@@ -119,32 +128,17 @@ fn span_to_range(
     Some((display.clone(), Range::in_text(&display, text, start, end)))
 }
 
-fn find_style_site(
+fn style_at(
     ctx: &AdmissionContext<'_>,
     sources: &BTreeMap<&Path, &str>,
+    idx: usize,
     target: StyleId,
 ) -> Option<(String, Range)> {
-    for (idx, node) in ctx.plan.nodes.iter().enumerate() {
-        let has = node
-            .bindings
-            .iter()
-            .map(|id| ctx.plan.binding(id))
-            .any(|b| b.kind == BindingKind::Style && b.id == target as u16);
-        if !has {
-            continue;
-        }
-        if let Some(written) = ctx.map.written_style(idx, target) {
-            if let Some((file, _)) = ctx.map.node(idx) {
-                if let Some(found) = span_to_range(ctx.cwd, sources, file, written.span) {
-                    return Some(found);
-                }
-            }
-        }
-        if let Some((file, (start, _))) = ctx.map.node(idx) {
-            return span_to_range(ctx.cwd, sources, file, start);
-        }
-    }
-    None
+    let (file, (start, _)) = ctx.map.node(idx)?;
+    ctx.map
+        .written_style(idx, target)
+        .and_then(|written| span_to_range(ctx.cwd, sources, file, written.span))
+        .or_else(|| span_to_range(ctx.cwd, sources, file, start))
 }
 
 fn find_computed_style_site(

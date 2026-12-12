@@ -336,6 +336,7 @@ typealias LaunchAppDelegate = UIResponder
 typealias LaunchScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
+func observeLaunchForeground(_ screen: ScreenController) {}
 
 final class FakeKeyboardGuide: UIKeyboardLayoutGuide {
   var overrideFrame: CGRect = .zero

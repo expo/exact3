@@ -34,7 +34,9 @@ pub(crate) fn script(
         events::kinds(plan)
     };
     let hover = kinds.contains(&exact_plan::EventKind::Hover);
-    let retire = if cold { hover } else { plan_hover };
+    let retire = (if cold { hover } else { plan_hover })
+        || kinds.contains(&exact_plan::EventKind::Resize)
+        || kinds.contains(&exact_plan::EventKind::Pointerdown);
     let no_requests =
         plan.fetches.is_empty() && plan.resources.is_empty() && plan.mutations.is_empty();
     if let Some(why) = crate::admission::auth::refusal(plan, census, true) {
@@ -489,6 +491,11 @@ pub(crate) fn script(
         crate::control::admission::writer();
         adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
     }
+    let offsets = crate::projection::props::offsets(plan);
+    if offsets {
+        js.push_str(crate::projection::props::SCROLL_OFFSETS);
+        adopt_site.push_str("scrollOffsets(node,row.attrs);");
+    }
     if focus {
         adopt_site.push_str("rememberFocusRow(node,row);");
     }
@@ -765,6 +772,12 @@ pub(crate) fn script(
     let mut row_hooks = controls.rows(&remove_tree, stable);
     if focus {
         row_hooks.record.push_str("rememberFocusRow(node,row);");
+    }
+    if offsets {
+        row_hooks
+            .attrs
+            .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
+        row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
     }
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;

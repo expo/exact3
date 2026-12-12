@@ -1,4 +1,14 @@
 use super::*;
+use exact_core_data::Failure;
+
+fn members(source: &str) -> Session {
+    let plan = contract::compile(source).unwrap();
+    let size = Constraints::new(20480, 40960);
+    let mut session = boot_selected(&plan, 7, size, "/", 0., crate::DYNAMIC).unwrap();
+    let first = session.take_revision().unwrap();
+    session.acknowledge(first.epoch).unwrap();
+    session
+}
 
 /// One indexed admission and at most the changed value's reader. No settled
 /// value change means zero binding runs and zero publications.
@@ -146,38 +156,25 @@ fn member_deliveries_wake_only_readers_of_changed_family_outputs() {
             r#"component App
   state keys = range({size})
   resource answers = read(id) for id in keys as shape number
+  action narrow
+    keys = [1, 1]
+  action refill
+    keys = [2, 1, 0, 2]
+  action reload
+    refresh answers
   view
     column
       text (match failure(answers) {{ case some(f) => f.message, case none => "" }}) height=24
       text pending(answers).toString() height=24
 "#
         );
-        let plan = contract::compile(&source).unwrap();
-        let mut session = boot_selected(
-            &plan,
-            7,
-            Constraints::new(20480, 40960),
-            "/",
-            0.,
-            crate::DYNAMIC,
-        )
-        .unwrap();
-        let first = session.take_revision().unwrap();
-        session.acknowledge(first.epoch).unwrap();
+        let mut session = members(&source);
         let work = session.take_calls();
         assert_eq!(work.len(), size);
         for (index, answer, expected_runs) in [
             (size / 2, Ok(Value::Number(7.)), 0),
-            (
-                size / 2 + 1,
-                Err(exact_core_data::Failure::new("offline", "lost", "")),
-                1,
-            ),
-            (
-                size / 2 + 2,
-                Err(exact_core_data::Failure::new("timeout", "late", "")),
-                0,
-            ),
+            (size / 2 + 1, Err(Failure::new("offline", "lost", "")), 1),
+            (size / 2 + 2, Err(Failure::new("timeout", "late", "")), 0),
         ] {
             let reads = session.core.door().admission_record_reads();
             let runs = session.state.as_ref().unwrap().evaluations;
@@ -194,6 +191,15 @@ fn member_deliveries_wake_only_readers_of_changed_family_outputs() {
             }
             println!("{size} members, row {index}, {admissions} ticket read, {runs} binding runs");
         }
+        session.action(ActionsId(0), &[]).unwrap();
+        assert_eq!(session.take_cancelled().len(), size - 4);
+        assert!(session.take_calls().is_empty());
+        session.action(ActionsId(1), &[]).unwrap();
+        assert_eq!(session.take_calls().len(), 2);
+        session.action(ActionsId(2), &[]).unwrap();
+        let expected = [2., 1., 0.].map(|id| Value::list(vec![Value::Number(id)]).to_bytes());
+        let calls = session.take_calls();
+        assert!(calls.iter().map(|c| &c.call.args).eq(&expected));
     }
 }
 
@@ -213,25 +219,14 @@ fn one_member_reply_renders_only_its_indexed_row() {
             let source = format!(
                 "component App\n  state keys = range({size})\n  resource answers = read(id) for id in keys as shape number\n  view\n    column\n      for answer, i in {subject} key=i\n        text answer.toString() height=24\n"
             );
-            let plan = contract::compile(&source).unwrap();
-            let mut session = boot_selected(
-                &plan,
-                7,
-                Constraints::new(20480, 40960),
-                "/",
-                0.,
-                crate::DYNAMIC,
-            )
-            .unwrap();
-            let first = session.take_revision().unwrap();
-            session.acknowledge(first.epoch).unwrap();
+            let mut session = members(&source);
             let work = session.take_calls();
             assert_eq!(work.len(), size);
             for (index, answer, changed) in [
                 (size / 2, Ok(Value::Number(7.)), true),
                 (
                     size / 2 + 1,
-                    Err(exact_core_data::Failure::new("offline", "lost", "")),
+                    Err(Failure::new("offline", "lost", "")),
                     false,
                 ),
             ] {

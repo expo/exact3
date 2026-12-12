@@ -21,11 +21,12 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
         &mut Default::default(),
     ))
 }
-struct RawCell {
+#[derive(Clone)]
+struct RawCell<'a> {
     source: core::ops::Range<usize>,
     ch: char,
     style: usize,
-    kind: ItemKind,
+    kind: &'a ItemKind,
 }
 
 /// `phase_one`, reading past out-of-flow places when `places` is set: a
@@ -37,8 +38,7 @@ pub(crate) async fn collapsed(
     boxes: bool,
     work: &mut crate::work::Work,
 ) -> Flow {
-    // Fast single-pass path for plain single-item text with no collapsible runs
-    // or line-ending normalization (avoids temporary `RawCell` and `map` vectors).
+    // Plain text without collapsible runs or line endings needs no scratch cells.
     if !work.can_wait_for_shaping {
         let mut iter = items.iter();
         if let (Some(first), None) = (iter.next(), iter.next()) {
@@ -74,6 +74,7 @@ pub(crate) async fn collapsed(
     let mut last_text = None;
     let mut open = None;
     let mut decorated_root = None;
+    let empty = [false, true].map(|decorated| ItemKind::EmptyInline { decorated });
     for item in items.iter() {
         charge!(work);
         if item.bytes.is_empty() {
@@ -94,14 +95,14 @@ pub(crate) async fn collapsed(
                 if boxes
                     && at < raw.len()
                     && before.is_none_or(|i: usize| {
-                        blank(&raw[i]) || raw[i].kind == ItemKind::ForcedBreak
+                        blank(&raw[i]) || *raw[i].kind == ItemKind::ForcedBreak
                     })
                     && raw[at..].iter().all(blank)
                 {
                     raw.truncate(at + 1);
                     let cell = &mut raw[at];
                     cell.ch = '\u{2060}';
-                    cell.kind = ItemKind::EmptyInline { decorated };
+                    cell.kind = &empty[usize::from(decorated)];
                     cell.source.end = item.source.end;
                     last_text = before;
                 }
@@ -131,24 +132,26 @@ pub(crate) async fn collapsed(
             raw.push(RawCell {
                 ch,
                 source,
-                kind: item.kind.clone(),
+                kind: &item.kind,
                 style: item.style,
             });
         }
     }
     let mut flow = Flow::with_capacity(items.text().len(), raw.len());
-    let mut map = crate::work::filled(work, 0, raw.len() + 1).await;
+    let mut edges = edges.into_iter().peekable();
     let mut adjacent_space = false;
     let mut i = 0;
-    while i < raw.len() {
-        charge!(work);
-        let start = i;
-        let mut c = RawCell {
-            source: raw[i].source.clone(),
-            ch: raw[i].ch,
-            style: raw[i].style,
-            kind: raw[i].kind.clone(),
+    loop {
+        // Edges inside a collapsed run follow the first space kept from it.
+        while let Some((_, mut edge)) = edges.next_if(|(at, _)| *at <= i) {
+            charge!(work);
+            edge.bytes = flow.text.len()..flow.text.len();
+            flow.edges.push(edge);
+        }
+        let Some(mut c) = raw.get(i).cloned() else {
+            break;
         };
+        charge!(work);
         let mode = styles[c.style].white_space;
         i += 1;
         if c.ch == '\r' && raw.get(i).is_some_and(|v| v.ch == '\n') {
@@ -201,7 +204,7 @@ pub(crate) async fn collapsed(
                             && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
                 }
                 c.ch = ' ';
-                c.kind = ItemKind::Text;
+                c.kind = &ItemKind::Text;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
@@ -211,10 +214,6 @@ pub(crate) async fn collapsed(
                 }
             }
         }
-        // The first of a run of collapsed spaces is the one kept: a box
-        // that opens or closes among the spaces after it does so after the
-        // kept space.
-        map[start] = flow.text.len();
         if emit {
             if matches!(c.kind, ItemKind::EmptyInline { .. }) && !c.source.is_empty() {
                 adjacent_space = true;
@@ -225,15 +224,8 @@ pub(crate) async fn collapsed(
             {
                 adjacent_space = c.ch == ' ' && collapses(mode);
             }
-            flow.push_raw(c.ch, c.source, c.style, c.kind);
+            flow.push_raw(c.ch, c.source, c.style, c.kind.clone());
         }
-        map[start + 1..i].fill(flow.text.len());
-    }
-    map[raw.len()] = flow.text.len();
-    for (index, mut edge) in edges {
-        charge!(work);
-        edge.bytes = map[index]..map[index];
-        flow.edges.push(edge)
     }
     flow.finish_indices();
     flow
@@ -343,4 +335,9 @@ pub fn collapse_normal(text: &str) -> alloc::borrow::Cow<'_, str> {
         }
     }
     alloc::borrow::Cow::Owned(out)
+}
+
+#[test]
+fn collapse_scratch_borrows_the_inline_payload() {
+    assert!(size_of::<RawCell>() <= 5 * size_of::<usize>());
 }

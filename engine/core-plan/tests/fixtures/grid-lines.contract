@@ -1,0 +1,11 @@
+component App:
+  state right = false
+  action move:
+    right = !right
+  view:
+    view:
+      view display="grid" grid-template-columns="100px 100px 20px" width=220 height=60:
+        view grid-column=-2 grid-row=1 height=30
+        view grid-column=-2 grid-row=2 height=30
+        view grid-column=(right ? 2 : 1) grid-row=(right ? 2 : 1) width=60 height=20
+      button "Move" press=move testId="apply"

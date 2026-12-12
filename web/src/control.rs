@@ -458,6 +458,14 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 }
 
 impl Hooks {
+    fn write_value(&self) -> &'static str {
+        match (self.text_writer, self.range) {
+            (false, _) => "n.value=n.model;",
+            (true, false) => "writeTextarea(n,n.model);",
+            (true, true) => "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);",
+        }
+    }
+
     /// The hooks a page's fields select. `plan` is the authored plan, `lowered` the one the
     /// emitter writes rows from (the same plan when nothing was lowered), and `fragment` whether
     /// the publication is a fragment a host embeds.
@@ -685,15 +693,7 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.text_writer {
-            if self.range {
-                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
-            } else {
-                "writeTextarea(n,n.model);"
-            }
-        } else {
-            "n.value=n.model;"
-        };
+        let write_value = self.write_value();
         let readonly_adopt = self.routed && self.text_rows && !self.text && !self.editable;
         let force = match (self.text_rows, self.range) {
             (true, _) if readonly_adopt => "write||",

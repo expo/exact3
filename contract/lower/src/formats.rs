@@ -97,8 +97,7 @@ fn locales() -> &'static Locales {
 /// The listed locale a table's tag formats as: RFC 4647 lookup without
 /// case (`de-CH-x`, `de-CH`, `de`), as a table is chosen for a viewer.
 fn lookup(tag: &str) -> Option<&'static str> {
-    let tag = tag.split("-u-").next().unwrap_or(tag);
-    let mut tag = tag;
+    let mut tag = tag.split("-u-").next().unwrap_or(tag);
     loop {
         if let Some(name) = locales().keys().find(|l| l.eq_ignore_ascii_case(tag)) {
             return Some(name);
@@ -110,13 +109,11 @@ fn lookup(tag: &str) -> Option<&'static str> {
 /// A listed locale's fields, its parents' (the tag less its last subtag)
 /// under its own; a list of the parent's length is patched by index.
 fn fields(name: &str) -> serde_json::Map<String, serde_json::Value> {
-    let mut merged = match name.rfind('-') {
-        Some(at) => match lookup(&name[..at]) {
-            Some(parent) => fields(parent),
-            None => serde_json::Map::new(),
-        },
-        None => serde_json::Map::new(),
-    };
+    let mut merged = name
+        .rsplit_once('-')
+        .and_then(|(parent, _)| lookup(parent))
+        .map(fields)
+        .unwrap_or_default();
     for (key, value) in &locales()[name] {
         match (merged.get_mut(key), value) {
             (Some(serde_json::Value::Array(items)), serde_json::Value::Object(patch)) => {
@@ -167,7 +164,13 @@ pub fn record(tag: &str) -> String {
 /// otherwise than `en`, which the runner's own `en-US` forms print
 /// (LLP 1054.000.003 D6); `None` when none does.
 pub fn records<'a>(tables: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
-    let en = record("en");
     let all: Vec<String> = tables.into_iter().map(record).collect();
+    all.first()?;
+    let en = record("en");
     all.iter().any(|r| *r != en).then_some(all)
+}
+
+#[test]
+fn no_tables_need_no_format_data() {
+    assert_eq!(records([]), None);
 }

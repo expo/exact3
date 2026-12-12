@@ -137,6 +137,7 @@ async function htmlUsesClipboardItem(mod) {
 
 describe("@exact/clipboard web sanitizers", () => {
   test("answer every shared vector exactly as the Rust sanitizer does", () => {
+    expect(crc32Ieee(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
     expect(VECTORS.html.length).toBeGreaterThanOrEqual(30);
     expect(VECTORS.png.length).toBeGreaterThanOrEqual(13);
     expect(vectorMismatches(VECTORS, clipboardModule)).toEqual([]);

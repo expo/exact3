@@ -354,11 +354,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             // Reopening a checkpoint resets its presentation and preserves its identity.
             .filter_map(|(at, record)| record.call().map(|op| (at, op)))
             .fold(at, |d, op| crate::digest(d, format!("{op:?}").as_bytes()));
-        let boards = self.between[..cursor]
+        (moved + self.boards(cursor), digest)
+    }
+
+    fn boards(&self, cursor: usize) -> u64 {
+        self.between[..cursor]
             .iter()
             .filter(|(_, record)| matches!(record.call(), Some(Op::Studio { .. })))
-            .count();
-        (moved + boards as u64, digest)
+            .count() as u64
     }
 
     pub fn handle(&mut self, op: Op) -> Result<Answer, Refused> {
@@ -898,10 +901,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
     /// Replace the engine with a fresh one replayed to checkpoint `id`.
     fn reopen(&mut self, id: &str) -> Result<Answer, Refused> {
-        let message = format!("no checkpoint {id} on this session's journal");
-        let (n, cursor, selected) = self
-            .located_selection(id)
-            .ok_or(Refused::new(Code::UnknownCheckpoint, message))?;
+        let (n, cursor, selected) = self.located(id)?;
         let result = self.restored(n, cursor, Some(id))?;
         self.selection.truncate(selected);
         Ok(result)
@@ -1010,19 +1010,27 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// The journal's turns and between-turn calls checkpoint `id` names, if it is on it.
-    fn located(&self, id: &str) -> Option<(usize, usize)> {
-        self.located_selection(id).map(|(n, cursor, _)| (n, cursor))
+    fn located(&self, id: &str) -> Result<(usize, usize, usize), Refused> {
+        self.located_selection(id).ok_or_else(|| {
+            let message = format!("no checkpoint {id} on this session's journal");
+            Refused::new(Code::UnknownCheckpoint, message)
+        })
     }
 
     fn located_selection(&self, id: &str) -> Option<(usize, usize, usize)> {
         let (count, _) = api::parse_checkpoint(id)?;
-        (0..self.digests.len()).find_map(|n| {
+        // Only board operations and selections add to the moved turn count.
+        // Refusals can share that count, so keep every matching prefix.
+        let extra = self.boards(self.between.len()) + self.selection.len() as u64;
+        let first = self
+            .digests
+            .partition_point(|&(moved, _)| moved < count.saturating_sub(extra));
+        let end = self.digests.partition_point(|&(moved, _)| moved <= count);
+        (first..end).find_map(|n| {
             // Presentation resets preserve the checkpoint id. Include the latest
             // matching reset so replay can reproduce turns before the next take.
-            (0..=self.between.len()).rev().find_map(|cursor| {
-                if !self.between[..cursor].iter().all(|(at, _)| *at <= n) {
-                    return None;
-                }
+            let last = self.between.partition_point(|(at, _)| *at <= n);
+            (0..=last).rev().find_map(|cursor| {
                 let base = self.checkpoint_parts(n, cursor);
                 let selected = usize::try_from(count.checked_sub(base.0)?).ok()?;
                 (self.selection.includes((n, cursor), selected)

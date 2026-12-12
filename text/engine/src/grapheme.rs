@@ -63,30 +63,22 @@ pub(crate) async fn boundary_steps(
     let bytes = text.as_bytes();
     if bytes.is_ascii() {
         let mut bounds = Vec::with_capacity(bytes.len() + 1);
-        let mut state = GraphemeState::default();
-        let mut i = 0;
-        while i < bytes.len() {
-            let end = (i + 256).min(bytes.len());
-            let chunk = &bytes[i..end];
+        for (n, chunk) in bytes.chunks(256).enumerate() {
             if work.due_chunk(chunk.len()) {
                 crate::work::checkpoint().await;
             }
-            if state.previous != Some(G::Prepend)
-                && chunk.iter().all(|&b| (0x20..=0x7E).contains(&b))
-            {
-                bounds.extend(i..end);
-                state = GraphemeState {
-                    previous: Some(G::Other),
-                    ..GraphemeState::default()
-                };
-            } else {
-                for (off, &b) in chunk.iter().enumerate() {
-                    if state.advance(b as char) {
-                        bounds.push(i + off);
-                    }
+            // CRLF is the only ASCII pair without a boundary, even across chunks.
+            let mut next = n * 256;
+            let end = next + chunk.len();
+            let from = next.saturating_sub(1);
+            for (offset, _) in text[from..end].match_indices('\r') {
+                let lf = from + offset + 1;
+                if lf < end && bytes[lf] == b'\n' {
+                    bounds.extend(next..lf);
+                    next = lf + 1;
                 }
             }
-            i = end;
+            bounds.extend(next..end);
         }
         bounds.push(bytes.len());
         return bounds;
@@ -106,6 +98,13 @@ pub(crate) async fn boundary_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ascii_controls_across_chunks() {
+        let text = "x".repeat(255) + "\r\n\r\t\n\r\n";
+        let expected: Vec<_> = (0..=text.len()).filter(|&i| i != 256 && i != 261).collect();
+        assert_eq!(boundaries(&text), expected);
+    }
 
     #[test]
     fn printable_ascii_matches_unicode_grapheme_tables() {

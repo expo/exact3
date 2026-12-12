@@ -53,6 +53,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         ),
         12 => V::Keyword(short(input)?),
         14 => V::NamedFont(short(input)?),
+        28 => V::CappedFont(short(input)?, u32::from_le_bytes(bytes(input)?)),
         15 => V::HeadingWeight,
         18 => V::ColorRole(byte(input)?),
         19 => V::ColorPair([
@@ -143,16 +144,15 @@ fn read_rule(input: &mut &[u8]) -> Result<StyleRule, CoreFault> {
 }
 fn write_value(out: &mut Vec<u8>, value: StyleValue) {
     use StyleValue as V;
+    let mut word = |tag, bits: u32| {
+        out.push(tag);
+        out.extend_from_slice(&bits.to_le_bytes());
+    };
     match value {
-        V::Length(x) | V::Percent(x) => {
-            out.push(if matches!(value, V::Length(_)) { 1 } else { 2 });
-            out.extend_from_slice(&x.to_le_bytes());
-        }
+        V::Length(x) => word(1, x as u32),
+        V::Percent(x) => word(2, x as u32),
         V::Auto => out.push(3),
-        V::Color(x) => {
-            out.push(4);
-            out.extend_from_slice(&x.to_le_bytes());
-        }
+        V::Color(x) => word(4, x),
         V::Display(d) => out.extend_from_slice(&[5, d as u8]),
         V::FlexDirection(d) => out.extend_from_slice(&[6, d as u8]),
         V::Align(a) => out.extend_from_slice(&[7, a as u8]),
@@ -165,6 +165,11 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.push(14);
             out.extend_from_slice(&id.to_le_bytes());
         }
+        V::CappedFont(id, bits) => {
+            out.push(28);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
         V::HeadingWeight => out.push(15),
         V::ColorRole(id) => out.extend_from_slice(&[18, id]),
         V::ColorPair([light, dark]) => {
@@ -172,26 +177,15 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&light.to_le_bytes());
             out.extend_from_slice(&dark.to_le_bytes());
         }
-        V::Em(bits) | V::Points(bits) => {
-            out.push(if matches!(value, V::Em(_)) { 16 } else { 17 });
-            out.extend_from_slice(&bits.to_le_bytes());
-        }
+        V::Em(bits) => word(16, bits),
+        V::Points(bits) => word(17, bits),
         V::Inset(inset) => {
             out.extend_from_slice(&[22, inset.edge]);
             out.extend_from_slice(&inset.adjustment.to_le_bytes());
         }
-        V::GridColumns(id) | V::Integer(id) => {
-            out.push(if matches!(value, V::GridColumns(_)) {
-                20
-            } else {
-                21
-            });
-            out.extend_from_slice(&id.to_le_bytes());
-        }
-        V::Factor(bits) => {
-            out.push(13);
-            out.extend_from_slice(&bits.to_le_bytes());
-        }
+        V::GridColumns(id) => word(20, id),
+        V::Integer(id) => word(21, id),
+        V::Factor(bits) => word(13, bits),
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());
@@ -202,14 +196,8 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&w.to_le_bytes());
             out.extend_from_slice(&h.to_le_bytes());
         }
-        V::Math(id) => {
-            out.push(25);
-            out.extend_from_slice(&id.to_le_bytes());
-        }
-        V::Rem(bits) => {
-            out.push(26);
-            out.extend_from_slice(&bits.to_le_bytes());
-        }
+        V::Math(id) => word(25, id),
+        V::Rem(bits) => word(26, bits),
         V::GridPlacement([a, b]) => {
             out.push(27);
             out.extend_from_slice(&a.to_le_bytes());

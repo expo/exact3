@@ -55,7 +55,7 @@ fn record_html(app: &Path, file: &str, name: &str, development: bool) {
 
 fn constant(value: &str) -> String {
     format!(
-        "component Shadow\n  view\n    button box-shadow=\"{value}\" testId=\"shadow\"\n      text \"Shadow\"\n"
+        "component Shadow:\n  view:\n    button box-shadow=\"{value}\" testId=\"shadow\":\n      text \"Shadow\"\n"
     )
 }
 const DEAD_SHADOW: &str = r#"component Shadow
@@ -326,15 +326,16 @@ fn two_build_routes_publish_the_same_local_shadow_region() {
     }
     let reads_router = source.replace("text \"Change shadow\"", "text top(nav).name");
     let (temp, result) = publish("reads-router", &reads_router, false);
-    assert!(!temp.path().join("site").exists());
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|d| d.message == "mutation routes"),
-        "{:?}",
-        result.findings
-    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    // A route read is stateful. Each literal route must publish its own name.
+    for (file, name) in [("index.html", "home"), ("other/index.html", "other")] {
+        let html = fs::read_to_string(temp.path().join("site").join(file)).unwrap();
+        assert!(
+            html.contains(&format!(">{name}<")),
+            "{file} did not show {name}"
+        );
+        assert!(html.contains("box-shadow:"), "{file} lost its shadow");
+    }
 }
 #[test]
 fn shadow_runner_values() {
@@ -379,12 +380,34 @@ fn shadow_runner_values() {
 }
 
 #[test]
-fn shadow_inset_is_refused_by_name() {
-    refused_shadow("inset 0px 2px 4px #555555", "inset");
-}
-#[test]
-fn shadow_lists_are_refused_by_name() {
-    refused_shadow("0px 2px #555555, 1px 2px #aaaaaa", "more than one shadow");
+fn shadow_layers_keep_order_alpha_and_inset() {
+    let live = SOURCE
+        .replace(FIRST, "0 0 0 1px #fff, 0 4px 18px #0008")
+        .replace(
+            "3px -1px 4px 2px light-dark(#224466, #aaccee)",
+            "inset 0 0 0 1px #fff",
+        );
+    for development in [false, true] {
+        let (_dir, result) = publish("live-layers", &live, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    }
+    for (value, css) in [
+        (
+            "0 0 0 1px #fff, 0 4px 18px #0008",
+            "0px 0px 0px 1px #ffffffff, 0px 4px 18px 0px #00000088",
+        ),
+        ("inset 0 0 0 1px #fff", "inset 0px 0px 0px 1px #ffffffff"),
+    ] {
+        for development in [false, true] {
+            let (dir, result) = publish("layers", &constant(value), development);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let html = fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+            assert!(html.contains(&format!("box-shadow:{css};")), "{html}");
+            if !development {
+                assert!(!html.contains("<script"));
+            }
+        }
+    }
 }
 #[test]
 fn shadow_non_numeric_lengths_are_refused() {
@@ -422,21 +445,6 @@ fn shadow_non_numeric_lengths_are_refused() {
     }
 }
 
-fn refused_shadow(value: &str, reason: &str) {
-    for development in [false, true] {
-        let (temp, result) = publish("refused", &constant(value), development);
-        assert_ne!(result.exit_code, 0);
-        assert!(
-            !temp.path().join("site").exists(),
-            "refusal publishes nothing"
-        );
-        assert!(
-            format!("{:?}", result.findings).contains(reason),
-            "{:?}",
-            result.findings
-        );
-    }
-}
 #[test]
 fn backdrop_filter_publishes_in_both_profiles() {
     let source = constant(FIRST)
@@ -473,7 +481,7 @@ fn shadow_does_not_admit_other_paint_shapes() {
 fn shadow_cost_publications() {
     for size in [8, 64] {
         let source = format!(
-            "component Shadow\n  state changed = false\n  action change\n    changed = not changed\n  view\n    column\n      button box-shadow=(changed ? \"3px -1px 4px 2px light-dark(#224466, #aaccee)\" : \"{FIRST}\") press=change testId=\"shadow\"\n        text \"Change shadow\"\n      for value in range({size}) key=value\n        text \"Retained\" testId=\"retained\"\n"
+            "component Shadow\n  state changed = false\n  action change\n    changed = !changed\n  view\n    column\n      button box-shadow=(changed ? \"3px -1px 4px 2px light-dark(#224466, #aaccee)\" : \"{FIRST}\") press=change testId=\"shadow\"\n        text \"Change shadow\"\n      for value in range({size}) key=value\n        text \"Retained\" testId=\"retained\"\n"
         );
         for development in [false, true] {
             let (_, result) = publish(&format!("rows-{size}"), &source, development);

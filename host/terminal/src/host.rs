@@ -694,14 +694,6 @@ where
         }
     }
 
-    fn snapshot_roots(&self) -> Vec<u32> {
-        self.snapshot
-            .all_reading_order()
-            .into_iter()
-            .filter(|&n| self.snapshot.parent(n).is_none())
-            .collect()
-    }
-
     /// Stage the current frame without activating its hit map yet.
     pub fn stage_frame(&self) -> Painted {
         self.stage_slice(0, self.rows, true)
@@ -709,7 +701,6 @@ where
 
     /// Stage document rows `top..top + rows` into a `cols × rows` cell grid.
     pub fn stage_slice(&self, top: usize, rows: usize, include_modals: bool) -> Painted {
-        let roots = self.snapshot_roots();
         let ctx = PaintContext {
             snapshot: &self.snapshot,
             companion: &self.companion,
@@ -727,7 +718,8 @@ where
             #[cfg(feature = "kernel-override")]
             raster_override: self.raster_override.as_deref(),
         };
-        paint(&ctx, &roots, self.cols, rows.max(1), top, include_modals)
+        let roots = self.snapshot.roots();
+        paint(&ctx, roots, self.cols, rows.max(1), top, include_modals)
     }
 
     /// Find the mounted `role="log"` transcript container (if any).
@@ -799,7 +791,7 @@ where
             }
         }
         let mut max_bottom = 0usize;
-        for root in self.snapshot_roots() {
+        for &root in self.snapshot.roots() {
             walk(&self.snapshot, &self.companion, root, &mut max_bottom);
         }
         max_bottom.max(1)
@@ -921,12 +913,12 @@ where
                 .find(|(_, m)| m.id.as_deref() == Some(modal_id.as_str()))
                 .map(|(&nid, _)| nid)
         });
-        let roots: Vec<u32> = match modal_root {
-            Some(m) => vec![m],
-            None => self.snapshot_roots(),
+        let roots = match &modal_root {
+            Some(m) => std::slice::from_ref(m),
+            None => self.snapshot.roots(),
         };
         let mut out = Vec::new();
-        for r in roots {
+        for &r in roots {
             self.collect_focusable(r, modal_root.is_some(), &mut out);
         }
         out

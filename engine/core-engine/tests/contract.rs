@@ -158,6 +158,42 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 }
 
 #[test]
+fn display_includes_distinguishes_substrings_from_list_members() {
+    use exact_engine_api::Event;
+    let plan = contract::compile(
+        r#"component App:
+  state filter = "friends"
+  state tags = ["friend", "work"]
+  action toggle:
+    filter = (filter == "friends" ? "work" : "friends")
+  view:
+    column:
+      view height=24 display=(filter.includes("friend") ? "flex" : "none")
+      view height=36 display=(tags.includes(filter) ? "flex" : "none")
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, y| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let button = root.children[2];
+        assert_eq!(scene.item(button).unwrap().node.y, y);
+        button
+    };
+    let node = check(&mut engine, 24.);
+    for y in [36., 24.] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(check(&mut engine, y), node);
+    }
+}
+
+#[test]
 fn host_cold_route_refusal_keeps_the_session_unopened() {
     let source = "routes nav\n  tab home \"/\"\n    post \"/p/:id\"\n\ncomponent App\n  view\n    text \"home\"\n";
     let plan = contract::compile(source).unwrap();
@@ -230,6 +266,46 @@ fn host_bounded_input_drains_in_order_without_effects() {
     assert_eq!(engine.armed_deadline(), None);
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
+}
+
+#[test]
+fn display_empty_guards_reflow_search_and_results_independently() {
+    use exact_engine_api::Event;
+
+    let plan = contract::compile(
+        r#"component App:
+  state query = "   "
+  state items = ["one"]
+  action edit:
+    query = (query == "   " ? "train" : "   ")
+  action refill:
+    items = (items.isEmpty() ? ["one"] : [])
+  view:
+    column:
+      view height=24 display=(query.trim().isEmpty() ? "flex" : "none")
+      view height=40 display=(items.isEmpty() ? "flex" : "none")
+      button "Edit" press=edit
+      button "Refill" press=refill
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, y| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let edit = root.children[2];
+        assert_eq!(scene.item(edit).unwrap().node.y, y);
+        (edit, root.children[3])
+    };
+    let (edit, refill) = check(&mut engine, 24.);
+    for (node, y) in [(edit, 0.), (refill, 40.), (edit, 64.), (refill, 24.)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(check(&mut engine, y), (edit, refill));
+    }
 }
 
 #[test]
@@ -313,6 +389,65 @@ fn a_receipt_another_construction_issued_is_refused() {
     assert_eq!(second.refuse(from_first), Verdict::StaleGeneration);
     assert_eq!(second.acknowledge(from_second), Verdict::Accepted);
     assert_eq!(first.acknowledge(from_first), Verdict::Accepted);
+}
+
+#[test]
+fn zero_list_padding_preserves_row_width_and_scroll_extent_in_a_flex_row() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    let plan = contract::compile(
+        r#"component App:
+  state padded = false
+  action toggle:
+    padded = !padded
+  view:
+    row:
+      list listStyle="none" width=120 height=48 box-sizing="border-box" padding-left=(padded ? "4px" : "0%") padding-right=(padded ? "8px" : "0%") overflow-y="auto":
+        for i in range(4) key=i:
+          view height=24
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, x, width| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let list = scene.item(root.children[0]).unwrap();
+        let toggle = scene.item(root.children[1]).unwrap();
+        assert_eq!((list.node.width, toggle.node.x), (120., 120.));
+        assert_eq!(list.children.len(), 4);
+        for &id in list.children.iter() {
+            let row = &scene.item(id).unwrap().node;
+            assert_eq!((row.x, row.width), (x, width));
+        }
+        let end = Event::Scroll {
+            node: list.node.node,
+            motion: ScrollMotion::End,
+            position: None,
+        };
+        assert_eq!(engine.post(end), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let Cause::Event(Event::Scroll {
+            position: Some(pos),
+            ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        assert_eq!((pos.offset, pos.maximum), (48., 48.));
+        toggle.node.node
+    };
+    check(&mut engine, 0., 120.);
+    assert_eq!(engine.resize(sample(237.)), Verdict::Accepted);
+    let node = check(&mut engine, 0., 120.);
+    for (x, width) in [(4., 108.), (0., 120.)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        check(&mut engine, x, width);
+    }
 }
 
 #[test]
@@ -584,4 +719,88 @@ fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
     );
     // The next timer remains resumable after the bounded chunk.
     assert_eq!(engine.deadline().unwrap().at_ms, 40_970.);
+}
+
+#[test]
+fn numeric_grid_lines_keep_the_solver_track_limit() {
+    let line = exact_core::layout_seam::GRID_TRACK_LIMIT + 1;
+    for value in [format!(r#""{line}""#), line.to_string()] {
+        let source = format!("component App\n  view\n    view display=\"grid\"\n      view grid-column={value} height=1\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        let refusal = engine.open("/").unwrap_err();
+        assert_eq!(refusal.detail, "layout.grid-track-limit");
+    }
+}
+
+#[test]
+fn numeric_grid_lines_move_a_tile_across_both_axes() {
+    use exact_engine_api::Event;
+    let source = include_str!("../../core-plan/tests/fixtures/grid-lines.contract");
+    let quoted = source
+        .replace("grid-column=-2", r#"grid-column="-2""#)
+        .replace("grid-row=1", r#"grid-row="1""#)
+        .replace("grid-row=2", r#"grid-row="2""#)
+        .replace("right ? 2 : 1", r#"right ? "2" : "1""#);
+    for input in [quoted.as_str(), source] {
+        let plan = contract::compile(input).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (turn, position) in [(0., 0.), (100., 30.), (0., 0.)].into_iter().enumerate() {
+            if turn > 0 {
+                let root = scene.item(scene.tables().roots[0]).unwrap();
+                let node = root.children[1];
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let grid = scene.item(root.children[0]).unwrap();
+            for (id, y) in grid.children.iter().zip([0., 30.]) {
+                let anchor = scene.item(*id).unwrap();
+                assert_eq!((anchor.node.x, anchor.node.y), (200., y));
+            }
+            let tile = scene.item(grid.children[2]).unwrap();
+            assert_eq!((tile.node.x, tile.node.y), position);
+            assert_eq!((tile.node.width, tile.node.height), (60., 20.));
+        }
+    }
+}
+
+#[test]
+fn native_button_sizing_follows_the_label_from_open() {
+    let plan = contract::compile(
+        r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    row:
+      button press=save testId="save":
+        text (saved ? "OK" : "Save Changes to Workspace")
+"#,
+    )
+    .unwrap();
+    for enabled in [false, true] {
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.set_native_button_sizing(enabled);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.tables().roots[0];
+        let button = scene.item(root).unwrap().children[0];
+        let before = scene.item(button).unwrap().node.width;
+        engine.post(exact_engine_api::Event::Press { node: button });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        received(&mut engine, &mut scene);
+        let after = scene.item(button).unwrap().node.width;
+        if enabled {
+            assert!(before > 160. && after < before, "{before} -> {after}");
+        } else {
+            assert_eq!((before, after), (64., 64.));
+        }
+    }
 }

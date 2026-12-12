@@ -539,9 +539,11 @@ final class Snapshot {
 
     var all: [UInt32] { orderList }
     var order: [UInt32] { orderList }
+    var hasModal: Bool { rolesMap.values.contains { $0.access?.modal == true } }
     func node(_ id: UInt32) -> ExactSceneNode? { nodesMap[id] }
     func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
     func children(_ id: UInt32) -> [UInt32] { childrenMap[id] ?? [] }
+    func place(_ id: UInt32) -> Int? { orderList.firstIndex(of: id) }
     func role(_ id: UInt32) -> SceneRole { rolesMap[id] ?? .none }
     func name(_ id: UInt32) -> String { namesMap[id] ?? "" }
     func text(_ id: UInt32) -> String { textsMap[id] ?? "" }
@@ -582,6 +584,8 @@ final class SessionView: UIView {
     var views: [UInt32: UIView] = [:]
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
     var presentedStates: [UInt32: UInt32] = [:]
+    var containerAccess = Set<ObjectIdentifier>()
+    var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
     var openModal: UInt32?
     var announcements: [[String: Any]] = []
     var testIdentifiers = TestIdentifiers()

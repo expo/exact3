@@ -48,6 +48,7 @@ fn parts() -> exact_toolchain::Result<()> {
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok())
         .filter(|(_, r)| {
             ["open", "studio declare", "verify", "dev", "build"].contains(&r.verb)
+                && (r.verb != "build" || !r.flag("plan"))
                 && r.cwd.join("app.contract").is_file()
         });
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") else {
@@ -63,7 +64,7 @@ fn parts() -> exact_toolchain::Result<()> {
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
             (r.verb == "dev" && r.host != Some("macos"))
-                || (r.verb == "build" && matches!(r.host, None | Some("web")) && !r.flag("plan"))
+                || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild
     } else if opening.is_some_and(|(_, r)| r.host == Some("web")) {

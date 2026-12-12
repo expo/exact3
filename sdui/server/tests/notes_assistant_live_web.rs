@@ -123,17 +123,14 @@ fn hello_build_emits_zero_sdui_bytes_and_notes_assistant_runs_live_in_chromium()
     };
     let digest = manifest.envelope_digest();
 
-    let mut sb1 = ScreenBuilder::new("notes-assistant-feed", "Assistant Feed", digest);
-    let r1 = sb1.column(u16::MAX);
-    let isl1 = sb1.island(r1, "NoteComposer", "header", None);
-    let _t1 = sb1.text(isl1, "Recent Notes v1");
-    let (_, x3rs_v1) = sb1.encode_skeleton(1);
-
-    let mut sb2 = ScreenBuilder::new("notes-assistant-feed", "Assistant Feed", digest);
-    let r2 = sb2.column(u16::MAX);
-    let isl2 = sb2.island(r2, "NoteComposer", "header", None);
-    let _t2 = sb2.text(isl2, "Recent Notes v2");
-    let (_, x3rs_v2) = sb2.encode_skeleton(2);
+    let [x3rs_v1, x3rs_v2] = [1, 2].map(|version| {
+        let mut screen = ScreenBuilder::new("notes-assistant-feed", "Assistant Feed", digest);
+        let root = screen.column(u16::MAX);
+        let composer = screen.island(root, "NoteComposer", "header", None);
+        screen.text(composer, &format!("Recent Notes v{version}"));
+        screen.text(root, "Next note");
+        screen.encode_skeleton(version).1
+    });
 
     let mortgage_jsonl = concat!(
         "{\"op\":\"init\",\"id\":\"notes-calc\",\"title\":\"Mortgage Estimate\"}\n",
@@ -314,7 +311,10 @@ try {
     const r2Bytes = new Uint8Array(await (await fetch("/x3rs/v2")).arrayBuffer());
     const sk2 = core.decodeFrame(r2Bytes, core.MAGIC_X3RS);
     core.patchRemoteDom(remoteSlot, sk2, islands);
-    const v2Text = remoteSlot.textContent;
+    if (remoteSlot.querySelector("[data-exact-island-slot]").textContent !== "Recent Notes v2" ||
+        remoteSlot.firstElementChild.lastElementChild.textContent !== "Next note") {
+      throw new Error("NoteComposer must contain its header and leave the next note outside");
+    }
     const preservedDraft = remoteSlot.querySelector(".island-draft").value;
 
     // 2. Live X3WD mount directly into the app-rendered `<widget-surface>` from `apps/notes/assistant.contract`!
@@ -372,7 +372,7 @@ try {
     const events = [];
     const iframe = webview.mountBridge(document, window, sheetHost, {
       origin: "https://w-test.exact.invalid",
-      parent: location.origin,
+      parent: "https://app.exact.invalid",
       id: "art-42",
       actions: ["save_note"],
       on: (a, p) => events.push([a, p]),
@@ -386,7 +386,7 @@ try {
     }));
 
     return {
-      v1Text, v2Text, preservedDraft,
+      v1Text, preservedDraft,
       initialSlider, initialText, updatedText,
       initialAxes, updatedAxes,
       initialPath, updatedPath, gradId,
@@ -400,7 +400,6 @@ try {
   if (errors.length) throw new Error(`Browser errors: ${errors.join("; ")}`);
   if (result.csp.length) throw new Error(`CSP violations: ${result.csp.join("; ")}`);
   if (!result.v1Text.includes("Recent Notes v1")) throw new Error(`v1 missing: ${result.v1Text}`);
-  if (!result.v2Text.includes("Recent Notes v2")) throw new Error(`v2 missing: ${result.v2Text}`);
   if (result.preservedDraft !== "My unsaved note draft") throw new Error(`island draft lost: ${result.preservedDraft}`);
   if (result.initialSlider !== "400000") throw new Error(`slider init mismatch: ${result.initialSlider}`);
   if (!result.initialText.includes("$2,528.27")) throw new Error(`initial KPI mismatch: ${result.initialText}`);
