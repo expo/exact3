@@ -197,21 +197,18 @@ final class WorldGamepads {
       let old: DispatchQueue
       let stream: Stream
       let start: TimeInterval
-      let observed: UInt32
       var at = ProcessInfo.processInfo.systemUptime
-      var mask: UInt32 = 0
+      var unseen: UInt32 = 0
+      var uncertain: UInt32 = 0
+      var mask: UInt32 { unseen | uncertain }
       var confirmed = false
       weak var controller: GCController?
       weak var input: Buttons?
 
-      init(
-        _ old: DispatchQueue, _ stream: Stream, _ controller: GCController, _ input: Buttons,
-        _ levels: UInt32
-      ) {
+      init(_ old: DispatchQueue, _ stream: Stream, _ controller: GCController, _ input: Buttons) {
         self.old = old
         self.stream = stream
         start = input.checkpoint
-        observed = levels
         self.controller = controller
         self.input = input
       }
@@ -240,9 +237,9 @@ final class WorldGamepads {
             let stream = old.getSpecific(key: self.key)
           else { return }
           if change.isPrior {
-            let setter = Move(old, stream, pad, input, actual)
+            let setter = Move(old, stream, pad, input)
             self.setters.add(setter)
-            input.beginMove(setter)
+            input.beginMove(setter, levels: actual)
           } else if let destination {
             input.finishMove(to: destination, levels: actual)
           }
@@ -331,7 +328,9 @@ final class WorldGamepads {
     private var delivered: [UInt8: (stamp: Stamp, down: Bool)] = [:]
     private var late: UInt32 = 0
     private var captured: UInt32 = 0
-    private var expected: UInt32 = 0
+    // Each pressedChangedHandler call flips one bit. Counting those
+    // flips works even when a newer queue delivers its callback first.
+    private var parity: UInt32 = 0
     fileprivate private(set) var checkpoint: TimeInterval = 0
     // Setters finish in nesting order. Queue markers can arrive in any
     // order, even before the corresponding setter finishes.
@@ -350,9 +349,10 @@ final class WorldGamepads {
       return value
     }
 
-    fileprivate func beginMove(_ move: ButtonClock.Move) {
+    fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
       guard accepting else { return }
-      move.mask = expected ^ move.observed
+      if transfers.isEmpty { parity = captured }
+      move.unseen = parity ^ actual
       assignments.append(move)
       transfers.append(move)
     }
@@ -363,9 +363,6 @@ final class WorldGamepads {
       guard let move = assignments.last, !move.confirmed, move.stream !== destination
       else { return }
       checkpoint = max(move.at, move.stream.joined.nextUp)
-      // Carry pending levels into a nested assignment without undoing
-      // callbacks already delivered during the prior notification.
-      expected = (expected & ~move.mask) | (move.observed & move.mask)
       move.confirmed = true
       destination.joined = max(destination.joined, checkpoint)
       clock.mark(move)
@@ -378,8 +375,9 @@ final class WorldGamepads {
         transfers.removeAll { $0 === move }
         return
       }
-      move.mask |= expected ^ actual
-      expected = actual
+      // A new discrepancy between notifications can belong to either
+      // queue. Leave earlier discrepancies for their callbacks to resolve.
+      move.uncertain |= (parity ^ actual) & ~move.unseen
     }
 
     func listen(_ index: UInt8, to source: Source) {
@@ -409,18 +407,26 @@ final class WorldGamepads {
           if source == nil {
             // An external handler owns this button. Its polled level
             // cannot depend on our former queue draining.
-            for move in transfers { move.mask &= ~bit }
-          } else if down == (expected & bit != 0) {
-            assignments.last?.mask |= bit
+            for move in transfers {
+              move.unseen &= ~bit
+              move.uncertain &= ~bit
+            }
+          } else if down == (captured & bit != 0) {
+            assignments.last?.uncertain |= bit
           }
           stamp = clock.record(at, on: queue, input: self)
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
           if down { captured |= bit } else { captured &= ~bit }
-          if stamp.at > checkpoint {
-            expected = (expected & ~bit) | (captured & bit)
-          }
+        }
+        if source == nil || initial {
+          parity = (parity & ~bit) | (captured & bit)
+        } else {
+          parity ^= bit
+          // A late callback changes the comparison at every later
+          // assignment. Its own queue still waits for its marker.
+          for move in transfers where stamp.at <= move.start { move.unseen ^= bit }
         }
         enqueue(index, down, stamp)
       }

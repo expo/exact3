@@ -822,6 +822,49 @@ struct WorldGamepadsTests {
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
   }
 
+  @MainActor static func nestedRepress(drainDuringPrior: Bool, pendingRelease: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let middle = DispatchQueue(label: "middle")
+    let new = DispatchQueue(label: "new")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    button.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    middle.suspend()
+    button.setValue(0)
+    // The first observation sees a release. The press that follows
+    // still belongs to the old queue, even if it arrives after the move.
+    let observation = pad.observe(\.handlerQueue, options: [.prior, .new]) { controller, note in
+      let button = controller.extendedGamepad!.rightShoulder
+      if note.isPrior && controller.handlerQueue === old {
+        button.setValue(1)
+        if drainDuringPrior {
+          old.resume()
+          old.sync {}
+        }
+      } else if !note.isPrior && controller.handlerQueue === middle {
+        if pendingRelease { button.setValue(0) }
+        controller.handlerQueue = new
+      }
+    }
+    pad.handlerQueue = middle
+    observation.invalidate()
+    button.setValue(pendingRelease ? 1 : 0)
+    new.sync {}
+    if !drainDuringPrior { old.resume() }
+    old.sync {}
+    input.sample()
+    let complete = [true, false, true, false]
+    precondition(world.taps == (pendingRelease ? [true, false, true] : complete))
+    middle.resume()
+    middle.sync {}
+    input.sample()
+    precondition(world.taps == (pendingRelease ? complete + [true] : complete))
+  }
+
   @MainActor static func repeatedReturn() {
     let pad = GCController.withExtendedGamepad()
     let first = DispatchQueue(label: "first")
@@ -1061,6 +1104,10 @@ struct WorldGamepadsTests {
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)
     earlyMarker(repress: false)
+    for drainDuringPrior in [false, true] {
+      nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: false)
+      nestedRepress(drainDuringPrior: drainDuringPrior, pendingRelease: true)
+    }
     repeatedReturn()
     stampedJoin()
     overlappingMoves(swap: true, unchanged: false)
