@@ -630,6 +630,39 @@ fn grid_column_choices_require_every_template() {
 }
 
 #[test]
+fn grid_column_choices_need_linked_literal_results() {
+    use exact_core_link::DYNAMIC;
+    let p = compile(
+        r#"component App:
+  state mode = "wide"
+  view:
+    view display="grid" grid-template-columns=(mode == "wide" ? "1fr 1fr" : "1fr")
+"#,
+    );
+    assert!(admit(&p).unwrap().missing.is_empty());
+    let words: Vec<_> = p
+        .bindings
+        .iter()
+        .flat_map(|b| exact_core_plan::grid_templates::<true>(&p, &b))
+        .map(|(_, word)| word)
+        .collect();
+    assert_eq!(words, ["1fr 1fr", "1fr"]);
+    const NO_GRID: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
+        grid: None,
+        ..*DYNAMIC.styles.unwrap()
+    };
+    let mut links = DYNAMIC;
+    links.styles = Some(&NO_GRID);
+    let unlinked = links.admit(&p).unwrap().missing;
+
+    let mut shadowed = exact_plan::builder::PlanBuilder::from_plan(p);
+    shadowed.theme_token("1fr", "", "20px", 1, &[]);
+    let themed = admit(&shadowed.finish().unwrap()).unwrap().missing;
+    let key = "style-binding.computed";
+    assert_eq!((unlinked.get(key), themed.get(key)), (Some(&1), Some(&1)));
+}
+
+#[test]
 fn grid_column_choices_bound_rows_by_the_fewest_columns() {
     let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
     for (columns, refused) in [("1fr", true), ("repeat(2, 1fr)", false)] {
