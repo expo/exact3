@@ -25,6 +25,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     installSigtermHandler()
     installStandardMenuBar()
+    installMacDocumentCommands()
     let planData: Data
     if macosUsesOrigin {
       planData = Data()
@@ -36,7 +37,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
         return
       }
-      planData = loaded
+      planData = loadMacLaunchPlan(self, embedded: loaded)
     }
     self.planData = planData
     if macosHasMultiWindow && !macosUsesOrigin {
@@ -91,6 +92,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     self.window = win
     self.sessionView = view
     registerAppWindow(self, win, sessionId: 1)
+    installMacWorkspace(win, view)
 
     view.bootIfNeeded()
     if ProcessInfo.processInfo.arguments.contains("--exact-background") {
@@ -101,11 +103,19 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  func releasePrimaryWindow(_ closed: NSWindow) {
+    guard window === closed else { return }
+    sessionView = nil
+    window = nil
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     true
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let review = reviewMacQuit()
+    guard review == .terminateNow else { return review }
     if let win = window {
       for sheet in win.sheets {
         win.endSheet(sheet)
@@ -118,6 +128,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
     // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).
     sessionView?.teardownForTermination()
+    closeMacUpdates(self)
     if let app = appHandle {
       destroyMacExactApp(app)
       appHandle = nil

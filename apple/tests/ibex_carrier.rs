@@ -477,3 +477,104 @@ export function formatCount(count: number): { label: string } {
         exact_apple_session::exact_session_free(raw);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_worker_wakes_the_owner_and_delivers_a_typed_reply() {
+    use exact_apple_session::{
+        core_engine,
+        mac_calls::{
+            exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump,
+            exact_mac_calls_start,
+        },
+        Session, DEFAULT_VIEWPORT,
+    };
+    use exact_engine_api::Platform;
+    use exact_scene::Metrics;
+    use std::{ffi::c_void, sync::mpsc, thread, time::Duration};
+
+    struct Fixed;
+    impl Platform for Fixed {
+        fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: text.len() as f32 * size,
+                height: size,
+                baseline: size,
+            }
+        }
+    }
+    type Signal = mpsc::Sender<thread::ThreadId>;
+    unsafe extern "C" fn wake(ctx: *mut c_void, _refused: bool) {
+        let _ = (&*ctx.cast::<Signal>()).send(thread::current().id());
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        drop(Box::from_raw(ctx.cast::<Signal>()));
+    }
+
+    let plan = contract::compile(CONTRACT).unwrap().encode();
+    let ibc = compile_module("app.ts", MODULE).unwrap().bytes;
+    let (tx, rx) = mpsc::channel::<thread::ThreadId>();
+    let worker = unsafe {
+        exact_mac_calls_start(
+            plan.as_ptr(),
+            plan.len(),
+            ibc.as_ptr(),
+            ibc.len(),
+            std::ptr::null(),
+            Box::into_raw(Box::new(tx)).cast(),
+            wake,
+            release,
+        )
+    };
+    assert!(!worker.is_null());
+    let mut session = Session::prepared::<true>(
+        core_engine(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT).unwrap(),
+    )
+    .unwrap();
+    let ptr = (&mut session as *mut Session).cast();
+    let pump = || assert!(unsafe { exact_mac_calls_pump(worker, ptr) });
+    assert!(unsafe { exact_mac_calls_idle(worker) });
+    pump();
+    assert!(!unsafe { exact_mac_calls_idle(worker) });
+    let worker_id = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_ne!(worker_id, thread::current().id());
+    pump();
+    pump();
+    assert!(unsafe { exact_mac_calls_idle(worker) });
+    unsafe { exact_mac_calls_close(worker) };
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    // A corrupt update must signal launch failure before any app call is requested.
+    unsafe extern "C" fn refused(ctx: *mut c_void, failed: bool) {
+        if failed {
+            wake(ctx, failed)
+        }
+    }
+    let (tx, rx) = mpsc::channel::<thread::ThreadId>();
+    let bad = unsafe {
+        exact_mac_calls_start(
+            plan.as_ptr(),
+            plan.len(),
+            ibc.as_ptr(),
+            1,
+            std::ptr::null(),
+            Box::into_raw(Box::new(tx)).cast(),
+            refused,
+            release,
+        )
+    };
+    assert!(!bad.is_null());
+    let result = rx.recv_timeout(Duration::from_secs(5));
+    unsafe { exact_mac_calls_close(bad) };
+    result.expect("invalid bytecode must not count as a healthy launch");
+    let mut snapshot = exact_scene::Snapshot::default();
+    snapshot.apply(&session.take().unwrap()).unwrap();
+    assert!(snapshot
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, s)| s == "Count: 10"));
+}

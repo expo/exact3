@@ -23,6 +23,7 @@ pub fn types(
     req: &BuildRequest<'_>,
     source: &str,
     output: &ToolOutput<'_>,
+    roots: Option<&crate::snapshot::PackageRoots>,
 ) -> Result<ToolDigest, BuildError> {
     let stem = req.entry_file.strip_suffix(".ts").unwrap_or(req.entry_file);
     let mut harness = format!(
@@ -67,6 +68,7 @@ pub fn types(
             first,
             &raw,
             &String::from_utf8_lossy(&out.stderr),
+            roots,
         ));
     }
     let checker_dir = checker.parent().and_then(|p| p.canonicalize().ok());
@@ -108,6 +110,7 @@ fn diagnostic(
     first: usize,
     stdout: &str,
     stderr: &str,
+    roots: Option<&crate::snapshot::PackageRoots>,
 ) -> BuildError {
     let mut location = None;
     let mut messages = Vec::new();
@@ -150,11 +153,16 @@ fn diagnostic(
                         .map(|row| byte_column(row, col))
                 })
                 .unwrap_or(col);
-            Location {
-                file: req.app_dir.join(file),
-                line,
-                col,
-            }
+            let file = match (
+                roots.and_then(|r| r.root(file)),
+                req.dep_root,
+                file.strip_prefix("node_modules"),
+            ) {
+                (Some(root), _, Ok(rel)) => root.join(rel),
+                (_, Some(root), Ok(rel)) => crate::snapshot::dependency_directory(root).join(rel),
+                _ => req.app_dir.join(file),
+            };
+            Location { file, line, col }
         };
         messages.push(format!(
             "{}({},{}) TS{message}",

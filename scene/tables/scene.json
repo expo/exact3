@@ -3185,6 +3185,25 @@
       ]
     },
     {
+      "name": "WebViewSource",
+      "rows": "webview_sources",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "src",
+          "str"
+        ]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,

@@ -1,10 +1,9 @@
-// Fieldbook: a native macOS workbench built with Exact 3.
-// 3-pane workspace with folder & tag filtering, live search, native editing,
-// Markdown preview, modal creation sheet, delete confirmation alert,
-// adaptive Light/Dark Mode, and a live Pomodoro focus timer.
+routes nav:
+  library "/"
 
-type Entry = {
+type Note = {
   id: number,
+  revision: number,
   title: string,
   body: string,
   folder: string,
@@ -18,72 +17,20 @@ type FolderItem = {
   label: string,
 }
 
-fn initialEntries() -> Entry[]:
-  [
-    Entry(
-      id=1,
-      title="Welcome to Fieldbook on Exact 3",
-      body="Fieldbook is a native macOS AppKit app compiled from a single Contract source.\n\nTry these things:\n- Switch folders in the sidebar or search live across titles, bodies, and tags.\n- Click **Preview** in the toolbar to render formatted Markdown, or edit directly in the native TextKit 2 editor.\n- Start the **Focus Sprint** timer in the bottom-left corner and watch the live progress bar.\n- Click **+** to open a native modal sheet, or the trash icon for a native macOS alert.\n- Toggle macOS Light and Dark Mode to see adaptive `light-dark()` colors update live.",
-      folder="inbox",
-      tags="exact3, macos, guide",
-      pinned=true,
-      done=false
-    ),
-    Entry(
-      id=2,
-      title="Architecture Notes: Native AppKit Host",
-      body="## Key Performance Invariants\n\n1. Retained scene in Rust (`exact-scene`) with one typed door for completions.\n2. Layer-backed `NSView`s with `wantsUpdateLayer = true` for zero backing bitmaps on boxes.\n3. Single viewport `NSTrackingArea` for hover and cursor updates.\n4. Lazy `nextKeyView` Tab-loop rebuilds only when focus traversal is requested.\n5. CoreText measurement and native TextKit 2 multiline editing.",
-      folder="work",
-      tags="architecture, appkit, perf",
-      pinned=true,
-      done=false
-    ),
-    Entry(
-      id=3,
-      title="Release Checklist — macOS Dogfood",
-      body="### Verification Pass\n\n- Check launch appearance in both Light and Dark Mode.\n- Verify native text selection, Undo (`Cmd+Z`), and Copy/Paste.\n- Resize the window down to minimum bounds (`820x540`) and back up.\n- Test modal sheet dismissal via Cancel and Create Note.\n- Confirm `progress` bar and 1 Hz clock ticks stay crisp.",
-      folder="work",
-      tags="release, qa, checklist",
-      pinned=false,
-      done=false
-    ),
-    Entry(
-      id=4,
-      title="Weekend Prototype Ideas",
-      body="- Keyboard-first local bookmark & snippet launcher.\n- Split-pane Contract inspector with live scene tree metrics.\n- 10,000-row virtualized log viewer benchmarking 120 Hz ProMotion scrolling.\n- Minimalist audio scratchpad with waveform canvas.",
-      folder="ideas",
-      tags="prototypes, experiments",
-      pinned=false,
-      done=false
-    ),
-    Entry(
-      id=5,
-      title="Daily Log — First Native Build",
-      body="Built and launched directly from `origin/main` using `exact build macos --release`.\n\nWindow startup is instantaneous, typography uses native macOS system fonts via CoreText, and SVG icons render cleanly at Retina scale.",
-      folder="journal",
-      tags="log, milestone",
-      pinned=false,
-      done=false
-    ),
-    Entry(
-      id=6,
-      title="Typography & Spacing Notes",
-      body="Keep desktop density crisp:\n\n- Sidebar width: `228pt` with subtle warm/cool surface separation.\n- Note list column: `310pt` with 2-line body snippets and folder badges.\n- Editor pane: generous horizontal breathing room (`28pt`) and `22px` line height for comfortable reading.",
-      folder="ideas",
-      tags="design, typography",
-      pinned=false,
-      done=false
-    ),
-    Entry(
-      id=7,
-      title="Completed: Initial AppKit Bring-Up",
-      body="Slices 1a, 1b, 1c, 2, and 3 are landed and hardware-verified on Apple Silicon.",
-      folder="work",
-      tags="shipped, archive",
-      pinned=false,
-      done=true
-    ),
-  ]
+type Library = {
+  rows: Note[],
+  detail: Note,
+  total: number,
+  page: number,
+  lastPage: number,
+  counts: number[],
+  generation: number,
+}
+
+type SavedNote = {
+  id: number,
+  revision: number,
+}
 
 data FOLDERS: FolderItem[] = [
   FolderItem(id="all", label="All Notes"),
@@ -98,24 +45,16 @@ data FOLDERS: FolderItem[] = [
 fn folderLabel(id: string) -> string:
   id == "work" ? "Work" : id == "ideas" ? "Ideas" : id == "journal" ? "Journal" : id == "done" ? "Archive" : id == "pinned" ? "Pinned" : id == "all" ? "All Notes" : "Inbox"
 
-fn matchesFolder(e: Entry, f: string) -> bool:
-  f == "all" ? !e.done : f == "pinned" ? (e.pinned && !e.done) : f == "done" ? e.done : (!e.done && e.folder == f)
-
-fn matchesQuery(e: Entry, q: string) -> bool:
-  let needle = q.trim().toLowerCase()
-  needle == "" ||
-    e.title.toLowerCase().includes(needle) ||
-    e.body.toLowerCase().includes(needle) ||
-    e.tags.toLowerCase().includes(needle)
-
-fn folderCount(xs: Entry[], f: string) -> number:
-  xs.filter(e => matchesFolder(e, f)).length
+fn folderCount(counts: number[], i: number) -> number:
+  match counts.at(i) { case some(total) => total, case none => 0 }
 
 fn snippet(body: string) -> string:
   body.trim() == "" ? "No content yet." : body.trim().length > 84 ? `${body.trim().slice(0, 84)}…` : body.trim()
 
-fn wordCount(s: string) -> number:
-  s.trim() == "" ? 0 : s.trim().slice(0, 8192).split(" ").slice(0, 4096).filter(w => w.trim() != "").length
+type WritingStats = {
+  words: number,
+  minutes: number,
+}
 
 fn formatTimer(secs: number) -> string:
   let mins = floor(secs / 60)
@@ -162,27 +101,21 @@ fn parsePreviewLine(raw: string, i: number) -> PreviewLine:
 fn previewLines(body: string) -> PreviewLine[]:
   body.trim() == "" ? [] : body.slice(0, 8192).split("\n").slice(0, 256).map((line, i) => parsePreviewLine(line, i))
 
-fn firstEntryId(xs: Entry[]) -> number:
-  match first(xs) {
-    case some(e) => e.id,
-    case none => 0,
-  }
-
-fn findEntry(xs: Entry[], id: number) -> Entry?:
-  first(xs.filter(e => e.id == id))
-
-fn hasEntry(xs: Entry[], id: number) -> bool:
-  xs.filter(e => e.id == id).length > 0
-
-fn sortEntries(xs: Entry[]) -> Entry[]:
-  xs.filter(e => e.pinned).concat(xs.filter(e => !e.pinned))
-
 component Fieldbook:
-  state entries: Entry[256] = initialEntries().slice(0, 256)
-  state nextId = 8
+  state sidebarWidth = 216
+  state listWidth = 280
   state activeFolder = "all"
   state query = ""
-  state selectedId = 1
+  state pageIndex = 0
+  state selectedId = 0
+  // Keep the editor mounted during both publication and the subsequent read.
+  state draft: Note? = none
+  state edits = 0
+  state submitted = 0
+  state committed = 0
+  state reverting = 0
+  state deleteTarget: Note? = none
+  state showFailure = false
   state previewMode = false
   state statusNote = "Ready"
 
@@ -198,23 +131,41 @@ component Fieldbook:
   state timerRunning = false
   state sessionsDone = 0
 
-  derive visible = sortEntries(entries.filter(e => matchesFolder(e, activeFolder) && matchesQuery(e, query)))
-  derive activeId = hasEntry(visible, selectedId) ? selectedId : firstEntryId(visible)
-  derive currentEntry = findEntry(entries, activeId)
-  derive hasSelection = activeId != 0
-  derive currentTitle = match currentEntry { case some(e) => e.title, case none => "" }
-  derive currentBody = match currentEntry { case some(e) => e.body, case none => "" }
-  derive currentFolder = match currentEntry { case some(e) => e.folder, case none => "inbox" }
-  derive currentTags = match currentEntry { case some(e) => e.tags, case none => "" }
-  derive currentPinned = match currentEntry { case some(e) => e.pinned, case none => false }
-  derive currentDone = match currentEntry { case some(e) => e.done, case none => false }
-  derive words = wordCount(currentBody)
+  resource library = listNotes(activeFolder, query, pageIndex, selectedId) as shape Library else empty()
+  mutation saved as shape SavedNote then afterSave
+  mutation checkpoint as shape bool
+  mutation discarded as shape bool then afterDiscard
+  mutation observed as shape number then afterObservation
+  mutation deleted as shape number then afterDelete
+  derive visible = library.rows
+  derive editing = edits != committed
+  derive busy = pending(saved) || pending(deleted) || pending(discarded)
+  derive locked = editing || busy
+  derive editorLocked = pending(deleted) || (pending(library) && draft == none)
+  derive currentEntry = match draft { case some(e) => editing || pending(library) || failed(library) ? e : library.detail, case none => library.detail }
+  derive activeId = currentEntry.id
+  derive hasSelection = activeId != 0 || editing
+  derive currentTitle = currentEntry.title
+  derive currentBody = currentEntry.body
+  derive currentFolder = currentEntry.folder
+  derive currentTags = currentEntry.tags
+  derive currentPinned = currentEntry.pinned
+  derive currentDone = currentEntry.done
+  derive readError = match failure(library) { case some(f) => f.message, case none => "" }
+  derive saveError = match failure(saved) { case some(f) => f.message, case none => "" }
+  derive deleteError = match failure(deleted) { case some(f) => f.message, case none => "" }
   derive chars = currentBody.length
+  resource stats = writingStats(currentBody) when hasSelection as shape WritingStats else empty()
+  derive partialPreview = previewMode && (chars > 8192 || currentBody.slice(0, 8192).split("\n").length > 256)
 
   task clockTick mount:
     every(1000, tickTimer)
 
   action tickTimer:
+    if editing && !busy && !(showFailure && failed(saved)):
+      save()
+    elif !locked && !pending(library) && !pending(observed):
+      send observed = libraryVersion()
     if timerRunning:
       if timerLeft > 1:
         timerLeft = timerLeft - 1
@@ -246,53 +197,142 @@ component Fieldbook:
     timerTotal = nextTotal
     timerLeft = nextTotal
 
+  action newWindow:
+    openWindow(path("library"), reuse=false)
+
+  action afterObservation:
+    match observed:
+      some(version):
+        if !locked && !pending(library) && version != library.generation:
+          // A newly inserted first row must not take over another editor.
+          selectedId = activeId
+          draft = some(currentEntry)
+          refresh library
+      none:
+        statusNote = "Sync unavailable"
+
   action pickFolder(id: string):
-    activeFolder = id
-    statusNote = `Viewing ${folderLabel(id)}`
+    if !locked:
+      draft = none
+      activeFolder = id
+      pageIndex = 0
+      selectedId = 0
+      statusNote = "Ready"
 
   action setQuery(v: string):
-    query = v
+    if !locked:
+      draft = none
+      query = v
+      pageIndex = 0
+      selectedId = 0
 
   action clearQuery:
-    query = ""
+    setQuery("")
 
   action selectEntry(id: number):
-    selectedId = id
-    statusNote = ""
+    if !locked:
+      draft = none
+      selectedId = id
+      statusNote = "Ready"
+
+  action showPage(index: number):
+    if !locked:
+      draft = none
+      selectedId = 0
+      pageIndex = index
+
+  action reload:
+    if !locked:
+      selectedId = activeId
+      draft = some(currentEntry)
+      statusNote = "Ready"
+      showFailure = false
+      refresh library
+
+  action revert:
+    if editing && !busy:
+      reverting = edits
+      send discarded = discardDraft()
+
+  action afterDiscard:
+    match discarded:
+      some(ok):
+        if reverting == edits:
+          draft = none
+          committed = edits
+          statusNote = "Reverted"
+          showFailure = false
+          refresh library
+      none:
+        statusNote = "Couldn’t discard draft"
+
+  action edit(item: Note):
+    if !editorLocked:
+      draft = some(item)
+      edits = edits + 1
+      send checkpoint = checkpointDraft(item)
 
   action editTitle(v: string):
-    let target = activeId
-    entries = entries.map(e => e.id == target ? e with { title: v } : e)
-    statusNote = "Edited title"
+    edit(currentEntry with { title: v })
 
   action editBody(v: string):
-    let target = activeId
-    entries = entries.map(e => e.id == target ? e with { body: v } : e)
-    statusNote = "Edited"
+    edit(currentEntry with { body: v })
 
   action editTags(v: string):
-    let target = activeId
-    entries = entries.map(e => e.id == target ? e with { tags: v } : e)
-    statusNote = "Updated tags"
+    edit(currentEntry with { tags: v })
 
   action setEntryFolder(f: string):
-    let target = activeId
-    entries = entries.map(e => e.id == target ? e with { folder: f } : e)
-    statusNote = `Moved to ${folderLabel(f)}`
+    edit(currentEntry with { folder: f })
 
   action togglePinned:
-    if activeId != 0:
-      let target = activeId
-      let nextPinned = !currentPinned
-      entries = entries.map(e => e.id == target ? e with { pinned: nextPinned } : e)
-      statusNote = nextPinned ? "Pinned to top" : "Unpinned"
+    edit(currentEntry with { pinned: !currentPinned })
 
   action toggleDone:
-    if activeId != 0:
-      let target = activeId
-      let nextDone = !currentDone
-      entries = entries.map(e => e.id == target ? e with { done: nextDone } : e)
-      statusNote = nextDone ? "Moved to Archive" : "Restored from Archive"
+    edit(currentEntry with { done: !currentDone })
+
+  action save:
+    if editing && !busy:
+      submitted = edits
+      showFailure = true
+      send saved = saveNote(currentEntry)
+
+  action addNote(item: Note):
+    let seq = edits + 1
+    draft = some(item)
+    edits = seq
+    submitted = seq
+    showFailure = true
+    send checkpoint = checkpointDraft(item)
+    send saved = saveNote(item)
+
+  action afterSave:
+    match saved:
+      some(receipt):
+        // Only acknowledge the edits this write actually included.
+        let next = currentEntry with { id: receipt.id, revision: receipt.revision }
+        draft = some(next)
+        selectedId = receipt.id
+        committed = submitted
+        showFailure = false
+        if submitted == edits:
+          activeFolder = next.done ? "done" : activeFolder == next.folder || (activeFolder == "pinned" && next.pinned) ? activeFolder : "all"
+          query = ""
+          pageIndex = 0
+          statusNote = "Saved on this Mac"
+          refresh library
+      none:
+        statusNote = "Save failed"
+
+  action afterDelete:
+    match deleted:
+      some(id):
+        selectedId = 0
+        draft = none
+        showFailure = false
+        statusNote = "Deleted note"
+        refresh library
+      none:
+        statusNote = "Delete failed"
 
   action togglePreview:
     previewMode = !previewMode
@@ -314,51 +354,34 @@ component Fieldbook:
 
   action createEntry:
     let cleanTitle = newTitle.trim() == "" ? "Untitled Note" : newTitle.trim()
-    let id = nextId
-    let item = Entry(
-      id=id,
-      title=cleanTitle,
-      body="",
-      folder=newFolder,
-      tags=newTags.trim(),
-      pinned=false,
-      done=false
-    )
-    entries = [item].concat(entries).slice(0, 256)
-    nextId = id + 1
-    selectedId = id
-    activeFolder = activeFolder == "done" ? "all" : activeFolder
-    previewMode = false
-    statusNote = `Created "${cleanTitle}"`
-    close("new-entry-sheet")
+    if !locked:
+      let item = Note(
+        id=0, revision=0, title=cleanTitle, body="", folder=newFolder,
+        tags=newTags.trim(), pinned=false, done=false
+      )
+      previewMode = false
+      addNote(item)
+      close("new-entry-sheet")
 
   action duplicateCurrent:
-    if activeId != 0:
-      let id = nextId
-      let copy = Entry(
-        id=id,
-        title=`${currentTitle} (Copy)`,
-        body=currentBody,
-        folder=currentFolder,
-        tags=currentTags,
-        pinned=false,
-        done=currentDone
-      )
-      entries = [copy].concat(entries).slice(0, 256)
-      nextId = id + 1
-      selectedId = id
-      statusNote = "Duplicated note"
+    if hasSelection && !editorLocked && !busy:
+      let copy = currentEntry with { id: 0, revision: 0, title: `${currentTitle} (Copy)` }
+      addNote(copy)
 
   action askDelete:
-    if activeId != 0:
+    if activeId != 0 && !locked && !pending(library):
+      deleteTarget = some(currentEntry)
       showModal("delete-confirm")
 
   action confirmDelete:
-    if activeId != 0:
-      let target = activeId
-      entries = entries.filter(e => e.id != target)
-      selectedId = 0
-      statusNote = "Deleted note"
+    // A sibling's publication can change the selection while the alert is open.
+    match deleteTarget:
+      some(target):
+        if !locked:
+          showFailure = true
+          send deleted = removeNote(target.id, target.revision)
+      none:
+        statusNote = "No note selected"
 
   view:
     row(
@@ -369,7 +392,7 @@ component Fieldbook:
     ):
       // ── Column 1: Sidebar ────────────────────────────────────────────────
       column(
-        width=216, height="100%", flex-shrink=0, box-sizing="border-box",
+        width=sidebarWidth, height="100%", flex-shrink=0, box-sizing="border-box",
         background-color="light-dark(#ECEAE4, #1C1E22)",
         border-right-width=1, border-right-style="solid",
         border-right-color="light-dark(#DFDCD4, #2B2E35)",
@@ -380,12 +403,12 @@ component Fieldbook:
         row(align-items="center", justify-content="space-between", padding="2px 6px"):
           column(gap=1):
             text("Fieldbook", font-size=16, font-weight=700, color="light-dark(#181715, #F4F3EF)")
-            text("Exact 3 · macOS", font-size=11, color="light-dark(#76726A, #8C9099)")
+            text("On My Mac", font-size=11, color="light-dark(#76726A, #8C9099)")
           button(
-            press=openNewSheet, appearance="none",
+            press=openNewSheet, disabled=locked, appearance="none",
             width=28, height=28, border-radius=7,
             background-color="light-dark(#1F6FEB, #2F81F7)",
-            color="light-dark(#FFFFFF, #FFFFFF)",
+            color="light-dark(#FFFFFF, #F9FAFC)",
             display="flex", align-items="center", justify-content="center",
             -exact-menu="file", aria-keyshortcuts="Meta+N",
             aria-label="New Note", testId="new-note-btn"
@@ -394,9 +417,9 @@ component Fieldbook:
 
         column(gap=2, flex=1):
           text("LIBRARY", font-size=10, font-weight=700, color="light-dark(#868178, #787C86)", padding="4px 8px")
-          for f in FOLDERS key=f.id:
+          for f, i in FOLDERS key=f.id:
             button(
-              press=pickFolder(f.id), appearance="none",
+              press=pickFolder(f.id), disabled=locked, appearance="none",
               width="100%", height=32, padding="0px 8px", border-radius=7, box-sizing="border-box",
               background-color=(activeFolder == f.id ? "light-dark(#DDD9CE, #2A2E37)" : "transparent"),
               color=(activeFolder == f.id ? "light-dark(#161513, #FFFFFF)" : "light-dark(#44413B, #B4B8C2)"),
@@ -407,10 +430,33 @@ component Fieldbook:
                 FolderIcon(name=f.id, size=14)
                 text(f.label, font-size=13, font-weight=(activeFolder == f.id ? 600 : 500))
               text(
-                `${folderCount(entries, f.id)}`,
+                `${folderCount(library.counts, i)}`,
                 font-size=11, font-weight=600,
                 color=(activeFolder == f.id ? "light-dark(#3A3732, #D8DCE6)" : "light-dark(#8A857C, #727680)")
               )
+
+          row(
+            margin-top=8, padding="6px 2px 0px 2px", justify-content="space-between",
+            border-top-width=1, border-top-style="solid", border-top-color="light-dark(#DCD8CE, #313540)"
+          ):
+            button(
+              press=newWindow, appearance="none", height=26,
+              display="flex", align-items="center", gap=4,
+              color="light-dark(#524F49, #C0C4CE)", aria-label="New Window",
+              -exact-menu="file", aria-keyshortcuts="Meta+Shift+N", testId="new-window"
+            ):
+              FolderIcon(name="window", size=13)
+              text("New Window", font-size=11, font-weight=500, white-space="nowrap")
+            button(
+              press=reload, disabled=locked, appearance="none", height=26,
+              display="flex", align-items="center", gap=4,
+              color="light-dark(#524F49, #C0C4CE)", aria-label="Reload",
+              -exact-menu="view", aria-keyshortcuts="Meta+R", testId="reload"
+            ):
+              FolderIcon(name="reset", size=13)
+              text("Reload", font-size=11, font-weight=500, white-space="nowrap")
+          input(type="range", min=184, max=420, bind=sidebarWidth, aria-label="Sidebar width", testId="sidebar-size", height=1, width=1)
+          input(type="range", min=214, max=520, bind=listWidth, aria-label="List width", testId="list-size", height=1, width=1)
 
         // Focus timer widget pinned to bottom of sidebar
         column(
@@ -449,8 +495,8 @@ component Fieldbook:
           row(gap=6):
             button(
               press=toggleTimer, appearance="none", flex=1, height=28, border-radius=6,
-              background-color=(timerRunning ? "light-dark(#D97706, #D97706)" : "light-dark(#1F6FEB, #2F81F7)"),
-              color="light-dark(#FFFFFF, #FFFFFF)",
+              background-color=(timerRunning ? "light-dark(#D97706, #B45406)" : "light-dark(#1F6FEB, #2F81F7)"),
+              color="light-dark(#FFFFFF, #F9FAFC)",
               display="flex", align-items="center", justify-content="center", gap=5,
               -exact-menu="view", aria-keyshortcuts="Meta+T", aria-label="Start / Pause Timer",
               testId="timer-toggle"
@@ -459,7 +505,7 @@ component Fieldbook:
                 FolderIcon(name="pause", size=12)
               else:
                 FolderIcon(name="play", size=12)
-              text(timerRunning ? "Pause" : "Start", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #FFFFFF)")
+              text(timerRunning ? "Pause" : "Start", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #F9FAFC)")
             button(
               press=resetTimer, appearance="none", width=30, height=28, border-radius=6,
               background-color="light-dark(#F0EEE8, #2E323B)",
@@ -498,7 +544,7 @@ component Fieldbook:
 
       // ── Column 2: Note List ──────────────────────────────────────────────
       column(
-        width=280, height="100%", flex-shrink=0,
+        width=listWidth, height="100%", flex-shrink=0,
         background-color="light-dark(#F8F7F4, #191B1F)",
         border-right-width=1, border-right-style="solid",
         border-right-color="light-dark(#E3E0D8, #2B2E35)",
@@ -512,12 +558,12 @@ component Fieldbook:
           row(align-items="center", justify-content="space-between"):
             text(folderLabel(activeFolder), font-size=15, font-weight=700)
             text(
-              `${visible.length} ${visible.length == 1 ? "note" : "notes"}`,
+              `${library.total} ${library.total == 1 ? "note" : "notes"}`,
               font-size=12, color="light-dark(#7C776E, #8A8E99)"
             )
           row(gap=6, align-items="center"):
             input(
-              type="search", value=query, input=setQuery,
+              type="search", value=query, input=setQuery, readonly=locked,
               placeholder="Search title, body, tags…",
               aria-label="Search notes",
               flex=1, height=30, padding="0px 10px",
@@ -529,7 +575,7 @@ component Fieldbook:
             )
             if query != "":
               button(
-                press=clearQuery, appearance="none",
+                press=clearQuery, disabled=locked, appearance="none",
                 height=28, padding="0px 8px", border-radius=6,
                 background-color="light-dark(#E6E3DB, #2D313A)",
                 color="light-dark(#3E3B35, #D0D4DD)",
@@ -538,29 +584,32 @@ component Fieldbook:
               ):
                 text("Clear", font-size=11, font-weight=600)
 
-        if visible.length == 0:
+          if library.lastPage > 0:
+            row(align-items="center", justify-content="space-between"):
+              button(press=showPage(library.page - 1), disabled=(locked || library.page == 0), testId="previous-page"):
+                text("Previous")
+              text(`${library.page + 1} / ${library.lastPage + 1}`, font-size=12)
+              button(press=showPage(library.page + 1), disabled=(locked || library.page == library.lastPage), testId="next-page"):
+                text("Next")
+        if failed(library):
+          text(readError, role="status", padding=12, testId="read-error")
+        elif pending(library) && visible.length == 0:
+          text("Loading notes…", role="status", padding=12, testId="loading")
+        elif visible.length == 0:
           column(flex=1, padding=24, gap=10, align-items="center", justify-content="center", testId="empty-list"):
-            text("No matching notes", font-size=14, font-weight=600, color="light-dark(#2C2A26, #E4E6EC)")
+            text(query == "" ? "No notes yet" : "No matching notes", font-size=14, font-weight=600, color="light-dark(#2C2A26, #E4E6EC)")
             text(
-              "Try clearing your search, switching folders, or creating a new note.",
+              query == "" ? "Create a note to see it here." : "Try a different phrase or another folder.",
               font-size=12, line-height="17px", text-align="center",
               color="light-dark(#7A756D, #8A8E99)"
             )
-            button(
-              press=openNewSheet, appearance="none",
-              height=30, padding="0px 12px", border-radius=7,
-              background-color="light-dark(#1F6FEB, #2F81F7)",
-              color="light-dark(#FFFFFF, #FFFFFF)",
-              display="flex", align-items="center",
-              testId="empty-new-btn"
-            ):
-              text("New Note", font-size=12, font-weight=600, color="light-dark(#FFFFFF, #FFFFFF)")
         else:
-          scroll(flex=1, width="100%", testId="notes-scroll"):
+          scroll(flex=1, width="100%", aria-label="Notes", testId="notes-scroll"):
             column(padding="8px", gap=4):
               for n in visible key=n.id:
                 button(
-                  press=selectEntry(n.id), appearance="none",
+                  press=selectEntry(n.id), disabled=locked, aria-label=n.title, appearance="none",
+                  aria-pressed=(n.id == activeId ? "true" : "false"),
                   width="100%", padding="10px 11px", border-radius=8, box-sizing="border-box",
                   background-color=(n.id == activeId ? "light-dark(#FFFFFF, #252932)" : "transparent"),
                   border-width=1, border-style="solid",
@@ -612,26 +661,28 @@ component Fieldbook:
         background-color="light-dark(#FFFFFF, #141619)",
         testId="editor-pane"
       ):
+        if showFailure && failed(deleted):
+          text(deleteError, padding="4px 20px", color="light-dark(#B42318, #FCA5A5)", testId="delete-error")
         if !hasSelection:
           column(flex=1, align-items="center", justify-content="center", gap=12, padding=36, testId="empty-editor"):
-            text("No note selected", font-size=18, font-weight=700, color="light-dark(#181715, #F4F5F7)")
+            text(query == "" ? "Start writing in Fieldbook" : "No note selected", font-size=18, font-weight=700, color="light-dark(#181715, #F4F5F7)")
             text(
-              "Pick another folder or create a new note to start writing.",
-              font-size=13, color="light-dark(#7A756D, #8A8E99)"
+              "Press ⌘N to start a note. Edits save automatically on this Mac.",
+              text-align="center", font-size=13, color="light-dark(#7A756D, #8A8E99)"
             )
             button(
-              press=openNewSheet, appearance="none",
+              press=openNewSheet, disabled=locked, appearance="none",
               height=34, padding="0px 14px", border-radius=8,
               background-color="light-dark(#1F6FEB, #2F81F7)",
-              color="light-dark(#FFFFFF, #FFFFFF)",
+              color="light-dark(#FFFFFF, #F9FAFC)",
               display="flex", align-items="center", gap=6
             ):
               FolderIcon(name="plus", size=14)
-              text("New Note", font-size=13, font-weight=600, color="light-dark(#FFFFFF, #FFFFFF)")
+              text("New Note", font-size=13, font-weight=600, color="light-dark(#FFFFFF, #F9FAFC)")
         else:
           // Editor toolbar
           row(
-            height=50, padding="0px 16px", align-items="center", justify-content="space-between",
+            flex-wrap="wrap", padding="8px 12px", align-items="center", justify-content="space-between",
             border-bottom-width=1, border-bottom-style="solid",
             border-bottom-color="light-dark(#ECEAE2, #252830)",
             gap=8
@@ -639,45 +690,46 @@ component Fieldbook:
             row(align-items="center", gap=5, flex-shrink=0):
               for fId in ["inbox", "work", "ideas", "journal"] key=fId:
                 button(
-                  press=setEntryFolder(fId), appearance="none", flex-shrink=0,
+                  press=setEntryFolder(fId), disabled=editorLocked, appearance="none", flex-shrink=0,
                   height=26, padding="0px 10px", border-radius=6,
                   background-color=(currentFolder == fId ? "light-dark(#1F6FEB, #2F81F7)" : "light-dark(#F2F0EA, #23262E)"),
-                  color=(currentFolder == fId ? "light-dark(#FFFFFF, #FFFFFF)" : "light-dark(#4F4C45, #B4B8C2)"),
+                  color=(currentFolder == fId ? "light-dark(#FFFFFF, #F9FAFC)" : "light-dark(#4F4C45, #B4B8C2)"),
                   display="flex", align-items="center",
+                  aria-pressed=(currentFolder == fId ? "true" : "false"),
                   testId=`assign-folder-${fId}`
                 ):
                   text(folderLabel(fId), font-size=11, font-weight=600, white-space="nowrap")
 
-            row(align-items="center", gap=5, flex-shrink=0):
+            row(align-items="center", gap=5, flex-wrap="wrap"):
               button(
-                press=togglePinned, appearance="none", flex-shrink=0,
-                height=28, padding="0px 10px", border-radius=6,
+                press=togglePinned, disabled=editorLocked, appearance="none", flex-shrink=0,
+                height=28, padding="0px 8px", border-radius=6,
                 background-color=(currentPinned ? "light-dark(#E5EEFF, #1E3252)" : "light-dark(#F2F0EA, #23262E)"),
                 color=(currentPinned ? "light-dark(#1D4ED8, #79B8FF)" : "light-dark(#44413B, #C2C6D0)"),
                 display="flex", align-items="center", justify-content="center", gap=5,
                 aria-pressed=(currentPinned ? "true" : "false"),
-                -exact-menu="file", aria-keyshortcuts="Meta+Shift+I", aria-label="Pin Note",
+                -exact-menu="file", aria-keyshortcuts="Meta+Shift+I", aria-label=(currentPinned ? "Unpin Note" : "Pin Note"),
                 testId="pin-btn"
               ):
                 FolderIcon(name="pinned", size=13)
-                text("Pin", font-size=12, font-weight=600, white-space="nowrap")
+                text(currentPinned ? "Unpin" : "Pin", font-size=12, font-weight=600, white-space="nowrap")
 
               button(
-                press=toggleDone, appearance="none", flex-shrink=0,
-                height=28, padding="0px 10px", border-radius=6,
+                press=toggleDone, disabled=editorLocked, appearance="none", flex-shrink=0,
+                height=28, padding="0px 8px", border-radius=6,
                 background-color=(currentDone ? "light-dark(#DCFCE7, #1A3A28)" : "light-dark(#F2F0EA, #23262E)"),
                 color=(currentDone ? "light-dark(#166534, #6EE7B7)" : "light-dark(#44413B, #C2C6D0)"),
                 display="flex", align-items="center", justify-content="center", gap=5,
                 aria-pressed=(currentDone ? "true" : "false"),
-                -exact-menu="file", aria-keyshortcuts="Meta+Shift+E", aria-label="Archive Note",
+                -exact-menu="file", aria-keyshortcuts="Meta+Shift+E", aria-label=(currentDone ? "Unarchive Note" : "Archive Note"),
                 testId="archive-btn"
               ):
                 FolderIcon(name="check", size=13)
-                text("Archive", font-size=12, font-weight=600, white-space="nowrap")
+                text(currentDone ? "Unarchive" : "Archive", font-size=12, font-weight=600, white-space="nowrap")
 
               button(
                 press=togglePreview, appearance="none", flex-shrink=0,
-                height=28, padding="0px 10px", border-radius=6,
+                height=28, padding="0px 8px", border-radius=6,
                 background-color=(previewMode ? "light-dark(#24221F, #ECEBE6)" : "light-dark(#F2F0EA, #23262E)"),
                 color=(previewMode ? "light-dark(#FFFFFF, #141619)" : "light-dark(#44413B, #C2C6D0)"),
                 display="flex", align-items="center", justify-content="center", gap=5,
@@ -690,8 +742,8 @@ component Fieldbook:
                 text("Preview", font-size=12, font-weight=600, white-space="nowrap")
 
               button(
-                press=duplicateCurrent, appearance="none", flex-shrink=0,
-                height=28, padding="0px 10px", border-radius=6,
+                press=duplicateCurrent, disabled=(editorLocked || busy), appearance="none", flex-shrink=0,
+                height=28, padding="0px 8px", border-radius=6,
                 background-color="light-dark(#F2F0EA, #23262E)",
                 color="light-dark(#44413B, #C2C6D0)",
                 display="flex", align-items="center",
@@ -701,7 +753,7 @@ component Fieldbook:
                 text("Duplicate", font-size=12, font-weight=600, white-space="nowrap")
 
               button(
-                press=askDelete, appearance="none", flex-shrink=0,
+                press=askDelete, disabled=locked, appearance="none", flex-shrink=0,
                 width=28, height=28, border-radius=6,
                 background-color="light-dark(#FCE8E6, #3A1F22)",
                 color="light-dark(#B42318, #F97066)",
@@ -710,10 +762,45 @@ component Fieldbook:
               ):
                 FolderIcon(name="trash", size=13)
 
+          row(height=38, padding="0px 16px", align-items="center", gap=8):
+            if editing:
+              text(
+                pending(saved) ? "Saving…" : pending(discarded) ? "Reverting…" : "Unsaved changes",
+                color="light-dark(#92530D, #FBBF6A)",
+                role="status", font-size=12, testId="unsaved-indicator"
+              )
+            else:
+              text(
+                busy ? "Deleting…" : statusNote, color="light-dark(#6C6860, #A5AAB6)",
+                role="status", font-size=12, testId="save-state"
+              )
+            view(flex=1)
+            if editing:
+              button(
+                press=revert, disabled=busy, appearance="none",
+                padding="5px 10px", border-radius=6, background-color="light-dark(#F2F0EA, #23262E)",
+                testId="revert-note"
+              ):
+                text("Revert", font-size=12, font-weight=600)
+            button(
+              press=save, disabled=(!editing || busy), appearance="none",
+              padding="5px 12px", border-radius=6,
+              background-color=(editing ? "light-dark(#1F6FEB, #2F81F7)" : "light-dark(#F2F0EA, #23262E)"),
+              color=(editing ? "light-dark(#FFFFFF, #F9FAFC)" : "light-dark(#6C6860, #A5AAB6)"),
+              -exact-menu="file", aria-keyshortcuts="Meta+S", testId="save-note"
+            ):
+              text("Save", font-size=12, font-weight=600)
+          if editing && failed(checkpoint):
+            text("Draft backup failed. Save before closing.", role="status", padding="4px 20px", testId="draft-error")
+          if editing && failed(discarded):
+            text("Couldn’t discard the draft. Retry or save a copy.", role="status", padding="4px 20px", testId="discard-error")
+          if showFailure && failed(saved):
+            text(saveError, padding="4px 20px", color="light-dark(#B42318, #FCA5A5)", testId="save-error")
+
           // Title & tags header
-          column(padding="20px 28px 12px 28px", gap=8):
+          column(padding="6px 28px 12px 28px", gap=8):
             input(
-              value=currentTitle, input=editTitle,
+              value=currentTitle, input=editTitle, readonly=editorLocked,
               placeholder="Note title…",
               aria-label="Note title",
               width="100%", height=38,
@@ -725,8 +812,8 @@ component Fieldbook:
             row(align-items="center", gap=8):
               text("Tags:", font-size=12, font-weight=600, color="light-dark(#8A857C, #7A7F8A)")
               input(
-                value=currentTags, input=editTags,
-                placeholder="comma, separated, tags",
+                value=currentTags, input=editTags, readonly=editorLocked,
+                placeholder="Add tags, separated by commas",
                 aria-label="Tags",
                 flex=1, height=26,
                 border-width=0, background-color="transparent",
@@ -748,6 +835,8 @@ component Fieldbook:
                     color="light-dark(#7A756D, #8A8E99)"
                   )
                 else:
+                  if partialPreview:
+                    text("Partial preview. Switch to the editor for the full note.", font-size=12, role="status")
                   for line in previewLines(currentBody) key=line.idx:
                     if line.kind == "blank":
                       view(height=8)
@@ -803,16 +892,17 @@ component Fieldbook:
                       )
           else:
             column(flex=1, padding="14px 24px 16px 24px"):
-              textarea(
-                value=currentBody, input=editBody,
-                placeholder="Write in plain text or Markdown…",
-                aria-label="Note body",
-                width="100%", flex=1,
-                border-width=0, background-color="transparent",
-                font-size=14, line-height="22px",
-                color="light-dark(#23211E, #E2E4EA)",
-                testId="editor-body"
-              )
+              for noteId in [activeId] key=noteId:
+                textarea(
+                  value=currentBody, input=editBody, readonly=editorLocked,
+                  placeholder="Write in plain text or Markdown…",
+                  aria-label="Note body",
+                  width="100%", flex=1,
+                  border-width=0, background-color="transparent",
+                  font-size=14, line-height="22px",
+                  color="light-dark(#23211E, #E2E4EA)",
+                  testId="editor-body"
+                )
 
           // Status bar
           row(
@@ -823,15 +913,17 @@ component Fieldbook:
             testId="status-bar"
           ):
             row(gap=14, align-items="center"):
-              text(`${words} ${words == 1 ? "word" : "words"}`, font-size=11, color="light-dark(#7A756D, #8A8E99)")
+              if !failed(stats):
+                text(`${stats.words} ${stats.words == 1 ? "word" : "words"}`, font-size=11, color="light-dark(#7A756D, #8A8E99)", testId="word-count")
+                if stats.minutes > 0:
+                  text(`${stats.minutes} min read`, font-size=11, color="light-dark(#7A756D, #8A8E99)", testId="reading-time")
+              else:
+                text("Stats unavailable", font-size=11, role="status")
               text(`${chars} ${chars == 1 ? "char" : "chars"}`, font-size=11, color="light-dark(#7A756D, #8A8E99)")
-              text(
-                previewMode ? "Markdown Preview" : "Live Editor",
-                font-size=11, font-weight=600,
-                color="light-dark(#15803D, #4ADE80)"
-              )
-            if statusNote != "":
-              text(statusNote, font-size=11, color="light-dark(#6C6860, #969BA6)", testId="status-note")
+            if previewMode:
+              text("Preview", font-size=11, font-weight=600, color="light-dark(#1D4ED8, #79B8FF)")
+            elif !editing && !busy:
+              text(folderLabel(currentFolder), font-size=11, color="light-dark(#6C6860, #969BA6)", testId="status-note")
 
       // ── Modal Sheet: Create New Note ─────────────────────────────────────
       dialog(id="new-entry-sheet", width="28rem", height="24rem", aria-label="New Note", testId="new-entry-sheet"):
@@ -845,7 +937,7 @@ component Fieldbook:
             text("Title", font-size=12, font-weight=600, color="light-dark(#5C5850, #B4B8C2)")
             input(
               value=newTitle, input=setNewTitle, submit=createEntry,
-              placeholder="e.g. Q3 Architecture Review",
+              placeholder="e.g. Morning field notes",
               aria-label="New note title",
               width="100%", height=32, padding="0px 10px", box-sizing="border-box",
               border-radius=7, border-width=1, border-style="solid",
@@ -861,7 +953,7 @@ component Fieldbook:
                   press=setNewFolder(fId), appearance="none", flex=1,
                   height=28, border-radius=6,
                   background-color=(newFolder == fId ? "light-dark(#1F6FEB, #2F81F7)" : "light-dark(#F0EEE8, #282C35)"),
-                  color=(newFolder == fId ? "light-dark(#FFFFFF, #FFFFFF)" : "light-dark(#44413B, #C2C6D0)"),
+                  color=(newFolder == fId ? "light-dark(#FFFFFF, #F9FAFC)" : "light-dark(#44413B, #C2C6D0)"),
                   display="flex", align-items="center", justify-content="center"
                 ):
                   text(folderLabel(fId), font-size=12, font-weight=600, white-space="nowrap")
@@ -869,7 +961,7 @@ component Fieldbook:
             text("Tags (optional)", font-size=12, font-weight=600, color="light-dark(#5C5850, #B4B8C2)")
             input(
               value=newTags, input=setNewTags, submit=createEntry,
-              placeholder="design, swift, ideas",
+              placeholder="travel, ideas",
               aria-label="New note tags",
               width="100%", height=30, padding="0px 10px", box-sizing="border-box",
               border-radius=7, border-width=1, border-style="solid",
@@ -889,18 +981,18 @@ component Fieldbook:
             ):
               text("Cancel", font-size=12, font-weight=600, white-space="nowrap")
             button(
-              commandfor="new-entry-sheet", command="close", press=createEntry, appearance="none",
+              press=createEntry, appearance="none",
               height=30, padding="0px 14px", border-radius=7,
               background-color="light-dark(#1F6FEB, #2F81F7)",
-              color="light-dark(#FFFFFF, #FFFFFF)",
+              color="light-dark(#FFFFFF, #F9FAFC)",
               display="flex", align-items="center", justify-content="center",
               testId="sheet-create"
             ):
-              text("Create Note", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #FFFFFF)")
+              text("Create Note", font-size=12, font-weight=600, white-space="nowrap", color="light-dark(#FFFFFF, #F9FAFC)")
 
       // ── Alert Dialog: Confirm Delete ─────────────────────────────────────
       dialog(id="delete-confirm", role="alertdialog", aria-label="Delete this note?", testId="delete-confirm"):
-        text("This permanently removes the note from Fieldbook.")
+        text(match deleteTarget { case some(n) => `Permanently delete “${n.title == "" ? "Untitled Note" : n.title}”?`, case none => "Permanently delete this note?" })
         button(commandfor="delete-confirm", command="close", testId="delete-cancel"):
           text("Cancel")
         button(commandfor="delete-confirm", command="close", press=confirmDelete, destructive=true, testId="delete-confirm-btn"):
@@ -944,6 +1036,9 @@ component FolderIcon(name: string, size: number):
         path(d="M6 4l14 8-14 8z")
       elif name == "pause":
         path(d="M6 4h4v16H6zM14 4h4v16h-4z")
+      elif name == "window":
+        rect(x=2, y=4, width=20, height=16, rx=2)
+        path(d="M2 8h20M9 14h6M12 11v6")
       elif name == "reset":
         path(d="M3 12a9 9 0 1 0 3-6.7L3 8")
         path(d="M3 3v5h5")

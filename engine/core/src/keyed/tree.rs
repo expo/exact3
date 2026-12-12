@@ -321,6 +321,24 @@ pub fn reconcile_with<V: Clone>(
     )
 }
 
+// Check the same seven fields as scalars without constructing owned strings.
+// A matching child still needs its bindings, ownership and descendants visited.
+fn matches_row<V>(held: &[Scalar], node: &Node<V>, text: fn(&V) -> &str) -> bool {
+    let [Scalar::Utf8(key), Scalar::Utf8(value), Scalar::Bool(has_id), Scalar::Utf8(id), Scalar::Bool(has_text), Scalar::U32(declaration), Scalar::U32(kind)] =
+        held
+    else {
+        return false;
+    };
+    let row = &node.row;
+    *key == row.key
+        && *declaration == node.declaration
+        && *kind == node.kind as u32
+        && *has_id == row.test_id.is_some()
+        && *has_text == row.text.is_some()
+        && value == row.text.as_ref().map_or("", text)
+        && id == row.test_id.as_ref().map_or("", text)
+}
+
 /// Reconcile each parent's complete children, then theirs. Rows at `region` are counted
 /// as the region's rows.
 fn descend<V: Clone>(
@@ -345,15 +363,30 @@ fn descend<V: Clone>(
             }
             attach(turn, parent)?;
         }
-        let mut rows = Vec::with_capacity(nodes.len());
-        let mut bindings = Vec::with_capacity(nodes.len());
-        for node in nodes {
-            let mut row = node.row.fields(text);
-            row.extend([Scalar::U32(node.declaration), Scalar::U32(node.kind as u32)]);
-            rows.push(row);
-            bindings.push((node.fields, node.children));
-        }
-        turn.replace_keyed(parent, rows)?;
+        let current = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
+        let retained = current.order().len() as usize == nodes.len()
+            && current.iter().zip(&nodes).all(|(id, node)| {
+                turn.table_work().count(|c| c.keys_compared += 3);
+                current
+                    .row(id)
+                    .is_some_and(|row| matches_row(row.fields(), node, text))
+            });
+        let bindings = if retained {
+            nodes
+                .into_iter()
+                .map(|n| (n.fields, n.children))
+                .collect::<Vec<_>>()
+        } else {
+            let mut rows = Vec::with_capacity(nodes.len());
+            let mut bindings = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let (row, fields, children) = scalars(node, text);
+                rows.push(row);
+                bindings.push((fields, children));
+            }
+            turn.replace_keyed(parent, rows)?;
+            bindings
+        };
         let ids: Vec<_> = turn
             .collection(parent)
             .ok_or(CoreFault::InvalidPlan)?
@@ -404,3 +437,7 @@ impl CoreSession {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

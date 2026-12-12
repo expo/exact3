@@ -7,6 +7,9 @@ use exact_macos::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
+#[path = "tabs/selection.rs"]
+mod tab_selection;
+
 fn parse_swift_enum(swift: &str, enum_name: &str) -> BTreeMap<String, u32> {
     let marker = format!("enum {enum_name}: UInt32 {{");
     let (_, after) = swift
@@ -264,41 +267,35 @@ fn swift_sources_pass_swift_format_on_macos() {
     return;
     #[cfg(target_os = "macos")]
     {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        let format = |text: &str| -> String {
-            let mut child = Command::new("xcrun")
-                .args(["swift-format", "format"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("xcrun swift-format");
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert!(out.status.success());
-            String::from_utf8(out.stdout).unwrap()
-        };
+        // Format private copies together. Spawning Xcode tooling per source dominates
+        // the hostless tests as the number of optional Swift files grows.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let temp = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
         for dir in ["swift", "bench"] {
             for entry in fs::read_dir(root.join(dir)).unwrap() {
                 let path = entry.unwrap().path();
-                if path.extension().is_none_or(|e| e != "swift") {
-                    continue;
+                if path.extension().is_some_and(|e| e == "swift") {
+                    let copy = temp.path().join(format!("{}.swift", files.len()));
+                    fs::copy(&path, &copy).unwrap();
+                    files.push((path, copy));
                 }
-                let src = fs::read_to_string(&path).unwrap();
-                assert_eq!(
-                    format(&src),
-                    src,
-                    "run `xcrun swift-format format -i {}`",
-                    path.display()
-                );
             }
+        }
+        assert!(!files.is_empty());
+        let status = std::process::Command::new("xcrun")
+            .args(["swift-format", "format", "--in-place"])
+            .args(files.iter().map(|(_, copy)| copy))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        for (path, copy) in files {
+            assert_eq!(
+                fs::read_to_string(copy).unwrap(),
+                fs::read_to_string(&path).unwrap(),
+                "run `xcrun swift-format format -i {}`",
+                path.display()
+            );
         }
     }
 }
@@ -724,7 +721,8 @@ component Detail:
         "applyAppMaterialOnBox must remove MacMaterialView when Material is removed"
     );
     assert!(
-        links_full.contains("for staleId in host.installedColourScopes"),
+        links_full.contains("host.installedColourScopes.remove(id)")
+            && links_full.contains("host.refreshAppearances(in:"),
         "applyAppColourScopes must reset view.appearance = nil when ColourScope is removed"
     );
 
@@ -825,14 +823,34 @@ component Detail:
     assert!(scroll.contains("pendingBeganDecision"));
     assert!(scroll.contains("momentumChained"));
     assert!(scroll.contains("m.across"));
-    assert!(links_full.contains("existing.sync(items: [], showBack: false)"));
-    assert!(links_full.contains("activeRoutes.contains(row.route)"));
+    assert!(links_full.contains("th.sync(items: [], showBack: false)"));
+    assert!(links_full.contains("win.toolbar === th.toolbar"));
+    assert!(!links_full.contains("snapshot.all"));
+    assert!(links_full.contains("activeRoutes.contains(action.route)"));
     assert!(transport.contains("Bundle.main.bundleIdentifier"));
     assert!(transport.contains("carrier.openKept(location: location, kept: kept)"));
     assert!(session.contains("openAppSession(self, raw, startURL)"));
     let select_rs =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
-    assert!(build_rs.contains("if needs_tier2 || origin_envelope.is_some() || has_worlds {"));
+    let fallback = build_rs
+        .split_once("if needs_tier2")
+        .unwrap()
+        .1
+        .split_once("return build_compiled(")
+        .unwrap()
+        .0;
+    for required in [
+        "origin_envelope.is_some()",
+        "has_worlds",
+        "config.store",
+        "config.workspace.is_some()",
+        "exact_core_plan::has_app_sources(plan)",
+    ] {
+        assert!(
+            fallback.contains(required),
+            "dev host must fall back for {required}"
+        );
+    }
     assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("remove_dir_all(&assets_dst)"));
     assert!(build_rs.contains("candidate_bundle.join(\"Contents/Info.plist\")"));
@@ -988,12 +1006,32 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(applier.contains("reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)"));
     assert!(applier.contains("dirtyScrollIds.insert(aid)"));
     assert!(applier.contains("placementSet.formUnion(dirtyScrollIds)"));
+    assert!(applier.contains("deferAppScrollOrder(parent, fullDesired)"));
+    let order = applier
+        .split("private func orderedDirectChildren")
+        .nth(1)
+        .unwrap();
+    assert!(order
+        .split("return snapshot.all")
+        .next()
+        .unwrap()
+        .contains("macScrollDocumentNode(parent)"));
     assert!(!read("swift/Dialogs.swift").contains("snapshot.all"));
     assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
 
     // 2. `O(key listeners)` key dispatch: `dispatchMacKeyEvent` never scans `snapshot.all`.
     assert!(input.contains("for id in keyListenerIds {"));
+    let tier_skip = applier.find("if tier == .nothing {").unwrap();
+    assert!(
+        applier.find("keyListenerSet.insert(id)").unwrap() < tier_skip,
+        "layout-only key listeners must be registered before the view tier check"
+    );
+    assert!(!applier[tier_skip..]
+        .split_once("continue")
+        .unwrap()
+        .0
+        .contains("keyListenerSet.remove"));
     assert!(!input.contains("for id in snapshot.all {"));
 
     // 3. `ExactWindow` tracks `becomeKey` / `resignKey` onto `SessionView.isWindowKey` without blurring focus.
@@ -1052,8 +1090,9 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     let (_, menu_links) = emit_links(&sel_menu);
     assert!(menu_links.contains("ExactSceneMenuCommand"));
     assert!(menu_links.contains("func syncAppMenuCommands("));
-    assert!(menu_links.contains("menuHost.rebuildShortcutIndex(items: shortcuts)"));
-    assert!(menu_links.contains("menuHost.setProjectedMenuItems(projected)"));
+    assert!(menu_links.contains("menuHost.publishCommands()"));
+    assert!(!menu_links.contains("func syncAppShortcuts("));
+    assert!(!menu_links.contains("snapshot.all"));
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
@@ -1323,8 +1362,14 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     fs::write(tmp.join("app.json"), r#"{"worlds":{"stage":"demo"}}"#).unwrap();
     assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
 
-    // Fail-fast on `app.ts` inside `build_or_stamp_dev_host`.
-    fs::write(tmp.join("app.ts"), "export const x = 1;\n").unwrap();
+    // A broken module must fail before the dev host is built or launched.
+    fs::remove_file(tmp.join("app.json")).unwrap();
+    fs::write(
+        tmp.join("app.contract"),
+        "component App:\n  view:\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    fs::write(tmp.join("app.ts"), "export const x = ;\n").unwrap();
     let err = exact_macos::build::build_or_stamp_dev_host(&tmp, &tmp.join("cache")).unwrap_err();
     assert!(err.contains("app.ts") || err.contains("macOS"), "{err}");
 

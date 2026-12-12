@@ -43,6 +43,10 @@ fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions(
         Some("links.rs"),
     );
     assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let identified = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), true);
+    let args = core_archive_recipe("out", &identified, Some("links.rs")).unwrap();
+    assert!(!args.iter().any(|a| a.contains(NO_STD)), "{args:?}");
     let notes = recipe(
         "out",
         "aarch64-apple-ios",
@@ -464,6 +468,7 @@ fn every_other_product_links_the_catalogue_archive() {
             options,
             Path::new("/catalogue"),
             ("rust-typography", "aarch64-apple-ios", "transport"),
+            false,
         )
         .unwrap();
     assert_eq!(

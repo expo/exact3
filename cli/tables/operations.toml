@@ -101,7 +101,8 @@ verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, a
 # +48 buys `dev macos` host entry and `m` key description (`LLP 1252` Slice 1c).
 # +260 buys `build` macOS `--dmg`, `--sign-identity`, and `dev macos` native-only note (`LLP 1258.002`).
 # +255 buys `check [host]` optional target-admission host list and description (`LLP 1258.003` D4.2).
-help_bytes = 45073
+# +306 covers Mac prebuilt archive selection, export and opt-in notarization (LLP 1258.002).
+help_bytes = 45379
 
 [[flag]]
 name = "json"
@@ -2178,19 +2179,21 @@ hosts = ["web", "ios", "android", "macos", "windows"]
 host_optional = true
 flags = [
   { name = "release", help = "Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols)." },
-  { name = "plan", help = "Classify stampability, target host template, and native blockers without building or downloading hosts." },
+  { name = "plan", help = "Show stampability, host template and blockers without a build or download." },
   { name = "unsigned", help = "Emit an unsigned .app bundle and entitlements.plist without running codesign." },
-  { name = "allow-unpinned-host-pack", help = "Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
+  { name = "allow-unpinned-host-pack", help = "Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
+  { name = "export-host-pack", help = "Save this macOS release Core archive and manifest in MacHostPack." },
   { name = "dmg", help = "Package a macOS --release .app bundle into a UDZO .dmg image." },
 ]
 args = [
   { name = "profile", type = "string", required = false, help = "E7 distribution profile: app-store, play, enterprise, app-drop, or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS SDK family: device (default) or simulator." },
   { name = "out", type = "string", required = false, help = "Output directory for built or stamped artifacts." },
-  { name = "host-pack", type = "string", required = false, help = "Path to an unpacked prebuilt iOS host pack directory." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted unpacked iOS host pack or matching macOS release MacHostPack directory." },
   { name = "bundle-id", type = "string", required = false, help = "Override CFBundleIdentifier without mutating app.json." },
   { name = "version", type = "string", required = false, help = "Override CFBundleShortVersionString without mutating app.json." },
   { name = "build-number", type = "string", required = false, help = "Override CFBundleVersion without mutating app.json." },
+  { name = "notary-profile", type = "string", required = false, help = "Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets." },
   { name = "sign-identity", type = "string", required = false, help = "Codesign identity for macOS --release hardened-runtime signing." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
@@ -2200,6 +2203,7 @@ refusals = [
   "build.release-requires-catalogue-link",
   "build.signing-unavailable",
   "build.stamp-refused",
+  "check.finding",
 ]
 output = '''
 {
@@ -2226,6 +2230,8 @@ output = '''
     "dsym_archive": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
+    "notarized": { "type": "boolean" },
+    "macos_host_pack": { "type": ["string", "null"] },
     "hardened_runtime": { "type": ["boolean", "null"] },
     "signed": { "type": ["boolean", "null"] },
     "unpinned_host_pack": { "type": ["boolean", "null"] },

@@ -17,6 +17,12 @@
 | `1252/appkit-safe-area` | A cover window reports the content view’s safe area when the toolbar changes at fixed size (D3). | `cargo test -p exact-macos --test appkit_hardware appkit_reports_title_and_toolbar_bands_at_fixed_size` | holds |
 | `1252/appkit-work-laws-and-input-safety` | The AppKit presenter enforces four structural performance and input invariants: (1) lazy `nextKeyView` rebuild hooked at AppKit's native traversal entry points (`NSWindow.selectKeyView(following:/preceding:)` / `selectNextKeyView` / `selectPreviousKeyView` with `autorecalculatesKeyViewLoop = false` and explicit `initialFirstResponder`, O(N) top-down inert propagation, zero rebuilds on non-Tab key turns); (2) zero per-node `NSTrackingArea`s and zero per-node `resetCursorRects()` overrides (one viewport-level tracking area with `.cursorUpdate` + published-snapshot hit-testing refreshed on mouse move, revision apply, and scroll rest); (3) synchronous owed-`focusout` flush at the single session input funnel before any subsequent key/pointer/IME/paste/shortcut input, plus AppKit field-editor (`currentEditor() as? NSTextView`) `hasMarkedText()` composition & selection fencing; and (4) layer-backed views (`wantsUpdateLayer = true`, zero `draw(_:)` bitmaps on uniform painted boxes) paired with `Revision::replaces` subtree recycling on both scroll and full-dataset swaps, verified by counted work laws at 8× size ratio (`W10`) and W1 seeded negative controls (D3). | `cargo test -p exact-macos --test hostless seeded_macos_swift_source_contract_enforces_perf_and_ownership_laws` | holds |
 | `1252/slice1a-real-macos-bundle-and-floor` | `exact build macos` (preserving `--plan` side-effect-free classification and `operations.toml` output schema) produces an atomic, ad-hoc-signed `aarch64-apple-darwin` `.app` bundle for `apps/hello` (including `no_std` release link proof) and interactive Slice 1a apps (`apps/apple-appearance`, `apps/apple-text`), verified outside the process on macOS (`P16`), with packaged zip size, cold/warm launch (`exact_process_start` to first frame), and memory at rest recorded alongside a minimal AppKit floor binary (`host/macos/bench/floor.swift`, `LLP 1158.003`) before Slice 1b opens (D4, D5). | `cargo test -p exact-macos --test hostless seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml` | holds |
+| `1252/mac-app-calls` | Each window owns one worker for TypeScript or a native store. Plans with neither require no application worker. | `cargo test -p exact-macos --test ibex` | holds |
+| `1252/mac-worker-replies` | Only the window's engine owner can deliver a reply to Core. Bad bytecode signals launch failure. | `cargo test -p exact-apple-session --features ibex-carrier --test ibex_carrier mac_worker_wakes_the_owner_and_delivers_a_typed_reply` | holds |
+| `1252/mac-list-worker` | Eligible release lists route input, publication and Ibex3 or native store replies through one engine worker by default (§8). | `cargo test -p exact-macos --test worker` | holds |
+| `1252/mac-row-images` | Repeated list labels can share pixels while each view retains its own accessibility and selection state (§9). | `cargo test -p exact-macos --test appkit_hardware mail::ibex_mail_on_appkit -- --ignored` | holds |
+| `1252/mac-list-refill` | A vertical worker list reports early to avoid repeated jumps, even inside a widened quiet interval, unless that interval covers the rest of the list in the direction of travel (§10). | `cargo test -p exact-macos --test appkit_hardware mail::ibex_mail_on_appkit -- --ignored` | holds |
+| `1252/mac-scroll-order` | Only disjoint static rows can defer sorting during live worker scrolling. Settlement and accessibility queries restore document order (§11). | `cargo test -p exact-macos --test appkit_hardware mail::ibex_mail_on_appkit -- --ignored` | holds |
 
 ## Summary
 
@@ -42,7 +48,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
 - **Distribution & `P18` note:** Slice 1 (`exact build macos`) uses `HostBuildMode::LocalXcode` (`toolchain/api/src/release_matrix.rs:144-150`) to compile per-plan `exact-apple-session` staticlibs via local Rust/Xcode for in-tree development and hardware measurement. Author-machine checkout-free distribution (`P18`, no `rustc` required on author machines) enters via prebuilt stampable macOS host packs (`macos-dev-host` on `exact_core_dynamic`, mirroring `LLP 1242` D2) in Slice 2 / `exact dev macos` and prebuilt macOS release catalogues in Slice 3 (`LLP 1209.010` D3).
 
-## 2. Decisions (D1–D5)
+## 2. Decisions (D1–D6)
 
 ### D1. Crate Boundary (`host/macos/`) & Shared Single-Archive Selector (`P9`, `P11`)
 
@@ -122,7 +128,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous`, and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
    - **`RowRecycle` (`Revision::replaces`, `LLP 1251.000`):** On incremental non-whole revisions with `replaces` under a retained list parent (excluding `Kind::Field` rows per `scene/tables/scene.json`), detach, reset (`control`, `image`, `scroll`, `text`, `hover`, `accessibility`), and adopt existing `NSView` subtrees directly so steady-state warmed row replacements create `0` new `NSView`s (`created == 0` for compatible warmed rows on both scroll and full-dataset swap).
-   - **Responsive scrolling + `scroll_quiet` safety (Slice 1b):** `SceneScrollView: NSScrollView` sets `isCompatibleWithResponsiveScrolling = true` and **never** reads `exact_snapshot_*` FFI from any `draw(_:)` or `prepareContent(in:)` background tile call (every text/shape view snapshots immutable Swift/CoreText data on the main thread during `apply`). Wheel routing latches at gesture start (`event.phase == .began`) with a per-event fallback for phase-less mice; scroll reports coalesce once per `CFRunLoopActivity.beforeWaiting`, cache `(revision, bounds, lo, hi)` from `exact_session_scroll_quiet` (unmasked by D1.3!), clamp rubber-band overscroll offsets, and flush final settled offsets on `NSScrollView.didEndLiveScrollNotification` and scrollbar knob-drag end.
+   - **Responsive scrolling + `scroll_quiet` safety (Slice 1b):** `SceneScrollView: NSScrollView` sets `isCompatibleWithResponsiveScrolling = true` and **never** reads `exact_snapshot_*` FFI from any `draw(_:)` or `prepareContent(in:)` background tile call (every text/shape view snapshots immutable Swift/CoreText data on the main thread during `apply`). Wheel routing latches at gesture start (`event.phase == .began`) with a per-event fallback for phase-less mice; scroll reports coalesce once per `CFRunLoopActivity.beforeWaiting`, cache `(revision, bounds, lo, hi)` from `exact_session_scroll_quiet` (unmasked by D1.3!), clamp rubber-band overscroll offsets, and flush final settled offsets on `NSScrollView.didEndLiveScrollNotification` and scrollbar knob-drag end. A mounted list reports its first nonempty viewport and subsequent viewport size changes even at offset zero, so the initial item count cannot leave a tall window partly empty.
    - **AppKit defaults (`plist.rs` & `App.swift`):** Default `window.isRestorable = false` unless restoration is requested, and support `NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac` (setting explicit `NSTextContentType` when authored; treated as a hypothesis to verify on hardware during Slice 1b focus benchmarks).
 
 #### Content under window chrome
@@ -178,6 +184,62 @@ Plans without viewport support and the size-only local origin archive retain the
    - **Slice 1a:** Build, sign, launch, and inspect `apps/hello` (release `no_std` + dev), `apps/apple-appearance`, and `apps/apple-text` from outside the process (`AXUIElement` roles/labels + screenshot capture + click verification). Record in §3: stripped binary size, zipped `.app` size, cold & warm launch (`exact_process_start` to first presented frame), and `footprint` / RSS at 3 s and 30 s beside `host/macos/bench/floor.swift` (`LLP 1158.003`), plus `nm` verification that `apps/hello` links zero `URLCarrier`/`GlyphTextView`/`row_pairs` symbols.
    - **Slice 1b:** Measure 100-row vs 10,000-row virtualized list key latency (`F13` post-commit, `j`/`k`, `Tab` swap, field typing: median, p95, missed 8.33 ms frames) and 120 Hz wheel scrolling (live `NSTrackingArea` count = 1, key-loop rebuilds on non-Tab keys = 0, quiet-interval suppressed wake count, warmed `created == 0` recycled row views/layers).
 
+### D6. App calls in a Mac window
+
+For an ordinary plan, `exact check macos`, `exact dev macos` and
+`exact build macos` use the shared TypeScript build in LLP 1207. The entry
+point is `app.ts`. It can import local modules, types from `./app.contract`
+and shared packages. Each package resolves from the nearest `node_modules`
+directory containing it in the app or an ancestor. Strict type checking and named exports cover the TypeScript
+sources in the plan. The builder compiles the bundle to Ibex3 bytecode,
+puts `app.ibc` beside `plan.bin` and links the VM into the Core archive.
+The compiler stays in the build tool. The delegate pins the plan and
+bytecode together at launch so new windows use the same generation.
+LLP 1258.002 covers signed updates.
+
+The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
+`exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
+these commands populate an empty cache from the platform packages.
+
+```sh
+root="${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2"
+npm install --prefix "$root" --ignore-scripts --no-audit --no-fund --save-exact \
+  @esbuild/darwin-arm64@0.28.2 @typescript/typescript-darwin-arm64@7.0.2
+cp -R "$root/node_modules/@esbuild/darwin-arm64/bin" "$root/bin"
+cp -R "$root/node_modules/@typescript/typescript-darwin-arm64/lib" "$root/lib"
+```
+
+A trusted local app that sets `host.macos.store` to true compiles its
+`store.rs` into the archive. Each window opens one `Store::open(PathBuf)`
+under its bundle identifier in Application Support. It invokes
+`Store::call(&str, &[u8]) -> Reply` with encoded plan values. With only a
+store, all ordinary app calls go to the store. With both a store and
+`app.ts`, `host.macos.storeSources` must name a nonempty, distinct, proper
+subset of the app's sources. These names are fixed in the archive. All
+remaining app sources must have exactly one TypeScript export. An error
+never retries through the other provider. Origin collections use a separate
+archive. A standalone `rust.module` does not provide a Mac call handler.
+
+The window hands off one owned batch at a time. Typing and navigation may
+invalidate a ticket before its reply arrives. Core decides whether the
+ticket is current. The engine owner handles delivery, turn settlement and
+clock rearming. Section 8 defines which windows use the engine worker.
+A closed window discards pending wakes and releases the session after the
+active turn returns. File I/O and JS execution never borrow an AppKit
+object or a live session on the worker.
+
+The Fieldbook editor is keyed by note id. Equal text in two notes must
+still have distinct undo histories. The active row carries its pressed state
+to the table described in LLP 1115.002. Fieldbook uses TypeScript for
+writing statistics and six native calls for persistence and sync (LLP 1254).
+A failed bytecode load reports a delivery refusal while the store remains
+available. Marked text delays refresh until composition ends so a pending
+edit keeps its original revision. A window with an active edit or save
+cannot discard a draft until that work settles. After all dirty windows
+confirm discard, each native `discardDraft` worker acknowledges deletion
+asynchronously. A cancelled review leaves the drafts intact. The Mac `fieldbook` and `ibex` tests exercise
+the routing, stale replies, imports and strict type checks.
+
 ## 3. Non-Goals (Slice 1a)
 
 - Do **not** fork `CoreEngine`, `exact-scene`, or `exact-apple-session` for macOS (`P11`).
@@ -231,3 +293,492 @@ Verified via real PNG window captures (`--exact-snapshot-png`) and live AppKit h
 | **`apps/apple-navigation`** | Real internal `href="/detail"` link navigation (`SceneNativeEvent.navigate`) routed to `"Detail screen"` | **`1`** | **`0`** |
 | **Hover + W3C `keydown`** | Installed `install_hover_receiver` / `install_key_receiver` / `install_field_policy` / `install_field_submit` before `open("/")`; verified root `hitTest` superview-space conversion and W3C payload delivery (`hover:1|key:Enter`) | **`1`** | **`0`** |
 | **Full `apps/shop` (Alder & Spindle)** | Literal-colour Apple role fallback (`LinkText`) enabled full `apps/shop` Core product admission; rendered `133` views (`53` Tier-2 `MacGlyphTextView`, `23` rounded `SceneImageView`, `4` `SceneVectorView`, custom-painted pill `SceneTextField`), executed live GraphQL `Home` + debounced `Search` (`"jacket"`) returning `"Hearthline Jacket"` and `"Breakwater Jacket"` | **`1`** | **`0`** |
+
+## 7. Bounded mail workload on AppKit
+
+Run `cargo test --locked -p exact-macos --test appkit_hardware mail:: -- --include-ignored --nocapture --test-threads=1`
+on an Apple silicon Mac. The default output is `target/macos-mail/offscreen.json`.
+`EXACT_MAIL_OUT` selects another output directory. With a graphical login,
+`EXACT_MAIL_VISIBLE=1` opens the window, calls `displayIfNeeded()` and writes
+`desktop.json` with an additional five-second idle CPU sample.
+
+`EXACT_MAIL_VISIBLE=live` keeps `NSApplication.run` and a visible,
+non-deferred window. It sends 64 synthetic repeats through
+`NSWindow.sendEvent`. `EXACT_MAIL_VISIBLE=physical` also activates the test
+window and requests 12 seconds of two-finger scrolling with a flick.
+The test times wheel dispatch in that window and observes the list's
+clip changes, travel and live scroll notifications. AppKit can handle a
+gesture after delivering only its first event to the window. The report
+counts exposed momentum phases separately. The physical run requires a
+precise drag, at least one viewport of travel in each direction, live
+start and end, settled reports and mounted rows throughout the viewport
+at display callbacks. Trial CPU includes pauses between gestures and
+settling. Only an observed momentum phase can establish momentum. Both modes write
+`live.json`. The after-commit run-loop boundary and subsequent display-link
+target are timing proxies.
+The display link stops before a five-second idle sample of process CPU,
+main-loop wakes and publications.
+
+`EXACT_MAIL_VISIBLE=stage` leaves the signed bundle at the printed path.
+Run its executable from a fresh working directory on a graphical login,
+pointing `HOME`, `CFFIXED_USER_HOME` and `TMPDIR` there. Pass `--trackpad`
+for physical input or no arguments for repeat keys only. It writes
+`report.json` there.
+
+On a 60 Hz MacBook Air, 64 synthetic repeats moved the cursor correctly
+with p95 of 1.38 ms in dispatch and 2.02 ms through the run-loop boundary.
+Two physical scrolls moved 29,561 points across 461 clip changes. The
+window received two precise starts. The list reported two starts and
+two ends. No momentum phase reached the observer. The sample establishes
+travel and settlement. It cannot separate momentum from dragging.
+
+No display callback found an uncovered row. Of 793 display-link intervals,
+22 exceeded 1.5 frame periods. The longest was 50.00 ms. Clip change to the
+next run-loop wait measured 0.86 ms p50 and 27.30 ms p95, with 40 of 461
+above 16.67 ms. These spans can include other work or more than one change.
+They do not measure time on screen. The trial took 13.66 seconds at 15.09%
+process CPU, with 52 scroll reports and 597 quiet hits. Idle CPU fell to
+0.15% over 5.33 seconds with 37 main-loop wakes and no revision or report.
+
+The concurrent inbox test (`mail::load::incoming_mail_during_key_repeat`) sends 120 repeated keys on a 60 Hz schedule to a deferred window. The baseline follows selection through 200 threads. Three more cases insert 24 new unread threads while dropping the tail. One keeps a worker touching 48 MiB and one changes the window size at every step. Each move must show the expected selected ID and unread count and mount the selected row. The report separates start lag, work before the key, dispatch, application through layout and total time through the follow scroll. The window is offscreen, so these samples exclude display presentation.
+
+The app-owned worker creates 100,000 deterministic in-memory threads in two
+splits and returns 200 summaries per call. The release app and exercise use
+the same Core archive, plan, generated links and optimized Swift presenter.
+The offscreen exercise drives a real AppKit window on the main thread. It
+replaces the outer application loop and defers presentation. The 36-point rows
+must fill the first viewport before input. End reaches the final thread,
+99,999. The store test rejects truncated, reordered and stale pages.
+
+Launch times start at process creation. The first j must advance the cursor
+before the explicit 200 ms settling interval. Timed actions run from dispatch
+of a constructed key-down event through layout. Tab includes the worker reply
+and the new rows. The test verifies each visible subject through its native
+accessibility label after the timer stops. The report retains all 50 switches
+in order in `tab_rows_ms`. The palette uses a native key equivalent. Insertion
+uses the native field editor or text view after explicit focus. Search filters
+the loaded page. This workload has a small command set, a text conversation
+preview and local triage state. It omits disk queries, mail sync, avatar
+decoding and rich message rendering.
+
+The 40 repeats at 30 ms intervals and 120 repeats at 60 Hz check every cursor
+advance. The driver scrolls to keep the selected row visible and times that
+work separately. The scroll traces move the native clip view by 12 points
+at 120 Hz and by 54 points in bursts of eight. A posted report can include a
+settle. Percent CPU includes the worker and main thread during each paced
+phase, where one saturated core is 100%. Timings report nearest-rank p50 and
+p95, maxima and counts over 8.33, 16 and 100 ms. Work counts include changed
+turns, created and recycled views, key-loop rebuilds and the sum of placements
+in the last apply of each changed turn. These samples measure dispatch and
+layout. They cannot measure physical input loss, wheel momentum, compositor
+presentation or display latency.
+
+### Reusing text measurements in list windows
+
+Replacing a keyed row retires its layout leaves. On a return to that split,
+the new leaves have no previous text measurements. In a styled AppKit list
+session, the window keeps up to 1,024 short CoreText answers across those
+replacements. Only single runs of at most 256 UTF-8 bytes with the paragraph
+style and an unconstrained height qualify. Inline boxes, additional edges,
+exclusions, markup atoms and nonfinite answers bypass reuse. The lookup
+compares the exact text, complete resolved paragraph, including font and
+wrapping, and width offer. The hash only selects a bucket of eight candidates.
+The callback measures in points with system fonts and fixed bundle fonts.
+A new window or reopened plan starts empty. Even when dynamic links
+support every feature, a plan without a list uses the original measurer.
+
+Run `cargo test --locked -p exact-apple-session --lib mac_text::` to check
+the callback count on identical, altered, colliding and evicted requests,
+window isolation and bypass for large text. A changed split still makes
+a worker call for 200 summaries with new logical IDs. No data reply or row
+identity is cached by the measurer.
+
+### Offscreen sample on Apple silicon, 2026-12-12
+
+Before reuse, 50 switches measured 11.60 ms p50 and 16.26 ms p95. Sampling
+located repeated CoreText measurement inside the main-thread application
+of the worker reply. In three alternating instrumented runs per build, the
+median of per-run p95 times for that step fell from 10.90 to 5.87 ms. The
+corresponding full-switch p95 times were 17.21 and 11.77 ms. Switches over
+16 ms fell from 35 to 3 per 150. The comparison included the shortcut
+change and preceded the viewport retention change.
+
+The table reports medians of per-run percentiles across three complete runs
+of the optimized offscreen bundle, including viewport retention. The window
+measured 1,250 × 800 points. Counts total all three runs.
+
+| Action | p50 ms | p95 ms | Over 16 ms |
+| --- | ---: | ---: | ---: |
+| j | 0.46 | 0.75 | 0/72 |
+| k | 0.42 | 0.70 | 0/72 |
+| x | 0.47 | 0.80 | 0/288 |
+| e | 1.50 | 2.10 | 0/72 |
+| z | 1.55 | 1.82 | 0/72 |
+| Tab through rows | 7.78 | 9.51 | 3/150 |
+| Enter | 0.87 | 1.15 | 0/72 |
+| Escape | 0.65 | 4.08 | 0/288 |
+| ⌘K | 2.06 | 2.83 | 0/72 |
+| Palette focus | 0.57 | 0.85 | 0/72 |
+| Palette insertion | 0.81 | 1.12 | 0/72 |
+| Search | 1.39 | 1.86 | 0/72 |
+| Search insertion | 4.13 | 5.03 | 0/72 |
+| Compose | 1.78 | 2.33 | 0/72 |
+| Compose insertion | 0.63 | 0.76 | 0/72 |
+| F13 | 0.01 | 0.02 | 0/72 |
+| Held j at 30 ms | 1.05 | 1.35 | 0/120 |
+| Held j at 60 Hz | 1.14 | 1.41 | 0/360 |
+| Selection follow | 1.20 | 1.53 | 0/420 |
+| Scroll at 120 Hz | 0.72 | 1.43 | 0/720 |
+| 54-point bursts | 0.94 | 1.55 | 0/360 |
+
+All 480 repeats advanced the cursor. None started a full period late.
+Median process CPU was 7.0% for 30 ms repeat, 16.1% for 60 Hz repeat
+and 10.8% for 120 Hz scrolling. Each run mounted 43 rows for 22 visible
+slots, recycled 12,900 views across the 50 switches and created no views
+on switches or Escape. Each had one app tracking area and zero key-loop
+rebuilds.
+
+Cold ⌘K dispatch took up to 11.44 ms and first field focus took up to
+9.82 ms. The third Tab, the first switch after native text editing, took
+52.86, 49.97 and 77.89 ms. These samples include deferred work on the main
+loop. No timed action in these three runs exceeded 100 ms.
+
+To attribute deferred work to the first edit, run a separate diagnostic
+with `EXACT_MAIL_EDIT_TURN=1`. It records `first_palette_edit_turn` wall
+and CPU time from the start of ⌘K through focus, insertion and the first
+`beforeWaiting` boundary. The extra turn changes which event pays for
+work still queued after focus (LLP 1258.001 D2.1). Leave the option unset
+for comparable split timings.
+
+On the M5 MacBook Air with a graphical login, the same three-run offscreen
+exercise yielded a median split-switch p95 of 9.52 ms with 3 of 150 over
+16 ms. All 480 repeats advanced without a full-period delay. Median time
+to rows was 260 ms and through the first key was 261 ms. In separate cold
+edit diagnostics the first command through insertion and a run-loop wait
+took 35.49, 32.47 and 35.40 ms. The following switch took 6.41, 6.68 and
+6.04 ms.
+
+Median time to rows was 115 ms and through the first j was 116 ms.
+An earlier run during concurrent builds took 874 ms to rows, missing the
+500 ms goal. With no graphical login, AppKit logged service connection
+failures. The requested 200 ms settling interval after the first two keys
+took 0.21 to 4.15 seconds across these runs. The report records it separately
+from launch and action timings.
+
+## 8. Off-main Core for list windows
+
+Release builds select the Apple engine worker by default for compatible
+single-window plans with a virtualized list. Rows can be local or supplied
+by Ibex3, a native store or both. Set `host.macos.workerEngine` to `false`
+in `app.json` to keep Core on main. Setting it to `true` preserves the
+capability checks in `host/macos/src/select.rs`. Development builds,
+prebuilt hosts, signed update plans and plans requiring direct session
+access keep Core on main. Examples include network transport, routing,
+embedded web content, custom fonts, images, dialogs and scroll or reach
+handlers.
+
+The application worker owns the VM and store. It exchanges owned batches
+through the window. Only the engine worker applies replies to Core and
+settles the resulting turns. It also owns layout and text measurement.
+AppKit handles the native scroll view, editing and applying the
+published scene on main. The first list layout fills the measured viewport
+before publication. The window reads the shown identity, scroll intervals
+and test identifiers of the revision it takes. A later turn cannot change
+them while that revision awaits acknowledgement. Closing detaches the wake
+target and signals stop without waiting on the window thread.
+
+The §7 tests run the same mailbox with two providers. Filter to
+`mail::ibex_mail_on_appkit` for TypeScript or `mail::bounded_mail_on_appkit`
+for the store. The store holds all 100,000 threads. TypeScript computes the
+requested 200 rows. A separate test compares every field at both ends of
+both mailboxes. Use `EXACT_APPLE_WORKER=0` for the main-thread baseline or
+leave it unset to exercise default selection. Each test verifies the
+selected engine, coverage of the first viewport and the visible rows over
+400 scroll steps, and the final selection after two bursts of 16 keys.
+Use `EXACT_MAIL_VISIBLE=replay` for two round trips in a foreground window.
+The display link paces the clip movement and checks the preceding frame's
+mounted rows. Dispatch measures time spent in the input handler. A run-loop
+wait after a scroll can precede worker completion. Neither measurement
+establishes when the display presented the pixels.
+
+### Visible replay on the 60 Hz M5 MacBook Air, 2026-12-12
+
+One native-store run per build used the same driver and 1,250 × 800 window.
+Both covered every visible row, delivered 64 keys, reached 6,442 points
+and returned to zero. Both sent 68 scroll reports, remained visible and
+issued no scroll reports during five seconds idle.
+
+| Measurement | Main | Worker |
+| --- | ---: | ---: |
+| Scroll dispatch p50 / p95 (ms) | 0.112 / 6.532 | 0.106 / 0.191 |
+| Slowest scroll dispatch (ms) | 21.99 | 0.85 |
+| Display intervals over 1.5 periods | 3 / 452 | 0 / 400 |
+| Time for 400 movements (s) | 7.60 | 6.68 |
+| Process CPU during movement (% of one core) | 18.0 | 20.1 |
+| Key dispatch p95 (ms) | 3.91 | 0.09 |
+| Key through matching selection and run-loop wait p95 / max (ms) | 4.31 / 8.59 | 3.59 / 21.30 |
+
+The driver waits for a run-loop boundary before issuing the next movement,
+so callback counts can differ. One worker key exceeded a display period.
+These trials measure automatic clip movement. They do not establish a
+change in trackpad latency or energy use.
+
+### Ibex3 input checks on the same Air, 2026-12-12
+
+In one physical run, the list traveled 32,012.5 points over 13.46 seconds.
+All 453 clip movements reached the next run-loop wait within 2.20 ms
+(p95 1.29 ms). The display link recorded 28 late intervals out of 778,
+with a 42.65 ms maximum. A late interval exceeds 1.5 display periods.
+Coverage held throughout. This run does not establish a reduction in late
+intervals during physical scrolling. The 64 automatic key repeats before
+scrolling reached the matching selection and run-loop wait in 3.97 ms
+at p95 and 6.07 ms maximum.
+
+Two automatic 400-movement runs compared the ordinary quiet interval with
+one narrowed by 15% of a viewport at each edge. The narrower interval
+reduced peak created or recycled views per callback from 54 to 36, raised
+scroll reports from 68 to 109 and recorded two late intervals versus zero.
+Keep the ordinary interval. Both runs settled with full coverage and zero
+idle scroll reports. Neither run missed a key.
+
+## 9. Text drawing in recycled rows
+
+A text view keeps its normalized string and layout inputs. It builds styled
+text only when drawing a new image. The accessibility label comes from the
+string even before the first draw. Recycling clears the old string, layer
+contents and accessibility identifier.
+
+In §8 worker builds, a scroll view can reuse a short label's immutable
+image. The key includes the text, font, alignment, decoration, spacing,
+line height, clamp, ellipsis, resolved foreground color, exact point size
+and backing scale. Labels with box paint draw separately because padding
+affects glyph placement. Each scroll view keeps up to 32 images in
+insertion order. Strings over 32 UTF-8 bytes and images over 64 KiB bypass
+storage. This bounds retained pixel data to 2 MiB per scroll view. Recycling
+the scroll view releases its cache.
+
+The §7 mail test checks sharing for checkboxes and repeated senders, and
+separation for weight, text, selection, appearance, fractional width and
+letter spacing. It checks both ends of the cache after eviction, the
+length and image size limits, and the removal of a recycled view's old
+image and accessibility label. An offscreen comparison on M5 Ultra
+matched the labels and bitmap bytes for 1,564 samples in each of light
+and dark appearances.
+
+### Offscreen Ibex3 scrolling on M5 MacBook Air, 2026-12-12
+
+Three paired runs per step size alternated build order. Each run moved
+the clip through two round trips with a 17 ms wait per step. For each
+publication after startup, the timer covered applying the revision,
+drawing dirty text layers including buffered rows, and counting distinct
+label images. Both builds handled the same number of views at each speed.
+Peak distinct images fell from 192 to 126.
+
+| Step (pt) | Updates per build | Apply and draw p95 (ms), before → after | Updates over 16.67 ms, before → after | Maximum (ms), before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 201 | 10.61 → 8.95 | 0 → 1 | 15.03 → 19.40 |
+| 128 | 90 | 16.87 → 14.70 | 7 → 0 | 22.17 → 15.54 |
+
+A second trial used the Air's 60 Hz display link with the window hidden.
+At each speed each build ran three 400-step sweeps. The table counts
+intervals over 25 ms separately from row updates over one display period.
+Every sampled viewport was covered.
+
+| Step (pt) | Apply and draw p95 (ms), before → after | Updates over 16.67 ms, before → after | Late callbacks per 1,200, before → after |
+| ---: | ---: | ---: | ---: |
+| 64.42 | 9.90 → 7.79 | 0 → 0 of 198 | 0 → 1 |
+| 128.84 | 17.46 → 13.59 | 17 → 3 of 171 | 2 → 2 |
+
+At the faster speed two updates with sharing took 33.30 and 52.05 ms.
+The slowest update without sharing took 24.50 ms. The lower p95 did
+not produce fewer late callbacks. Both trials exclude compositing and
+scanout. The effect on physical trackpad scrolling remains unmeasured.
+
+## 10. Keeping fast list refills small
+
+Core allows a measured list to skip scroll reports within a quiet interval.
+It also expands the buffer ahead of a jump of at least 0.45 viewports
+since the previous report. At some speeds the first movement outside the
+interval crosses both thresholds. That turns steady scrolling into repeated
+large batches of AppKit views.
+
+For vertical lists using the §8 worker, project one more movement of
+the same size and direction, clamped to the document. When moving away
+from the last accepted report, queue the current clip offset if the
+projection reaches the jump threshold. Do this even inside a widened
+quiet interval. Waiting for its boundary can make small steps add up
+to another jump. Skip the early report if the quiet interval reaches
+the end of the document in that direction.
+
+Later movement in the same turn replaces any queued offset, including
+on reversal. Record the reported offset only when the engine accepts
+the post. Recycling the scroll view clears both offsets. Core still
+chooses all mounted rows and the size of the buffer.
+
+The mail test holds the quiet interval fixed near the end of the list.
+Small steps and a reversal stay quiet. Two successive movements of 0.17
+viewports queue the second position. Reversing again before the flush
+replaces it and produces one report. In a widened interval, the fourth
+step of 0.10 viewports queues a report in either direction. Moving
+toward a fully covered document end stays quiet until settlement.
+
+### Ibex3 replay on the 60 Hz M5 MacBook Air, 2026-12-12
+
+One instrumented foreground pass per build used the §8 replay with 50
+steps per leg. Each pass moved the clip 128.84 points per display callback
+for four round trips. Of 24 late intervals in the first pass, 23 included
+new or recycled views. The slowest such update took 63.66 ms elapsed and
+21.03 ms of main-thread CPU. The other long intervals also included
+substantial CPU work. Row update time below includes the time inside
+AppKit while applying revisions between callbacks with new or recycled views.
+
+| Measurement | Before | Earlier refill |
+| --- | ---: | ---: |
+| Late display intervals over 25 ms | 24 / 400 | 0 / 400 |
+| Longest display interval (ms) | 72.54 | 16.80 |
+| Row update p95 / maximum (ms) | 27.43 / 63.66 | 11.76 / 18.56 |
+| Peak views created or recycled per callback | 132 | 48 |
+| Scroll reports | 59 | 164 |
+| Elapsed time (s) | 7.13 | 6.68 |
+| Process CPU time (s) | 2.08 | 2.48 |
+| Process CPU (% of one core) | 29.2 | 37.2 |
+
+Both passes covered every viewport, delivered all 64 repeat keys, settled
+at zero and posted no scroll reports in five idle seconds. More frequent
+refills cost CPU. In a separate hidden pass at 64.42 points per movement,
+both builds applied 66 row updates and created or recycled 3,444 views.
+Display intervals measure callback timing. A single automatic comparison
+does not establish physical input latency.
+
+## 11. Drawing and ordering during live scrolling
+
+Keep the reporting cadence in §10. Sorting recycled views can rebuild
+the AppKit layer tree. During live scrolling in a worker window, defer
+that sort for vertically separated rows containing only static labels
+inside the row bounds. Controls, interactive rows, overhanging labels,
+overlap, shadows, material, visual effects and nonzero stacking ranks
+use the ordinary ordering path. The same accessibility settings that
+disable recycling also disable deferral.
+
+Recheck the rows at the next revision, even on a text-only change.
+Restore the current document order before returning accessibility
+children or finishing the gesture. The mail test exercises overlap,
+overflow, pressable rows, accessibility and settlement.
+
+For a plain, single-line ASCII label in a worker scroll view, Core Text
+still lays out the line at its full width. If the line starts at the
+left edge, its bitmap can end two device pixels past the rightmost
+glyph. The layer keeps its original position and bounds. Decorated,
+truncated and box-painted text use the full bitmap. Offscreen comparisons
+on the M5 Ultra and M5 MacBook Air restored transparent padding before
+comparing pixels. All 4,758 label samples per machine matched across
+light and dark appearances. The combined pixel area fell by about 58%
+on each machine. This counts repeated uses of the same image.
+
+### Offscreen CPU comparison on the M5 MacBook Air, 2026-12-12
+
+Eight paired runs alternated build order. The display link drove each
+hidden window through 400 movements of 128.84 points as in §10. Each
+publication applied its revision, drew dirty text layers and flushed
+the transaction. Process CPU covers the sweep. Main-thread CPU below
+counts only that apply, draw and flush work. Timing ended at the last
+movement, before any deferred sort at settlement.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Mean process CPU per sweep (ms) | 1,390 | 1,329 |
+| Mean main-thread CPU for row updates per sweep (ms) | 704 | 639 |
+| Row update elapsed time p95 (ms) | 8.44 | 7.83 |
+| Parent sorts across all sweeps | 1,736 | 388 |
+| Display intervals over 25 ms | 6 / 3,200 | 0 / 3,200 |
+| Uncovered viewports | 0 | 0 |
+
+Seven pairs used less process CPU. The mean reduction was 4.4%.
+The hidden window excludes foreground compositing.
+
+### Foreground CPU comparison on the M5 MacBook Air, 2026-12-12
+
+Two pairs of visible Ibex3 runs repeated the §10 replay at 60 Hz,
+reversing build order for the second pair. Both builds used the same
+timing hooks and the §10 refill policy. Each sweep took 6.68 seconds,
+posted 164 scroll reports and created or recycled 6,762 views. Row
+update time counts revision work on callbacks with new or recycled
+views, as in §10.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Mean process CPU per sweep (ms) | 2,405 | 2,326 |
+| Mean process CPU (% of one core) | 36.0 | 34.8 |
+| Mean main-thread CPU for row updates per sweep (ms) | 1,445 | 1,240 |
+| Row update elapsed time p95 / maximum (ms) | 12.76 / 19.78 | 11.96 / 15.71 |
+| Display intervals over 25 ms | 0 / 800 | 0 / 800 |
+| Uncovered viewports | 0 | 0 |
+
+Both pairs used less process CPU, with a mean reduction of 3.3%.
+All four runs delivered all 64 repeat keys, returned to the top and
+posted no scroll reports in five idle seconds. The replay measures
+display callbacks and excludes physical trackpad input.
+
+### Physical trackpad check on the same Air, 2026-12-12
+
+Three live scroll gestures moved the Ibex3 list 22,984 points in
+14.13 seconds. The display link recorded 3 late intervals out of 844
+with a maximum of 33.79 ms. Two of the three included new or recycled
+views. Across 510 clip movements, time to the next run-loop wait was
+1.63 ms at p95 and 5.88 ms at most. Every sampled viewport was covered.
+The list settled and posted no further scroll reports during five idle
+seconds. Process CPU averaged 11.29% of one core during the trial and
+0.12% at idle.
+
+The gesture sequence covered less distance than the §8 physical run.
+The two runs cannot isolate the effect of the changes. The test observed
+no separate momentum events, so it cannot measure momentum independently.
+
+### Accelerating through the quiet interval on the same Air, 2026-12-12
+
+Acceleration can cross the jump threshold in a single movement.
+Two hidden replays that waited for the quiet boundary moved from zero
+to 250 points in 50-point steps. Only the sixth position differed,
+at 340 or 350 points.
+At a viewport height of 758 points the threshold was 341.1. Both
+replays continued from 400 to 6,400 in 50-point steps and ended at
+6,442. The smaller movement kept every batch at 54 views or fewer.
+The larger one produced 120 views followed by seven batches of 108.
+
+A foreground Ibex3 comparison used 254 identical clip movements per
+build. After the first report at 50 points, the clip reached 250 in
+50-point steps and then moved to 400. The resulting 350-point report
+extended the quiet interval to 1,053.3. With 50-point steps restored,
+waiting for the projected movement to leave the interval delayed the
+next report until 1,050. The §10 rule reported at 700. Both clips
+reached 6,442 points, then returned to zero in 50-point steps except
+for 100-point steps from 6,192 and 5,342 and the last 42 points.
+
+| Measurement | Wait for boundary | §10 |
+| --- | ---: | ---: |
+| Scroll reports | 27 | 38 |
+| Revisions creating or recycling at least 100 views | 8 | 1 |
+| Row revisions taking over one 60 Hz period to apply | 8 | 1 |
+| Row revision apply p95 / maximum (ms) | 30.73 / 37.22 | 13.50 / 22.46 |
+| Display intervals over 25 ms | 5 / 255 | 0 / 254 |
+| Process CPU during movement (% of one core) | 18.57 | 18.28 |
+
+Three late intervals included row work. The other two immediately
+followed intervals with row work. Both runs covered every viewport,
+settled at zero and sent no idle scroll reports. The §10 rule broke the
+sequence of large batches but still applied 120 views on the first
+jump. One pair cannot establish a CPU improvement. The physical run
+recorded aggregate counts only, so its individual stalls cannot be
+attributed to this mechanism.
+
+Repeating the §10 replay produced one large update and no late
+display-link timestamps in 254 intervals. The first jump created 120
+views and recycled none. It took 19.37 ms to apply, with 29.49 ms
+between actual callback entries. The display-link timestamps were
+16.67 ms apart for that interval. Every later update created or
+recycled at most 54 views.
+
+A separate hidden control used four half-cosine sweeps over the list,
+alternating direction over 144, 94, 68 and 114 movements. Each of two
+runs per build sent 72 reports, peaked at 60 new or recycled views per
+callback and covered every viewport.

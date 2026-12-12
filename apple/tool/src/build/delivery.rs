@@ -7,7 +7,7 @@ pub(super) const C_HEADER: &str = include_str!("../../../delivery/include/exact_
 /// Validates `app_dir/delivery.json` when present (a build keeps the wall-clock root expiry
 /// check that launch omits), appends the delivery header and Swift host source, and returns
 /// the canonical JSON bytes to embed in the app bundle. An app without it gets nothing.
-pub(super) fn prepare(
+pub fn prepare(
     app_dir: &Path,
     header: &mut String,
     sources: &mut Vec<PathBuf>,
@@ -113,7 +113,7 @@ pub(super) fn write_bundle(
     }
 }
 
-fn record(
+pub fn record(
     bundle: &Path,
     canonical: Option<&[u8]>,
     name: &str,
@@ -149,6 +149,11 @@ pub(super) fn link(args: &mut Vec<String>, delivery: bool, simulator: bool) -> R
         args.push(archive.display().to_string());
     }
     Ok(())
+}
+
+/// Build the same delivery runtime on a non-UIKit Apple target.
+pub fn target_archive(target: &str) -> Result<PathBuf> {
+    build_archive(&root(), target, "delivery")
 }
 
 /// Builds the opt-in link unit `exact-apple-<unit>` (`delivery`, `auth` or `account-origin`)

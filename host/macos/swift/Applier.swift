@@ -63,6 +63,8 @@ extension SessionView {
       collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
     }
 
+    var dirtyParentViews: [ObjectIdentifier: NSView] = [:]
+    revisitAppScrollOrder(self, &dirtyParentViews)
     let detachedRecycled = detachAppRecycledViews(self, recyclePlan)
     if whole {
       keyListenerIds.removeAll(keepingCapacity: true)
@@ -89,7 +91,6 @@ extension SessionView {
     }
     adoptAppRecycledViews(self, detachedRecycled)
 
-    var dirtyParentViews: [ObjectIdentifier: NSView] = [:]
     let placementIds: [UInt32]
     let touched: Set<UInt32>
     if whole {
@@ -150,11 +151,17 @@ extension SessionView {
 
     for id in whole ? placementIds : Array(touched) {
       guard let node = snapshot.node(id) else { continue }
+      // A layout-only node can own keydown without mounting an AppKit view.
+      let listensKey = (node.flags & SceneFlag.fieldKey) != 0
+      if listensKey {
+        if keyListenerSet.insert(id).inserted {
+          keyListenerIds.append(id)
+        }
+      } else if keyListenerSet.remove(id) != nil {
+        keyListenerIds.removeAll { $0 == id }
+      }
       let tier = snapshot.tier(node)
       if tier == .nothing {
-        if keyListenerSet.remove(id) != nil {
-          keyListenerIds.removeAll { $0 == id }
-        }
         if let old = views.removeValue(forKey: id) {
           retireAppBoxShadow(self, id)
           if let oldParent = old.superview {
@@ -175,14 +182,6 @@ extension SessionView {
       let nextZ = view.layer?.zPosition ?? 0
       if prevZ != nextZ, let parent = view.superview {
         dirtyParentViews[ObjectIdentifier(parent)] = parent
-      }
-      let listensKey = (node.flags & SceneFlag.fieldKey) != 0
-      if listensKey {
-        if keyListenerSet.insert(id).inserted {
-          keyListenerIds.append(id)
-        }
-      } else if keyListenerSet.remove(id) != nil {
-        keyListenerIds.removeAll { $0 == id }
       }
     }
 
@@ -239,17 +238,20 @@ extension SessionView {
     if macosHasDialogs {
       syncAppDialogs(self, snapshot)
     }
-    syncAppMenuCommands(self, snapshot, revision, whole: whole)
-    if macosHasShortcuts {
-      syncAppShortcuts(
-        self, snapshot, whole: whole, revision: revision, topologyChanged: focusTopologyChanged)
-    }
+    syncAppMenuCommands(
+      self, snapshot, revision, whole: whole, changed: touched, removed: removed,
+      reordered: !reorderedParents.isEmpty)
     if macosHasNavChrome {
-      syncAppToolbarChrome(self, snapshot)
+      syncAppToolbarChrome(
+        self, snapshot, revision, whole: whole, changed: touched, removed: removed,
+        reordered: !reorderedParents.isEmpty)
     }
     if macosHasSceneAdmission {
-      applyAppColourScopes(self, snapshot)
+      applyAppColourScopes(
+        self, snapshot, revision, whole: whole, changed: touched, removed: removed)
     }
+    syncMacTabs(self, snapshot, placementIds)
+    syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     drainMacWorldCommands(self)
 
     // Honor `autofocus` (`SceneFlag.autofocus`, `LLP 1258.001` D3) on freshly mounted eligible
@@ -302,6 +304,15 @@ extension SessionView {
       createdViewCount += 1
       focusChanged = true
       return created
+    }
+    if let reader = macReaderView(node.kind, views[id]) {
+      if views[id] !== reader {
+        views[id]?.removeFromSuperview()
+        views[id] = reader
+        createdViewCount += 1
+        focusChanged = true
+      }
+      return reader
     }
     if isVideoSceneKind(node.kind) {
       if let existing = views[id], isMacVideoView(existing) { return existing }
@@ -474,6 +485,10 @@ extension SessionView {
     }
 
     if configureMacVectorView(view, id, snapshot, self, testIds[id]) {
+      return
+    }
+
+    if configureMacReader(view, id, node, snapshot, self, testIds[id]) {
       return
     }
 
@@ -760,35 +775,40 @@ extension SessionView {
       let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }
       let fullDesired = existingBackdrop + desired
       if parent.subviews.elementsEqual(fullDesired, by: ===) { continue }
+      if deferAppScrollOrder(parent, fullDesired) { continue }
       reordered += 1
-      var rank: [ObjectIdentifier: Int] = [:]
-      rank.reserveCapacity(fullDesired.count)
-      for (i, v) in fullDesired.enumerated() { rank[ObjectIdentifier(v)] = i }
-      final class RankBox {
-        let rank: [ObjectIdentifier: Int]
-        init(_ r: [ObjectIdentifier: Int]) { rank = r }
-      }
-      let box = RankBox(rank)
-      let ctx = Unmanaged.passUnretained(box).toOpaque()
-      parent.sortSubviews(
-        { a, b, raw in
-          guard let raw else { return .orderedSame }
-          let table = Unmanaged<RankBox>.fromOpaque(raw).takeUnretainedValue().rank
-          let ra = table[ObjectIdentifier(a)] ?? Int.max
-          let rb = table[ObjectIdentifier(b)] ?? Int.max
-          if ra < rb { return .orderedAscending }
-          if ra > rb { return .orderedDescending }
-          return .orderedSame
-        }, context: ctx)
+      Self.sortMacSubviews(parent, fullDesired)
     }
     return reordered
+  }
+
+  static func sortMacSubviews(_ parent: NSView, _ fullDesired: [NSView]) {
+    var rank: [ObjectIdentifier: Int] = [:]
+    rank.reserveCapacity(fullDesired.count)
+    for (i, v) in fullDesired.enumerated() { rank[ObjectIdentifier(v)] = i }
+    final class RankBox {
+      let rank: [ObjectIdentifier: Int]
+      init(_ r: [ObjectIdentifier: Int]) { rank = r }
+    }
+    let box = RankBox(rank)
+    let ctx = Unmanaged.passUnretained(box).toOpaque()
+    parent.sortSubviews(
+      { a, b, raw in
+        guard let raw else { return .orderedSame }
+        let table = Unmanaged<RankBox>.fromOpaque(raw).takeUnretainedValue().rank
+        let ra = table[ObjectIdentifier(a)] ?? Int.max
+        let rb = table[ObjectIdentifier(b)] ?? Int.max
+        if ra < rb { return .orderedAscending }
+        if ra > rb { return .orderedDescending }
+        return .orderedSame
+      }, context: ctx)
   }
 
   /// Collect direct mounted scene children of `parent` in deterministic document preorder
   /// without walking `snapshot.all` (`LLP 1253.000` D1).
   private func orderedDirectChildren(of parent: NSView, in snapshot: Snapshot) -> [(UInt32, NSView)]
   {
-    if let box = parent as? SceneBoxView {
+    if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent) {
       var out: [(UInt32, NSView)] = []
       func collect(_ pid: UInt32) {
         for cid in snapshot.children(pid) {
@@ -799,7 +819,7 @@ extension SessionView {
           }
         }
       }
-      collect(box.nodeId)
+      collect(owner)
       return out
     }
     return snapshot.all.compactMap { id in
@@ -809,9 +829,14 @@ extension SessionView {
   }
 
   func refreshAllAppearances() {
+    refreshAppearances(in: views.keys)
+  }
+
+  func refreshAppearances<IDs: Sequence>(in ids: IDs) where IDs.Element == UInt32 {
     guard let snapshot else { return }
     let ap = window?.appearance ?? appearance
-    for (id, view) in views {
+    for id in ids {
+      guard let view = views[id] else { continue }
       if let linkText = view as? SceneLinkTextView, let node = snapshot.node(id) {
         configureView(linkText, id: id, node: node, snapshot: snapshot)
         linkText.textView.needsDisplay = true

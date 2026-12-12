@@ -87,7 +87,8 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
   }
 
   static func fetch(
-    url: URL, maxBytes: Int, timeoutSeconds: TimeInterval = 30, cancelGate: DeliveryCancelGate? = nil
+    url: URL, maxBytes: Int, timeoutSeconds: TimeInterval = 30,
+    cancelGate: DeliveryCancelGate? = nil
   ) throws -> Data {
     try run(
       url: url, maxBytes: maxBytes, sink: nil, timeoutSeconds: timeoutSeconds,
@@ -330,7 +331,15 @@ public final class DeliveryHost: @unchecked Sendable {
     let baseDir =
       FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-    let storeRoot = baseDir.appendingPathComponent("ExactDelivery", isDirectory: true)
+    #if os(macOS)
+      guard let id = Bundle.main.bundleIdentifier, !id.isEmpty else {
+        throw Self.err("macOS delivery requires a bundle identifier")
+      }
+      let container = baseDir.appendingPathComponent(id, isDirectory: true)
+    #else
+      let container = baseDir
+    #endif
+    let storeRoot = container.appendingPathComponent("ExactDelivery", isDirectory: true)
     try FileManager.default.createDirectory(at: storeRoot, withIntermediateDirectories: true)
     let config = try JSONSerialization.jsonObject(with: bootstrapJSON) as? [String: Any]
     guard let originText = config?["origin"] as? String, let origin = URL(string: originText)

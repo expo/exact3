@@ -429,7 +429,9 @@ fn persistent_mount_records(embed: &str) -> Result<(), String> {
     let store = embed
         .find("WKWebsiteDataStore(forIdentifier: uuid)")
         .ok_or("no persistent store")?;
-    let branch = &embed[store..store + embed[store..].find("} else {").unwrap()];
+    let (branch, _) = embed[store..]
+        .split_once('}')
+        .ok_or("unclosed persistent store branch")?;
     if !branch.contains("partitionIndex.record(partitionId)") {
         return Err("the persistent mount does not record its partition".into());
     }

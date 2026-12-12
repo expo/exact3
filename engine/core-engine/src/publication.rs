@@ -1094,6 +1094,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         #[cfg(exact_native)]
+        if kind == Kind::WebView {
+            use exact_core::scene_delta::columns::Value;
+            if let Some(columns) = row.properties.carried() {
+                if let Some(Value::Str(src)) = columns.get(PropId::Src as u16) {
+                    insert(
+                        sides,
+                        exact_scene::WebViewSource::new(node),
+                        src.try_string().map_err(fault)?,
+                    );
+                }
+            }
+        }
+        #[cfg(exact_native)]
         if kind == Kind::Video {
             if let Some(video) = crate::carried::video_props(&row.properties) {
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);

@@ -10,41 +10,129 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Stage only the entry module, its transitively reachable modules and assets,
 /// and the `package.json` metadata needed to resolve them (LLP 1184).
 pub fn copy(req: &BuildRequest<'_>) -> Result<tempfile::TempDir, BuildError> {
-    let stage = tempfile::tempdir()?;
-    let app = req.app_dir.canonicalize()?;
-    let dep_root = match req.dep_root {
-        Some(root) => {
-            let nm = root.join("node_modules");
-            Some(if nm.is_dir() { nm.as_path() } else { root }.canonicalize()?)
+    stage(req.app_dir, req.entry_file, req.dep_root, None, None)
+}
+
+/// Bind a whole package on the first probe. A missing subpath in a nearer
+/// installation must never pull individual files from a different version.
+#[derive(Default)]
+pub(super) struct PackageRoots(BTreeMap<PathBuf, PathBuf>);
+
+impl PackageRoots {
+    fn package(rel: &Path) -> Option<PathBuf> {
+        let mut parts = rel.strip_prefix("node_modules").ok()?.components();
+        let Component::Normal(first) = parts.next()? else {
+            return None;
+        };
+        let mut package = PathBuf::from(first);
+        if first.to_string_lossy().starts_with('@') {
+            let Component::Normal(name) = parts.next()? else {
+                return None;
+            };
+            package.push(name);
         }
-        None => None,
-    };
+        Some(package)
+    }
+
+    fn select(&mut self, app: &Path, rel: &Path, probes: &mut Option<&mut BTreeSet<PathBuf>>) {
+        let Some(package) = Self::package(rel) else {
+            return;
+        };
+        if self.0.contains_key(&package) {
+            return;
+        }
+        for ancestor in app.ancestors() {
+            let modules = ancestor.join("node_modules");
+            let candidate = modules.join(&package);
+            if let Some(paths) = probes {
+                paths.insert(candidate.clone());
+            }
+            if candidate.is_dir() {
+                if let Ok(root) = modules.canonicalize() {
+                    self.0.insert(package, root);
+                }
+                break;
+            }
+        }
+    }
+
+    pub(super) fn root(&self, rel: &Path) -> Option<&Path> {
+        self.0.get(&Self::package(rel)?).map(PathBuf::as_path)
+    }
+}
+
+pub(super) fn copy_hoisted(
+    req: &BuildRequest<'_>,
+    roots: &mut PackageRoots,
+) -> Result<tempfile::TempDir, BuildError> {
+    if req.dep_root.is_some() {
+        return Err(bundle_error(
+            "select either a dependency root or hoisted packages",
+        ));
+    }
+    stage(req.app_dir, req.entry_file, None, Some(roots), None)
+}
+
+/// Files and candidates consulted by the resolver, including paths missing from a
+/// broken graph. Keep those paths so installing a missing package can repair a build.
+/// Only a build runs the checker and bundler or reports a staging refusal.
+pub fn watch_hoisted_inputs(app: &Path, entry: &str) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    let _ = stage(
+        app,
+        entry,
+        None,
+        Some(&mut PackageRoots::default()),
+        Some(&mut paths),
+    );
+    paths
+}
+
+pub(super) fn dependency_directory(root: &Path) -> PathBuf {
+    let modules = root.join("node_modules");
+    if modules.is_dir() {
+        modules
+    } else {
+        root.to_owned()
+    }
+}
+
+fn stage(
+    app: &Path,
+    entry: &str,
+    deps: Option<&Path>,
+    roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+) -> Result<tempfile::TempDir, BuildError> {
+    let stage = tempfile::tempdir()?;
+    let app = app.canonicalize()?;
+    let dep_root = deps
+        .map(|root| dependency_directory(root).canonicalize())
+        .transpose()?;
 
     let mut stager = Stager {
         app,
         dep_root,
+        roots,
         stage: stage.path().to_path_buf(),
         staged: BTreeSet::new(),
         queue: VecDeque::new(),
+        probes,
     };
 
-    let entry_rel = normalize_relative(Path::new(req.entry_file)).ok_or_else(|| {
-        bundle_error(format!(
-            "input {:?} is outside the staged sources",
-            req.entry_file
-        ))
-    })?;
+    let entry_rel = normalize_relative(Path::new(entry))
+        .ok_or_else(|| bundle_error(format!("input {:?} is outside the staged sources", entry)))?;
     if is_reserved_top_level(&entry_rel) || !stager.is_existing_file(&entry_rel) {
         return Err(bundle_error(format!(
             "input {:?} is outside the staged sources",
-            req.entry_file
+            entry
         )));
     }
     stager.stage_app_package_jsons(&entry_rel)?;
@@ -53,19 +141,25 @@ pub fn copy(req: &BuildRequest<'_>) -> Result<tempfile::TempDir, BuildError> {
     Ok(stage)
 }
 
-struct Stager {
+struct Stager<'a> {
     app: PathBuf,
     dep_root: Option<PathBuf>,
+    roots: Option<&'a mut PackageRoots>,
     stage: PathBuf,
     staged: BTreeSet<PathBuf>,
     queue: VecDeque<PathBuf>,
+    probes: Option<&'a mut BTreeSet<PathBuf>>,
 }
 
-impl Stager {
+impl Stager<'_> {
     fn source_location(&self, rel: &Path) -> Option<(PathBuf, &Path)> {
         let mut comps = rel.components();
         let first = comps.next()?;
         if first.as_os_str() == "node_modules" {
+            if let Some(roots) = &self.roots {
+                let root = roots.root(rel)?;
+                return Some((root.join(comps.as_path()), root));
+            }
             if let Some(dep_root) = &self.dep_root {
                 return Some((dep_root.join(comps.as_path()), dep_root.as_path()));
             }
@@ -76,9 +170,20 @@ impl Stager {
         Some((self.app.join(rel), self.app.as_path()))
     }
 
+    fn probe(&mut self, rel: &Path) -> Option<PathBuf> {
+        if let Some(roots) = &mut self.roots {
+            roots.select(&self.app, rel, &mut self.probes);
+        }
+        let (src, _) = self.source_location(rel)?;
+        if let Some(paths) = &mut self.probes {
+            paths.insert(src.clone());
+        }
+        Some(src)
+    }
+
     /// Check whether `rel` is a file (or a symlink that does not target a directory).
-    fn is_existing_file(&self, rel: &Path) -> bool {
-        let Some((src, _)) = self.source_location(rel) else {
+    fn is_existing_file(&mut self, rel: &Path) -> bool {
+        let Some(src) = self.probe(rel) else {
             return false;
         };
         match fs::metadata(&src) {
@@ -87,8 +192,8 @@ impl Stager {
         }
     }
 
-    fn is_existing_dir(&self, rel: &Path) -> bool {
-        let Some((src, _)) = self.source_location(rel) else {
+    fn is_existing_dir(&mut self, rel: &Path) -> bool {
+        let Some(src) = self.probe(rel) else {
             return false;
         };
         fs::metadata(&src).is_ok_and(|meta| meta.file_type().is_dir())

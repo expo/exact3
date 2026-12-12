@@ -1,8 +1,7 @@
 import AppKit
 import Foundation
 
-/// Native macOS window chrome, `NSToolbar` projection (`#303`, `#3903`), `NSSplitViewController`
-/// multi-column layout (`#3642`, `Trap 29`), `window-controls-overlay` drag regions (`Trap 28`),
+/// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
@@ -16,6 +15,14 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
     let enabled: Bool
   }
 
+  struct Action: Equatable {
+    let route: UInt32
+    let ordinal: UInt32
+    let trailing: Bool
+    let item: ItemSpec
+  }
+
+  var actions = MacProjectionIndex<Action>()
   weak var host: SessionView?
   private(set) var toolbar: NSToolbar
   private var items: [ItemSpec] = []
@@ -198,6 +205,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     win.sessionView = view
     win.initialFirstResponder = view
     _ = register(win, sessionId: sessionId, targetId: targetId)
+    MainActor.assumeIsolated { installMacWorkspace(win, view) }
     view.bootIfNeeded()
     if !ProcessInfo.processInfo.arguments.contains("--exact-background") {
       win.makeKeyAndOrderFront(nil)
@@ -205,10 +213,17 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return win
   }
 
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard let window = sender as? ExactWindow else { return true }
+    return canCloseMacWorkspace(window)
+  }
+
   func windowWillClose(_ notification: Notification) {
     guard let win = notification.object as? ExactWindow else { return }
     if let sv = win.sessionView {
       deactivateAppWindowMenus(sv)
+      sv.retireWindow()
+      (NSApp.delegate as? ExactMacAppDelegate)?.releasePrimaryWindow(win)
     }
     // Re-resolve key safely without retaining a stale array index (`Exact2 Trap 27`).
     if let pair = windows.first(where: { $0.value === win }) {

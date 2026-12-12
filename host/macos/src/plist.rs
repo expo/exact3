@@ -46,6 +46,31 @@ pub fn render_info_plist_with_fonts(
     } else {
         ""
     };
+    let workspace = if let Some(workspace) = &config.workspace {
+        let json = xml_escape(&serde_json::to_string(workspace).map_err(|e| e.to_string())?);
+        format!(
+            r#"  <key>ExactWorkspace</key>
+  <string>{json}</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>UTF-8 Text</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>NSDocumentClass</key>
+      <string>ExactTextDocument</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.plain-text</string><string>net.daringfireball.markdown</string></array>
+    </dict>
+  </array>
+"#
+        )
+    } else {
+        String::new()
+    };
     let url_types = if config.url_schemes.is_empty() {
         String::new()
     } else {
@@ -91,7 +116,7 @@ pub fn render_info_plist_with_fonts(
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
-{otp}{fonts}{url_types}  <key>ExactStartURL</key>
+{otp}{fonts}{workspace}{url_types}  <key>ExactStartURL</key>
   <string>{start_url}</string>
   <key>ExactWindow</key>
   <dict>
