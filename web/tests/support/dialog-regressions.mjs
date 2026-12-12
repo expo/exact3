@@ -13,8 +13,8 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
   const finiteDialog = readFileSync('web/tests/fixtures/dialog-finite-id.contract', 'utf8');
   // The finite target binds its observed presses before the first focus action.
   const finiteDialogDigests = {
-    release: '8a54ff3591a128bff00eb7ff43669e68199a4e5cc3d9d7361159ffcf22cb0df7',
-    development: '402e9c225eb8961cc999e6a6d1af05cd37c404ba5532267b2d35107964bdd9fa',
+    release: '18610ff4d484c6b7962faa63bcd5b4eada0c51cb1a96f8b571330056726d1417',
+    development: '3f166c2c2a637b0024d79b9efc47e5173e2b8f6f8424177fe81a7f7a24af9856',
   };
 
   for (const mode of modes) {
@@ -129,7 +129,7 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
 
     test(`${mode} one conditional dialog copy retains its plain id`, async () => {
       const source = replaceOnce(conditionalDialog,
-        '      if second\n        Pane(prefix="shared", side="second")\n', '');
+        '      if second:\n        Pane(prefix="shared", side="second")\n', '');
       const cold = await page(mode, source, p => p.evaluate("document.querySelector('dialog').id"), {cold:true});
       expect(cold).toBe('shared-confirmation');
       await page(mode, source, async p => {

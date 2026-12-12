@@ -144,6 +144,7 @@ grow = [
   [29, "Resolve opaque binding:<id> sites in web.static-required diagnostics to authored style/prop names and add resource-to-derive fix hint in web/src/census.rs."],
   [12, "Skip Origin::Builtin (`exact:*`) inputs in web/src/lib.rs, handle `exact:*` paths in dev provenance, and include the offending path in web.input-invalid (#383)."],
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
+  [1, "Exclude scoped_ids plans from coldPatch attribute skipping in web/src/tx_opt.rs so repeated id and idref attributes stamp runtime instance_id values."],
 ]
 
 [[piece]]

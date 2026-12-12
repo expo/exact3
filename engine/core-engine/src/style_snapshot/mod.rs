@@ -70,6 +70,7 @@ pub(crate) enum DevFrame {
     When {
         region: u32,
         arm: usize,
+        slots: HashMap<u32, Value>,
     },
     Row {
         region: u32,
@@ -77,11 +78,13 @@ pub(crate) enum DevFrame {
         index: usize,
         key: String,
         key_value: Value,
+        slots: HashMap<u32, Value>,
     },
     Bound {
         region: u32,
         arm: usize,
         value: Value,
+        slots: HashMap<u32, Value>,
     },
     ComponentUse {
         carrier_region: u32,
@@ -89,6 +92,26 @@ pub(crate) enum DevFrame {
         values: HashMap<u32, Value>,
         slots: HashMap<u32, Value>,
     },
+}
+
+impl DevFrame {
+    pub(super) fn slots(&self) -> &HashMap<u32, Value> {
+        match self {
+            Self::When { slots, .. }
+            | Self::Row { slots, .. }
+            | Self::Bound { slots, .. }
+            | Self::ComponentUse { slots, .. } => slots,
+        }
+    }
+
+    pub(super) fn slots_mut(&mut self) -> &mut HashMap<u32, Value> {
+        match self {
+            Self::When { slots, .. }
+            | Self::Row { slots, .. }
+            | Self::Bound { slots, .. }
+            | Self::ComponentUse { slots, .. } => slots,
+        }
+    }
 }
 
 /// Snapshot of committed session values used by [`DevScope`] during projection and `eval_at`.
@@ -221,15 +244,11 @@ impl DevScope<'_> {
         }
         None
     }
-    fn component_slot_val(&self, slot_id: u32) -> Option<&Value> {
-        for frame in self.frames.iter().rev() {
-            if let DevFrame::ComponentUse { slots, .. } = frame {
-                if let Some(v) = slots.get(&slot_id) {
-                    return Some(v);
-                }
-            }
-        }
-        None
+    fn frame_slot_val(&self, slot_id: u32) -> Option<&Value> {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|f| f.slots().get(&slot_id))
     }
 }
 
@@ -256,7 +275,7 @@ impl Scope for DevScope<'_> {
         if let Some(reads) = &mut self.tracked_reads {
             reads.push((Opcode::LoadSlot, u64::from(slot.0)));
         }
-        if let Some(v) = self.component_slot_val(slot.0) {
+        if let Some(v) = self.frame_slot_val(slot.0) {
             return Ok(v.clone());
         }
         self.state
@@ -541,7 +560,7 @@ fn frames_to_steps(frames: &[DevFrame]) -> Vec<SsrInstanceStep> {
     frames
         .iter()
         .filter_map(|f| match f {
-            DevFrame::When { region, arm } => Some(SsrInstanceStep::Arm {
+            DevFrame::When { region, arm, .. } => Some(SsrInstanceStep::Arm {
                 region: RegionsId(*region),
                 arm: Some(*arm),
             }),

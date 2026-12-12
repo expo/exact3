@@ -97,28 +97,13 @@ impl<'a> Builder<'a> {
                     }
                     let slot_arm = self.plan.use_frame(cid).and_then(|uf| uf.slot_arm);
                     let caller_frames = slot_arm.map(|_| frames.clone()).unwrap_or_default();
-                    let mut local_slots = HashMap::new();
-                    if let Some(owned_slots) = self.index.slots_by_owner.get(&def.arm) {
-                        frames.push(DevFrame::ComponentUse {
-                            carrier_region,
-                            args: args.clone(),
-                            values: values.clone(),
-                            slots: HashMap::new(),
-                        });
-                        for &sid in owned_slots {
-                            let s = self.plan.slot(sid);
-                            if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
-                                local_slots.insert(sid.0, v);
-                            }
-                        }
-                        frames.pop();
-                    }
                     frames.push(DevFrame::ComponentUse {
                         carrier_region,
                         args,
                         values,
-                        slots: local_slots,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(def.arm, frames);
                     slot_links.push(DevSlotLink {
                         def: u.def,
                         slot_arm,
@@ -162,6 +147,20 @@ impl<'a> Builder<'a> {
         out
     }
 
+    fn init_arm_slots(&self, arm: ArmsId, frames: &mut [DevFrame]) {
+        let Some(owned_slots) = self.index.slots_by_owner.get(&arm) else {
+            return;
+        };
+        for &sid in owned_slots {
+            let s = self.plan.slot(sid);
+            if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
+                if let Some(last) = frames.last_mut() {
+                    last.slots_mut().insert(sid.0, v);
+                }
+            }
+        }
+    }
+
     fn emit_region(
         &mut self,
         region_id: RegionsId,
@@ -187,7 +186,9 @@ impl<'a> Builder<'a> {
                     frames.push(DevFrame::When {
                         region: region_id.0,
                         arm: idx,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(arm, frames);
                     let children =
                         self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
                     frames.pop();
@@ -208,33 +209,20 @@ impl<'a> Builder<'a> {
                             region: region_id.0,
                             arm: idx,
                             value: val,
+                            slots: HashMap::new(),
                         });
-                        let children = self.collect_children(
-                            None,
-                            Some(arm),
-                            frames,
-                            slot_links,
-                            tuple,
-                            use_id,
-                        );
-                        frames.pop();
-                        out.extend(children);
                     } else {
                         frames.push(DevFrame::When {
                             region: region_id.0,
                             arm: idx,
+                            slots: HashMap::new(),
                         });
-                        let children = self.collect_children(
-                            None,
-                            Some(arm),
-                            frames,
-                            slot_links,
-                            tuple,
-                            use_id,
-                        );
-                        frames.pop();
-                        out.extend(children);
                     }
+                    self.init_arm_slots(arm, frames);
+                    let children =
+                        self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
+                    frames.pop();
+                    out.extend(children);
                 }
             }
             RegionKind::Each => {
@@ -255,7 +243,9 @@ impl<'a> Builder<'a> {
                         index,
                         key,
                         key_value,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(arm, frames);
                     let children =
                         self.collect_children(None, Some(arm), frames, slot_links, tuple, use_id);
                     frames.pop();
@@ -282,6 +272,7 @@ impl<'a> Builder<'a> {
             index,
             key: String::new(),
             key_value: Value::Unit,
+            slots: HashMap::new(),
         });
         let val = self.eval.eval_in(self.plan, key_code, frames).ok();
         frames.pop();
@@ -485,7 +476,9 @@ impl<'a> Builder<'a> {
                 index,
                 key,
                 key_value,
+                slots: HashMap::new(),
             });
+            self.init_arm_slots(row_arm, frames);
             let row_children =
                 self.collect_children(None, Some(row_arm), frames, slot_links, tuple, use_id);
             frames.pop();

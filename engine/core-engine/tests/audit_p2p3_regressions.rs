@@ -787,3 +787,43 @@ fn replace_design_plan_refusal_and_resize_refusal_preserve_live_state() {
         assert!(engine.replace_design_plan(&same).is_ok());
     }
 }
+
+#[cfg(feature = "ssr")]
+#[test]
+fn static_snapshot_initializes_arm_owned_slots_in_enclosing_frames() {
+    let src = r#"component App:
+  state items = ["alpha", "beta"]
+  state show = true
+  view:
+    column:
+      for item in items key=item:
+        if show:
+          Row(label=item)
+
+component Row:
+  props:
+    label: string
+  state count = label == "alpha" ? 3 : 0
+  state active = label == "alpha"
+  view:
+    column:
+      text `${count}` testId=`${label}-count`
+      text (active ? "yes" : "no") testId=`${label}-active`
+"#;
+    let plan = contract::compile(src).unwrap();
+    let snap = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
+    let text_of = |tid: &str| {
+        let views = snap.find_views_by_test_id(tid);
+        assert_eq!(views.len(), 1, "expected one view for {tid}");
+        snap.view_node(views[0])
+            .unwrap()
+            .props
+            .str(exact_kernel_style::PropId::Text)
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(text_of("alpha-count"), "3");
+    assert_eq!(text_of("alpha-active"), "yes");
+    assert_eq!(text_of("beta-count"), "0");
+    assert_eq!(text_of("beta-active"), "no");
+}
