@@ -113,9 +113,8 @@ struct WorldGamepadsTests {
 
   @MainActor static func capturedBeforeDeparture() {
     let center = NotificationCenter()
-    let pad = GCController.withExtendedGamepad()
     let background = DispatchQueue(label: "controller-events")
-    pad.handlerQueue = background
+    let pad = controller(on: background)
     let world = World()
     let input = connect(world, center, [pad])
     defer { withExtendedLifetime(input) {} }
@@ -129,9 +128,8 @@ struct WorldGamepadsTests {
 
   @MainActor static func reactivation() {
     let center = NotificationCenter()
-    let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "delayed", target: .main)
-    pad.handlerQueue = queue
+    let pad = controller(on: queue)
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
     var previous: [Bool] = []
@@ -156,6 +154,12 @@ struct WorldGamepadsTests {
     one.sample()
     two.sample()
     precondition(first.taps == [true, true, false] && second.taps == [true, false, true, false])
+  }
+
+  @MainActor private static func controller(on queue: DispatchQueue) -> GCController {
+    let pad = GCController.withExtendedGamepad()
+    pad.handlerQueue = queue
+    return pad
   }
 
   @MainActor private static func connect(_ pads: [GCController]) -> (World, WorldGamepads) {
@@ -269,9 +273,8 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func overflow() {
-    let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "burst")
-    pad.handlerQueue = queue
+    let pad = controller(on: queue)
     let profile = pad.extendedGamepad!
     profile.buttonA.setValue(1)
     let (world, input) = connect([pad])
@@ -314,10 +317,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func moveAfterTakeover() {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "before")
     let moved = DispatchQueue(label: "after")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
     let (world, input) = connect([pad])
@@ -344,10 +346,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func reclaimAfterMove(pending: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let active = DispatchQueue(label: "active")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let first = World()
     let second = World()
@@ -370,10 +371,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func reclaimDuringMove(prior: Bool, held: Bool = false) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let active = DispatchQueue(label: "active")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     if held { button.setValue(1) }
     let center = NotificationCenter()
@@ -405,11 +405,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func joinBeforeNextMove(releaseOnMiddle: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let middle = DispatchQueue(label: "middle")
     let final = DispatchQueue(label: "final")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let center = NotificationCenter()
     let first = World()
@@ -446,9 +445,8 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func delayedTakeover() {
-    let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
-    pad.handlerQueue = queue
+    let pad = controller(on: queue)
     let center = NotificationCenter()
     let button = pad.extendedGamepad!.buttonA
     let first = World()
@@ -471,10 +469,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func overtakenTap(restoreQueue: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let new = DispatchQueue(label: "new")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let (world, input) = connect([pad])
     old.suspend()
@@ -490,10 +487,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func consecutiveTaps() {
-    let pad = GCController.withExtendedGamepad()
     let presses = [DispatchQueue(label: "first"), DispatchQueue(label: "second")]
     let releases = DispatchQueue(label: "releases")
-    pad.handlerQueue = presses[0]
+    let pad = controller(on: presses[0])
     let button = pad.extendedGamepad!.rightShoulder
     let (world, input) = connect([pad])
     for queue in presses {
@@ -513,12 +509,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func handoffAfterRepress() {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let early = DispatchQueue(label: "first")
     let shared = DispatchQueue(label: "shared")
-    a.handlerQueue = early
-    b.handlerQueue = shared
+    let a = controller(on: early)
+    let b = controller(on: shared)
     let button = a.extendedGamepad!.buttonA
     let (world, input) = connect([a, b])
     early.suspend()
@@ -572,10 +566,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func moveDuringInstallation(earlyRelease: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "original")
     let moved = DispatchQueue(label: "moved")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let delayed = earlyRelease ? old : moved
     delayed.suspend()
@@ -601,10 +594,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func changesInsideSetter(pressInside: Bool, releaseInside: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "first")
     let new = DispatchQueue(label: "second")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     let (world, input) = connect([pad])
     old.suspend()
@@ -636,12 +628,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func leaveSharedQueue() {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "shared")
     let new = DispatchQueue(label: "separate")
-    a.handlerQueue = old
-    b.handlerQueue = old
+    let a = controller(on: old)
+    let b = controller(on: old)
     let (world, input) = connect([a, b])
     old.suspend()
     b.extendedGamepad!.buttonA.setValue(1)
@@ -663,12 +653,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func handoffBeforeMarker(insideSetter: Bool, joinDuringMove: Bool) {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let shared = DispatchQueue(label: "shared")
     let separate = DispatchQueue(label: "separate")
-    a.handlerQueue = shared
-    b.handlerQueue = joinDuringMove ? separate : shared
+    let a = controller(on: shared)
+    let b = controller(on: joinDuringMove ? separate : shared)
     a.extendedGamepad!.buttonA.setValue(1)
     let (world, input) = connect([a, b])
     shared.suspend()
@@ -707,12 +695,10 @@ struct WorldGamepadsTests {
   enum Join { case queue, afterRelease, beforeRelease, unchangedAfterRelease }
 
   @MainActor static func handoffWithJoin(_ join: Join) {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let other = DispatchQueue(label: "other")
-    a.handlerQueue = old
-    b.handlerQueue = other
+    let a = controller(on: old)
+    let b = controller(on: other)
     let beforeRelease = join == .beforeRelease
     let held = beforeRelease ? a : b
     held.extendedGamepad!.buttonA.setValue(1)
@@ -755,12 +741,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func overlappingMoves(swap: Bool, unchanged: Bool) {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let left = DispatchQueue(label: "left")
     let right = DispatchQueue(label: "right")
-    a.handlerQueue = left
-    b.handlerQueue = swap ? right : left
+    let a = controller(on: left)
+    let b = controller(on: swap ? right : left)
     let (world, input) = connect([a, b])
     if swap { right.suspend() }
     b.extendedGamepad!.buttonA.setValue(1)
@@ -789,12 +773,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func overlappingTap(unchanged: Bool, delayed: Bool, slots: Int) {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let left = DispatchQueue(label: "left")
     let right = DispatchQueue(label: "right")
-    a.handlerQueue = left
-    b.handlerQueue = right
+    let a = controller(on: left)
+    let b = controller(on: right)
     let (world, input) = connect([a, b])
     right.suspend()
     if delayed { left.suspend() }
@@ -824,13 +806,11 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func nestedMove() {
-    let pad = GCController.withExtendedGamepad()
-    let peer = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let middle = DispatchQueue(label: "middle")
     let new = DispatchQueue(label: "new")
-    pad.handlerQueue = old
-    peer.handlerQueue = middle
+    let pad = controller(on: old)
+    let peer = controller(on: middle)
     let (world, input) = connect([pad, peer])
     old.suspend()
     pad.extendedGamepad!.rightShoulder.setValue(1)
@@ -849,10 +829,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func nestedReturn(pressOnOriginal: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "original")
     let middle = DispatchQueue(label: "temporary")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let (world, input) = connect([pad])
     old.suspend()
     middle.suspend()
@@ -876,11 +855,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func earlyMarker(repress: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let middle = DispatchQueue(label: "middle")
     let new = DispatchQueue(label: "new")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let (world, input) = connect([pad])
     let button = pad.extendedGamepad!.rightShoulder
     old.suspend()
@@ -907,12 +885,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func delayedSetterTap() {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let new = DispatchQueue(label: "new")
-    a.handlerQueue = old
-    b.handlerQueue = new
+    let a = controller(on: old)
+    let b = controller(on: new)
     b.extendedGamepad!.buttonA.setValue(1)
     let (world, input) = connect([a, b])
     old.suspend()
@@ -937,14 +913,12 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func releaseBetweenMoves() {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let idle = DispatchQueue(label: "idle")
     let middle = DispatchQueue(label: "middle")
     let active = DispatchQueue(label: "active")
     let other = DispatchQueue(label: "other")
-    a.handlerQueue = idle
-    b.handlerQueue = other
+    let a = controller(on: idle)
+    let b = controller(on: other)
     b.extendedGamepad!.buttonA.setValue(1)
     let (world, input) = connect([a, b])
     idle.suspend()
@@ -964,11 +938,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func idleOuterQueue(repress: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let idle = DispatchQueue(label: "idle")
     let middle = DispatchQueue(label: "middle")
     let new = DispatchQueue(label: "new")
-    pad.handlerQueue = idle
+    let pad = controller(on: idle)
     pad.extendedGamepad!.rightShoulder.setValue(1)
     let (world, input) = connect([pad])
     idle.suspend()
@@ -996,11 +969,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func nestedRepress(drainDuringPrior: Bool, pendingRelease: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let middle = DispatchQueue(label: "middle")
     let new = DispatchQueue(label: "new")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let button = pad.extendedGamepad!.rightShoulder
     button.setValue(1)
     let (world, input) = connect([pad])
@@ -1036,10 +1008,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func repeatedReturn() {
-    let pad = GCController.withExtendedGamepad()
     let first = DispatchQueue(label: "first")
     let second = DispatchQueue(label: "second")
-    pad.handlerQueue = first
+    let pad = controller(on: first)
     let (world, input) = connect([pad])
     first.suspend()
     second.suspend()
@@ -1067,12 +1038,10 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func stampedJoin(_ change: QueueChange) {
-    let a = GCController.withExtendedGamepad()
-    let b = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "old")
     let new = DispatchQueue(label: "new")
-    a.handlerQueue = old
-    b.handlerQueue = change == .joinAfterPress ? DispatchQueue(label: "other") : old
+    let a = controller(on: old)
+    let b = controller(on: change == .joinAfterPress ? DispatchQueue(label: "other") : old)
     let clock = WorldGamepads.ButtonClock()
     let first = WorldGamepads.Buttons(clock, [])
     let second = WorldGamepads.Buttons(clock, [])
@@ -1164,10 +1133,9 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func idleQueue(pressDuringMove: Bool) {
-    let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "idle")
     let active = DispatchQueue(label: "active")
-    pad.handlerQueue = old
+    let pad = controller(on: old)
     let (world, input) = connect([pad])
     let observation = pad.observe(\.handlerQueue, options: [.prior]) { controller, note in
       guard note.isPrior else { return }
@@ -1211,9 +1179,8 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func tiedQueueChanges() {
-    let pad = GCController.withExtendedGamepad()
     let queues = [DispatchQueue(label: "first"), DispatchQueue(label: "second")]
-    pad.handlerQueue = queues[0]
+    let pad = controller(on: queues[0])
     let clock = WorldGamepads.ButtonClock()
     let inbox = WorldGamepads.Buttons(clock, [])
     let observation = clock.watch(pad, input: inbox)
@@ -1267,11 +1234,10 @@ struct WorldGamepadsTests {
 
   @MainActor static func displacedTap() {
     for count in 62...65 {
-      let pad = GCController.withExtendedGamepad()
       let first = DispatchQueue(label: "first")
       let second = DispatchQueue(label: "second")
       let third = DispatchQueue(label: "third")
-      pad.handlerQueue = first
+      let pad = controller(on: first)
       let profile = pad.extendedGamepad!
       let (world, input) = connect([pad])
       first.suspend()
