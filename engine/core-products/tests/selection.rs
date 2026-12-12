@@ -3,7 +3,7 @@
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
     Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, LISTS, MOUNTED_STYLE, PROPERTY_WORDS,
-    SCHEDULED, STATEFUL, STYLED, TABS,
+    ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
@@ -227,6 +227,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("state", STATEFUL, "evaluator.unlinked");
     pair!("styles", STYLED, "style.unlinked");
     pair!("binding", BOUND_STYLE, "style-binding.computed");
+    pair!("root-font", ROOT_FONT, "command.setRootFontSize");
     pair!("paint", MOUNTED_STYLE, "paint.unlinked");
     pair!("borders", BORDERS, "style.border-unlinked");
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
@@ -245,6 +246,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     assert_eq!(
         bits,
         u32::from(u8::MAX)
+            | ROOT_FONT
             | LISTS
             | TABS
             | exact_core_plan::VIEWPORT_MINIMA

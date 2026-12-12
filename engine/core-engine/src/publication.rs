@@ -19,6 +19,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     pub roots: Vec<SlotId>,
+    root_font: bool,
     pub stacking: bool,
     /// Development only: stacking inputs written into, or copied by a clone of, a
     /// retained map.
@@ -128,6 +129,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             native: links.native,
             authored,
             roots,
+            root_font: SELECT & exact_core_plan::ROOT_FONT != 0
+                && exact_core_plan::sets_root_font(_uses),
             stacking,
             stacking_written: Default::default(),
             plan: shared.clone(),
@@ -1217,7 +1220,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         if let Some(text) = fields.typography {
-            if let Some(font) = text.font {
+            // A missing font row asks the host for its default, which an app can override.
+            let size = text.font.or_else(|| {
+                if SELECT & exact_core_plan::ROOT_FONT != 0
+                    && self.root_font
+                    && fields.heading.is_none()
+                {
+                    row.layout.map(|layout| layout.text.size(layout.font_size))
+                } else {
+                    None
+                }
+            });
+            if let Some(font) = size {
                 side(sides, Font::new(node, font));
             }
             if let Some(color) = text.color {

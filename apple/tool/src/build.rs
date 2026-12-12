@@ -145,6 +145,7 @@ pub mod dev_host;
 pub(crate) mod images;
 pub use images::plan_uses_image_load;
 mod origin;
+pub use origin::admit_ios_collection;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,

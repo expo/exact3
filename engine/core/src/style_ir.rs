@@ -973,8 +973,7 @@ pub struct ComputedStyle {
     pub flex_basis: StyleValue,
     written: u64,
     pub(crate) inherits: u16,
-    /// Whether the size starts from a named style, which is read at the session's body:
-    /// the box depends on the body wherever it is mounted.
+    /// Named styles and root-relative lengths read the body even under a fixed font.
     pub(crate) named: bool,
     inset_hidden: bool,
     tokens: Vec<(u16, Option<StyleValue>)>,
