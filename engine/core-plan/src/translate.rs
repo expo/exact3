@@ -322,6 +322,9 @@ pub(super) fn with_support(
 ) -> Result<Vec<u8>, String> {
     let report = inspect(p, &lookup, scan, links)?;
     crate::require_supported::<{ u32::MAX }>(&report)?;
+    if crate::visibility::selected(&report.used) {
+        return Err("Use CoreEngine for hidden text because it requires scene projection".into());
+    }
     if links
         .styles
         .and_then(|s| (s.paint?.prepare)(p, s.parse, s.metric, links.style_column))

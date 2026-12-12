@@ -1094,7 +1094,8 @@ pub fn style_refusals_for_tier(plan: &exact_plan::Plan, tier2: bool) -> Vec<(u32
                         || (tier2 && tier2_carried_style(id))
                         || (gesture && gesture_carried_style(id))
                         || (reorder_handle && id == StyleId::TouchAction as u32)
-                        || (is_input && id == StyleId::OverflowWrap as u32);
+                        || (is_input && id == StyleId::OverflowWrap as u32)
+                        || exact_core_plan::visibility::carried(plan, &n, &b);
                     (!carried && !(heading_only && has_heading(plan, &n)))
                         .then_some((i as u32, name))
                 })

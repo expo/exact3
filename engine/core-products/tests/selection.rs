@@ -2,8 +2,8 @@
 //! admission when omitted.
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
-    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, LISTS, MOUNTED_STYLE, PROPERTY_WORDS,
-    SCHEDULED, STATEFUL, STYLED, TABS,
+    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, HIDDEN_TEXT, LISTS, MOUNTED_STYLE,
+    PROPERTY_WORDS, SCHEDULED, STATEFUL, STYLED, TABS,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
@@ -169,7 +169,8 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
     pair!("lists", LISTS, "node.List");
     pair!("routes", TABS, "routes.unlinked");
-    assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS);
+    pair!("hidden-text", HIDDEN_TEXT, "style.visibility");
+    assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS | HIDDEN_TEXT);
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
