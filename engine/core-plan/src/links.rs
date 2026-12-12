@@ -422,6 +422,8 @@ pub const UNREAD_ROWS: u32 = support::UNREAD_ROWS;
 pub const GUARD_CALLS: u32 = 1 << 15;
 /// A display slot takes its values from a conditional store in an action.
 pub const DISPLAY_TOGGLE: u32 = 1 << 24;
+/// A display binding matches an optional slot to choose between literal keywords.
+pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
@@ -436,6 +438,7 @@ const _: () = assert!(
     (UNREAD_ROWS
         | GUARD_CALLS
         | DISPLAY_TOGGLE
+        | OPTIONAL_DISPLAY
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
@@ -461,6 +464,7 @@ const _: () = assert!(
         && (UNREAD_ROWS | crate::DELIVERED)
             & (GUARD_CALLS
                 | DISPLAY_TOGGLE
+                | OPTIONAL_DISPLAY
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER

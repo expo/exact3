@@ -85,6 +85,119 @@ fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
 }
 
 #[test]
+fn optional_display_has_only_two_closed_forms() {
+    let p = compile(include_str!("fixtures/optional-display.contract"));
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn optional_display_refuses_open_arms_and_malformed_matches() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/optional-display.contract");
+    let refused = |plan: &Plan| {
+        let missing = admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    };
+    for seed in [
+        source.replace(r#""flex""#, r#""grid""#),
+        source.replace(r#""none""#, r#""unset""#),
+        source.replace(r#""flex""#, r#""none""#),
+        source
+            .replace("some(24)", r#"some("flex")"#)
+            .replace(r#"=> "flex""#, "=> h"),
+        source
+            .replace("  action show:", "  derive alias = fixed\n  action show:")
+            .replace("display=(match fixed", "display=(match alias"),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].late = true;
+    refused(&p);
+    p.slots[0].late = false;
+    p.slots[0].ty = p.type_(p.slots[0].ty).elem.unwrap();
+    refused(&p);
+
+    let region = compile(&source.replace(
+        "      view display=",
+        "      if true:\n        view display=",
+    ));
+    assert_eq!(exact_core_plan::optional_displays(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for target in [
+        Opcode::JumpIfNone,
+        Opcode::Jump,
+        Opcode::BindLocal,
+        Opcode::DropLocal,
+        Opcode::Pop,
+    ] {
+        let mut p = compile(source);
+        let expr = p
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_core_plan::vocab::StyleId::Display as u16
+            })
+            .unwrap()
+            .expr;
+        let mut r = exact_plan::bytes::Reader::new(p.code(expr));
+        let mut instructions = Vec::new();
+        while !r.is_empty() {
+            instructions.push((
+                r.position(),
+                exact_core_eval::instruction(&mut r).unwrap().0,
+            ));
+        }
+        let position = |op| {
+            instructions
+                .iter()
+                .rev()
+                .find(|(_, code)| *code == op)
+                .unwrap()
+                .0
+        };
+        let offset = expr.offset as usize + position(target);
+        // Redirect each jump to the last literal, skipping Pop or overwriting the some arm.
+        match target {
+            Opcode::JumpIfNone | Opcode::Jump => p.code.to_mut()[offset + 1..offset + 5]
+                .copy_from_slice(&(position(Opcode::Str) as u32).to_le_bytes()),
+            Opcode::Pop => p.code.to_mut()[offset] = Opcode::DropLocal as u8,
+            _ => p.code.to_mut()[offset] = Opcode::Pop as u8,
+        }
+        refused(&p);
+    }
+}
+
+#[test]
 fn explicit_content_width_with_padding_requires_content_box() {
     let source = "component App\n  view\n    view width=100 padding=4\n      view\n";
     let plan = compile(source);

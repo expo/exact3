@@ -390,3 +390,68 @@ fn display_slot_toggle_selects_the_conditional_store_proof() {
         assert_eq!(scene.item(button).unwrap().node.y, y);
     }
 }
+
+#[test]
+fn optional_display_selects_only_the_option_match() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/optional-display.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/optional-display.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/optional-display.plan"
+    )))
+    .unwrap();
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::OPTIONAL_DISPLAY
+    );
+    let missing = WITH
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+    let foreign = Links {
+        body: WITHOUT.body,
+        ..WITH
+    };
+    let missing = foreign
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("evaluator.body-unlinked"),
+        Some(&1),
+        "{missing:?}"
+    );
+
+    let mut product = CoreEngine::<
+        { WITH.data.is_some() },
+        { edits(&WITH) },
+        { routes(&WITH) },
+        { WITH.selection() },
+    >::product(&plan, 7, measured(), WITH)
+    .unwrap();
+    let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    product.open("/").unwrap();
+    full.open("/").unwrap();
+    let (mut actual, mut expected) = (Snapshot::default(), Snapshot::default());
+    for (press, y) in [(None, 0.), (Some(1), 24.), (Some(2), 0.)] {
+        if let Some(index) = press {
+            let node = actual.item(actual.tables().roots[0]).unwrap().children[index];
+            assert_eq!(product.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(full.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(product.run(), Verdict::Accepted);
+            assert_eq!(full.run(), Verdict::Accepted);
+        }
+        drain_scene(&mut product, &mut actual);
+        drain_scene(&mut full, &mut expected);
+        assert_eq!(actual.tables(), expected.tables());
+        let button = actual.item(actual.tables().roots[0]).unwrap().children[1];
+        assert_eq!(actual.item(button).unwrap().node.y, y);
+    }
+}
