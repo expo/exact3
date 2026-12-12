@@ -120,7 +120,10 @@ final class PatternPlayback {
       } else {
         played = false
       }
+      // A later pattern must not start until UIKit has handled this fallback.
+      if !played { worker.queue.suspend() }
       DispatchQueue.main.async { [weak self, weak current] in
+        defer { if !played { worker.queue.resume() } }
         guard let self else { return }
         self.pending -= 1
         if !played && current != nil { fallback() }

@@ -1,5 +1,6 @@
 import CoreHaptics
 import Foundation
+import os
 
 private enum Fault: Error {
   case start, play, stop
@@ -115,13 +116,13 @@ private struct Playback {
     await expectFallback(owner)
     precondition(resumed.played == [data])
     resumed.refusePlay = true
-    order.removeAll()
-    owner.play(cue) { order.append("bound") }
-    owner.play(nil) { order.append("unbound") }
-    await expectFallback(owner)
-    precondition(order == ["bound", "unbound"])
+    let mixed = OSAllocatedUnfairLock(initialState: [String]())
+    recovered.duringFirstPlay = { mixed.withLock { $0.append("pattern") } }
+    owner.play(cue) { mixed.withLock { $0.append("failed") } }
+    owner.play(nil) { mixed.withLock { $0.append("unbound") } }
     owner.play(cue) { fatalError("play failure poisoned the next cue") }
     await expectFallback(owner)
+    precondition(mixed.withLock { $0 } == ["failed", "unbound", "pattern"])
     precondition(recovered.played == [data])
     owner.stop()
 
