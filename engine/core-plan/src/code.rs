@@ -369,34 +369,44 @@ mod domain {
     }
 }
 
-/// The offsets of the two result literals of a closed choice. Strings in the
-/// condition do not name results, even when they would parse as styles.
+/// Admission checks the guard and prepares every value with `guarded_values`.
+/// The driver also needs the two result offsets, excluding strings in the guard.
 pub(crate) fn string_choice<'a>(
     p: &'a exact_plan::Plan,
     b: &exact_plan::BindingsRow,
 ) -> Option<[(u32, &'a str); 2]> {
-    let expr = match crate::direct(p.code(b.expr), Opcode::LoadDerive) {
+    let (expr, ty) = match crate::direct(p.code(b.expr), Opcode::LoadDerive) {
         // A component argument can replace the body of an at-read derive.
         Some(id) => {
-            p.derives
-                .get(id as usize)
-                .filter(|row| !row.unsettled)?
-                .body
+            let row = p.derives.get(id as usize).filter(|row| !row.unsettled)?;
+            (row.body, Some(row.ty))
         }
-        None => b.expr,
+        None => (b.expr, None),
     };
     let (steps, ret) = domain::decode(p.code(expr))?;
-    let [.., (_, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
+    let [guard @ .., (decision, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
         steps.as_slice()
     else {
         return None;
     };
-    if target != no || *end != ret {
+    // An outer arm could bypass this decision with a caller-supplied value.
+    let bypass = guard.iter().any(|&(_, op, arg)| match op {
+        Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter => {
+            arg > *decision
+        }
+        Opcode::Return => true,
+        _ => false,
+    });
+    if guard.is_empty() || bypass || target != no || *end != ret {
         return None;
     }
     let literal = |pc: u64, id: u64| {
+        let word = p.str(StrId(id as u32));
+        if ty.is_some_and(|ty| !exact_plan::Value::str(word).conforms(p, ty)) {
+            return None;
+        }
         let offset = expr.offset.checked_add(u32::try_from(pc).ok()?)?;
-        Some((offset.checked_add(1)?, p.str(StrId(id as u32))))
+        Some((offset.checked_add(1)?, word))
     };
     Some([literal(*yes, *left)?, literal(*no, *right)?])
 }

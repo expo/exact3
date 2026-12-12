@@ -637,6 +637,65 @@ fn grid_column_choices_require_every_template() {
 }
 
 #[test]
+fn grid_column_choices_check_the_derive_type() {
+    let plan = compile(include_str!("fixtures/grid-columns.contract"));
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let first = builder.string_enum(&["40px 120px".into()]);
+    let second = builder.string_enum(&["100px 60px".into()]);
+    let mut plan = builder.finish().unwrap();
+    for ty in [plan.slots[0].ty, first, second] {
+        plan.derives[0].ty = ty;
+        let wire = Plan::decode(&plan.encode()).unwrap();
+        let missing = admit(&wire).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn grid_column_choices_cannot_bypass_the_decision_with_a_prop() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::BindingKind;
+    let mut plan = compile(
+        r#"component App:
+  view:
+    column:
+      Tracks(columns="3fr", custom=true, wide=false)
+      Tracks(columns="2fr", custom=false, wide=true)
+component Tracks(columns: string, custom: bool, wide: bool):
+  view:
+    view display="grid" grid-template-columns="1fr":
+      text (custom ? columns : (wide ? "1fr" : "2fr"))
+"#,
+    );
+    // The caller supplies 3fr even though the prop body repeats a known result.
+    let grid = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Style && b.id == StyleId::GridTemplateColumns as u16)
+        .unwrap();
+    let nested = plan
+        .bindings
+        .iter()
+        .find(|b| b.kind == BindingKind::Prop)
+        .unwrap()
+        .expr;
+    assert!(plan.derives[0].unsettled);
+    plan.derives[0].body = plan.bindings.get(grid).unwrap().expr;
+    plan.bindings.to_mut()[grid].expr = nested;
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&wire).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn grid_column_choices_need_linked_literal_results() {
     use exact_core_link::DYNAMIC;
     let p = compile(
@@ -672,9 +731,13 @@ fn grid_column_choices_need_linked_literal_results() {
 #[test]
 fn grid_column_choices_bound_rows_by_the_fewest_columns() {
     let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
-    for (columns, refused) in [("1fr", true), ("repeat(2, 1fr)", false)] {
+    for (yes, no, refused) in [
+        ("1fr", "1fr 1fr 1fr", true),
+        ("1fr 1fr 1fr", "1fr", true),
+        ("repeat(2, 1fr)", "1fr 1fr 1fr", false),
+    ] {
         let source = format!(
-            "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"{columns}\" : \"1fr 1fr 1fr\"):\n{children}"
+            "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"{yes}\" : \"{no}\"):\n{children}"
         );
         let missing = admit(&compile(&source)).unwrap().missing;
         if refused {
