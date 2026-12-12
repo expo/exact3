@@ -467,8 +467,8 @@ fn specimens() -> [(&'static str, Product); 4] {
                         "  { [weak view, weak launch] in",
                     ),
                     (
-                        "    writeLaunch(view)\n  }\n}\n\nprivate func writeLaunch",
-                        "    writeLaunch(view)\n  }()\n}\n\nprivate func writeLaunch",
+                        "    writeLaunch(view)\n  }\n}",
+                        "    writeLaunch(view)\n  }()\n}",
                     ),
                 ],
             ),
