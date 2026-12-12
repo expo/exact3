@@ -432,6 +432,7 @@ grow = [
   [124, "Select the delivered plan and paired bytecode once for haptic actions in routed windows (LLP 1226.002 D3.1)."],
   [1, "Report the routed development launch from the existing scene callback (LLP 1226.002 D3.1)."],
   [2, "Serialize routed carrier creation with rollback before returning to the caller (LLP 1172.014 E4)."],
+  [27, "Use one gesture bridge selector for binding checks, standalone builds and resident admission (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

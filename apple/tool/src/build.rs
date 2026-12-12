@@ -435,9 +435,10 @@ fn build_at(
         || resident.is_some()
         || !standalone_drawers.is_empty()
         || app_dir.join("app.ibc").is_file()
-        || compiled.as_ref().is_some_and(|((plan, _), _, _)| {
-            swift_hooks::plan_uses_gestures(plan) || swift_hooks::plan_uses_reorder(plan)
-        }) {
+        || compiled
+            .as_ref()
+            .is_some_and(|((plan, _), _, _)| swift_hooks::needs_gesture_bridge(plan))
+    {
         root().join("target/skelios")
     } else if let Some(directory) = prepared {
         directory
@@ -761,7 +762,7 @@ fn build_at(
             || dynamic_core
             || field_change
             || crate::selection::field_handles(&plan, exact_plan::EventKind::Input);
-        gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
+        gestures = swift_hooks::needs_gesture_bridge(&plan);
         own.set_gestures(gestures);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         if alerts

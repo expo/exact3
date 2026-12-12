@@ -34,8 +34,7 @@ impl Patterns {
         let patterns = Self::read(app, manifest)?;
         if !patterns.cues.is_empty()
             && !exact_core_plan::haptic_commands_required(plan)
-            && !super::swift_hooks::plan_uses_gestures(plan)
-            && !super::swift_hooks::plan_uses_reorder(plan)
+            && !super::swift_hooks::needs_gesture_bridge(plan)
             && super::publication::worlds(manifest)
                 .map_err(|e| e.to_string())?
                 .is_empty()
@@ -229,7 +228,9 @@ mod tests {
             app.join(path),
         )
         .unwrap();
-        fs::write(app.join("app.json"), manifest(path).to_string()).unwrap();
+        let mut config = manifest(path);
+        config["data"] = json!(["count"]);
+        fs::write(app.join("app.json"), config.to_string()).unwrap();
         let check = |plan: &exact_plan::Plan| crate::admit_ios_plan(plan, app, false);
         for text in [
             r#"text "exact-gesture""#,
@@ -244,16 +245,36 @@ mod tests {
             assert_eq!(issue.key.as_deref(), Some("apple.haptics"));
             assert!(issue.message.contains("haptic action"), "{issue:?}");
         }
-        let gesture = contract::compile(
-            "component App:\n  state show = true\n  view:\n    column data-count=(show ? 1 : 2) gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n",
-        )
-        .unwrap();
-        check(&gesture).unwrap();
         let source = app.join("app.contract");
+        let preflight = || crate::build::resident::Resident::preflight("harvest", app);
+        for standalone in [
+            "component App:\n  state show = true\n  view:\n    column data-count=(show ? 1 : 2) gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n",
+            r#"component App
+  state rows = ["a", "b"]
+  action moved(item: string, before: option<string>)
+    rows = rows
+  view
+    list id="items" virtualized=true height=200 reorderdrop=moved
+      for n in rows key=n
+        column reorderFor="items" height=40
+          text n
+"#,
+        ] {
+            fs::write(&source, standalone).unwrap();
+            let (plan, map) = contract::compile_path_mapped(&source).unwrap();
+            check(&plan).unwrap();
+            let guidance = "build simulator core";
+            let error = preflight().unwrap_err().to_string();
+            assert!(error.contains(guidance), "{error}");
+            let error = super::super::resident::admit(&plan, &map, app, app)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(error.contains(guidance), "{error}");
+        }
         fs::write(&source, PLAY).unwrap();
         let active = contract::compile_path(&source).unwrap();
         check(&active).unwrap();
-        let preflight = || crate::build::resident::Resident::preflight("harvest", app);
         preflight().unwrap();
         fs::write(app.join(path), b"{}").unwrap();
         assert!(preflight()

@@ -99,6 +99,8 @@ binary if the action uses code the embedded plan did not link.
 From the repository root, build Plant Life with
 `cargo run -p exact-apple-tool -- build device core --app plant-life`. Use `simulator` in
 place of `device` to inspect the bundle on a Mac. Simulator has no haptic hardware.
+The shared Simulator host supports haptic actions. Gestures and drag to reorder require
+a standalone build such as `cargo run -p exact-apple-tool -- build simulator core --app apple-gestures`.
 Unbound cues, unsupported hardware and playback failures use the corresponding UIKit
 feedback generator, which can be silent. The host stops patterns when the scene deactivates.
 Apple’s [file playback guide](https://developer.apple.com/documentation/corehaptics/playing-a-custom-haptic-pattern-from-a-file)

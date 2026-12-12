@@ -226,6 +226,13 @@ fn inspect(
             message
         }
     };
+    if swift_hooks::needs_gesture_bridge(plan) {
+        let message = "The shared iOS simulator host cannot run gestures or drag to reorder. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.";
+        admission.push(
+            Failure::finding(message, &["exact", "open", "ios", "/"]),
+            message.into(),
+        );
+    }
     let styles = crate::selection::style_refusals(plan);
     for (node, name) in styles {
         let original = format!(

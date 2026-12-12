@@ -31,20 +31,16 @@ bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderO
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
-/// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
-pub(in crate::build) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
+pub(in crate::build) fn needs_gesture_bridge(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::{BindingKind, EventKind};
+    use exact_schema::PropId;
     plan.nodes
         .iter()
         .any(|node| crate::selection::has_gesture(plan, &node))
-}
-
-/// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
-pub(in crate::build) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-    use exact_schema::PropId;
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Reorderdrop)
+        || plan
+            .handlers
+            .iter()
+            .any(|h| h.event == EventKind::Reorderdrop)
         || plan.bindings.iter().any(|b| {
             b.kind == BindingKind::Prop
                 && matches!(

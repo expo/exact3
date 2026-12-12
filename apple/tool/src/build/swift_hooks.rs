@@ -75,8 +75,8 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
+pub(super) use gesture_hooks::needs_gesture_bridge;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
-pub(super) use gesture_hooks::{plan_uses_gestures, plan_uses_reorder};
 
 /// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1, `LLP 1215.004`).
 pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
