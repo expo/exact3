@@ -150,16 +150,61 @@ fn admission_requires_the_exact_page_query_tuple() {
 }
 
 #[test]
-fn admission_refuses_a_clock_read_in_a_page_request() {
+fn admission_refuses_clock_and_view_instructions_in_a_page_request() {
     use exact_plan::{asm::Asm, builder::PlanBuilder, PlanError, Stdlib};
 
     let source = FEED.replace("read(Query(", "read(0, Query(");
     let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
+    for op in [
+        Opcode::Call,
+        Opcode::LoadItem,
+        Opcode::LoadIndex,
+        Opcode::LoadBound,
+        Opcode::NativeProps,
+    ] {
+        let mut arg = Asm::new();
+        match op {
+            Opcode::Call => arg.call(Stdlib::PerformanceNow),
+            Opcode::LoadItem => arg.load_item(0),
+            Opcode::LoadIndex => arg.load_index(0),
+            Opcode::LoadBound => arg.load_bound(0),
+            _ => arg.native_props(0),
+        };
+        let code = builder.code(arg);
+        let mut bad = builder.plan().clone();
+        bad.args[bad.resources[0].args.start as usize].expr = code;
+        assert_eq!(
+            Plan::decode(&bad.encode()).err(),
+            Some(PlanError::BadReference {
+                table: "resource_pages",
+                row: 0,
+                field: "args",
+            })
+        );
+    }
+}
+
+#[test]
+fn admission_checks_clock_reads_inside_page_query_derives() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, PlanError, Stdlib};
+
+    let source = FEED
+        .replace(
+            "  resource feed",
+            "  derive sample = 1\n  derive label = sample + 1\n  resource feed",
+        )
+        .replace("read(Query(", "read(label, Query(");
+    let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
     let mut clock = Asm::new();
     clock.call(Stdlib::PerformanceNow);
-    let clock = builder.code(clock);
+    let code = builder.code(clock);
     let mut bad = builder.plan().clone();
-    bad.args[bad.resources[0].args.start as usize].expr = clock;
+    let sample = bad
+        .derives
+        .iter()
+        .position(|r| bad.str(r.name) == "sample")
+        .unwrap();
+    bad.derives[sample].body = code;
     assert_eq!(
         Plan::decode(&bad.encode()).err(),
         Some(PlanError::BadReference {
