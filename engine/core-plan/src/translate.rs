@@ -268,22 +268,16 @@ pub(crate) fn clears_literal(p: &Plan, b: &exact_plan::BindingsRow, links: crate
 /// reads it, or a closed alternative of a computed one. A product whose plan has such a
 /// declaration links the named styles' reader, and no other product does.
 pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Links) -> bool {
-    let named = |v| matches!(v, StyleValue::NamedFont(_));
-    if b.kind != exact_plan::BindingKind::Style {
+    if b.kind != exact_plan::BindingKind::Style || b.id != crate::vocab::StyleId::FontSize as u16 {
         return false;
     }
-    let key = binding_name(b);
-    let Some(rule @ Lower::Style(_)) =
-        crate::support::lookup(&key).or_else(|| crate::terminal_style(&key))
-    else {
-        return false;
-    };
+    let rule = Lower::Style(StylePropId::FONT_SIZE);
     match code::Scan::default().literal(p.code(b.expr)) {
         Ok(v) => {
             // Every link is held here: this decides whether the product links the names.
             let names = Some(exact_core::style_ir::named::NAMED_STYLES);
             match binding_in::<{ crate::STYLED }>(p, b, rule, v, links, names) {
-                Some(Binding::Style(_, v) | Binding::Linked(_, v)) => named(v),
+                Some(Binding::Style(_, v) | Binding::Linked(_, v)) => v.named_font().is_some(),
                 _ => false,
             }
         }

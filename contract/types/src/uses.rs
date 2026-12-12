@@ -3,8 +3,8 @@
 //! rather than inside the component it was substituted into.
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
-use contract_syntax::{Component, Expr, File, Node, Span};
-use std::collections::HashMap;
+use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
+use std::collections::{BTreeSet, HashMap};
 
 fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
@@ -14,16 +14,11 @@ fn component_index(file: &File) -> HashMap<&str, usize> {
     index
 }
 
-/// Every use names only the used component's props (before expansion, which
-/// would otherwise report the prop a misspelling left missing).
-pub(crate) fn check_prop_names(
-    nodes: &[Node],
-    file: &File,
-    sink: &mut Sink,
-    explained: &mut Vec<contract_syntax::Span>,
-) {
-    let index = component_index(file);
-    for n in Node::walk(nodes) {
+/// Check prop names at each use. Return the sites where a misspelling
+/// explains a missing prop reported by expansion.
+fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) -> Vec<Span> {
+    let mut explained = Vec::new();
+    for n in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
         let Node::Use {
             name, args, span, ..
         } = n
@@ -56,42 +51,27 @@ pub(crate) fn check_prop_names(
             }
         }
     }
+    explained
 }
 
 /// The root's scope as far as its declarations alone type it, for checking
 /// its call sites before the expanded view: anything not yet known is `?`,
 /// which unifies with every type, so this scope can hide an error from
-/// [`check_root_uses`] but never invent one.
+/// [`prefer_call_sites`] but never invent one.
 fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     let shapes = &types.shapes;
-    let resolve = |t: Option<&contract_syntax::TypeExpr>| {
-        t.and_then(|t| shapes.resolve(t).ok())
-            .unwrap_or(Ty::Unknown)
-    };
+    let resolve = |t: &TypeExpr| shapes.resolve(t).unwrap_or(Ty::Unknown);
+    let param = |p: &Param| p.ty.as_ref().map_or(Ty::Unknown, resolve);
     let mut ct = ComponentTypes {
-        name: c.name.clone(),
-        props: c
-            .props
-            .iter()
-            .chain(&c.injects)
-            .map(|p| resolve(p.ty.as_ref()))
-            .collect(),
+        props: c.props.iter().chain(&c.injects).map(param).collect(),
         slots: vec![Ty::Unknown; c.states.len()],
         derives: vec![Ty::Unknown; c.derives.len()],
-        resources: c
-            .resources
-            .iter()
-            .map(|r| resolve(Some(&r.shape)))
-            .collect(),
-        mutations: c
-            .mutations
-            .iter()
-            .map(|m| resolve(Some(&m.shape)))
-            .collect(),
+        resources: c.resources.iter().map(|r| resolve(&r.shape)).collect(),
+        mutations: c.mutations.iter().map(|m| resolve(&m.shape)).collect(),
         actions: c
             .actions
             .iter()
-            .map(|a| a.params.iter().map(|p| resolve(p.ty.as_ref())).collect())
+            .map(|a| a.params.iter().map(param).collect())
             .collect(),
         ..ComponentTypes::default()
     };
@@ -109,43 +89,39 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
         scope.retype(first + i, ct.slots[i].clone());
     }
     let first = first + c.states.len();
-    for _ in 0..c.derives.len() + 1 {
-        let derives: Vec<Ty> = c
-            .derives
-            .iter()
-            .map(|d| infer(&d.expr, &scope, shapes).unwrap_or(Ty::Unknown))
-            .collect();
-        if derives == ct.derives {
+    // Only a changed input can change a derive's provisional type. Resolve
+    // readers in this scope, where even duplicate declarations have a winner.
+    let mut readers = vec![Vec::new(); c.derives.len()];
+    for (i, d) in c.derives.iter().enumerate() {
+        crate::component::first_free(&d.expr, &|_| false, &mut |name| {
+            if let Some((Ref::Derive(j), _)) = scope.lookup(name) {
+                readers[j as usize].push(i);
+            }
+            false
+        });
+    }
+    let mut pending: BTreeSet<usize> = (0..c.derives.len()).collect();
+    for _ in 0..=c.derives.len() {
+        // A cycle must still read the previous round's types.
+        let mut changes = Vec::new();
+        for i in std::mem::take(&mut pending) {
+            let ty = infer(&c.derives[i].expr, &scope, shapes).unwrap_or(Ty::Unknown);
+            if ty != ct.derives[i] {
+                changes.push((i, ty));
+                pending.extend(&readers[i]);
+            }
+        }
+        for (i, ty) in changes {
+            scope.retype(first + i, ty.clone());
+            ct.derives[i] = ty;
+        }
+        if pending.is_empty() {
             break;
         }
-        for (i, t) in derives.iter().enumerate() {
-            scope.retype(first + i, t.clone());
-        }
-        ct.derives = derives;
     }
     #[cfg(test)]
     crate::scope_tests::same_declarations(&scope, &types.component_scope(c, &ct));
     scope
-}
-
-/// The root's own uses, typed against [`provisional_scope`]. A refusal that
-/// only a `?` produced is left for the full check, as the derive fixpoint does.
-pub(crate) fn check_root_uses(
-    root: &Component,
-    expanded: &Component,
-    types: &Types,
-    file: &File,
-    sink: &mut Sink,
-) {
-    let scope = provisional_scope(expanded, types, file.routes.is_some());
-    let index = component_index(file);
-    let mut found = Sink::default();
-    walk_uses(&root.view, &scope, types, file, &index, false, &mut found);
-    for e in found.errors {
-        if !e.message.contains("`?`") {
-            sink.push(e);
-        }
-    }
 }
 
 pub(crate) fn check_uses(
@@ -536,12 +512,18 @@ pub(crate) fn prefer_call_sites(
     expanded: &contract_syntax::Expanded,
 ) -> Vec<TypeError> {
     let mut sites = Sink::default();
-    // Uses whose missing prop is the one a misspelling there was meant as.
-    let mut explained = Vec::new();
-    for c in &file.components {
-        check_prop_names(&c.view, file, &mut sites, &mut explained);
+    let index = component_index(file);
+    let explained = check_prop_names(file, &index, &mut sites);
+    let scope = provisional_scope(&expanded.root, types, file.routes.is_some());
+    let root = &file.components[0];
+    let mut found = Sink::default();
+    walk_uses(&root.view, &scope, types, file, &index, false, &mut found);
+    // Leave refusals caused by unknown types for the full check.
+    for e in found.errors {
+        if !e.message.contains("`?`") {
+            sites.push(e);
+        }
     }
-    check_root_uses(&file.components[0], &expanded.root, types, file, &mut sites);
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",

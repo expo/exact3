@@ -2,7 +2,6 @@
 
 use crate::block::BlockKind;
 use crate::offsets::Offsets;
-use crate::style::analyze;
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
 /// The small `select` event record; offsets remain owned by the editor.
@@ -43,7 +42,7 @@ fn block_formats(kind: &BlockKind, quote: u8) -> Vec<String> {
 pub fn selection(source: &str, selection: Range) -> Selection {
     let offsets = Offsets::new(source);
     let sel = offsets.range8(selection);
-    let a = analyze(source, None);
+    let a = crate::style::analyze_selection(source, &sel);
     let mut samples: Vec<(u8, String, Vec<String>)> = Vec::new();
     let mut fenced = false;
     for b in &a.blocks {

@@ -917,8 +917,29 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             fs::read(app.path().join("fork").join(&expected_asset)).unwrap(),
             bytes
         );
+        // A normal dev rebuild can reuse an unchanged published asset too.
+        let mut dev = crate::DevSession::default();
+        let mut publish = |name: &str| {
+            let build = Build {
+                app: app.path().into(),
+                out: app.path().join(name),
+                development: true,
+                fragment: None,
+            };
+            let result = crate::build_dev(&build, &mut dev);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            build.out.join(&expected_asset)
+        };
+        use std::os::unix::fs::MetadataExt;
+        let first = publish("first");
+        let next = publish("next");
+        assert_eq!(
+            fs::metadata(first).unwrap().ino(),
+            fs::metadata(next).unwrap().ino()
+        );
         bytes.push(1);
         fs::write(&asset, bytes).unwrap();
+        assert!(!publish("changed").exists());
         let started = std::time::Instant::now();
         let (changed, _) = super::rebuilt(&design, &after, &design.imported, true, None).unwrap();
         eprintln!(
