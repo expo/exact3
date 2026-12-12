@@ -11,6 +11,10 @@ use exact_core_plan::StyleColumn as Column;
 use exact_engine_api::{Metrics, Platform, Viewport};
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
+#[cfg(all(not(exact_core_no_std), any(exact_host_appkit, test)))]
+#[path = "mac_text.rs"]
+mod mac_text;
+
 /// The links the tool generated for this product's plan, or dynamic core links
 /// when building the stampable `dev-device` host (LLP 1242 D2.2) or world/non-product builds.
 #[cfg(all(exact_core_product, not(exact_apple_world), not(exact_core_dynamic)))]
@@ -155,6 +159,9 @@ pub(super) fn engine_styled_in_app(
 ) -> Result<Interim, String> {
     let host = HostInputs {
         viewport,
+        #[cfg(exact_host_appkit)]
+        platform: mac_text::for_plan(platform, app.plan()),
+        #[cfg(not(exact_host_appkit))]
         platform,
         column,
     };
@@ -181,6 +188,9 @@ pub(super) fn engine_styled(
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     let host = HostInputs {
         viewport,
+        #[cfg(exact_host_appkit)]
+        platform: mac_text::for_plan(platform, &plan),
+        #[cfg(not(exact_host_appkit))]
         platform,
         column,
     };

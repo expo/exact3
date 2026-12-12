@@ -1,0 +1,4 @@
+{
+  "app": {"name":"InboxLoad","id":"test.exact.inboxload"},
+  "host": {"macos": {"workerEngine":true,"minimumOS":"14.0","window":{"width":1000,"height":700,"minWidth":560,"minHeight":480}}}
+}

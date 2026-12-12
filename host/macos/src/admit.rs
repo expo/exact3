@@ -23,22 +23,20 @@ pub fn admit_plan(
     is_origin: bool,
 ) -> Result<(), Vec<MacosAdmissionRefusal>> {
     let mut refusals = Vec::new();
-    if app_dir.join("app.ts").is_file() {
-        refusals.push(MacosAdmissionRefusal {
-            key: Some("host.macos.app-ts".into()),
-            message: "macOS native host does not yet link app.ts (ibex3)".into(),
-            guidance: Some("remove app.ts or target web/iOS".into()),
-        });
-    }
+    let validation = MacosAppConfig::load(app_dir).and_then(|config| {
+        config.validate_workspace(plan)?;
+        crate::reader::documents(plan, app_dir, is_origin)?;
+        crate::calls::compile(plan, app_dir, &config, is_origin, false)?;
+        Ok(config)
+    });
+    let config = validation.map_err(|message| {
+        vec![MacosAdmissionRefusal {
+            key: None,
+            message,
+            guidance: None,
+        }]
+    })?;
     if !is_origin {
-        let config = MacosAppConfig::load(app_dir).unwrap_or_else(|_| {
-            MacosAppConfig::defaults_for(
-                app_dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("exact-app"),
-            )
-        });
         let selected = select_for_plan(plan, &config, false);
         if let Err(err) = exact_core_link::emit_native_with_colours(
             plan,

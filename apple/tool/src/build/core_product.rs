@@ -367,6 +367,33 @@ impl Selected {
         *registry += &format!("let exact_images_sizes = {symbol}\n");
     }
 
+    fn ios_plan(
+        &self,
+        development: bool,
+        (catalogue, target, piece): (&str, &str, &str),
+        host_requires_std: bool,
+    ) -> CoreArchivePlan {
+        CoreArchivePlan {
+            target: target.into(),
+            deployment_target: None,
+            development,
+            catalogue: catalogue.into(),
+            piece: piece.into(),
+            images: self.images,
+            worlds: self.worlds,
+            tier2: self.is_tier2(),
+            gestures: self.gestures,
+            tier2_stress_lab: self.has_tier2_stress_lab(),
+            literal_colours: false,
+            debug_info: false,
+            appkit_host: false,
+            host_requires_std,
+            ibex_carrier: self.ibex_carrier,
+            mac_store: None,
+            mac_store_sources: Vec::new(),
+        }
+    }
+
     /// The archive the product links: its own session archive, built in its directory, or
     /// for every other product the catalogue's `piece` under `prebuilt`.
     pub(super) fn archive(
@@ -375,21 +402,18 @@ impl Selected {
         options: Options,
         prebuilt: &Path,
         (catalogue, target, piece): (&str, &str, &str),
+        host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
             Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece)),
-            Some(own) => archive(
-                out,
-                options,
-                (catalogue, piece),
-                self.images,
-                self.worlds,
-                own == Own::Tier2,
-                self.gestures,
-                self.ibex_carrier,
-                self.has_tier2_stress_lab(),
-                &self.links,
-            ),
+            Some(_) => {
+                let plan = self.ios_plan(
+                    options.development,
+                    (catalogue, target, piece),
+                    host_requires_std,
+                );
+                archive(out, &plan, self.links.as_deref())
+            }
             None => Ok(prebuilt.join(format!(
                 "{catalogue}/{target}/release/libexact_apple_{piece}.a"
             ))),
@@ -462,10 +486,6 @@ const DYNAMIC: &str = "exact_core_dynamic";
 const NO_STD: &str = "exact_core_no_std";
 const TIER2_TEXT: &str = "exact_tier2_text";
 
-/// Cargo's arguments for one product's session archive: the catalogue's recipe for the
-/// piece, into `directory`; with the generated `links`, the core selected for them.
-/// Minimal release `hello` (`!development && !images && !tier2 && catalogue == "rust" && piece == "session"`)
-/// compiles with `exact_core_no_std` to keep zero std/symbolizer/parser bytes.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn recipe(
@@ -494,6 +514,7 @@ fn recipe(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn recipe_with_options(
     directory: &str,
@@ -509,6 +530,24 @@ fn recipe_with_options(
     tier2_stress_lab: bool,
     links: Option<&str>,
 ) -> Vec<String> {
+    let mut selected = Selected::of(&BuildAction::LinkOwn(if tier2 {
+        Own::Tier2
+    } else {
+        Own::Core
+    }));
+    selected.images = images;
+    selected.worlds = worlds;
+    selected.gestures = gestures;
+    selected.ibex_carrier = ibex_carrier;
+    selected.stress_lab = tier2_stress_lab;
+    let plan = selected.ios_plan(development, (catalogue, target, piece), false);
+    core_archive_recipe(directory, &plan, links).unwrap()
+}
+
+fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>) -> Vec<String> {
+    let target = &plan.target;
+    let catalogue = &plan.catalogue;
+    let piece = plan.piece.as_str();
     let (package, _) = package_for(piece).expect("admitted core product piece");
     let mut args = strings(&[
         "rustc",
@@ -529,8 +568,8 @@ fn recipe_with_options(
         "toolchain/device/release.toml",
     ]);
     let mut features = Vec::new();
-    if tier2 {
-        let name = if tier2_stress_lab {
+    if plan.tier2 {
+        let name = if plan.tier2_stress_lab {
             "tier2-stress-lab"
         } else {
             "tier2-text"
@@ -541,14 +580,14 @@ fn recipe_with_options(
             format!("exact-apple-session/{name}")
         });
     }
-    if gestures {
+    if plan.gestures {
         features.push(if piece == "session" {
             "gestures".to_owned()
         } else {
             "exact-apple-session/gestures".to_owned()
         });
     }
-    if ibex_carrier {
+    if plan.ibex_carrier {
         features.push(if piece == "session" {
             "ibex-carrier".to_owned()
         } else {
@@ -586,32 +625,24 @@ fn recipe_with_options(
         "rust-typography" | "rust-vectors-typography" => {
             flags.extend(["--cfg", "exact_typography"])
         }
-        _ if images => flags.extend(["--cfg", "exact_typography"]),
+        _ if plan.images => flags.extend(["--cfg", "exact_typography"]),
         _ => {}
     }
-    if images {
+    if plan.images {
         flags.extend(["--cfg", "exact_canvas_images"]);
         if is_vectors {
             flags.extend(["--cfg", "exact_vector_images"]);
         }
     }
-    if worlds {
+    if plan.worlds {
         flags.extend(["--cfg", "exact_apple_world"]);
     }
-    if tier2 {
+    if plan.tier2 {
         flags.extend(["--cfg", TIER2_TEXT]);
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if !development
-            && !images
-            && !worlds
-            && !tier2
-            && !gestures
-            && !ibex_carrier
-            && catalogue == "rust"
-            && piece == "session"
-        {
+        if plan.uses_no_std() {
             flags.extend(["--cfg", NO_STD]);
         }
         args.push("--config".into());
@@ -696,40 +727,6 @@ fn dynamic_archive(
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
-/// The session's archive for one product, built in the product's own directory: with
-/// `links`, the core selected for them; with none, the current engine, as the catalogue
-/// builds it.
-#[allow(clippy::too_many_arguments)]
-fn archive(
-    out: &Path,
-    options: Options,
-    selected: (&str, &str),
-    images: bool,
-    worlds: bool,
-    tier2: bool,
-    gestures: bool,
-    ibex_carrier: bool,
-    tier2_stress_lab: bool,
-    links: &Option<String>,
-) -> Result<PathBuf> {
-    let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command_with_options(
-        out,
-        options,
-        selected,
-        images,
-        worlds,
-        tier2,
-        gestures,
-        ibex_carrier,
-        tier2_stress_lab,
-        links,
-    )?;
-    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
-    artifact_archive(&messages, library)
-        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
-}
-
 fn core_directory(out: &Path, tier2: bool) -> PathBuf {
     out.join(if tier2 { DIRECTORY_TIER2 } else { DIRECTORY })
 }
@@ -755,45 +752,13 @@ pub(super) fn command(
     selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_options(
-        out, options, selected, false, false, false, false, false, false, links,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn command_with_options(
-    out: &Path,
-    options: Options,
-    (catalogue, piece): (&str, &str),
-    images: bool,
-    worlds: bool,
-    tier2: bool,
-    gestures: bool,
-    ibex_carrier: bool,
-    tier2_stress_lab: bool,
-    links: &Option<String>,
-) -> Result<(std::process::Command, Vec<String>)> {
-    admit(options.development, catalogue, piece)?;
-    let directory = core_directory(out, tier2);
-    let generated = links.as_ref().map(|s| core_links(out, s)).transpose()?;
-    let mut args = recipe_with_options(
-        archive_path(&directory)?,
-        catalogue::target(options.simulator),
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let plan = own.ios_plan(
         options.development,
-        catalogue,
-        piece,
-        images,
-        worlds,
-        tier2,
-        gestures,
-        ibex_carrier,
-        tier2_stress_lab,
-        generated.as_deref(),
+        (selected.0, catalogue::target(options.simulator), selected.1),
+        false,
     );
-    Ok((
-        catalogue::device_cargo(&root(), &directory, &mut args)?,
-        args,
-    ))
+    archive_command(out, &plan, links.as_deref())
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -815,6 +780,29 @@ pub struct CoreArchivePlan {
     pub debug_info: bool,
     /// Enable `Host::Appkit` snapshot validation in `apple/src/snapshot.rs` (`LLP 1258.001` D1).
     pub appkit_host: bool,
+    /// Swift entry points that need the full session even in the minimal scene catalogue.
+    pub host_requires_std: bool,
+    pub ibex_carrier: bool,
+    pub mac_store: Option<PathBuf>,
+    /// Names of app calls routed to the native store.
+    pub mac_store_sources: Vec<String>,
+}
+
+impl CoreArchivePlan {
+    /// The minimal generated session omits styled text, identifier and window entry points.
+    /// Swift link selection and the archive's Rust flags must agree on this ABI.
+    pub fn uses_no_std(&self) -> bool {
+        !self.development
+            && !self.host_requires_std
+            && !self.images
+            && !self.worlds
+            && !self.tier2
+            && !self.gestures
+            && !self.ibex_carrier
+            && self.mac_store.is_none()
+            && self.catalogue == "rust"
+            && self.piece == "session"
+    }
 }
 
 /// Build the exact `cargo rustc` arguments for a single Apple Core-product staticlib
@@ -825,30 +813,24 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    let mut args = recipe_with_options(
-        directory,
-        &plan.target,
-        plan.development,
-        &plan.catalogue,
-        &plan.piece,
-        plan.images,
-        plan.worlds,
-        plan.tier2,
-        plan.gestures,
-        false,
-        plan.tier2_stress_lab,
-        links_path,
-    );
+    let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
     let mut extra_cfgs = Vec::new();
+    if plan.mac_store.is_some() {
+        extra_cfgs.push("exact_mac_store");
+    }
     if plan.literal_colours {
         extra_cfgs.push("exact_no_scene_colours");
     }
     if plan.appkit_host {
         extra_cfgs.push("exact_host_appkit");
+        // The inputs archive accepts owned replies from either Mac provider.
+        if plan.piece == "inputs" && (plan.ibex_carrier || plan.mac_store.is_some()) {
+            extra_cfgs.push("exact_mac_calls");
+        }
     }
     if !extra_cfgs.is_empty() {
         let extra = extra_cfgs
@@ -913,15 +895,35 @@ pub fn build_target_core_archive(
     plan: &CoreArchivePlan,
     links_source: &str,
 ) -> Result<PathBuf> {
-    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let generated = core_links(out, links_source)?;
+    archive(out, plan, Some(links_source))
+}
+
+fn archive_command(
+    out: &Path,
+    plan: &CoreArchivePlan,
+    links_source: Option<&str>,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let generated = links_source
+        .map(|source| core_links(out, source))
+        .transpose()?;
     let directory = core_directory(out, plan.tier2);
-    let mut args = core_archive_recipe(archive_path(&directory)?, plan, Some(&generated))?;
+    let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
+    if let Some(store) = &plan.mac_store {
+        cargo
+            .env("EXACT_MAC_STORE", store)
+            .env("EXACT_MAC_STORE_SOURCES", plan.mac_store_sources.join("\n"));
+    }
     if let Some(deploy) = &plan.deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
+    Ok((cargo, args))
+}
+
+fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Result<PathBuf> {
+    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let (cargo, args) = archive_command(out, plan, links_source)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))

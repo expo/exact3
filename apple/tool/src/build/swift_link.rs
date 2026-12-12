@@ -466,6 +466,7 @@ fn link_and_finalize(
                 ctx.options,
                 ctx.archive_root,
                 (&catalogue, target, piece),
+                ctx.test_identifiers || ctx.text_styles || ctx.navigation,
             )?
         };
         if !archive.is_file() {

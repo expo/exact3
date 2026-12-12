@@ -474,7 +474,7 @@ fn check_canvas_colour(
     Ok(())
 }
 
-pub(crate) fn literal_string(plan: &exact_plan::Plan, expr: exact_plan::Code) -> Option<&str> {
+pub fn literal_string(plan: &exact_plan::Plan, expr: exact_plan::Code) -> Option<&str> {
     use exact_plan::{Opcode, StrId};
     let [op, index @ .., ret] = plan.read_code(plan.code(expr)).0 else {
         return None;

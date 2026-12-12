@@ -407,7 +407,7 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
                 stderr: Vec::new(),
             })
         };
-        check::types(Path::new("tsc"), &stage, &req, "", &runner).unwrap_err()
+        check::types(Path::new("tsc"), &stage, &req, "", &runner, None).unwrap_err()
     };
     let escape = format!("{}/../outside.ts", stage.display());
     let err = check(0, &escape);
@@ -425,4 +425,35 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
     assert_eq!(helper_error.col, 3);
     let generated = failure("__exact_check.ts").location.unwrap();
     assert_eq!(generated.file, app.path().join("app.ts"));
+}
+
+#[test]
+fn seeded_hoisting_is_opt_in_and_never_mixes_versions_of_one_package() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let shared = root.path().join("node_modules/pkg");
+    let local = app.join("node_modules/pkg");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(app.join("app.ts"), "import 'pkg/extra';").unwrap();
+    fs::write(shared.join("extra.ts"), "export const value = 1;").unwrap();
+    let req = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let extra = "node_modules/pkg/extra.ts";
+    assert!(!snapshot::copy(&req).unwrap().path().join(extra).exists());
+    let staged_extra = || {
+        let staged = snapshot::copy_hoisted(&req, &mut Default::default()).unwrap();
+        staged.path().join(extra).exists()
+    };
+    assert!(staged_extra());
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("index.ts"), "export const value = 2;").unwrap();
+    assert!(!staged_extra());
 }

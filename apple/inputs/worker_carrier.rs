@@ -170,6 +170,7 @@ pub unsafe extern "C" fn exact_worker_carrier_take_kept(
     out
 }
 
+#[cfg(not(any(exact_host_appkit, test)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_identifiers(
     _raw: *mut c_void,

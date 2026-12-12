@@ -268,6 +268,9 @@ impl CapturedInputs {
             "bool",
             "void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint64_t, const uint8_t *, size_t, bool *",
         );
+        // Worker sessions only accept posted input. Direct viewport and
+        // decision queries require a synchronous session.
+        let native = native && !worker;
         emit(
             native,
             "native_decision",

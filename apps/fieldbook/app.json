@@ -13,6 +13,19 @@
   "host": {
     "macos": {
       "minimumOS": "14.0",
+      "store": true,
+      "storeSources": [
+        "listNotes", "saveNote", "removeNote",
+        "libraryVersion", "checkpointDraft", "discardDraft"
+      ],
+      "workspace": {
+        "panes": ["sidebar", "note-list-pane", "editor-pane"],
+        "dividers": ["sidebar-size", "list-size"],
+        "documentField": "editor-body",
+        "documentTitle": "editor-title",
+        "unsavedIndicator": "unsaved-indicator",
+        "rows": "notes-scroll"
+      },
       "window": {
         "width": 1160,
         "height": 760,
