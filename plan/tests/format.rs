@@ -121,6 +121,8 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
     refuse(|bad| bad.resource_pages[0].cursor_ty = bad.type_(bad.resources[0].ty).elem.unwrap());
     refuse(|bad| bad.resource_pages[0].query_key_expr.len = 0);
     refuse(|bad| bad.resource_pages[0].next_expr.len = u32::MAX);
+    refuse(|bad| bad.resource_pages[0].query_key_expr = bad.resource_pages[0].next_expr);
+    refuse(|bad| bad.resource_pages[0].next_expr = bad.actions[0].body);
     refuse(|bad| bad.resource_pages.push(bad.resource_pages[0].clone()));
     refuse(|bad| bad.resources[0].keep = true);
     refuse(|bad| bad.resource_pages.clear());

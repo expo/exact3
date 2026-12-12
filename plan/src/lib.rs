@@ -490,6 +490,27 @@ impl Plan {
             ) {
                 return Err(bad("cursor_ty"));
             }
+            for (field, code, params) in [
+                ("query_key_expr", row.query_key_expr, 0),
+                ("next_expr", row.next_expr, 2),
+            ] {
+                for step in bytecode::instructions(self.code(code)) {
+                    let step = step.map_err(|_| bad(field))?;
+                    if (step.op == Opcode::LoadParam && step.args[0] >= params)
+                        || matches!(
+                            step.op,
+                            Opcode::StoreSlot
+                                | Opcode::Send
+                                | Opcode::Command
+                                | Opcode::Refresh
+                                | Opcode::MoreResource
+                                | Opcode::RetryResource
+                        )
+                    {
+                        return Err(bad(field));
+                    }
+                }
+            }
             if self.list_maximum(resource.ty).map(|n| n.get()) != Some(row.max_pages) {
                 return Err(bad("max_pages"));
             }
