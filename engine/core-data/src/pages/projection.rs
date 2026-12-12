@@ -6,7 +6,7 @@ use core::cell::{OnceCell, RefCell};
 use exact_core_eval::{ResourcePart, Trap, ValueSize};
 use exact_plan::{
     bytecode::{instructions, page_derive, page_projection, PageProjection, MAX_LIST_STEPS},
-    Opcode, Plan, Value,
+    Items, Opcode, Plan, Value,
 };
 
 #[cfg(test)]
@@ -54,8 +54,26 @@ impl View {
 /// unanswered request changes the extent used to validate the next page.
 pub struct Costs {
     size: ValueSize,
-    lengths: Vec<usize>,
+    lengths: Items,
     keys: KeyCharges,
+}
+
+impl Costs {
+    fn length(&self, field: usize) -> usize {
+        self.lengths[field].as_number().expect("page length") as usize
+    }
+}
+
+impl Question {
+    /// The private page cell shares its counts with the draft. Only a full
+    /// resource read needs the page records themselves.
+    pub fn page_lengths(&self) -> Option<Value> {
+        match &self.page_change()?.delta {
+            super::Delta::Put { costs, .. } => Some(Value::List(costs.lengths.clone())),
+            super::Delta::Clear => Some(Value::list(Vec::new())),
+            super::Delta::Keep => None,
+        }
+    }
 }
 
 pub struct Cache {
@@ -94,18 +112,20 @@ impl Cache {
         let mut lengths = Vec::new();
         if let Value::Record(fields) = page {
             for (i, field) in fields.iter().enumerate() {
-                let old = prefix.map_or(0, |costs| costs.lengths[i]);
-                lengths.push(match field {
+                let old = prefix.map_or(0, |costs| costs.length(i));
+                let n = match field {
                     Value::List(items) => old + items.len(),
                     _ => 0,
-                });
+                };
+                lengths.push(Value::Number(n as f64));
             }
         }
         for view in self.views.values() {
             let flat = &view.flat;
-            let n = *lengths
+            let n = lengths
                 .get(flat.field)
-                .ok_or(Trap::Malformed { pc: flat.pc })?;
+                .and_then(Value::as_number)
+                .ok_or(Trap::Malformed { pc: flat.pc })? as usize;
             if !within_steps(previous + 1, n) {
                 return Err(Trap::IterationLimit { pc: flat.pc });
             }
@@ -115,7 +135,7 @@ impl Cache {
         }
         Ok(Costs {
             size,
-            lengths,
+            lengths: lengths.into(),
             keys: KeyCharges::default(),
         })
     }
@@ -248,7 +268,7 @@ pub fn landing<'a>(
         let prefix = book.page_projections(resource)?.costs.as_ref()?;
         let items = if let Some(field) = field {
             let chunk = chunk(page, field)?;
-            if len != prefix.lengths[field] || !within_steps(*index + 1, len + chunk.len()) {
+            if len != prefix.length(field) || !within_steps(*index + 1, len + chunk.len()) {
                 return None;
             }
             chunk

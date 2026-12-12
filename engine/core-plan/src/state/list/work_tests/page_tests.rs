@@ -16,9 +16,11 @@ component App:
   action reload:
     refresh feed
   view:
-    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
-      for i in rows key=i:
-        view height=24 testId=`row-${i}`
+    column:
+      text `${rows.length}` height=24 testId="count"
+      list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+        for i in rows key=i:
+          view height=24 testId=`row-${i}`
 "#;
 
 fn boot_feed(p: &Plan) -> Session {
@@ -27,7 +29,12 @@ fn boot_feed(p: &Plan) -> Session {
         data: Some(&crate::SOURCES.with_pages()),
         ..crate::DYNAMIC
     };
-    crate::boot_selected(p, 1, Constraints::new(120 * 64, 96 * 64), "/", 0., LINKS).unwrap()
+    crate::boot_selected(p, 1, Constraints::new(120 * 64, 120 * 64), "/", 0., LINKS).unwrap()
+}
+
+fn count(s: &Session) -> String {
+    let node = s.reader().get(s.target("count").unwrap()).unwrap();
+    node.text.try_string().unwrap()
 }
 
 fn deliver(s: &mut Session, items: std::ops::Range<i32>, cursor: i32) {
@@ -53,7 +60,9 @@ fn appending_a_page_keys_only_its_items_and_keeps_the_mounted_window() {
         let p = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
         let mut s = boot_feed(&p);
         let id = s.target("list").unwrap();
+        assert_eq!(count(&s), "0");
         deliver(&mut s, 0..64, 1);
+        assert_eq!(count(&s), "64");
         settle(&mut s, id, 240.);
         let mounted = rows(&s, id);
         #[cfg(debug_assertions)]
@@ -85,6 +94,7 @@ fn appending_a_page_keys_only_its_items_and_keeps_the_mounted_window() {
             );
             let after = s.core().table_work().read();
             start += added;
+            assert_eq!(count(&s), start.to_string());
             assert_eq!(s.list(id).unwrap().len(), start as usize);
             assert_eq!(rows(&s, id), mounted);
             assert_eq!(s.window_position(id).unwrap().0, 240.);
@@ -107,10 +117,42 @@ fn appending_a_page_keys_only_its_items_and_keeps_the_mounted_window() {
         settle(&mut s, id, f64::from(start * 24));
         assert!(s.target(&format!("row-{}", start - 1)).is_some());
         s.action(ActionsId(1), &[]).unwrap();
+        assert_eq!(count(&s), start.to_string());
         deliver(&mut s, 40..55, 1);
+        assert_eq!(count(&s), "15");
         assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(40..55)));
         assert_eq!(s.list(id).unwrap().len(), 15);
     }
+}
+
+#[test]
+fn page_counts_follow_the_selected_list_and_clear_with_the_query() {
+    let source = FEED
+        .replace("  resource feed", "  state enabled = true\n  resource feed")
+        .replace("    limit 10", "    limit 10\n    when enabled")
+        .replace(
+            "  action advance",
+            "  derive size = rows.length\n  action advance",
+        )
+        .replace("  view:", "  action close:\n    enabled = false\n  view:")
+        .replace(
+            "${rows.length}",
+            "${size} ${(size > 2 ? [0, 1] : rows).length} ${[1, 2, 3].map(i => rows).length}",
+        );
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    assert_eq!(count(&s), "0 0 3");
+    deliver(&mut s, 0..1, 1);
+    assert_eq!(count(&s), "1 1 3");
+    s.action(ActionsId(0), &[]).unwrap();
+    deliver(&mut s, 1..5, 2);
+    assert_eq!(count(&s), "5 2 3");
+    s.action(ActionsId(1), &[]).unwrap();
+    deliver(&mut s, 10..15, 1);
+    assert!(s.target("row-10").is_some());
+    assert!(s.target("row-0").is_none());
+    s.action(ActionsId(2), &[]).unwrap();
+    assert_eq!(count(&s), "0 0 3");
 }
 
 #[test]
@@ -187,6 +229,7 @@ fn appending_a_page_charges_the_retained_keys_before_new_keys() {
                 if matches!(*cause, Trap::ValueTooLarge { .. }))
             );
             assert_eq!(keys(&s), Some(MAX_STRING - left));
+            assert_eq!(count(&s), "1");
             assert_eq!(s.list(id).unwrap().len(), 1);
             assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(0..1)));
         }

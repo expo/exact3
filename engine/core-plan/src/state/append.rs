@@ -11,6 +11,39 @@ pub(super) fn alias(p: &Plan, index: usize) -> Option<SlotsId> {
     Some(SlotsId(u32::try_from(cell).ok()?))
 }
 
+pub(super) fn lengths(p: &Plan, bytes: &[u8], steps: &mut [Step], deriving: u32) {
+    if p.resource_pages.is_empty() {
+        return;
+    }
+    let mut code = exact_plan::bytecode::instructions(bytes).peekable();
+    let mut ends = BTreeSet::new();
+    for step in steps {
+        let Some(Ok(load)) = code.next() else { return };
+        if matches!(load.op, Opcode::Map | Opcode::Filter) {
+            ends.insert(load.args[0] as usize);
+        }
+        // A forward alias must still record the wait in Image::derive.
+        if load.op != Opcode::LoadDerive || load.args[0] > u64::from(deriving) {
+            continue;
+        }
+        let Some(Ok(call)) = code.peek() else { return };
+        // In `xs.map(x => rows).length`, the call consumes the map result.
+        if call.op != Opcode::Call
+            || call.args[0] != exact_plan::Stdlib::Length as u64
+            || ends.contains(&call.pc)
+        {
+            continue;
+        }
+        let Some(flat) = exact_plan::bytecode::page_derive(p, load.args[0] as usize) else {
+            continue;
+        };
+        let cell = exact_core_data::cell(p, flat.resource, ResourcePart::Value);
+        if let Ok(cell) = u32::try_from(cell) {
+            step.projected_length(SlotsId(cell), flat.field as u16);
+        }
+    }
+}
+
 pub(super) fn committed<'a>(p: &Plan, state: &'a State, id: DerivesId) -> Option<&'a Value> {
     let derived = state.derives.get(id.0 as usize)?.as_ref()?;
     derived.alias?;

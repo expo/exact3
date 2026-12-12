@@ -895,8 +895,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         out.extend_from_slice(&(res_count as u64).to_le_bytes());
                         for i in 0..res_count {
                             *work_items += 1;
-                            // The page book encodes its committed prefix. Its graph cell
-                            // only tells readers that the prefix changed.
+                            // The page book encodes its committed prefix, which
+                            // already determines the counts in its graph cell.
                             if !options.omit_cached_resources_seed
                                 && p.pagination(exact_plan::ResourcesId(i as u32)).is_none()
                             {

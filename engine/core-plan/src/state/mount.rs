@@ -457,11 +457,14 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             }
         } else {
             let name = p.str(row.name);
-            let body = lower(p.code(row.body))?;
+            let mut body = lower(p.code(row.body))?;
             let mut image = Image::<DATA>::new(state, changes);
             image.questions = Some(questions);
             if state.order_members {
                 image.deriving = index as u32;
+            }
+            if const { DATA && SELECT & crate::PAGINATED != 0 } {
+                append::lengths(p, p.code(row.body), &mut body, image.deriving);
             }
             let value =
                 evaluator(&body, p, &mut image).map_err(|e| format!("derive {name}: {e:?}"))?;
@@ -832,8 +835,11 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             if paint && crate::literal_value(p, &b).is_some() {
                 continue;
             }
-            let body = lower(p.code(b.expr))?;
+            let mut body = lower(p.code(b.expr))?;
             let mut image = Image::<DATA>::new(&state, &changes);
+            if const { DATA && SELECT & crate::PAGINATED != 0 } {
+                append::lengths(p, p.code(b.expr), &mut body, image.deriving);
+            }
             image.questions = Some(&questions);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,

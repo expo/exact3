@@ -316,6 +316,20 @@ pub(super) fn stage_question<const SELECT: u32>(
     }
     if question.list_changed() {
         let index = cell(plan, resource, ResourcePart::Value);
+        if const { SELECT & crate::PAGINATED != 0 } {
+            if let Some(lengths) = question.page_lengths() {
+                // An empty append and an equal-length refresh also replace
+                // the page chain. Each landing owns a fresh set of lengths.
+                return candidate.stage(
+                    &state.graph,
+                    turn,
+                    index,
+                    lengths,
+                    affected,
+                    exact_core_eval::same,
+                );
+            }
+        }
         let turn_value = Value::Bool(state.graph.slots[index].value != Value::Bool(true));
         candidate.stage(
             &state.graph,
