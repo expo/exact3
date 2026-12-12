@@ -123,7 +123,7 @@ fn try_patch_prev_block_inner(
         if !crate::resume::child_style_ok(prev_style) {
             return None;
         }
-        let prev_m = sides(prev_style.margin, Some(inner_w), calc).ok()?;
+        let prev_m = block_margins(prev_style, Some(inner_w), calc).ok()?;
         if prev_m.top < Z || prev_m.bottom < Z {
             return None;
         }
@@ -158,7 +158,7 @@ fn try_patch_prev_block_inner(
         if !crate::resume::child_style_ok(cs) {
             return None;
         }
-        let m = sides(cs.margin, basis[0], calc).ok()?;
+        let m = block_margins(cs, basis[0], calc).ok()?;
         if m.top < Z || m.bottom < Z {
             return None;
         }
@@ -282,7 +282,7 @@ fn try_patch_prev_block_inner(
         if !crate::resume::child_style_ok(cs) {
             return None;
         }
-        let m = sides(cs.margin, basis[0], calc).ok()?;
+        let m = block_margins(cs, basis[0], calc).ok()?;
         if m.top < Z || m.bottom < Z {
             return None;
         }
@@ -340,7 +340,7 @@ fn try_patch_prev_block_inner(
     }
     let last = *list.get(kids.len() - 1)?;
     let last_style = tree.style(kids[kids.len() - 1]);
-    let last_m = sides(last_style.margin, basis[0], calc).ok()?;
+    let last_m = block_margins(last_style, basis[0], calc).ok()?;
     let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
         (f.size.height, f.end_margin_strut, f.self_collapsing)
     });

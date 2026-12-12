@@ -377,6 +377,9 @@ pub struct BoxStyle {
     pub min_size: [LengthValue; 2],
     pub max_size: [LengthValue; 2],
     pub margin: [LengthValue; 4],
+    /// Physical sides trimmed by a block container (CSS Box 4 §3.3.1).
+    /// The computed margins remain available for CSSOM.
+    pub trimmed_margins: [bool; 4],
     pub padding: [LengthValue; 4],
     pub border: LayoutSides,
     pub inset: [LengthValue; 4],
@@ -429,6 +432,7 @@ impl Default for BoxStyle {
             min_size: [LengthValue::Auto; 2],
             max_size: [LengthValue::Auto; 2],
             margin: [LengthValue::Px(0.); 4],
+            trimmed_margins: [false; 4],
             padding: [LengthValue::Px(0.); 4],
             border: LayoutSides::default(),
             inset: [LengthValue::Auto; 4],

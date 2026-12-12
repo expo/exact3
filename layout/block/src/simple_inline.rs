@@ -333,7 +333,7 @@ fn try_answer_cold_block_inner(
         }
         let child_idx = vis_idx;
         vis_idx += 1;
-        let m = sides(cs.margin, basis[0], calc).ok()?;
+        let m = block_margins(cs, basis[0], calc).ok()?;
         let strut = margin(pending, m.top);
         let child_adjoins = adjoins;
         let base = cursor.saturate_to_unit();
