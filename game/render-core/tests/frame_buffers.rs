@@ -2,7 +2,7 @@
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 use exact_game_render_core::*;
-use exact_gpu_device::{Capabilities, Command, Handle, PresentTarget, Stages};
+use exact_gpu_device::{Capabilities, Command, Frame, Handle, PresentTarget, Stages};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, PartialEq)]
@@ -244,4 +244,127 @@ fn declarations_refuse_stage_overflow_and_aliases() {
         });
         assert!(refused.is_err(), "invalid declaration {seed}");
     }
+}
+
+/// Each visible object has a quad. The overlay draws all its glyphs in one batch.
+#[derive(Default)]
+struct Visible {
+    batch: Option<Batch>,
+    previous: [u32; 2],
+}
+
+fn counts([width, height]: [u32; 2]) -> [u32; 2] {
+    [width / height, width / 32]
+}
+
+impl Producer for Visible {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        r.name("visible");
+        r.look::<exact_game_2d::Sprite>();
+        r.frame_buffer(5, 24, Stages::Fragment);
+        r.back_to_front();
+        r.pose_order(|key, _| key);
+        r.shader(
+            "@group(1) @binding(5) var<storage, read> items: array<u32>;
+             @vertex fn vertex(@location(0) p: vec2f) -> @builtin(position) vec4f {
+                 return vec4f(p, 0.5, 1.0);
+             }
+             @fragment fn color() -> @location(0) vec4f {
+                 return vec4f(0.0, f32(items[1]), 0.0, 1.0);
+             }",
+        );
+        let layout = [VertexFormat::Float32x2];
+        let geometry = r.geometry(&layout, crate::common::quad(1.0).repeat(3), None);
+        let pipeline = r.pipeline(
+            Pipeline::new(Role::Color, "vertex", &layout)
+                .fragment("color")
+                .back_to_front(),
+        );
+        self.batch = Some(Batch::new(pipeline, geometry));
+    }
+
+    fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+        for (owner, _) in changes.of::<exact_game_2d::Sprite>() {
+            out.set(owner, 0, Draw::new(0).ordered_by_pose(true));
+        }
+    }
+
+    fn draw(&self, _: Role, pass: &mut Pass<'_>) {
+        let [objects, glyphs] = self.previous;
+        let batch = self.batch.as_ref().unwrap();
+        if pass.view().is_none() {
+            for i in 0..objects {
+                pass.draw(batch.clone().range(6 * i, 6));
+            }
+        } else if glyphs != 0 {
+            pass.draw(batch.clone().range(0, 6 * glyphs));
+        }
+    }
+
+    fn frame(&mut self, at: &FrameAt, out: &mut FrameData<'_>) {
+        self.previous = counts(at.pixels);
+        let items = self.previous.iter().sum::<u32>();
+        out.write(5, 4, &at.view.0.to_le_bytes().repeat(items as usize));
+    }
+
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+fn visible_view(id: u32, width: u32, height: u32) -> View {
+    crate::common::view_of(id, width, height).with_anchor(
+        "crowd",
+        Rect {
+            x: 1.,
+            ..Rect::default()
+        },
+    )
+}
+
+fn ranges(frame: &Frame) -> Vec<(u32, u32)> {
+    frame
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Draw(vertices, instances) => {
+                assert_eq!(instances.end - instances.start, 1);
+                Some((vertices.start, vertices.end))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// Only the per-view buffer is written after a reserved four-byte prefix.
+fn uploads(frame: &Frame) -> Vec<u32> {
+    let mut items = Vec::new();
+    for command in &frame.commands {
+        if let Command::WriteBuffer {
+            offset: 4, bytes, ..
+        } = command
+        {
+            let start = bytes.offset as usize;
+            let data = &frame.bytes[start..start + bytes.length as usize];
+            items.extend(
+                data.chunks_exact(4)
+                    .map(|word| u32::from_le_bytes(word.try_into().unwrap())),
+            );
+        }
+    }
+    items
+}
+
+fn first_capture(producer: Visible) -> Frame {
+    let mut sim = crate::common::stage(1);
+    let mut view = visible_view(1, 96, 48);
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    renderer.add(producer);
+    crate::common::advance(&mut renderer, &mut sim, &mut [&mut view], 0);
+    renderer.frame(&sim, &view, 1., crate::common::target(1, 1))
+}
+
+#[test]
+fn seeded_planning_from_previous_upload_misses_first_capture() {
+    let frame = first_capture(Visible::default());
+    assert_eq!(uploads(&frame), [1; 5]);
+    assert!(ranges(&frame).is_empty());
 }
