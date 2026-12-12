@@ -23,6 +23,7 @@ mod legacy_barriers;
 pub(super) mod pacing;
 mod pipelines;
 pub(crate) mod present_draw;
+pub(crate) mod borrowed;
 #[cfg(all(test, feature = "corpus"))]
 pub(crate) use pipelines::{Call, Turn, cpu};
 pub(crate) use pipelines::{Compiler, Dealt, Made};

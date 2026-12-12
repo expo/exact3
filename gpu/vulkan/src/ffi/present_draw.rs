@@ -122,6 +122,7 @@ impl Drop for SetLease {
 pub(crate) struct PresentTransient {
     _src_view: Owned<vk::ImageView>,
     _framebuffer: Option<Owned<vk::Framebuffer>>,
+    pub(super) destination: Option<Owned<vk::ImageView>>,
     _set_lease: SetLease,
 }
 
@@ -494,6 +495,7 @@ impl PresentDrawer {
         held.push(PresentTransient {
             _src_view: src_view,
             _framebuffer: framebuffer,
+            destination: None,
             _set_lease: set_lease,
         });
         Ok(())
