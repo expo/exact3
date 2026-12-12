@@ -11,6 +11,7 @@ pub(crate) enum Carried {
     Hover,
     Scroll,
     Wheel,
+    Resize,
     Pointer,
     Intersection,
     Location,
@@ -34,6 +35,7 @@ pub(crate) enum Attachment {
     Hover,
     Pointer,
     Frame,
+    Resize,
     Edge,
     Intersection,
     Navigation,
@@ -109,7 +111,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Beforeunload => Disposition::Refused("beforeunload needs its own web delivery mechanism"),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Wheel, attachment: Attachment::Listener }),
         E::Drop => Disposition::Refused("drop needs its own web delivery mechanism"),
-        E::Resize => Disposition::Refused("resize needs its own web delivery mechanism"),
+        E::Resize => Disposition::Lowered(Lowered { dom: "resize", inline: false, carried: Carried::Resize, attachment: Attachment::Resize }),
         E::Seekbackward => Disposition::Refused("seekbackward needs its own web delivery mechanism"),
         E::Seekforward => Disposition::Refused("seekforward needs its own web delivery mechanism"),
         E::Seekto => Disposition::Refused("seekto needs its own web delivery mechanism"),
@@ -210,7 +212,10 @@ pub(crate) fn arguments(
         Carried::Checked => &[crate::control_emission::CHECKED],
         Carried::Number => &[crate::control_emission::NUMBER],
         Carried::Control => &[crate::control_emission::CONTROL],
-        Carried::Key => &["e.key"],
+        Carried::Key => &[
+            "e.key",
+            "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,e.isComposing]",
+        ],
         Carried::Hover => &["e.type==='pointerenter'"],
         Carried::Intersection => &["[e.isIntersecting,e.intersectionRatio]"],
         Carried::HeightRelease => &["e.height", "e.velocity"],
@@ -234,6 +239,7 @@ pub(crate) fn arguments(
         Carried::Message => &["e.data==null?'':String(e.data)"],
         Carried::Pointer => &["pointerPayload(e)"],
         Carried::Wheel => &["wheelPayload(e)"],
+        Carried::Resize => &["e.width", "e.height"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -281,6 +287,7 @@ pub(crate) fn extended_events(
                 event,
                 EventKind::Submit
                     | EventKind::Wheel
+                    | EventKind::Resize
                     | EventKind::Pointerdown
                     | EventKind::Pointermove
                     | EventKind::Pointerup
@@ -292,6 +299,17 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
         .map(|index| plan.handler(exact_plan::HandlersId(index as u32)).event)
         .collect()
 }
+pub(crate) fn keyboard(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Key | EventKind::Keyup | EventKind::Keycapture
+    )
+}
+
+pub(crate) fn key_record(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
+}
+
 pub(crate) fn hover(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Hover)
 }
@@ -379,6 +397,10 @@ fn runtime_for(
     if kinds.contains(&EventKind::Wheel) {
         removal.push_str(include_str!("wheel.js"));
     }
+    let resize = kinds.contains(&EventKind::Resize);
+    if resize {
+        removal.push_str(include_str!("resize.js"));
+    }
     if pointers {
         removal.push_str(include_str!("pointer.js"));
     }
@@ -410,7 +432,8 @@ fn runtime_for(
             (true, false) => "retireHover(node);",
             _ => "",
         };
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        let unobserve = if resize { "retireResize(node);" } else { "" };
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if rows.is_empty() {
         return removal;
@@ -534,6 +557,9 @@ fn runtime_for(
             out.push_str("run(e);n._eventEnding=true");
         }
         out.push_str(INPUT_END);
+    }
+    if resize {
+        out.push_str("if(row.event[1]==='Resize'){observeElement(n,run);return;}");
     }
     if rows.iter().any(|r| r.attachment == Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
