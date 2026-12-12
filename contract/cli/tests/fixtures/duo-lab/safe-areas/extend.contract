@@ -1,0 +1,36 @@
+use Box, Chain, Readout, frameOf, bottomEdge, ownerRaw, insetsSaid, near, topOf, bottomOf, pt from "./facts.contract"
+
+// The `extend` screen (LLP 1123 C39, D13): a box's picture mirrored past its edge, as `UIBackgroundExtensionView`
+// (iOS 26) extends a picture under the bars. The picture at the top lies below the bar, inside the content root, and
+// says `-exact-safe-area-extend: top`, so its mirror fills the bar's area above it while its frame stays where layout
+// put it. A box at the foot holds a gradient and a list and extends its picture down under the home indicator, beside
+// the list's own reach; the list clips nothing of the box's mirror. Where no extension view exists only the background
+// colour extends, which iOS 27 never shows here. Layout and observations do not change.
+
+component ExtendScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-extend-probe") as shape Chain
+  resource probe = exactGeometry("sa-extend-probe") as shape Box
+  resource picture = exactGeometry("sa-extend-picture") as shape Box
+  resource foot = exactGeometry("sa-extend-foot") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  derive safeBottom = allocation.height - bottomOf(raw)
+  view
+    column navigationKey=routeKey position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-extend"
+      header
+        text "Extend" role="heading" aria-level=1
+      column id="sa-extend-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-extend-probe"
+      image "assets/ochre-dunes.png" id="sa-extend-picture" aria-label="Ochre dunes" height=160 object-fit="cover" -exact-safe-area-extend="top" testId="sa-extend-picture"
+      column flex=1 min-height=0 padding=16 gap=4
+        text "The dunes' picture is mirrored up under the bar; its frame starts below the bar. The gradient at the foot is mirrored down under the home indicator."
+        Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-extend-raw")
+        Readout(label="The picture's top and height", value=`${pt(frameOf(picture).y)} ${pt(frameOf(picture).height)}`, expected=(native ? `${pt(topOf(raw))} 160: extension moves no layout` : "160 tall where CSS places it"), ok=(native ? near(frameOf(picture).y, topOf(raw)) and near(frameOf(picture).height, 160) : near(frameOf(picture).height, 160)), testId="sa-extend-picture")
+        Readout(label="The foot's bottom", value=pt(bottomEdge(foot)), expected=(native ? `${pt(safeBottom)}, the safe area's bottom` : ""), ok=(native ? near(bottomEdge(foot), safeBottom) : true), testId="sa-extend-foot")
+      column id="sa-extend-foot" height=120 background-image="linear-gradient(-exact-system-teal, -exact-system-indigo)" -exact-safe-area-extend="bottom" testId="sa-extend-foot"
+        scroll flex=1 min-height=0 overflow-x="auto" overflow-y="hidden" testId="sa-extend-list"
+          row gap=8 padding=8
+            for n in [1, 2, 3, 4, 5, 6, 7, 8] key=n
+              text `Item ${n}` font-variant-numeric="tabular-nums" padding=8 background-color="Canvas" testId=`sa-extend-item-${n}`

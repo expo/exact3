@@ -905,7 +905,11 @@ mod dev_tests {
     }
 
     fn http_get(port: u16, path: &str) -> (u16, String, String) {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        http_get_on(TcpStream::connect(("127.0.0.1", port)).unwrap(), path)
+    }
+
+    fn http_get_on(mut stream: TcpStream, path: &str) -> (u16, String, String) {
+        let port = stream.peer_addr().unwrap().port();
         write!(
             stream,
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
@@ -936,6 +940,8 @@ mod dev_tests {
     about "/about" render=build
     item "/items/:id"
   notfound render=build
+  redirect "/old/:id" -> item
+  redirect "/info" -> about
 
 component Example:
   view:
@@ -1015,9 +1021,17 @@ component Example:
         assert_eq!(status, 200);
         assert!(item_html.contains("/__exact_dev/version"));
 
-        let (status, headers, _) = http_get(port, "/%61%62%6F%75%74");
-        assert_eq!(status, 308);
-        assert!(headers.contains("Location: /about"), "{headers}");
+        for (from, status, to) in [
+            ("/%61%62%6F%75%74", 308, "/about"),
+            ("/info", 302, "/about"),
+            ("/old/red%20bag?q=2", 302, "/items/red%20bag?q=2"),
+        ] {
+            let (actual, headers, _) = http_get(port, from);
+            assert_eq!(actual, status);
+            assert!(headers
+                .lines()
+                .any(|line| line == format!("Location: {to}")));
+        }
 
         let (status, _, not_found_html) = http_get(port, "/does/not/exist");
         assert_eq!(status, 404);
@@ -1172,7 +1186,7 @@ component Example:
         }
 
         // 4. An idle open TCP connection must not block another client for 2 seconds.
-        let _idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let t0 = std::time::Instant::now();
         let (status, _, version) = http_get(port, "/__exact_dev/version");
         assert_eq!(status, 200);
@@ -1182,7 +1196,9 @@ component Example:
             "concurrent request stalled behind idle connection: {:?}",
             t0.elapsed()
         );
-        drop(_idle);
+        // A browser can open a connection before an edit and send the request afterwards.
+        let latest = server.rebuild();
+        assert_eq!(http_get_on(idle, "/__exact_dev/version").2, latest.revision);
 
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);

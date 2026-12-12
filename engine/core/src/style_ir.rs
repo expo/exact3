@@ -268,7 +268,7 @@ impl StylePropId {
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
                 )
             }
-            Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
+            Self::FONT_SIZE if v.named_font().is_some() => true,
             Self::GAP
             | Self::ROW_GAP
             | Self::COLUMN_GAP
@@ -373,6 +373,8 @@ pub enum StyleValue {
     Keyword(u16),
     Factor(u32),
     NamedFont(u16),
+    /// A named size capped in points (positive, finite f32 bits).
+    CappedFont(u16, u32),
     HeadingWeight,
     /// A template in the session layout driver’s selected table.
     GridColumns(u32),

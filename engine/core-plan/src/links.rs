@@ -428,12 +428,15 @@ pub const NATIVE_BAR: u32 = 1 << 14;
 pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
+/// Absolute children of a full viewport root with zero minimum dimensions.
+pub const VIEWPORT_MINIMA: u32 = 1 << 29;
 const _: () = assert!(
     (UNREAD_ROWS
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
+        | VIEWPORT_MINIMA
         | WINDOWS
         | IMAGES
         | TIMERS
@@ -457,6 +460,7 @@ const _: () = assert!(
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER
+                | VIEWPORT_MINIMA
                 | WINDOWS
                 | IMAGES
                 | TIMERS

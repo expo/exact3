@@ -54,7 +54,8 @@ pub use sites::{button_box, needs_clips, Site};
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, types_compatible, ActionError,
-    Admitted, CarryReport, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    Admitted, CarryReport, OwnerBlock, Session, TabGuardVerdict, TerminalCarry, WindowFeedback,
+    MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 
@@ -73,7 +74,8 @@ pub use links::{
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
+    VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -178,6 +180,7 @@ impl Links {
                     | GUARD_CALLS
                     | NATIVE_BAR
                     | PAINT_ORDER
+                    | VIEWPORT_MINIMA
                     | TABS
                     | DECODE_COMPONENTS
                     | COMPONENTS))
@@ -307,7 +310,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 
 pub use style_selection::{
     grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -701,7 +704,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         code::Value::Str(id) => Some(p.str(id)),
                         _ => None,
                     };
-                    use exact_core::style_ir::StyleValue::NamedFont;
                     use translate::Binding::Linked;
                     if matches!(
                         rule,
@@ -714,7 +716,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     {
                         // The token takes its colour or family from the missing theme.
                     } else if styles.and_then(|s| s.named).is_none()
-                        && (matches!(constant, Some(Linked(_, NamedFont(_))))
+                        && (matches!(constant, Some(Linked(_, v)) if v.named_font().is_some())
                             || constant.is_none()
                                 && matches!(
                                     rule,
@@ -1124,9 +1126,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
-        mapped(key.into(), 1)
-    });
+    let zero_minima = style_selection::positioned_gaps::<SELECT>(
+        p,
+        links,
+        &boxes,
+        &children,
+        layout_parent,
+        |key| mapped(key.into(), 1),
+    );
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
@@ -1155,6 +1162,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
             a.missing.insert(key.clone(), n);
         }
+    }
+    // Only unproved children count as missing. The generator also needs the proved uses.
+    if zero_minima != 0 {
+        a.count(POSITIONED_VIEWPORT_GEOMETRY.into(), zero_minima, true);
     }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);

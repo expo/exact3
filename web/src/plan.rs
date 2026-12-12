@@ -106,6 +106,7 @@ pub(crate) struct Facts {
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
+    pub(crate) backdrop_rules: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,

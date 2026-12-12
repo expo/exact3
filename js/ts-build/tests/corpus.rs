@@ -6,8 +6,7 @@
 use exact_js_admit::GrantedCapabilities;
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
-    build, BuildMode, BuildRequest, Tools, FETCH_TOOLS_COMMAND, TARGET_ECMASCRIPT_EDITION,
-    TOOLS_DIR_ENV,
+    build, BuildMode, BuildRequest, Tools, TARGET_ECMASCRIPT_EDITION, TOOLS_DIR_ENV,
 };
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -72,13 +71,14 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
 }
 
 #[test]
-fn corpus_missing_tools_refusal_names_fetch_command() {
+fn corpus_missing_tools_refusal_names_tool_directory() {
     let empty = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(empty.path()).unwrap_err();
     assert_eq!(err.code(), "contract-ts-tools-missing");
     let msg = err.to_string();
     assert!(msg.contains(TOOLS_DIR_ENV), "{msg}");
-    assert!(msg.contains(FETCH_TOOLS_COMMAND), "{msg}");
+    assert!(msg.contains("bin/esbuild"), "{msg}");
+    assert!(!msg.contains("toolchain install"), "{msg}");
 }
 
 #[test]

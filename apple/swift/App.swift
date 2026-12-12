@@ -101,7 +101,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.syncWindowAuthFence() }
+    guard let screen = window?.rootViewController as? ScreenController else { return }
+    observeLaunchForeground(screen)
+    screen.sessions.forEach { $0.syncWindowAuthFence() }
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -273,8 +275,9 @@ final class ScreenController: LaunchScreen {
   }
   #if VIEWPORT
     func fitViewport(_ session: SessionView, cover: Bool) {
-      let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
-      let area = keyboardAdjustedArea(raw)
+      let raw =
+        cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
+      let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
       let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       _ = session.resize(slot(idx, of: area))
     }
@@ -443,5 +446,7 @@ private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMut
 private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }
 @inline(__always)
 private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func keepsViewportHeight<T: UIView>(_: T) -> Bool { false }
 @inline(__always)
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
