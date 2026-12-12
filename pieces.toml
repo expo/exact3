@@ -436,6 +436,7 @@ grow = [
   [27, "Use one gesture bridge selector for binding checks, standalone builds and resident admission (LLP 1226.002 D3.1)."],
   [9, "Reject directory suffixes on AHAP waveform paths before staging (LLP 1226.002 D3.1)."],
   [-109, "Share the gesture bridge selector with the portable Apple classifier (LLP 1242 D4)."],
+  [18, "Retire carriers after a committed rollback even if the recovered generation fails to open (LLP 1172.014 E4)."],
 ]
 
 [[piece]]
