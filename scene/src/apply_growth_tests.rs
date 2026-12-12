@@ -180,9 +180,8 @@ fn a_leaf_frame_edit_does_not_read_its_ancestor_chain() {
         actual[i] = work.parent_reads;
         seeded[i] = apply_edit(&base, &delta, ApplySeed::WalkUnchangedParents).1.parent_reads;
     }
-    // Listing the root and leaf takes one probe each, plus one comparison for the leaf edge.
-    assert_growth(actual, 3).unwrap();
-    let refusal = assert_growth(seeded, 3).unwrap_err();
+    assert_growth(actual, 0).unwrap();
+    let refusal = assert_growth(seeded, 0).unwrap_err();
     assert!(refusal.contains("exceed bound"));
     println!("ancestor walk refused: {refusal}");
 }
@@ -234,6 +233,7 @@ fn sheet_boundary_survives_the_first_and_last_inert_flag() {
         let delta = encode(header(revision, 0), &[1], &[&root], &Sides::default(), vec![]).unwrap();
         let (after, work) = apply_edit(&live, &delta, ApplySeed::None);
         assert_eq!(work.entry_reads, 0);
+        assert_eq!(work.parent_reads, 0);
         assert_eq!(after.reading_order(), expected);
         assert!(!after.inert(2));
         live = after;

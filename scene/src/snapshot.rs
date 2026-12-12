@@ -156,10 +156,11 @@ impl Snapshot {
         let walk_all = seed == ApplySeed::WalkUnchangedParents;
         #[cfg(not(test))]
         let walk_all = false;
-        let parents = match self.tree(&roots, &items, gone, walk_all) {
+        let check = |walk| tree(self, &roots, &items, gone, walk);
+        let parents = match check(walk_all) {
             Ok(parents) => parents,
             // A refusal names what a walk of every listed node names.
-            Err(e) => return Err(self.tree(&roots, &items, gone, true).err().unwrap_or(e)),
+            Err(e) => return Err(check(true).err().unwrap_or(e)),
         };
         let ids: Ids = items.iter().map(|i| i.node.node).collect();
         let after =
@@ -473,27 +474,6 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Whether these records leave one tree once applied: every node that exists is listed
-    /// exactly once, by a parent or as a root, and reaches a root. Only the nodes whose
-    /// listing can change are visited. Each listed node's new parent, if so.
-    fn tree(
-        &self,
-        roots: &[u32],
-        items: &[Item],
-        gone: &Ids,
-        walk_all: bool,
-    ) -> Refused<BTreeMap<u32, u32>> {
-        tree(
-            (&self.items, &self.parents, &self.roots),
-            roots,
-            items,
-            gone,
-            walk_all,
-            #[cfg(test)]
-            &self.work,
-        )
-    }
-
     /// In each outlet only the top entry takes input; the content of the others is covered.
     /// When the selected top has no outlet yet, its previous content stays inert until placement.
     #[cfg(test)]
@@ -587,21 +567,30 @@ impl Snapshot {
     }
 }
 
-/// [`Snapshot::tree`] over the fields it reads, out of line at its one call site. A product
-/// that links both scene crates carries two copies: they differ slightly, and the navigation
-/// product's link map shows both.
+/// Check that each live node has one listing and reaches a root. Return the parent
+/// links to install. Keep this out of line for products that link both scene crates.
 #[inline(never)]
 fn tree(
-    (held_items, held_parents, held_roots): (&IdMap<u32, Item>, &BTreeMap<u32, u32>, &[u32]),
+    scene: &Snapshot,
     roots: &[u32],
     items: &[Item],
     gone: &Ids,
     walk_all: bool,
-    #[cfg(test)] work: &crate::apply_work::Counter,
 ) -> Refused<BTreeMap<u32, u32>> {
+    let (held_items, held_parents, held_roots) = (&scene.items, &scene.parents, &scene.roots);
     let mut upserts = BTreeMap::new();
     if let Some(i) = items.iter().find(|i| upserts.insert(i.node.node, *i).is_some()) {
         return Err(format!("node {} has two records in one revision", i.node.node));
+    }
+    // A frame or flag edit leaves every edge in the validated tree intact.
+    if !walk_all
+        && gone.is_empty()
+        && roots == held_roots
+        && items
+            .iter()
+            .all(|i| held_items.get(&i.node.node).is_some_and(|h| h.children == i.children))
+    {
+        return Ok(BTreeMap::new());
     }
     let after = |n| upserts.contains_key(&n) || (held_items.contains_key(&n) && !gone.contains(&n));
     let mut listed: BTreeMap<u32, Vec<Option<u32>>> = BTreeMap::new();
@@ -616,7 +605,7 @@ fn tree(
         .collect();
     let held_parent = |n: &u32| {
         #[cfg(test)]
-        work.count(|sample| sample.parent_reads += 1);
+        scene.work.count(|sample| sample.parent_reads += 1);
         held_parents.get(n)
     };
     let mut parents = BTreeMap::new();
@@ -644,7 +633,7 @@ fn tree(
     let parent = |n| {
         if touched.contains(&n) {
             #[cfg(test)]
-            work.count(|sample| sample.parent_reads += 1);
+            scene.work.count(|sample| sample.parent_reads += 1);
             parents.get(&n)
         } else {
             held_parent(&n)
