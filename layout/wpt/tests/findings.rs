@@ -842,3 +842,34 @@ fn flexible_tracks_exclude_cyclic_baselines_at_a_definite_height() {
         admit(&page, CHECK);
     }
 }
+
+#[test]
+fn revised_ratio_columns_update_synthesized_baselines() {
+    for align in ["first", "last"] {
+        for (margin, height, offset) in [("0", 100, 40), ("3px 0 7px", 110, 43)] {
+            let page = format!(
+                r#"<div id="t" data-expected-height="{height}" style="display:grid;position:relative;
+                writing-mode:vertical-lr;grid-template-rows:100px 100px;justify-items:{align} baseline">
+                <div style="aspect-ratio:1/1;width:100%;margin:{margin}"></div>
+                <div style="height:20px" data-offset-y="{offset}"></div></div>"#
+            );
+            admit(&page, CHECK);
+        }
+    }
+}
+
+#[test]
+fn baseline_shims_preserve_each_intrinsic_contribution() {
+    for align in ["first", "last"] {
+        for (sibling, column) in [(0, 40), (40, 50), (80, 80)] {
+            let page = format!(
+                r#"<div id="t" style="display:grid;position:relative;height:160px;writing-mode:vertical-lr;
+                justify-items:{align} baseline;grid-template-columns:max-content 1fr;grid-template-rows:100px 100px">
+                <div style="display:grid;grid-template-columns:minmax(20px,60px)"></div>
+                <div style="grid-column:1;grid-row:2;height:{sibling}px"></div>
+                <div style="grid-column:2;grid-row:1;justify-self:start" data-offset-y="{column}"></div></div>"#
+            );
+            admit(&page, CHECK);
+        }
+    }
+}

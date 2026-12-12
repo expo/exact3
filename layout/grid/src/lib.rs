@@ -673,7 +673,7 @@ impl GridFrame {
                     });
                 }
                 let size = logical_size(parent.writing, f_size)[axis];
-                (size, size, Some((size, f_baselines)))
+                (size, size, Some(f_baselines))
             }
         };
         let calc = ctx.tree.calc_table();
@@ -727,31 +727,29 @@ impl GridFrame {
                 .min(max_bound)
         };
         let min_content = clamp(min_content);
-        let mut max_content = clamp(max_content).max(min_content);
+        let max_content = clamp(max_content).max(min_content);
         let span = self.range(item, axis);
         let horizontal = axis == usize::from(!parent.writing.mode.is_vertical());
         let mut baseline = None;
         if span.len() == 1 && (horizontal || (axis == 1 && measured_baseline.is_some())) {
             let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
             let last = align == AlignSelf::LastBaseline;
-            let (size, lines) = measured_baseline.unwrap_or((min_content, Baselines::default()));
+            let lines = measured_baseline.unwrap_or_default();
             if (last || align == AlignSelf::Baseline)
                 && !logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto)
                 && !(horizontal && cyclic_baseline(style, lines, last, calc))
             {
-                let offset = if horizontal {
-                    // A vertical item's first horizontal baseline comes from
-                    // the border box measured under the min-content constraint.
-                    if orthogonal && !last && style.writing.mode.is_vertical() {
-                        max_content = min_content;
-                    }
-                    lines.horizontal(parent.writing.mode, style.writing.mode, size, last)
-                } else {
-                    lines.for_alignment(last).unwrap_or(size)
-                };
                 let end = last ^ (horizontal && parent.writing.reversed_physical_axes()[1]);
-                let distance = if last { size - offset } else { offset };
-                baseline = Some((end, distance + margin[axis][usize::from(end)]));
+                let distances = [min_content, max_content].map(|size| {
+                    let offset = if horizontal {
+                        lines.horizontal(parent.writing.mode, style.writing.mode, size, last)
+                    } else {
+                        lines.for_alignment(last).unwrap_or(size)
+                    };
+                    let distance = if last { size - offset } else { offset };
+                    distance + margin[axis][usize::from(end)]
+                });
+                baseline = Some((end, distances));
             }
         }
         let content_minimum = matches!(
@@ -830,9 +828,9 @@ impl GridFrame {
         };
         let to_width = !style.writing.mode.is_vertical();
         let inline = ratio.transfer(block - ratio_edges[1], to_width) + ratio_edges[0];
-        let minimum = clamp_stretch(style, 0, inline, basis[0], basis[0], calc)?
-            + area.margin[0][0].unwrap_or_default()
-            + area.margin[0][1].unwrap_or_default();
+        let margins = area.margin[0].map(Option::unwrap_or_default);
+        let minimum =
+            clamp_stretch(style, 0, inline, basis[0], basis[0], calc)? + margins[0] + margins[1];
         let contributions = &mut self.inline_contributions[slot].1;
         let initial = contributions.initial;
         // The block size the row gives decides the inline size, so the
@@ -847,6 +845,16 @@ impl GridFrame {
             contribution.min_content = minimum;
         }
         contribution.max_content = contribution.min_content;
+        if contribution.baseline.is_some() {
+            let parent = self.geometry.as_ref().unwrap().writing;
+            let size = contribution.min_content - margins[0] - margins[1];
+            contribution.baseline =
+                area.baseline(parent, 0, size, Baselines::default())
+                    .map(|(offset, end)| {
+                        let distance = if end { size - offset } else { offset };
+                        (end, [distance + margins[usize::from(end)]; 2])
+                    });
+        }
         if (
             contribution.min_content,
             contribution.max_content,

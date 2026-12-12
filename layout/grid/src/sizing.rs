@@ -320,7 +320,7 @@ impl AxisSizing {
     }
 
     pub fn contribution(&mut self, span: Range<usize>, mut contribution: Contribution) {
-        if let Some((end, distance)) = contribution.baseline {
+        if let Some((end, [distance, _])) = contribution.baseline {
             if self.baseline_groups.is_empty() {
                 self.baseline_groups
                     .resize(self.count, [LayoutUnit::MIN; 2]);
@@ -556,13 +556,14 @@ impl AxisSizing {
                 if let Some((track, mut item)) = self.baselines.pop() {
                     // CSS Grid 2 §12.5 adds the baseline shim to each item's
                     // contributions before capping its automatic minimum.
-                    let (end, distance) = item.baseline.take().unwrap();
-                    let shim = self.baseline_groups[track][usize::from(end)] - distance;
+                    let (end, [min_distance, max_distance]) = item.baseline.take().unwrap();
+                    let shared = self.baseline_groups[track][usize::from(end)];
+                    let shim = shared - min_distance;
                     item.minimum = item.minimum + shim;
                     item.authored_minimum = item.authored_minimum + shim;
                     item.explicit_minimum = item.explicit_minimum + shim;
                     item.min_content = item.min_content + shim;
-                    item.max_content = item.max_content + shim;
+                    item.max_content = item.max_content + (shared - max_distance);
                     self.contribution(track..track + 1, item);
                 } else {
                     self.phase = Phase::BeginGroup;

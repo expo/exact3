@@ -1450,6 +1450,7 @@ grow = [
   [22, "Resolve percentage-dependent synthesized baselines on the physical height axis (LLP 1186.000 S6.8)."],
   [-20, "Apply baseline shims to individual grid contributions and preserve intrinsic track limits (LLP 1186.000 S6.8)."],
   [4, "Use physical baseline fallback edges on intrinsic and flexible grid tracks (LLP 1186.000 S6.8)."],
+  [11, "Measure grid baseline distances for both intrinsic sizes and revised ratio columns (LLP 1186.000 S6.8)."],
 ]
 
 [[piece]]
