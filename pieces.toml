@@ -169,6 +169,7 @@ grow = [
   [12, "Style the native swatch of an authored color input on Chromium and Firefox."],
   [82, "Project native range parts and update the fill on input and model writes."],
   [8, "Expire pending world mounts and commands with their canvas."],
+  [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
 ]
 
 [[piece]]
