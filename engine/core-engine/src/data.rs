@@ -1083,9 +1083,14 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
-                match exact_plan::Value::from_bytes(&bytes) {
-                    Ok(value) if value.conforms(&self.plan, ty) => Ok(value),
-                    other => {
+                let decoded = match session.call_page_budget(cap.record) {
+                    Some(room) => exact_plan::Value::from_bytes_bounded(&bytes, room),
+                    None => exact_plan::Value::from_bytes(&bytes).map(Some),
+                };
+                match decoded.transpose() {
+                    None => Err(WorkFailure::page_limit()),
+                    Some(Ok(value)) if value.conforms(&self.plan, ty) => Ok(value),
+                    Some(other) => {
                         invalid = true;
                         let seen = other.map_or_else(
                             |e| e.to_string(),

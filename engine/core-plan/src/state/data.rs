@@ -500,6 +500,15 @@ impl<const SELECT: u32> Session<true, SELECT> {
         (!data.is_http(target)).then(|| data.reply_type(&self.plan, target))
     }
 
+    /// A live module call can fill only the space left by the retained pages.
+    #[inline]
+    pub fn call_page_budget(&self, cap: Capability) -> Option<(u64, usize)> {
+        if SELECT & crate::PAGINATED == 0 {
+            return None;
+        }
+        self.state.as_ref()?.data.as_ref()?.page_budget(cap)
+    }
+
     /// Waiting sends exclude the in-flight head.
     pub fn queued(&self, index: usize) -> usize {
         self.state

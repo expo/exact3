@@ -90,6 +90,7 @@ fn ten_app_calls_append_without_reading_the_prefix() {
     let mut core = exact_core::CoreSession::new(7);
     let mut book = book(&plan);
     let mut expected = vec![];
+    let mut size = exact_core_eval::ValueSize::container();
     let run = exact_core_eval::run;
     for index in 0..10 {
         let demand = if index == 0 {
@@ -110,6 +111,8 @@ fn ten_app_calls_append_without_reading_the_prefix() {
         assert_eq!(issued.call.args, Value::list(vec![cursor]).to_bytes());
         let page = Value::some(Value::Number((index + 1) as f64));
         let cap = issued.capability;
+        assert_eq!(book.page_budget(cap), Some(size.remaining()));
+        size.add_value(&page, 0).unwrap();
         let completion = Completion {
             class: CapabilityClass::Resource,
             seq: None,
@@ -136,6 +139,7 @@ fn ten_app_calls_append_without_reading_the_prefix() {
             })
             .unwrap();
         book.spent(cap, None, Ok(()));
+        assert_eq!(book.page_budget(cap), None);
         book.install(prepared, 0.);
         expected.push(page);
         let data = (&*book as &dyn Any)

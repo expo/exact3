@@ -34,6 +34,13 @@ impl dyn Book {
         &self.resources().rows[index].placeholder
     }
 
+    pub fn page_budget(&self, cap: Capability) -> Option<(u64, usize)> {
+        let Target::Resource(index) = self.target(cap)? else {
+            return None;
+        };
+        Some(self.resources().rows[index].pages()?.remaining())
+    }
+
     pub fn page_answer(
         &self,
         index: usize,
