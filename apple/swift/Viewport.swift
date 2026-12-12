@@ -3,7 +3,32 @@ import UIKit
 #if SCROLL && VIEWPORT
   struct ViewportScrollInsets {
     var cover = false
-    var applied: [UInt32: UIEdgeInsets] = [:]
+    struct Contribution: Equatable {
+      var content = UIEdgeInsets.zero
+      var indicators = UIEdgeInsets.zero
+
+      @MainActor func replace(_ old: Contribution, on scroll: UIScrollView) {
+        func changed(_ value: UIEdgeInsets, _ next: UIEdgeInsets, _ before: UIEdgeInsets)
+          -> UIEdgeInsets
+        {
+          UIEdgeInsets(
+            top: value.top + (next.top - before.top),
+            left: value.left + (next.left - before.left),
+            bottom: value.bottom + (next.bottom - before.bottom),
+            right: value.right + (next.right - before.right))
+        }
+        if content != old.content {
+          scroll.contentInset = changed(scroll.contentInset, content, old.content)
+        }
+        if indicators != old.indicators {
+          scroll.verticalScrollIndicatorInsets = changed(
+            scroll.verticalScrollIndicatorInsets, indicators, old.indicators)
+          scroll.horizontalScrollIndicatorInsets = changed(
+            scroll.horizontalScrollIndicatorInsets, indicators, old.indicators)
+        }
+      }
+    }
+    var applied: [UInt32: Contribution] = [:]
     // A nil route names scrolls directly in the window's viewport.
     var routes: [UInt32: UInt32?] = [:]
     var scrolls: [UInt32?: Set<UInt32>] = [:]
@@ -16,10 +41,10 @@ import UIKit
       scrolls[route, default: []].insert(id)
       if mounted[id] == nil { mounted[id] = previous == nil }
     }
-    mutating func remove(_ id: UInt32) {
+    mutating func remove(_ id: UInt32) -> Contribution? {
       if let route = routes.removeValue(forKey: id) { unlink(id, from: route) }
       mounted.removeValue(forKey: id)
-      applied.removeValue(forKey: id)
+      return applied.removeValue(forKey: id)
     }
     private mutating func unlink(_ id: UInt32, from route: UInt32?) {
       scrolls[route]?.remove(id)
@@ -27,6 +52,11 @@ import UIKit
     }
   }
   extension SessionView {
+    func retireScrollInset(_ id: UInt32, _ view: UIView?, keepingDisplay: Bool) {
+      if let old = scrollInsets.remove(id), !keepingDisplay, let scroll = view as? UIScrollView {
+        ViewportScrollInsets.Contribution().replace(old, on: scroll)
+      }
+    }
     func locateScrollInset(_ id: UInt32, under parent: UIView) {
       if views[id] is UITextView { return }
       var route: UInt32?
@@ -61,35 +91,38 @@ import UIKit
         else { continue }
         let overlap = terms.overlap
         let bottom = max(overlap.bottom, terms.keyboard.bottom - hostGap - terms.reach.bottom)
-        let next = UIEdgeInsets(
-          top: CGFloat(overlap.top), left: CGFloat(overlap.left),
-          bottom: CGFloat(bottom), right: CGFloat(overlap.right))
-        let old = scrollInsets.applied[id] ?? .zero
-        guard
-          old != next || scroll.contentInsetAdjustmentBehavior != .never
-            || scrollInsets.applied[id] == nil
-        else { continue }
-        let offset = scroll.contentOffset
         let before = scroll.adjustedContentInset
+        let own = scroll.contentInset
+        let safe = scroll.safeAreaInsets
+        // UIKit can reserve refresh space in addition to the safe area.
+        // Only the safe portion pays down the controller's contribution.
+        func remainder(_ top: CGFloat, _ left: CGFloat, _ low: CGFloat, _ right: CGFloat)
+          -> UIEdgeInsets
+        {
+          UIEdgeInsets(
+            top: max(0, CGFloat(overlap.top) - max(0, top)),
+            left: max(0, CGFloat(overlap.left) - max(0, left)),
+            bottom: max(0, CGFloat(bottom) - max(0, low)),
+            right: max(0, CGFloat(overlap.right) - max(0, right)))
+        }
+        let content = remainder(
+          min(safe.top, before.top - own.top), min(safe.left, before.left - own.left),
+          min(safe.bottom, before.bottom - own.bottom), min(safe.right, before.right - own.right))
+        let indicators =
+          scroll.automaticallyAdjustsScrollIndicatorInsets
+          ? remainder(safe.top, safe.left, safe.bottom, safe.right)
+          : remainder(0, 0, 0, 0)
+        let next = ViewportScrollInsets.Contribution(content: content, indicators: indicators)
+        let old = scrollInsets.applied[id] ?? .init()
+        guard old != next else { continue }
+        let offset = scroll.contentOffset
         let atTop = offset.y <= -before.top + 0.5
         let atBottom =
           !atTop
           && offset.y >= scroll.contentSize.height + before.bottom - scroll.bounds.height - 0.5
-        func adjusted(_ insets: UIEdgeInsets) -> UIEdgeInsets {
-          UIEdgeInsets(
-            top: insets.top + next.top - old.top, left: insets.left + next.left - old.left,
-            bottom: insets.bottom + next.bottom - old.bottom,
-            right: insets.right + next.right - old.right)
-        }
-        if scroll.contentInsetAdjustmentBehavior != .never {
-          scroll.contentInsetAdjustmentBehavior = .never
-        }
-        scroll.automaticallyAdjustsScrollIndicatorInsets = false
-        if next != old {
-          scroll.contentInset = adjusted(scroll.contentInset)
-          scroll.verticalScrollIndicatorInsets = adjusted(scroll.verticalScrollIndicatorInsets)
-          scroll.horizontalScrollIndicatorInsets = adjusted(scroll.horizontalScrollIndicatorInsets)
-        }
+        scrollInsets.applied[id] = next == .init() ? nil : next
+        next.replace(old, on: scroll)
+        guard next.content != old.content else { continue }
         let after = scroll.adjustedContentInset
         var restored = offset
         if atTop { restored.y = -after.top }
@@ -99,7 +132,6 @@ import UIKit
         }
         if offset.x <= -before.left + 0.5 { restored.x = -after.left }
         if restored != scroll.contentOffset { scroll.contentOffset = restored }
-        scrollInsets.applied[id] = next
       }
       scrollInsets.mounted.removeAll(keepingCapacity: true)
     }
