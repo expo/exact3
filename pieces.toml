@@ -156,7 +156,8 @@ grow = [
   [78, "Deliver pointer samples and retain the pressed row through capture (LLP 1172.011)."],
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
-  [-2, "Project background images with the shared gradient writer and development style selection."],
+  [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [2, "Publish checked background images and select the development CSS name where used."],
 ]
 
 [[piece]]

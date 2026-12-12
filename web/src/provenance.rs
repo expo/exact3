@@ -211,11 +211,15 @@ pub(crate) fn sites(
             let mut site = serde_json::json!({"file":at.path,"position":at.position,
             "origins":style_origins(&table,plan,id as u64),
             "site":{"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
-            use exact_kernel_style::StyleId::{BackgroundImage, BoxShadow};
-            for row in [BackgroundImage, BoxShadow] {
-                if crate::mode::style(plan, &node, row).is_some() {
-                    site["style_css"][row.name()] = crate::projection::styles::css_name(row).into();
-                }
+            if plan
+                .node(exact_plan::NodesId(id as u32))
+                .bindings
+                .iter()
+                .any(|binding| crate::resource::shadow_binding(&plan.binding(binding)))
+            {
+                let row = exact_kernel_style::StyleId::BoxShadow;
+                site["style_css"] =
+                    serde_json::json!({row.name(): crate::projection::styles::css_name(row)});
             }
             let mut selections = serde_json::Map::new();
             for row in exact_kernel_style::StyleId::ALL {
