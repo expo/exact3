@@ -570,6 +570,11 @@ fn window_row_padding_requires_literal_zero_percent() {
     let source = include_str!("fixtures/window-row-padding.contract");
     let plan = compile(source);
     exact_core_link::emit(&plan).unwrap();
+    let mut eager = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    eager.property_mask &= !exact_core_plan::WINDOWS;
+    let missing = eager.admit(&plan).unwrap().missing;
+    assert_eq!(missing.get("list.window-unlinked"), Some(&1));
+
     let gap = |plan: &Plan| {
         let plan = Plan::decode(&plan.encode()).unwrap();
         let a = admit(&plan).unwrap();
