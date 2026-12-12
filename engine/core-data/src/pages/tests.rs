@@ -123,6 +123,15 @@ fn ten_app_calls_append_without_reading_the_prefix() {
                     question.appended_page(),
                     (index != 0).then_some((index, &page))
                 );
+                // A simultaneous demand sees the staged page, including the last one.
+                let next = book
+                    .ask(0, &plan, run, &mut Constant, Demand::More, Some(&question))
+                    .unwrap();
+                let pending = next.as_ref().map(|q| {
+                    let state = &q.page_change().unwrap().state;
+                    state.pending.as_ref().unwrap().index
+                });
+                assert_eq!(pending, (index < 9).then_some(index + 1));
                 book.prepare(&plan, turn, [(0, question)].into(), None, &|_| None)
             })
             .unwrap();
