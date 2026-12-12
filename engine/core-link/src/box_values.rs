@@ -30,6 +30,7 @@ pub(super) fn supports(p: P) -> bool {
                 | P::ALIGN_CONTENT
                 | P::JUSTIFY
                 | P::DISPLAY
+                | P::OVERFLOW_X
                 | P::POSITION
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW

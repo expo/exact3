@@ -69,11 +69,12 @@ pub(crate) use links::{forest, held};
 pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
-    Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
-    HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_OVERFLOW,
+    BOUND_STYLE, CALL_SENDS, CARRIED, CLIPPING, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
+    GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS,
+    LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
+    ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS,
+    UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -164,9 +165,11 @@ impl Links {
                     | (if s.borders.is_some() { BORDERS } else { 0 })
             }
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
+            | (if self.clips.is_some() { CLIPPING } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
             | (self.property_mask
                 & (PROPERTY_WORDS
+                    | BOUND_OVERFLOW
                     | LISTS
                     | WINDOWS
                     | IMAGES
@@ -334,7 +337,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     let (shape, styles, clips) = (
         links.selected_regions::<SELECT>(p).map(|r| r.shape),
         links.styles,
-        links.clips,
+        if SELECT & CLIPPING != 0 {
+            links.clips
+        } else {
+            None
+        },
     );
     p.validate()
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
@@ -1065,6 +1072,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
+            if SELECT & CLIPPING != 0
+                && SELECT & BOUND_STYLE != 0
+                && bindings[id.0 as usize].3
+                && b.kind == BindingKind::Style
+                && b.id == crate::vocab::StyleId::OverflowX as u16
+                && (SELECT & links.property_mask & BOUND_OVERFLOW == 0
+                    || !sites::horizontal_port::<SELECT>(p, exact_plan::NodesId(i as u32)))
+            {
+                mapped("style-binding.computed".into(), 1);
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {

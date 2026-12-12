@@ -388,6 +388,10 @@ pub const STATEFUL: u32 = 4;
 
 pub const STYLED: u32 = 8;
 pub const BOUND_STYLE: u32 = 16;
+/// The plan has a scroll port or an overflow declaration.
+pub const CLIPPING: u32 = 1 << 29;
+/// The scroll port chooses its horizontal overflow at run time.
+pub const BOUND_OVERFLOW: u32 = 1 << 30;
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
@@ -430,6 +434,8 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
     (UNREAD_ROWS
+        | CLIPPING
+        | BOUND_OVERFLOW
         | GUARD_CALLS
         | NATIVE_BAR
         | TABS
@@ -453,7 +459,9 @@ const _: () = assert!(
             | LISTS)
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
-            & (GUARD_CALLS
+            & (CLIPPING
+                | BOUND_OVERFLOW
+                | GUARD_CALLS
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER

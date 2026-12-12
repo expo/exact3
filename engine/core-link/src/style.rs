@@ -277,6 +277,9 @@ fn set(
     if id == K::Display && !matches!(value.as_str(), Some("flex" | "none")) {
         return None;
     }
+    if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
+        return None;
+    }
     let resolved;
     let value = if id == K::TextColor {
         if let Some(ink) = value
