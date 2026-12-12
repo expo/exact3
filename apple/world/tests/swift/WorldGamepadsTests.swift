@@ -177,6 +177,29 @@ struct WorldGamepadsTests {
     world.slots = 1
     input.sample()
     precondition(world.buttons == [0: [], 1: [0]])
+
+    // Both callbacks run on one queue. A sample can see any prefix of
+    // that queue, but never the later release alone.
+    for _ in 0..<64 {
+      world.slots = 1
+      queue.suspend()
+      south.setValue(1)
+      b.extendedGamepad!.buttonA.setValue(0)
+      queue.resume()
+      input.sample()
+      queue.sync {}
+      input.sample()
+      precondition(world.buttons == [0: [0], 1: [0]])
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == [0: [0], 1: []])
+      world.slots = 2
+      b.extendedGamepad!.buttonA.setValue(1)
+      south.setValue(0)
+      queue.sync {}
+      input.sample()
+      precondition(world.buttons == [0: [], 1: [0]])
+    }
   }
 
   @MainActor static func main() {

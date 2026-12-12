@@ -32,6 +32,7 @@ final class WorldGamepads {
   private let center: NotificationCenter
   private var tokens: [NSObjectProtocol] = []
   private var timer: Timer?
+  private let captureLock = NSLock()
   private var pads: [Pad] = []
   private var nextID: UInt32 = 0
   private var needsFocus = false
@@ -86,7 +87,7 @@ final class WorldGamepads {
     guard let profile = controller.extendedGamepad,
       !pads.contains(where: { $0.controller === controller })
     else { return }
-    pads.append(Pad(controller, profile, nextID))
+    pads.append(Pad(controller, profile, nextID, captureLock))
     nextID &+= 1
   }
 
@@ -117,14 +118,18 @@ final class WorldGamepads {
   // transitions first even when the mount will admit just one more event.
   private func submit(_ handle: OpaquePointer) {
     let now = ProcessInfo.processInfo.systemUptime
+    for pad in pads where pad.controller != nil { pad.readButtons(now) }
+    // A handoff can span two controllers. Take one snapshot without calling
+    // GameController or the host while callbacks wait on the lock.
     var changes: [(pad: Pad, edge: Edge)] = []
-    for pad in pads {
-      if pad.controller != nil { pad.readButtons(now) }
-      let captured = pad.inbox.snapshot
-      for edge in captured { changes.append((pad, edge)) }
-      if pad.controller == nil {
-        let at = max(pad.leftAt, captured.last?.at ?? 0)
-        changes.append((pad, .init(at: at, kind: .left)))
+    captureLock.withLock {
+      for pad in pads {
+        let captured = pad.inbox.pending
+        for edge in captured { changes.append((pad, edge)) }
+        if pad.controller == nil {
+          let at = max(pad.leftAt, captured.last?.at ?? 0)
+          changes.append((pad, .init(at: at, kind: .left)))
+        }
       }
     }
     changes.sort { $0.edge.at < $1.edge.at }
@@ -155,11 +160,13 @@ final class WorldGamepads {
   // there, before a main-thread disconnect can retire the subscription.
   private final class Buttons: @unchecked Sendable {
     let activated = ProcessInfo.processInfo.systemUptime
-    private let lock = NSLock()
+    private let lock: NSLock
     private var accepting = true
     private var held: UInt32 = 0
-    private var pending: [Edge] = []
+    private(set) var pending: [Edge] = []
     private var overflow = false
+
+    init(_ lock: NSLock) { self.lock = lock }
 
     func capture(_ index: UInt8, down: Bool, at: TimeInterval) {
       lock.withLock {
@@ -193,8 +200,6 @@ final class WorldGamepads {
       }
     }
 
-    var snapshot: [Edge] { lock.withLock { pending } }
-
     func consume() {
       lock.withLock { _ = pending.removeFirst() }
     }
@@ -206,12 +211,13 @@ final class WorldGamepads {
     let id: UInt32
     let profile: GCExtendedGamepad
     let buttons: [GCControllerButtonInput?]
-    let inbox = Buttons()
+    let inbox: Buttons
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
     private var sampled: TimeInterval?
 
-    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32) {
+    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ lock: NSLock) {
+      inbox = Buttons(lock)
       self.controller = controller
       self.id = id
       profile = pad
