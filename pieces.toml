@@ -209,6 +209,7 @@ grow = [
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
   [18, "Report web publication refusals for the selected editor entry."],
   [36, "Preview parser migrations for project files and print the migration checklist."],
+  [12, "Report standalone iOS collection selection failures at their declarations."],
 ]
 
 [[piece]]
@@ -453,6 +454,7 @@ grow = [
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
   [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
   [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
+  [16, "Share standalone collection selection with the iOS source check."],
 ]
 
 [[piece]]

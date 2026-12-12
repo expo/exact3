@@ -430,6 +430,37 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
 }
 
 #[test]
+fn ios_collection_preflight_selects_the_standalone_product() {
+    let source = include_bytes!("../../apps/notebook-auth/app.contract").as_slice();
+    let manifest = include_bytes!("../../apps/notebook-auth/app.json").as_slice();
+    let unsigned = include_bytes!("../../apps/notebook/app.json").as_slice();
+    let local = include_bytes!("../../apps/notebook/app.contract").as_slice();
+    let account = [("app.contract", source), ("app.json", manifest)];
+    let bundled = [account[0], account[1], ("app.ibc", &b"fixture"[..])];
+    let local_app = [("app.contract", local), ("app.json", unsigned)];
+    for (files, reason) in [
+        (
+            local_app.as_slice(),
+            "Ordinary Apple builds do not yet carry origin collections",
+        ),
+        (bundled.as_slice(), "bundled `app.ibc`"),
+    ] {
+        let (out, _) = run("exact check ios", files);
+        let finding = out
+            .findings
+            .iter()
+            .find(|d| d.message.contains(reason))
+            .unwrap_or_else(|| panic!("{reason}: {:?}", out.findings));
+        assert_eq!(out.verdict, Verdict::Findings);
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert!(files[0].1[range.start..].starts_with(b"collection notes"));
+    }
+    let (supported, _) = run("exact check ios", &account);
+    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
+}
+
+#[test]
 fn ios_geometry_refusal_shows_the_release_only_gesture() {
     let photo = r#"component App
   state value = 0
