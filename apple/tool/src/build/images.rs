@@ -1,5 +1,39 @@
 use super::*;
 
+pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
+    sources.extend(
+        ["ImageLoader", "ImageView", "ImageHost"]
+            .map(|n| root().join(format!("apple/swift/{n}.swift"))),
+    );
+    sources.extend(
+        ["ImageDecodeScheduler", "ImageDiskCache"]
+            .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
+    );
+    if image_load {
+        sources.push(root().join("apple/swift/ImageLoad.swift"));
+    }
+}
+
+/// Whether the plan binds a `load` handler on any `<image>` node (`P9`).
+pub fn plan_uses_image_load(plan: &exact_plan::Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == exact_schema::NodeType::Image as u8
+            && node
+                .handlers
+                .iter()
+                .any(|handler| plan.handler(handler).event == exact_plan::EventKind::Load)
+    })
+}
+
+/// Opt-in `Links.swift` hooks for `<image load=...>` (`P9`, `P12`).
+pub(super) const IMAGE_LOAD_HOOKS: &str = "\
+@MainActor @inline(__always) func syncImageLoadSourceHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String) { ImageLoadHost.syncSource(view, id: id, generation: generation, kind: kind, source: source) }
+@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notifyLoaded(view, id: id, generation: generation, kind: kind, source: source, view: imageView) }
+@MainActor @inline(__always) func resetImageLoadHook(_ view: SessionView, _ id: UInt32) { ImageLoadHost.reset(view, id: id) }
+@MainActor @inline(__always) func resumeImageLoadHost(_ view: SessionView) { ImageLoadHost.resume(view) }
+@MainActor @inline(__always) func closeImageLoadHost(_ view: SessionView) { ImageLoadHost.detach(from: view) }
+";
+
 pub(super) fn refresh_assets(bundle: &Path, app_dir: &Path, copy: bool) -> Result<()> {
     let assets = bundle.join("assets");
     if assets.is_dir() {
