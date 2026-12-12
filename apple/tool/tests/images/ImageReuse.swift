@@ -50,6 +50,13 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         } else if args[3] == "cold" {
           _ = try await fixture.show(args[1] + "/fresh-control", row: 0)
           _ = try await fixture.show(args[1] + "/expired", row: 0)
+          let portrait = CGSize(width: 20, height: 40)
+          let asset: LoadedImage = try await withCheckedThrowingContinuation { reply in
+            fixture.loader.loadAsset("rotated.png", pixels: portrait) { reply.resume(with: $0) }
+          }
+          guard asset.natural == portrait, asset.image.size == portrait else {
+            throw NSError(domain: "bundled image ignored its orientation", code: 1)
+          }
         } else if args[3] == "refusal" {
           try await fixture.checkRefusal(args[1])
         } else if args[3] == "abort" {
