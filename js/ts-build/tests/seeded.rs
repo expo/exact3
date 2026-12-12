@@ -106,7 +106,9 @@ fn seeded_unmapped_code_between_dependency_lines_stays_strict() {
 #[test]
 fn seeded_malformed_source_map_refuses() {
     let valid = simple_sourcemap(&["app.ts"], &[Some(0)]);
-    for bad in ["!", "g", "A,", "AA", "ACAA", "AAAA;;!"] {
+    let line = "AA+/////HA"; // source line u32::MAX, zero-based
+    let col = "AAAggggggI"; // source column 2^32, zero-based
+    for bad in ["!", "g", "A,", "AA", "ACAA", "AAAA;;!", line, col] {
         let map = valid.replace("AAAA", bad);
         let err = admit_bundle_with_origins(
             "export const a = 1;\n",
