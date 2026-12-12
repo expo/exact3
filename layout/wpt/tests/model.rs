@@ -1197,7 +1197,7 @@ impl Build<'_, '_, '_> {
         let mut hidden = Vec::new();
         for child in &node.children {
             match child {
-                Child::Element(id) if self.styles[*id].hidden => hidden.push(*id),
+                Child::Element(id) if self.styles[*id].hidden => hidden.push((children.len(), *id)),
                 Child::Element(id) => children.push(Child::Element(*id)),
                 Child::Text(text) if !style.hidden => match children.last_mut() {
                     Some(Child::Text(run)) => run.push_str(text),
@@ -1218,10 +1218,11 @@ impl Build<'_, '_, '_> {
         // order so a later display change keeps the visible siblings in place.
         let mut hidden = hidden.into_iter().peekable();
         for (child_index, child) in children.iter().enumerate() {
-            if let Child::Element(id) = child {
-                while let Some(next) = hidden.next_if(|next| next < id) {
-                    self.node(next, Some(key))?;
-                }
+            while let Some((_, next)) = hidden.next_if(|(position, next)| match child {
+                Child::Element(id) => next < id,
+                Child::Text(_) => *position <= child_index,
+            }) {
+                self.node(next, Some(key))?;
             }
             match child {
                 Child::Element(id)
@@ -1295,7 +1296,7 @@ impl Build<'_, '_, '_> {
                 }
             }
         }
-        for next in hidden {
+        for (_, next) in hidden {
             self.node(next, Some(key))?;
         }
         Ok(())

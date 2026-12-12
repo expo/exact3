@@ -794,3 +794,26 @@ fn horizontal_baseline_groups_size_auto_columns_in_vertical_grids() {
         admit(&page, CHECK);
     }
 }
+
+#[test]
+fn hidden_children_precede_anonymous_text_in_flex() {
+    let page = format!(
+        r#"{AHEM}<div id="t" style="display:flex;position:relative;font:20px/1 Ahem" data-expected-height="20"><div id="s" style="display:none;width:10px;height:10px" data-offset-x="0"></div>X</div>"#
+    );
+    let script = r#"<script>document.fonts.ready.then(() => {
+        document.body.offsetTop; document.getElementById('s').style.display = 'block';checkLayout('#t');
+        });</script>"#;
+    admit(&page, script);
+}
+
+#[test]
+fn text_owner_style_must_match_before_a_scripted_relayout() {
+    let page = format!(
+        r#"{AHEM}<div id="t" style="display:flex;font:20px/1 Ahem" data-expected-height="20">X<span>Y</span></div>"#
+    );
+    let script = r#"<script>document.fonts.ready.then(() => {
+        document.body.offsetTop; document.getElementById('t').style.display = 'block';checkLayout('#t');
+        });</script>"#;
+    admit(&page.replace("display:flex", "display:block"), READY);
+    refuse(&page, script, "script dynamic structure");
+}

@@ -83,7 +83,6 @@ impl Build<'_, '_, '_> {
         if !has_break {
             return Ok(None);
         }
-        // A clearing break between blocks is handled by the block solver.
         let all_clearing_between_blocks = children.iter().all(|child| match child {
             Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,
             Child::Element(id) if is_break(*id) => self.styles[*id].clear != ClearSide::None,
@@ -95,7 +94,6 @@ impl Build<'_, '_, '_> {
         if all_clearing_between_blocks {
             return Ok(None);
         }
-        // Body-level row dividers retain their block representation.
         let br_between_atomics = self.doc.elements[index].name == "body"
             && children.iter().all(|child| match child {
                 Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,

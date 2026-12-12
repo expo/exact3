@@ -15,7 +15,7 @@ use crate::{
     Outcome,
 };
 use exact_layout::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Execute a scripted WPT document (with `doc.actions` non-empty) using real
 /// `LayoutJob` incremental transactions and return the combined `Outcome`,
@@ -109,13 +109,9 @@ pub fn evaluate_scripted(
         let resize_only = overrides
             .values()
             .all(|props| props.keys().all(|p| p == "font-size"));
+        let elements: BTreeSet<_> = nodes.iter().copied().collect();
         for (i, &key) in nodes.iter().enumerate() {
             let new_key = updated.nodes[i];
-            // Replaying a change that creates an anonymous text owner
-            // would leave the original tree with missing or duplicate text.
-            if key != new_key || laid.job.tree().children(key) != updated.tree().children(new_key) {
-                return Err("script dynamic structure".into());
-            }
             if resize_only
                 && !initial_reading.replays_resize(&updated.reading, i, overrides.contains_key(&i))
             {
@@ -135,6 +131,22 @@ pub fn evaluate_scripted(
                     || updated.tree().children(new_key).len() != elements
                 {
                     return Err("script dynamic font".into());
+                }
+            }
+            // The transaction only targets DOM elements. Anonymous text
+            // and generated boxes must keep their original content and style.
+            let old = laid.job.tree();
+            let new = updated.tree();
+            if key != new_key || old.children(key) != new.children(key) {
+                return Err("script dynamic structure".into());
+            }
+            for &child in old.children(key) {
+                if !elements.contains(&child)
+                    && (old.style(child) != new.style(child)
+                        || old.text_style(child) != new.text_style(child)
+                        || old.text(child) != new.text(child))
+                {
+                    return Err("script dynamic structure".into());
                 }
             }
             if updated.tree().has_measured_leaf(new_key) != laid.job.tree().has_measured_leaf(key) {
