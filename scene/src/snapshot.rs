@@ -593,16 +593,17 @@ fn tree(
         return Ok(BTreeMap::new());
     }
     let after = |n| upserts.contains_key(&n) || (held_items.contains_key(&n) && !gone.contains(&n));
-    let mut listed: BTreeMap<u32, Vec<Option<u32>>> = BTreeMap::new();
-    for (&p, i) in &upserts {
-        i.children.iter().for_each(|&c| listed.entry(c).or_default().push(Some(p)));
-    }
-    roots.iter().for_each(|&r| listed.entry(r).or_default().push(None));
-    let held = |n: &u32| held_items.get(n).map(|i| i.children.clone()).unwrap_or_default();
+    // One sorted list of edges. Keep duplicates so the first invalid node still wins.
+    let children =
+        items.iter().flat_map(|i| i.children.iter().map(move |&c| (c, Some(i.node.node))));
+    let mut listed: Vec<_> = children.chain(roots.iter().map(|&r| (r, None))).collect();
+    listed.sort_unstable_by_key(|&(c, _)| c);
     let changed = upserts.keys().chain(gone);
-    let touched: Ids = (changed.clone().flat_map(held).chain(changed.copied()))
-        .chain(held_roots.iter().chain(listed.keys()).copied())
-        .collect();
+    let held = changed.clone().filter_map(|n| held_items.get(n)).flat_map(|i| &i.children);
+    let touched: Ids =
+        held.chain(changed).chain(held_roots).copied().chain(listed.iter().map(|e| e.0)).collect();
+    let mut listed = listed.into_iter().peekable();
+    let mut by = Vec::new();
     let held_parent = |n: &u32| {
         #[cfg(test)]
         scene.work.count(|sample| sample.parent_reads += 1);
@@ -610,7 +611,10 @@ fn tree(
     };
     let mut parents = BTreeMap::new();
     for &c in &touched {
-        let mut by = listed.remove(&c).unwrap_or_default();
+        by.clear();
+        while let Some((_, p)) = listed.next_if(|&(n, _)| n == c) {
+            by.push(p);
+        }
         let unchanged = |p: &&u32| !upserts.contains_key(p) && !gone.contains(p);
         let old_parent = held_parent(&c);
         by.extend(old_parent.filter(unchanged).map(|&p| Some(p)));
