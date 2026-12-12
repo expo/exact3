@@ -170,6 +170,8 @@ grow = [
   [82, "Project native range parts and update the fill on input and model writes."],
   [8, "Expire pending world mounts and commands with their canvas."],
   [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
+  [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
+  [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
 ]
 
 [[piece]]
@@ -1215,6 +1217,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [164, "Run the elapsed-level timer through capped frames, suspension, restore and replay."],
   [10, "Admit virtual motion into the tick sum without granting mouse capture (LLP 1183.008 F5)."],
 ]
 

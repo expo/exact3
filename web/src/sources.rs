@@ -368,7 +368,23 @@ pub(crate) fn wire(
             )?;
         }
         let gates = include_str!("sources-keyed.js");
-        replace_section(&mut runtime, head, GATES_END, gates)?;
+        let app_families = plan
+            .resources
+            .iter()
+            .any(|r| !r.each.is_empty() && crate::app_data::esm::resource(plan, &r));
+        if app_families {
+            let request =
+                "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;";
+            let launch = "row.seq=++$appSeq;if(enabled)$appPending.push([index,row.seq,f.source,args,null]);";
+            let gates = replace_once(
+                gates,
+                request,
+                &format!("if(f.appMember){{{launch}}}else{{{request}}}"),
+            )?;
+            replace_section(&mut runtime, head, GATES_END, &gates)?;
+        } else {
+            replace_section(&mut runtime, head, GATES_END, gates)?;
+        }
     }
     runtime = replace_once(&runtime, GATES_END, "")?;
     runtime = platform_wire(plan, runtime)?;
@@ -953,21 +969,24 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
     plan.resources.iter().any(|r| !r.each.is_empty())
 }
 
-pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
-    let source = plan
-        .fetches
-        .iter()
-        .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == plan.str(row.source))
-        .ok_or("resource needs a declared source")?;
-    if plan.fetches[source].params.len != row.args.len {
-        return Err("resource source argument count".into());
-    }
+pub(crate) fn family_member(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Checked<exact_plan::ResourcesRow> {
     let mut member = row.clone();
-    let entries = if let Some((list, key)) = plan.resource_each(row) {
+    if !row.each.is_empty() {
         member.ty = plan
             .type_(row.ty)
             .elem
             .ok_or("resource each needs a list type")?;
+        member.each = Default::default();
+    }
+    Ok(member)
+}
+
+pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    let member = family_member(plan, row)?;
+    let entries = if let Some((list, key)) = plan.resource_each(row) {
         format!(
             "{}.map(p0=>[{},p0])",
             crate::expr::expr(plan, list)?,
@@ -976,14 +995,36 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
     } else {
         "[[\"\",undefined]]".into()
     };
-    member.each = Default::default();
     let initial = resource(plan, &member)?;
-    let args = row
-        .args
-        .iter()
-        .map(|a| crate::expr::expr(plan, plan.arg(a).expr))
-        .collect::<Checked<Vec<_>>>()?
-        .join(",");
+    let (args, carrier, input, origin) = if crate::app_data::esm::resource(plan, row) {
+        (
+            crate::app_data::esm::arguments(plan, row)?,
+            "appMember:true".to_owned(),
+            "v".to_owned(),
+            String::new(),
+        )
+    } else {
+        let source = plan
+            .fetches
+            .iter()
+            .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == plan.str(row.source))
+            .ok_or("resource needs a declared source")?;
+        if plan.fetches[source].params.len != row.args.len {
+            return Err("resource source argument count".into());
+        }
+        let args = row
+            .args
+            .iter()
+            .map(|a| crate::expr::expr(plan, plan.arg(a).expr))
+            .collect::<Checked<Vec<_>>>()?
+            .join(",");
+        (
+            args,
+            format!("request:args=>requestFor({source},args)"),
+            selected(plan, plan.fetches[source].pointer, "v"),
+            format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
+        )
+    };
     let gates = row
         .gate
         .iter()
@@ -991,7 +1032,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         .collect::<Checked<Vec<_>>>()?;
     let gate = crate::mutation::keyed_gate(&gates);
     Ok(format!(
-        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],request:args=>requestFor({source},args),decode:v=>{},source:{},origin:{}}}",
+        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},decode:v=>{},source:{}{origin}}}",
         !row.each.is_empty(),
         if row.each.is_empty() {
             initial.as_str()
@@ -1001,11 +1042,10 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         decode(
             plan,
             member.ty,
-            &selected(plan, plan.fetches[source].pointer, "v"),
+            &input,
             Some(plan.str(row.name))
         )?,
-        quote(plan.str(row.source)),
-        quote(plan.str(plan.fetches[source].origin))
+        quote(plan.str(row.source))
     ))
 }
 
