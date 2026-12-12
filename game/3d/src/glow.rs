@@ -188,8 +188,9 @@ impl Glowing for Glows {
 /// Refuses a track a shader cannot draw.
 fn check(track: &Track<[f32; 3]>) {
     let finite = |c: &[f32; 3]| c.iter().all(|e| e.is_finite() && *e >= 0.0);
-    assert!(
+    assert_with_values!(
         finite(&track.value) && finite(&track.target),
+        "a `Glow`'s emission is finite and not negative",
         "a `Glow`'s emission is finite and not negative: {track:?}"
     );
 }

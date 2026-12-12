@@ -21,6 +21,6 @@ export default {
     nightly: ['Args', 'Atmosphere', 'Entity', 'Environment', 'Fill', 'Grade', 'Lamp', 'Pose', 'Quat', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Vignette'],
     stable: ['Args', 'Atmosphere', 'Entity', 'Environment', 'Fill', 'Grade', 'Lamp', 'Mood', 'Pose', 'Quat', 'SkyMood', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Vignette', 'WorldPose'],
   },
-  // Stable keeps what the engine's crates link and nightly's rebuilt library drops: slice sorts, and floats formatted in panic messages.
+  // Stable links slice sorts from the prebuilt standard library. Float formatting is capped separately.
   allowances: { stable: { sort: 16_384, float: 18_787 } },
 };

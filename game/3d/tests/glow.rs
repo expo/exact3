@@ -92,6 +92,8 @@ pub enum Emission {
     Full,
     /// The glow, from 2^32 ticks after `START`.
     High,
+    /// A negative channel the shader cannot draw.
+    Invalid,
 }
 
 components! { resources: [Emission] }
@@ -126,13 +128,17 @@ impl Game for Ball {
                 .look(exact_game_render_core::Place(Pose::IDENTITY));
             let ball = ball.look(solid);
             let start = match emission {
-                Emission::Glow => START,
+                Emission::Glow | Emission::Invalid => START,
                 Emission::High => HIGH + START,
                 _ => return,
             };
             let _ = ball.look(Glow::new(Track {
                 value: [0.0; 3],
-                target: FULL,
+                target: if emission == Emission::Invalid {
+                    [-1.0, 0.0, 0.0]
+                } else {
+                    FULL
+                },
                 start: Tick(start),
                 phase: Phase::ZERO,
                 ticks: 4,
@@ -155,6 +161,12 @@ impl Game for Ball {
             curve: ToneCurve::Filmic,
         });
     }
+}
+
+#[test]
+#[should_panic(expected = "target: [-1.0, 0.0, 0.0]")]
+fn seeded_negative_emission_names_the_invalid_target() {
+    frames(Emission::Invalid, &[(1, 0.0)], None);
 }
 
 /// The ball's frames under `emission`, each advanced to its tick and drawn at its

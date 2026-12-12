@@ -301,7 +301,7 @@ impl Shape {
         shape
     }
 
-    fn empty() -> Shape {
+    pub(crate) fn empty() -> Shape {
         Shape {
             vertices: Vec::new(),
             indices: Vec::new(),
@@ -379,7 +379,7 @@ impl Shape {
     }
 }
 
-fn sizes(what: &str, values: &[f32]) {
+pub(crate) fn sizes(what: &str, values: &[f32]) {
     assert!(
         values.iter().all(|v| v.is_finite() && *v > 0.0),
         "{what}: one is not positive and finite; give positive, finite sizes"
