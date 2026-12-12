@@ -177,19 +177,37 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
         .windows(2)
         .any(|w| w[0] == "--target-dir" && w[1] == "target/skelios/rust-native-gestures-ibex"));
 
-    // `image_reports` forwards `gestures`/`ibex-carrier` as top-level package features (not `exact-apple-session/*`).
-    let (pkg_ir, lib_ir, args_ir) = super::optional_feature_archive_args(
-        "aarch64-apple-ios-sim",
-        "rust-native",
-        "image_reports",
-        true,
-        true,
-    );
-    assert_eq!(pkg_ir, "exact-apple-image-reports");
-    assert_eq!(lib_ir, "exact_apple_image_reports");
-    assert!(args_ir
-        .windows(2)
-        .any(|w| w[0] == "--features" && w[1] == "gestures,ibex-carrier"));
+    // All companion image/vector packages forward `gestures`/`ibex-carrier` as top-level package features.
+    for (piece, expected_pkg, expected_lib) in [
+        ("images", "exact-apple-images", "exact_apple_images"),
+        (
+            "images_shown",
+            "exact-apple-images-shown",
+            "exact_apple_images_shown",
+        ),
+        ("vectors", "exact-apple-vectors", "exact_apple_vectors"),
+        (
+            "image_reports",
+            "exact-apple-image-reports",
+            "exact_apple_image_reports",
+        ),
+    ] {
+        let (pkg_ir, lib_ir, args_ir) = super::optional_feature_archive_args(
+            "aarch64-apple-ios-sim",
+            "rust-native",
+            piece,
+            true,
+            true,
+        );
+        assert_eq!(pkg_ir, expected_pkg);
+        assert_eq!(lib_ir, expected_lib);
+        assert!(
+            args_ir
+                .windows(2)
+                .any(|w| w[0] == "--features" && w[1] == "gestures,ibex-carrier"),
+            "{piece}: expected top-level gestures,ibex-carrier features, got {args_ir:?}"
+        );
+    }
 
     // Gesture C header must match Rust's 5-parameter `exact_gesture_reorder_step_scroll`.
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
@@ -541,5 +559,44 @@ fn scroll_image_rebalance_hook_emits_for_images_and_appearance_only() {
     .emit(&mut images_only);
     assert!(images_only.contains(
         "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }"
+    ));
+}
+
+#[test]
+fn seeded_companion_gesture_reorder_routes_to_image_export() {
+    let root = crate::root();
+    let app_dir = root.join("apps/hello");
+
+    // Non-companion gesture app links `exact_gesture_reorder_sync_snapshot` directly without alias.
+    let (mut plain_header, mut plain_registry, mut plain_sources) =
+        (String::new(), String::new(), Vec::new());
+    super::attach_optional_bridges(
+        &app_dir,
+        (true, false, false, false, false),
+        &root,
+        &mut plain_header,
+        &mut plain_registry,
+        &mut plain_sources,
+    );
+    assert!(plain_header.contains("exact_gesture_reorder_sync_snapshot("));
+    assert!(!plain_header.contains("exact_images_gesture_reorder_sync_snapshot("));
+    assert!(!plain_registry.contains("exact_images_gesture_reorder_sync_snapshot"));
+
+    // Companion (image/vector) gesture app must route reorder snapshot sync to the image-snapshot export.
+    let (mut companion_header, mut companion_registry, mut companion_sources) =
+        (String::new(), String::new(), Vec::new());
+    super::attach_optional_bridges(
+        &app_dir,
+        (true, true, false, false, false),
+        &root,
+        &mut companion_header,
+        &mut companion_registry,
+        &mut companion_sources,
+    );
+    assert!(companion_header.contains(
+        "bool exact_images_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);"
+    ));
+    assert!(companion_registry.contains(
+        "let exact_gesture_reorder_sync_snapshot = exact_images_gesture_reorder_sync_snapshot"
     ));
 }

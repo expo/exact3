@@ -31,6 +31,15 @@ bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderO
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
+/// C declaration routing reorder snapshot sync to `exact-apple-images`'s `snapshot::Held`
+/// whenever `exact_snapshot_create` aliases `exact_images_snapshot_create`.
+pub(in crate::build) const GESTURE_REORDER_IMAGES_C_HEADER: &str = "\
+bool exact_images_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n";
+
+/// Swift module-scope alias shadowing `exact_gesture_reorder_sync_snapshot` for image-companion builds.
+pub(in crate::build) const GESTURE_REORDER_IMAGES_SWIFT: &str =
+    "let exact_gesture_reorder_sync_snapshot = exact_images_gesture_reorder_sync_snapshot\n";
+
 /// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
 pub(in crate::build) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
     (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")

@@ -371,6 +371,64 @@ pub unsafe extern "C" fn exact_images_snapshot_source(
     value.as_ptr()
 }
 
+/// Synchronizes `ReorderSession` from an image-companion `snapshot::Held` (`exact_scene_images::Snapshot`).
+///
+/// # Safety
+/// `raw` must be a live `AppleGestureSession` handle and `snapshot_raw` a live
+/// `exact_apple_images::snapshot::Held` handle.
+#[cfg(feature = "gestures")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_images_gesture_reorder_sync_snapshot(
+    raw: *mut c_void,
+    snapshot_raw: *mut c_void,
+    now_s: f64,
+    ctx: *mut c_void,
+    query_list: Option<exact_apple_session::gestures::ExactReorderListQuery>,
+    emit_handle: Option<exact_apple_session::gestures::ExactReorderHandleEmit>,
+) -> bool {
+    #[cfg(not(exact_native))]
+    {
+        let _ = (raw, snapshot_raw, now_s, ctx, query_list, emit_handle);
+        return false;
+    }
+    #[cfg(exact_native)]
+    {
+        if raw.is_null() || snapshot_raw.is_null() {
+            return false;
+        }
+        let held = &*snapshot_raw.cast::<snapshot::Held>();
+        let rows = held
+            .scene
+            .rows::<scene::Reorder>()
+            .values()
+            .map(
+                |(row, text)| exact_apple_session::gestures::ReorderRowInput {
+                    node: row.node,
+                    parent_list: row.parent_list,
+                    row_node: row.row_node,
+                    role: row.role,
+                    index: row.index,
+                    id_len: row.id_len,
+                    flags: row.flags,
+                    text: text.as_str(),
+                },
+            );
+        exact_apple_session::gestures::sync_reorder_rows(
+            raw,
+            rows,
+            |id| {
+                held.scene
+                    .item(id)
+                    .map(|item| (item.node.y, item.node.height))
+            },
+            now_s,
+            ctx,
+            query_list,
+            emit_handle,
+        )
+    }
+}
+
 #[cfg(any(feature = "reports", test))]
 const SKIP_EARLIER_INPUT: u8 = 1;
 #[cfg(any(feature = "reports", test))]
@@ -567,3 +625,13 @@ impl ImageSession {
 
 #[cfg(all(test, not(exact_apple_canvas)))]
 mod report_identity_tests;
+
+#[cfg(test)]
+#[test]
+fn image_snapshot_held_layout_differs_from_session_snapshot_held() {
+    assert_ne!(
+        std::mem::size_of::<snapshot::Held>(),
+        std::mem::size_of::<exact_apple_session::Held>(),
+        "image-companion snapshot::Held embeds exact_scene_images::Snapshot and cannot be cast to exact_apple_session::Held"
+    );
+}

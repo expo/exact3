@@ -1139,9 +1139,10 @@ fn build_at(
         }
         let (has_ibex, row_raster) = swift_hooks::attach_optional_bridges(
             app_dir,
-            (gestures, reports, development, simulator),
+            (gestures, companion, reports, development, simulator),
             &root(),
             &mut header,
+            &mut registry,
             &mut sources,
         );
         ibex_carrier = has_ibex;

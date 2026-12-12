@@ -178,7 +178,10 @@ pub(super) fn optional_feature_archive_args(
     let dir = format!("target/skelios/{catalogue}-{suffix}");
     let package = format!("exact-apple-{}", piece.replace('_', "-"));
     let mut features = Vec::new();
-    let prefix = if piece == "session" || piece == "image_reports" {
+    let prefix = if matches!(
+        piece,
+        "session" | "images" | "images_shown" | "vectors" | "image_reports"
+    ) {
         ""
     } else {
         "exact-apple-session/"
