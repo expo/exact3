@@ -1115,6 +1115,13 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
+    // Keep the ordinary refusal separate so products without the caption check
+    // share the existing row lookup and link none of the alignment proof.
+    if SELECT & CENTERED_CAPTION == 0 {
+        caption_gaps(&boxes, layout_parent, |_, _| {
+            mapped("layout.button-text-direction".into(), 1)
+        });
+    }
     style_selection::solver_gaps(p, styles, &boxes, layout_parent, |key| {
         mapped(key.into(), 1)
     });
@@ -1133,16 +1140,18 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             && links.property_mask & LITERAL_COLOURS == 0,
         |key| mapped(key.into(), 1),
     );
-    caption_gaps(&boxes, layout_parent, |button, text| {
-        let centered = SELECT & links.property_mask & CENTERED_CAPTION != 0
-            && boxes[button].button
-            && children[button] == 1
-            && children[text] == 0
-            && style_selection::centered_caption(p, button, text, |id| {
-                bindings[id.0 as usize].2.as_ref()
-            });
-        a.count("layout.button-text-direction".into(), 1, centered);
-    });
+    if SELECT & CENTERED_CAPTION != 0 {
+        caption_gaps(&boxes, layout_parent, |button, text| {
+            let centered = links.property_mask & CENTERED_CAPTION != 0
+                && boxes[button].button
+                && children[button] == 1
+                && children[text] == 0
+                && style_selection::centered_caption(p, button, text, |id| {
+                    bindings[id.0 as usize].2.as_ref()
+                });
+            a.count("layout.button-text-direction".into(), 1, centered);
+        });
+    }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
     }
