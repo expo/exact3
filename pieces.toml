@@ -411,6 +411,7 @@ grow = [
   [5, "Call a launch-observation foreground hook from the only sceneWillEnterForeground, with an empty Links.swift stub when launch marks are off, so launch-mark builds compile."],
   [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
   [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
+  [24, "Embed Simulator Keychain entitlements when linking app-owned Swift native views without an origin.account product."],
 ]
 
 [[piece]]
