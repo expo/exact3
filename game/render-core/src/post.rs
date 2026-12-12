@@ -162,16 +162,10 @@ fn frame(
     if !(0.0..=1.0).contains(&phase) {
         crate::refusal::frame_phase(phase);
     }
-    let _ = renderer.seat(sim, view);
+    let (seat, _) = renderer.seat(sim, view);
     let id = renderer.id(view);
     let draw = renderer.merged.unwrap_or(renderer.post.unwrap().1.draw);
-    if renderer
-        .seats
-        .get(ViewKey(id))
-        .expect("a validated view")
-        .schedule
-        .is_empty()
-    {
+    if seat.schedule.is_empty() {
         return draw(renderer, sim, view, phase, target, &SCHEDULE);
     }
     let schedule = std::mem::take(

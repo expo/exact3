@@ -79,8 +79,7 @@ impl CheckedBatch {
 pub(super) fn has_draws(plans: &[Plan]) -> bool {
     plans
         .iter()
-        .flat_map(|plan| &plan.batches)
-        .any(CheckedBatch::emits)
+        .any(|plan| plan.batches.iter().any(CheckedBatch::emits))
 }
 
 pub(super) fn check_colour_reads(passes: &[ScheduledPass], plans: &[Vec<Plan>]) {
@@ -112,7 +111,7 @@ impl Renderer {
         &self,
         passes: &[ScheduledPass],
         scopes: &[Scope],
-        pixels: [u32; 2],
+        (view_id, pixels): (ViewId, [u32; 2]),
         lit: bool,
     ) -> Vec<Vec<Plan>> {
         let passes = if FIXED { &SCHEDULE } else { passes };
@@ -125,12 +124,14 @@ impl Renderer {
                 crate::refusal::hud_pass_missing(slot.registered.name);
             }
         }
-        // Both lists are bounded by the declared pass targets (never ordered).
-        // A target's kind is 0 for depth, 1 for colour and 2 for linear colour.
-        let mut targets: Vec<(&'static str, (u8, [u32; 2]))> = Vec::new();
+        struct Target<'a> {
+            name: &'static str,
+            attachment: &'a PassTarget,
+            bound: bool,
+        }
+        let mut targets: Vec<Target> = Vec::new();
         if !FIXED {
             check_depth(passes, pixels);
-            let mut drawn: Vec<&'static str> = Vec::new();
             for pass in passes {
                 let name = pass.name;
                 if pass
@@ -157,19 +158,22 @@ impl Renderer {
                         if !size.into_iter().all(|n| n > 0) {
                             crate::refusal::pass_target_empty(name, target);
                         }
-                        let kind = u8::from(!depth)
-                            + u8::from(matches!(pass.target, PassTarget::Linear(..)));
-                        let prior = match targets.iter_mut().find(|(k, _)| *k == target) {
-                            Some((_, v)) => Some(core::mem::replace(v, (kind, size))),
-                            None => {
-                                targets.push((target, (kind, size)));
-                                None
+                        // Only a depth pass using another attachment can read its own
+                        // named target. It needs an earlier binding in that case.
+                        let bound = !depth || pass.depth_from.is_none_or(|d| d == pass.target);
+                        if let Some(prior) = targets.iter_mut().find(|t| t.name == target) {
+                            if *prior.attachment != pass.target
+                                && !self.fault(RenderFault::TargetAliases)
+                            {
+                                crate::refusal::pass_target_redeclared(name, target);
                             }
-                        };
-                        if !self.fault(RenderFault::TargetAliases)
-                            && prior.is_some_and(|p| p != (kind, size))
-                        {
-                            crate::refusal::pass_target_redeclared(name, target);
+                            prior.bound |= bound;
+                        } else {
+                            targets.push(Target {
+                                name: target,
+                                attachment: &pass.target,
+                                bound,
+                            });
                         }
                         Some(target)
                     }
@@ -185,20 +189,14 @@ impl Renderer {
                     {
                         crate::refusal::pass_reads_own(name, read);
                     }
-                    if !drawn.contains(read) {
+                    if !targets.iter().any(|t| t.name == *read && t.bound) {
                         crate::refusal::pass_reads_missing(name, read);
-                    }
-                }
-                if let Some(own) = own {
-                    let aliases_depth = pass.role == Role::DepthOnly
-                        && pass.depth_from.is_some_and(|source| source != pass.target);
-                    if !aliases_depth && !drawn.contains(&own) {
-                        drawn.push(own);
                     }
                 }
             }
         }
-        let mut planned = Vec::new();
+        let all = self.fault(RenderFault::PassNamesIgnored);
+        let mut planned = Vec::with_capacity(passes.len());
         for pass in passes {
             let mut drawing = Vec::new();
             if !FIXED && pass.clear_only {
@@ -206,15 +204,14 @@ impl Renderer {
                 continue;
             }
             for (producer, slot) in self.slots.iter().enumerate() {
-                if !slot
-                    .registered
-                    .draws(pass, self.fault(RenderFault::PassNamesIgnored))
-                {
+                if !slot.registered.draws(pass, all) {
                     continue;
                 }
                 let (mut batches, mut draws) = (Vec::new(), 0);
                 for scope in scopes.iter().filter(|scope| slot.store.len(**scope) > 0) {
                     let mut collect = Pass {
+                        view_id,
+                        view_pixels: pixels,
                         filter: if LIT && lit {
                             self.post.and_then(|(_, hooks)| hooks.filter)
                         } else {
@@ -259,8 +256,8 @@ impl Renderer {
                         for (_, texture, kind) in &pipeline.samples {
                             let declared = targets
                                 .iter()
-                                .find(|(k, _)| k == texture)
-                                .map(|(_, (kind, _))| *kind == 0);
+                                .find(|t| t.name == *texture)
+                                .map(|t| matches!(t.attachment, PassTarget::Depth(..)));
                             if declared != Some(*kind == Sampled::Depth) {
                                 crate::refusal::pass_sample_kind(
                                     pass.name,
