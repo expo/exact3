@@ -996,15 +996,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.calls.settled.set(self.calls.settled.get() + 1);
         }
         use exact_core_plan::{WorkFailure, WorkTarget};
-        let target = session.work_target(cap.record).expect("admitted ticket");
-        let (source, resource) = match target {
-            WorkTarget::Resource(index) => (self.plan.resources[index].source, Some(index)),
-            WorkTarget::Member { family, .. } => (self.plan.resources[family].source, None),
-            WorkTarget::Mutation { source, .. } => (source, None),
-        };
-        let source = self.plan.str(source);
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
+        let target = session.work_target(cap.record).expect("admitted ticket");
+        let (source, resource) = session.work_source(target);
         let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
