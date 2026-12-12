@@ -100,7 +100,7 @@ afterAll(async()=>{
 },fixtureDeadlineMs);
 
 async function tab({cache=false,viewport=false}={}) {
-  if(cache&&!cacheBrowser){cacheBrowser=await cdpBrowser({needs:['bfcache']});cacheBrowser.cdp.listeners.push(receive);}
+  if(cache&&!cacheBrowser){cacheBrowser=await cdpBrowser({needs:['bfcache']});await cacheBrowser.cdp.send('Memory.setPressureNotificationsSuppressed',{suppressed:true});cacheBrowser.cdp.listeners.push(receive);}
   const carrier=cache?cacheBrowser:browser;
   const {targetId,sessionId}=await carrier.page();
   const send=(method,params)=>carrier.cdp.send(method,params,sessionId,fixtureDeadlineMs);

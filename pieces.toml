@@ -157,6 +157,7 @@ grow = [
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [74, "Walk compiled component use frames and slot arms in web/src/route_kept.rs so route-visit-owned component state stays kept, check cross-realm arrays with Array.isArray in web/src/route-session.js, and preserve deferred traversal retries across same-entry popstate in web/src/regions/data_arms.rs."],
 ]
 
 [[piece]]

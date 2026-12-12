@@ -244,8 +244,8 @@ fn browser(apps: &[(&str, &str)]) {
             "visit" | "visitDevelopment" => &[
                 (
                     "visit-shown-on-another",
-                    "if(saved?.[2]===raw&&current().scope===routeScope)keptLoad(visit[0],saved[0]);",
-                    "if(saved?.[2]===raw&&current().scope===routeScope)keptLoad(visit[0],saved[0]);else if(!arrival){const other=stack.findLast(e=>e[2]===d.url);if(other)keptLoad(visit[0],other[0]);}",
+                    "keptLoad(visit[0],saved[0]);",
+                    "keptLoad(visit[0],saved[0]);else if(!arrival){const other=stack.findLast(e=>e[2]===d.url);if(other)keptLoad(visit[0],other[0]);}",
                 ),
                 (
                     "visit-not-restored",
