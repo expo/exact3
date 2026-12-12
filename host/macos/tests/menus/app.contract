@@ -16,4 +16,12 @@ component Commands:
         text "Commands"
       button -exact-menu="view" aria-label="Show unread" aria-checked=flag press=toggle:
         text "Unread"
+      button -exact-menu="separator menu(Message)" aria-label="Flag" aria-pressed=(flag ? "true" : "false") press=toggle:
+        text "Flag"
+      button -exact-menu="menu(Move To…)" aria-label="Inbox" aria-selected=flag press=toggle:
+        text "Inbox"
+      button -exact-menu="dock menu(Message)" aria-label="Archive" disabled=flag aria-keyshortcuts="e" press=toggle:
+        text "Archive"
+      button -exact-menu="separator menu(Message)" aria-label="Forward" press=toggle:
+        text "Forward"
       text (flag ? "Flagged" : "Unflagged")

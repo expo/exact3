@@ -1180,7 +1180,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .or_else(|| fields.text.as_deref().filter(|s| !s.is_empty()))
                     .unwrap_or("");
                 let disabled = (item.flags & exact_scene::flag::DISABLED) != 0;
-                let checked = (state.0 & (1 << 1)) != 0;
+                use exact_scene::state::{CHECKED, PRESSED, SELECTED};
+                let checked = state.0 & (CHECKED | PRESSED | SELECTED) != 0;
                 let flags = u32::from(disabled) | (u32::from(checked) << 1);
                 let spec = format!(
                     "{}:{}{}:{}{}:{}",

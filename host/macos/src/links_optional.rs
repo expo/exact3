@@ -34,13 +34,15 @@ pub(crate) fn emit_optional_host_links(selected: &SelectedPlan, swift: &mut Stri
         );
     }
     emit_host_init_and_window_links(selected, swift);
-    if selected.choice_states {
+    if selected.choice_states || (selected.context_menus && selected.native_hints) {
         swift.push_str(&format!(
             "let macChoiceMask: UInt32 = {}\n",
             exact_scene::state::CHECKED
                 | exact_scene::state::PRESSED
                 | exact_scene::state::SELECTED
         ));
+    }
+    if selected.choice_states {
         swift.push_str(include_str!("../swift/Choices.swift"));
     } else {
         swift.push_str(r#"@inline(__always) func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
@@ -405,14 +407,6 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   }
   return (nextPart(), nextPart(), nextPart())
 }
-private func macMenuTitleForPlacement(_ raw: String) -> String? {
-  guard let id = raw.split(whereSeparator: \.isWhitespace).first(where: { $0 != "dock" }) else { return nil }
-  switch id {
-  case "none", "status": return nil
-  case "app", "about": return ""
-  default: return id.capitalized
-  }
-}
 @MainActor func syncAppMenuCommands(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32], reordered: Bool
@@ -451,12 +445,12 @@ private func macMenuTitleForPlacement(_ raw: String) -> String? {
     } ?? spec?.1 ?? ""
     let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
     var item: MacProjectedMenuItem?
-    if let menu, let (placement, _, title) = spec, let menuTitle = macMenuTitleForPlacement(placement) {
+    if let menu, let (placement, _, title) = spec, let destination = macMenuPlacement(placement) {
       let label = title.isEmpty ? snapshot.name(id) : title
       item = MacProjectedMenuItem(
-        menuTitle: menuTitle, title: label.isEmpty ? "Command" : label, nodeId: id,
+        menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
         keyEquivalent: chords.first?.key ?? "", modifiers: chords.first?.modifiers ?? [], enabled: enabled,
-        checked: (menu.flags & 2) != 0, isSeparator: false, toolTip: "")
+        checked: (menu.flags & 2) != 0, startsSection: destination.startsSection, toolTip: "")
     }
     return MacMenuHost.Command(nodeId: id, item: item, chords: enabled ? chords : [])
   }

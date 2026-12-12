@@ -141,8 +141,6 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
-        // never localized titles.
         if a.name == "-exact-menu" {
             crate::menus::check_menu_placement(tag, a)?;
         }
