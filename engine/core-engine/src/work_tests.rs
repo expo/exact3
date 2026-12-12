@@ -540,26 +540,25 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
 fn publication_visits_only_the_compositions_held() {
     use crate::failure_tests::{Host, Op};
     use exact_scene::{Observed, Phase};
+    fn value(h: &Host, node: u32) -> Option<&str> {
+        h.scene.row::<exact_scene::Text>(node).map(|r| r.1.as_str())
+    }
     for n in [8, 64] {
         let mut source = "component App\n  state count = 0\n  action change\n    count = count + 1\n  view\n    column\n      button \"Edit\" press=change testId=\"go\"\n      text count.toString()\n".to_owned();
         for i in 0..n {
             source.push_str(&format!(
-                "      input aria-label=\"Field {i}\" submit=change testId=\"f{i}\"\n"
+                "      input value=(count == {i} ? \"\" : count.toString()) aria-label=\"Field {i}\" submit=change testId=\"f{i}\"\n"
             ));
         }
         let plan = contract::compile(&source).unwrap();
-        for active in [0, 1, 2] {
+        for active in 0..=3 {
             for seed in [false, true] {
                 let mut h = Host::new(&plan);
                 h.apply(&Op::Open("/"));
                 h.apply(&Op::Present);
                 let identity = h.engine.shown_identity();
-                for i in 0..active {
-                    let Ok(Answered::Node(Some(node))) = h.engine.sync(Question::Find {
-                        test_id: format!("f{i}"),
-                    }) else {
-                        panic!("missing field {i}")
-                    };
+                let compose = |h: &mut Host, i: u32, phase: Phase| {
+                    let node = h.node(&format!("f{i}"));
                     let header = h.scene.header;
                     let gen = h.scene.item(node).unwrap().node.generation;
                     let obs = Observation::new(
@@ -568,9 +567,9 @@ fn publication_visits_only_the_compositions_held() {
                         header.generation,
                         node,
                         gen,
-                        i as u32,
+                        i,
                         Observed::Composition as u32,
-                        Phase::Began as u32,
+                        phase as u32,
                     );
                     assert_eq!(
                         h.engine.post_shown(
@@ -582,6 +581,10 @@ fn publication_visits_only_the_compositions_held() {
                         Verdict::Queued
                     );
                     assert_eq!(h.engine.run(), Verdict::Accepted);
+                    node
+                };
+                for i in 0..active {
+                    compose(&mut h, i, Phase::Began);
                 }
                 if seed {
                     h.engine.tests.seed = Seed::RevisitComposition;
@@ -603,12 +606,18 @@ fn publication_visits_only_the_compositions_held() {
                 );
                 assert!(h.engine.take_revision().unwrap().is_none());
                 let visits = h.engine.receiver.held_visits - before;
+                assert_eq!(h.engine.turns(0).last().unwrap().writes[0].value, "1");
                 println!(
                     "{n} fields, {active} composing, seed={seed}, {visits} visits in {:?}",
                     start.elapsed()
                 );
-                assert_eq!(visits == active, !seed || active == 0);
-                assert_eq!(h.engine.turns(0).last().unwrap().writes[0].value, "1");
+                assert_eq!(visits == active as usize, !seed || active == 0);
+                for i in 0..active {
+                    let node = compose(&mut h, i, Phase::Cancelled);
+                    assert_eq!(value(&h, node), (i != 0).then_some("0"));
+                    h.apply(&Op::Present);
+                    assert_eq!(value(&h, node), (i != 1).then_some("1"));
+                }
             }
         }
     }
