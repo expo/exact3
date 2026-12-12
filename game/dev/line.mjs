@@ -1,8 +1,6 @@
-// The engine line (LLP 1183.009 O2, O3): a game that is its own workspace names its engine
-// once, `[package.metadata.exact-game] engine = "<commit>"`, and builds against the checkout its
-// `engine` link leads to. `holds` is what every command checks first: the checkout is at that
-// commit with every input of a build as committed, and the game's copy of the toolchain file,
-// its profiles, its package fields and its lock are the engine's. Each refusal names its fix.
+// The engine line (LLP 1183.009 O2, O3). Each command checks the linked checkout,
+// toolchain, profiles, package fields and lock before using a standalone game's pin.
+import '../web/bun-pin.mjs';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -10,10 +8,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 /** The inputs of a build, from an engine checkout's root (including android/shell and root Cargo.toml). */
 export const INPUTS = ['game', 'gpu', 'android/shell', 'Cargo.toml', 'rust-toolchain.toml', 'package.json', 'bun.lock'];
 
-/** What the engine's own builds and a desktop write under those inputs, which no commit holds
- * and no build of a game reads: a directory or a file of one of these names wherever it is,
- * and what two fixtures make at these paths. Nothing else is left out of the commit check,
- * whatever rule ignores it: Cargo compiles a file whether or not Git lists it. */
+/** Ignore only known outputs. Cargo can compile a source even if Git ignores it. */
 export const OUTPUTS = { names: ['target', 'dist', 'dist-kept', 'node_modules', '.DS_Store'], paths: ['game/fixtures/look-rows/web/plain', 'game/fixtures/plant-life/assets'] };
 
 /** A refusal with the command or the edit that fixes it. */
@@ -95,14 +90,12 @@ export function assertLock(gamePackages, enginePackages, lock = 'Cargo.lock') {
  * target directory, the compiler's flags, and the compiler, which the toolchain file names. */
 const STATED = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS', 'RUSTDOCFLAGS', 'CARGO_BUILD_RUSTDOCFLAGS', 'RUSTUP_TOOLCHAIN'];
 
-/** The environment a command gives Cargo for `game`, made from `env`. For a game of its own it
- * holds the game's target directory, `flags` and no other flag (Cargo reads the encoded form
- * before `RUSTFLAGS` and before any `rustflags` a file configures), and no toolchain, so the
- * game's toolchain file names the compiler. A member builds as its workspace does. */
+/** Cargo can reuse older sources behind the same engine link. Separate builds by pin.
+ * Lock seeding only reads metadata and dev snapshots supply their own keyed directory. */
 export function cargoEnv(game, flags = [], env = process.env) {
   if (!game.own) return { ...env };
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !STATED.includes(name)));
-  return { ...kept, CARGO_TARGET_DIR: join(game.dir, 'target'), CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_ENCODED_RUSTDOCFLAGS: '' };
+  return { ...kept, CARGO_TARGET_DIR: join(game.dir, 'target', game.line ?? ''), CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_ENCODED_RUSTDOCFLAGS: '' };
 }
 
 /** Whether a variable changes what Cargo builds and is none a command states: a profile's
@@ -135,10 +128,7 @@ function configured(game, env, home = env.CARGO_HOME || join(env.HOME ?? homedir
   }
 }
 
-/** Refuses unless the engine line holds for `game` (what `readGame` gave). A member's engine is
- * its checkout, so nothing of a member is checked. `state` reads the checkout as Git has it,
- * `env` is the environment a command's Cargo would be made from, and `home` Cargo's home.
- * `game.at` is the path a fix names the checkout by where the link does not lead to it yet. */
+/** Check a standalone game's pin. Before relinking, fixes name the candidate checkout (`game.at`). */
 export function holds(game, state = engineState, { env = process.env, home } = {}) {
   if (!game.own) return;
   const { dir, engine, line, manifest } = game, root = join(engine, 'game/Cargo.toml'), at = game.at ?? 'engine';
@@ -190,3 +180,13 @@ export function sourced(game, packages) {
   }
 }
 
+/** The proof and page builder can also be invoked directly. Check the pin before sharing its artifacts. */
+export function standaloneCargo(dir) {
+  const game = readGame(dir);
+  if (!game.own) throw new Refusal(`${dir} belongs to the engine workspace`, 'omit --game for a member proof');
+  holds(game);
+  sourced(game, resolvedPackages(game));
+  return cargoEnv(game);
+}
+
+if (import.meta.main) console.log(standaloneCargo(process.argv[2]).CARGO_TARGET_DIR);

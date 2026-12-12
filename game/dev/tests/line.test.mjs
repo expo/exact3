@@ -8,17 +8,16 @@
 // and a lock made fresh, whose other version `new` refuses before it leaves a game behind.
 import { afterAll, describe, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BODIES, main as command, NAMES } from '../tool.mjs';
 import { assertLock, cargoEnv, engineState, holds, INPUTS, OUTPUTS, readGame, Refusal } from '../line.mjs';
-import { scaffold as copy } from '../new.mjs';
+import { gained, scaffold as copy } from '../new.mjs';
 import { apart, copiedLock, ENGINE, git, scratch, scratched, scratchEngine, unconfigured } from './games.mjs';
 
 setDefaultTimeout(60_000); // a watchdog for a hang, and no bound on work
 
-// Every case reads a Cargo home that configures nothing, but the ones that say what one configures;
-// and its engine holds no crate, so Cargo resolves nothing there.
+// Most scratch engines contain no crate. The shader case uses real Cargo with an empty home.
 const main = (argv, options = {}) => command(argv, { ...scratched, ...options }), scaffold = options => copy({ ...scratched, ...options });
 
 const root = scratch('line'), read = (...path) => readFileSync(join(...path), 'utf8');
@@ -209,7 +208,7 @@ describe('law 2: the engine line holds', () => {
     // What changes no build is kept, and what a command sets is the command's whatever it was.
     const given = { PATH: '/bin', HOME: '/home', CARGO_HOME: '/cargo', CARGO_BUILD_JOBS: '4', CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_TERM_COLOR: 'never', RUSTFLAGS: '-C target-cpu=native', CARGO_BUILD_RUSTFLAGS: '-C opt-level=0', CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fother', RUSTDOCFLAGS: '--cfg other', CARGO_TARGET_DIR: '/elsewhere', CARGO_BUILD_TARGET_DIR: '/elsewhere', RUSTUP_TOOLCHAIN: 'nightly' };
     assert.doesNotThrow(() => holds(read, undefined, { ...apart, env: given }));
-    assert.deepEqual(cargoEnv(read, ['--cfg', 'exact_architecture'], given), { PATH: '/bin', HOME: '/home', CARGO_HOME: '/cargo', CARGO_BUILD_JOBS: '4', CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_TERM_COLOR: 'never', CARGO_TARGET_DIR: join(game, 'target'), CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fexact_architecture', CARGO_ENCODED_RUSTDOCFLAGS: '' });
+    assert.deepEqual(cargoEnv(read, ['--cfg', 'exact_architecture'], given), { PATH: '/bin', HOME: '/home', CARGO_HOME: '/cargo', CARGO_BUILD_JOBS: '4', CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_TERM_COLOR: 'never', CARGO_TARGET_DIR: join(game, 'target', read.line), CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fexact_architecture', CARGO_ENCODED_RUSTDOCFLAGS: '' });
     assert.equal(cargoEnv(read, [], given).CARGO_ENCODED_RUSTFLAGS, '', 'a command that states no flag gives Cargo none, which it reads before any other');
     assert.deepEqual(cargoEnv(readGame(join(dirname(game), 'checkout/game/starter/2d')), [], given), given, 'a member builds as its workspace does');
   });
@@ -246,24 +245,29 @@ describe('law 2: the engine line holds', () => {
     const { at, game } = fresh(), stubs = join(at, 'stubs'), trace = join(at, 'trace'), module = join(at, 'module.wasm');
     const stub = (name, text) => { mkdirSync(stubs, { recursive: true }); writeFileSync(join(stubs, name), `#!/bin/sh\n${text}`, { mode: 0o755 }); };
     const said = 'printf \'%s|%s|%s|%s\\n\' "$1" "${CARGO_TARGET_DIR-unset}" "$(printf %s "${CARGO_ENCODED_RUSTFLAGS-unset}" | tr \'\\037\' +)" "${RUSTFLAGS-unset}" >> "$TRACE"\n';
-    stub('cargo', `history=$(printf '%s\\n' "$*" | sed -n 's/.* -- \\([a-z]*\\) .*/\\1/p')\n${said.replace('"$1"', '"cargo $1 $history"')}case "$*" in *--list*) echo 'starts: test';; *" -- write "*) ;; *" -- "*) echo '0 0x1234 0x5678';; esac\n`);
-    stub('bun', `case "$1" in */artifact.mjs) ${said.replace('"$1"', 'artifact').trim()}; printf '%s\\n' "$MODULE"; exit 0;; */optimizer.mjs) exit 0;; esac\necho "wasm \${4:-run}" >> "$TRACE"\necho '0 0x1234 0x5678'\n`);
+    stub('cargo', `if [ "$1" = metadata ]; then echo '{"packages":[]}'; exit 0; fi\nhistory=$(printf '%s\\n' "$*" | sed -n 's/.* -- \\([a-z]*\\) .*/\\1/p')\n${said.replace('"$1"', '"cargo $1 $history"')}case "$*" in *--list*) echo 'starts: test';; *" -- write "*) ;; *" -- "*) echo '0 0x1234 0x5678';; esac\n`);
+    stub('bun', `case "$1" in */line.mjs) exec "${process.execPath}" "$@";; */artifact.mjs) ${said.replace('"$1"', 'artifact').trim()}; printf '%s\\n' "$MODULE"; exit 0;; */optimizer.mjs) exit 0;; esac\necho "wasm \${4:-run}" >> "$TRACE"\necho '0 0x1234 0x5678'\n`);
     stub('uname', 'echo arm64\n');
     stub('arch', 'exit 1\n');
     writeFileSync(module, 'module');
-    const env = { ...process.env, PATH: `${stubs}:${process.env.PATH}`, TRACE: trace, MODULE: module, RUSTFLAGS: '-C target-cpu=native', CARGO_TARGET_DIR: '/elsewhere', CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fother' };
+    const env = { PATH: `${stubs}:${process.env.PATH}`, CARGO_HOME: unconfigured, TRACE: trace, MODULE: module, RUSTFLAGS: '-C target-cpu=native', CARGO_TARGET_DIR: '/elsewhere', CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fother' };
     const traced = async run => { writeFileSync(trace, ''); await run(); return read(trace).trim().split('\n'); }, held = () => {};
-    const own = `${join(game, 'target')}||unset`;
+    const target = join(game, 'target', readGame(game).line), own = `${target}||unset`;
     assert.deepEqual(await traced(() => main(['--dir', game, 'test'], { commands: BODIES, env, held })), [`cargo test |${own}`, `cargo test |${own}`]);
     // The proof: the native legs with no flag and the wasm32 build with the proof's alone, and each leg as three histories.
     const proof = await traced(() => main(['--dir', game, 'prove'], { commands: BODIES, env, held }));
-    assert.deepEqual(proof, [...['write', 'run', 'loaded', 'restarted'].map(mode => `cargo run ${mode}|${own}`), `artifact|${join(game, 'target')}|--cfg+exact_architecture|unset`, ...['run', 'loaded', 'restarted', 'run', 'loaded', 'restarted'].map(history => `wasm ${history}`)]);
+    assert.deepEqual(proof, [...['write', 'run', 'loaded', 'restarted'].map(mode => `cargo run ${mode}|${own}`), `artifact|${target}|--cfg+exact_architecture|unset`, ...['run', 'loaded', 'restarted', 'run', 'loaded', 'restarted'].map(history => `wasm ${history}`)]);
     // By the script alone, given the game's directory, the environment is the same.
     const alone = await traced(async () => {
       const child = Bun.spawn(['sh', join(ENGINE, 'game/scripts/architectures'), '--game', game, 'skiff', 'drive'], { stdout: 'pipe', stderr: 'pipe', env });
       assert.equal(await child.exited, 0, await new Response(child.stderr).text());
     });
-    assert.deepEqual(alone, [`cargo run write|${own}`, `cargo run run|${own}`, `artifact|${join(game, 'target')}|--cfg+exact_architecture|unset`, 'wasm run', 'wasm run']);
+    assert.deepEqual(alone, [`cargo run write|${own}`, `cargo run run|${own}`, `artifact|${target}|--cfg+exact_architecture|unset`, 'wasm run', 'wasm run']);
+    git(join(game, 'engine'), 'commit', '-q', '--allow-empty', '-m', 'another');
+    const refused = Bun.spawnSync(['sh', join(ENGINE, 'game/scripts/architectures'), '--game', game, 'skiff', 'drive'], { env });
+    assert.notEqual(refused.exitCode, 0);
+    assert.match(refused.stderr.toString(), /the engine checkout is at .* and Cargo.toml names/);
+    assert.deepEqual(read(trace).trim().split('\n'), alone, 'direct proof refused before building into the recorded pin');
   });
 
   test('seeded: with the check skipped, every command runs on a broken line, and the law refuses that', async () => {
@@ -414,6 +418,57 @@ describe('the launcher and the engine command', () => {
     cpSync(engine, join(game, 'engine'), { recursive: true });
     assert.equal(await refused(engine), `${join(game, 'engine')} is a directory and no link, and this tool replaces only a link; fix: move it away, then run this again`);
     assert(lstatSync(join(game, 'engine')).isDirectory() && existsSync(join(game, 'engine/notes.txt')));
+  });
+
+  test('a move validates the compiled shader at the candidate pin even when its files are older', async () => {
+    const at = join(root.dir, 'shader'), game = join(at, 'skiff'), engine = scratchEngine(at), other = join(at, 'other');
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, CARGO_HOME: join(at, 'home'), CARGO_BUILD_JOBS: '2', CARGO_NET_OFFLINE: 'true' };
+    mkdirSync(join(engine, 'gpu/src'));
+    writeFileSync(join(engine, 'gpu/Cargo.toml'), '[package]\nname = "shader"\nversion = "0.1.0"\nedition = "2021"\n');
+    writeFileSync(join(engine, 'gpu/src/lib.rs'), 'pub const TEXT: &str = include_str!("effects.wgsl");\n');
+    const pin = (dir, text) => {
+      const file = join(dir, 'gpu/src/effects.wgsl');
+      writeFileSync(file, text);
+      utimesSync(file, 1, 1);
+      git(dir, 'add', 'gpu');
+      git(dir, 'commit', '-qm', text);
+      return git(dir, 'rev-parse', 'HEAD').trim();
+    };
+    const first = pin(engine, 'old');
+    cpSync(engine, other, { recursive: true });
+    const second = pin(other, 'new');
+    mkdirSync(join(game, 'src'), { recursive: true });
+    writeFileSync(join(game, 'src/main.rs'), 'fn main() { print!("{}", shader::TEXT); }\n');
+    writeFileSync(join(game, 'Cargo.toml'), '[package]\nname = "skiff"\nversion.workspace = true\nlicense.workspace = true\nedition.workspace = true\n[dependencies]\nshader = { path = "engine/gpu" }\n' + gained(Bun.TOML.parse(read(engine, 'game/Cargo.toml')), first));
+    const link = join(game, 'engine');
+    symlinkSync(engine, link);
+    const seen = [];
+    const commands = {
+      ...BODIES,
+      test(candidate) {
+        const built = Bun.spawnSync(['cargo', 'run', '--release', '--locked', '--quiet'], { cwd: game, env: cargoEnv(candidate, [], env) });
+        assert.equal(built.exitCode, 0, built.stderr.toString());
+        seen.push(built.stdout.toString());
+      },
+      prove(candidate) {
+        if (candidate.line === second) throw new Error('proof refused');
+      },
+    };
+    const run = (...args) => command(['--dir', game, ...args], { commands, env });
+    await run('engine', first);
+    const files = () => ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].map(file => read(game, file)), before = files();
+    rmSync(link);
+    symlinkSync(other, link);
+    await assert.rejects(run('engine', second), /proof refused/);
+    assert.deepEqual(seen, ['old', 'new']);
+    assert.deepEqual(files(), before);
+    await run('engine', '--at', engine);
+    await run('test');
+    // Switching game branches can change the pin before the author restores the matching link.
+    edit(join(game, 'Cargo.toml'), first, second);
+    await run('engine', '--at', other);
+    await run('test');
+    assert.deepEqual(seen, ['old', 'new', 'old', 'new']);
   });
 
   test('a move of the line that is refused puts the manifest, the lock and the toolchain file back', async () => {
