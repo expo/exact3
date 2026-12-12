@@ -30,6 +30,17 @@
 //! frame, snapped to its texels so a still scene's shadows stand still.
 #![forbid(unsafe_code)]
 
+// The web release hook reports ordinary panics by code. Keep the check and its
+// remedy without linking float formatting for values only development can show.
+macro_rules! assert_with_values {
+    ($valid:expr, $summary:literal, $detail:literal) => {
+        #[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+        assert!($valid, $summary);
+        #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+        assert!($valid, $detail);
+    };
+}
+
 mod animate;
 mod arch;
 pub use arch::MAX_HEIGHTFIELD_VERTICES;

@@ -263,6 +263,35 @@ fn seeded_distances_squared_in_f32_are_refused() {
     refused(exact_at_extremes(&[Seed::Narrow32]), "moved 1e-25");
 }
 
+fn nearest_overflow(seeds: &[Seed]) -> Check {
+    let mut sim = bare::<Two>(seeds);
+    sim.edit(|w| {
+        let far = put(w, Vec3::new(3e38, 0.0, 0.0), Vec3::ZERO);
+        let from = Vec3::new(-3e38, 0.0, 0.0);
+        let refusal = panics(|| drop(spatial::of(w).nearest(from, None, 1, Filter::ALL)));
+        let distance = 2.0 * f64::from(3e38_f32);
+        ensure!(
+            refusal.as_ref().is_some_and(|r| {
+                r.contains(&format!("{far} is {distance} from the point {from:?}"))
+                    && r.contains("ask from a nearer point")
+            }),
+            "a nearest result 6e38 away is not refused by name: {refusal:?}"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn a_nearest_distance_past_an_f32_names_the_entity_distance_and_point() {
+    nearest_overflow(&[]).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_nearest_distance_past_an_f32_that_is_returned_is_refused() {
+    refused(nearest_overflow(&[Seed::Unchecked]), "is not refused");
+}
+
 /// A hit, and the distance and point it should have, compared exactly: the
 /// distance and each coordinate within a step of an `f32` of the exact ones.
 fn hit_at(hit: Option<Hit>, e: Entity, t: Big, point: Vec3, normal: Vec3, what: &str) -> Check {

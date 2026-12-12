@@ -17,7 +17,7 @@ export default {
     nightly: ['Args', 'Down', 'Entity', 'Environment', 'Fill', 'Glow', 'Grade', 'Pointer', 'Pose', 'Quat', 'Solid', 'ToneMap', 'Vec3'].filter(name => seed !== 'glow-dropped' || name !== 'Glow'),
     stable: ['Args', 'Axis', 'Down', 'Entity', 'Environment', 'Fill', 'Glow', 'Grade', 'None', 'Pointer', 'Pose', 'Quat', 'Rules', 'Solid', 'ToneMap', 'Vec3', 'WorldPose'].filter(name => seed !== 'glow-dropped' || name !== 'Glow'),
   },
-  // Stable keeps what the engine's crates link and nightly's rebuilt library drops: slice sorts, and floats formatted in panic messages.
+  // Stable links slice sorts from the prebuilt standard library. Float formatting is capped separately.
   allowances: { stable: { sort: 21_696, float: 18_787 } },
   // A build whose worker drops every key: the walk never starts and the beacon is never lit. A build that draws no glow.
   check: { seeds: ['device-key-dropped', 'glow-dropped'] },
