@@ -419,6 +419,7 @@ grow = [
   [19, "Preserve button order across controllers sharing an Apple handler queue (LLP 1226.002 D3)."],
   [4, "Order Apple controller callbacks by the queue assigned at capture (LLP 1226.002 D3)."],
   [13, "Let an Apple button callback supersede an overlapping initial read (LLP 1226.002 D3)."],
+  [18, "Identify the Apple handler queue that delivers an in-flight button change (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

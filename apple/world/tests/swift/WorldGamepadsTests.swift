@@ -160,11 +160,13 @@ struct WorldGamepadsTests {
     // press at 1, a release at 2 and a stick update at 3 before callbacks.
     let clock = WorldGamepads.ButtonClock()
     let queue = DispatchQueue(label: "handoff")
-    let press = clock.record(3, on: queue)
-    let release = clock.record(2, on: queue)
+    let moved = DispatchQueue(label: "new")
+    let press = queue.sync { clock.record(3, on: queue) }
+    // Changing the assigned queue cannot move an already scheduled release.
+    let release = queue.sync { clock.record(2, on: moved) }
     precondition(press.at == 3 && release.at == 3 && press < release)
-    precondition(clock.record(2, on: .main).at == 2)
-    precondition(clock.record(4, on: queue).at == 4)
+    precondition(moved.sync { clock.record(2, on: moved).at } == 2)
+    precondition(queue.sync { clock.record(4, on: queue).at } == 4)
 
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()
@@ -181,8 +183,10 @@ struct WorldGamepadsTests {
     b.extendedGamepad!.buttonA.setValue(1)
     south.setValue(0)
     b.extendedGamepad!.leftThumbstick.xAxis.setValue(0.5)
+    a.handlerQueue = moved
     queue.resume()
     queue.sync {}
+    a.handlerQueue = queue
     // The earlier press must use the only slot. A release first would
     // let the action go up for one tick and turn a handoff into a jump.
     world.slots = 1

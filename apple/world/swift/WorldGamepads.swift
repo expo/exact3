@@ -87,6 +87,8 @@ final class WorldGamepads {
     guard let profile = controller.extendedGamepad,
       !pads.contains(where: { $0.controller === controller })
     else { return }
+    let queue = controller.handlerQueue
+    clock.lock.withLock { clock.observe(queue) }
     pads.append(Pad(controller, profile, nextID, Buttons(clock)))
     nextID &+= 1
   }
@@ -153,16 +155,32 @@ final class WorldGamepads {
   typealias Stamp = (at: TimeInterval, order: UInt64)
   final class ButtonClock {
     let lock = NSLock()
-    private let last = NSMapTable<DispatchQueue, NSNumber>.weakToStrongObjects()
+    // Callback queues share this value only within one view. All accesses
+    // to the timestamp and queue registrations hold that view’s lock.
+    private final class Stream: @unchecked Sendable { var last: TimeInterval = 0 }
+    private let key = DispatchSpecificKey<Stream>()
+    private let queues = NSHashTable<DispatchQueue>.weakObjects()
     private var order: UInt64 = 0
 
-    // Under the same lock as the view’s button queues.
+    // A new assignment does not move callbacks already on the old queue.
+    // Register each queue without retaining it or changing its scheduling.
+    func observe(_ queue: DispatchQueue) {
+      guard !queues.contains(queue) else { return }
+      queues.add(queue)
+      queue.setSpecific(key: key, value: Stream())
+    }
+
     func record(_ at: TimeInterval, on queue: DispatchQueue?) -> Stamp {
       order &+= 1
       guard let queue else { return (at, order) }
-      let time = max(at, last.object(forKey: queue)?.doubleValue ?? 0)
-      last.setObject(NSNumber(value: time), forKey: queue)
-      return (time, order)
+      observe(queue)
+      guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
+      stream.last = max(at, stream.last)
+      return (stream.last, order)
+    }
+
+    deinit {
+      for queue in queues.allObjects { queue.setSpecific(key: key, value: nil) }
     }
   }
 
