@@ -393,6 +393,23 @@ fn compile_loaded_lowered_with_holes(
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
+        // The location table treats captures as open. Closed pages have their
+        // own collision checks against the evaluated slugs in route_pages.
+        let open = plan
+            .routes
+            .iter()
+            .all(|r| plan.str(r.pages) != exact_plan::STATIC_PAGES);
+        if let Some(routes) = file.routes.as_ref().filter(|_| open) {
+            if let Err(e) = exact_core_route::canonical_url(plan, None) {
+                let row = routes.rows.iter().find(|row| row.name == e.detail);
+                let err = contract_lower::LowerError {
+                    id: "route-pattern",
+                    message: e.to_string(),
+                    span: row.map_or(routes.span, |row| row.span),
+                };
+                return Err(vec![sources.resolve(err.into())]);
+            }
+        }
         let placed = package_views::placed(plan);
         for v in views.iter().filter(|v| placed.contains(&v.tag)) {
             let binds: Vec<&str> = v.binds.iter().map(String::as_str).collect();
