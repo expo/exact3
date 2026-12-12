@@ -155,6 +155,57 @@ fn scroll_contains_the_retained_keyed_rows() {
 }
 
 #[test]
+fn window_padding_accepts_only_literal_zero_percent_on_horizontal_edges() {
+    use exact_plan::BindingKind;
+    use exact_schema::StyleId;
+
+    let source = include_str!("fixtures/window-padding.contract");
+    let mut plan = compile(source);
+    exact_core_link::emit(&plan).unwrap();
+    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+
+    let edges = r#"padding-left="0%" padding-right="0%""#;
+    for seed in [
+        r#"padding-left="1%""#,
+        r#"padding-left="0%" padding-right="1%""#,
+        r#"padding-right="1px""#,
+        r#"padding-left=(rows.length > 0 ? "0%" : "1%")"#,
+        "padding-left=rows.length",
+        "padding-top=1",
+    ] {
+        let missing = gaps(&contract::compile(&source.replace(edges, seed)).unwrap());
+        assert_eq!(
+            missing.get("list.window-insets"),
+            Some(&1),
+            "{seed}: {missing:?}"
+        );
+    }
+    // Contract rejects percentages on the main axis and gaps before admission.
+    let left = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Style && b.id == StyleId::PaddingLeft as u16)
+        .unwrap();
+    for style in [
+        StyleId::PaddingTop,
+        StyleId::PaddingBottom,
+        StyleId::RowGap,
+        StyleId::ColumnGap,
+    ] {
+        plan.bindings.to_mut()[left].id = style as u16;
+        assert_eq!(gaps(&plan).get("list.window-insets"), Some(&1), "{style:?}");
+    }
+    let row = source.replace(
+        r#"display="block""#,
+        r#"display="flex" flex-direction="row""#,
+    );
+    assert_eq!(
+        gaps(&contract::compile(&row).unwrap()).get("list.percentage-box"),
+        Some(&2)
+    );
+}
+
+#[test]
 fn when_publishes_just_the_selected_arm() {
     let p = compile(WHEN);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
@@ -174,6 +225,59 @@ fn when_publishes_just_the_selected_arm() {
             .unwrap()
         )
     );
+}
+
+#[test]
+fn window_start_accepts_only_the_literal_default() {
+    use exact_plan::{BindingKind, BindingsRow};
+    use exact_schema::PropId;
+
+    fn prop(p: &mut Plan, id: PropId) -> &mut BindingsRow {
+        p.bindings
+            .to_mut()
+            .iter_mut()
+            .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
+            .unwrap()
+    }
+
+    let source = include_str!("fixtures/window-start.contract");
+    let start = r#"scroll-start="start""#;
+    exact_core_link::emit(&compile(source)).unwrap();
+    compile(&source.replace(start, r#"scroll-start="start" display="block""#));
+    let horizontal = source.replace(
+        "estimated-item-height=40",
+        r#"display="flex" flex-direction="row""#,
+    );
+    let gaps = admit(&contract::compile(&horizontal).unwrap())
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    assert!(!gaps.contains_key("list.window-policy"));
+    let refused = |plan: &Plan| {
+        let missing = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
+    };
+    for option in [
+        r#"scroll-start="end""#,
+        r#"scroll-start="start" scroll-restoration="manual""#,
+        r#"scroll-start="start" keep-mounted=[79]"#,
+    ] {
+        refused(&contract::compile(&source.replace(start, option)).unwrap());
+    }
+
+    // Contract checks the start keyword and estimate axis before producing a plan.
+    for value in [r#""block""#, r#"(rows.length > 0 ? "start" : "end")"#] {
+        let mut p =
+            contract::compile(&source.replace(r#"testId="list""#, &format!("testId={value}")))
+                .unwrap();
+        prop(&mut p, PropId::ScrollStart).expr = prop(&mut p, PropId::TestId).expr;
+        refused(&p);
+    }
+    let mut p = contract::compile(source).unwrap();
+    prop(&mut p, PropId::EstimatedItemHeight).id = PropId::EstimatedItemWidth as u16;
+    refused(&p);
 }
 
 #[test]
