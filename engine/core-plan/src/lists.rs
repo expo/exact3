@@ -344,7 +344,9 @@ fn row_geometry(
             };
             let reason = match key.name() {
                 "padding_top" | "padding_bottom" | "margin_top" | "margin_bottom"
-                    if !every_value(p, &b, absolute) =>
+                    if !every_value(p, &b, |v| {
+                        absolute(v) || !window && v.as_str() == Some("0%")
+                    }) =>
                 {
                     "list.row-percentage-inset"
                 }

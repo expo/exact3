@@ -682,6 +682,7 @@ grow = [
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
   [4, "Admit zero percentage corners on eager lists when every other choice is a fixed length."],
   [58, "Select the inherited direction check for a native button with one explicitly centred caption (LLP 1190)."],
+  [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
 ]
 
 [[piece]]
