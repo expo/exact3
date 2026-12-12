@@ -892,6 +892,10 @@ fn baseline_shims_preserve_authored_and_scroll_minima() {
             ("min-height:25px", 25),
             ("overflow:hidden", 10),
             ("height:20px;min-height:0", 60),
+            ("height:20px;min-height:min-content", 60),
+            ("height:20px;min-height:min-content;overflow:hidden", 60),
+            ("height:20px;max-height:max-content", 60),
+            ("min-height:min-content", 10),
             ("", 60),
         ] {
             let page = format!(
@@ -923,6 +927,20 @@ fn ratio_column_baselines_resolve_percentage_margins_only_at_placement() {
             <div style="width:100px;aspect-ratio:1/1;margin-top:{margin}"></div>
             <div style="grid-row:2;grid-column:1;height:160px"></div>
             <div style="grid-column:2;justify-self:start" data-offset-y="{column}"></div></div>"#
+        );
+        admit(&page, CHECK);
+    }
+}
+
+#[test]
+fn baseline_adjusts_the_measured_preference_with_intrinsic_bounds() {
+    for minimum in ["auto", "min-content", "max-content"] {
+        let page = format!(
+            r#"<div id="t" style="position:relative;display:grid;height:10px;
+            grid-template-columns:100px 100px;grid-template-rows:1fr 0px;align-items:baseline">
+            <div style="height:40px"></div>
+            <div style="display:flex;height:20px;min-height:{minimum}"><div style="height:10px"></div></div>
+            <div style="grid-row:2" data-offset-y="50"></div></div>"#
         );
         admit(&page, CHECK);
     }

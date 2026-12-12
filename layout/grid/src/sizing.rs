@@ -554,8 +554,8 @@ impl AxisSizing {
             }
             Phase::BaselineContributions => {
                 if let Some((track, mut item)) = self.baselines.pop() {
-                    // CSS Grid 2 §12.5 adds the baseline shim to each item's
-                    // contributions before capping its automatic minimum.
+                    // CSS Grid 2 §12.5 applies the baseline adjustment before
+                    // capping a content-based automatic minimum.
                     let (end, [min_distance, max_distance]) = item.baseline.take().unwrap();
                     let shared = self.baseline_groups[track][usize::from(end)];
                     let shim = shared - min_distance;

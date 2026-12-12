@@ -688,11 +688,9 @@ impl GridFrame {
         let child_axis = axis ^ usize::from(orthogonal);
         let has_kw_bounds = style.min_size[child_axis].is_intrinsic_keyword()
             || style.max_size[child_axis].is_intrinsic_keyword();
-        let specified = if has_kw_bounds {
-            None
-        } else {
-            resolve_length(style.size[child_axis], None, calc)?
-        };
+        let preferred = resolve_length(style.size[child_axis], None, calc)?;
+        // The child's measurement already includes its intrinsic bounds.
+        let specified = preferred.filter(|_| !has_kw_bounds);
         let authored_min = resolve_length(style.min_size[child_axis], None, calc)?;
         let mut min_size = authored_min;
         let max_size = resolve_length(style.max_size[child_axis], None, calc)?;
@@ -754,18 +752,23 @@ impl GridFrame {
             style.overflow[child_axis],
             Overflow::Visible | Overflow::Clip
         );
-        let explicit_minimum = clamp(min_bound);
-        let minimum = if specified.is_none() && min_size.is_none() && content_minimum {
+        let automatic = content_minimum
+            && preferred.is_none()
+            && style.min_size[child_axis] == LengthValue::Auto;
+        let explicit_minimum = if preferred.is_some() {
+            min_content
+        } else {
+            min_bound
+        };
+        let minimum = if automatic && min_size.is_none() {
             min_content
         } else {
             explicit_minimum
         };
         let contribution = Contribution {
             baseline,
-            specified_size: specified.is_some(),
-            cap_automatic_minimum: content_minimum
-                && specified.is_none()
-                && style.min_size[child_axis] == LengthValue::Auto,
+            specified_size: preferred.is_some(),
+            cap_automatic_minimum: automatic,
             minimum: minimum + margins,
             authored_minimum: authored_min.map_or(edges, outer_size) + margins,
             explicit_minimum: explicit_minimum + margins,
