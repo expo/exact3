@@ -760,7 +760,7 @@ impl SwarmOverlay {
             });
         }
 
-        // Compute pass: cull + compact visible drones and increment indirect.instance_count.
+        // One workgroup compacts the whole snapshot and writes the instance count.
         frame.commands.extend([
             Command::BeginComputePass(ComputePassDesc {
                 reads: vec![],

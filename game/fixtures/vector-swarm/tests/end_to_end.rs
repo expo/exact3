@@ -203,6 +203,139 @@ fn seeded_vector_swarm_falls_back_cleanly_without_indirect_capability() {
 }
 
 #[test]
+fn seeded_overlap_keeps_the_later_visible_drone_on_top() {
+    use exact_game_vector_swarm::{Drone, SwarmOverlay, VectorSwarm, IDENTITY, MAX_DRONES, SEED};
+    use exact_gpu_device::{ColorLoad, SampleCount, Scalar, Size, TextureDesc, TextureUsage};
+
+    enum Case {
+        Full,
+        Adjacent,
+        Sparse,
+        Swapped,
+        Empty,
+    }
+    // Put a cyan and a pink drone on each cell. At the centre, the top
+    // color depends only on input order, even as the two meshes rotate.
+    let centre = |i: usize| (4 + 8 * (i % 8), 20 + 8 * ((i % 32) / 8));
+    let args = Args {
+        initial_drones: MAX_DRONES as u32,
+    };
+    let mut sim = exact_game_core::Sim::new::<VectorSwarm>(args, SEED, IDENTITY).unwrap();
+    let format = Format::Rgba8Unorm;
+    for caps in [
+        Capabilities::INDIRECT_FIRST_INSTANCE,
+        Capabilities::default(),
+    ] {
+        let mut dev = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(caps)).unwrap();
+        #[cfg(target_os = "macos")]
+        let mut metal = exact_gpu_metal::MetalDevice::new(caps).unwrap();
+        let mut overlay = SwarmOverlay::new(caps, Default::default());
+        let cases = [
+            Case::Full,
+            Case::Adjacent,
+            Case::Sparse,
+            Case::Swapped,
+            Case::Empty,
+        ];
+        for (step, case) in cases.into_iter().enumerate() {
+            let sparse = matches!(case, Case::Sparse | Case::Swapped);
+            let reversed = matches!(case, Case::Swapped);
+            let empty = matches!(case, Case::Empty);
+            sim.edit(|w| {
+                for (slot, (_, mut d)) in w.query::<&mut Drone>().iter().enumerate() {
+                    let i = match case {
+                        Case::Adjacent => slot / 2 + (slot % 2) * 32,
+                        Case::Swapped => slot ^ 32,
+                        _ => slot,
+                    };
+                    let (x, y) = centre(i);
+                    d.x = if sparse && i == 63 {
+                        0.98
+                    } else {
+                        x as f32 / 32.0 - 1.0
+                    };
+                    d.y = y as f32 / 32.0 - 1.0;
+                    d.radius = 0.1;
+                    d.kind = u32::from(i >= 32);
+                    d.alive = !empty && (!sparse || i < 32 || i % 4 != 1);
+                }
+            });
+            let picture = Handle::new(step as u32, 1);
+            let desc = TextureDesc {
+                size: Size {
+                    width: 64,
+                    height: 64,
+                },
+                format,
+                usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                samples: SampleCount::One,
+                layers: 0,
+            };
+            let mut frame = Frame {
+                commands: vec![Command::CreateTexture(picture, desc)],
+                bytes: vec![],
+            };
+            overlay
+                .encode_frame(&sim, picture, [64, 64], 1, format, &mut frame)
+                .unwrap();
+            // The isolated overlay has no backdrop pass.
+            for command in &mut frame.commands {
+                if let Command::BeginRenderPass(pass) = command {
+                    pass.colors[0].load = ColorLoad::Clear([Scalar(0); 4]);
+                }
+            }
+            frame.commands.push(Command::ReadTexture {
+                texture: picture,
+                into: 1,
+            });
+            let id = SubmissionId(step as u64 + 1);
+            let check = |pixels: &[u8]| {
+                if empty {
+                    assert!(
+                        pixels.iter().all(|&b| b == 0),
+                        "stale instances after culling all drones"
+                    );
+                    return;
+                }
+                if sparse {
+                    // The live drone at x = 0.98 would cover the last pixel.
+                    let edge = (centre(31).1 * 64 + 63) * 4;
+                    assert_eq!(pixels[edge + 3], 0, "out-of-bounds drone was drawn");
+                }
+                for i in 0..32 {
+                    let (x, y) = centre(i);
+                    let p = (y * 64 + x) * 4;
+                    let [red, green, blue, alpha] = *pixels[p..].first_chunk().unwrap();
+                    assert!(blue > 150 && alpha == 255, "missing drone {i}");
+                    let pink = !sparse || (i % 4 != 1 && i != 31);
+                    assert_eq!(
+                        red > green,
+                        pink && !reversed,
+                        "{caps:?} step {step} pair {i}"
+                    );
+                }
+            };
+            check(&submit_and_drain(&mut dev, id, &frame, Some(1)).1.unwrap());
+            #[cfg(target_os = "macos")]
+            {
+                use exact_gpu_manifest::{MetalMathMode, MetalTarget};
+                if step == 0 {
+                    let mut baked = exact_gpu_bake::rewrite_frames(
+                        &[frame],
+                        MetalTarget::MacOs,
+                        MetalMathMode::DefaultFast,
+                    )
+                    .unwrap();
+                    metal.register_shaders(baked.metal_variants).unwrap();
+                    frame = baked.frames.pop().unwrap();
+                }
+                check(&submit_and_drain(&mut metal, id, &frame, Some(1)).1.unwrap());
+            }
+        }
+    }
+}
+
+#[test]
 fn vector_swarm_bakes_and_verifies_all_five_overlay_shaders() {
     let s = spec();
     if cfg!(target_os = "macos") {
