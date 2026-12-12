@@ -107,3 +107,49 @@ for (const mode of ['release', 'development']) {
     }
   }, 15000);
 }
+
+test('the published page calls a local TypeScript helper through a Contract resource', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-local-import-'));
+  let browser, server, site;
+  try {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    writeFileSync(join(app, 'label.ts'), 'export function label(n: number) { return "Gain " + n; }');
+    writeFileSync(join(app, 'app.ts'), "import { label } from './label'; export function load(n: number) { return label(n); }");
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state gain = 1
+  resource label = load(gain) as shape string
+  action raise:
+    gain = gain + 1
+  view:
+    column:
+      text label testId="label"
+      button press=raise:
+        text "Raise"
+`);
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(join(site, path === '/' ? 'index.html' : path)));
+    }});
+    browser = await suiteBrowser();
+    for (const development of [false, true]) {
+      site = join(app, development ? 'dev' : 'release');
+      const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site,
+        ...(development ? ['--dev'] : [])]);
+      expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+      const page = await browser.newPage();
+      try {
+        await page.goto(server.url.href);
+        const label = page.getByTestId('label');
+        await label.filter({hasText: 'Gain 1'}).waitFor();
+        await page.getByRole('button', {name: 'Raise'}).click();
+        await label.filter({hasText: 'Gain 2'}).waitFor();
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);

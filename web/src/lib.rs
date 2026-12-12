@@ -544,8 +544,8 @@ fn prepare_inner(
                 inputs.insert(app_data::MODULE.into(), bytes);
                 None
             }
-            Some(app_data::Input::TypeScriptEsm(bytes, module)) => {
-                inputs.insert(app_data::MODULE.into(), bytes);
+            Some(app_data::Input::TypeScriptEsm(modules, module)) => {
+                inputs.extend(modules);
                 app_module = module;
                 None
             }
