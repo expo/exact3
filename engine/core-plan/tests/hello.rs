@@ -85,6 +85,119 @@ fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
 }
 
 #[test]
+fn optional_display_has_only_two_closed_forms() {
+    let p = compile(include_str!("fixtures/optional-display.contract"));
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn optional_display_refuses_open_arms_and_malformed_matches() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/optional-display.contract");
+    let refused = |plan: &Plan| {
+        let missing = admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    };
+    for seed in [
+        source.replace(r#""flex""#, r#""grid""#),
+        source.replace(r#""none""#, r#""unset""#),
+        source.replace(r#""flex""#, r#""none""#),
+        source
+            .replace("some(24)", r#"some("flex")"#)
+            .replace(r#"=> "flex""#, "=> h"),
+        source
+            .replace("  action show:", "  derive alias = fixed\n  action show:")
+            .replace("display=(match fixed", "display=(match alias"),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].late = true;
+    refused(&p);
+    p.slots[0].late = false;
+    p.slots[0].ty = p.type_(p.slots[0].ty).elem.unwrap();
+    refused(&p);
+
+    let region = compile(&source.replace(
+        "      view display=",
+        "      if true:\n        view display=",
+    ));
+    assert_eq!(exact_core_plan::optional_displays(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for target in [
+        Opcode::JumpIfNone,
+        Opcode::Jump,
+        Opcode::BindLocal,
+        Opcode::DropLocal,
+        Opcode::Pop,
+    ] {
+        let mut p = compile(source);
+        let expr = p
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_core_plan::vocab::StyleId::Display as u16
+            })
+            .unwrap()
+            .expr;
+        let mut r = exact_plan::bytes::Reader::new(p.code(expr));
+        let mut instructions = Vec::new();
+        while !r.is_empty() {
+            instructions.push((
+                r.position(),
+                exact_core_eval::instruction(&mut r).unwrap().0,
+            ));
+        }
+        let position = |op| {
+            instructions
+                .iter()
+                .rev()
+                .find(|(_, code)| *code == op)
+                .unwrap()
+                .0
+        };
+        let offset = expr.offset as usize + position(target);
+        // Redirect each jump to the last literal, skipping Pop or overwriting the some arm.
+        match target {
+            Opcode::JumpIfNone | Opcode::Jump => p.code.to_mut()[offset + 1..offset + 5]
+                .copy_from_slice(&(position(Opcode::Str) as u32).to_le_bytes()),
+            Opcode::Pop => p.code.to_mut()[offset] = Opcode::DropLocal as u8,
+            _ => p.code.to_mut()[offset] = Opcode::Pop as u8,
+        }
+        refused(&p);
+    }
+}
+
+#[test]
 fn explicit_content_width_with_padding_requires_content_box() {
     let source = "component App\n  view\n    view width=100 padding=4\n      view\n";
     let plan = compile(source);
@@ -562,6 +675,96 @@ fn display_includes_requires_supported_values_on_both_branches() {
         exact_core_plan::guard_calls(&plan),
         exact_core_plan::GUARD_CALLS
     );
+}
+
+#[test]
+fn display_slot_toggle_has_only_two_possible_keywords() {
+    let source = include_str!("fixtures/display-toggle.contract");
+    let p = compile(source);
+    let missing = admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(
+        exact_core_plan::display_forms(&p)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["flex", "none"]
+    );
+    assert_eq!(exact_core_plan::guard_calls(&p), 0);
+    assert_eq!(
+        exact_core_link::layout_link(&p),
+        "Some(exact_core_layout::driver_rows_without_inline)"
+    );
+    let links = exact_core_link::emit(&p).unwrap();
+    for keyword in ["Flex", "None"] {
+        assert!(links.contains(&format!(
+            "Set(Display(exact_core::style_ir::Display::{keyword}))"
+        )));
+    }
+}
+
+#[test]
+fn display_slot_toggle_refuses_unproven_writes() {
+    use exact_plan::Opcode;
+    let source = include_str!("fixtures/display-toggle.contract");
+    let refused = |p: &Plan| {
+        let gaps = admit(p).unwrap().missing;
+        assert_eq!(gaps.get("style-binding.computed"), Some(&1), "{gaps:?}");
+    };
+    for seed in [
+        source.replace(r#""none""#, r#""grid""#),
+        source.replace(r#": "flex")"#, r#": "unset")"#),
+        source.replace(r#""none""#, "shown"),
+        source
+            .replace(r#""none""#, "mode")
+            .replace("action toggle:", "action toggle(mode: string):")
+            .replace("press=toggle", r#"press=toggle("none")"#),
+        source.replace(r#"shown == "flex""#, r#"shown.endsWith("x")"#),
+        source
+            .replace(
+                "  action toggle:",
+                "  derive alias = shown\n  action toggle:",
+            )
+            .replace("display=shown", "display=alias"),
+        source.replacen(
+            "  view:",
+            "  action set(mode: string):\n    shown = mode\n  view:",
+            1,
+        ),
+    ] {
+        refused(&compile(&seed));
+    }
+    let mut p = compile(source);
+    p.slots[0].persist = true;
+    refused(&p);
+    p.slots[0].persist = false;
+    p.surface = "terminal".into();
+    assert_eq!(exact_core_plan::display_toggles(&p), 0);
+
+    let region = compile(&source.replace(
+        "      view display=shown",
+        "      if shown == \"flex\":\n        view display=shown",
+    ));
+    assert_eq!(exact_core_plan::display_toggles(&region), 0);
+    let gaps = admit(&region).unwrap().missing;
+    assert!(
+        gaps.contains_key("regions.style-binding.computed"),
+        "{gaps:?}"
+    );
+
+    for jump in [Opcode::JumpIfFalse, Opcode::Jump] {
+        let mut p = compile(source);
+        let body = p.actions[0].body;
+        let mut reader = exact_plan::bytes::Reader::new(p.code(body));
+        let operand = loop {
+            let pc = reader.position();
+            if exact_core_eval::instruction(&mut reader).unwrap().0 == jump {
+                break body.offset as usize + pc + 1;
+            }
+        };
+        p.code.to_mut()[operand..operand + 4].copy_from_slice(&(body.len - 1).to_le_bytes());
+        refused(&p);
+    }
 }
 
 #[test]
