@@ -90,7 +90,11 @@ Only the bound files and their referenced waveforms enter the app. Run `exact ch
 from the app directory to check the bindings, pattern structure and paths. Test decoding,
 timing and feel on a supported iPhone.
 
-Bindings require a per-app native build. From the repository root, build Plant Life with
+Bindings require a per-app native build whose embedded plan has a haptic action, gesture
+or game world. A delivered plan can use the bundled bindings. If the embedded app has no
+cue source, omit the bindings. Haptic actions added later use UIKit.
+
+From the repository root, build Plant Life with
 `cargo run -p exact-apple-tool -- build device core --app plant-life`. Use `simulator` in
 place of `device` to inspect the bundle on a Mac. Simulator has no haptic hardware.
 Unbound cues, unsupported hardware and playback failures use the corresponding UIKit
