@@ -188,6 +188,24 @@ pub fn run(request: &Request) -> Outcome {
         findings.push(diag);
     }
 
+    if overall_ok && request.host.as_deref() == Some("web") {
+        let diagnostics = exact_static_web::check_source(&path, &report.files[&report.file]);
+        error_count += diagnostics.len();
+        overall_ok = diagnostics.is_empty();
+        for mut diagnostic in diagnostics {
+            if let Some(range) = &mut diagnostic.range {
+                let file = path.parent().unwrap_or(&request.cwd).join(&range.file);
+                range.file = rel_display(&request.cwd, &file.to_string_lossy());
+                text_lines.push(format!(
+                    "{}:{}: {}",
+                    range.file, range.line, diagnostic.message
+                ));
+            } else {
+                text_lines.push(format!("{target} (web): {}", diagnostic.message));
+            }
+            findings.push(diagnostic);
+        }
+    }
     if let Some((host, ported)) = native {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         let (plan, map, is_origin) = match ported {

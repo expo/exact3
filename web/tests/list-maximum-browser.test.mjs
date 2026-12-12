@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { decodePng } from '../../tools/browser/png.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
@@ -117,6 +118,108 @@ async function visit(html, run, answer) {
 }
 
 const read = (page, id) => page.getByTestId(id).textContent();
+for (const engine of ['chromium', 'firefox']) {
+  test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
+    const html = publish(`color-well-${engine}`, `component App:
+  view:
+    column:
+      input type="color" value="#235dac" aria-label="Tint" width=26 height=26 appearance="none" padding=0 border-width=0:
+        ::color-swatch:
+          border-width=0
+          border-radius=0
+      input type="color" disabled=true aria-label="Locked"
+      button "Next"
+`, false);
+    const host = await suiteBrowser(engine);
+    const page = await host.newPage({ deviceScaleFactor: 1 });
+    try {
+      await page.setContent(html);
+      const field = page.getByLabel('Tint');
+      const { width, height, data } = decodePng(await field.screenshot());
+      expect([width, height]).toEqual([26, 26]);
+      for (const [x, y] of [[1, 1], [24, 1], [13, 13], [1, 24], [24, 24]]) {
+        const offset = (y * width + x) * 4;
+        expect(Array.from(data.subarray(offset, offset + 4))).toEqual([35, 93, 172, 255]);
+      }
+      await page.keyboard.press('Tab');
+      expect(await field.evaluate(n => n.type === 'color' && n.matches(':focus-visible'))).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await page.getByRole('button').evaluate(n => n === document.activeElement)).toBe(true);
+      expect(await page.getByLabel('Locked').isDisabled()).toBe(true);
+    } finally {
+      await page.context().close();
+      await host.close();
+    }
+  });
+}
+for (const engine of ['chromium', 'firefox']) {
+  test(`a keyed native range paints the shared value in ${engine}`, async () => {
+    const html = publish(`slider-${engine}`, `component App:
+  state gain = 4.25
+  action edit(value: number):
+    gain = value
+  action amount(value: string):
+    gain = match parseNumber(value) { case some(v) => v, case none => gain }
+  action reset:
+    gain = 8
+  view:
+    column:
+      for row in [1] key=row:
+        input type="range" min="0" max="10" step="0.25" value=gain input=edit aria-label="Gain" width=120 height=26:
+          ::slider-track:
+            height=4
+            background-color="#112233"
+          ::slider-fill:
+            background-color="#ee2200"
+          ::slider-thumb:
+            width=12
+            background-color="#3344ff"
+      input type="number" value=gain.toString() input=amount aria-label="Amount"
+      button "Reset" press=reset
+      text gain.toString()
+`, false);
+    const host = await suiteBrowser(engine);
+    try {
+      const page = await host.newPage({ deviceScaleFactor: 1 });
+      await page.setContent(html);
+      const range = page.getByLabel('Gain');
+      const amount = page.getByLabel('Amount');
+      async function check(value) {
+        expect(await range.inputValue()).toBe(String(value));
+        expect(await amount.inputValue()).toBe(String(value));
+        const { width, height, data } = decodePng(await range.screenshot());
+        expect([width, height]).toEqual([120, 26]);
+        const center = Math.round(6 + (width - 12) * value / 10);
+        const color = x => {
+          const offset = (Math.floor(height / 2) * width + x) * 4;
+          return Array.from(data.subarray(offset, offset + 3));
+        };
+        expect(color(center)).toEqual([51, 68, 255]);
+        if (center > 10) expect(color(center - 8)).toEqual([238, 34, 0]);
+        if (center < width - 10) expect(color(center + 8)).toEqual([17, 34, 51]);
+      }
+      await check(4.25);
+      await range.press('ArrowRight');
+      await check(4.5);
+      await range.press('End');
+      await check(10);
+      await range.press('Home');
+      await check(0);
+      const box = await range.boundingBox();
+      await page.mouse.move(box.x + 6, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.up();
+      await check(5);
+      await amount.fill('2.5');
+      await check(2.5);
+      await page.getByRole('button').click();
+      await check(8);
+    } finally {
+      await host.close();
+    }
+  });
+}
 test('modal backdrop tint and blur stay behind the dialog across Escape and reopen', async () => {
   const source = `component App:
   action show:
@@ -624,24 +727,38 @@ for (const dev of [false, true]) {
       }
     });
   });
-  test(`${mode} names the unavailable bounded app-data and storage carriers`, () => {
+  test(`${mode} names the unavailable bounded app-data carrier`, () => {
     const fixture = join(root, 'apps/web-fixture/data');
     const module = readFileSync(join(fixture, 'app.ts'), 'utf8');
     const app = readFileSync(join(fixture, 'app.contract'), 'utf8')
       .replace('as shape number', 'as shape number[2]').replace('${answer}', '${answer.length}');
-    const persist = state.replace('= ["initial"]', '= ["initial"] persist');
-    for (const [name, source, expected, list, data] of [
-      ['app-data', app, 'the resource must answer a number', 'answer', { 'app.ts': module }],
-      ['persisted', persist, 'persisted state needs a session persistence carrier', 'tags'],
-    ]) {
-      const { result, out } = build(`${mode}-${name}`, source, dev, data);
-      expect(result.exitCode).toBe(1);
-      const { findings } = JSON.parse(result.stdout);
-      expect(findings.some(({ message }) => message.includes(expected)
-        && message.includes(`list \`${list}\` declares a maximum of 2`)
-        && message.includes('no enforcing carrier')), JSON.stringify(findings)).toBe(true);
-      expect(existsSync(out)).toBe(false);
-    }
+    const { result, out } = build(`${mode}-app-data`, app, dev, { 'app.ts': module });
+    expect(result.exitCode).toBe(1);
+    const { findings } = JSON.parse(result.stdout);
+    expect(findings.some(({ message }) => message.includes('the resource must answer a number')
+      && message.includes('list `answer` declares a maximum of 2')
+      && message.includes('no enforcing carrier')), JSON.stringify(findings)).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test(`${mode} persisted root lists hydrate only within their declared maximum`, async () => {
+    const source = once(state, '= ["initial"]', '= ["initial"] persist');
+    const html = publish(`${mode}-persisted`, source, dev);
+    await visit(html, async (page, url) => {
+      const ready = () => fixtureReady(page, 'capture', "!!document.querySelector('[data-testid=capture]')?.onclick");
+      await page.goto(new URL('?tags=a,b', url).href);
+      await ready();
+      await page.getByTestId('capture').click();
+      const key = await page.evaluate(() => Object.keys(localStorage).find(k => k.endsWith(':tags')));
+      expect(key).toBeTruthy();
+      await page.reload();
+      await ready();
+      expect(await read(page, 'tags')).toBe('a,b');
+      await page.evaluate(k => localStorage.setItem(k, JSON.stringify(['a', 'b', 'c'])), key);
+      await page.reload();
+      await ready();
+      expect(await read(page, 'tags')).toBe('initial');
+    });
   });
 
   test.skipIf(!process.env.EXACT_WEB_BAKE)(`${mode} Rust app data admits only fitting baked lists`, async () => {

@@ -405,10 +405,9 @@ internal class ExactFieldHost(
                 if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_NUMPAD_ENTER) {
                     return@setOnEditorActionListener false
                 }
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    return@setOnEditorActionListener true
-                }
-                if (event.action != KeyEvent.ACTION_UP || event.repeatCount > 0) {
+                // TextView.doKeyDown() returns early without tracking ACTION_UP once
+                // onEditorAction consumes ACTION_DOWN, so submit once on initial ACTION_DOWN.
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
                     return@setOnEditorActionListener true
                 }
             } else {

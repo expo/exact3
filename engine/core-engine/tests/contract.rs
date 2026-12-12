@@ -399,6 +399,69 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 }
 
 #[test]
+fn zero_row_insets_preserve_geometry_across_resize_and_append() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    let plan = contract::compile(
+        r#"component App:
+  state count = 3
+  state padded = false
+  action add:
+    count = 4
+  action toggle:
+    padded = !padded
+  view:
+    column:
+      list listStyle="none" width="100%" height=40 overflow-y="auto":
+        for i in range(count) key=i:
+          view padding-top=(padded ? "4px" : "0%") padding-bottom="0%" margin-top="0%" margin-bottom="0%":
+            view height=24
+      button "Add" press=add
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(sample(101.))).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, width, count, height, maximum| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let list = scene.item(root.children[0]).unwrap();
+        assert_eq!(list.node.width, width);
+        assert_eq!(list.children.len(), count);
+        for (i, &id) in list.children.iter().enumerate() {
+            let row = &scene.item(id).unwrap().node;
+            assert_eq!((row.y, row.height), (i as f32 * height, height));
+        }
+        let end = Event::Scroll {
+            node: list.node.node,
+            motion: ScrollMotion::End,
+            position: None,
+        };
+        assert_eq!(engine.post(end), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let Cause::Event(Event::Scroll {
+            position: Some(pos),
+            ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        assert_eq!((pos.offset, pos.maximum), (maximum, maximum));
+        (root.children[1], root.children[2])
+    };
+    check(&mut engine, 101., 3, 24., 32.);
+    assert_eq!(engine.resize(sample(217.)), Verdict::Accepted);
+    let (add, toggle) = check(&mut engine, 217., 3, 24., 32.);
+    for (node, height, maximum) in [(add, 24., 56.), (toggle, 28., 72.), (toggle, 24., 56.)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        check(&mut engine, 217., 4, height, maximum);
+    }
+}
+
+#[test]
 fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
     use exact_core_engine::CoreEngine;
     use exact_engine_api::{Answered, Cause, Event, Question, ScrollMotion};
@@ -468,6 +531,72 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
     let mut eager = CoreEngine::new_origin(&plan, 1, host(VIEWPORT), false).unwrap();
     eager.open("/").unwrap();
     assert!(find(&mut eager, "row-79").is_some());
+}
+
+#[test]
+fn zero_list_radius_tracks_paint_without_changing_scroll_extent() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    for background in ["", r#"background-color="light-dark(#eef2f6, #224466)""#] {
+        let source = format!(
+            r#"component App:
+  state rounded = false
+  action toggle:
+    rounded = !rounded
+  view:
+    column:
+      list listStyle="none" height=48 overflow-y="auto" {background} border-radius=(rounded ? "8px" : "0%"):
+        for i in range(4) key=i:
+          view height=24
+      button "Toggle" press=toggle
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let mut check = |engine: &mut exact_core_engine::CoreEngine, width, radius| {
+            let ack = received(engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let list = root.children[0];
+            let frame = &scene.item(list).unwrap().node;
+            assert_eq!((frame.width, frame.height), (width, 48.));
+            let corners = scene.row::<exact_scene::Paint>(list).map(|(paint, _)| {
+                [
+                    (paint.top_left_x, paint.top_left_y),
+                    (paint.top_right_x, paint.top_right_y),
+                    (paint.bottom_right_x, paint.bottom_right_y),
+                    (paint.bottom_left_x, paint.bottom_left_y),
+                ]
+            });
+            let drawn = !background.is_empty() || radius != 0.;
+            assert_eq!(corners, drawn.then_some([(radius, radius); 4]));
+            let end = Event::Scroll {
+                node: list,
+                motion: ScrollMotion::End,
+                position: None,
+            };
+            assert_eq!(engine.post(end), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let Cause::Event(Event::Scroll {
+                position: Some(pos),
+                ..
+            }) = engine.turns(0).last().unwrap().cause
+            else {
+                panic!("missing scroll position");
+            };
+            assert_eq!((pos.offset, pos.maximum), (48., 48.));
+            root.children[1]
+        };
+        check(&mut engine, VIEWPORT.width, 0.);
+        assert_eq!(engine.resize(sample(237.)), Verdict::Accepted);
+        let node = check(&mut engine, 237., 0.);
+        for radius in [8., 0.] {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            check(&mut engine, 237., radius);
+        }
+    }
 }
 
 #[test]
@@ -608,6 +737,71 @@ fn recovery_right_after_a_refusal_presents_the_turn_committed_during_the_flight(
     recovered.apply(&whole).unwrap();
     let root = recovered.tables().roots[0];
     assert_eq!(recovered.item(root).unwrap().node.width, 32.);
+}
+
+#[test]
+fn centered_caption_matches_a_centered_button_in_both_directions() {
+    use exact_engine_api::Event;
+    use exact_kernel_style::style::metrics::Column;
+    use exact_scene::{flag, TextStyle};
+
+    for direction in ["rtl", "ltr"] {
+        let plan = |alignment: &str| {
+            contract::compile(&format!(
+                r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    view direction="{direction}":
+      button press=save{alignment}:
+        text (saved ? "Saved" : "Save") text-align="center"
+"#
+            ))
+            .unwrap()
+        };
+        let explicit = plan(r#" text-align="center""#);
+        let inherited = plan("");
+        for column in [
+            Column::Web,
+            Column::Ios,
+            Column::Mac,
+            Column::Neutral,
+            Column::Material,
+            Column::Terminal,
+        ] {
+            let show = |plan: &Plan| {
+                let mut inputs = host(VIEWPORT);
+                inputs.column = column;
+                let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                ["Save", "Saved"].map(|label| {
+                    let ack = received(&mut engine, &mut scene);
+                    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+                    let root = scene.item(scene.tables().roots[0]).unwrap();
+                    let button = scene.item(root.children[0]).unwrap();
+                    let node = button.node.node;
+                    let caption = button.children[0];
+                    assert_eq!(scene.name(node).as_deref(), Some(label));
+                    assert_eq!(scene.row::<TextStyle>(caption).unwrap().0.alignment, 2);
+                    let flags = scene.item(caption).unwrap().node.flags;
+                    assert_eq!(flags & flag::LAYOUTRTL != 0, direction == "rtl");
+                    if label == "Save" {
+                        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                        assert_eq!(engine.run(), Verdict::Accepted);
+                    }
+                    (
+                        button.node.x,
+                        button.node.y,
+                        button.node.width,
+                        button.node.height,
+                    )
+                })
+            };
+            assert_eq!(show(&explicit), show(&inherited), "{column:?} {direction}");
+        }
+    }
 }
 
 /// The host's body font is the root's size; a change restyles what inherits it. A named

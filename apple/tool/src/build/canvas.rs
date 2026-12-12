@@ -87,10 +87,12 @@ impl Configuration {
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = field_handles(Key);
         let hover = plan.handlers.iter().any(|handler| handler.event == Hover);
+        let image_load = super::images::plan_uses_image_load(plan);
         let field_events = field_change
             || field_submit
             || field_keys
             || hover
+            || image_load
             || field_handles(Blur)
             || field_handles(Focus);
         Self {
