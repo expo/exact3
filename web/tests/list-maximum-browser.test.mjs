@@ -234,6 +234,45 @@ component App:
 
 const rowsOnly = readFileSync(new URL('./fixtures/list-maximum-reply.contract', import.meta.url), 'utf8');
 
+test('element geometry resolves the pressed row without a resize handler', async () => {
+  const html = publish('geometry-rows', `component App:
+  state width = 0
+  action read:
+    width = frame("pane").width
+  view:
+    column:
+      text width.toString() testId="width"
+      for item, i in range(2) key=i:
+        column id="pane" width=(i == 0 ? 80 : 160):
+          button "Read" press=read
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await page.getByText('Read').last().click();
+    expect(await read(page, 'width')).toBe('160');
+    await page.getByText('Read').first().click();
+    expect(await read(page, 'width')).toBe('80');
+  });
+});
+
+test('element geometry tracks border boxes, transformed frames and natural height', async () => {
+  const html = publish('geometry', readFileSync(new URL('./fixtures/geometry.contract', import.meta.url), 'utf8'), false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    await settled(page, 'size', '120x40');
+    await page.getByText('Read').click();
+    expect(await read(page, 'bounds')).toBe('60/80');
+    await page.getByText('Grow').click();
+    await settled(page, 'size', '240x40');
+    await page.getByText('Read').click();
+    expect(await read(page, 'bounds')).toBe('120/96');
+    expect(await page.locator('#pane').evaluate(n => n.offsetHeight)).toBe(40);
+    await page.getByText('Hide').click();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await read(page, 'samples')).toBe('2');
+  });
+});
+
 test('scroll commands see newly mounted cards and leave visible cards in place', async () => {
   const html = publish('reveal', `component App:
   state count = 3
