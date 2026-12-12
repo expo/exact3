@@ -169,15 +169,18 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
     pair!("lists", LISTS, "node.List");
     pair!("routes", TABS, "routes.unlinked");
-    assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS);
-    pair!("button-frame", 0, "layout.button-frame-unlinked");
-    pair!("flex", 0, "layout.solver.flex");
-    pair!("grid", 0, "layout.solver.grid");
     pair!(
         "viewport-minima",
         exact_core_plan::VIEWPORT_MINIMA,
         "layout.positioned-viewport-geometry"
     );
+    assert_eq!(
+        bits,
+        u32::from(u8::MAX) | LISTS | TABS | exact_core_plan::VIEWPORT_MINIMA
+    );
+    pair!("button-frame", 0, "layout.button-frame-unlinked");
+    pair!("flex", 0, "layout.solver.flex");
+    pair!("grid", 0, "layout.solver.grid");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");
