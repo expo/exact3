@@ -210,7 +210,10 @@ pub(crate) fn arguments(
         Carried::Checked => &[crate::control_emission::CHECKED],
         Carried::Number => &[crate::control_emission::NUMBER],
         Carried::Control => &[crate::control_emission::CONTROL],
-        Carried::Key => &["e.key"],
+        Carried::Key => &[
+            "e.key",
+            "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,e.isComposing]",
+        ],
         Carried::Hover => &["e.type==='pointerenter'"],
         Carried::Intersection => &["[e.isIntersecting,e.intersectionRatio]"],
         Carried::HeightRelease => &["e.height", "e.velocity"],
@@ -288,6 +291,17 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
         .map(|index| plan.handler(exact_plan::HandlersId(index as u32)).event)
         .collect()
 }
+pub(crate) fn keyboard(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Key | EventKind::Keyup | EventKind::Keycapture
+    )
+}
+
+pub(crate) fn key_record(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
+}
+
 pub(crate) fn hover(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Hover)
 }
