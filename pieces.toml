@@ -665,7 +665,7 @@ grow = [
   [15, "Read a settled numeric literal derive for a virtual list row estimate and share literal decoding across window options (LLP 1190)."],
   [104, "Prove the literal display choices of a conditional slot assignment and select the proof in products that use it (LLP 1190)."],
   [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
-  [110, "Link both grid templates, retain their bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
+  [127, "Link both grid templates, retain their bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
   [46, "Retain intrinsic sheet height and measure keyboard overlap at each reading box (LLP 1245.000 S3)."],
   [33, "Subtract host placement from keyboard overlap and bind the keyboard in length expressions (LLP 1245.000 S3)."],
 ]

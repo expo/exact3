@@ -563,8 +563,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                 } else if rule.style() == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS) {
-                    // The structure check preserves both literal templates and their
-                    // offsets. Keep the bound operand across token edits.
+                    // Identical code and structure preserve both template words
+                    // and their operand offsets. Keep the selected template.
                     continue;
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())

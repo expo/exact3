@@ -655,6 +655,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped(key.clone(), *n);
     }
     let mut bindings = Vec::with_capacity(p.bindings.len());
+    let mut refused_grids = 0;
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
     let (mut missing_typography, mut missing_stacking) = (false, false);
@@ -837,6 +838,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && links.selected_columns::<SELECT>().is_some()
                         && theme::dynamic_text_input_type(p, &b);
                     if !computed_style
+                        && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
+                        && links.property_mask & CONTROLS != 0
+                    {
+                        refused_grids += 1;
+                    } else if !computed_style
                         && !dynamic_field_type
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -1108,7 +1114,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         if owner
                             .is_some_and(|id| !style_selection::grid_guard_in_scope(p, n.arm, id))
                         {
-                            mapped("style-binding.computed".into(), 1);
+                            refused_grids += 1;
                         }
                     }
                 });
@@ -1191,6 +1197,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
             a.missing.insert(key.clone(), n);
         }
+    }
+    // Host controls can supply style rows, but cannot prove a grid's placement or scope.
+    if refused_grids != 0 {
+        a.count("style-binding.computed".into(), refused_grids, false);
     }
     // Only unproved children count as missing. The generator also needs the proved uses.
     if zero_minima != 0 {

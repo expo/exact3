@@ -1,5 +1,24 @@
 use super::{admit, compile, Plan};
 
+fn assert_refused_with_controls(plan: &Plan) {
+    let refused = exact_core_link::boot_at_with_facts(
+        plan,
+        1,
+        Default::default(),
+        "/",
+        0.0,
+        exact_core_plan::StyleColumn::Web,
+        None,
+    )
+    .err();
+    assert!(
+        refused
+            .as_deref()
+            .is_some_and(|s| s.contains("style-binding.computed")),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn grid_column_choices_require_every_template() {
     let mut plan = compile(include_str!("../fixtures/grid-columns.contract"));
@@ -262,6 +281,30 @@ component Wrapper:
         exact_core_plan::StyleColumn::Web,
     )
     .unwrap();
+    // A second use renders the same fill without Panel's instance.
+    let mut shared = wire.clone();
+    let mut frame = shared
+        .component_use_frames
+        .iter()
+        .find(|f| f.slot_arm == Some(fill))
+        .unwrap()
+        .clone();
+    let mut caller = shared.component_use(frame.use_id).clone();
+    caller.parent = Some(exact_plan::NodesId(0));
+    caller.arm = None;
+    caller.order = 1;
+    frame.use_id = exact_plan::ComponentUsesId(shared.component_uses.len() as u32);
+    shared.component_uses.push(caller);
+    shared.component_use_frames.push(frame);
+    let shared = Plan::decode(&shared.encode()).unwrap();
+    let missing = admit(&shared).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+
+    assert_refused_with_controls(&shared);
     wire.slots[0].owner = Some(fill);
     let changed = admit(&Plan::decode(&wire.encode()).unwrap())
         .unwrap()
@@ -270,6 +313,35 @@ component Wrapper:
         changed.get("style-binding.computed"),
         Some(&1),
         "{changed:?}"
+    );
+}
+
+#[test]
+fn grid_column_choices_need_a_frame_for_component_state() {
+    let mut plan = contract::compile_at_tier(
+        r#"component App:
+  view:
+    column:
+      Panel()
+      Panel()
+component Panel:
+  state wide = true
+  view:
+    view display="grid" grid-template-columns=(wide ? "1fr" : "2fr")
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    assert!(plan.slots[0].owner.is_some());
+    plan.component_def_frames.clear();
+    plan.component_use_frames.clear();
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&wire).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
     );
 }
 
@@ -283,12 +355,16 @@ fn grid_column_choices_need_automatic_placement() {
         let source = format!(
             "component App:\n  state wide = true\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"repeat(4, 1fr)\" : \"repeat(2, 1fr)\"):\n{children}"
         );
-        let missing = admit(&compile(&source)).unwrap().missing;
+        let plan = compile(&source);
+        let missing = admit(&plan).unwrap().missing;
         assert_eq!(
             missing.get("style-binding.computed"),
             Some(&1),
             "{missing:?}"
         );
+        if count == 1 {
+            assert_refused_with_controls(&plan);
+        }
     }
 }
 
