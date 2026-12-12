@@ -604,6 +604,7 @@ component App:
 const resolveRoute = staticPublication({dist});
 const hit = await resolveRoute('/recipes/miso-ramen');
 if (!hit || hit.status !== 200 || hit.found?.route !== '/recipes/miso-ramen/index.html') throw Error('expected 200 for /recipes/miso-ramen: ' + JSON.stringify(hit));
+if (!hit.found.hash?.equals(Bun.SHA256.hash(hit.found.body))) throw Error('missing verified response digest');
 const miss = await resolveRoute('/recipes/nonexistent');
 if (!miss || miss.status !== 404) throw Error('expected 404 for unknown slug: ' + JSON.stringify(miss));
 "#,
