@@ -524,7 +524,13 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let Disposition::Print(printer) = disposition(id) else {
-        if plan.facts.motion.enabled() {
+        let pixels = match (id, style.get(id)) {
+            (StyleId::Translate, _) => true,
+            (StyleId::TranslatePercent, RowValue::Vec2(v)) => v.x == 0.0 && v.y == 0.0,
+            (StyleId::TranslateZ, RowValue::Number(0.0)) => true,
+            _ => false,
+        };
+        if pixels || plan.facts.motion.enabled() {
             if let Some(css) = motion_style_declaration(style, id) {
                 return Ok(css);
             }
