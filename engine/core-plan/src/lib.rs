@@ -73,7 +73,7 @@ pub use links::{
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS,
     DISPLAY_TOGGLE, GUARD_CALLS, HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OFFSET_BASES, OPTIONAL_DISPLAY, PAINT_ORDER,
     PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
     STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WINDOWS,
 };
@@ -182,6 +182,7 @@ impl Links {
                     | DISPLAY_TOGGLE
                     | OPTIONAL_DISPLAY
                     | NATIVE_BAR
+                    | OFFSET_BASES
                     | PAINT_ORDER
                     | VIEWPORT_MINIMA
                     | TABS
@@ -312,8 +313,8 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, plain_text_style,
-    style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
+    grid_literal, grid_literals, measures_typography, needs_offset_bases, needs_paint_order,
+    plain_text_style, style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -914,6 +915,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     } else {
         Default::default()
     };
+    let mut offset_bases = style_selection::OffsetBases::default();
     for (i, n) in p.nodes.iter().enumerate() {
         if SELECT & BOUND_STYLE != 0
             && control_ancestors.contains(&(i as u32))
@@ -1075,7 +1077,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 )
                 .then_some(literal.is_none()),
                 computed_block_offset: *computed
-                    && style_selection::percent_block_offset::<SELECT>(p, &binding, styles),
+                    && style_selection::percent_block_offset::<SELECT>(p, &binding, styles)
+                    && !(SELECT & links.property_mask & OFFSET_BASES != 0
+                        && offset_bases.covers::<SELECT>(p, &n, styles)),
                 style: rule.and_then(|r| r.style()).map(|p| (p, value)),
                 text: matches!(rule, Some(Lower::Property(support::Field::Text))),
                 written: binding.written,
@@ -1191,6 +1195,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 });
             a.count("layout.button-text-direction".into(), 1, centered);
         });
+    }
+    if SELECT & OFFSET_BASES != 0 {
+        offset_bases.record(&mut a);
     }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);

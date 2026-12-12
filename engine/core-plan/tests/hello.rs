@@ -370,6 +370,9 @@ fn a_button_box_centres_its_content_and_fits_it() {
     assert!(keys(computed).is_empty(), "{:?}", keys(computed));
 }
 
+#[path = "hello/relative_percent_offset.rs"]
+mod relative_percent_offset;
+
 /// An absolutely positioned box is out of flow and placed at its insets in its
 /// containing block: the nearest positioned ancestor's padding box, or the viewport.
 /// Its frame is published relative to its parent. A box sized by neither its insets nor

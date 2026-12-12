@@ -206,6 +206,49 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 }
 
 #[test]
+fn relative_percent_offset_tracks_the_parent_height_and_the_inset() {
+    use exact_engine_api::Event;
+    let source = r#"component App:
+  state tall = false
+  state far = false
+  action grow:
+    tall = !tall
+  action moveMark:
+    far = !far
+  view:
+    view height=(tall ? 80 : 40):
+      view position="relative" top=(far ? "50%" : "25%") height=8
+      button "Grow" press=grow
+      button "Move" press=moveMark
+"#;
+    for (edge, sign) in [("top", 1.), ("bottom", -1.)] {
+        let plan = contract::compile(&source.replace("top=", &format!("{edge}="))).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (height, offset, next) in [
+            (40., 10., 1),
+            (80., 20., 2),
+            (80., 40., 1),
+            (40., 20., 2),
+            (40., 10., 0),
+        ] {
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            assert_eq!(root.node.height, height);
+            let mark = &scene.item(root.children[0]).unwrap().node;
+            assert_eq!(mark.y, sign * offset, "{edge} at {height}");
+            if next != 0 {
+                let node = root.children[next];
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+        }
+    }
+}
+
+#[test]
 fn display_includes_distinguishes_substrings_from_list_members() {
     use exact_engine_api::Event;
     let plan = contract::compile(
