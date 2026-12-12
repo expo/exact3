@@ -201,6 +201,7 @@ grow = [
   [82, "Add per-construct plan-admission diagnostics with source ranges to exact check ios/macos/android in cli/src/ops/check{,_admit}.rs (#408)."],
   [244, "Reconcile cli/src/ops/check_admit.rs source lines added by #419."],
   [18, "Report web publication refusals for the selected editor entry."],
+  [36, "Preview parser migrations for project files and print the migration checklist."],
 ]
 
 [[piece]]
