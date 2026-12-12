@@ -179,6 +179,12 @@ impl Parser<'_> {
             if each.is_some() {
                 return self.pages_for_error();
             }
+            if identity.is_some() {
+                return self.err(
+                    "syntax-resource-pages-with",
+                    "remove `with` from a paginated resource. Put query inputs in the source call",
+                );
+            }
             Some(self.resource_pages(&mut continued)?)
         } else {
             None

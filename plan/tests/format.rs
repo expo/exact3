@@ -125,6 +125,9 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
     refuse(|bad| bad.resource_pages[0].next_expr = bad.actions[0].body);
     refuse(|bad| bad.resource_pages.push(bad.resource_pages[0].clone()));
     refuse(|bad| bad.resources[0].keep = true);
+    refuse(|bad| bad.resources[0].context = 1);
+    refuse(|bad| bad.args[0].expr = bad.actions[0].body);
+    refuse(|bad| bad.resources[0].gate = bad.resources[0].args);
     refuse(|bad| bad.resource_pages.clear());
 }
 

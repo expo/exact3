@@ -476,6 +476,7 @@ impl Plan {
             if previous.is_some_and(|id| id >= row.resource.0)
                 || host_owned_source(self.str(resource.source))
                 || !resource.each.is_empty()
+                || resource.context != 0
                 || resource.keep
                 || resource.placeholder.is_some()
                 || resource.placeholder_value.len != 0
@@ -490,10 +491,19 @@ impl Plan {
             ) {
                 return Err(bad("cursor_ty"));
             }
-            for (field, code, params) in [
+            let expressions = [
                 ("query_key_expr", row.query_key_expr, 0),
                 ("next_expr", row.next_expr, 2),
-            ] {
+            ];
+            let args = resource
+                .args
+                .iter()
+                .map(|id| ("args", self.arg(id).expr, 1));
+            let gate = resource
+                .gate
+                .iter()
+                .map(|id| ("gate", self.arg(id).expr, 0));
+            for (field, code, params) in expressions.into_iter().chain(args).chain(gate) {
                 for step in bytecode::instructions(self.code(code)) {
                     let step = step.map_err(|_| bad(field))?;
                     if (step.op == Opcode::LoadParam && step.args[0] >= params)

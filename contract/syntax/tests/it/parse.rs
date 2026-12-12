@@ -1169,6 +1169,7 @@ fn paginated_resources_reject_conflicting_clauses_and_invalid_limits() {
         check(&format!("{pages} {extra}"), id);
     }
     check(&format!("for x in xs {pages}"), "syntax-resource-pages-for");
+    check(&format!("with token {pages}"), "syntax-resource-pages-with");
     for invalid in ["0", "-1", "1.0", "n", "1 + 1", "4294967296"] {
         check(
             &format!("pages c: string next p => p.token limit {invalid}"),
