@@ -106,7 +106,9 @@ fn a_child_made_a_root_while_its_parent_still_lists_it_is_refused() {
     let mut lifted = nested();
     lifted.roots.push(3);
     lifted.items[1].children.clear();
-    assert_eq!(change(&nested(), &lifted, |_| {}).1, Ok(()));
+    let (scene, result) = change(&nested(), &lifted, |_| {});
+    result.unwrap();
+    assert_eq!(scene.roots(), &[1, 3]);
     let (_, applied) = change(&nested(), &lifted, |c| c.nodes.retain(|n| n.node != 2));
     assert!(applied.unwrap_err().contains("node 3 is listed more than once"));
     let (_, twice) = change(&nested(), &lifted, |c| {

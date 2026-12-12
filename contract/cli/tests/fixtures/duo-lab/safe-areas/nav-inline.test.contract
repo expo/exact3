@@ -1,0 +1,19 @@
+// `nav-inline`'s readouts (LLP 1123 C7, C12): the content root starts below the bar, the lifted header takes no space.
+
+test "nav-inline states its expectations"
+  at "/safe-areas/nav-inline"
+  clock settle
+  expect tree has "nav-inline-content-root"
+  expect tree has "nav-inline-first-top"
+
+test "nav-inline: the content root starts below the bar, and the lifted header takes no space" on ios
+  at "/safe-areas/nav-inline"
+  clock settle
+  expect text "nav-inline-root-top-verdict" == "holds"
+  expect text "nav-inline-root-left-verdict" == "holds"
+  expect text "nav-inline-root-right-verdict" == "holds"
+  expect text "nav-inline-root-bottom-verdict" == "holds"
+  expect text "nav-inline-first-top-verdict" == "holds"
+  expect text "nav-inline-first-observes-verdict" == "holds"
+  // UIKit's bar, which `layout` reports for the lifted header, ends where the content root starts
+  expect layout "nav-inline-header" bottom == layout "nav-inline-root" top within 0.5

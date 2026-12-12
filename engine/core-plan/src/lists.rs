@@ -39,6 +39,27 @@ pub fn uses_window(p: &Plan) -> bool {
 fn option(b: &BindingsRow, id: PropId) -> bool {
     b.kind == BindingKind::Prop && b.id == id as u16
 }
+
+#[inline(always)]
+fn window_policy_gap(p: &Plan, b: &BindingsRow) -> Option<&'static str> {
+    let (expected, gap) = if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
+        ("block", "list.window-axis")
+    } else if option(b, PropId::ScrollStart) {
+        ("start", "list.window-policy")
+    } else if option(b, PropId::ScrollRestoration)
+        || option(b, PropId::KeepMounted)
+        || option(b, PropId::EstimatedItemWidth)
+    {
+        return Some("list.window-policy");
+    } else {
+        return None;
+    };
+    match Scan::default().literal(p.code(b.expr)) {
+        Ok(Literal::Str(id)) if p.str(id) == expected => None,
+        _ => Some(gap),
+    }
+}
+
 pub(crate) fn owned_option(b: &BindingsRow) -> bool {
     [
         PropId::Virtualized,
@@ -54,36 +75,40 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
     p.node(id).bindings.iter().map(|b| p.binding(b))
 }
 
+// Keep the inset test inside the selected list paths in release products.
+#[inline(always)]
+fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
+    use StyleId::{ColumnGap, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, RowGap};
+    if b.kind != BindingKind::Style || !b.written {
+        return false;
+    }
+    let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
+        Some(PaddingLeft | PaddingRight) => true,
+        Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
+        _ => return false,
+    };
+    match Scan::default().literal(p.code(b.expr)) {
+        Ok(Literal::Number(n)) => n != 0.,
+        Ok(Literal::Str(id)) => match p.str(id) {
+            "0" | "0px" | "normal" => false,
+            "0%" => !horizontal_padding,
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
     bindings(p, id).any(|b| {
-        if b.kind == BindingKind::Style
-            && b.id == StyleId::Display as u16
-            && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
-        {
+        if window_policy_gap(p, &b).is_some() {
             return true;
         }
-        if b.kind == BindingKind::Style && b.written {
-            let style = StyleId::from_bit(u32::from(b.id))
-                .map(|id| id.name())
-                .unwrap_or("");
-            if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
-                && !crate::literal_value(p, &b).is_some_and(|v| {
-                    v.as_number() == Some(0.) || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                })
-            {
-                return true;
-            }
+        if unsupported_window_inset(p, &b) {
+            return true;
         }
-        [
-            PropId::ScrollStart,
-            PropId::ScrollRestoration,
-            PropId::KeepMounted,
-            PropId::EstimatedItemWidth,
-        ]
-        .iter()
-        .any(|&prop| option(&b, prop))
+        false
     })
 }
 
@@ -244,6 +269,8 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
         let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
         let root_list = parent.is_none();
+        let flex_basis = |v: &Value| absolute(v) || zero(v);
+        let flex_padding = |v: &Value| absolute(v) || !window && zero(v);
         let refusal = match name {
             "top" | "right" | "bottom" | "left" if root_list && !every_value(p, &b, zero) => {
                 "list.root-inset"
@@ -269,10 +296,8 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
             "margin_top" | "margin_bottom" if block && !every_value(p, &b, zero) => {
                 "list.collapsing-margin"
             }
-            "flex_basis" if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
-                "list.percentage-box"
-            }
-            "padding_left" | "padding_right" if horizontal && !every_value(p, &b, absolute) => {
+            "flex_basis" if flex && !every_value(p, &b, flex_basis) => "list.percentage-box",
+            "padding_left" | "padding_right" if horizontal && !every_value(p, &b, flex_padding) => {
                 "list.percentage-box"
             }
             n if n.starts_with("border_radius_") && !every_value(p, &b, absolute) => {
@@ -441,35 +466,11 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if !crate::theme::contextual(links) {
         for b in bindings(p, id) {
-            if b.kind == BindingKind::Style
-                && b.id == StyleId::Display as u16
-                && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
-            {
-                count("list.window-axis".into(), 1);
+            if unsupported_window_inset(p, &b) {
+                count("list.window-insets".into(), 1);
             }
-            if b.kind == BindingKind::Style && b.written {
-                let style = StyleId::from_bit(u32::from(b.id))
-                    .map(|id| id.name())
-                    .unwrap_or("");
-                if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
-                    && !crate::literal_value(p, &b).is_some_and(|v| {
-                        v.as_number() == Some(0.)
-                            || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                    })
-                {
-                    count("list.window-insets".into(), 1);
-                }
-            }
-            if [
-                PropId::ScrollStart,
-                PropId::ScrollRestoration,
-                PropId::KeepMounted,
-                PropId::EstimatedItemWidth,
-            ]
-            .iter()
-            .any(|&id| option(&b, id))
-            {
-                count("list.window-policy".into(), 1);
+            if let Some(reason) = window_policy_gap(p, &b) {
+                count(reason.into(), 1);
             }
         }
     }

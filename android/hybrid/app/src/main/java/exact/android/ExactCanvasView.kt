@@ -606,14 +606,6 @@ class ExactCanvasView(
                 val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt(), node.objectFit)
                 if (bmp != null) {
                     drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
-                } else if (node.bgColor == 0) {
-                    fillPaint.color = 0xFFE2E8F0.toInt()
-                    if (hasRadius) {
-                        val r = node.radiusTL * density
-                        canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, fillPaint)
-                    } else {
-                        canvas.drawRect(0f, 0f, wPx, hPx, fillPaint)
-                    }
                 }
             }
         }

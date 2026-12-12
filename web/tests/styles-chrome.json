@@ -6245,6 +6245,30 @@
    "same": true,
    "absent": true,
    "inherited": false
+  },
+  "backdrop_filter=\"none\"": {
+   "generated": "position:relative;display:flex;backdrop-filter:none;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "backdrop_filter=\"blur(4px)\"": {
+   "generated": "position:relative;display:flex;backdrop-filter:blur(4px);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "backdrop_filter=\"saturate(1.5) blur(2px)\"": {
+   "generated": "position:relative;display:flex;backdrop-filter:saturate(1.5) blur(2px);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "backdrop_filter=<absent>": {
+   "generated": "",
+   "same": true,
+   "absent": true,
+   "inherited": false
   }
  }
 }

@@ -48,7 +48,7 @@ fn sampled_fields(reads: &Reads) -> impl Iterator<Item = &'static str> + '_ {
     exact_plan_analysis::viewport::FIELDS
         .iter()
         .copied()
-        .filter(|name| reads.reads(name))
+        .filter(|name| *name != "accessibilityTextSize" && reads.reads(name))
 }
 
 fn viewport_sample(name: &str) -> Option<String> {
@@ -100,24 +100,32 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let isolated = shared.then(|| declaration_reads(plan, row));
     let reads = isolated.as_ref().unwrap_or(&all);
     let baked = exact_plan_analysis::viewport::Viewport::default();
+    let default = |name: &str| match name {
+        // Browsers have no native accessibility text categories.
+        "accessibilityTextSize" => Ok("false".to_owned()),
+        _ => value(&baked.field(name).expect("admitted viewport fact")),
+    };
     for f in plan.type_(row.ty).fields.iter() {
         let name = plan.str(plan.field(f).name);
+        names.push(name);
+        if name == "accessibilityTextSize" {
+            values.push(default(name)?);
+            continue;
+        }
         let sample = viewport_sample(name).ok_or_else(|| {
             format!("viewport.{name} is not provided on the web yet; use width, height or pointer")
         })?;
-        let default = || value(&baked.field(name).expect("admitted viewport fact"));
         let read = if projected && reads.reads(name) {
             let index = sampled_fields(&all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
-            format!("facts?facts[{index}]:{}", default()?)
+            format!("facts?facts[{index}]:{}", default(name)?)
         } else if !reads.reads(name) {
-            default()?
+            default(name)?
         } else {
             sample
         };
         values.push(read);
-        names.push(name);
     }
     let mut keys = Vec::new();
     for (index, name) in names.iter().enumerate().filter(|(_, n)| reads.reads(n)) {
@@ -161,33 +169,25 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         } else {
             let values = names
                 .iter()
-                .map(|name| value(&baked.field(name).expect("admitted size")))
+                .map(|name| default(name))
                 .collect::<Checked<Vec<_>>>()?;
             (format!("[{}]", values.join(",")), true)
         };
-    let fields = names
-        .iter()
-        .enumerate()
-        .filter_map(|(i, name)| topology::Field::named(name).map(|field| (i, field)))
-        .collect::<Vec<_>>();
-    let value_valid = if !fields.is_empty() {
-        let valid = fields.iter().fold(
-            "Number.isInteger(n)&&n>=0".to_owned(),
-            |tail, (i, field)| format!("i==={i}?{}:{tail}", field.valid("n")),
-        );
-        let valid = if let Some(i) = names.iter().position(|name| *name == "pointer") {
-            format!("i==={i}?n==='fine'||n==='coarse'||n==='none':{valid}")
-        } else {
-            valid
+    let mut valid = "Number.isInteger(n)&&n>=0".to_owned();
+    let mut args = "n";
+    for (i, name) in names.iter().enumerate() {
+        let check = match *name {
+            "pointer" => "n==='fine'||n==='coarse'||n==='none'".to_owned(),
+            "accessibilityTextSize" => "n===false".to_owned(),
+            _ => match topology::Field::named(name) {
+                Some(field) => field.valid("n"),
+                None => continue,
+            },
         };
-        format!("v.every((n,i)=>{valid})")
-    } else if let Some(index) = names.iter().position(|name| *name == "pointer") {
-        format!(
-            "v.every((n,i)=>i==={index}?n==='fine'||n==='coarse'||n==='none':Number.isInteger(n)&&n>=0)"
-        )
-    } else {
-        "v.every(n=>Number.isInteger(n)&&n>=0)".into()
-    };
+        valid = format!("i==={i}?{check}:{valid}");
+        args = "(n,i)";
+    }
+    let value_valid = format!("v.every({args}=>{valid})");
     let validation = format!(
         "Array.isArray(v)&&v.length==={}&&{value_valid}",
         names.len()
@@ -265,12 +265,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
             "let platformNeedsProjection=false,platformSampling=false,platformTurnFacts;\n",
         );
     }
-    let pointer = crate::viewport_pointer::subscriber(plan);
-    let resize = if projected {
-        read_fields.reads("width") || read_fields.reads("height")
-    } else {
-        pointer.as_ref().is_none_or(|pointer| pointer.resize)
-    };
+    let pointer = crate::viewport_pointer::subscriber(plan, &read_fields);
+    let resize = read_fields.reads("width") || read_fields.reads("height");
     let scalar_resize = resize && !projected && !gated;
     runtime.push_str(&platform_helpers(
         PLATFORM_RUNTIME,
@@ -369,7 +365,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("addEventListener('resize',platformChanged);");
     }
     if let Some(pointer) = &pointer {
-        runtime.push_str(&pointer.install);
+        runtime.push_str(pointer);
     }
     topology.install(&mut runtime, "platformTopologyChanged");
     if !topology.is_empty() {

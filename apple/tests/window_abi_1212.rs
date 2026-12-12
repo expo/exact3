@@ -8,9 +8,11 @@ use exact_apple_session::{
     exact_app_auth_epoch, exact_app_create, exact_app_destroy, exact_app_find_window_by_target,
     exact_revision_header, exact_revision_release, exact_session_acknowledge,
     exact_session_create_in_app, exact_session_error, exact_session_free, exact_session_open,
-    exact_session_set_dual_screen, exact_session_set_fold_geometry, exact_session_set_modal_bounds,
-    exact_session_take, exact_session_url, exact_snapshot_apply, exact_snapshot_create,
-    exact_snapshot_entries, exact_snapshot_free, exact_snapshot_node,
+    exact_session_scroll_terms, exact_session_set_dual_screen, exact_session_set_fold_geometry,
+    exact_session_set_modal_bounds, exact_session_take, exact_session_update_owner,
+    exact_session_url, exact_snapshot_all, exact_snapshot_apply, exact_snapshot_create,
+    exact_snapshot_entries, exact_snapshot_free, exact_snapshot_node, ContentOwnerId, OwnerSample,
+    ScrollTerms,
 };
 use exact_scene::{Acknowledgement, Metrics};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -182,7 +184,9 @@ component Home
 component Edit
   view
     column width="100%" height="100%"
-      text "Sheet"
+      scroll flex=1 min-height=0
+        column height=960
+          text "Sheet"
 
 component NotFound
   view
@@ -253,6 +257,66 @@ component NotFound
             exact_session_set_modal_bounds(session, modal.modal_group, 653.0, 385.0),
             0
         );
+        // A mounted owner wins over the group until the host withdraws it.
+        let owner = ContentOwnerId {
+            node: modal.node,
+            generation: after.generation,
+        };
+        let mut report = OwnerSample {
+            width: 390.,
+            height: 844.,
+            ..Default::default()
+        };
+        report.safe_area.top = 47.;
+        report.safe_area.bottom = 34.;
+        let nodes = exact_snapshot_all(snap, &mut count);
+        let scroller = core::slice::from_raw_parts(nodes, count)
+            .iter()
+            .copied()
+            .find(|&id| (*exact_snapshot_node(snap, id)).flags & exact_scene::flag::SCROLLS != 0)
+            .expect("sheet scroll port");
+        let stale = ContentOwnerId {
+            generation: owner.generation.wrapping_add(1),
+            ..owner
+        };
+        assert_eq!(exact_session_update_owner(session, stale, &report), -1);
+        assert!(exact_session_take(session).is_null());
+        for (sample, expected) in [
+            (ptr::from_ref(&report), (47., 390., 763.)),
+            (ptr::null(), (0., 653., 385.)),
+        ] {
+            assert_eq!(exact_session_update_owner(session, owner, sample), 1);
+            let revision = exact_session_take(session);
+            assert!(!revision.is_null());
+            assert!(exact_snapshot_apply(snap, revision));
+            let h = *exact_revision_header(revision);
+            let mut terms = ScrollTerms::default();
+            terms.reach.bottom = -1.;
+            assert!(!exact_session_scroll_terms(
+                session,
+                h.revision - 1,
+                scroller,
+                &mut terms
+            ));
+            assert!(!exact_session_scroll_terms(
+                session, h.revision, modal.node, &mut terms
+            ));
+            assert_eq!(terms.reach.bottom, -1.);
+            assert!(exact_session_scroll_terms(
+                session, h.revision, scroller, &mut terms
+            ));
+            assert_eq!(terms.reach.bottom, if sample.is_null() { 0. } else { 34. });
+            assert_eq!(terms.overlap.bottom, 0.);
+            assert!(exact_session_acknowledge(
+                session,
+                &Acknowledgement::new(h.session, h.revision, h.generation)
+            ));
+            exact_revision_release(revision);
+            let sheet = *exact_snapshot_node(snap, modal.node);
+            assert_eq!((sheet.y, sheet.width, sheet.height), expected);
+            assert_eq!(exact_session_update_owner(session, owner, sample), 0);
+            assert!(exact_session_take(session).is_null());
+        }
         // Invalid bounds return -1 (refused, P13).
         assert_eq!(
             exact_session_set_modal_bounds(session, modal.modal_group, -1.0, 385.0),

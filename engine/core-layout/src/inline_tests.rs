@@ -1296,7 +1296,7 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     // resolve `StyleValue::Math(1)` directly to `LengthValue::Percent(0.33333)`.
     fn fixed_percent(
         _id: u32,
-        _env: &exact_core::layout_seam::LayoutEnv,
+        _env: math::MathEnv<'_>,
         _signed: bool,
         _intern: &mut dyn FnMut(math::CalcValue) -> math::CalcId,
     ) -> Option<LengthValue> {

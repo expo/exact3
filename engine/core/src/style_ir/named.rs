@@ -42,14 +42,9 @@ fn ramp(sizes: &[f32; BODY_COUNT], body: f32) -> f32 {
 /// outside the range of a font size.
 pub fn size(id: u16, body: BodyFont) -> Option<f32> {
     let mut style = ComputedStyle::default();
-    let named = Start {
-        column: 0,
-        id,
-        shorthand: false,
-        own_leading: false,
-        body,
-    };
-    start(&mut style, named).ok()?;
+    FontColumn(0, Some(NAMED_STYLES))
+        .start(&mut style, (id, f32::MAX), false, false, body)
+        .ok()?;
     Some(style.text.size(style.font_size))
 }
 
@@ -64,6 +59,16 @@ fn id(text: &str) -> Option<u16> {
                 || !alias.is_empty() && name.eq_ignore_ascii_case(alias)
         })
         .map(|i| i as u16)
+}
+impl StyleValue {
+    pub fn named_font(self) -> Option<(u16, f32)> {
+        let (id, cap) = match self {
+            Self::NamedFont(id) => (id, f32::MAX),
+            Self::CappedFont(id, bits) => (id, f32::from_bits(bits)),
+            _ => return None,
+        };
+        (valid(id) && cap.is_finite() && cap > 0.).then_some((id, cap))
+    }
 }
 pub(super) fn valid(id: u16) -> bool {
     usize::from(id) < NAMES.len()
@@ -263,7 +268,7 @@ fn restyle(
 #[derive(Clone, Copy)]
 pub struct Start {
     column: u8,
-    id: u16,
+    font: (u16, f32),
     /// The box's font shorthand names the style: its weight and leading start there too.
     shorthand: bool,
     /// The box declares a line height of its own.
@@ -291,12 +296,12 @@ impl FontColumn {
     pub(super) fn heading(self) -> u16 {
         HEADING[usize::from(self.0)]
     }
-    /// Start `style` from the named style `id`. A session whose links hold no reader is
+    /// Start `style` from a named size and its cap. A session whose links hold no reader is
     /// one whose plan names no text style: a named size there is another plan's.
     pub(super) fn start(
         self,
         style: &mut ComputedStyle,
-        id: u16,
+        font: (u16, f32),
         shorthand: bool,
         own_leading: bool,
         body: BodyFont,
@@ -306,7 +311,7 @@ impl FontColumn {
             style,
             Start {
                 column: self.0,
-                id,
+                font,
                 shorthand,
                 own_leading,
                 body,
@@ -375,13 +380,13 @@ impl FontStart {
 fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
     let Start {
         column,
-        id,
+        font: (id, cap),
         shorthand,
         own_leading,
         body,
     } = named;
     let row = ROWS.get(usize::from(id)).ok_or(MalformedStyle)?;
-    style.set_font_points(ramp(&row.sizes, body.points()))?;
+    style.set_font_points(ramp(&row.sizes, body.points()).min(cap))?;
     style.inherits &= !2;
     let index = usize::from(column);
     if shorthand {
