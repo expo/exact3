@@ -626,6 +626,7 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [71, "Select and install implied description margins when a condition mounts a fixed tag (LLP 1190)."],
+  [7, "Use the shared region interval to select and check description margins on fixed siblings and their descendants (LLP 1190)."],
 ]
 
 [[piece]]

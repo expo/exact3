@@ -2,6 +2,12 @@
 // The first source includes the fragment, the second omits or replaces it.
 pub const CASES: &[(&str, &str, &str, &str)] = &[
     (
+        "descriptions-between",
+        include_str!("../../../core-plan/tests/fixtures/descriptions-between.contract"),
+        "dl:\n        dt:\n          text \"Day\" height=16\n        dd:",
+        "view role=\"status\":\n        text \"Day\" height=16\n        view:",
+    ),
+    (
         "descriptions",
         r#"component App:
   state shown = true

@@ -317,6 +317,16 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn descriptions_between_conditions_need_the_region_link() {
+    let source = include_str!("fixtures/descriptions-between.contract");
+    let p = compile(source);
+    assert!(admit(&p).unwrap().missing.is_empty());
+    assert!(exact_core_plan::needs_conditional_descriptions(&p));
+    let outside = compile(&source.replacen("      if shown:\n        view height=12\n", "", 1));
+    assert!(!exact_core_plan::needs_conditional_descriptions(&outside));
+}
+
+#[test]
 fn conditional_description_margins_need_a_fixed_tag_and_known_direction() {
     let source = r#"component App:
   state shown = true

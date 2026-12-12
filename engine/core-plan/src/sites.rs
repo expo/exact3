@@ -7,6 +7,20 @@ use crate::vocab::{NodeType, PropId};
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
+/// The region renderer also owns fixed siblings inside the shared interval
+/// and every descendant of those siblings.
+pub(super) fn in_region(
+    p: &Plan,
+    node: exact_plan::NodesRow,
+    span: Option<exact_core::keyed::schedule::Interval<NodesId>>,
+) -> bool {
+    let Some(span) = span else {
+        return node.arm.is_some();
+    };
+    core::iter::successors(Some(node), |n| n.parent.map(|id| p.node(id)))
+        .any(|n| n.arm.is_some() || span.contains(n.parent, n.order))
+}
+
 /// A site's enclosing node: its parent, else the parent of its arm's region.
 pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
     enclosing_row(p, &p.node(n))

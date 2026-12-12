@@ -911,6 +911,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     } else {
         Default::default()
     };
+    let mut region_span = None;
+    let mut in_region = |n| {
+        let span = region_span.get_or_insert_with(|| links.regions.and_then(|r| (r.interval)(p)));
+        sites::in_region(p, n, *span)
+    };
     for (i, n) in p.nodes.iter().enumerate() {
         if SELECT & BOUND_STYLE != 0
             && control_ancestors.contains(&(i as u32))
@@ -951,7 +956,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("layout.covered-header".into(), 1);
         }
         if SELECT & PROPERTY_WORDS != 0 {
-            tags::inspect::<SELECT>(p, &n, links.property_mask, &mut mapped);
+            tags::inspect::<SELECT>(p, &n, links.property_mask, &mut in_region, &mut mapped);
         }
         let key = ordinal("node", catalog::NODES, n.node_type.into());
         let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());

@@ -20,20 +20,20 @@ fn tag(b: &BindingsRow) -> bool {
 
 /// Whether a generated product needs the implied margins on a region mount.
 pub fn needs_conditional_descriptions(p: &Plan) -> bool {
+    let span = exact_core_regions::template::interval(p);
     p.nodes.iter().any(|n| {
-        n.arm.is_some()
-            && n.node_type == NodeType::View as u8
+        n.node_type == NodeType::View as u8
             && n.bindings
                 .iter()
                 .map(|id| p.binding(id))
                 .any(|b| tag(&b) && matches!(literal(p, &b), Some("dl" | "dd")))
+            && crate::sites::in_region(p, n, span)
     })
 }
 
 fn conditional_scope(p: &Plan, n: &NodesRow) -> bool {
-    if !n
-        .arm
-        .is_some_and(|a| p.region(p.arm(a).region).kind == RegionKind::When)
+    if n.arm
+        .is_some_and(|a| p.region(p.arm(a).region).kind != RegionKind::When)
     {
         return false;
     }
@@ -80,6 +80,7 @@ pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     n: &NodesRow,
     mask: u32,
+    in_region: &mut impl FnMut(NodesRow) -> bool,
     missing: &mut impl FnMut(String, usize),
 ) {
     for b in n.bindings.iter().map(|id| p.binding(id)).filter(tag) {
@@ -101,7 +102,7 @@ pub(super) fn inspect<const SELECT: u32>(
                 }
                 "dl" | "dd" => {
                     fixed.is_none()
-                        || n.arm.is_some()
+                        || in_region(*n)
                             && (SELECT & mask & crate::CONDITIONAL_DESCRIPTIONS == 0
                                 || !conditional_scope(p, n))
                         || word == "dd" && inline_start(p, n).is_none()

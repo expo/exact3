@@ -59,6 +59,69 @@ fn drain_scene(engine: &mut impl Engine, snapshot: &mut Snapshot) {
 }
 
 #[test]
+fn descriptions_between_conditions_keep_their_margins() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/descriptions-between.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/descriptions-between.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/descriptions-between.plan"
+    )))
+    .unwrap();
+    let mut product = CoreEngine::<
+        { WITH.data.is_some() },
+        { edits(&WITH) },
+        { routes(&WITH) },
+        { WITH.selection() },
+    >::product(&plan, 7, measured(), WITH)
+    .unwrap();
+    let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    product.open("/").unwrap();
+    full.open("/").unwrap();
+    let (mut actual, mut expected) = (Snapshot::default(), Snapshot::default());
+    for (turn, (index, y)) in [(2, 36.), (1, 24.), (2, 36.)].into_iter().enumerate() {
+        drain_scene(&mut product, &mut actual);
+        drain_scene(&mut full, &mut expected);
+        let frames = |s: &Snapshot| {
+            let root = s.item(s.tables().roots[0]).unwrap();
+            let dl = s.item(root.children[index]).unwrap();
+            (dl.node.y, s.item(dl.children[1]).unwrap().node.x)
+        };
+        assert_eq!(frames(&expected), (y, 40.));
+        assert_eq!(frames(&actual), frames(&expected));
+        assert_eq!(actual.tables(), expected.tables());
+        if turn == 2 {
+            break;
+        }
+        let node = *actual
+            .item(actual.tables().roots[0])
+            .unwrap()
+            .children
+            .last()
+            .unwrap();
+        assert_eq!(product.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(full.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(product.run(), Verdict::Accepted);
+        assert_eq!(full.run(), Verdict::Accepted);
+    }
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::CONDITIONAL_DESCRIPTIONS
+    );
+    let missing = WITH
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    for tag in ["dl", "dd"] {
+        assert_eq!(
+            missing.get(&format!("value.prop.semanticTag.{tag}")),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;
