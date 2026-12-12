@@ -398,6 +398,47 @@ struct WorldGamepadsTests {
     precondition(first.taps == [true, false] && second.taps == [true, false])
   }
 
+  @MainActor static func joinBeforeNextMove(releaseOnMiddle: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let middle = DispatchQueue(label: "middle")
+    let final = DispatchQueue(label: "final")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    let center = NotificationCenter()
+    let first = World()
+    let second = World()
+    let one = connect(first, center, [pad])
+    var two: WorldGamepads?
+    old.suspend()
+    middle.suspend()
+    let join: @MainActor @Sendable () -> Void = {
+      two = connect(second, center, [pad])
+      button.setValue(1)
+    }
+    let token = pad.observe(\.handlerQueue, options: [.prior]) { _, note in
+      if note.isPrior { MainActor.assumeIsolated { join() } }
+    }
+    pad.handlerQueue = middle
+    token.invalidate()
+    // The second view first learns about the middle queue when it ends.
+    if releaseOnMiddle { button.setValue(0) }
+    pad.handlerQueue = final
+    button.setValue(releaseOnMiddle ? 1 : 0)
+    for queue in [final, middle, old] {
+      if queue !== final { queue.resume() }
+      queue.sync {}
+      for _ in 0..<3 {
+        first.slots = 1
+        second.slots = 1
+        one.sample()
+        two!.sample()
+      }
+    }
+    let expected = releaseOnMiddle ? [true, false, true] : [true, false]
+    precondition(first.taps == expected && second.taps == expected)
+  }
+
   @MainActor static func delayedTakeover() {
     let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
@@ -1303,6 +1344,8 @@ struct WorldGamepadsTests {
     reclaimDuringMove(prior: true)
     reclaimDuringMove(prior: true, held: true)
     reclaimDuringMove(prior: false)
+    joinBeforeNextMove(releaseOnMiddle: true)
+    joinBeforeNextMove(releaseOnMiddle: false)
     delayedTakeover()
     changeDuringSubmission()
     overflow()

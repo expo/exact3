@@ -240,11 +240,10 @@ final class WorldGamepads {
             input.registration = Move(queue, destination, pad, input)
             return
           }
-          guard let old = change.oldValue, let input, let actual,
-            let stream = old.getSpecific(key: self.key)
-          else { return }
+          guard let old = change.oldValue, let input, let actual else { return }
           if change.isPrior {
-            input.checkRegistration(on: stream)
+            let stream = self.observe(old)
+            input.checkRegistration(on: stream, levels: actual)
             input.registration = nil
             let setter = Move(old, stream, pad, input)
             self.setters.add(setter)
@@ -362,12 +361,12 @@ final class WorldGamepads {
 
     // A listener installed inside a prior notification sees the old queue
     // at registration but misses the matching notification after the move.
-    fileprivate func checkRegistration(on stream: ButtonClock.Stream) {
+    fileprivate func checkRegistration(on stream: ButtonClock.Stream, levels: UInt32? = nil) {
       guard let registration, registration.stream !== stream else { return }
       self.registration = nil
       registration.at = max(registration.stream.last, ProcessInfo.processInfo.systemUptime)
       beginMove(registration, levels: captured)
-      finishMove(to: stream, levels: captured)
+      finishMove(to: stream, levels: levels ?? captured)
     }
 
     fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
