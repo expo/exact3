@@ -493,8 +493,7 @@ fn a_chain_of_three_runs_in_one_commit_each_with_its_own_names() {
 
 #[test]
 fn a_child_calls_its_own_action_in_a_row() {
-    // `type-unknown-command` before LLP 1089: the child's body was checked
-    // with the call a command.
+    // The parameter in `tap` hides the prop. Its callee still sees the row label.
     let src = &format!(
         "{ITEMS}{}",
         r#"component App
@@ -511,11 +510,11 @@ component Row
   state last = ""
   action count(by: number)
     taps = taps + by
-  action tap
-    count(2)
     last = label
+  action tap(label: number)
+    count(label)
   view
-    button press=tap testId=`row-${label}`
+    button press=tap(2) testId=`row-${label}`
       text `${label} ${taps} ${last}` testId=`text-${label}`
 "#
     );

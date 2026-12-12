@@ -103,15 +103,24 @@ pub(super) fn app_calls(plain: &CoreEngine, _: &Path) -> bool {
 pub(super) fn start_chosen(
     dir: &Path,
     app: &Path,
-    (hosts, verifier, faults, data, mode): Chosen,
+    (hosts, suite, faults, data, mode): Chosen<'_>,
     carrying: Carrying,
     calls: fn(&CoreEngine, &Path) -> bool,
 ) -> Result<Started, String> {
     begin_prepared(Some(app), dir, hosts, move |app| {
         let carriers = carrying.into();
-        let plan = prepare(app.expect("app session"), data, mode, &carriers)?;
+        let plan = match suite.and_then(SuitePlan::get) {
+            Some((plan, map)) => AppPlan::Ordinary(plan.clone(), map.clone()),
+            None => {
+                let plan = prepare(app.expect("app session"), data, mode, &carriers)?;
+                if let (Some(suite), AppPlan::Ordinary(plan, map)) = (suite, &plan) {
+                    suite.set((plan.clone(), map.clone())).ok();
+                }
+                plan
+            }
+        };
         Ok(move |begun, ready| {
-            start_process(begun, ready, verifier, faults, mode, carriers, plan, calls)
+            start_process(begun, ready, None, faults, mode, carriers, plan, calls)
         })
     })
 }
@@ -156,31 +165,28 @@ fn start_process(
     if let Err(why) = begun.prepare_dir() {
         return drop(ready.send(Err(why)));
     }
-    let needs_calls = calls(&engine, &app);
-    let plan_bytes = needs_calls.then(|| compiled.plan().encode());
-    drop(compiled);
-    if !needs_calls {
-        let _ = ready.send(Ok(()));
-        return begun.run(engine, Box::new(move || mode.engine(&app)), None);
-    }
-    let carried = if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
-        let plan_bytes = plan_bytes.expect("plan bytes for app.ts carrier");
-        match carried::inline_ibex_carrier(&app, plan_bytes, begun.tell.clone()) {
-            Ok(carrier) => carrier,
+    let carried = if !calls(&engine, &app) {
+        None
+    } else if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
+        match carried::inline_ibex_carrier(&app, compiled.plan().encode(), begun.tell.clone()) {
+            Ok(carrier) => Some(carrier),
             Err(why) => return drop(ready.send(Err(why))),
         }
     } else {
-        carry((carriers.process)(&app), begun.tell.clone())
+        Some(carry((carriers.process)(&app), begun.tell.clone()))
     };
+    drop(compiled);
     let _ = ready.send(Ok(()));
-    let make = move || mode.engine(&app);
-    begun.run(engine, Box::new(make), Some(carried))
+    begun.run(engine, Box::new(move || mode.engine(&app)), carried)
 }
 
-/// What a session starts with besides its app: hosts, verifier, test faults, data directory.
-type Chosen = (
+/// One test file shares only its ordinary compilation. Collections prepare their
+/// own storage and validate its location on each launch.
+pub(super) type SuitePlan = std::cell::OnceCell<(exact_plan::Plan, contract::SourceMap)>;
+
+type Chosen<'a> = (
     Hosts,
-    Option<Verifier>,
+    Option<&'a SuitePlan>,
     Option<test_faults::Faults>,
     Option<PathBuf>,
     CompileMode,

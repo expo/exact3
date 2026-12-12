@@ -154,23 +154,21 @@ fn length(expr: &Expr, have: Option<&Ty>, scope: &Scope, shapes: &Shapes) -> Len
     }
 }
 
-pub(super) fn fits(maximum: u32, expr: &Expr, have: &Ty, scope: &Scope, shapes: &Shapes) -> bool {
-    length(expr, Some(have), scope, shapes)
-        .max
-        .is_some_and(|bound| bound <= maximum)
-}
-
-pub(super) fn computed_write(
+pub(super) fn fits(
     maximum: u32,
     expr: &Expr,
     have: &Ty,
     scope: &Scope,
     shapes: &Shapes,
+    writer: bool,
 ) -> bool {
-    let computed = matches!(expr, Expr::Call(name, _, _)
-        if !shapes.fns.contains_key(name) && matches!(name.as_str(),
-            "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "sortBy"));
-    computed && length(expr, Some(have), scope, shapes).min <= maximum
+    let len = length(expr, Some(have), scope, shapes);
+    len.max.is_some_and(|bound| bound <= maximum)
+        || writer
+            && len.min <= maximum
+            && matches!(expr, Expr::Call(name, _, _)
+            if !shapes.fns.contains_key(name) && matches!(name.as_str(),
+                "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "sortBy"))
 }
 
 impl Ty {

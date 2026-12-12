@@ -734,10 +734,6 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     }
     guard let captured = s.nativeTarget(id) else { return false }
     host.nativeInput(captured, .activate)
-    if let part, part.part == 4 {
-      close(part.owner)
-      return true
-    }
     if let i = invocation {
       switch i.command {
       case 1, 4: show(i.target, invoker: id)

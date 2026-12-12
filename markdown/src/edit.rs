@@ -7,7 +7,7 @@
 use crate::block::{self, BlockKind, B};
 use crate::inline::Construct;
 use crate::offsets::Offsets;
-use crate::style::analyze;
+use crate::style::analyze_selection;
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
 /// What a toolbar button, a shortcut or the Return key asks for.
@@ -198,7 +198,7 @@ fn code_span(content: &str, ticks: usize, padded: bool) -> (String, String) {
 }
 
 fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
-    let analysis = analyze(source, None);
+    let analysis = analyze_selection(source, &sel);
     // Match `selection()` for a collapsed caret so a caret on or after a nested
     // construct's closing delimiter resolves to the enclosing construct rather
     // than the finished inner one. Non-empty selections still match outer bounds
@@ -290,7 +290,7 @@ fn destination(target: &str) -> String {
 
 fn link(source: &str, sel: B, target: &str) -> Draft {
     let target = destination(target);
-    let analysis = analyze(source, None);
+    let analysis = analyze_selection(source, &sel);
     if let Some(c) = analysis
         .constructs
         .iter()
@@ -402,8 +402,8 @@ fn quote(source: &str, sel: B) -> Draft {
 }
 
 fn code_block(source: &str, sel: B) -> Draft {
-    let analysis = analyze(source, None);
-    let fenced = analysis.blocks.iter().filter(|b| {
+    let blocks = block::scan(source);
+    let fenced = blocks.iter().filter(|b| {
         b.kind == BlockKind::Fence && b.group.start <= sel.start && sel.end <= b.group.end
     });
     let mut reps: Vec<(B, String)> = fenced
@@ -695,7 +695,7 @@ fn newline(source: &str, mut sel: B) -> Draft {
     let lines = Lines { source };
     let line = lines.start(sel.start)..lines.end(sel.start);
     // Inside a fence a line is literal: Return keeps its indent and nothing else.
-    let analysis = analyze(source, None);
+    let analysis = analyze_selection(source, &sel);
     let coded = analysis.blocks.iter().any(|b| {
         matches!(b.kind, BlockKind::Code | BlockKind::Fence)
             && b.group.start <= sel.start

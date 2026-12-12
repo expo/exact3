@@ -1325,12 +1325,10 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 
 pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Checked<()> {
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
-        crate::routes::script(plan, page, census)?;
-        return Ok(());
+        return crate::routes::script(plan, page, census);
     }
     if census.development || transactional(plan) {
-        crate::mutation::script(plan, page, census, census.development, None)?;
-        return Ok(());
+        return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {
         return Err("resource routes or mutations".into());
@@ -1442,7 +1440,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             )
             .replace(
                 "reply.message||'',",
-                "reply.message?resources[entry.resource].source+': '+reply.message:'',",
+                "reply.message?resource.source+': '+reply.message:'',",
             );
     }
     if turned {
