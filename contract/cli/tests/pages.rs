@@ -280,11 +280,17 @@ fn plain_plans_keep_their_wire_image() {
     let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let plan = contract::compile_path(&hello).unwrap();
     assert!(plan.resource_pages.is_empty());
-    let bytes = plan.encode();
+    let mut bytes = plan.encode();
     assert_eq!(bytes.len(), 257);
+    // The kernel schema evolves independently of Format 7.
+    assert_eq!(
+        bytes[16..24],
+        exact_kernel_style::SCHEMA_DIGEST.to_le_bytes()
+    );
+    bytes[16..24].fill(0);
     assert_eq!(
         format!("{:x}", Sha256::digest(bytes)),
-        "7aadab3ed6e545cfe7a014e30a1d770828166459ed4bb776ed27ccb9b114d5e4"
+        "a01ef6b8e197cf09e7c18c4fb4eeb0fd31ae945f75f6f822dc84b0819338ca82"
     );
 }
 
