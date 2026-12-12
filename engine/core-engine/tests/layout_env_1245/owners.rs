@@ -740,7 +740,9 @@ component App
           column position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top, 0px)" padding-left="var(--exact-safe-area-inset-left, 0px)" padding-right="var(--exact-safe-area-inset-right, 0px)" padding-bottom="max(var(--exact-safe-area-inset-bottom, 0px), var(--exact-keyboard-inset-bottom, 0px))"
             column flex=1 position="relative" testId="bounds"
               column position="absolute" right=16 bottom=16 width=74 height=46 testId="badges"
-              column height="calc(200px - env(safe-area-inset-top) / 2)" testId="hero"
+          column position="absolute" height="calc(200px - env(safe-area-inset-top) / 2)" testId="hero"
+          column position="absolute" top=80 height=400 width=200 padding-top="var(--exact-safe-area-inset-top)"
+            column height=5 testId="mark"
 "#,
     );
     let mut sample = sample_at(466., 678.);
@@ -752,6 +754,7 @@ component App
     for (window, top, left, right, keys) in [
         (62., 106., 0., 84., 0.),
         (62., 47., 0., 84., 0.),
+        (62., 106., 0., 84., 0.),
         (32., 47., 84., 0., 280.),
         (32., 47., 84., 0., 0.),
     ] {
@@ -777,6 +780,10 @@ component App
             Verdict::Accepted | Verdict::Idle
         ));
         sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "mark").1,
+            (top - 80.).max(0.)
+        );
         let width = 466. - left - right;
         let height = 678. - top - keys.max(34.);
         assert_eq!(node_frame(&mut engine, &scene, "map"), (0., 0., 466., 678.));
@@ -792,5 +799,64 @@ component App
             node_frame(&mut engine, &scene, "hero").3,
             200. - window / 2.
         );
+    }
+}
+
+#[test]
+fn keyboard_and_all_four_local_edges_remain_independent() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main viewport-fit="cover" interactive-widget="overlays-content" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="absolute" inset=0 padding-top="calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))"
+            column height=1 testId="mark"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 62.;
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    for (top, right, bottom, left, keyboard) in [
+        (106., 7., 34., 4., 0.),
+        (106., 7., 34., 4., 280.),
+        (47., 7., 34., 4., 280.),
+        (47., 0., 34., 4., 280.),
+        (47., 0., 0., 4., 280.),
+        (47., 0., 0., 84., 280.),
+        (0., 0., 0., 84., 0.),
+        (106., 7., 34., 4., 0.),
+    ] {
+        sample.keyboard_height = keyboard;
+        assert!(matches!(
+            engine.resize_with_sample(sample),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let report = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 1,
+            safe_area: SafeAreaInsets {
+                top,
+                right,
+                bottom,
+                left,
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(owner, Some(report)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let expected = 62. + top + 2. * right + 3. * bottom + 4. * left + keyboard.max(1.);
+        assert_eq!(node_frame(&mut engine, &scene, "mark").1, expected);
     }
 }

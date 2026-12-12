@@ -1449,10 +1449,19 @@ fn local_inset_owners_accept_typed_fallbacks() {
     for token in [
         "var(--exact-safe-area-inset-top, 1px)",
         "var(--exact-keyboard-inset-bottom, 0px)",
-        "--exact-keyboard-inset-bottom:env(keyboard-inset-height)",
+        "--exact-keyboard-inset-bottom:env(keyboard-inset-height,0px)",
     ] {
         assert!(html.contains(token), "{token} missing in {html}");
     }
+}
+
+#[test]
+fn local_inset_owners_preserve_mixed_geometry() {
+    let value = "calc(env(safe-area-inset-top) + var(--exact-safe-area-inset-top, 9px) + var(--exact-safe-area-inset-right) * 2 + var(--exact-safe-area-inset-bottom) * 3 + var(--exact-safe-area-inset-left) * 4 + max(1px, var(--exact-keyboard-inset-bottom, 7px)))";
+    let source = fixture_start() + &format!("      box height=\"{value}\"\n");
+    let (dir, result) = publish(&source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(html(dir.path()).contains(value));
 }
 
 #[test]
@@ -1460,6 +1469,8 @@ fn local_inset_owners_refuse_untyped_or_unknown_fallbacks() {
     for value in [
         "var(--exact-safe-area-inset-left, nonsense)",
         "var(--exact-keyboard-inset-bottom, var(--exact-missing))",
+        "var(--exact-keyboard-inset-bottom, 0px 4px)",
+        "(var(--exact-keyboard-inset-bottom, 0px))",
     ] {
         let source = fixture_start() + &format!("      box height=\"{value}\"\n");
         let (dir, result) = publish(&source, false);
