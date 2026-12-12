@@ -380,4 +380,35 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
             .unwrap_or_else(|| panic!("{cmd} finding must carry a source range: {finding:?}"));
         assert_eq!(range.line, 3, "{cmd}: {range:?}");
     }
+
+    // `exact check ios` also refuses UIKit-unpresented styles that core-plan admits, with source ranges.
+    let uikit_unpresented: &[(&str, &[u8])] = &[(
+        "app.contract",
+        b"component App:\n  view:\n    column corner-shape=\"-exact-continuous\"\n",
+    )];
+    let (ios_checked, _) = run("exact check ios app.contract", uikit_unpresented);
+    assert_eq!(
+        ios_checked.verdict,
+        Verdict::Findings,
+        "exact check ios must refuse corner-shape: {ios_checked:?}"
+    );
+    let corner = ios_checked
+        .findings
+        .iter()
+        .find(|f| f.actual.as_deref() == Some("style.corner_shape"))
+        .unwrap_or_else(|| {
+            panic!(
+                "exact check ios missing style.corner_shape: {:?}",
+                ios_checked.findings
+            )
+        });
+    assert!(
+        corner.message.contains("UIKit cannot present") && corner.message.contains("corner_shape"),
+        "{corner:?}"
+    );
+    let corner_range = corner
+        .range
+        .as_ref()
+        .unwrap_or_else(|| panic!("style.corner_shape must carry a source range: {corner:?}"));
+    assert_eq!(corner_range.line, 3, "{corner_range:?}");
 }
