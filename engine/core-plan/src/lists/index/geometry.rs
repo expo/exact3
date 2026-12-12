@@ -305,42 +305,17 @@ impl SizeIndex {
         self.ends = Ends::default();
     }
 
-    /// Append one unique key in O(log N) without rebuilding membership.
-    #[allow(
-        dead_code,
-        reason = "the incremental core includes this file and calls it"
-    )]
+    /// Append one unique key without rebuilding membership.
     pub fn push_back(&mut self, key: Rc<str>) -> Result<(), IndexError> {
-        if self.positions.contains_key(&*key) {
-            return Err(IndexError::DuplicateKey(key.to_string()));
-        }
-        let generation = next_generation(self.next_generation)?;
-        let row = RowHeight {
-            height: self.estimate,
-            generation,
-            measured_epoch: None,
-        };
-        if self.tree.head + self.tree.len == self.tree.base {
-            self.note_whole();
-        }
-        self.tree.push_back(row)?;
-        let stored = self.len().wrapping_add(self.ends.origin);
-        self.positions.insert(key.clone(), stored);
-        self.ends.suffix_order.push(key);
-        self.ends.suffix_rows.push(row);
-        self.next_generation = generation;
-        if let Some(journal) = &mut self.journal {
-            journal.undo.push(Undo::PushBack);
-        }
-        Ok(())
+        self.push(key, false)
     }
 
-    /// Prepend one unique key in O(log N) without rebuilding membership or renumbering.
-    #[allow(
-        dead_code,
-        reason = "the incremental core includes this file and calls it"
-    )]
+    /// Prepend one unique key without renumbering.
     pub fn push_front(&mut self, key: Rc<str>) -> Result<(), IndexError> {
+        self.push(key, true)
+    }
+
+    fn push(&mut self, key: Rc<str>, front: bool) -> Result<(), IndexError> {
         if self.positions.contains_key(&*key) {
             return Err(IndexError::DuplicateKey(key.to_string()));
         }
@@ -350,18 +325,23 @@ impl SizeIndex {
             generation,
             measured_epoch: None,
         };
-        if self.tree.head == 0 {
-            self.note_whole();
-        }
-        self.tree.push_front(row)?;
-        let origin = self.ends.origin.wrapping_sub(1);
-        self.ends.origin = origin;
-        self.positions.insert(key.clone(), origin);
-        self.ends.prefix_order.push(key);
-        self.ends.prefix_rows.push(row);
+        self.tree.push(row, front, self.journal.as_deref_mut())?;
+        let undo = if front {
+            self.ends.origin = self.ends.origin.wrapping_sub(1);
+            self.positions.insert(key.clone(), self.ends.origin);
+            self.ends.prefix_order.push(key);
+            self.ends.prefix_rows.push(row);
+            Undo::PushFront
+        } else {
+            let stored = self.len().wrapping_add(self.ends.origin);
+            self.positions.insert(key.clone(), stored);
+            self.ends.suffix_order.push(key);
+            self.ends.suffix_rows.push(row);
+            Undo::PushBack
+        };
         self.next_generation = generation;
         if let Some(journal) = &mut self.journal {
-            journal.undo.push(Undo::PushFront);
+            journal.undo.push(undo);
         }
         Ok(())
     }
@@ -1228,6 +1208,7 @@ enum Undo {
     PushFront,
     PopBack(Rc<str>, RowHeight),
     PopFront(Rc<str>, RowHeight),
+    Tree(Box<SumTree>),
     Whole(Box<SizeIndex>),
     Membership(Box<(Rc<[Rc<str>]>, Positions, Entries<RowHeight>, SumTree, Ends)>),
 }
@@ -1288,20 +1269,21 @@ impl SizeIndex {
                     self.tree.pop_front();
                 }
                 Undo::PopBack(key, row) => {
-                    self.tree.push_back(row).expect("restored row fits");
+                    self.tree.push(row, false, None).expect("restored row fits");
                     let stored = self.len().wrapping_add(self.ends.origin);
                     self.positions.insert(key.clone(), stored);
                     self.ends.suffix_order.push(key);
                     self.ends.suffix_rows.push(row);
                 }
                 Undo::PopFront(key, row) => {
-                    self.tree.push_front(row).expect("restored row fits");
+                    self.tree.push(row, true, None).expect("restored row fits");
                     let origin = self.ends.origin.wrapping_sub(1);
                     self.ends.origin = origin;
                     self.positions.insert(key.clone(), origin);
                     self.ends.prefix_order.push(key);
                     self.ends.prefix_rows.push(row);
                 }
+                Undo::Tree(tree) => self.tree = *tree,
                 Undo::Whole(whole) => *self = *whole,
                 Undo::Membership(old) => {
                     (self.order, self.positions, self.rows, self.tree, self.ends) = *old
@@ -1339,3 +1321,19 @@ impl SizeIndex {
 }
 
 include!("sum_tree.rs");
+
+#[test]
+fn growing_either_end_keeps_the_membership_in_place() {
+    let mut index = SizeIndex::new(44.).unwrap();
+    let key = Rc::from("old");
+    index.replace_keys(vec![Rc::clone(&key)]).unwrap();
+    let before = index.fingerprint();
+    let owners = Rc::strong_count(&key);
+    for push in [SizeIndex::push_back, SizeIndex::push_front] {
+        index.arm();
+        push(&mut index, Rc::from("new")).unwrap();
+        assert_eq!(Rc::strong_count(&key), owners);
+        index.rollback();
+        assert_eq!(index.fingerprint(), before);
+    }
+}
