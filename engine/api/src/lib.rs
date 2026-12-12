@@ -791,7 +791,8 @@ mod drawing;
 pub use drawing::*;
 mod viewport;
 pub use viewport::{
-    EnvViewport, LayoutEnv, LayoutRegions, SegmentRect, ViewportFold, ViewportSample,
+    ContentOwnerId, EnvViewport, LayoutEnv, LayoutRegions, OwnerSample, ScrollTerms, SegmentRect,
+    ViewportFold, ViewportSample,
 };
 
 /// The host's safe area, in points. The default is zero on all four edges.

@@ -20,6 +20,7 @@ mod enums;
 mod expr;
 mod json;
 mod keyframes;
+mod layout_step;
 mod media_session;
 mod midi;
 mod migration;

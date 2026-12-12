@@ -911,6 +911,11 @@ A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
+A read of `prefersReducedMotion: bool` follows the browser’s
+`(prefers-reduced-motion: reduce)` media query. Contract’s
+`when env.reducedMotion` reads the same preference. Changing it updates
+mounted consumers. A page with no read installs no preference listener.
+
 The baked posture and segment counts are `continuous`, 1 and 1. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
@@ -1050,6 +1055,22 @@ changed declaration receives zero style assignments. Refused and dropped turns
 write zero. A frame, scroll, resize or browser inset change evaluates zero
 bound lengths and makes zero style assignments. On a turn that changes a
 binding input the retained evaluator can visit each length that reads it.
+
+## Repeating tiles
+
+An SVG `pattern` repeats a single drawing. Bind `x` and `y` to the pan offset
+and bind `width` and `height` to the tile spacing. With
+`patternUnits="userSpaceOnUse"`, these lengths use the SVG’s coordinate system.
+A ruler and its rows can share the same pattern by using the same `fill` URL.
+
+```text
+svg width="100%" height=48:
+  defs:
+    pattern id="ticks" x=origin width=spacing height=8 patternUnits="userSpaceOnUse":
+      rect width=1 height=8 fill="#ffffff"
+  rect width="100%" height=8 fill="url(#ticks)"
+  rect y=16 width="100%" height=8 fill="url(#ticks)"
+```
 
 ## Box shadows
 

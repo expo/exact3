@@ -358,7 +358,7 @@ final class SessionView: UIView {
   deinit { dispose() }
   var contentRect: CGRect {
     #if VIEWPORT
-      if viewportCover { return bounds }
+      if viewportCover || usesOwnerViewport(self) { return bounds }
     #endif
     #if NAV_CHROME
       if let rect = nativeContentRect { return rect }
@@ -665,3 +665,4 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}
 @inline(__always) private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func closeIbexCarrierHost<T: UIView>(_: T) {}
+@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }

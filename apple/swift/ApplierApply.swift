@@ -589,6 +589,7 @@ extension SessionView {
     #if VIEWPORT
       fitViewport(cover: cover)
     #endif
+    refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
     updateDocumentTitle(
       whole: whole, rootsChanged: rootsChanged, reordered: reordered, revision: revision)
@@ -904,7 +905,8 @@ extension SessionView {
     #if NAVIGATION
       func entryPlacement(_ node: UInt32) {
         guard let entry = entryByNode[node], let c = controllers[entry.visit] else { return }
-        let rect = entryContent(entry)
+        // The reported root already carries the controller's offset.
+        let rect: CGRect = acceptsOwner(self, entry.route) ? .zero : entryContent(entry)
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
@@ -1162,10 +1164,14 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
   nil
 }
 @inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) func boxShadowLayerHook<T: UIView>(_: T, _: UInt32) -> CALayer? { nil }
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 @inline(__always) private func applyTransformOnlyHook<T: UIView>(
   _: T, _: SceneRevision, _: UInt64, _: Bool
 ) -> Bool { false }
 @inline(__always) private func applyTransformDeltaHook<T: UIView>(_: T, _: SceneRevision) {}
 @inline(__always) private func syncTransformHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func retireTransformHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func refreshFitDetents<T: UIView>(_: T, _: [UInt32]) {}
