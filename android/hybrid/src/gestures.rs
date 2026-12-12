@@ -790,7 +790,7 @@ component App
             let g = item.node.generation;
             for &cid in &item.children {
                 stack.push(cid);
-                if let Some((_, txt)) = session.snapshot().row::<crate::Text>(cid) {
+                if let Some((_, txt)) = session.snapshot().row::<exact_scene::Text>(cid) {
                     if txt.starts_with("Swipes:") {
                         swipe_node = Some((id, g));
                     } else if txt.starts_with("Detent:") {

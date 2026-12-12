@@ -2,7 +2,7 @@
 //! and lossless UTF-16 JNI decoding (`LLP 1246.000`).
 
 #[cfg(exact_native)]
-use crate::rgba_to_argb;
+use crate::delta::rgba_to_argb;
 use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside

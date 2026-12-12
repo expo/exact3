@@ -81,6 +81,12 @@ extension FrameObserver {
         ticks = 0
         return true
       }
+      // Drive the next operation only after UIKit hands control back to the new top.
+      if walkNext > 0, CACurrentMediaTime() - walkStart < 3,
+        h.navigation.values.contains(where: { $0.transitionCoordinator?.isAnimated == true })
+      {
+        return true
+      }
       if steps.contains(where: { $0["focus"] != nil }) {
         if walkKeyboard == nil { walkKeyboard = WalkKeyboard() }
         if walk.count > 0 && CACurrentMediaTime() - walkStart < 0.5 { return true }

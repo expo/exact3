@@ -170,6 +170,8 @@ grow = [
   [82, "Project native range parts and update the fill on input and model writes."],
   [8, "Expire pending world mounts and commands with their canvas."],
   [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
+  [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
+  [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
 ]
 
 [[piece]]
@@ -450,6 +452,8 @@ grow = [
   [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
   [11, "Publish standalone native view targets and expose their UIKit subtrees (LLP 1245.000 S3)."],
   [4, "Select native view accessibility by the mounted host type (LLP 1245.000 S3)."],
+  [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
+  [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
   [16, "Share standalone collection selection with the iOS source check."],
 ]
 
