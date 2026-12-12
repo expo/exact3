@@ -139,9 +139,7 @@ fn breadth(word: &str) -> Option<Breadth> {
 
 pub const LINK: super::GridLink = super::GridLink {
     configure,
-    columns: |p, b| {
-        exact_core_plan::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len()))
-    },
+    columns: |p, b| super::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
 };
 
 pub const TERMINAL_LINK: super::GridLink = super::GridLink {
@@ -160,7 +158,7 @@ fn configure_with(
     let rows = plan
         .bindings
         .iter()
-        .flat_map(|b| exact_core_plan::grid_templates::<true>(plan, &b))
+        .flat_map(|b| super::grid_templates::<true>(plan, &b))
         .map(|(id, word)| {
             let tracks = tracks(word).ok_or("unsupported grid-template-columns value")?;
             Ok((id, tracks))
