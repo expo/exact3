@@ -1,4 +1,5 @@
 import { demangle } from '../build-ledger.mjs';
+import { qualityRecord } from '../../starter/3d/page.mjs';
 import { assertOneCallDriver } from './devices.mjs';
 import { descriptionGuard, importsAt, missingRowGuard, recordGuard, subscriberGuard, textAssetGuard } from './build-guards.mjs';
 import assert from 'node:assert/strict';
@@ -490,6 +491,7 @@ const ALLOWANCES = {
   "greybox-stable": [40960, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"],
   "plant-life-contract-web-nightly": [72704, "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
   "plant-life-contract-web-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
+  "starter-3d-low-stable": [28672, "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps."],
   "starter-3d-stable": [36864, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
   "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
   "vector-swarm-contract-web-stable": [80896, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
@@ -499,6 +501,10 @@ async function recordedPages() {
   const records = JSON.parse(await readFile('game/web/bytes-recorded.json', 'utf8')), pages = [];
   for (const name of Object.keys(games)) {
     const page = await selectGame(['--game', name]); pages.push(page);
+    if (name === 'starter-3d') {
+      const other = process.env.EXACT_3D_QUALITY === 'low' ? 'high' : 'low';
+      pages.push({ ...page, record: qualityRecord(name, other) });
+    }
     if (page.check?.instrument) pages.push(await selectGame(['--game', name, '--check', '--store']));
   }
   const rows = pages.flatMap(page => ['nightly', 'stable'].map(kind => {
@@ -537,6 +543,13 @@ function tierBoundaries(assertRecorded) {
 }
 
 describe('game selection and allowances', () => {
+  test('a renamed 3D game keeps a separate record for each quality and toolchain', () => {
+    const page = quality => ({ name: 'courtyard', record: qualityRecord('courtyard', quality) });
+    for (const kind of ['nightly', 'stable']) {
+      assert.equal(recordKindFor(page('high'), kind), `courtyard-${kind}`);
+      assert.equal(recordKindFor(page('low'), kind), `courtyard-low-${kind}`);
+    }
+  });
   test('every row over its tier states the allowance the table holds, and no other row states one', async () => {
     const { records, rows } = await recordedPages();
     assert.deepEqual(allowancesHeld(records, rows, ALLOWANCES), []);

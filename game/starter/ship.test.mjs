@@ -17,6 +17,22 @@ const read = (...path) => readFileSync(join(...path), 'utf8'), status = () => gi
 const root = scratch('ship'), state = stateOf(), commands = { ...BODIES, ship }, { commit } = state(ENGINE);
 afterAll(root.remove);
 
+test.serial('a 3D copy takes the stable allowance for each quality', async () => {
+  const starter = (await import('./3d/page.mjs')).default;
+  const records = JSON.parse(read(ENGINE, 'game/web/bytes-recorded.json'));
+  const before = process.env.EXACT_3D_QUALITY;
+  try {
+    for (const [quality, key] of [['high', 'starter-3d-stable'], ['low', 'starter-3d-low-stable']]) {
+      process.env.EXACT_3D_QUALITY = quality;
+      const expected = records[key].tierAllowance;
+      assert.deepEqual(await stableAllowance(ENGINE, starter.tier), ['--record-allowance', String(expected.bytes), expected.for]);
+    }
+  } finally {
+    if (before === undefined) delete process.env.EXACT_3D_QUALITY;
+    else process.env.EXACT_3D_QUALITY = before;
+  }
+});
+
 describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ships with no file edited', () => {
   for (const kind of readdirSync(import.meta.dir).filter(kind => existsSync(join(import.meta.dir, kind, 'page.mjs'))).sort()) {
     const starter = join(import.meta.dir, kind);
@@ -25,13 +41,13 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
       const before = status(), [skiff, heron] = ['skiff', 'night-heron'].map(name => scaffold({ engine: ENGINE, dir: join(root.dir, kind, name), kind, state }).dir);
       // A toolchain the environment names is not built in place of the pinned nightly.
       await main(['--dir', skiff, 'ship'], { state, commands, env: { ...process.env, EXACT_GAME_WEB_TOOLCHAIN: 'stable' } });
-      const records = JSON.parse(read(skiff, 'page-records.json')), allowed = await stableAllowance(ENGINE, (await import(join(starter, 'page.mjs'))).default.tier);
-      assert.deepEqual(Object.keys(records).sort(), ['skiff-nightly', 'skiff-stable']);
-      if (allowed.length) {
-        assert.deepEqual([String(records['skiff-stable'].tierAllowance.bytes), records['skiff-stable'].tierAllowance.for], allowed.slice(1), 'a first stable record takes what the engine allows the starter');
-      } else {
-        assert.equal(records['skiff-stable'].tierAllowance, undefined, 'a starter whose stable build fits its tier takes no allowance');
-      }
+      const records = JSON.parse(read(skiff, 'page-records.json'));
+      const suffix = kind === '3d' && process.env.EXACT_3D_QUALITY === 'low' ? '-low' : '';
+      const name = `skiff${suffix}`;
+      assert.deepEqual(Object.keys(records).sort(), [`${name}-nightly`, `${name}-stable`]);
+      const source = (await import(join(starter, 'page.mjs'))).default;
+      const expected = JSON.parse(read(ENGINE, 'game/web/bytes-recorded.json'))[`${source.name}${suffix}-stable`];
+      assert.deepEqual(records[`${name}-stable`].tierAllowance, expected.tierAllowance);
       assert(existsSync(join(skiff, 'web/dist/index.html')), 'the directory to publish holds the page');
       await main(['--dir', skiff, 'ship'], { state, commands });
       assert.deepEqual(JSON.parse(read(skiff, 'page-records.json')), records, 'a second delivery is held to the first record and records nothing');

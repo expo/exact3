@@ -1,13 +1,18 @@
-/** The page: a sunlit 3D courtyard with shadows, AO, bloom and lighting presets. */
+/** A smaller build needs its own byte records, including in a renamed copy. */
+export function qualityRecord(name, quality) {
+  if (quality === 'low') return { nightly: `${name}-low-nightly`, stable: `${name}-low-stable` };
+}
+
 export default {
   name: 'starter-3d',
   package: 'exact-game-starter-3d',
   title: 'Starter 3D',
   tier: 'capabilities',
+  get record() { return qualityRecord(this.name, process.env.EXACT_3D_QUALITY); },
   html: 'web/index.html',
   // The seed a page's world starts from: `SEED` in src/lib.rs, which the build holds this to.
   seed: 1,
-  shaders: 'lit 3D solids with shadows and GPU surface effects, plus AO, grade, bloom, tone map and vignette in fixture.wasm',
+  shaders: 'lit 3D solids with shadows and GPU surface effects, grade, filmic tone map and vignette in fixture.wasm',
   start: options => ({ paused: !!options.paused, stride: options.stride ?? 8 }),
   keys: {
     ArrowLeft: 'left', KeyA: 'left',
@@ -21,6 +26,8 @@ export default {
     nightly: ['Args', 'Atmosphere', 'Entity', 'Environment', 'Fill', 'Grade', 'Lamp', 'Pose', 'Quat', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Vignette'],
     stable: ['Args', 'Atmosphere', 'Entity', 'Environment', 'Fill', 'Grade', 'Lamp', 'Mood', 'Pose', 'Quat', 'SkyMood', 'Solid', 'Spot', 'ToneMap', 'Vec3', 'Vignette', 'WorldPose'],
   },
-  // Stable keeps what the engine's crates link and nightly's rebuilt library drops: slice sorts, and floats formatted in panic messages.
-  allowances: { stable: { sort: 16_384, float: 18_787 } },
+  // The low build's first reading uses Rust 1.100.1's prebuilt sorts and float formatters.
+  allowances: { stable: process.env.EXACT_3D_QUALITY === 'low'
+    ? { sort: 4_091, float: 18_893 }
+    : { sort: 16_384, float: 18_787 } },
 };

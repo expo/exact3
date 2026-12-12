@@ -6,7 +6,9 @@ use exact_game_scenario::{
     Condition, ConditionValue, Expect, JournalRange, Pin, PlayerStart, Scenario, Start, Step,
     ViewStart,
 };
-use exact_game_starter_3d::{Args, Mood, Rover, SkyMood, TheGame, GLIDE, IDENTITY, SEED};
+use exact_game_starter_3d::{
+    Args, Courtyard, Mood, Rover, SkyMood, TheGame, GLIDE, IDENTITY, SEED,
+};
 
 /// Arguments whose stride the explorer takes six ticks to cover.
 const FAR: Args = Args {
@@ -118,7 +120,82 @@ fn a_press_sends_the_explorer_one_stride() {
 
 #[test]
 fn the_drive_plays_to_its_pins() {
-    drive().run::<TheGame>().assert();
+    drive().run::<Courtyard<false>>().assert();
+    drive().run::<Courtyard<true>>().assert();
+}
+
+#[test]
+fn low_power_keeps_the_courtyard_and_grade_with_fewer_passes() {
+    use exact_game_core::{Settings, Size, View, ViewId};
+    use exact_game_render_core::{LookReport, RenderCounters};
+    use exact_game_web::{Capabilities, WebGame};
+    use exact_gpu_device::{Command, Format, Handle, PresentTarget};
+
+    fn frame<G: WebGame<Args = Args>>() -> (LookReport, RenderCounters, Vec<u32>, usize) {
+        let mut sim = Sim::new::<G>(Args::default(), SEED, IDENTITY).unwrap();
+        let mut renderer = G::renderer(Capabilities(0), 1, 1);
+        G::producers(&mut renderer);
+        let size = Size {
+            width: 960.0,
+            height: 540.0,
+        };
+        let mut view = View::new(ViewId(0), size, 1.0).lit();
+        renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+        let target = PresentTarget::SharedTexture(Handle::new(1, 1));
+        let frame = renderer.frame(&sim, &view, 1.0, target);
+        let mut textures = 0;
+        let mut shadows = Vec::new();
+        for command in &frame.commands {
+            if let Command::CreateTexture(_, d) = command {
+                textures += 1;
+                // Only the sun maps are square depth targets in this landscape view.
+                if d.format == Format::Depth32Float && d.size.width == d.size.height {
+                    shadows.push(d.size.width);
+                }
+            }
+        }
+        let work = renderer.counters();
+        eprintln!(
+            "{shadows:?} shadows, {} passes, {} draws, {textures} textures",
+            work.passes, work.draws
+        );
+        (renderer.report(&sim, &view, 1.0), work, shadows, textures)
+    }
+
+    let ((high, full, high_maps, high_textures), (low, reduced, low_maps, low_textures)) =
+        match option_env!("EXACT_3D_QUALITY") {
+            Some("low") => (frame::<Courtyard<false>>(), frame::<TheGame>()),
+            _ => (frame::<TheGame>(), frame::<Courtyard<true>>()),
+        };
+    assert_eq!(high_maps, [1024; 3]);
+    assert_eq!(low_maps, [512; 2]);
+    let names = |report: &LookReport| report.effects.iter().map(|e| e.name).collect::<Vec<_>>();
+    assert_eq!(
+        names(&high),
+        [
+            "ambient-occlusion",
+            "contact-shadows",
+            "grade",
+            "bloom",
+            "tone-map",
+            "vignette"
+        ]
+    );
+    assert_eq!(names(&low), ["grade", "tone-map", "vignette"]);
+    assert!(!high.seen.is_empty());
+    assert_eq!(low.seen.len(), high.seen.len());
+    // Internal pose slots can change with the registered looks.
+    for (a, b) in low.seen.iter().zip(&high.seen) {
+        assert_eq!((&a.owner, &a.placed), (&b.owner, &b.placed));
+    }
+    assert_eq!(low.effects[0], high.effects[2]);
+    assert_eq!(low.effects[1..], high.effects[4..]);
+    // Seed the original full stack into the same budget the low-power frame must meet.
+    let fits = |work: RenderCounters, textures| work.passes <= 7 && textures <= 9;
+    assert!(!fits(full, high_textures));
+    assert!(fits(reduced, low_textures));
+    assert!(reduced.draws < full.draws);
+    assert!(low_textures < high_textures);
 }
 
 #[test]

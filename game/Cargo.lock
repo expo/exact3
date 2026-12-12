@@ -1553,6 +1553,7 @@ dependencies = [
  "exact-game-render-core",
  "exact-game-scenario",
  "exact-game-web",
+ "exact-gpu-device",
 ]
 
 [[package]]
