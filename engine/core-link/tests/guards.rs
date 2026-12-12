@@ -7,6 +7,8 @@ use exact_plan::Plan;
 const PANEL: &str = "display=(e.id == top(nav).id ? \"flex\" : \"none\")";
 const INCLUDES: &str = r#"display=(e.name.includes("home") ? "flex" : "none")"#;
 const STARTS_WITH: &str = r#"display=(e.name.startsWith("home") ? "flex" : "none")"#;
+const ENDS_WITH: &str = r#"display=(e.name.endsWith("home") ? "flex" : "none")"#;
+const UNSUPPORTED: &str = r#"display=(e.name.toLowerCase() == "home" ? "flex" : "none")"#;
 
 /// The fixture's page with `declaration` on each panel in place of [`PANEL`].
 fn page(declaration: &str) -> Plan {
@@ -53,7 +55,7 @@ fn a_panel_requires_a_supported_guard_and_closed_display_values() {
     let nested =
         "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"flex\"))";
     let seeds = [
-        STARTS_WITH,
+        UNSUPPORTED,
         "overflow-x=(e.id == top(nav).id ? \"hidden\" : \"visible\")",
     ];
     for seed in seeds {
@@ -83,7 +85,7 @@ fn a_panel_requires_a_supported_guard_and_closed_display_values() {
         }
     }
     assert_eq!(refused(&plain("flex", "none")), [""; 0]);
-    for admitted in [PANEL, nested, INCLUDES] {
+    for admitted in [PANEL, nested, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let plan = page(admitted);
         assert!(refused(&plan).is_empty(), "{admitted}");
         assert_eq!(
@@ -121,7 +123,7 @@ const WITHOUT: Links = Links {
 #[test]
 fn links_without_the_block_refuse_the_guard_by_its_keys() {
     let links = WITHOUT.in_column(StyleColumn::Web);
-    for guard in [PANEL, INCLUDES] {
+    for guard in [PANEL, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let admission = links
             .admit_linked::<true, { WITHOUT.selection() }>(&page(guard))
             .unwrap();
@@ -153,7 +155,7 @@ fn empty_panel_guards_require_the_selected_calls_on_kept_rows() {
         .unwrap()
         .missing;
     assert_eq!(missing.keys().collect::<Vec<_>>(), COMPUTED);
-    let unsupported = page(r#"display=(e.name.trim().endsWith("e") ? "none" : "flex")"#);
+    let unsupported = page(r#"display=(e.name.trim().toLowerCase() == "home" ? "none" : "flex")"#);
     assert_eq!(refused(&unsupported), COMPUTED);
 }
 
@@ -176,10 +178,12 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
         "exact_core_plan::baked::prepare_guarded".to_owned(),
         format!("_with::<{block}>()"),
     ];
-    for guard in [PANEL, INCLUDES] {
+    for guard in [PANEL, INCLUDES, STARTS_WITH, ENDS_WITH] {
         let links = exact_core_link::emit(&page(guard)).unwrap();
         assert_eq!(mask(&links) & block, block);
         assert_eq!(links.contains("calls::includes"), guard == INCLUDES);
+        assert_eq!(links.contains("calls::starts_with"), guard == STARTS_WITH);
+        assert_eq!(links.contains("calls::ends_with"), guard == ENDS_WITH);
         for name in &selected {
             assert!(links.contains(name), "{name}: {links}");
         }
@@ -236,14 +240,16 @@ fn a_product_shows_the_panel_its_route_selects() {
         .action(exact_plan::ActionsId(0), &[])
         .expect("the cart tab is selected");
     assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
-    let foreign = page(INCLUDES);
-    let refused = links.admit_linked::<false, SELECT>(&foreign).unwrap();
-    assert_eq!(
-        refused.missing.keys().collect::<Vec<_>>(),
-        ["evaluator.body-unlinked"]
-    );
+    for guard in [INCLUDES, STARTS_WITH, ENDS_WITH] {
+        let refused = links.admit_linked::<false, SELECT>(&page(guard)).unwrap();
+        assert_eq!(
+            refused.missing.keys().collect::<Vec<_>>(),
+            ["evaluator.body-unlinked"],
+            "{guard}"
+        );
+    }
     let unsupported = links
-        .admit_linked::<false, SELECT>(&page(STARTS_WITH))
+        .admit_linked::<false, SELECT>(&page(UNSUPPORTED))
         .unwrap();
     assert!(unsupported.missing.contains_key("style-binding.computed"));
     // The entry's own selection: these links, with both solvers, in an entry compiled

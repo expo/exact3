@@ -206,9 +206,15 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 }
 
 #[test]
+fn display_prefix_suffix_distinguishes_both_ends_of_the_same_string() {
+    check_display_swap(include_str!(
+        "../../core-plan/tests/fixtures/display-prefix-suffix.contract"
+    ));
+}
+
+#[test]
 fn display_includes_distinguishes_substrings_from_list_members() {
-    use exact_engine_api::Event;
-    let plan = contract::compile(
+    check_display_swap(
         r#"component App:
   state filter = "friends"
   state tags = ["friend", "work"]
@@ -220,8 +226,12 @@ fn display_includes_distinguishes_substrings_from_list_members() {
       view height=36 display=(tags.includes(filter) ? "flex" : "none")
       button "Toggle" press=toggle
 "#,
-    )
-    .unwrap();
+    );
+}
+
+fn check_display_swap(source: &str) {
+    use exact_engine_api::Event;
+    let plan = contract::compile(source).unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();

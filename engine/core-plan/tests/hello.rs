@@ -695,6 +695,26 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn display_prefix_suffix_requires_closed_keywords() {
+    let source = include_str!("fixtures/display-prefix-suffix.contract");
+    let plan = compile(source);
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(
+        exact_core_plan::guard_calls(&plan),
+        exact_core_plan::GUARD_CALLS
+    );
+    for value in [r#""grid""#, "name"] {
+        let seed = source.replace(r#""none""#, value);
+        let gaps = admit(&compile(&seed)).unwrap().missing;
+        assert_eq!(
+            gaps.get("style-binding.computed"),
+            Some(&2),
+            "{seed}: {gaps:?}"
+        );
+    }
+}
+
+#[test]
 fn display_includes_requires_supported_values_on_both_branches() {
     let source = r#"component App:
   state tags = ["work"]
@@ -837,7 +857,7 @@ fn display_empty_guards_require_closed_keywords() {
         source.replace(r#""none""#, r#""grid""#),
         source.replace(r#""none""#, "query"),
         source.replace(r#""none""#, "query.trim()"),
-        source.replace("isEmpty()", r#"endsWith("x")"#),
+        source.replace("isEmpty()", r#"toLowerCase() == "x""#),
     ] {
         let gaps = admit(&compile(&seed)).unwrap().missing;
         assert_eq!(
@@ -850,6 +870,7 @@ fn display_empty_guards_require_closed_keywords() {
         r#"query.trim() == """#,
         "query.isEmpty()",
         "query.trim().isEmpty()",
+        r#"query.trim().endsWith("x")"#,
     ] {
         let plan = compile(&source.replace("query.trim().isEmpty()", guard));
         assert_eq!(admit(&plan).unwrap().missing, Default::default(), "{guard}");
