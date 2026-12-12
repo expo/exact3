@@ -35,10 +35,23 @@ fn grid_binding(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
-pub fn has_grid_choices(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        grid_binding(&b) && crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_none()
-    })
+/// Static nodes hold their own bound choices. Regional nodes publish through
+/// the same mounted table that stores literal templates.
+pub fn grid_style_links(p: &Plan) -> (bool, bool) {
+    let (mut choices, mut mounted) = (false, false);
+    for node in p.nodes.iter() {
+        for b in node
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(grid_binding)
+        {
+            let literal = crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some();
+            choices |= !literal;
+            mounted |= literal || node.arm.is_some();
+        }
+    }
+    (choices, mounted)
 }
 
 /// Resolve IDs against the loaded plan. A product can receive the same words

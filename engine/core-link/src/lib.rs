@@ -958,18 +958,17 @@ fn style_entries(
     let mut metrics = BTreeSet::new();
     let mut styled = false;
     let mut borders = false;
-    let mut computed = false;
+    let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
+    let mut computed = grid_choices;
     let mut open_scalar = false;
     let mut paints = false;
     let mut bound_paint = false;
     let mut open_paint = false;
-    let mut baked = false;
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
     let guarded = exact_core_plan::guard_calls(p) != 0;
-    let grid_choices = exact_core_plan::has_grid_choices(p);
     for b in p.bindings.iter() {
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
@@ -983,8 +982,6 @@ fn style_entries(
                 templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
                 arms.insert(format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridColumns(id))),", b.id, b.written));
             }
-            computed |= grid_choices;
-            baked = true;
             styled = true;
             continue;
         }

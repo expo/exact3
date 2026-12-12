@@ -41,6 +41,30 @@ component App:
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
     (
+        "grid-choice-only",
+        "component App:\n  state wide = false\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"1fr 1fr\" : \"1fr\"):\n      view height=4\n",
+        "1fr 1fr",
+        "2fr 1fr",
+    ),
+    (
+        "grid-region",
+        r#"component App:
+  state shown = true
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    view:
+      if shown:
+        view display="grid" width=100 grid-template-columns=(wide ? "1fr 1fr" : "1fr"):
+          view height=4
+          view height=4
+      button "Move" press=toggle testId="apply"
+"#,
+        "!wide",
+        "wide",
+    ),
+    (
         "grid-columns",
         include_str!("../../../core-plan/tests/fixtures/grid-columns.contract"),
         "100px 60px",

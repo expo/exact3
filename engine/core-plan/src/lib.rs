@@ -306,7 +306,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_column_count, grid_template_id, grid_templates, has_grid_choices, measures_typography,
+    grid_column_count, grid_style_links, grid_template_id, grid_templates, measures_typography,
     needs_paint_order, style_operand, unread_rows, unread_style,
 };
 pub use translate::{linked_literal, names_text_style};
