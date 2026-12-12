@@ -716,6 +716,8 @@ grow = [
   [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
   [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
   [5, "Check the page aggregate before continuation and project rows only after the cursor advances (LLP 1262)."],
+  [91, "Check declared list bounds during native HTTP page projection and diagnose a refusal without expanding the reply again (LLP 1262)."],
+  [18, "Pass the live page chain's remaining nodes and string bytes to the module reply decoder (LLP 1262)."],
 ]
 
 [[piece]]
