@@ -157,6 +157,7 @@ grow = [
   [165, "Check continuous numeric styles and fixed translation and grid slots (LLP 1172.011)."],
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
+  [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
 ]
 
 [[piece]]
@@ -651,6 +652,10 @@ grow = [
   [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
   [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],
   [245, "Evaluate local inset expressions against mounted frames and query scroll clearance per revision (LLP 1245.000 S3)."],
+  [134, "Select the literal zero-minimum viewport proof for direct absolute children and check that their containing block stays fixed (LLP 1190)."],
+  [3, "Share the window inset check between admission and eager fallback for literal zero-percent horizontal padding."],
+  [-5, "Share the window axis and start policy between admission and eager fallback."],
+  [15, "Read a settled numeric literal derive for a virtual list row estimate and share literal decoding across window options (LLP 1190)."],
   [112, "Link both grid templates, retain their bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
 ]
 
@@ -1449,6 +1454,7 @@ grow = [
   [49, "Safe-area visibility subscriptions, per-axis grid limits and compact text measurement."],
   [45, "Read candidate document order and prepare instance retirements before commit."],
   [48, "Share mounted owner bounds with the transactional layout driver (LLP 1245.000 S3)."],
+  [12, "Check the viewport frame and fixed zero minima in the layout seam (LLP 1190)."],
   [-4, "Ask for the grid node’s column count without retaining a single template ID on each box (LLP 1190 C7)."],
 ]
 

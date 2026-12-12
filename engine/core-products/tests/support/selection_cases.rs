@@ -98,6 +98,12 @@ component App:
         "grid-column=(right ? 2 : 1)",
         "grid-column=(right ? 3 : 1)",
     ),
+    (
+        "viewport-minima",
+        "component App\n  view\n    view width=\"100%\" height=\"100%\" min-width=0 min-height=0\n      view position=\"absolute\" right=0 bottom=0 width=20 height=20\n",
+        " min-width=0 min-height=0",
+        "",
+    ),
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
     (
