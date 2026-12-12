@@ -1,7 +1,38 @@
-//! Canonical `#![no_std]` `#[repr(C)]` layout environment, foldable posture, and viewport sample
-//! records at the host-engine boundary (`LLP 1245.000` S1).
+//! Canonical `#![no_std]` `#[repr(C)]` layout environment, foldable posture, viewport sample and
+//! content owner records at the host-engine boundary (LLP 1245.000 S1 and S3).
 
 use super::{Engine, SafeAreaInsets, Verdict, Viewport};
+
+/// A mounted route root. A reused node number alone cannot identify an owner.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentOwnerId {
+    pub node: u32,
+    pub generation: u32,
+}
+
+/// The route controller's allocation and remaining safe area, in points.
+/// Exclude clearance already applied by the host from both measurements.
+/// Cover (1) leaves the band available for observations without insetting the
+/// root. Contain (0) lays the root inside all four edges.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OwnerSample {
+    pub width: f32,
+    pub height: f32,
+    pub safe_area: SafeAreaInsets,
+    pub cover: u32,
+}
+
+/// A scroll port's reach to the controller edges, remaining unsafe overlap,
+/// and keyboard occlusion measured from the extended port.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollTerms {
+    pub reach: SafeAreaInsets,
+    pub overlap: SafeAreaInsets,
+    pub keyboard: SafeAreaInsets,
+}
 
 /// One viewport segment in CSS points (preserving fractional widths such as `455.5`).
 #[repr(C)]

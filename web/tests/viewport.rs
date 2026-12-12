@@ -58,7 +58,14 @@ fn publish(
 fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
     let declarations = include_str!("fixtures/viewport/unprovided.contract");
     for field in exact_plan_analysis::viewport::FIELDS.iter().filter(|f| {
-        !["width", "height", "pointer", "accessibilityTextSize"].contains(f)
+        ![
+            "width",
+            "height",
+            "pointer",
+            "accessibilityTextSize",
+            "prefersReducedMotion",
+        ]
+        .contains(f)
             && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
     }) {
         let declaration = declarations
@@ -266,6 +273,7 @@ fn viewport_publication() {
     for name in [
         "presence",
         "style",
+        "motion",
         "data",
         "gated",
         "refused",

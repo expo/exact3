@@ -1,0 +1,37 @@
+use ExpectWord, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, barEdge, band, said from "./readouts.contract"
+
+// `vertical-bar` (LLP 1123 C12a): on the iPhone Duo UIKit may move a route's bars into a vertical bar at one side
+// (iOS 27.1). The route chooses `navigationVerticalBar` (`automatic` or `disabled`, UIKit's
+// `preferredVerticalBarBehavior`) and `navigationVerticalBarCompression` (`UINavigationItem.verticalBarCompressionBehavior`);
+// the edge that carries the bar is a fact (`chrome.verticalBarEdge`, D6), and the content root clears the bar on
+// whichever side it stands (D4).
+component VerticalBarScreen
+  props
+    routeKey: string
+  state disabled = false
+  state compression = "automatic"
+  resource root = exactGeometry("vertical-bar-root") as shape BoxGeometry
+  resource chain = exactNativeChain("vertical-bar-root") as shape OwnerChain
+  action toggle
+    disabled = not disabled
+  action compress(value: string)
+    compression = value
+  view
+    column navigationKey=routeKey navigationVerticalBar=(disabled ? "disabled" : "automatic") navigationVerticalBarCompression=compression id="vertical-bar-root" class=Route testId="vertical-bar-root"
+      header testId="vertical-bar-header"
+        text "Vertical bar" role="heading" aria-level=2
+        button press=compress(compression == "automatic" ? "prefers-bar-items" : compression == "prefers-bar-items" ? "prefers-tab-bar" : "automatic") testId="vertical-bar-compress"
+          text "Compression"
+      scroll flex=1 min-height=0 testId="vertical-bar-scroll"
+        column padding=16 gap=8
+          text "On the iPhone Duo the bars may stand in a vertical bar at one side. Turn it off and on, and change which compresses first, the bar's items or the tab bar. The content root clears the bar on whichever side it stands."
+          button press=toggle buttonStyle=(disabled ? "filled" : "tinted") aria-pressed=disabled align-self="flex-start" testId="vertical-bar-toggle"
+            text (disabled ? "Allow the vertical bar" : "Disable the vertical bar")
+          Reading(id="vertical-bar-behavior", label="Vertical bar", value=(disabled ? "disabled" : "automatic"))
+          Reading(id="vertical-bar-compression", label="Compression", value=compression)
+          Reading(id="vertical-bar-edge", label="Its edge", value=barEdge(root))
+          ExpectWord(id="vertical-bar-side", says="The bar's edge is the side the band is deeper on, unspecified with no vertical bar, or unavailable before iOS 27.1", got=barEdge(root), want=(barEdge(root) == "unavailable" ? "unavailable" : sideOf(band(chain, "left"), band(chain, "right"))))
+          ContentRoot(id="vertical-bar-root", name="vertical-bar")
+
+// The side a vertical bar deepens the band on, in a left-to-right layout
+fn sideOf(left: option<number>, right: option<number>): string = match left { case some(l) => match right { case some(r) => (r > l ? "trailing" : l > r ? "leading" : "unspecified"), case none => "unavailable" }, case none => "unavailable" }

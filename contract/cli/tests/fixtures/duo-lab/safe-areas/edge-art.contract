@@ -1,0 +1,33 @@
+use Box, Chain, Readout, frameOf, bottomEdge, ownerRaw, safeOf, insetsSaid, near, topOf, bottomOf, pt from "./facts.contract"
+
+// The `edge-art` screen (LLP 1123 C30, D3, D4, D13): artwork that reaches the edges under the chrome while content
+// stays clear. The route's background colour fills its whole allocation, under the bar and the home indicator, once,
+// as a controller's view paints it. A picture at the top takes the container region's top and sides
+// (`-exact-safe-area-ignore: container top left right`), so it reaches the allocation's top and sides, 200 points plus
+// the depth it took tall, and the text after it starts where the picture's 200 points end below the bar. A fill at
+// the bottom takes the bottom and sides the same way.
+
+component EdgeArtScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-art-probe") as shape Chain
+  resource probe = exactGeometry("sa-art-probe") as shape Box
+  resource hero = exactGeometry("sa-art-hero") as shape Box
+  resource body = exactGeometry("sa-art-body") as shape Box
+  resource foot = exactGeometry("sa-art-foot") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive allocation = frameOf(probe)
+  view
+    column navigationKey=routeKey position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-system-indigo" testId="screen-sa-edge-art"
+      header
+        text "Edge Art" role="heading" aria-level=1
+      column id="sa-art-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true testId="sa-art-probe"
+      image "assets/alpine-water.png" id="sa-art-hero" aria-label="Alpine water" height=200 object-fit="cover" -exact-safe-area-ignore="container top left right" testId="sa-art-hero"
+      column id="sa-art-body" flex=1 min-height=0 padding=16 gap=4 background-color="Canvas" testId="sa-art-body"
+        Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-art-raw")
+        Readout(label="The picture: top, left, width, height", value=`${pt(frameOf(hero).y)} ${pt(frameOf(hero).x)} ${pt(frameOf(hero).width)} ${pt(frameOf(hero).height)}`, expected=(native ? `0 0 ${pt(allocation.width)} ${pt(200 + topOf(raw))}` : "200 tall where CSS places it"), ok=(native ? near(frameOf(hero).y, 0) and near(frameOf(hero).x, 0) and near(frameOf(hero).width, allocation.width) and near(frameOf(hero).height, 200 + topOf(raw)) : near(frameOf(hero).height, 200)), testId="sa-art-hero")
+        Readout(label="The text's top", value=pt(frameOf(body).y), expected=(native ? `${pt(topOf(raw) + 200)}, below the bar and the picture's 200 points` : ""), ok=(native ? near(frameOf(body).y, topOf(raw) + 200) : true), testId="sa-art-body")
+        Readout(label="The fill at the foot: bottom, and what it observes", value=`${pt(bottomEdge(foot))}, ${pt(bottomOf(safeOf(foot)))}`, expected=(native ? `${pt(allocation.height)} and ${pt(bottomOf(raw))}` : ""), ok=(native ? near(bottomEdge(foot), allocation.height) and near(bottomOf(safeOf(foot)), bottomOf(raw)) : true), testId="sa-art-foot")
+        text "The indigo ground fills the whole screen, under the bars, and the picture reaches the screen's top and sides; this text stays clear of both." padding-top=8
+      column id="sa-art-foot" height=24 background-color="-exact-system-teal" -exact-safe-area-ignore="container bottom left right" aria-hidden=true testId="sa-art-foot"
