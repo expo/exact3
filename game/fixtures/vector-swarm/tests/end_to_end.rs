@@ -278,6 +278,10 @@ fn seeded_overlap_keeps_the_later_visible_drone_on_top() {
             overlay
                 .encode_frame(&sim, picture, [64, 64], 1, format, &mut frame)
                 .unwrap();
+            if step > 0 {
+                // Only the two uniforms and the snapshot change between draws.
+                assert_eq!(frame.bytes.len(), 2 * 16 + MAX_DRONES * 32);
+            }
             // The isolated overlay has no backdrop pass.
             for command in &mut frame.commands {
                 if let Command::BeginRenderPass(pass) = command {

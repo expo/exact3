@@ -481,6 +481,9 @@ impl SwarmOverlay {
             }
         };
 
+        // Only instance_count changes, and the culler writes it even for an empty swarm.
+        let args = [DRONE_INDEX_COUNT, 0, 0, 0, 0].map(u32::to_le_bytes);
+        let indirect_r = push_bytes(frame, args.as_flattened());
         let input_buf_size = (MAX_DRONES * 32) as u64;
         let vis_buf_size = (MAX_DRONES * 32) as u64;
 
@@ -544,6 +547,11 @@ impl SwarmOverlay {
                     usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
                 },
             ),
+            Command::WriteBuffer {
+                buffer: g.indirect_args,
+                offset: 0,
+                bytes: indirect_r,
+            },
             cull_shader_cmd,
             mesh_shader_cmd,
             Command::CreateBindGroupLayout(
@@ -715,10 +723,6 @@ impl SwarmOverlay {
         view_params.extend_from_slice(&arena.pulse_alpha.to_le_bytes());
         view_params.extend_from_slice(&time.to_le_bytes());
 
-        // Seed 20-byte DrawIndexedIndirectArgs: indexCount=18, instanceCount=0, firstIndex=0, baseVertex=0, firstInstance=0.
-        let mut indirect_seed = [0u8; 20];
-        indirect_seed[0..4].copy_from_slice(&DRONE_INDEX_COUNT.to_le_bytes());
-
         let (vb, ib, cull_params_buf, view_params_buf, input_buf, indirect_buf) = (
             g.vb,
             g.ib,
@@ -734,7 +738,6 @@ impl SwarmOverlay {
 
         let cull_params_r = push_bytes(frame, &cull_params);
         let view_params_r = push_bytes(frame, &view_params);
-        let indirect_r = push_bytes(frame, &indirect_seed);
 
         frame.commands.push(Command::WriteBuffer {
             buffer: cull_params_buf,
@@ -745,11 +748,6 @@ impl SwarmOverlay {
             buffer: view_params_buf,
             offset: 0,
             bytes: view_params_r,
-        });
-        frame.commands.push(Command::WriteBuffer {
-            buffer: indirect_buf,
-            offset: 0,
-            bytes: indirect_r,
         });
         if !drone_bytes.is_empty() {
             let drones_r = push_bytes(frame, &drone_bytes);
