@@ -8,7 +8,7 @@ use exact_origin_start::Progress;
 use exact_plan::Value;
 use std::{sync::mpsc, time::Duration};
 
-const VIEW: &str = "  view\n";
+const VIEW: &str = "  view:\n";
 const SAMPLE: &str = "      button \"Sample\" press=sample testId=\"sample\"\n";
 
 /// The clock fixture with `timer` before its view, and a Close button beside Sample.
@@ -116,7 +116,7 @@ macro_rules! host_clock {
 #[test]
 fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock() {
     let app = timed(
-        "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when not fired key=fired\n    after(250, tick)\n",
+        "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n",
     );
     let (raw, _directory) = mounted(&app);
     host_clock!(now, 50_000., 50_000.);
@@ -132,7 +132,7 @@ fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock
     }
 }
 
-const AFTER_250: &str = "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when not fired key=fired\n    after(250, tick)\n";
+const AFTER_250: &str = "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n";
 
 /// What a boot under the host clock reads: when its timer is due, the deadline the host is
 /// given, whether a wake before it fires, and the clock a press samples.
@@ -352,7 +352,7 @@ fn a_timer_without_an_elapsed_read_arms_and_fires() {
     assert_eq!(CLOCK_FIXTURE.matches(read).count(), 1);
     let source = CLOCK_FIXTURE.replace(read, "sampled = 1").replace(
         VIEW,
-        "  state fired = false\n  action tick\n    fired = true\n  task wait when not fired key=fired\n    after(40, tick)\n  view\n",
+        "  state fired = false\n  action tick\n    fired = true\n  task wait when !fired key=fired\n    after(40, tick)\n  view:\n",
     );
     let app = clock_fixture(&source);
     assert!(!exact_engine_origin::reads_elapsed_clock(&app.plan));
@@ -380,7 +380,7 @@ fn a_timer_without_an_elapsed_read_arms_and_fires() {
 /// interval measured when it arrived (8 ms from the boot's 0) in place of its cutoff.
 fn wake_behind_a_press(seeded: bool) -> (Option<Value>, Option<Value>, f64, usize) {
     let app = timed(
-        "  state first = false\n  state second = false\n  action fireFirst\n    first = true\n  action fireSecond\n    second = true\n  action close\n    first = false\n  task early when not first key=first\n    after(5, fireFirst)\n  task late when not second key=second\n    after(12, fireSecond)\n",
+        "  state first = false\n  state second = false\n  action fireFirst\n    first = true\n  action fireSecond\n    second = true\n  action close\n    first = false\n  task early when !first key=first\n    after(5, fireFirst)\n  task late when !second key=second\n    after(12, fireSecond)\n",
     );
     let (raw, _directory) = mounted(&app);
     host_clock!(now, 50_000., 50_000.);
@@ -501,7 +501,7 @@ fn delayed_drain_before_cancel(
     seed: Option<Seed>,
 ) -> (Option<Value>, Option<Value>, Option<Value>) {
     let app = timed(
-        "  state open = true\n  state first = false\n  state second = false\n  action fireFirst\n    first = true\n  action fireSecond\n    second = true\n  action close\n    open = false\n  task early when not first key=first\n    after(5, fireFirst)\n  task late when open key=open\n    after(12, fireSecond)\n",
+        "  state open = true\n  state first = false\n  state second = false\n  action fireFirst\n    first = true\n  action fireSecond\n    second = true\n  action close\n    open = false\n  task early when !first key=first\n    after(5, fireFirst)\n  task late when open key=open\n    after(12, fireSecond)\n",
     );
     let (raw, _directory) = seeded(&app, seed);
     host_clock!(now, 50_000., 50_000.);

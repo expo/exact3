@@ -401,6 +401,7 @@ grow = [
   [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
   [444, "Check AHAP events, controls and bundle resources in the iOS builder and target admission (LLP 1226.002 D3.1)."],
+  [4, "Pass the selected row pairing to the projected origin test session."],
 ]
 
 [[piece]]
