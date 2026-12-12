@@ -129,6 +129,61 @@ fn ordered(n: u32) -> PagedMap<u32, ()> {
     set
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_searching_again_for_each_set_change_exceeds_one_pass() {
+    for n in [512, 4096] {
+        let mut odd = PagedMap::new();
+        for i in 0..n {
+            odd.insert(2 * i + 1, ());
+        }
+        let even = ordered(n);
+        // Ascending inserts leave at least 16 entries per non-root node.
+        let bound = 2 * (1 + u64::from(n) / 15);
+        for search in [false, true] {
+            odd.work().reset();
+            even.work().reset();
+            let mut next = 0;
+            odd.changes(&even, |k| {
+                assert_eq!(k, next);
+                next += 1;
+                if search {
+                    let _ = odd.get(&k);
+                }
+            });
+            assert_eq!(next, 2 * n);
+            let visits = odd.work().counters().paged_spine() + even.work().counters().paged_spine();
+            assert_eq!(visits > bound, search, "{n} keys per set, {visits} visits");
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_single_set_change_skips_the_subtrees_beside_its_path() {
+    for n in [8_192, 65_536] {
+        let set = ordered(n);
+        let mut after = set.clone();
+        let last = 2 * (n - 1);
+        after.remove(&last);
+        // Each cursor seeks the first leaf, then visits at most one fanout
+        // per branch on the path to the removed key.
+        let depth = set.depth() as u64;
+        let bound = 2 * (depth + 32 * (depth - 1));
+        for walk_all in [false, true] {
+            if walk_all {
+                after.inject(exact_game_core::MapFault::WalkAll);
+            }
+            set.work().reset();
+            let mut read = Vec::new();
+            after.changes(&set, |k| read.push(k));
+            assert_eq!(read, [last]);
+            let visits = set.work().counters().paged_spine();
+            assert_eq!(visits > bound, walk_all, "{n} keys, {visits} visits");
+        }
+    }
+}
+
 /// The nodes a write copies past a clone, at most the directory's depth: three
 /// at 1,000 and 8,000 keys, four at 64,000.
 #[cfg(debug_assertions)]

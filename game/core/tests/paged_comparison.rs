@@ -219,7 +219,24 @@ fn held(key: u32) -> String {
 fn labelled(id: u32, label: u32) -> Labelled {
     Labelled { id, label }
 }
-fn stored(a: &PagedMap<Labelled, f32>, b: &PagedMap<Labelled, f32>) -> Vec<(u32, u32)> {
+
+#[test]
+fn set_changes_keep_the_stored_key_even_when_its_order_is_unchanged() {
+    let (mut now, mut before) = (PagedMap::new(), PagedMap::new());
+    for id in 0..80 {
+        before.insert(labelled(id, 0), ());
+    }
+    for id in (1..81).rev() {
+        now.insert(labelled(id, u32::from(id == 32)), ());
+    }
+    assert_eq!(stored(&now, &before), [(0, 0), (32, 1), (80, 0)]);
+    assert_eq!(stored(&before, &now), [(0, 0), (32, 0), (80, 0)]);
+}
+
+fn stored<V: data::Data + Copy + 'static>(
+    a: &PagedMap<Labelled, V>,
+    b: &PagedMap<Labelled, V>,
+) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     a.changes(b, |key| out.push((key.id, key.label)));
     out
