@@ -420,6 +420,7 @@ grow = [
   [15, "Select the command drain and worker mailbox from the same compiled plan (LLP 1226.002 D3.1)."],
   [7, "Queue unbound cues behind pending pattern fallbacks (LLP 1226.002 D3.1)."],
   [17, "Link the feedback receiver for plans that can change through delivery (LLP 1226.002 D3.1)."],
+  [-1, "Check scene activation on first use and after deactivation or scene changes (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]
