@@ -341,18 +341,23 @@ async function checkOutput(root, written, commands) {
   for (const [name, directory] of entries.toSorted((a, b) => Number(a[1]) - Number(b[1]))) assert(directory ? [...written].some(file => file.startsWith(name + sep)) : written.has(name), `${name} was not written by this build; fix: remove it from the delivery directory`);
   for (const [name, directory] of entries) if (!directory) assertNoSubscriber(name, await readFile(join(root, name)), commands);
 }
-export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExports, workerExports) {
+export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExports, workerExports, { devices, bridge } = {}) {
   const exportsOf = code => new Set([...[...code.matchAll(/export\s*\{([^}]+)\}/g)].flatMap(m => m[1].split(',').map(s => s.trim().split(/\s+as\s+/).at(-1))), ...[...code.matchAll(/export\s+(?:async\s+)?(?:function|const|let|var|class)\s+(\w+)/g)].map(m => m[1])]);
-  for (const [file, code] of [['host.mjs', hostCode], ['worker.mjs', workerCode]]) assertNoSubscriber(file, code);
-  for (const [file, code, names] of [['host.mjs', hostCode, hostExports], ['worker.mjs', workerCode, workerExports]]) {
-    const got = exportsOf(code), miss = names.filter(n => !got.has(n));
-    assert.deepEqual(miss, [], `${file} lost exports after minification: ${miss.join(', ')}`);
-  }
   const strip = code => { const out = code.replace(/\{start:\{[^}]+\}(?:,[a-zA-Z_$]\w*:\{[^}]*\})+\}/, '{}'); assert(out !== code, 'protocol table not found in bundle'); return out; };
   const use = (code, k) => new RegExp(`(?<!\\.)\\.${k}\\b|[{,]\\s*${k}\\s*:|(?<!\\$)\\{\\s*${k}\\s*\\}`).test(code);
-  const fields = [...new Set(Object.values(messages).flatMap(m => Object.keys(m)))], names = Object.keys(messages);
-  for (const [file, body, need] of [['host.mjs', strip(hostCode), names.filter(n => n !== 'reply')], ['worker.mjs', strip(workerCode), names]]) {
-    const miss = [...need.filter(m => !new RegExp(`['"\`]${m}['"\`]`).test(body)), ...fields.filter(f => !use(body, f))];
+  for (const [file, code, names] of [['host.mjs', hostCode, hostExports], ['worker.mjs', workerCode, workerExports]]) {
+    assertNoSubscriber(file, code);
+    const got = exportsOf(code), lost = names.filter(n => !got.has(n));
+    assert.deepEqual(lost, [], `${file} lost exports after minification: ${lost.join(', ')}`);
+    const host = file === 'host.mjs', body = strip(code);
+    // Device bindings replace the page's input requests. A bridge still sends typed messages through input.
+    const rows = Object.keys(messages).filter(m => !(host && devices && !bridge && m === 'input'));
+    const fields = [...new Set(rows.flatMap(m => Object.keys(messages[m])))];
+    const used = m => new RegExp(`${!host && ['input', 'device'].includes(m) ? '\\bcase\\s*' : ''}['"\`]${m}['"\`]`).test(body);
+    const miss = [...rows.filter(m => !(host && m === 'reply') && !used(m)), ...fields.filter(f => !use(body, f))];
+    // The worker also invokes a Wasm export named input, and unrelated GPU records have kind fields.
+    const kind = host ? /\(['"`]input['"`],\{kind:/ : /\bcase\s*['"`]input['"`]:(?:(?!\bcase\b).)*?\bkind:[\w$]+\.kind\b/s;
+    if (rows.includes('input') && !kind.test(body)) miss.push('input.kind');
     assert.deepEqual(miss, [], `${file} lost message names or fields after minification: ${miss.join(', ')}`);
   }
 }
@@ -727,7 +732,7 @@ export async function build(argv = process.argv) {
     await writeFile(`${dist}/index.html`, prodHtml);
     for (const bundle of [hostB, workerB, ...(heard ? [workletB] : [])]) { const emitted = bundle.chunks.map(c => c.file); for (const c of bundle.chunks) { assertMinifiedJs(c.file, c.code, emitted); if (files.includes(c.file)) assert.equal(await readFile(`${dist}/${c.file}`, 'utf8'), c.code, `${c.file} differs between entry bundles`); else { await writeFile(`${dist}/${c.file}`, c.code); files.push(c.file); } } }
     assertWorkerWasmUrl(workerB.main.code, false);
-    if (!unpreserved) assertDeliveryPreserved(hostB.chunks.map(c => c.code).join('\n'), workerB.chunks.map(c => c.code).join('\n'), messages, hostExports, ['bindEncoder', 'encodeWire', 'decodeReplies', 'decodeReport', 'encode', 'input', 'argumentsShape', 'seed']);
+    if (!unpreserved) assertDeliveryPreserved(hostB.chunks.map(c => c.code).join('\n'), workerB.chunks.map(c => c.code).join('\n'), messages, hostExports, ['bindEncoder', 'encodeWire', 'decodeReplies', 'decodeReport', 'encode', 'input', 'argumentsShape', 'seed'], { devices: game.devices, bridge });
     for (const [kind, absent, optional] of [['sound', !heard, soundFiles], ['assets', !game.assets, ['assets.mjs']], ['embed', !game.embed, ['embed.mjs', 'plain.mjs']], ['osText', !game.osText, ['os-text.mjs']], ['timestamps', !timestamps, []], ['compute', !compute, []]]) if (absent && !unpreserved) for (const [entry, shipped] of [[game.embed ? ['./host.mjs', './embed.mjs'] : './host.mjs', hostB], ['./worker.mjs', workerB]]) {
       const sources = { ...prodSources }; for (const [name, [gatedText, bareText]] of Object.entries(bare[kind])) { assert(sources[name].includes(gatedText)); sources[name] = sources[name].replace(gatedText, () => bareText); }
       for (const name of optional) delete sources[`./${name}`];
