@@ -168,8 +168,13 @@ struct WorldGamepadsTests {
     precondition(moved.sync { clock.record(2, on: moved).at } == 2)
     precondition(queue.sync { clock.record(4, on: queue).at } == 4)
     // A temporary queue can be gone from both controllers before it
-    // delivers its first callback. Keep its tie order as it becomes known.
+    // delivers its first callback. It still has its own timestamp.
     let temporary = DispatchQueue(label: "temporary")
+    let controller = GCController.withExtendedGamepad()
+    let observation = clock.watch(controller)
+    defer { observation.invalidate() }
+    controller.handlerQueue = temporary
+    controller.handlerQueue = moved
     temporary.sync {
       let first = clock.record(7, on: moved)
       let second = clock.record(6, on: moved)
@@ -177,6 +182,9 @@ struct WorldGamepadsTests {
       precondition(first.at == 7 && first < second && second < third)
     }
     precondition(moved.sync { clock.record(3, on: moved).at } == 3)
+    // A new, unrelated queue can still be delivering an earlier press.
+    let independent = DispatchQueue(label: "independent")
+    precondition(independent.sync { clock.record(2, on: independent).at } == 2)
 
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()

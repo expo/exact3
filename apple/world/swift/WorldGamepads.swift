@@ -87,9 +87,7 @@ final class WorldGamepads {
     guard let profile = controller.extendedGamepad,
       !pads.contains(where: { $0.controller === controller })
     else { return }
-    let queue = controller.handlerQueue
-    clock.lock.withLock { clock.observe(queue) }
-    pads.append(Pad(controller, profile, nextID, Buttons(clock)))
+    pads.append(Pad(controller, profile, nextID, clock))
     nextID &+= 1
   }
 
@@ -153,32 +151,35 @@ final class WorldGamepads {
   // before a queued press runs. Keep the order of callbacks on the same
   // handler queue, even when the next profile reports an earlier time.
   typealias Stamp = (at: TimeInterval, order: UInt64)
-  final class ButtonClock {
+  final class ButtonClock: @unchecked Sendable {
     let lock = NSLock()
     // Callback queues share this value only within one view. All accesses
     // to the timestamp and queue registrations hold that view’s lock.
     private final class Stream: @unchecked Sendable { var last: TimeInterval = 0 }
     private let key = DispatchSpecificKey<Stream>()
-    private let unregistered = Stream()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
     private var order: UInt64 = 0
 
     // A new assignment does not move callbacks already on the old queue.
-    // Register each queue without retaining it or changing its scheduling.
-    func observe(_ queue: DispatchQueue) {
+    // Register even a temporary assignment before its callbacks run.
+    func watch(_ controller: GCController) -> NSKeyValueObservation {
+      controller.observe(\.handlerQueue, options: [.initial, .new]) { [weak self] _, change in
+        guard let self, let queue = change.newValue else { return }
+        self.lock.withLock { self.observe(queue) }
+      }
+    }
+
+    private func observe(_ queue: DispatchQueue) {
       guard !queues.contains(queue) else { return }
       queues.add(queue)
-      // A temporary queue can deliver an edge before we learn its identity.
-      let stream = Stream()
-      stream.last = unregistered.last
-      queue.setSpecific(key: key, value: stream)
+      queue.setSpecific(key: key, value: Stream())
     }
 
     func record(_ at: TimeInterval, on queue: DispatchQueue?) -> Stamp {
       order &+= 1
       guard let queue else { return (at, order) }
       observe(queue)
-      let stream = DispatchQueue.getSpecific(key: key) ?? unregistered
+      guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
       stream.last = max(at, stream.last)
       return (stream.last, order)
     }
@@ -312,9 +313,11 @@ final class WorldGamepads {
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
     private var axisStamp: TimeInterval?
+    private var queueObservation: NSKeyValueObservation?
 
-    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ inbox: Buttons) {
-      self.inbox = inbox
+    init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ clock: ButtonClock) {
+      inbox = Buttons(clock)
+      queueObservation = clock.watch(controller)
       self.controller = controller
       self.id = id
       profile = pad
@@ -348,6 +351,7 @@ final class WorldGamepads {
       inbox.close(cancel: cancel)
       guard controller != nil else { return }
       leftAt = ProcessInfo.processInfo.systemUptime
+      queueObservation = nil
       controller = nil
       edges = nil
     }

@@ -423,6 +423,7 @@ grow = [
   [1, "Record Apple button handler ownership before a level read (LLP 1226.002 D3)."],
   [4, "Keep callbacks ordered when a temporary Apple queue changes before delivery (LLP 1226.002 D3)."],
   [22, "Reconcile button callbacks delivered out of order across Apple queues (LLP 1226.002 D3)."],
+  [4, "Register temporary controller queues without sharing timestamps across queues (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
