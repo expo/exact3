@@ -1244,6 +1244,15 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func tiedTaps() {
+    // A newly installed handler can receive a release before the profile
+    // timestamp advances past the initial press.
+    let joined = WorldGamepads.Buttons(WorldGamepads.ButtonClock(), [])
+    let source = WorldGamepads.Buttons.Source()
+    joined.listen(0, to: source)
+    joined.capture(0, down: true, at: joined.activated, from: source, initial: true)
+    joined.capture(0, down: false, at: joined.activated - 1, from: source)
+    precondition(joined.snapshot().count == 2 && joined.held == 0)
+
     // A stick update can give both halves of a tap one profile time.
     let inbox = WorldGamepads.Buttons(WorldGamepads.ButtonClock(), [])
     let t = inbox.activated

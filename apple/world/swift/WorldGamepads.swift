@@ -335,11 +335,15 @@ final class WorldGamepads {
   // until the main actor can order them with samples from the other pads.
   final class Buttons: @unchecked Sendable {
     final class Source: Sendable {}
-    private var sources: [UInt8: Source] = [:]
+    private struct Subscription {
+      let source: Source
+      let start: Stamp
+      var awaitingLevel = true
+    }
+    private var subscriptions: [UInt8: Subscription] = [:]
     let activated = ProcessInfo.processInfo.systemUptime
     private let clock: ButtonClock
     private var accepting = true
-    private var awaiting: [UInt8: Stamp] = [:]
     private static let capacity = 64
     private var pending: [Edge] = []
     private var changed: [UInt8: Edge] = [:]
@@ -426,9 +430,11 @@ final class WorldGamepads {
     func listen(_ index: UInt8, to source: Source) {
       clock.withAssignments { active in
         let start = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
-        if sources.updateValue(source, forKey: index) != nil { retireHandler(index, at: start.at) }
+        let subscription = Subscription(source: source, start: start)
+        if subscriptions.updateValue(subscription, forKey: index) != nil {
+          retireHandler(index, at: start.at)
+        }
         late &= ~(1 << index)
-        awaiting[index] = start
         // Mark the subscription on the queue itself. A pending press keeps
         // its deadline, and a later callback on any button follows the sample.
         if let queue = active.first(where: { $0.move === assignments.last })?.queue {
@@ -446,22 +452,26 @@ final class WorldGamepads {
       on queue: DispatchQueue? = nil, initial: Bool = false
     ) {
       clock.lock.withLock {
-        if let source, sources[index] !== source { return }
-        guard accepting, at >= activated else { return }
+        guard accepting, source != nil || at >= activated else { return }
+        let subscription = subscriptions[index]
+        if let source, subscription?.source !== source { return }
         // A callback during the read supersedes the sampled level. Order
         // other initial levels at subscription, before delayed callbacks.
-        let start = awaiting.removeValue(forKey: index)
+        if subscription?.awaitingLevel == true { subscriptions[index]?.awaitingLevel = false }
         let bit = UInt32(1) << index
         let stamp: Stamp
         if initial {
-          guard let start else { return }
+          guard let subscription, subscription.awaitingLevel else { return }
           for move in transfers where move.nextStart == nil {
             if down { move.before |= bit } else { move.before &= ~bit }
           }
           guard down || latest[index] != nil else { return }
-          stamp = start
+          stamp = subscription.start
         } else {
-          stamp = clock.record(at, on: queue, input: self)
+          // The installed handler proves the callback belongs to this
+          // subscription even if the profile still has an older timestamp.
+          let time = max(at, subscription?.start.at ?? activated)
+          stamp = clock.record(time, on: queue, input: self)
           if source == nil { retireHandler(index, at: stamp.at) }
         }
         if latest[index].map({ stamp > $0 }) ?? true {

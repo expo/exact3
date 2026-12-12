@@ -453,6 +453,7 @@ grow = [
   [2, "Mark a subscription on the outgoing queue to order changes on every button around the sample (LLP 1226.002 D3)."],
   [-1, "Share the queue’s existing time reservation across controller assignments and subscriptions (LLP 1226.002 D3)."],
   [10, "Confirm queue changes before a nested controller subscription reserves time on a shared queue (LLP 1226.002 D3)."],
+  [10, "Keep each button subscription’s start so an unchanged profile timestamp cannot hide a release in a new view (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
