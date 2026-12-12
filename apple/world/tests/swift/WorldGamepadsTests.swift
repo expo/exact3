@@ -315,6 +315,16 @@ struct WorldGamepadsTests {
     let world = World()
     let input = connect(world, NotificationCenter(), [pad])
     button.pressedChangedHandler = nil
+    old.suspend()
+    button.setValue(0)
+    pad.handlerQueue = old
+    input.sample()
+    precondition(world.taps == [true, false])
+    button.setValue(1)
+    pad.handlerQueue = moved
+    input.sample()
+    precondition(world.taps == [true, false, true])
+    old.resume()
     for down in [false, true, false] {
       button.setValue(down ? 1 : 0)
       pad.handlerQueue = down ? old : moved
@@ -323,7 +333,7 @@ struct WorldGamepadsTests {
       input.sample()
       precondition(world.taps.last == down)
     }
-    precondition(world.taps == [true, false, true, false])
+    precondition(world.taps == [true, false, true, false, true, false])
   }
 
   @MainActor static func delayedTakeover() {
@@ -496,7 +506,7 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false] && !button.isPressed)
   }
 
-  @MainActor static func releaseDuringMove() {
+  @MainActor static func changesInsideSetter(pressInside: Bool, releaseInside: Bool) {
     let pad = GCController.withExtendedGamepad()
     let old = DispatchQueue(label: "first")
     let new = DispatchQueue(label: "second")
@@ -505,15 +515,28 @@ struct WorldGamepadsTests {
     let world = World()
     let input = connect(world, NotificationCenter(), [pad])
     old.suspend()
-    button.setValue(1)
-    // A second observer can use the new queue inside the setter.
-    let release: @MainActor @Sendable () -> Void = { button.setValue(0) }
-    let observation = pad.observe(\.handlerQueue, options: [.new]) { _, _ in
-      MainActor.assumeIsolated { release() }
-      new.sync {}
+    if !pressInside { button.setValue(1) }
+    // An observer can press on the old queue before the setter runs
+    // and release on the new queue before the setter returns.
+    let change: @MainActor @Sendable (Bool) -> Void = { down in
+      button.setValue(down ? 1 : 0)
+    }
+    let sample: @MainActor @Sendable () -> Void = { input.sample() }
+    let observation = pad.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+      if note.isPrior && pressInside {
+        MainActor.assumeIsolated { change(true) }
+      } else if !note.isPrior && releaseInside {
+        MainActor.assumeIsolated { change(false) }
+        new.sync {}
+        MainActor.assumeIsolated { sample() }
+      }
     }
     pad.handlerQueue = new
     observation.invalidate()
+    if !releaseInside { button.setValue(0) }
+    new.sync {}
+    input.sample()
+    precondition(world.taps.isEmpty)
     old.resume()
     old.sync {}
     input.sample()
@@ -641,7 +664,11 @@ struct WorldGamepadsTests {
     idleQueue()
     lateTap(duringSubmission: false)
     lateTap(duringSubmission: true)
-    releaseDuringMove()
+    for pressInside in [false, true] {
+      for releaseInside in [false, true] {
+        changesInsideSetter(pressInside: pressInside, releaseInside: releaseInside)
+      }
+    }
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)

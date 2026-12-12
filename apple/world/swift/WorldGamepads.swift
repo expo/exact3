@@ -181,21 +181,24 @@ final class WorldGamepads {
       controller.observe(\.handlerQueue, options: [.initial, .prior, .old, .new]) {
         [weak self, weak input] _, change in
         guard let self else { return }
-        guard change.isPrior, let old = change.oldValue else {
-          if let queue = change.newValue { self.lock.withLock { self.observe(queue) } }
-          return
-        }
-        // Another observer can deliver events on the new queue inside
-        // the setter. Mark the old queue before that can happen.
-        let actual = input?.readLevels()
+        let actual = change.oldValue == nil ? nil : input?.readLevels()
         self.lock.withLock {
-          guard let stream = old.getSpecific(key: self.key) else { return }
-          let end = ProcessInfo.processInfo.systemUptime
+          if let queue = change.newValue { self.observe(queue) }
+          guard let old = change.oldValue, let input, let actual,
+            let stream = old.getSpecific(key: self.key)
+          else { return }
+          // Timestamp the change before observers can use the new queue.
+          // Append the marker after their last press on the old queue.
+          if change.isPrior {
+            input.beginMove(from: old, levels: actual)
+            return
+          }
+          guard let end = input.finishMove(from: old, to: change.newValue, levels: actual)
+          else { return }
           stream.ends.append(end)
-          if let actual { input?.moved(at: end, levels: actual) }
           old.async { [weak self, weak input] in
             self?.lock.withLock {
-              stream.ends.removeFirst(1)
+              stream.ends.removeAll { $0 == end }
               input?.transfers.removeAll { $0.at == end }
             }
           }
@@ -209,12 +212,15 @@ final class WorldGamepads {
       queue.setSpecific(key: key, value: Stream())
     }
 
-    func record(_ at: TimeInterval, on queue: DispatchQueue?) -> Stamp {
+    func record(_ at: TimeInterval, on queue: DispatchQueue?, moving: Buttons.Move? = nil) -> Stamp
+    {
       order &+= 1
       guard let queue else { return (at, order) }
       observe(queue)
       guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
-      stream.last = max(min(at, stream.ends.first ?? at), stream.last)
+      var end = stream.ends.first ?? at
+      if let moving, moving.old?.getSpecific(key: key) === stream { end = min(end, moving.at) }
+      stream.last = max(min(at, end), stream.last)
       return (stream.last, order)
     }
 
@@ -250,7 +256,12 @@ final class WorldGamepads {
     private var captured: UInt32 = 0
     private var expected: UInt32 = 0
     private var checkpoint: TimeInterval = 0
-    fileprivate var transfers: [(at: TimeInterval, mask: UInt32)] = []
+    struct Move {
+      var old: DispatchQueue?
+      let at = ProcessInfo.processInfo.systemUptime
+      var mask: UInt32
+    }
+    fileprivate var transfers: [Move] = []
     let inputs: [GCControllerButtonInput?]
 
     init(_ clock: ButtonClock, _ inputs: [GCControllerButtonInput?]) {
@@ -264,13 +275,22 @@ final class WorldGamepads {
       return value
     }
 
-    func moved(at end: TimeInterval, levels actual: UInt32) {
-      guard accepting else { return }
-      if expected != actual {
-        transfers.append((end, expected ^ actual))
-      }
+    func beginMove(from queue: DispatchQueue, levels actual: UInt32) {
+      if accepting { transfers.append(Move(old: queue, mask: expected ^ actual)) }
+    }
+
+    func finishMove(from old: DispatchQueue, to new: DispatchQueue?, levels actual: UInt32)
+      -> TimeInterval?
+    {
+      guard let i = transfers.lastIndex(where: { $0.old === old }) else { return nil }
+      var move = transfers.remove(at: i)
+      guard old !== new else { return nil }
+      move.old = nil
+      move.mask |= expected ^ actual
+      if move.mask != 0 { transfers.append(move) }
       expected = actual
-      checkpoint = end
+      checkpoint = move.at
+      return move.at
     }
 
     func listen(_ index: UInt8, to source: Source) {
@@ -297,7 +317,15 @@ final class WorldGamepads {
           guard let start, down || latest[index] != nil else { return }
           stamp = start
         } else {
-          stamp = clock.record(at, on: queue)
+          let moving = transfers.lastIndex { $0.old != nil }
+          if source == nil {
+            // An external handler owns this button. Its polled level
+            // cannot depend on our former queue draining.
+            for i in transfers.indices { transfers[i].mask &= ~bit }
+          } else if let moving, down == (expected & bit != 0) {
+            transfers[moving].mask |= bit
+          }
+          stamp = clock.record(at, on: queue, moving: moving.map { transfers[$0] })
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
