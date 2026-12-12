@@ -23,3 +23,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_architecture)', 'cfg
 
 [dev-dependencies]
 exact-game-web-store = { path = "store" }
+
+[[example]]
+name = "canvas2d_wasm"
+path = "examples/canvas2d/wasm.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "canvas2d_schema"
+path = "examples/canvas2d/schema.rs"
+test = true

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coin walk</title>
+<style>
+  body { max-width: 40rem; padding: 2rem; margin: auto; font: 1rem system-ui; color: #172c35; }
+  canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; background: #172c35; }
+  output { font-variant-numeric: tabular-nums; }
+  #replay { display: block; overflow-wrap: anywhere; margin-top: 1em; }
+</style>
+<h1>Coin walk</h1>
+<p>Use the arrow keys to collect coins. Close the game to see its replay checkpoint.</p>
+<canvas width="256" height="64" aria-label="Sprite and seven coins"></canvas>
+<p>Score <output id="score">0</output></p>
+<button disabled>Play</button>
+<code id="replay"></code>
+<script type="module">/* offline game */</script>
+</html>
