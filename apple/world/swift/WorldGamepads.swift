@@ -164,7 +164,8 @@ final class WorldGamepads {
     private var accepting = true
     private var held: UInt32 = 0
     private(set) var pending: [Edge] = []
-    private var overflow = false
+    // Once full, coalesce further changes to the final level of each button.
+    private var changed: [(index: UInt8, at: TimeInterval)] = []
 
     init(_ lock: NSLock) { self.lock = lock }
 
@@ -172,16 +173,23 @@ final class WorldGamepads {
       lock.withLock {
         let bit = UInt32(1) << index
         guard accepting, at >= activated, down != (held & bit != 0) else { return }
-        guard pending.count < 64 else {
-          overflow = true
-          return
-        }
         held ^= bit
-        // The merge consumes a prefix of each queue, even when a profile
-        // reports an older timestamp after a resampled level.
-        let time = max(at, pending.last?.at ?? activated)
-        pending.append(Edge(at: time, kind: .button(index, down)))
+        if pending.count < 64 {
+          append(index, at)
+        } else if let i = changed.firstIndex(where: { $0.index == index }) {
+          // A second change returns to the level already in the queue.
+          changed.remove(at: i)
+        } else {
+          changed.append((index, at))
+        }
       }
+    }
+
+    private func append(_ index: UInt8, _ at: TimeInterval) {
+      // The merge consumes a prefix of each queue, even when a profile
+      // reports an older timestamp after a resampled level.
+      let time = max(at, pending.last?.at ?? activated)
+      pending.append(Edge(at: time, kind: .button(index, held & (1 << index) != 0)))
     }
 
     func close(cancel: Bool) {
@@ -191,17 +199,16 @@ final class WorldGamepads {
       }
     }
 
-    // After overflow, resample once the queued transitions have drained.
-    func previousLevels() -> UInt32? {
-      lock.withLock {
-        guard overflow && pending.isEmpty else { return held }
-        overflow = false
-        return nil
-      }
-    }
+    var levels: UInt32 { lock.withLock { held } }
 
     func consume() {
-      lock.withLock { _ = pending.removeFirst() }
+      lock.withLock {
+        pending.removeFirst()
+        if accepting && !changed.isEmpty {
+          let level = changed.removeFirst()
+          append(level.index, level.at)
+        }
+      }
     }
   }
 
@@ -233,7 +240,7 @@ final class WorldGamepads {
     }
 
     func readButtons(_ now: TimeInterval, initial: Bool = false) {
-      let previous = initial ? nil : inbox.previousLevels()
+      let previous = initial ? nil : inbox.levels
       let stamp = profile.lastEventTimestamp
       if previous != nil && stamp != 0 && stamp == sampled { return }
       for (i, input) in buttons.enumerated() {

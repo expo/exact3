@@ -219,7 +219,40 @@ struct WorldGamepadsTests {
     precondition(first.taps == [true, false] && second.taps.isEmpty)
   }
 
+  @MainActor static func overflow() {
+    let pad = GCController.withExtendedGamepad()
+    let queue = DispatchQueue(label: "burst")
+    pad.handlerQueue = queue
+    let profile = pad.extendedGamepad!
+    profile.buttonA.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    precondition(world.buttons == [0: [0]])
+    for _ in 0..<32 {
+      profile.rightShoulder.setValue(1)
+      profile.rightShoulder.setValue(0)
+    }
+    profile.buttonB.setValue(1)
+    profile.buttonA.setValue(0)
+    profile.buttonB.setValue(0)
+    queue.sync {}
+    world.slots = 64
+    input.sample()
+    precondition(world.taps.count == 64 && world.buttons == [0: [0]])
+    // More input arrives before the next sample. The missing release
+    // must get the next slot even though the controller never went idle.
+    profile.rightShoulder.setValue(1)
+    queue.sync {}
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: []])
+    world.slots = 1
+    input.sample()
+    precondition(world.buttons == [0: [5]] && world.taps.count == 65)
+  }
+
   @MainActor static func main() {
+    overflow()
     secondListener()
     handoff()
     capturedBeforeDeparture()
