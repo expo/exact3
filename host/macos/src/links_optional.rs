@@ -267,7 +267,7 @@ func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ offset: Double) -> Boo
   let axis = scroll.mainAxis()
   let clamped = max(0, min(axis.maximum, offset))
   let pt = axis.across ? NSPoint(x: clamped, y: 0) : NSPoint(x: 0, y: clamped)
-  scroll.contentView.scroll(to: pt)
+  scroll.contentView.scrollToPosition(pt)
   scroll.reflectScrolledClipView(scroll.contentView)
   host.enqueueMacScroll(scroll, allowQuiet: true, interactive: true)
   host.flushMacScrollReports()
@@ -590,6 +590,38 @@ func queryAppNativeDecisionAllowed(_ session: UnsafeMutableRawPointer, _ reqId: 
 
 fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.nav_chrome && selected.native_hints {
+        if selected.scroll && selected.viewport && !selected.origin {
+            swift.push_str(
+                r#"private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {
+  guard let session = host.session else { return }
+  let previous = th.primaryScrolls
+  if whole {
+    th.primaryScrolls.removeAll(keepingCapacity: true)
+  } else {
+    for removal in revision.removals where removal.table == SceneTable.chrome.rawValue {
+      th.primaryScrolls.removeValue(forKey: UInt32(truncatingIfNeeded: removal.key))
+    }
+  }
+  for row in revision.chrome {
+    th.primaryScrolls[row.node] = row.scroll != 0 ? row.scroll : nil
+  }
+  for (route, id) in previous where th.primaryScrolls[route] != id {
+    (host.views[id] as? SceneScrollView)?.setNavigationInsets(primary: false, padding: NSEdgeInsets())
+  }
+  for id in th.primaryScrolls.values {
+    guard let scroll = host.views[id] as? SceneScrollView else { continue }
+    var credit = ExactSafeAreaInsets()
+    guard exact_session_scroll_padding(session, snapshot.header.revision, id, &credit) else { continue }
+    scroll.setNavigationInsets(primary: true, padding: NSEdgeInsets(
+      top: CGFloat(credit.top), left: CGFloat(credit.left),
+      bottom: CGFloat(credit.bottom), right: CGFloat(credit.right)))
+  }
+}
+"#,
+            );
+        } else {
+            swift.push_str("@inline(__always) private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {}\n");
+        }
         swift.push_str(
             r#"private func decodeMacChromeSpec(_ raw: String) -> (String, String, String) {
   let bytes = Array(raw.utf8)
@@ -622,6 +654,7 @@ func syncAppToolbarChrome(
     th = MacToolbarHost(identifier: "exact.macos.toolbar.\(ObjectIdentifier(host).hashValue)", host: host)
     host.toolbarHostStorage = th
   }
+  syncNavigationScroll(host, snapshot, revision, th, whole: whole)
   var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty
   var modalChanged = !revision.dialogs.isEmpty

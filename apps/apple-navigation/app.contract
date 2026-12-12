@@ -14,7 +14,7 @@ component App:
   action cover:
     covered = !covered
   action pad:
-    padded = true
+    padded = !padded
   action reset:
     mode = 0
     covered = false

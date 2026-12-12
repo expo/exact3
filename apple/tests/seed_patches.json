@@ -675,8 +675,8 @@
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "  func refresh(_ scroll: UIScrollView) {\n    guard let snapshot = snapshot else { return }\n    let size = snapshot.scrollExtent(UInt32(scroll.tag))\n    if scroll.contentSize != size { scroll.contentSize = size }\n  }\n",
-      "replace": "  func refresh(_ scroll: UIScrollView) {\n    guard !seeded(\"keeps-scroll-extent\"), let snapshot = snapshot else { return }\n    if !seeded(\"stops-scroll-at-view\") {\n      let size = snapshot.scrollExtent(UInt32(scroll.tag))\n      if scroll.contentSize != size { scroll.contentSize = size }\n      return\n    }\n    func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n      ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n        let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n        let inner =\n          n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n          ? .zero : extent(snapshot.children(n.node), f.origin)\n        return CGSize(\n          width: max(size.width, f.maxX, inner.width),\n          height: max(size.height, f.maxY, inner.height))\n      }\n    }\n    scroll.contentSize = extent(snapshot.children(UInt32(scroll.tag)), .zero)\n  }\n"
+      "find": "          let size = snapshot.scrollExtent(id)\n",
+      "replace": "          if seeded(\"keeps-scroll-extent\") { continue }\n          func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n            ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n              let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n              let inner =\n                n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n                ? .zero : extent(snapshot.children(n.node), f.origin)\n              return CGSize(\n                width: max(size.width, f.maxX, inner.width),\n                height: max(size.height, f.maxY, inner.height))\n            }\n          }\n          let size = seeded(\"stops-scroll-at-view\")\n            ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id)\n"
     },
     {
       "file": "ApplierApply.swift",

@@ -1154,7 +1154,9 @@ fn macos_wave5_dogfood_regressions_hold() {
     //    stale hover-leave cleanup before scrolling or RowRecycle view reuse.
     assert!(scroll.contains("func finishScrollSettle()"));
     assert!(scroll.contains("let snapped = snapMacScrollTarget(host, nodeId, self, cur)"));
-    assert!(scroll.contains("let maxX = max(0, target.width - port.width)"));
+    assert!(
+        scroll.contains("let clamped = contentView.constrainBoundsRect(contentView.bounds).origin")
+    );
     assert!(scroll.contains(
         "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
     ));

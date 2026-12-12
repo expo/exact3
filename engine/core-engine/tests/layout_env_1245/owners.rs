@@ -860,3 +860,44 @@ component App
         assert_eq!(node_frame(&mut engine, &scene, "mark").1, expected);
     }
 }
+
+#[test]
+fn scroll_padding_credits_only_the_matching_window_edge() {
+    for (top, credit) in [
+        ("env(safe-area-inset-top)", 32.),
+        ("calc(env(safe-area-inset-top) + 8px)", 32.),
+        ("calc(env(safe-area-inset-top) - 8px)", 24.),
+        ("env(safe-area-inset-bottom)", 0.),
+        ("32px", 0.),
+    ] {
+        let plan = compile(&r#"
+component App
+  view
+    main viewport-fit="cover" width="100%" height="100%" testId="root"
+      scroll height="100%" testId="port" padding-top="VALUE" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left=12
+        column height=1200
+"#.replace("VALUE",top));
+        let mut sample = sample_at(402., 874.);
+        sample.safe_area.top = 32.;
+        sample.safe_area.right = 17.;
+        sample.safe_area.bottom = 32.;
+        sample.safe_area.left = 12.;
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        let port = node_id(&mut engine, "port");
+        let root = node_id(&mut engine, "root");
+        let revision = scene.header.revision;
+        assert!(engine.scroll_padding(revision, root).is_none());
+        assert!(engine.scroll_padding(revision + 1, port).is_none());
+        let read = engine.scroll_padding(revision, port).unwrap();
+        assert_eq!(
+            [read.top, read.right, read.bottom, read.left],
+            [credit, 17., 32., 0.],
+            "{top}"
+        );
+    }
+}

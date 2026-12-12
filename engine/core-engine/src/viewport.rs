@@ -188,8 +188,7 @@ where
         }
     }
 
-    /// Query only a scroll port in the published scene, including a revision being applied.
-    pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<exact_engine_api::ScrollTerms> {
+    fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {
         if self.view.status.dirty() || self.view.status.recovering() || revision == 0 {
             return None;
         }
@@ -200,7 +199,28 @@ where
             return None;
         }
         let session = self.session.as_ref()?;
-        let slot = session.shown_target(&self.view.numbers, node, item.node.generation)?;
+        session.shown_target(&self.view.numbers, node, item.node.generation)
+    }
+
+    /// Only the part paid by the matching document inset can offset native clearance.
+    pub fn scroll_padding(&self, revision: u64, node: u32) -> Option<SafeAreaInsets> {
+        let slot = self.published_scroll(revision, node)?;
+        let style = self.session.as_ref()?.core().computed_style(slot)?;
+        let padding = style.window_inset_padding();
+        let safe = self.window.layout_env().safe_area;
+        let credit = |edge: usize| (padding[edge] as f32 / 64.).min(safe[edge]);
+        Some(SafeAreaInsets {
+            top: credit(0),
+            right: credit(1),
+            bottom: credit(2),
+            left: credit(3),
+        })
+    }
+
+    /// Query only a scroll port in the published scene, including a revision being applied.
+    pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<exact_engine_api::ScrollTerms> {
+        let slot = self.published_scroll(revision, node)?;
+        let session = self.session.as_ref()?;
         let env = self.window.layout_env();
         let document = exact_core_plan::OwnerBlock::from_points(
             env.viewport[0],

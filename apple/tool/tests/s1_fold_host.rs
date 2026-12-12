@@ -436,6 +436,10 @@ struct ProbeSnapshot {
   if let c = content as? SceneContent { view.scheduleOwnerReport(c) }
 }
 @MainActor func refreshScrollTerms(_ view: SessionView) { view.applyReportedInsets() }
+@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }
+@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactSafeAreaInsets? {
+  revision == 9 && node == 11 ? view.padding : nil
+}
 @MainActor func usesScrollTerms(_ view: SessionView) -> Bool { true }
 @MainActor func scrollTermsHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollTerms? {
   revision == 9 && node == 11 ? view.terms : nil
@@ -444,6 +448,7 @@ struct ProbeSnapshot {
 final class SessionView: UIView {
   var scrollInsets = ViewportScrollInsets()
   var terms = ExactScrollTerms()
+  var padding = ExactSafeAreaInsets()
   var views: [UInt32: UIView] = [:]
   var snapshot: ProbeSnapshot? = ProbeSnapshot()
   var entryByNode: [UInt32: ProbeEntry] = [7: ProbeEntry()]
@@ -810,6 +815,16 @@ struct FoldHostProbeMain {
       check(writes == (native.contentWrites, native.indicatorWrites), "moving native edge rewrote insets")
     }
     let paid = native.safeAreaInsets.top
+    session.padding.top = 4
+    session.applyReportedInsets()
+    check(native.adjustedContentInset.top == paid - 1, "document padding cleared twice")
+    check(native.verticalScrollIndicatorInsets == .zero, "padding changed the automatic indicator")
+    let writes = native.contentWrites
+    session.applyReportedInsets()
+    check(native.contentWrites == writes, "unchanged padding rewrote insets")
+    session.padding.top = 0
+    session.applyReportedInsets()
+    check(native.contentInset.top == 3, "removing padding lost the app contribution")
     session.terms.overlap.top = Float(paid + 15)
     session.applyReportedInsets()
     check(native.contentInset.top == 18 && native.adjustedContentInset.top == paid + 18,
@@ -835,6 +850,26 @@ struct FoldHostProbeMain {
     check(native.contentInsetAdjustmentBehavior == .never && !native.automaticallyAdjustsScrollIndicatorInsets,
       "manual adjustment was overridden")
     nativeWindow.isHidden = true
+
+    // Removing a matching 32-point inset plus 8 fixed points can shorten
+    // both final ranges beyond the saved reading position.
+    let adjusted = SessionView(frame:.zero)
+    let reader = UIScrollView(frame: CGRect(x:0,y:0,width:360,height:400))
+    reader.contentSize = CGSize(width:1000,height:1000)
+    adjusted.views[11] = reader
+    adjusted.snapshot?.header.revision = 9
+    adjusted.locateScrollInset(11, under: adjusted)
+    adjusted.terms.overlap.top = 32
+    adjusted.terms.overlap.left = 32
+    adjusted.padding.top = 32
+    adjusted.padding.left = 32
+    adjusted.applyReportedInsets()
+    reader.contentOffset = CGPoint(x:636,y:596)
+    let saved = ViewportScrollInsets.Position(reader)
+    reader.contentSize = CGSize(width:960,height:960)
+    adjusted.padding = ExactSafeAreaInsets()
+    adjusted.applyReportedInsets([11:saved])
+    check(reader.contentOffset == CGPoint(x:600,y:560), "reader outside final range")
 
     let port = UIScrollView(frame: CGRect(x:0,y:0,width:360,height:400))
     port.contentSize = CGSize(width:360,height:1000)

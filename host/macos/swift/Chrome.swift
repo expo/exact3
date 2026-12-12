@@ -22,6 +22,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
     let item: ItemSpec
   }
 
+  var primaryScrolls: [UInt32: UInt32] = [:]
   var actions = MacProjectionIndex<Action>()
   weak var host: SessionView?
   private(set) var toolbar: NSToolbar
