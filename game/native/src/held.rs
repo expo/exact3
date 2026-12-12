@@ -7,7 +7,7 @@ use exact_game_core::{data, Game, InputEvent, InputKind, Owner, Player, PointerP
 use exact_game_input::PointerButton;
 use exact_game_render_core::LookReport;
 use exact_game_session::{GamepadAxis as Axis, GamepadButton as PadButton, Pad};
-use exact_gpu_device::Frame;
+use exact_gpu_device::{Command as GpuCommand, Frame, Span};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -161,9 +161,49 @@ pub struct Drawn {
     pub frames: Vec<(u64, f32, u64)>,
     pub picture: Option<Vec<u8>>,
     pub report: LookReport,
+    /// Counts from the final draw when `--report` was requested.
+    pub render_workload: Option<RenderWorkload>,
     pub hash: u64,
     /// What a consumer wrote at the end: a sounding game's samples' digest.
     pub sound: Option<String>,
+}
+
+/// Render commands in one frame. Each direct input is counted once per instance.
+/// Indirect draws contribute to both draw counts. Their inputs live in GPU buffers.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RenderWorkload {
+    pub render_passes: usize,
+    pub draws: usize,
+    pub direct_indices: u128,
+    pub direct_vertices: u128,
+    pub indirect_draws: usize,
+}
+
+impl RenderWorkload {
+    fn count(commands: &[GpuCommand]) -> Self {
+        // Two u32 spans can fill a u64 in one draw.
+        let len = |span: &Span| u128::from(span.end.saturating_sub(span.start));
+        let mut work = Self::default();
+        for command in commands {
+            match command {
+                GpuCommand::BeginRenderPass(_) => work.render_passes += 1,
+                GpuCommand::Draw(vertices, instances) => {
+                    work.draws += 1;
+                    work.direct_vertices += len(vertices) * len(instances);
+                }
+                GpuCommand::DrawIndexed(indices, _, instances) => {
+                    work.draws += 1;
+                    work.direct_indices += len(indices) * len(instances);
+                }
+                GpuCommand::DrawIndirect(..) | GpuCommand::DrawIndexedIndirect(..) => {
+                    work.draws += 1;
+                    work.indirect_draws += 1;
+                }
+                _ => {}
+            }
+        }
+        work
+    }
 }
 
 /// The digest of a frame as every host encodes it.
@@ -301,6 +341,7 @@ pub(crate) fn run_on_by<G: Game>(
         ));
     }
     let mut frames = vec![];
+    let mut render_workload = None;
     let mut draw = |world: &mut World, phase: f32, read: bool| {
         let (mut frame, tick) = (None, now(world));
         let (deadline, skips) = (
@@ -311,6 +352,10 @@ pub(crate) fn run_on_by<G: Game>(
             if skips || world.display.ready()? {
                 let shown = world.draw(phase, read, &mut |f| {
                     frame.get_or_insert(digest(f));
+                    if read && command.report.is_some() {
+                        // A retry replaces the previous attempt. Only Shown::Done returns it.
+                        render_workload = Some(RenderWorkload::count(&f.commands));
+                    }
                 })?;
                 match shown {
                     Shown::Done(picture) => {
@@ -383,6 +428,7 @@ pub(crate) fn run_on_by<G: Game>(
         frames,
         picture,
         report,
+        render_workload,
         hash,
         sound,
     };
@@ -500,6 +546,12 @@ pub fn json(drawn: &Drawn) -> String {
         )
     });
     let head = format!("\"tick\":{tick},\"hash\":\"{hash:016x}\",\"pixels\":{pixels:?}");
+    let workload = drawn.render_workload.as_ref().map_or_else(String::new, |w| {
+        format!(
+            ",\"render_workload\":{{\"render_passes\":{},\"draws\":{},\"direct_indices\":{},\"direct_vertices\":{},\"indirect_draws\":{}}}",
+            w.render_passes, w.draws, w.direct_indices, w.direct_vertices, w.indirect_draws
+        )
+    });
     let (frames, colours) = (join(frames.collect()), join(colours.collect()));
     let (records, seen) = (join(records.collect()), join(seen.collect()));
     let metrics = drawn.picture.as_deref().map_or_else(String::new, |pic| {
@@ -510,7 +562,7 @@ pub fn json(drawn: &Drawn) -> String {
         )
     });
     format!(
-        "{{{head},\"phase\":{phase},\"view_id\":{view_id},\"total_entries\":{total_entries},\"truncated\":{truncated},\"seen\":[{seen}],\"frames\":[{frames}],\"colours\":[{colours}],\"records\":[{records}]{metrics}}}"
+        "{{{head},\"phase\":{phase},\"view_id\":{view_id},\"total_entries\":{total_entries},\"truncated\":{truncated},\"seen\":[{seen}],\"frames\":[{frames}],\"colours\":[{colours}],\"records\":[{records}]{metrics}{workload}}}"
     )
 }
 /// Display-referred RGBA frame luminance and clipping diagnostics computed from
@@ -731,7 +783,7 @@ mod metrics_tests {
 
 #[cfg(test)]
 mod kept_tests {
-    use super::{json, kept_parts, Drawn, KEPT, MAX_REPORT_SEEN};
+    use super::{json, kept_parts, RenderWorkload, KEPT, MAX_REPORT_SEEN};
     use crate::{Command, Options, Start};
     use exact_game_core::{
         data,
@@ -749,6 +801,60 @@ mod kept_tests {
         assert!(kept_parts(&bytes)
             .unwrap_err()
             .contains("durable save is cut short"));
+    }
+
+    #[test]
+    fn render_workload_counts_instanced_inputs_and_leaves_indirect_sizes_unknown() {
+        use exact_gpu_device::{Command::*, ComputePassDesc, Handle, PassDesc, Span};
+
+        let span = |start, end| Span { start, end };
+        let pass = |pass| {
+            BeginRenderPass(PassDesc {
+                pass,
+                colors: vec![],
+                depth: None,
+                reads: vec![],
+            })
+        };
+        let buffer = Handle::new(0, 1);
+        let commands = [
+            BeginComputePass(ComputePassDesc {
+                reads: vec![],
+                writes: vec![],
+                pass: 0,
+            }),
+            DispatchWorkgroupsIndirect(buffer, 0),
+            EndComputePass,
+            pass(1),
+            Draw(span(3, 7), span(5, 8)),
+            DrawIndexed(span(4, 10), -2, span(2, 7)),
+            DrawIndexed(span(0, 3), 0, span(2, 2)),
+            EndRenderPass,
+            pass(2),
+            DrawIndirect(buffer, 12),
+            DrawIndexedIndirect(buffer, 28),
+            EndRenderPass,
+        ];
+        let expected = RenderWorkload {
+            render_passes: 2,
+            draws: 5,
+            direct_indices: 30,
+            direct_vertices: 12,
+            indirect_draws: 2,
+        };
+        assert_eq!(RenderWorkload::count(&commands), expected);
+
+        // Seed a lost instance range and an indirect draw mistaken for a direct one.
+        let mut seeded = commands.clone();
+        seeded[5] = DrawIndexed(span(4, 10), -2, span(2, 3));
+        assert_ne!(RenderWorkload::count(&seeded), expected);
+        let mut seeded = commands;
+        seeded[9] = Draw(span(0, 0), span(0, 0));
+        assert_ne!(RenderWorkload::count(&seeded), expected);
+
+        let large = Draw(span(0, u32::MAX), span(0, u32::MAX));
+        let work = RenderWorkload::count(&[large.clone(), large]);
+        assert_eq!(work.direct_vertices, 2 * u128::from(u32::MAX).pow(2));
     }
 
     struct MiniReportGame;
@@ -798,7 +904,9 @@ mod kept_tests {
 
     #[test]
     fn json_preserves_legacy_fields_and_adds_bounded_seen_entries() {
-        let cmd = Command::parse(["--held", "--ticks", "2"].map(String::from)).unwrap();
+        let cmd =
+            Command::parse(["--held", "--ticks", "2", "--report", "shot.json"].map(String::from))
+                .unwrap();
         let (_world, drawn) = super::run_on_by(
             &mini_options(),
             &cmd,
@@ -820,6 +928,7 @@ mod kept_tests {
             "\"frames\":[",
             "\"colours\":[",
             "\"records\":[",
+            r#""render_workload":{"render_passes":1,"draws":1,"direct_indices":0,"direct_vertices":12,"indirect_draws":0}"#,
         ] {
             assert!(text.contains(key), "missing {key} in {text}");
         }
@@ -833,13 +942,7 @@ mod kept_tests {
         );
 
         // Verify truncation cap at 4096 entries.
-        let mut big = Drawn {
-            frames: drawn.frames,
-            picture: drawn.picture,
-            report: drawn.report,
-            hash: drawn.hash,
-            sound: None,
-        };
+        let mut big = drawn;
         let sample = big.report.seen[0].clone();
         while big.report.seen.len() < MAX_REPORT_SEEN + 4 {
             big.report.seen.push(sample.clone());
