@@ -8,9 +8,10 @@
 //! at the smallest expression that always evaluates one: the value is
 //! computed on exactly the paths that computed it before, once.
 
-use crate::ast::{BinOp, Expr, TemplatePart};
+use crate::ast::{BinOp, Expr};
 use crate::spans::VisitSpans;
 use crate::walk::Binds;
+use std::collections::BTreeMap;
 
 /// `body` with its repeated calls to functions `is_fn` names bound once.
 pub fn share_calls(body: &Expr, is_fn: &dyn Fn(&str) -> bool) -> Expr {
@@ -19,14 +20,21 @@ pub fn share_calls(body: &Expr, is_fn: &dyn Fn(&str) -> bool) -> Expr {
 }
 
 fn share(e: Expr, is_fn: &dyn Fn(&str) -> bool, next: &mut u32) -> Expr {
+    let mut counts = BTreeMap::new();
+    count(&e, is_fn, &mut Vec::new(), &mut counts);
+    if counts.values().all(|&(total, _)| total == 1) {
+        return e;
+    }
     // The calls this expression always evaluates, in evaluation order.
     let mut strict = Vec::new();
     strict_calls(&e, is_fn, &mut strict);
     let repeated = strict.into_iter().find(|call| {
-        let key = canonical(call);
-        count(&e, &key, &free(call)) >= 2
+        counts
+            .get(&canonical(call))
+            .is_some_and(|&(_, visible)| visible >= 2)
     });
-    let e = match repeated {
+    drop(counts);
+    let mut e = match repeated {
         Some(call) => {
             *next += 1;
             let Expr::Call(callee, _, _) = &call else {
@@ -45,39 +53,16 @@ fn share(e: Expr, is_fn: &dyn Fn(&str) -> bool, next: &mut u32) -> Expr {
         None => e,
     };
     // Then the same within every part, strict or not.
-    map_children(e, &mut |child| share(child, is_fn, next))
+    for child in e.operands_mut() {
+        *child = share(take(child), is_fn, next);
+    }
+    e
 }
 
 /// The calls `e` evaluates on every path through it.
 fn strict_calls(e: &Expr, is_fn: &dyn Fn(&str) -> bool, out: &mut Vec<Expr>) {
     match e {
-        Expr::Call(name, args, _) => {
-            if is_fn(name) {
-                out.push(e.clone());
-            }
-            for a in args {
-                strict_calls(a, is_fn, out);
-            }
-        }
-        Expr::List(items, _) | Expr::EnumVariant { args: items, .. } => {
-            items.iter().for_each(|a| strict_calls(a, is_fn, out))
-        }
-        Expr::RecordUpdate { base, fields, .. } => {
-            strict_calls(base, is_fn, out);
-            fields.iter().for_each(|a| strict_calls(a, is_fn, out));
-        }
         Expr::Binary(BinOp::And | BinOp::Or, a, _, _) => strict_calls(a, is_fn, out),
-        Expr::Binary(_, a, b, _) => {
-            strict_calls(a, is_fn, out);
-            strict_calls(b, is_fn, out);
-        }
-        Expr::Member(x, _, _)
-        | Expr::NamedArg(_, x, _)
-        | Expr::Typed(x, _, _)
-        | Expr::Some(x, _)
-        | Expr::Unary(_, x, _)
-        | Expr::OutcomeIs { subject: x, .. }
-        | Expr::ParseId { expr: x, .. } => strict_calls(x, is_fn, out),
         // A call both branches make is made on every path.
         Expr::Ternary(c, a, b, _) => {
             strict_calls(c, is_fn, out);
@@ -101,19 +86,14 @@ fn strict_calls(e: &Expr, is_fn: &dyn Fn(&str) -> bool, out: &mut Vec<Expr>) {
         Expr::Let { value, .. } => strict_calls(value, is_fn, out),
         // A callback runs once per item, perhaps never (LLP 1017.003).
         Expr::Arrow { .. } => {}
-        Expr::Template(parts, _) => {
-            for p in parts {
-                if let TemplatePart::Expr(x) = p {
-                    strict_calls(x, is_fn, out);
-                }
+        _ => {
+            if matches!(e, Expr::Call(name, _, _) if is_fn(name)) {
+                out.push(e.clone());
+            }
+            for child in e.operands() {
+                strict_calls(child, is_fn, out);
             }
         }
-        Expr::Ident(..)
-        | Expr::Number(..)
-        | Expr::Str(..)
-        | Expr::Bool(..)
-        | Expr::None(_)
-        | Expr::Hole(_) => {}
     }
 }
 
@@ -145,14 +125,27 @@ fn free(e: &Expr) -> Vec<String> {
         .collect()
 }
 
-/// How many times `key` occurs in `e` where none of `free` is rebound.
-fn count(e: &Expr, key: &str, free: &[String]) -> usize {
-    if matches!(e, Expr::Call(..)) && canonical(e) == key {
-        return 1;
+/// Count each call once. All occurrences matter to inner scopes, but only
+/// those without a rebound argument can share a binding in this scope.
+fn count<'a>(
+    e: &'a Expr,
+    is_fn: &dyn Fn(&str) -> bool,
+    bound: &mut Vec<&'a str>,
+    counts: &mut BTreeMap<String, (usize, usize)>,
+) {
+    if matches!(e, Expr::Call(name, _, _) if is_fn(name)) {
+        let (total, visible) = counts.entry(canonical(e)).or_default();
+        *total += 1;
+        if bound.is_empty() || !free(e).iter().any(|n| bound.contains(&n.as_str())) {
+            *visible += 1;
+        }
     }
-    let mut n = 0;
-    each_child(e, free, &mut |child| n += count(child, key, free));
-    n
+    for (child, binds) in e.scoped_operands() {
+        let start = bound.len();
+        bound.extend(binds.iter());
+        count(child, is_fn, bound, counts);
+        bound.truncate(start);
+    }
 }
 
 /// `e` with every occurrence of `key` not under a rebinding of `free`
@@ -169,26 +162,8 @@ fn replace(mut e: Expr, key: &str, free: &[String], with: &str) -> Expr {
     e
 }
 
-/// Visit the children of `e`, skipping a binder's scope when it rebinds one
-/// of `free`.
-fn each_child(e: &Expr, free: &[String], f: &mut dyn FnMut(&Expr)) {
-    for (child, binds) in e.scoped_operands() {
-        if !rebinds(binds, free) {
-            f(child);
-        }
-    }
-}
-
 fn rebinds(binds: Binds<'_>, free: &[String]) -> bool {
     free.iter().any(|name| binds.contains(name))
-}
-
-/// `e` with `f` applied to each child.
-fn map_children(mut e: Expr, f: &mut dyn FnMut(Expr) -> Expr) -> Expr {
-    for child in e.operands_mut() {
-        *child = f(take(child));
-    }
-    e
 }
 
 fn take(e: &mut Expr) -> Expr {
@@ -221,17 +196,24 @@ mod tests {
                 walk(body, top, out);
                 return;
             }
-            let mut e = e.clone();
-            super::map_children(
-                std::mem::replace(&mut e, Expr::None(Default::default())),
-                &mut |c| {
-                    walk(&c, false, out);
-                    c
-                },
-            );
+            for child in e.operands() {
+                walk(child, false, out);
+            }
         }
         walk(e, true, &mut out);
         out
+    }
+
+    #[test]
+    fn distinct_calls_need_only_one_pass() {
+        let e = body("[f(1), f(2), f(3), f(4)]");
+        let visits = std::cell::Cell::new(0);
+        let shared = share_calls(&e, &|_| {
+            visits.set(visits.get() + 1);
+            true
+        });
+        assert_eq!(shared, e);
+        assert_eq!(visits.get(), 4);
     }
 
     #[test]
@@ -240,6 +222,11 @@ mod tests {
         for (src, expected) in [
             ("f(x) + f(x)", vec![("f@1", true)]),
             ("f(x) + f(x + 1)", vec![]),
+            (
+                "f(x) + (match some(2) { case some(x) => f(x), case none => 0 })",
+                vec![],
+            ),
+            ("[f(1), f(2), f(x), f(x)]", vec![("f@1", true)]),
             ("(x > 0 ? f(x) : 0) + f(x)", vec![("f@1", true)]),
             ("x > 0 ? f(x) : f(x)", vec![("f@1", true)]),
             // Only one branch makes it twice: bound inside that branch.

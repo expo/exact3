@@ -587,14 +587,10 @@ fn solve_simple_flex_items(
                 })
         };
         let specified = size[a].map(|v| v - edges[a]);
-        let cross_known = size[b].map(|v| it.clamp(b, v)).or_else(|| {
-            (stretch && single_line && c_definite[b]).then(|| {
-                it.clamp(
-                    b,
-                    unit(i64::from(c_inner[b].unwrap().raw()) - it.margin_sum(b)),
-                )
-            })
-        });
+        let offer = c_inner[b].map(|v| unit(i64::from(v.raw()) - it.margin_sum(b)));
+        let cross_known = size[b]
+            .or_else(|| offer.filter(|_| stretch && single_line && c_definite[b]))
+            .map(|v| it.clamp(b, v));
         it.cross_known = OptU::from_opt(cross_known);
         let mut opt_base = explicit.or_else(|| {
             (cs.flex_basis == LengthValue::Auto)
@@ -708,10 +704,13 @@ fn solve_simple_flex_items(
                 if let Some(cb) = cross_known {
                     probe_space.fixed[b] = Some((cb, Definite(true)));
                     probe_space.available[b] = Available::Definite(cb);
-                } else if let Some(v) = c_inner[b] {
+                } else if let Some(v) = offer {
+                    // A block fills this offer. Fitting it requires an intrinsic width.
+                    if b == 0 && !stretch && cs.display == Display::Block {
+                        return None;
+                    }
                     probe_space.ignore_own_size[b] = b == 0;
-                    probe_space.available[b] =
-                        Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
+                    probe_space.available[b] = Available::Definite(v);
                 }
                 let child_id = resolve_flex_child_container(
                     it,

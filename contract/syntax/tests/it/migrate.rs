@@ -353,3 +353,47 @@ fn a_state_block_keeps_its_rows_when_a_press_moves() {
     );
     assert_eq!(migrate(&after).unwrap(), after);
 }
+
+#[test]
+fn scroll_attributes_migrate_as_expressions() {
+    let src = "component App\n  view\n    scroll width=(true or not false ? \"100%\" : \"10px\")\n      text \"or not\"\n";
+    let slate = migrate(src).unwrap();
+    assert!(slate.contains("true || !false") && slate.contains("\"or not\""));
+    assert_eq!(migrate(&slate).unwrap(), slate);
+}
+
+#[test]
+fn migration_keeps_safe_area_captures_on_their_declaring_boxes() {
+    let source = r#"component App
+  view
+    main testId="app" --window-top="var(--exact-safe-area-inset-top, 0px)"
+      column position="absolute"
+        --map-top="var(--exact-safe-area-inset-top, 0px)" --map-left="var(--exact-safe-area-inset-left, 0px)"
+        text "Map" padding-top="var(--map-top)"
+"#;
+    let slate = migrate(source).unwrap();
+    let file = contract_syntax::parse(&slate).unwrap();
+    let contract_syntax::Node::Element {
+        attrs, children, ..
+    } = &file.components[0].view[0]
+    else {
+        panic!("{slate}");
+    };
+    assert_eq!(attrs[1].name, "--window-top");
+    let contract_syntax::Node::Element {
+        attrs, children, ..
+    } = &children[0]
+    else {
+        panic!("{slate}");
+    };
+    assert_eq!(attrs[1].name, "--map-top");
+    assert_eq!(attrs[2].name, "--map-left");
+    assert_eq!(children.len(), 1);
+    assert_eq!(migrate(&slate).unwrap(), slate);
+    for expression in ["x--", "--x", "--x == 1"] {
+        assert!(contract_syntax::parse(&format!(
+            "component App:\n  state x = 1\n  view:\n    text ({expression})\n"
+        ))
+        .is_err());
+    }
+}

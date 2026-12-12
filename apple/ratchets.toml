@@ -7,7 +7,8 @@ applier_lines = 9500
 # Opt-in Links.swift video hooks in Applier/ApplierApply/RowRecycle (LLP 1042, P9; implementation in apple/video/VideoView.swift) and iOS/iPadOS list-scrolling fast paths (LLP 1250.000: SceneScroll focus pruning, standalone layer action suppression, programmatic quiet-band settle, and bundled asset LRU caching) take swift_lines past 13,000, taking the documented +500 step to 13,500 while applier_lines stays under 8,500.
 # Native navigation bar ChromeItem projection (UIBarButtonItem caching, modal chrome sync, and TestIdentifiers propagation in Chrome.swift/Navigation.swift/TestIdentifiers.swift) plus shared openKeyboardMinY and FontsHost hooks take swift_lines past 13,500, taking the documented +500 step to 14,000.
 # Apple iOS LLP 1184 lifecycle/recycling/textarea/wake/dialog hardening and post-pump wake rearming in ApplierTake.swift take swift_lines from 14,000 to 14,002, taking the documented +500 step to 14,500.
-swift_lines = 14500
+# Keyboard viewport and image-load hosts bring the Swift source count to 14,656.
+swift_lines = 15000
 
 [device.hello]
 owed = 3781968

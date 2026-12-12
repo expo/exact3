@@ -67,6 +67,7 @@ pub(crate) struct LayoutLinks {
     pub(super) text: TextSource,
     pub(crate) borders: Option<BorderReader>,
     pub(crate) driver: Option<Box<dyn LayoutDriver>>,
+    native_button_sizing: bool,
     retiring: Option<Box<LinkedList<LayoutRetirement>>>,
 }
 
@@ -175,16 +176,15 @@ impl SessionInputs {
         result.layout_links.text.0 = self
             .measure
             .map(|f| Rc::new(HostText::Platform(points::PlatformText(f))));
+        result.layout_links.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
-        if self.native_button_sizing {
-            result.set_native_button_sizing(true);
-        }
         result
     }
 }
 impl CoreSession {
-    /// Enable native button caption sizing on the active layout driver (`LLP 1258.003` D1).
+    /// Set native button caption sizing for current and future layout drivers (`LLP 1258.003` D1).
     pub fn set_native_button_sizing(&mut self, enabled: bool) {
+        self.layout_links.native_button_sizing = enabled;
         if let Some(driver) = self.layout_links.driver.as_mut() {
             driver.set_native_button_sizing(enabled);
         }
@@ -207,6 +207,7 @@ impl CoreSession {
     }
     pub fn set_layout_driver(&mut self, mut driver: Option<Box<dyn LayoutDriver>>) {
         if let Some(driver) = &mut driver {
+            driver.set_native_button_sizing(self.layout_links.native_button_sizing);
             driver.set_text_source(&self.layout_links.text);
             if let Some(insets) = self.layout.insets.as_deref() {
                 let _ = driver.set_env(&insets.env);
@@ -439,6 +440,19 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_table_span(id, row_span, span)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    pub fn set_owner(
+        &mut self,
+        id: SlotId,
+        owner: Option<super::OwnerBlock>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_owner(id, owner);
             }
             s.layout.needs_flush = true;
             Ok(())

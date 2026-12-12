@@ -10,6 +10,110 @@ use exact_plan::bytecode::instructions;
 use exact_plan::{ArmsId, Code, Opcode, TypeKind, Value};
 use std::collections::{BTreeMap, HashMap};
 
+/// Preserve the literal parts of interpolations. Only numeric holes may reach CSS.
+#[derive(Clone)]
+pub(super) struct Template {
+    shape: String,
+    slots: Vec<String>,
+}
+
+impl Template {
+    pub(super) fn slot(js: String) -> Entry {
+        Entry {
+            template: Some(Box::new(Self {
+                shape: "#".into(),
+                slots: vec![js.clone()],
+            })),
+            ..super::entry(format!("String({js})"), true)
+        }
+    }
+
+    pub(super) fn join(left: &Entry, right: &Entry) -> Option<Box<Self>> {
+        let part = |e: &Entry| {
+            if let Some(template) = &e.template {
+                return Some(template.clone());
+            }
+            let text = e.value.as_ref()?.as_str()?;
+            (!text.contains('#')).then(|| {
+                Box::new(Self {
+                    shape: text.into(),
+                    slots: vec![],
+                })
+            })
+        };
+        let mut result = part(left)?;
+        let next = part(right)?;
+        result.shape.push_str(&next.shape);
+        result.slots.extend(next.slots);
+        Some(result)
+    }
+}
+
+fn checked_number(js: &str, prop: &str, signed: bool) -> String {
+    let domain = if signed { "" } else { "||v<0" };
+    format!(
+        "((v)=>{{if(!Number.isFinite(v){domain})throw Error('Invalid {prop}');return v}})({js})"
+    )
+}
+
+fn numeric_css(id: exact_kernel_style::StyleId, value: &Entry) -> Checked<String> {
+    use exact_kernel_style::StyleId::*;
+    let prop = if id == Translate {
+        "translate"
+    } else {
+        crate::projection::styles::css_name(id)
+    };
+    let checked = |js: &str, signed: bool| checked_number(js, prop, signed);
+    let mut css = format!("'{prop}:'");
+    if matches!(id, Translate | GridTemplateColumns | GridTemplateRows) {
+        let error = || format!("{prop} needs numeric slots in a fixed template");
+        let template = value.template.as_ref().ok_or_else(error)?;
+        let signed = id == Translate;
+        let valid = |number: &str| {
+            number == "#"
+                || number
+                    .parse::<f64>()
+                    .is_ok_and(|v| v.is_finite() && (signed || v >= 0.0))
+        };
+        let px = |part: &str| part.strip_suffix("px").is_some_and(valid);
+        let shape = template.shape.as_str();
+        let parts = shape.split_ascii_whitespace().collect::<Vec<_>>();
+        let accepted = match id {
+            Translate => (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s)),
+            _ => {
+                (1..=16).contains(&parts.len())
+                    && parts
+                        .iter()
+                        .all(|s| px(s) || s.strip_suffix("fr").is_some_and(valid))
+            }
+        };
+        if !accepted {
+            return Err(error());
+        }
+        let mut parts = shape.split('#');
+        css.push_str(&format!(
+            "+{}",
+            crate::resource::quote(parts.next().unwrap())
+        ));
+        for (slot, suffix) in template.slots.iter().zip(parts) {
+            css.push_str(&format!(
+                "+{}+{}",
+                checked(slot, signed),
+                crate::resource::quote(suffix)
+            ));
+        }
+        Ok(format!("({css}+';')"))
+    } else {
+        let signed = matches!(id, Left | Right | Top | Bottom | Scale);
+        let unit = if matches!(id, FlexGrow | FlexShrink | Scale) {
+            ""
+        } else {
+            "px"
+        };
+        Ok(format!("({css}+{}+'{unit};')", checked(&value.js, signed)))
+    }
+}
+
 /// Precomputed per-plan derive facts used by `expr::finite()` lazy unfolding.
 #[derive(Default)]
 pub(crate) struct DeriveFacts {
@@ -189,6 +293,25 @@ pub(super) fn finite_lower(
                 u
             };
             visit(&unfolded, dimension, path, cx, map)
+        } else if let Some(id) = cx.scope.svg_length {
+            use exact_kernel_style::StyleId::{X, Y};
+            *cx.traps = true;
+            Ok(checked_number(
+                &value.js,
+                crate::projection::styles::css_name(id),
+                matches!(id, X | Y),
+            ))
+        } else if let Some(id) = cx.scope.numeric_style {
+            *cx.traps = true;
+            numeric_css(id, value)
+        } else if cx.scope.swatch {
+            *cx.traps = true;
+            let name =
+                crate::projection::styles::css_name(exact_kernel_style::StyleId::BackgroundColor);
+            Ok(format!(
+                "((v)=>{{if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';'}})({})",
+                value.js
+            ))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }
@@ -260,6 +383,17 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     let d = &plan.derives[id as usize];
+    // A direct Boolean alias retains the condition identity of its source.
+    // Expanding an alias follows one edge, even when the source is a cached derive.
+    if scope.dimension_strings
+        && plan.type_(d.ty).kind == TypeKind::Bool
+        && matches!(
+            crate::bindings::stops::direct_read(plan, d.body),
+            Some((Opcode::LoadSlot | Opcode::LoadDerive, _))
+        )
+    {
+        return Ok(None);
+    }
     let js = crate::derive::call(plan, id, scope)?;
     if facts
         .derive_traps

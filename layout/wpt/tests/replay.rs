@@ -174,6 +174,16 @@ mod seeds {
                 "pass",
             ),
             same("static-position", static_position, "reading-differs"),
+            // The canvases fit on one line only if the space is lost. With
+            // the space, the second line extends beyond the 600px viewport.
+            same(
+                "atomic-gap-wrap",
+                simple(
+                    "",
+                    r#"<canvas width="392" height="300"></canvas> <canvas id="t" width="392" height="300" data-expected-width="392"></canvas>"#,
+                ),
+                "fails",
+            ),
             Seed {
                 name: "titled-sheets",
                 original: simple(

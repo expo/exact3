@@ -1,6 +1,8 @@
 //! Authored alpha, inherited pointer gates, disabled ink and content-position snapping.
 #[path = "hourly/mod.rs"]
 mod hourly;
+#[path = "appearance/solid_direct_corner_radius.rs"]
+mod solid_direct_corner_radius;
 use exact_apple_tool::{
     build::{self, Options},
     root,
@@ -291,6 +293,7 @@ typealias LaunchAppDelegate = UIResponder
 typealias LaunchScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
+func observeLaunchForeground(_ screen: ScreenController) {}
 
 final class SessionView: UIView {
     let identity: UInt64

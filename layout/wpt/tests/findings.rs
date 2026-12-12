@@ -12,6 +12,67 @@ const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
 
 #[test]
+fn grid_auto_margins_follow_direct_and_inherited_font_size() {
+    let page = format!(
+        r#"{AHEM}<div id="grid" style="display:grid;position:relative;width:120px;height:80px;font:10px/1 Ahem">
+        <div id="item" style="margin:auto" data-offset-x="50" data-offset-y="35">XX</div></div>"#
+    );
+    for target in ["item", "grid"] {
+        let script = format!(
+            r#"<script>setup({{explicit_done:true}});
+            document.fonts.ready.then(() => {{
+                checkLayout('#grid', false);
+                {target}.style.fontSize = "20px";
+                item.setAttribute("data-offset-x", "40");
+                item.setAttribute("data-offset-y", "30");
+                checkLayout('#grid', true);
+            }});</script>"#
+        );
+        let run = fixture(&page, &script, crate::seeds::HARNESS);
+        assert!(
+            matches!(run.outcome, Outcome::Matched),
+            "{target}: {:?}",
+            run.outcome
+        );
+        assert_eq!((run.reading.calls, run.reading.expectations), (2, 4));
+        admit(&page.replace("10px/1", "10px"), &script);
+        let stale = fixture(&page, &script.replace("40", "50"), crate::seeds::HARNESS);
+        assert!(matches!(stale.outcome, Outcome::Differs(d)
+            if d.attribute == "data-offset-x" && d.got == "40"));
+    }
+}
+
+#[test]
+fn font_resize_requires_live_sizes_on_element_boxes() {
+    let script = r#"<script>document.fonts.ready.then(() => {
+        grid.style.fontSize = "20px";
+        checkLayout('#grid');
+    });</script>"#;
+    let empty = r#"<div id="grid" data-expected-height="0"></div>"#;
+    refuse(empty, script, "script dynamic font");
+    for contents in [
+        "XX",
+        r#"<canvas width="10" height="10"></canvas>"#,
+        r#"<div style="font-size:150%">XX</div>"#,
+        r#"<div style="width:calc(1em + 10%)">XX</div>"#,
+    ] {
+        let page = format!(
+            r#"{AHEM}<div id="grid" style="display:grid;width:120px;font:10px/1 Ahem"
+                data-expected-width="120">{contents}</div>"#
+        );
+        refuse(&page, script, "script dynamic font");
+    }
+    let fixed = format!(
+        r#"{AHEM}<div id="grid" style="font:10px/1 Ahem" data-expected-height="10">X</div>"#
+    );
+    refuse(
+        &fixed,
+        &script.replace("fontSize", "lineHeight"),
+        "script dynamic font",
+    );
+}
+
+#[test]
 fn seeded_repeated_checker_calls_are_bounded_before_they_are_stored() {
     let targets = r#"<div class="t" data-expected-height="0"></div>"#.repeat(1000);
     let calls = |n: usize| {
@@ -23,6 +84,43 @@ fn seeded_repeated_checker_calls_are_bounded_before_they_are_stored() {
     // Each call visits 1,000 targets and their parent: 2,000 visits a call.
     admit(&targets, &calls(32));
     refuse(&targets, &calls(33), "checker visits");
+}
+
+#[test]
+fn seeded_normal_flow_sibling_sizes_do_not_need_the_preceding_line_metrics() {
+    let page = r#"<p>Leading text</p><div id="t" style="width:80px"><div style="padding-top:25%" data-expected-height="20"></div></div>"#;
+    admit(page, CHECK);
+    let resize = r#"<script>document.body.offsetTop; document.getElementById('t').style.width = '120px'; checkLayout('#t');</script>"#;
+    let changed = fixture(page, resize, crate::seeds::HARNESS);
+    assert!(matches!(changed.outcome, Outcome::Differs(d) if d.got == "30"));
+    assert!(changed.html.unwrap().contains(">Leading text</p>"));
+    admit(&page.replace("\"20\"", "\"30\""), resize);
+
+    for unsafe_page in [
+        page.replace("<p>", "<p data-expected-height=\"12\">"),
+        page.replace("<p>", "<p dir=\"rtl\">"),
+        format!(r#"<body data-expected-height="40">{page}"#),
+        format!("<style>body {{ width: max-content }}</style>{page}"),
+        format!("<style>p {{ float: left }}</style>{page}"),
+        format!("<style>body::before {{ content:''; display:block }}</style>{page}"),
+        page.replace("Leading text", "<span>Leading text</span>"),
+        page.replace("</p>", "</p>more text"),
+        page.replace("</p>", "</p><span></span>"),
+        page.replace("width:80px", "float:left;width:80px"),
+        page.replace("width:80px", "position:absolute;width:80px"),
+        page.replace("data-expected-height", "data-offset-y"),
+        page.replace("data-expected-height", "data-expected-client-height"),
+    ] {
+        refuse(&unsafe_page, CHECK, "font");
+    }
+    for change in [
+        "document.getElementById('t').setAttribute('data-total-y','20')",
+        "document.getElementById('t').style.position = 'absolute'",
+        "document.body.style.width = '120px'",
+    ] {
+        let script = format!("<script>{change}; checkLayout('#t');</script>");
+        refuse(page, &script, "font");
+    }
 }
 
 #[test]
@@ -95,40 +193,45 @@ fn seeded_titled_style_elements_are_refused() {
 }
 
 #[test]
-fn seeded_normal_flow_sibling_sizes_do_not_need_the_preceding_line_metrics() {
-    let page = r#"<p>Leading text</p><div id="t" style="width:80px"><div style="padding-top:25%" data-expected-height="20"></div></div>"#;
-    admit(page, CHECK);
-    let resize = r#"<script>document.body.offsetTop; document.getElementById('t').style.width = '120px'; checkLayout('#t');</script>"#;
-    let changed = fixture(page, resize, crate::seeds::HARNESS);
-    assert!(matches!(changed.outcome, Outcome::Differs(d) if d.got == "30"));
-    assert!(changed.html.unwrap().contains(">Leading text</p>"));
-    admit(&page.replace("\"20\"", "\"30\""), resize);
-
+fn seeded_atomic_inline_spacing_only_allows_local_geometry() {
+    let page = r#"<div></div><canvas width="30" height="20"></canvas>
+        <div id="t" style="display:inline-grid;position:relative;grid-template:20px / 10px 40px"
+             data-expected-width="50">
+          <div style="grid-column:2" data-offset-x="10" data-expected-height="20"></div>
+        </div>"#;
+    let run = fixture(page, CHECK, crate::seeds::HARNESS);
+    assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
+    assert_eq!((run.reading.elements, run.reading.expectations), (2, 3));
+    assert!(run.html.unwrap().contains("</canvas>\n        <div"));
+    admit(
+        &page.replace(
+            r#"<canvas width="30" height="20"></canvas>"#,
+            r#"<div style="display:inline-flex;width:30px;height:20px"></div>"#,
+        ),
+        CHECK,
+    );
+    let changed = page.replace(r#"data-offset-x="10""#, r#"data-offset-x="11""#);
+    assert!(matches!(
+        fixture(&changed, CHECK, crate::seeds::HARNESS).outcome,
+        Outcome::Differs(diff) if diff.attribute == "data-offset-x" && diff.got == "10"
+    ));
     for unsafe_page in [
-        page.replace("<p>", "<p data-expected-height=\"12\">"),
-        page.replace("<p>", "<p dir=\"rtl\">"),
-        format!(r#"<body data-expected-height="40">{page}"#),
-        format!("<style>body {{ width: max-content }}</style>{page}"),
-        format!("<style>p {{ float: left }}</style>{page}"),
-        format!("<style>body::before {{ content:''; display:block }}</style>{page}"),
-        page.replace("Leading text", "<span>Leading text</span>"),
-        page.replace("</p>", "</p>more text"),
-        page.replace("</p>", "</p><span></span>"),
-        page.replace("width:80px", "float:left;width:80px"),
-        page.replace("width:80px", "position:absolute;width:80px"),
-        page.replace("data-expected-height", "data-offset-y"),
-        page.replace("data-expected-height", "data-expected-client-height"),
+        page.replace("position:relative", "position:static"),
+        page.replace("data-expected-width", "data-offset-y"),
+        page.replace("data-expected-width", "data-expected-client-width"),
+        format!(r#"<body data-expected-height="20">{page}"#),
+        page.replace("</canvas>", "</canvas>X"),
+        page.replace("<div></div>", r#"<div style="float:left"></div>"#),
+        page.replace("<div></div>", r#"<div style="position:absolute"></div>"#),
+        format!("<style>#t::before {{ content:''; display:block }}</style>{page}"),
     ] {
         refuse(&unsafe_page, CHECK, "font");
     }
-    for change in [
-        "document.getElementById('t').setAttribute('data-total-y','20')",
-        "document.getElementById('t').style.position = 'absolute'",
-        "document.body.style.width = '120px'",
-    ] {
-        let script = format!("<script>{change}; checkLayout('#t');</script>");
-        refuse(page, &script, "font");
-    }
+    refuse(
+        page,
+        r#"<script>document.getElementById('t').setAttribute('data-offset-x','0'); checkLayout('#t');</script>"#,
+        "font",
+    );
 }
 
 #[test]
@@ -282,6 +385,45 @@ fn seeded_checker_calls_admit_only_the_literal_grammar() {
 }
 
 #[test]
+fn seeded_invalid_align_self_preserves_the_cascade() {
+    admit(
+        r#"<style>#t { align-self:center }</style>
+        <div style="display:flex;position:relative;height:50px">
+          <div id="t" style="align-self:LEFT !important;height:10px" data-offset-y="20"></div>
+        </div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<style>#t { align-self:end; align-self:right; -webkit-align-self:left; justify-self:right }</style>
+        <div style="display:grid;position:relative;grid-template:50px / 60px">
+          <div id="t" style="width:20px;height:10px" data-offset-x="40" data-offset-y="40"></div>
+        </div>"#,
+        CHECK,
+    );
+    let page = |declaration: &str| {
+        format!(
+            r#"<div style="display:flex;position:relative;align-items:end;height:50px">
+              <div id="t" style="{declaration};height:10px" data-expected-height="10" data-offset-y="40"></div>
+            </div>"#
+        )
+    };
+    admit(&page("align-self:left"), CHECK);
+    refuse(
+        &page("align-self:auto"),
+        r#"<script>document.getElementById('t').style.alignSelf = 'center';
+        document.getElementById('t').style.alignSelf = 'right'; checkLayout('#t');</script>"#,
+        "value align-self",
+    );
+    for declaration in [
+        "align-self:inherit",
+        "align-self:safe left",
+        "place-self:right center",
+    ] {
+        refuse(&page(declaration), CHECK, "value align-self");
+    }
+}
+
+#[test]
 fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     // Non-flex intrinsic keywords lower natively onto `LengthValue::Keyword(SizeKeyword::...)`
     // and are solved by the production block/grid/positioned solvers with zero converter hacks.
@@ -349,7 +491,7 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     );
 
     // Flex justify-content: left|right, first baseline, last baseline, and align-items/self
-    // self-start/self-end are admitted; non-grid align-self left/right stay refused.
+    // self-start/self-end are admitted.
     admit(
         r#"<div style="display:flex;width:100px;justify-content:right;position:relative"><div id="t" style="width:20px;height:10px" data-offset-x="80"></div></div>"#,
         CHECK,
@@ -373,11 +515,6 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
     admit(
         r#"<div style="display:flex;align-items:last baseline;position:relative"><div style="width:20px;height:30px"></div><div id="t" style="width:20px;height:10px" data-offset-y="20"></div></div>"#,
         CHECK,
-    );
-    refuse(
-        r#"<div style="display:flex"><div id="t" style="align-self:left;height:10px" data-expected-height="10"></div></div>"#,
-        CHECK,
-        "value align-self",
     );
 
     // Viewport units (800x600), CSS color functions, z-index, scrollbar-gutter: stable with

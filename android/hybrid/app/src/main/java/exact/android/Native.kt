@@ -80,7 +80,7 @@ object Native {
     @JvmStatic external fun scroll(handle: Long, node: Int, offsetY: Float, nowMs: Long): Boolean
     @JvmStatic external fun quietInterval(handle: Long, node: Int, out: FloatArray): Boolean
     @JvmStatic external fun back(handle: Long, nowMs: Long): Boolean
-    @JvmStatic external fun resize(
+    @JvmStatic external fun resizeWindow(
         handle: Long,
         width: Float,
         height: Float,
@@ -89,8 +89,9 @@ object Native {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        keyboard: Float,
         nowMs: Long,
-    ): Boolean
+    ): Float
     @JvmStatic external fun setDark(handle: Long, dark: Boolean): Boolean
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean

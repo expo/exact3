@@ -19,6 +19,7 @@ fn candidates() -> Vec<StyleValue> {
         V::Factor(0.5f32.to_bits()),
         V::Factor(2f32.to_bits()),
         V::HeadingWeight,
+        V::CappedFont(0, 12f32.to_bits()),
         V::Em(0.875f32.to_bits()),
         V::Points(12.123f32.to_bits()),
         // A declared column template, which the driver resolves by its ID, and a count.

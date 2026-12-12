@@ -70,8 +70,8 @@ style ReadingBody:
   box-sizing="border-box"
   padding-top=16
   padding-bottom=16
-  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-readable-content-corners-inset-left))"
-  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-readable-content-corners-inset-right))"
+  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-layout-margins-corners-inset-left))"
+  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-layout-margins-corners-inset-right))"
 style Safe:
   box-sizing="border-box"
   padding-top="env(-exact-safe-area-corners-inset-top)"
@@ -137,8 +137,9 @@ component DuoLab:
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
-  derive panePadLeft = `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
-  derive panePadRight = twoAcross ? "env(-exact-safe-area-corners-inset-right)" : `max(0px, calc(env(-exact-readable-content-corners-inset-right) - 16px - ${gutter}))`
+  // The header already pads each side by 16. Keep that much beyond the strip.
+  derive panePadLeft = twoAcross ? "0px" : "max(0px, calc(max(env(-exact-safe-area-corners-inset-left), calc(env(-exact-layout-margins-corners-inset-left) - 16px)) - max(0px, calc((100% - 480px) / 2))))"
+  derive panePadRight = twoAcross ? "max(env(-exact-safe-area-corners-inset-right), calc(env(-exact-layout-margins-corners-inset-right) - 16px))" : "max(0px, calc(max(env(-exact-safe-area-corners-inset-right), calc(env(-exact-layout-margins-corners-inset-right) - 16px)) - max(0px, calc((100% - 480px) / 2))))"
   action choose(id: number):
     selected = id
   action selectTab(name: string):
@@ -408,11 +409,11 @@ component DuoLab:
               if entry.name != "images" && entry.name != "reflow" && t.name != "keyboard" && t.name != "panes" && t.name != "arrangement":
                 column navigationKey=`${entry.id}` navigationBar="none" class=Screen testId=`screen-${entry.name}`:
                   if entry.name == "fold":
-                    if twoAcross:
-                      column testId="pane-list" width="env(viewport-segment-width 0 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)":
+                    if twoAcross || (!twoDown && viewport.width >= 700):
+                      column testId="pane-list" width=(twoAcross ? "env(viewport-segment-width 0 0)" : "50%") height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" padding-left="env(-exact-safe-area-corners-inset-left)":
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                      column testId="pane-detail" position="absolute" top=0 left="env(viewport-segment-left 1 0)" width="env(viewport-segment-width 1 0)" height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" background-color="-exact-secondary-background":
+                      column testId="pane-detail" position="absolute" top=0 left=(twoAcross ? "env(viewport-segment-left 1 0)" : "50%") width=(twoAcross ? "env(viewport-segment-width 1 0)" : "50%") height="100%" box-sizing="border-box" padding-top="env(-exact-safe-area-corners-inset-top)" padding-right="env(-exact-safe-area-corners-inset-right)" padding-bottom="env(-exact-safe-area-corners-inset-bottom)" background-color="-exact-secondary-background":
                         Detail(items=items, selected=selected)
                     else:
                       if twoDown:

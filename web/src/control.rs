@@ -381,6 +381,7 @@ pub(crate) struct Hooks {
     unread: bool,
     range: bool,
     range_reader: bool,
+    slider_fill: bool,
     range_cancel: bool,
     select: bool,
     text: bool,
@@ -458,6 +459,21 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 }
 
 impl Hooks {
+    fn range_paint(&self) -> &'static str {
+        if self.slider_fill {
+            "if(n.type==='range'){n._painted=n.value;r._rangePaint?.(n);}"
+        } else {
+            pick(self.range, "if(n.type==='range')n._painted=n.value;")
+        }
+    }
+    fn write_value(&self) -> &'static str {
+        match (self.text_writer, self.range) {
+            (false, _) => "n.value=n.model;",
+            (true, false) => "writeTextarea(n,n.model);",
+            (true, true) => "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);",
+        }
+    }
+
     /// The hooks a page's fields select. `plan` is the authored plan, `lowered` the one the
     /// emitter writes rows from (the same plan when nothing was lowered), and `fragment` whether
     /// the publication is a fragment a host embeds.
@@ -551,6 +567,20 @@ impl Hooks {
                 Some("checkbox" | "switch") => hooks.checked = true,
                 Some("range") => {
                     hooks.range = true;
+                    hooks.slider_fill |= node
+                        .bindings
+                        .iter()
+                        .map(|id| plan.binding(id))
+                        .filter(props::dataset)
+                        .any(|b| {
+                            exact_plan::bytecode::instructions(plan.code(b.expr))
+                                .flatten()
+                                .any(|op| {
+                                    op.op == exact_plan::Opcode::Str
+                                        && plan.str(exact_plan::StrId(op.args[0] as u32))
+                                            == "exact-slider-fill"
+                                })
+                        });
                     hooks.range_reader |= reads;
                     hooks.range_cancel |= change;
                 }
@@ -674,7 +704,7 @@ impl Hooks {
             pick(self.text || self.editable, "if(n.composing)return;")
         };
         let click = pick(self.click, "if(n._click)return;");
-        let range = pick(self.range, "if(n.type==='range')n._painted=n.value;");
+        let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
         let clear_owed = pick(
             !input_writes && (hold || text_offer || self.editable),
@@ -685,15 +715,7 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.text_writer {
-            if self.range {
-                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
-            } else {
-                "writeTextarea(n,n.model);"
-            }
-        } else {
-            "n.value=n.model;"
-        };
+        let write_value = self.write_value();
         let readonly_adopt = self.routed && self.text_rows && !self.text && !self.editable;
         let force = match (self.text_rows, self.range) {
             (true, _) if readonly_adopt => "write||",

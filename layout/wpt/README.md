@@ -97,8 +97,12 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [Selectors 4 §§6, 13, 15](https://www.w3.org/TR/selectors-4/#structural-pseudos)
   CSS whitespace is space, tab, LF, CR, or form feed. A rule supplies declarations
   only when its selector matches an element. Unmodelled selectors, applicable
-  declarations and inline declarations are refused by name. The cascade applies
-  importance, inline precedence, specificity and source order.
+  declarations and inline declarations are refused by name. Before ranking
+  declarations, the converter discards a literal `left` or `right` on
+  `align-self` or its `-webkit-` alias. These keywords are valid on
+  `justify-self`. The cascade applies importance, inline precedence, specificity
+  and source order.
+  [CSS Align 3 §6](https://www.w3.org/TR/css-align-3/#self-alignment) ·
   [CSS Cascade 5 §5](https://www.w3.org/TR/css-cascade-5/#filtering)
 - **Properties.** [The declaration and value allowlist](tests/values.rs) covers
   horizontal sizing, box edges, display, positioning, floats, flex and grid,
@@ -131,6 +135,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·
   [CSS Font Loading 3 §3.4](https://www.w3.org/TR/css-font-loading-3/#font-face-set-ready)
 
+  A literal `.style.fontSize` assignment can resize verified Ahem text between
+  checks. The browser reading preserves inherited sizes and unitless line
+  heights so the same script resizes descendants. The layout transaction
+  updates each affected element's text style. It refuses changes that require
+  restyling anonymous boxes, generated content or measured leaves, or
+  recomputing other declarations fixed in the reading.
+
   In [normal block flow](https://www.w3.org/TR/CSS22/visuren.html#block-formatting),
   a leading text block can shift later siblings without changing their sizes.
   The converter can leave that text unshaped when the root, body and first
@@ -144,6 +155,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document
   whitespace are suppressed.
+- **Spacing between atomic inlines.** A space can wrap an atomic inline onto a
+  new line without changing its available width. When the body mixes inline
+  containers, replaced inlines or empty blocks, the solver can leave such
+  spaces unmeasured if the checker observes only border-box sizes below the
+  body and child offsets relative to a positioned atom. The root, body and
+  empty blocks must be unstyled and use the default writing mode. Floats,
+  out-of-flow boxes, generated boxes and scripted mutations exclude this case.
+  Both browser documents retain the spaces and must fit the viewport.
+  [CSS 2 §9.4.2](https://www.w3.org/TR/CSS22/visuren.html#inline-formatting) ·
+  [CSS 2 §10.3.9–10](https://www.w3.org/TR/CSS22/visudet.html#inlineblock-width)
 - **Forced breaks.** Unstyled `br` between nonempty Ahem text runs emits the
   text engine's forced-break item. The parent is a left-to-right block or
   inline-block with normal white space and only alternating text and breaks

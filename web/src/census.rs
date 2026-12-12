@@ -109,6 +109,7 @@ pub(crate) struct Census {
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub control_paint: BTreeMap<usize, String>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,

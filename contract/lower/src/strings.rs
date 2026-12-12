@@ -5,10 +5,8 @@ use super::*;
 use crate::expr::compile;
 use exact_plan::Stdlib;
 
-impl Lowerer<'_> {
-    /// `t("key", name=value, …)`, typed already: the locale slot, the key,
-    /// and the placeholders as name/value string pairs, into the roster's
-    /// `t`. The first call makes the slot; data-only tables also receive it.
+impl<'a> Lowerer<'a> {
+    /// `t` takes the locale slot, key and placeholder name/value pairs.
     pub(crate) fn text_call(
         &mut self,
         asm: &mut Asm,
@@ -26,8 +24,7 @@ impl Lowerer<'_> {
         };
         let slot = self.locale_slot()?;
         self.texts_used.insert(key.clone());
-        asm.load_slot(slot);
-        asm.str(self.b.str(key));
+        asm.load_slot(slot).str(self.b.str(key));
         for arg in &args[1..] {
             let Expr::NamedArg(name, value, _) = arg else {
                 return err(
@@ -59,57 +56,52 @@ impl Lowerer<'_> {
     }
 
     /// The tables' names, base first and the rest in name order.
-    fn table_names(&self) -> Vec<String> {
+    fn table_names(&self) -> Vec<&'a str> {
         let Some(strings) = &self.types.shapes.strings else {
             return Vec::new();
         };
-        let others = strings.tables.keys().filter(|l| **l != strings.base);
-        std::iter::once(&strings.base)
-            .chain(others)
-            .cloned()
-            .collect()
+        let base = strings.base.as_str();
+        let names = strings.tables.keys().map(String::as_str);
+        let others = names.filter(|s| *s != base);
+        std::iter::once(base).chain(others).collect()
     }
 
-    /// The format locale a localized formatter's call reads as its last
-    /// argument (LLP 1054.000.003 D6): the slot, made by the first call,
-    /// when some table's locale formats otherwise than `en-US`; else `""`.
+    /// Pass a format slot when a table differs from en-US, or the empty
+    /// string for default formatting (LLP 1054.000.003 D6).
     pub(crate) fn push_format_locale(&mut self, asm: &mut Asm) -> Result<(), LowerError> {
         if self.format.is_none() {
             let names = self.table_names();
             self.format = Some(None);
-            if crate::formats::records(names.iter().map(String::as_str)).is_some() {
+            if crate::formats::records(names.iter().copied()).is_some() {
                 let ty = self.ty_id(&Ty::String)?;
-                let init = self.b.constant(&Value::str(&names[0]));
+                let init = self.b.constant(&Value::str(names[0]));
                 self.format = Some(Some(self.b.slot("#format", ty, init)));
             }
         }
-        match self.format.flatten() {
-            Some(slot) => {
-                asm.load_slot(slot);
-            }
-            None => {
-                let empty = self.b.str("");
-                asm.str(empty);
-            }
+        if let Some(slot) = self.format.flatten() {
+            asm.load_slot(slot);
+        } else {
+            asm.str(self.b.str(""));
         }
         Ok(())
     }
 
-    /// The tables, base first and the rest in name order, each holding only
-    /// the keys some `t` names, and each its format data when a formatter
-    /// reads the format slot. Names and direction remain for data-only tables.
+    /// Keep data-only tables for locale selection, direction and exactTime.
     pub(super) fn bake_texts(&mut self) -> Result<(), LowerError> {
-        let Some(strings) = self.types.shapes.strings.clone() else {
+        let Some(strings) = &self.types.shapes.strings else {
             return Ok(());
         };
-        let slot = self.locale_slot()?;
         let names = self.table_names();
-        let records = match self.format {
-            Some(Some(_)) => crate::formats::records(names.iter().map(String::as_str)),
-            _ => None,
-        };
+        let reads_locale = |s| matches!(s, "resolvedLocale" | "setLocale");
+        let default_only = names == ["en"] && self.locale.is_none() && self.format.is_none();
+        if default_only && !self.b.plan().strings.iter().any(reads_locale) {
+            return Ok(());
+        }
+        let slot = self.locale_slot()?;
+        let formats = self.format.flatten();
+        let records = formats.and_then(|_| crate::formats::records(names.iter().copied()));
         let direction = icu_locale::LocaleDirectionality::new_extended();
-        for (i, locale) in names.iter().enumerate() {
+        for (i, locale) in names.into_iter().enumerate() {
             let table = &strings.tables[locale];
             let texts: Vec<(&str, &str)> = self
                 .texts_used
@@ -124,7 +116,7 @@ impl Lowerer<'_> {
             self.b.locale(locale, rtl, format, &texts);
         }
         self.b.set_locale(slot);
-        if let Some(Some(format)) = self.format {
+        if let Some(format) = formats {
             self.b.set_format(format);
         }
         Ok(())

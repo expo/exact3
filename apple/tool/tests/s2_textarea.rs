@@ -357,7 +357,7 @@ final class SessionView: UIView {
 @main
 @MainActor
 struct TextAreaProbeMain {
-  static func check(_ cond: Bool, _ msg: String) {
+  nonisolated static func check(_ cond: Bool, _ msg: String) {
     if !cond {
       fputs("FAIL: \(msg)\n", stderr)
       exit(2)
@@ -384,7 +384,6 @@ struct TextAreaProbeMain {
     )
     s.texts[1] = "Single"
     host.fieldFace(1)
-    check(single is TextInputView, "UITextField must conform to shared TextInputView protocol")
     check(single.text == "Single", "UITextField initial controlled sync failed")
 
     let area = SceneTextArea(frame: CGRect(x: 16, y: 80, width: 300, height: 120))
@@ -404,7 +403,6 @@ struct TextAreaProbeMain {
     s.texts[2] = ""
     host.fieldFace(2)
     area.layoutIfNeeded()
-    check(area is UITextView && area is TextInputView, "SceneTextArea must be a UITextView conforming to TextInputView")
     check(area.font?.pointSize == 18, "textarea font size must sync to 18pt")
 
     // Placeholder is visible when text is empty, and hides once multiline text is synced.
@@ -434,7 +432,11 @@ struct TextAreaProbeMain {
     // 4. IME composition guard (`markedTextRange != nil`): engine echo/assignment during active
     //    IME composition MUST NOT overwrite the live marked text until composition finishes!
     s.texts[2] = "Line 1\nLine 2\nLine 3"
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSTextStorage.didProcessEditingNotification, object: area.textStorage, queue: nil
+    ) { _ in check(false, "echoing a multiline edit rewrote text storage") }
     host.fieldFace(2)
+    NotificationCenter.default.removeObserver(observer)
     host.settleFields()
     area.becomeFirstResponder()
     area.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0))

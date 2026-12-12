@@ -21,8 +21,8 @@ pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
-    build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
-    build_with_cold_entries, build_with_page_drawer_for_lab,
+    build_dev, build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
+    build_with_cold_entries, build_with_page_drawer_for_lab, DevSession,
 };
 pub mod build_record;
 pub(crate) mod census;
@@ -112,6 +112,7 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+pub use admission::check_source;
 pub use diagnostic::usage;
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -544,8 +545,8 @@ fn prepare_inner(
                 inputs.insert(app_data::MODULE.into(), bytes);
                 None
             }
-            Some(app_data::Input::TypeScriptEsm(bytes, module)) => {
-                inputs.insert(app_data::MODULE.into(), bytes);
+            Some(app_data::Input::TypeScriptEsm(modules, module)) => {
+                inputs.extend(modules);
                 app_module = module;
                 None
             }
@@ -560,7 +561,7 @@ fn prepare_inner(
     #[cfg(test)]
     census.observe_routes(&mut plan);
     readers.check_baked(&plan, map, &app)?;
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &entry);
+    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
@@ -848,6 +849,8 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
+    // SDUI's document policy excludes the blob modules used by transactional route splits.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     let tx_split = region_tx::check_eligible(
         &plan,
         options,
@@ -855,7 +858,7 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    );
+    ) && !uses_sdui;
     census.tx_split = tx_split;
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.data_regions = supports_regions
@@ -1163,7 +1166,11 @@ fn prepare_inner(
             !census.sites.is_empty(),
             census.paint.is_some(),
         );
+        for rule in census.control_paint.values() {
+            layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
+        }
         layout_css.push_str(html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref());
+        layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
         if page.destructive_ink {
@@ -1340,8 +1347,8 @@ fn prepare_inner(
     );
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if options.fragment.is_none() {
-        sdui::publish::attach_if_used(&plan, &document_files, &mut files)
+    if uses_sdui {
+        sdui::publish::attach(&document_files, &mut files)
             .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if !census.edit_only && census.embed.is_none() {
