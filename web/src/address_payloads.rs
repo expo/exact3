@@ -81,7 +81,13 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
     for site in fields {
         let target = NodesId(site as u32);
         let parameters: Vec<_> = receivers(plan, target, &[Input, Change, Key, Keyup, Keycapture])
-            .filter_map(|(_, handler)| parameter(plan, &handler, 0))
+            // The optional keyboard record also carries the entered key.
+            .flat_map(|(_, handler)| {
+                let detail = events::keyboard(handler.event)
+                    .then(|| parameter(plan, &handler, 1))
+                    .flatten();
+                parameter(plan, &handler, 0).into_iter().chain(detail)
+            })
             .collect();
         if !parameters.is_empty() {
             seeds.push((site, parameters));
@@ -186,6 +192,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Number
                 | Carried::Key
                 | Carried::Wheel
+                | Carried::Resize
                 | Carried::Hover
                 | Carried::Intersection
                 | Carried::Location
