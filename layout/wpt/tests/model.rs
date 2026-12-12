@@ -57,6 +57,7 @@ struct Resolved {
     bidi: UnicodeBidi,
     hidden: bool,
     positioned: bool,
+    margin_trim: Option<exact_layout_block::BlockMarginTrim>,
     flex_item_keywords: FlexItemKeywords,
     size_keywords: [Option<SizeKeyword>; 2],
     min_size_keywords: [Option<SizeKeyword>; 2],
@@ -72,6 +73,8 @@ struct Resolved {
     authored_aspect_ratio: Option<String>,
     svg_child: bool,
 }
+
+mod trim;
 
 pub struct Case {
     tree: SimpleTree,
@@ -119,6 +122,7 @@ fn compute(
                 bidi: UnicodeBidi::Normal,
                 hidden: true,
                 positioned: false,
+                margin_trim: None,
                 flex_item_keywords: FlexItemKeywords::default(),
                 size_keywords: [None; 2],
                 min_size_keywords: [None; 2],
@@ -380,6 +384,7 @@ fn compute(
                 }
             }
         }
+        let mut margin_trim = None;
         let mut flex_item_keywords = FlexItemKeywords::default();
         let mut size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut min_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
@@ -418,6 +423,11 @@ fn compute(
                 | "font-weight" | "line-height" | "float" | "clear" | "text-align"
                 | "background" | "background-color" | "color" | "outline" | "outline-offset"
                 | "unicode-bidi" | "z-index" => continue,
+                "margin-trim" => {
+                    margin_trim = values::margin_trim(value)?;
+                    reading_extras.push_str(&format!("margin-trim:{value};"));
+                    continue;
+                }
                 "scrollbar-gutter" => {
                     scrollbar_gutter_stable = value == "stable";
                     continue;
@@ -726,6 +736,7 @@ fn compute(
             bidi,
             hidden,
             positioned,
+            margin_trim,
             flex_item_keywords,
             size_keywords,
             min_size_keywords,
@@ -974,6 +985,7 @@ pub fn convert_with_overrides(
         nodes: &mut nodes,
     };
     add.node(0, None)?;
+    trim::apply(doc, &styles, &nodes, &mut tree)?;
     let before_reading = before_boxes
         .into_iter()
         .map(|b| b.map(|(_, css)| css))

@@ -1,7 +1,7 @@
 directory	selected	matched	differs	unsupported	refused	trapped	matched-sha256
 css/CSS2	18	4	0	14	0	0	3ce5b03b6433665e08578d0caedff66153c11948b6b8e0736279bf3a521927f4
 css/css-align	107	58	0	49	0	0	06e1d4a65ff1f0b23950636221054b041cfffda2f2d070ab9f3685d95e5bb21d
-css/css-box	8	0	0	8	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 css/css-flexbox	235	82	0	153	0	0	7a8115182c31d2d32ec394b812357ae4a06e23fc686a3864b3235dd890fcf8da
 css/css-grid	574	187	0	387	0	0	f02ba323e98495d53754f99d100a310c7b88cfdab1f6b21056786dcdf7694cd5
@@ -71,6 +71,14 @@ css/css-align/blocks/justify-self-vrl-ltr-vrl.html
 css/css-align/blocks/justify-self-vrl-rtl-htb.html
 css/css-align/blocks/justify-self-vrl-rtl-vlr.html
 css/css-align/blocks/justify-self-vrl-rtl-vrl.html
+css/css-box/margin-trim/block-container-block-end-last-child-with-border.html
+css/css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-at-bottom.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-margin-trim.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-multiple-times.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-vert-lr.html
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-content-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-002.html

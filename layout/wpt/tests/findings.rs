@@ -12,6 +12,67 @@ const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
 
 #[test]
+fn seeded_block_margin_trim_follows_adjoining_edges() {
+    let page = r#"<div id="t" style="margin-trim:block; border:1px solid; position:relative"
+        data-expected-height="39">
+      <div style="margin-block:19px 7px; height:10px" data-offset-y="0"></div>
+      <div style="margin-block:5px 24px; border:1px solid" data-offset-y="17">
+        <div style="height:10px; margin-bottom:8px"></div>
+      </div>
+      <div style="margin-block:9px -12px; height:0" data-offset-y="37">
+        <div style="margin-block:-30px 41px" data-offset-y="37"></div>
+      </div>
+    </div>"#;
+    admit(page, CHECK);
+    let untrimmed = fixture(
+        &page.replace("margin-trim:block", "margin-trim:none"),
+        CHECK,
+        crate::seeds::HARNESS,
+    );
+    assert!(matches!(untrimmed.outcome, Outcome::Differs(_)));
+}
+
+#[test]
+fn seeded_trim_preserves_computed_margins_across_relayout() {
+    let page = r#"<div id="t" style="border:1px solid;margin-trim:block-end" data-expected-height="32">
+      <div style="margin-block:20px 8px;height:10px"
+           data-expected-margin-top="20" data-expected-margin-bottom="8"></div>
+    </div>"#;
+    admit(
+        page,
+        r#"<script>
+          checkLayout('#t', false);
+          t.style.marginTrim = 'block-start';
+          t.setAttribute('data-expected-height', '20');
+          checkLayout('#t', false);
+          t.style.marginTrim = 'none';
+          t.setAttribute('data-expected-height', '40');
+          checkLayout('#t');
+        </script>"#,
+    );
+}
+
+#[test]
+fn seeded_trim_refuses_unmodelled_edges() {
+    refuse(
+        r#"<body style="margin-trim:block-start"><br><div id="t" style="height:5px;margin-top:30px" data-expected-margin-top="30"></div>"#,
+        CHECK,
+        "margin-trim forced break",
+    );
+    refuse(
+        r#"<style>#t::before {content:'';display:block;height:10px;margin-top:20px}</style>
+        <div id="t" style="border:1px solid;margin-trim:block-start" data-expected-height="12"></div>"#,
+        r#"<script>checkLayout('#t',false); t.style.marginTrim='none'; t.setAttribute('data-expected-height','32'); checkLayout('#t');</script>"#,
+        "margin-trim generated box",
+    );
+    refuse(
+        r#"<div id="t" style="margin-trim:block" data-expected-height="0"><div style="height:20%"></div></div>"#,
+        CHECK,
+        "margin-trim requires layout",
+    );
+}
+
+#[test]
 fn seeded_repeated_checker_calls_are_bounded_before_they_are_stored() {
     let targets = r#"<div class="t" data-expected-height="0"></div>"#.repeat(1000);
     let calls = |n: usize| {

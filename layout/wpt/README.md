@@ -69,7 +69,8 @@ refuse lost matches by name, and the ordinary replay names new matches.
 - **Elements.** The [HTML rendering rules](https://html.spec.whatwg.org/multipage/rendering.html#non-replaced-elements)
   supply block display for `html body div p section article main header footer aside nav hgroup search figure figcaption form`,
   headings `h1` through `h6` and `pre`,
-  inline display for `span a code`, a forced break for `br` in the text context below,
+  inline display for `span a code` and the unknown HTML elements `container item`,
+  a forced break for `br` in the text context below,
   and no box for `head style script title meta link`.
   The body starts with 8 px margins, paragraphs with 1 em block margins, and figures
   with 1 em block and 40 px inline margins. The flow and section elements with HTML
@@ -111,6 +112,12 @@ refuse lost matches by name, and the ordinary replay names new matches.
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
+- **Block margin trimming.** `margin-trim` accepts `none`, `block`, `block-start`,
+  `block-end` or both block edges. The block solver follows adjoining margins
+  through empty in-flow blocks. The converter refuses trim paths that reach
+  generated boxes, forced breaks or a collapse that depends on layout.
+  The browser reading retains the declaration and the computed margins.
+  [CSS Box 4 §3.3.1](https://drafts.csswg.org/css-box-4/#margin-trim-block)
 - **Scripts.** The pinned `testharness.js`, `testharnessreport.js`, and
   `check-layout-th.js` must load in that order before a check. A literal checker
   sequence can run at the end of the body, from the body's load event, or inside a

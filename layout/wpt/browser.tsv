@@ -63,6 +63,14 @@ css/css-align/blocks/justify-self-vrl-ltr-vrl.html	pass	16	1
 css/css-align/blocks/justify-self-vrl-rtl-htb.html	pass	16	1
 css/css-align/blocks/justify-self-vrl-rtl-vlr.html	pass	16	1
 css/css-align/blocks/justify-self-vrl-rtl-vrl.html	pass	16	1
+css/css-box/margin-trim/block-container-block-end-last-child-with-border.html	pass	2	1
+css/css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html	pass	3	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-at-bottom.html	pass	7	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-margin-trim.html	pass	1	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-multiple-times.html	pass	1	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html	pass	3	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-vert-lr.html	pass	3	1
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html	pass	3	1
 css/css-flexbox/abspos/flex-abspos-staticpos-align-content-001.html	pass	24	1
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-001.html	pass	24	1
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-002.html	pass	24	1

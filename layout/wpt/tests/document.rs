@@ -309,7 +309,9 @@ pub fn default_display(name: &str) -> Option<Display> {
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
         | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" => Display::Block,
-        "span" | "a" | "br" | "code" | "img" | "canvas" | "svg" => Display::Inline,
+        "span" | "a" | "br" | "code" | "img" | "canvas" | "svg" | "container" | "item" => {
+            Display::Inline
+        }
         _ => return None,
     })
 }
