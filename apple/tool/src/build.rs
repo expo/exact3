@@ -152,7 +152,7 @@ pub use origin_product::{
     build_target_origin_archive_with_options,
 };
 mod products;
-use products::app_product;
+use products::{app_product, app_product_at};
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
     compile_app, product_directory,
@@ -223,27 +223,6 @@ pub(crate) fn build_preparing(
 ) -> Result<Product> {
     let action = BuildAction::PrepareAndLink(prebuild);
     app_product_at(options, ("hello", source), true, false, None, action, None)
-}
-
-fn app_product_at(
-    options: Options,
-    source: (&str, &Path),
-    transport: bool,
-    unused: bool,
-    resident: Option<(&str, &Path, ResidentKind)>,
-    action: BuildAction<'_>,
-    selected_canvas: Option<&canvas::CanvasProduct>,
-) -> Result<Product> {
-    build_at(
-        options,
-        source,
-        transport,
-        unused,
-        resident,
-        action,
-        selected_canvas,
-    )?
-    .ok_or_else(|| "product build ended before linking".into())
 }
 
 fn build_at(
