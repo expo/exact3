@@ -785,3 +785,20 @@ fn exact_session_text_accepts_null_empty_utf8_buffer_and_rejects_null_nonempty()
     );
     assert!(unsafe { crate::captured_session::read(ptr::null(), 1) }.is_err());
 }
+
+#[test]
+fn a_page_table_does_not_require_list_seek() {
+    let plan = contract::compile(
+        r#"
+type Page = { token: string? }
+component App:
+  resource feed = fetch(cursor) pages cursor: string next p => p.token limit 3 as shape Page
+  view:
+    text feed.length.toString()
+"#,
+    )
+    .unwrap();
+    let mut registry = crate::links::Registry::core();
+    registry.select_requests();
+    registry.check_session_bytes(&plan.encode()).unwrap();
+}
