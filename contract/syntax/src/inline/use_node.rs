@@ -618,16 +618,16 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             }
         }
     }
-    let resolved: Vec<Expr> = {
-        let mut base = Subst::new(&child_subst, records)
+    let resolve = |map: &BTreeMap<String, Expr>| {
+        let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
             .with_resources(&lifted_resources);
         derives
             .iter()
-            .map(|(_, expr)| subst_expr(expr, &mut base))
-            .collect()
+            .map(|(d, expr)| (*d, subst_expr(expr, &mut base)))
+            .collect::<Vec<_>>()
     };
-    for ((derive, _), expr) in derives.iter().zip(resolved) {
+    for (derive, expr) in resolve(&child_subst) {
         ctx.thunks.push(Thunk {
             name: lifted(&derive.name, n),
             expr: expr.clone(),
@@ -658,78 +658,70 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             instance,
         ));
     }
-    for a in &c.actions {
-        let mut action_subst = BTreeMap::new();
-        for (param, _, source_name) in captures.iter().filter(|(_, _, n)| !n.is_empty()) {
-            action_subst.insert(
-                source_name.clone(),
-                Expr::Ident(param.name.clone(), param.span),
-            );
+    if !c.actions.is_empty() {
+        let held: Vec<_> = captures
+            .iter()
+            .map(|(p, _, _)| (p.name.clone(), p.span))
+            .collect();
+        let mut scope = BTreeMap::new();
+        for (p, _, source) in &captures {
+            if !source.is_empty() {
+                scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
+            }
         }
         for st in &c.states {
-            action_subst.insert(
+            scope.insert(
                 st.name.clone(),
                 Expr::Ident(names[&st.name].clone(), st.span),
             );
         }
         for r in c.resources.iter().filter(|r| super::reads_device(r)) {
-            action_subst.insert(
+            scope.insert(
                 r.name.clone(),
                 Expr::Ident(super::hoisted(&c.name, &r.name), r.span),
             );
         }
-        for (rname, lookup) in &action_resource_lookups {
-            action_subst.insert(rname.clone(), lookup.clone());
+        scope.extend(action_resource_lookups);
+        for (name, root) in &owned {
+            scope.insert(name.clone(), Expr::Ident(root.clone(), *span));
         }
-        for (child, root) in &owned {
-            action_subst.insert(child.clone(), Expr::Ident(root.clone(), a.span));
+        for (d, expr) in resolve(&scope) {
+            scope.insert(d.name.clone(), expr);
         }
-        let resolved: Vec<Expr> = {
-            let mut base = Subst::new(&action_subst, records)
-                .with_value_only(&value_names)
-                .with_resources(&lifted_resources);
-            derives
-                .iter()
-                .map(|(_, expr)| subst_expr(expr, &mut base))
-                .collect()
-        };
-        for ((derive, _), expr) in derives.iter().zip(resolved) {
-            action_subst.insert(derive.name.clone(), expr);
+        let mut shared = Subst::new(&scope, records)
+            .with_value_only(&value_names)
+            .with_resources(&lifted_resources)
+            .into_calls(&scope);
+        for a in &c.actions {
+            // A parameter hides a component name only in the caller.
+            let body = if a.params.iter().any(|p| scope.contains_key(&p.name)) {
+                let mut local = scope.clone();
+                for p in &a.params {
+                    local.remove(&p.name);
+                }
+                let mut caller = Subst::new(&local, records)
+                    .with_value_only(&value_names)
+                    .with_resources(&lifted_resources)
+                    .into_calls(&scope);
+                subst_stmts(&a.body, &mut caller, &names)
+            } else {
+                subst_stmts(&a.body, &mut shared, &names)
+            };
+            ctx.extra_actions.push((
+                Action {
+                    name: names[&a.name].clone(),
+                    params: captures
+                        .iter()
+                        .map(|(param, _, _)| param.clone())
+                        .chain(a.params.iter().cloned())
+                        .collect(),
+                    requires: Vec::new(),
+                    body: call_marked(with_captures(body, &held), &called),
+                    span: a.span,
+                },
+                instance,
+            ));
         }
-        // A callee of this component reads these names as its
-        // caller does: its body is substituted with all of them.
-        let component_names = action_subst.clone();
-        // An action's declared parameters are still the
-        // innermost binders and shadow same-named captures.
-        for param in &a.params {
-            action_subst.remove(&param.name);
-        }
-        let body = subst_stmts(
-            &a.body,
-            &mut Subst::new(&action_subst, records)
-                .with_value_only(&value_names)
-                .with_resources(&lifted_resources)
-                .into_calls(&component_names),
-            &names,
-        );
-        let held: Vec<(String, crate::Span)> = captures
-            .iter()
-            .map(|(param, _, _)| (param.name.clone(), param.span))
-            .collect();
-        ctx.extra_actions.push((
-            Action {
-                name: names[&a.name].clone(),
-                params: captures
-                    .iter()
-                    .map(|(param, _, _)| param.clone())
-                    .chain(a.params.iter().cloned())
-                    .collect(),
-                requires: Vec::new(),
-                body: call_marked(with_captures(body, &held), &called),
-                span: a.span,
-            },
-            instance,
-        ));
     }
     if !children.is_empty() && !c.slot {
         ctx.refuse(
