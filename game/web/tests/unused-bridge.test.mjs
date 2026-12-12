@@ -64,9 +64,11 @@ for (const capabilities of [[], ['bridge'], ['devices'], ['devices', 'pointerLoc
     };
     await refuse('./worker.mjs', "case 'input':", "case 'other':", /worker\.mjs lost .*input/);
     await refuse('./worker.mjs', 'kind: data.kind', 'kind: data.other', /worker\.mjs lost .*kind/);
+    await refuse('./worker.mjs', /if \(Number\.isFinite\(data\.at\)[^;]+;/, '', /worker\.mjs lost .*input.*\bat\b/);
     await refuse('./host.mjs', 'data.result', 'data.other', /host\.mjs lost .*result/);
     if (devices) {
       await refuse('./worker.mjs', 'data.event', 'data.other', /worker\.mjs lost .*event/);
+      await refuse('./worker.mjs', /at = Number\.isFinite\(data\.at\)[^;]+;/, 'at = 0;', /worker\.mjs lost .*device.*\bat\b/);
       await refuse('./worker.mjs', "case 'device':", "case 'other':", /worker\.mjs lost .*device/);
       await refuse('./host.mjs', "device = (event, e) => request('device'", "device = (event, e) => request('other'", /host\.mjs lost .*device/);
       await refuse('./host.mjs', '{ rows }', '{ other: rows }', /host\.mjs lost .*rows/);
@@ -83,6 +85,8 @@ for (const capabilities of [[], ['bridge'], ['devices'], ['devices', 'pointerLoc
     if (bridge) {
       await refuse('./host.mjs', "request('input', { kind: { name: 'Message'", "request('other', { kind: { name: 'Message'", /host\.mjs lost .*input/);
       await refuse('./host.mjs', "kind: { name: 'Message'", "other: { name: 'Message'", /host\.mjs lost .*kind/);
+      await refuse('./host.mjs', 'topic, payload } }, at:', 'topic, payload } }, other:', /host\.mjs lost .*send.*\bat\b/);
+      await refuse('./host.mjs', /, at: performance\.now\(\) \}\);/, ' });', /host\.mjs lost .*action.*\bat\b/);
       const route = devices ? "request('device'" : "request('input'";
       await refuse('./host.mjs', 'Promise.resolve() : ' + route, "Promise.resolve() : request('other'", /host\.mjs lost .*(device|input)/);
     }

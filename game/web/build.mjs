@@ -169,17 +169,15 @@ export function withoutAssets(source) {
   assert(!/(?<!`)\bASSETS\b(?!`)/.test(out), 'an engine ASSETS gate has no deletable form; fix: write it as a guarded statement, value or object');
   return out;
 }
-function disabledFlag(flag) {
-  return function value(node) {
-    if (node?.type === 'Identifier' && node.name === flag) return false;
-    if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
-    if (node?.type === 'LogicalExpression') {
-      const a = value(node.left), b = value(node.right);
-      if (node.operator === '&&' && (a === false || b === false)) return false;
-      if (node.operator === '||' && (a === true || b === true)) return true;
-    }
-  };
-}
+const disabledFlag = flag => function value(node) {
+  if (node?.type === 'Identifier' && node.name === flag) return false;
+  if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
+  if (node?.type === 'LogicalExpression') {
+    const a = value(node.left), b = value(node.right);
+    if (node.operator === '&&' && (a === false || b === false)) return false;
+    if (node.operator === '||' && (a === true || b === true)) return true;
+  }
+};
 /** Deletes engine-only embed branches before any authored text is inserted. */
 export function withoutEmbed(source) {
   const edits = [];
@@ -347,15 +345,17 @@ export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExpo
     // Device bindings replace the page's input requests. A bridge still sends typed messages through input.
     const rows = Object.keys(messages).filter(m => !(host && devices && !bridge && m === 'input'));
     const fields = [...new Set(rows.flatMap(m => Object.keys(messages[m])))];
-    const used = m => new RegExp(`${!host && ['input', 'device'].includes(m) ? '\\bcase\\s*' : ''}['"\`]${m}['"\`]`).test(body);
+    const used = m => new RegExp(`['"\`]${m}['"\`]`).test(body);
     const miss = [...rows.filter(m => !(host && m === 'reply') && !used(m)), ...fields.filter(f => !use(body, f))];
     // Physical events, bridge actions and typed sends can share a message name. Check each call separately.
     const physical = devices ? /\(['"`]device['"`],\{event:(?:[\w$]+|\{\.\.\.[\w$]+,world:[\w$]+\}),at:Number\.isFinite/ : /\(['"`]input['"`],\{kind:[\w$]+,at:/;
     if (host && !physical.test(body)) miss.push(devices ? 'device.event/at' : 'input.kind/at');
-    const action = devices ? /\(['"`]device['"`],\{event:\{(?:world:[\w$]+,)?name:['"`]Action['"`]/ : /\(['"`]input['"`],\{kind:\{name:[\w$]+\?['"`]Pressed['"`]/;
-    if (host && bridge && !action.test(body)) miss.push(devices ? 'action device.event' : 'action input.kind');
-    if (host && bridge && !/\(['"`]input['"`],\{kind:\{name:['"`]Message['"`]/.test(body)) miss.push('send input.kind');
-    if (!host && !/\bcase\s*['"`]input['"`]:(?:(?!\bcase\b).)*?\bkind:[\w$]+\.kind\b/s.test(body)) miss.push('input.kind');
+    const action = devices ? /\(['"`]device['"`],\{event:\{(?:world:[\w$]+,)?name:['"`]Action['"`][^}]*\},at:/ : /\(['"`]input['"`],\{kind:\{name:[\w$]+\?['"`]Pressed['"`][^}]*\},at:/;
+    if (host && bridge && !action.test(body)) miss.push(devices ? 'action device.event/at' : 'action input.kind/at');
+    if (host && bridge && !/\(['"`]input['"`],\{kind:\{name:['"`]Message['"`][^}]*\}\},at:/.test(body)) miss.push('send input.kind/at');
+    const dispatch = m => body.split(new RegExp(`\\bcase\\s*['"\`]${m}['"\`]:`))[1]?.split(/\bcase\b/)[0] ?? '';
+    if (!host && !/\.at\b.*?\bkind:[\w$]+\.kind\b/s.test(dispatch('input'))) miss.push('input.kind/at');
+    if (!host && devices && !/\.event\b.*?\.at\b/s.test(dispatch('device'))) miss.push('device.event/at');
     const pointer = host ? /['"`]pointerWanted['"`][^;]*?\.value,[\w$]+\.world\b/ : /['"`]pointerWanted['"`],\{value:[\w$]+,world:/;
     if (messages.pointerWanted && !pointer.test(body)) miss.push('pointerWanted.value/world');
     assert.deepEqual(miss, [], `${file} lost message names or fields after minification: ${miss.join(', ')}`);
