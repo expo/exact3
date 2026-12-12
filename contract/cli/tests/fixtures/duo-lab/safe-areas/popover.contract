@@ -1,0 +1,64 @@
+use Expect, ExpectAtLeast, Reading, ContentRoot, PresenterReads, Route, OwnerChain, insetsSaid, band, relationInset, allocationWidth, allocationHeight, said from "./readouts.contract"
+
+// `popover` (LLP 1123 C24b): a native popover is an owner. Its band is its own, its content laid out beside its arrow,
+// which UIKit keeps clear of the content, so the arrow takes none of the band (D7). In a compact width the first one
+// adapts to a sheet owner (`navigationPopoverAdaptation="sheet"`, the default), growing to a sheet and taking the
+// window's bottom safe area; in a regular width it stays a popover with 0 bottom band. The second stays a 320×288
+// popover in every width (`navigationPopoverAdaptation="none"`).
+shape PopoverViewport
+  width: number
+  height: number
+
+component PopoverScreen
+  props
+    routeKey: string
+    step: string
+    open: action
+    back: action
+  resource viewport = exactViewport() as shape PopoverViewport
+  resource chain = exactNativeChain("popover-content") as shape OwnerChain
+  derive compact = viewport.width < 500
+  derive adapted = step == "adapts" and compact
+  view
+    if step == "adapts"
+      column navigationKey=routeKey navigationPresentation="popover" navigationPopoverAnchor="popover-anchor-adapts" navigationPopoverAdaptation="sheet" id="popover-content" class=Route testId="popover-content"
+        scroll flex=1 min-height=0 testId="popover-content-scroll"
+          column padding=16 gap=8
+            text "Beside its anchor in a regular width, adapted to a sheet in a compact one."
+            button press=back buttonStyle="bordered" align-self="flex-start" testId="popover-done"
+              text "Done"
+            Reading(id="popover-mode", label="Presentation", value=(adapted ? "sheet (adapted in compact width)" : "popover (regular width)"))
+            Reading(id="popover-band", label="Band", value=insetsSaid(chain, 1))
+            Reading(id="popover-size", label="Allocation", value=`${said(allocationWidth(chain))} × ${said(allocationHeight(chain))}`)
+            if adapted
+              ExpectAtLeast(id="popover-adapted-height", says="Adapted to a sheet in a compact width, its allocation grows to sheet height", got=allocationHeight(chain), want=some(350))
+            Expect(id="popover-adapted-bottom", says=(adapted ? "The adapted sheet takes the window's bottom safe area" : "As a floating popover in regular width, its bottom band is 0"), got=band(chain, "bottom"), want=(adapted ? relationInset(chain, "window", "bottom") : some(0)))
+            ContentRoot(id="popover-content", name="popover-content")
+            PresenterReads(id="popover-content", name="popover-content")
+    if step == "stays"
+      column navigationKey=routeKey navigationPresentation="popover" navigationPopoverAnchor="popover-anchor-stays" navigationPopoverAdaptation="none" id="popover-content" class=Route width=320 height=288 testId="popover-content"
+        scroll flex=1 min-height=0 testId="popover-content-scroll"
+          column padding=16 gap=8
+            text "A 320×288 popover in every width."
+            button press=back buttonStyle="bordered" align-self="flex-start" testId="popover-done"
+              text "Done"
+            Reading(id="popover-mode", label="Presentation", value="popover (never adapts)")
+            Reading(id="popover-band", label="Band", value=insetsSaid(chain, 1))
+            Reading(id="popover-size", label="Allocation", value=`${said(allocationWidth(chain))} × ${said(allocationHeight(chain))}`)
+            Expect(id="popover-stays-width", says="Its allocation keeps its 320-point preferred width", got=allocationWidth(chain), want=some(320))
+            Expect(id="popover-stays-bottom", says="As a popover its bottom band is 0", got=band(chain, "bottom"), want=some(0))
+            ContentRoot(id="popover-content", name="popover-content")
+            PresenterReads(id="popover-content", name="popover-content")
+    if step != "adapts" and step != "stays"
+      column navigationKey=routeKey id="popover-root" class=Route testId="popover-root"
+        header testId="popover-header"
+          text "Popover" role="heading" aria-level=2
+        scroll flex=1 min-height=0 testId="popover-scroll"
+          column padding=16 gap=8
+            text "Open a popover from each button. The first adapts to a sheet in a compact width; the second stays a popover."
+            row justify-content="space-between"
+              button id="popover-anchor-adapts" press=open("/safe-areas/popover/adapts") buttonStyle="tinted" testId="popover-open-adapts"
+                text "Adapts"
+              button id="popover-anchor-stays" press=open("/safe-areas/popover/stays") buttonStyle="tinted" testId="popover-open-stays"
+                text "Stays a popover"
+            ContentRoot(id="popover-root", name="popover")

@@ -1,0 +1,69 @@
+use Box, Chain, Insets, Readout, frameOf, ownerRaw, insetsSaid, near, topOf, bottomOf, pt from "./facts.contract"
+
+// The `scroll-policies` screen (LLP 1123 C40, D14): one writer sets a scroller's content and indicator insets. The list
+// fills the route and reaches under the bar and the home indicator. Its adjustment mode
+// (`-exact-scroll-inset-adjustment`) changes only how the inset is split between UIKit's adjustment and Exact's
+// `contentInset`, so its adjusted inset is the band in every mode, and its first row rests below the bar; an authored
+// content inset (`-exact-scroll-content-inset`) adds to it. The indicators follow `-exact-scroll-indicator-adjustment`
+// and their own authored insets, and the edge effects `-exact-scroll-edge-effect-style` and
+// `-exact-scroll-edge-effect-hidden`. The web has none of these (D17).
+
+// Each style sets both properties, so a choice among them sets both
+style Soft
+  -exact-scroll-edge-effect-style="top bottom soft"
+  -exact-scroll-edge-effect-hidden="none"
+style Hard
+  -exact-scroll-edge-effect-style="top bottom hard"
+  -exact-scroll-edge-effect-hidden="none"
+style Hidden
+  -exact-scroll-edge-effect-style="top bottom automatic"
+  -exact-scroll-edge-effect-hidden="top bottom"
+
+fn adjustedSaid(b: Box): string = match b.scroll { case some(s) => insetsSaid(some(s.adjustedContentInset)), case none => "unavailable" }
+fn adjustedTop(b: Box): number = match b.scroll { case some(s) => s.adjustedContentInset.top, case none => -1 }
+fn adjustedBottom(b: Box): number = match b.scroll { case some(s) => s.adjustedContentInset.bottom, case none => -1 }
+
+component ScrollPoliciesScreen
+  props
+    routeKey: string
+  state mode = "automatic"
+  state indicators = "auto"
+  state authored = false
+  state effect = "automatic"
+  action chooseMode(value: string)
+    mode = value
+  action chooseIndicators(value: string)
+    indicators = value
+  action toggleAuthored
+    authored = not authored
+  action chooseEffect(value: string)
+    effect = value
+  resource chain = exactNativeChain("sa-scroll-list") as shape Chain
+  resource list = exactGeometry("sa-scroll-list") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive extra = authored ? 20 : 0
+  view
+    column navigationKey=routeKey navigationScroll="sa-scroll-list" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-scroll-policies"
+      header
+        text "Scroll Policies" role="heading" aria-level=1
+      scroll id="sa-scroll-list" flex=1 min-height=0 -exact-scroll-inset-adjustment=mode -exact-scroll-indicator-adjustment=indicators -exact-scroll-content-inset=(authored ? "20px" : "0px") class=(effect == "soft" ? Soft : effect == "hard" ? Hard : effect == "hidden" ? Hidden : none) testId="sa-scroll-list"
+        column padding=16 gap=8
+          row gap=8 flex-wrap="wrap"
+            for m in ["automatic", "scrollable-axes", "always", "never"] key=m
+              button press=chooseMode(m) buttonStyle=(mode == m ? "filled" : "bordered") aria-pressed=(mode == m) testId=`sa-scroll-mode-${m}`
+                text m
+          row gap=8 flex-wrap="wrap"
+            button press=chooseIndicators(indicators == "auto" ? "none" : "auto") buttonStyle=(indicators == "none" ? "filled" : "bordered") aria-pressed=(indicators == "none") testId="sa-scroll-indicators"
+              text `Indicators: ${indicators}`
+            button press=toggleAuthored buttonStyle=(authored ? "filled" : "bordered") aria-pressed=authored testId="sa-scroll-authored"
+              text "Content inset 20 on each edge"
+          row gap=8 flex-wrap="wrap"
+            for e in ["automatic", "soft", "hard", "hidden"] key=e
+              button press=chooseEffect(e) buttonStyle=(effect == e ? "filled" : "bordered") aria-pressed=(effect == e) testId=`sa-scroll-effect-${e}`
+                text `Edge: ${e}`
+          Readout(label="UIKit's safe area for this route", value=insetsSaid(raw), expected="", ok=true, testId="sa-scroll-raw")
+          Readout(label="The list's adjusted content inset", value=adjustedSaid(list), expected=(native ? `${pt(topOf(raw) + extra)} on the top and ${pt(bottomOf(raw) + extra)} on the bottom, in every mode` : "unavailable on the web"), ok=(native ? near(adjustedTop(list), topOf(raw) + extra) and near(adjustedBottom(list), bottomOf(raw) + extra) : true), testId="sa-scroll-adjusted")
+          Readout(label="The list's laid-out frame: top and height", value=`${pt(frameOf(list).y)} ${pt(frameOf(list).height)}`, expected="", ok=true, testId="sa-scroll-frame")
+          for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+            text `Row ${n}` font-variant-numeric="tabular-nums" padding=12 background-color="-exact-secondary-background" testId=`sa-scroll-row-${n}`

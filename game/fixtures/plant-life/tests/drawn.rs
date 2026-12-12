@@ -15,6 +15,26 @@ fn drawn(seed: u64) -> Garden {
     Garden::of(Sim::new::<Drawn>(Args::default(), seed, IDENTITY).expect("a garden"))
 }
 
+#[test]
+fn a_style_message_uses_the_rendered_look_and_leaves_overview_for_closeup() {
+    use drawn::{view_style, ViewStyle, VisualLook, STYLE};
+    let mut g = drawn(2);
+    g.tap("overview");
+    assert!(drawn::shown(&g.r()).overview);
+    let requested = ViewStyle {
+        look: u8::MAX,
+        closeup: true,
+    };
+    g.sim.send(STYLE, requested).unwrap();
+    g.step(1);
+    let style = view_style(&g.r());
+    assert_eq!(style.look, VisualLook::Classic as u8);
+    assert!(style.closeup);
+    assert!(!drawn::shown(&g.r()).overview);
+    g.tap("look");
+    assert_eq!(view_style(&g.r()).look, VisualLook::ArtPass as u8);
+}
+
 /// The played session's last world hash, driven through a game `G`.
 fn played_hash<G: Game<Args = Args>>() -> u64 {
     let drive = played(Args::default())

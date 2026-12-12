@@ -4,7 +4,7 @@ export default function installDrawing(r,load,pending) {
     const drawSame = (a,b) => Object.is(a,b) || Array.isArray(a) && Array.isArray(b)
         && a.length === b.length && a.every((v,i) => drawSame(v,b[i]));
 
-    function readDrawing(buffer) {
+    function readDrawing(buffer,scale) {
         if (buffer.byteLength % 40 || buffer.byteLength > 120) throw Error('invalid rectangle reply');
         const view = new DataView(buffer), commands = [];
         for (let at = 0; at < buffer.byteLength; at += 40) {
@@ -13,9 +13,23 @@ export default function installDrawing(r,load,pending) {
             if (fill > 1 || !args.every(Number.isFinite)) throw Error('invalid rectangle command');
             commands.push([fill,view.getUint32(at+32,true),args]);
         }
-        return commands;
+        return ctx => {
+            ctx.setTransform(scale,0,0,scale,0,0);
+            for (const [fill,rgba,args] of commands) {
+                if (fill) {
+                    ctx.fillStyle = '#' + rgba.toString(16).padStart(8,'0');
+                    ctx.fillRect(...args);
+                } else ctx.clearRect(...args);
+            }
+        };
     }
 
+    /*pixels{*/function readPixels(buffer,scale,width,height) {
+        if (buffer.byteLength !== width*height*4) throw Error('invalid RGBA reply');
+        const image = new ImageData(new Uint8ClampedArray(buffer),width,height);
+        return ctx => ctx.putImageData(image,0,0);
+    }
+    /*}else{*//*}pixels*/
     function drawAttached(record) {
         return !drawStopped && r.contains(record.canvas);
     }
@@ -28,23 +42,21 @@ export default function installDrawing(r,load,pending) {
         state.current = null;
         state.sentArgs = undefined;
         if (typeof reply==='string') {
-            if (drawAttached(record)) drawRefuseValues(record,reply,args);
+            /*pixels{*/if (state.pixels && record.version !== version) {
+                sendDrawing(state);
+                return;
+            }
+            /*}else{*//*}pixels*/if (drawAttached(record)) drawRefuseValues(record,reply,args);
         } else if (!record.failed && drawAttached(record)&&record.version===version) {
             try {
-                const commands = readDrawing(reply);
                 const {canvas,box,scale} = record;
                 const width = Math.round(box.width*scale), height = Math.round(box.height*scale);
+                const paint = state.read(reply,scale,width,height);
                 const ctx = canvas.getContext('2d');
                 if (!ctx) throw Error('Canvas 2D is unavailable');
                 if (canvas.width !== width) canvas.width = width;
                 if (canvas.height !== height) canvas.height = height;
-                ctx.setTransform(scale,0,0,scale,0,0);
-                for (const [fill,rgba,args] of commands) {
-                    if (fill) {
-                        ctx.fillStyle = '#' + rgba.toString(16).padStart(8,'0');
-                        ctx.fillRect(...args);
-                    } else ctx.clearRect(...args);
-                }
+                paint(ctx);
             } catch (error) { drawFailRecord(record,error.message); }
         }
         sendDrawing(state);
@@ -66,8 +78,9 @@ export default function installDrawing(r,load,pending) {
     }
 
     function drawModule(index) {
-        const [name,pack] = drawLayouts[index];
-        return drawModules[index] ??= {index,name,pack,records:new Set(),pending:new Set()};
+        const [name,pack,pixels] = drawLayouts[index];
+        const read = /*pixels{*/pixels ? readPixels : /*}else{*//*}pixels*/readDrawing;
+        return drawModules[index] ??= {index,name,pack,read,pixels,records:new Set(),pending:new Set()};
     }
 
     function openDrawModule(state) {
@@ -161,7 +174,8 @@ export default function installDrawing(r,load,pending) {
             drawFailRecord(record,'backing store exceeds the canvas ceiling');
             return;
         }
-        record.box = box;
+        /*pixels{*/if (record.state.pixels) record.refused = false;
+        /*}else{*//*}pixels*/record.box = box;
         record.scale = scale;
         const style = record.canvas.style;
         style.left = box.x+'px'; style.top = box.y+'px';

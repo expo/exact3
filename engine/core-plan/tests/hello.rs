@@ -536,6 +536,35 @@ fn indefinite_rows_admit_alignment_with_no_cross_axis_effect() {
 }
 
 #[test]
+fn display_includes_requires_supported_values_on_both_branches() {
+    let source = r#"component App:
+  state tags = ["work"]
+  state mode = "none"
+  action setMode(value: string):
+    mode = value
+  view:
+    view display=(tags.includes("work") ? "flex" : "none")
+"#;
+    for candidate in [
+        source.replace("flex", "grid"),
+        source.replace(r#": "none""#, ": mode"),
+    ] {
+        let missing = admit(&compile(&candidate)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+    let plan = compile(source);
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(
+        exact_core_plan::guard_calls(&plan),
+        exact_core_plan::GUARD_CALLS
+    );
+}
+
+#[test]
 fn gap_separates_flex_children_only() {
     let source = "component App\n  view\n    view gap=4 height=100\n      view height=10\n      view height=10\n";
     let block = layout(&compile(source));

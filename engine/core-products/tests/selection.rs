@@ -247,6 +247,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
+    pair!("display-includes", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");
     pair!("theme", 0, "theme.unlinked");
     pair!("regions", 0, "regions.unlinked");

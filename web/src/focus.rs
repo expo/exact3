@@ -133,8 +133,9 @@ pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
+    geometry: bool,
 ) -> Result<String, String> {
-    let custom = select_text || reveal;
+    let custom = select_text || reveal || geometry;
     let mut script = crate::control_emission::parts(
         include_str!("focus-target.js"),
         &[
@@ -181,6 +182,9 @@ pub(crate) fn runtime(
             ),
         ],
     )?;
+    if geometry {
+        script.push_str(include_str!("geometry.js"));
+    }
     if reveal {
         script.push_str("function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
     }

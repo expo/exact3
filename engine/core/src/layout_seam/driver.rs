@@ -5,6 +5,45 @@ use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
 use alloc::boxed::Box;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OwnerBlock {
+    pub size: Constraints,
+    pub band: [i32; 4],
+    pub cover: bool,
+}
+
+impl OwnerBlock {
+    /// A box reaching beyond the allocation observes at most the full band.
+    pub fn overlap(self, x: i64, y: i64, width: i64, height: i64) -> [i32; 4] {
+        let gaps = [
+            y,
+            i64::from(self.size.width) - x - width,
+            i64::from(self.size.height) - y - height,
+            x,
+        ];
+        let mut result = self.band;
+        for (depth, gap) in result.iter_mut().zip(gaps) {
+            *depth = (i64::from(*depth) - gap.max(0)).max(0) as i32;
+        }
+        result
+    }
+
+    /// Require a positive content rectangle after rounding each edge to layout units.
+    pub fn from_points(width: f32, height: f32, edges: [f32; 4], cover: bool) -> Option<Self> {
+        use super::LayoutEnv;
+        let size = Constraints::from_points(width, height)?;
+        let band = LayoutEnv {
+            safe_area: edges,
+            ..Default::default()
+        }
+        .safe_area_units()?;
+        if band[0] >= size.height - band[2] || band[3] >= size.width - band[1] {
+            return None;
+        }
+        Some(Self { size, band, cover })
+    }
+}
+
 /// Why a solver refused a layout the driver handed it. A refusal keeps its name
 /// across the seam; admission refuses by the same key where the plan states it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +245,8 @@ pub trait LayoutDriver: core::any::Any {
             Ok(())
         }
     }
+    /// Associate local inset readers with the closest reported allocation.
+    fn set_owner(&mut self, _id: SlotId, _owner: Option<OwnerBlock>) {}
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
     /// changing its authored `ComputedStyle`.
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {

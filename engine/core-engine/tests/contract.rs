@@ -158,6 +158,42 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 }
 
 #[test]
+fn display_includes_distinguishes_substrings_from_list_members() {
+    use exact_engine_api::Event;
+    let plan = contract::compile(
+        r#"component App:
+  state filter = "friends"
+  state tags = ["friend", "work"]
+  action toggle:
+    filter = (filter == "friends" ? "work" : "friends")
+  view:
+    column:
+      view height=24 display=(filter.includes("friend") ? "flex" : "none")
+      view height=36 display=(tags.includes(filter) ? "flex" : "none")
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, y| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let button = root.children[2];
+        assert_eq!(scene.item(button).unwrap().node.y, y);
+        button
+    };
+    let node = check(&mut engine, 24.);
+    for y in [36., 24.] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(check(&mut engine, y), node);
+    }
+}
+
+#[test]
 fn host_cold_route_refusal_keeps_the_session_unopened() {
     let source = "routes nav\n  tab home \"/\"\n    post \"/p/:id\"\n\ncomponent App\n  view\n    text \"home\"\n";
     let plan = contract::compile(source).unwrap();

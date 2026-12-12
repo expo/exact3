@@ -1,12 +1,12 @@
-//! The admission table's `guards` block: the guard that chooses between the two closed
-//! values of a `display` may call `top`, which is how a panel is shown by its route's top
-//! entry. A product holds the block only where its plan has such a guard, the dynamic
-//! loader holds it, and a call the block does not name is refused as it was.
+//! The dynamic loader accepts the calls named in the admission table's `guards` block.
+//! Only products that use such a guard link the block.
 use exact_core_plan::{Links, StyleColumn, StyleUnit};
 use exact_plan::Plan;
 
 /// The panel's declaration in the product fixture.
 const PANEL: &str = "display=(e.id == top(nav).id ? \"flex\" : \"none\")";
+const INCLUDES: &str = r#"display=(e.name.includes("home") ? "flex" : "none")"#;
+const STARTS_WITH: &str = r#"display=(e.name.startsWith("home") ? "flex" : "none")"#;
 
 /// The fixture's page with `declaration` on each panel in place of [`PANEL`].
 fn page(declaration: &str) -> Plan {
@@ -48,17 +48,12 @@ fn refused(plan: &Plan) -> Vec<String> {
 /// The two keys of a computed style on a kept row.
 const COMPUTED: [&str; 2] = ["regions.style-binding.computed", "style-binding.computed"];
 
-/// The dynamic loader admits a panel shown by its route's top entry, whole. Each seed is
-/// that page with a guard calling an unsupported function, the block's call guarding
-/// an unsupported style, or a reachable word outside the bound-display domain.
 #[test]
-fn a_panel_shown_by_its_route_is_admitted_and_each_other_call_is_refused() {
-    assert_eq!(refused(&page(PANEL)), [""; 0]);
+fn a_panel_requires_a_supported_guard_and_closed_display_values() {
     let nested =
         "display=(e.id == top(nav).id ? \"flex\" : (e.name == \"cart\" ? \"none\" : \"flex\"))";
-    assert!(refused(&page(nested)).is_empty());
     let seeds = [
-        "display=(e.name.includes(\"home\") ? \"flex\" : \"none\")",
+        STARTS_WITH,
         "overflow-x=(e.id == top(nav).id ? \"hidden\" : \"visible\")",
     ];
     for seed in seeds {
@@ -88,11 +83,11 @@ fn a_panel_shown_by_its_route_is_admitted_and_each_other_call_is_refused() {
         }
     }
     assert_eq!(refused(&plain("flex", "none")), [""; 0]);
-    // The selection is the plan's: the generator finds the guard in the admitted page and
-    // in no seed.
-    for admitted in [PANEL, nested] {
+    for admitted in [PANEL, nested, INCLUDES] {
+        let plan = page(admitted);
+        assert!(refused(&plan).is_empty(), "{admitted}");
         assert_eq!(
-            exact_core_plan::guard_calls(&page(admitted)),
+            exact_core_plan::guard_calls(&plan),
             exact_core_plan::GUARD_CALLS
         );
     }
@@ -126,10 +121,12 @@ const WITHOUT: Links = Links {
 #[test]
 fn links_without_the_block_refuse_the_guard_by_its_keys() {
     let links = WITHOUT.in_column(StyleColumn::Web);
-    let admission = links
-        .admit_linked::<true, { WITHOUT.selection() }>(&page(PANEL))
-        .unwrap();
-    assert_eq!(admission.missing.keys().collect::<Vec<_>>(), COMPUTED);
+    for guard in [PANEL, INCLUDES] {
+        let admission = links
+            .admit_linked::<true, { WITHOUT.selection() }>(&page(guard))
+            .unwrap();
+        assert_eq!(admission.missing.keys().collect::<Vec<_>>(), COMPUTED);
+    }
     let shown = links
         .admit_linked::<true, { WITHOUT.selection() }>(&page("display=\"flex\""))
         .unwrap();
@@ -179,10 +176,13 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
         "exact_core_plan::baked::prepare_guarded".to_owned(),
         format!("_with::<{block}>()"),
     ];
-    let links = exact_core_link::emit(&page(PANEL)).unwrap();
-    assert_eq!(mask(&links) & block, block);
-    for name in &selected {
-        assert!(links.contains(name), "{name}: {links}");
+    for guard in [PANEL, INCLUDES] {
+        let links = exact_core_link::emit(&page(guard)).unwrap();
+        assert_eq!(mask(&links) & block, block);
+        assert_eq!(links.contains("calls::includes"), guard == INCLUDES);
+        for name in &selected {
+            assert!(links.contains(name), "{name}: {links}");
+        }
     }
     let choice = contract::compile(include_str!("fixtures/choice.contract")).unwrap();
     let choice = Plan::decode(&choice.encode()).unwrap();
@@ -236,13 +236,16 @@ fn a_product_shows_the_panel_its_route_selects() {
         .action(exact_plan::ActionsId(0), &[])
         .expect("the cart tab is selected");
     assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
-    let foreign = page("display=(e.name.includes(\"home\") ? \"flex\" : \"none\")");
+    let foreign = page(INCLUDES);
     let refused = links.admit_linked::<false, SELECT>(&foreign).unwrap();
-    assert!(
-        refused.missing.contains_key("style-binding.computed"),
-        "{:?}",
-        refused.missing
+    assert_eq!(
+        refused.missing.keys().collect::<Vec<_>>(),
+        ["evaluator.body-unlinked"]
     );
+    let unsupported = links
+        .admit_linked::<false, SELECT>(&page(STARTS_WITH))
+        .unwrap();
+    assert!(unsupported.missing.contains_key("style-binding.computed"));
     // The entry's own selection: these links, with both solvers, in an entry compiled
     // without the block. With one solver an unknown display would be refused for want of
     // the other, and the binding's own refusal would not be seen.

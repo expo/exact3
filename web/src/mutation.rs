@@ -34,7 +34,9 @@ pub(crate) fn script(
         events::kinds(plan)
     };
     let hover = kinds.contains(&exact_plan::EventKind::Hover);
-    let retire = if cold { hover } else { plan_hover };
+    let retire = (if cold { hover } else { plan_hover })
+        || kinds.contains(&exact_plan::EventKind::Resize)
+        || kinds.contains(&exact_plan::EventKind::Pointerdown);
     let no_requests =
         plan.fetches.is_empty() && plan.resources.is_empty() && plan.mutations.is_empty();
     if let Some(why) = crate::admission::auth::refusal(plan, census, true) {
@@ -1148,6 +1150,9 @@ pub(crate) fn script(
             .iter()
             .filter(|(id, ..)| match id {
                 exact_kernel_style::StyleId::BoxShadow => false,
+                exact_kernel_style::StyleId::BackdropFilter => plan
+                    .view_bindings()
+                    .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == *id as u16),
                 exact_kernel_style::StyleId::Transition => plan.facts.transition_css.get(),
                 _ => true,
             })

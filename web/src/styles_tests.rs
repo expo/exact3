@@ -85,6 +85,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         Fill | Stroke | StopColor | FloodColor | LightingColor => {
             return quoted(&["red", "#008000", "currentcolor", "none"])
         }
+        BackdropFilter => return quoted(&["none", "blur(4px)", "saturate(1.5) blur(2px)"]),
         BoxShadow => {
             return quoted(&[
                 "none",

@@ -1,0 +1,28 @@
+// `status-bar`'s readouts (LLP 1123 C3): the content root follows the band as the status bar hides and shows again.
+
+test "status-bar states its expectations"
+  at "/safe-areas/status-bar"
+  clock settle
+  expect tree has "status-bar-content-root"
+  expect text "status-bar-state" == "shown"
+
+test "status-bar: the content root follows the band, shown, hidden and shown again" on ios
+  at "/safe-areas/status-bar"
+  clock settle
+  expect text "status-bar-root-top-verdict" == "holds"
+  expect text "status-bar-root-left-verdict" == "holds"
+  expect text "status-bar-root-right-verdict" == "holds"
+  expect text "status-bar-root-bottom-verdict" == "holds"
+  tap "status-bar-toggle"
+  clock settle
+  expect text "status-bar-state" == "hidden"
+  expect text "status-bar-root-top-verdict" == "holds"
+  expect text "status-bar-root-left-verdict" == "holds"
+  expect text "status-bar-root-right-verdict" == "holds"
+  expect text "status-bar-root-bottom-verdict" == "holds"
+  tap "status-bar-toggle"
+  clock settle
+  expect text "status-bar-root-top-verdict" == "holds"
+  expect text "status-bar-root-left-verdict" == "holds"
+  expect text "status-bar-root-right-verdict" == "holds"
+  expect text "status-bar-root-bottom-verdict" == "holds"

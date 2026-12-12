@@ -168,6 +168,7 @@ pub(crate) struct Scope {
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
     pub(crate) swatch: bool,
+    pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) flat: bool,
     pub(crate) instances: bool,
     pub(crate) qualified_keys: bool,
@@ -351,6 +352,7 @@ impl Scope {
 #[derive(Clone, Default)]
 struct Entry {
     js: String,
+    template: Option<Box<finite_eval::Template>>,
     condition_key: Option<String>,
     condition_taken: Option<bool>,
     scalar: bool,
@@ -1195,6 +1197,9 @@ fn lower_checked(
                         }
                         value
                     };
+                    if scope.numeric_style.is_some() && i.op == Opcode::Concat {
+                        value.template = finite_eval::Template::join(&args[0], &args[1]);
+                    }
                     if scope.credential_alternatives.is_some() && i.op == Opcode::Concat {
                         value =
                             alternatives::attach(value, alternatives::concat(&args[0], &args[1]));
@@ -1227,6 +1232,21 @@ fn lower_checked(
                     } else {
                         printed
                     })
+                }
+                Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
+                    let target = pop(&mut stack)?;
+                    let measure = id == Stdlib::Measure as u32;
+                    Some(entry(
+                        format!(
+                            "elementGeometry({},typeof k==='undefined'?null:k,{measure})",
+                            target.js
+                        ),
+                        false,
+                    ))
+                }
+                Opcode::Call if scope.numeric_style.is_some() && id == Stdlib::ToString as u32 => {
+                    let arg = pop(&mut stack)?;
+                    Some(finite_eval::Template::slot(arg.js))
                 }
                 Opcode::Call if scope.timer_clock && id == Stdlib::PerformanceNow as u32 => {
                     Some(entry("$clockAt".into(), true))

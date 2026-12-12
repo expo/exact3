@@ -1,0 +1,21 @@
+component App:
+  state parameter = 0
+  state time = 0
+  state visible = true
+  action edit:
+    parameter = parameter + 1
+  action tick:
+    time = time + 1
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button press=edit testId="edit":
+        text "Edit"
+      button press=tick testId="tick":
+        text "Advance time"
+      button press=toggle testId="toggle":
+        text "Toggle"
+      canvas surface=paint(parameter + time) width=4 height=4 testId="node"
+      if visible:
+        canvas surface=paint(time + 8) width=8 height=3 testId="inspector"
