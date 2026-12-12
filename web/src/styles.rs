@@ -218,6 +218,14 @@ pub(crate) fn control_paint(
     Ok(())
 }
 
+/// SVG pattern tiles take geometry from XML length attributes.
+pub(crate) fn pattern_length(id: StyleId) -> bool {
+    matches!(
+        id,
+        StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
+    )
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     site: u32,
@@ -244,7 +252,10 @@ pub(crate) fn node_styles(
         }
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
-        if part(id).is_some() || census.pointer.style(site, id) {
+        if part(id).is_some()
+            || census.pointer.style(site, id)
+            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+        {
             census.record(key, "markup");
             continue;
         }
@@ -461,7 +472,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::CornerShape | S::BoxShadow | S::BackdropFilter => Print(Text),
+        S::CornerShape | S::BoxShadow | S::BackdropFilter | S::BackgroundImage => Print(Text),
         S::FontFamily => Print(FontStack),
 
         S::TintColor => Print(Color),
@@ -512,7 +523,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Translate | S::TranslatePercent | S::TranslateZ => NotYet("translation needs its pixel and percentage rows combined"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::ClipPath | S::ShapeOutside | S::Filter | S::BackgroundImage
+        S::ClipPath | S::ShapeOutside | S::Filter
         | S::TextShadow | S::MaskImage | S::PositionTryFallbacks
         | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
     }
@@ -712,6 +723,7 @@ pub(crate) fn value(
             v.css()
         }
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
+        (Printer::Text, RowValue::BackgroundImage(image)) => image.css(),
         (Printer::Text, RowValue::Paint(v)) => v.css(),
         (Printer::Text, RowValue::DashArray(v)) => v.css(),
         (Printer::Text, RowValue::PaintOrder(v)) => v.css(),
