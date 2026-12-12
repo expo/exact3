@@ -25,7 +25,7 @@ enum HapticCue {
 }
 
 @MainActor final class Trace {
-  @TaskLocal static var current: Trace?
+  static let current = TaskLocal<Trace?>(wrappedValue: nil)
   var pending: (@MainActor () -> Void)?
   var selections = 0
   var stops = 0
@@ -38,18 +38,19 @@ enum HapticCue {
 }
 
 @MainActor struct LinkedHapticPatterns {
+  private let trace = Trace.current.get()!
   let isSupported = true
   func play(_ cue: HapticCue, fallback: @escaping @MainActor () -> Void) {
-    Trace.current!.pending = fallback
+    trace.pending = fallback
   }
   func stop() {
-    Trace.current!.pending = nil
-    Trace.current!.stops += 1
+    trace.pending = nil
+    trace.stops += 1
   }
 }
 
 @MainActor struct UISelectionFeedbackGenerator {
-  func selectionChanged() { Trace.current!.selections += 1 }
+  func selectionChanged() { Trace.current.get()!.selections += 1 }
 }
 
 struct UINotificationFeedbackGenerator {
@@ -66,7 +67,7 @@ struct UIImpactFeedbackGenerator {
 private struct Scenes {
   static func main() {
     let trace = Trace()
-    Trace.$current.withValue(trace) {
+    Trace.current.withValue(trace) {
       let scene = UIWindowScene()
       let first = UIWindow(scene)
       let view = SessionView()
