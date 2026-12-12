@@ -4,6 +4,7 @@ use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_typography)");
     println!("cargo:rustc-check-cfg=cfg(exact_tier2_text)");
     // The names are apart from the rows: a product's literals are read by name, and only

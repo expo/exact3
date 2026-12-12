@@ -1,7 +1,7 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
+use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand, Value};
 #[cfg(exact_native)]
 use exact_scene::{flag, Text};
 #[cfg(exact_native)]
@@ -460,6 +460,7 @@ where
         record: Observation,
         phase: exact_scene::Phase,
         text: &str,
+        value: &[u8],
         writes: &mut Vec<Write>,
     ) -> Verdict {
         use exact_scene::{Observed, Phase};
@@ -471,10 +472,7 @@ where
             .composing
             .get(&record.node)
             .map(|(g, i, _)| (*g, *i) == (target.generation, record.interaction));
-        if self
-            .displayed(target, exact_scene::Snapshot::accepts_target)
-            .is_none()
-        {
+        let Some(id) = self.displayed(target, exact_scene::Snapshot::accepts_target) else {
             if composition
                 && terminal
                 && same == Some(true)
@@ -484,7 +482,7 @@ where
                 self.view.status.changed(true);
             }
             return Verdict::Dropped;
-        }
+        };
         if same == Some(false) {
             return Verdict::Dropped;
         }
@@ -504,6 +502,30 @@ where
         }
         if phase == Phase::Cancelled {
             return Verdict::Accepted;
+        }
+        // LLP 1172.015, completed values. The editor sends the original
+        // bytes followed by the settled text. A completion is not another edit.
+        if !composition
+            && phase == Phase::Completed
+            && self
+                .view
+                .scene
+                .snapshot()
+                .item(record.node)
+                .is_some_and(|item| {
+                    item.node.kind == exact_scene::Kind::Field as u32
+                        && item.node.flags & flag::FIELDCHANGE != 0
+                })
+        {
+            // observation_text has already checked the offset and settled UTF-8.
+            let (start, settled) = value.split_at(record.value_offset as usize);
+            if settled.len() != text.len() || core::str::from_utf8(start).is_err() {
+                return Verdict::Dropped;
+            }
+            if start == settled {
+                return Verdict::Accepted;
+            }
+            return self.deliver_action(id, EventKind::Change, Some(Value::str(text)), writes);
         }
         self.dispatch(
             &mut Event::Text {

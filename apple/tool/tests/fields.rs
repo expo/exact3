@@ -77,7 +77,12 @@ fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
 fn the_queue_question_immediately_follows_the_take_entry() {
     let source = include_str!("../../swift/ApplierTake.swift");
     let field = include_str!("../../swift/Field.swift");
-    let guard = "guard acknowledgement == nil, let session = session else { return }";
+    let guard = concat!(
+        "guard acknowledgement == nil, let session = session else {\n",
+        "      rearmWakeIfClock()\n",
+        "      return\n",
+        "    }"
+    );
     let helper = "func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> {\n";
     let follows_take = |source: &str, field: &str| {
         source.contains(guard)

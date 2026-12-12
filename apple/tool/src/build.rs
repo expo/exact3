@@ -730,11 +730,11 @@ fn build_at(
         accessibility |= alerts;
         field = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Field");
         keyboard_host = field || fold_env || native_views;
-        if keyboard_host {
-            sources.push(root().join("apple/swift/KeyboardHost.swift"));
-        }
+        let padded_fields =
+            field && (resident.is_some() || dynamic_core || crate::selection::field_insets(&plan));
         let textarea =
             field && (resident.is_some() || dynamic_core || crate::selection::textarea(&plan));
+        captured_inputs::add_editor_sources(&mut sources, keyboard_host, padded_fields, textarea);
         field_policy = resident.is_some() || crate::selection::field_policy(&plan);
         let resident_submit = resident.is_some() && !canvas;
         let field_submit = resident_submit
@@ -784,6 +784,7 @@ fn build_at(
             sources.push(root().join("apple/swift/NativeInput.swift"));
         }
         native_hints |= crate::selection::native_hints(&plan)
+            || padded_fields
             || scene_admission
             || alerts
             || visual_effects
@@ -1089,9 +1090,6 @@ fn build_at(
                         || canvas_field_events,
                 },
             );
-            if textarea {
-                sources.push(root().join("apple/swift/TextArea.swift"));
-            }
         }
         if field_keys {
             sources.push(root().join("apple/swift/FieldKeys.swift"));
@@ -1171,6 +1169,7 @@ fn build_at(
             typography,
             button,
             field,
+            padded_fields,
             field_input: field_input || resident.is_some_and(|(_, _, kind)| kind.draws()),
             field_keys,
             textarea,
