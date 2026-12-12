@@ -846,6 +846,19 @@ impl List {
         // Fast path: pure end append, prepend, or end trim with unique, item-only keys.
         if let Some(runs) = found.runs.as_deref() {
             if let &[(old_start, new_start, count)] = runs {
+                let finish = |list: &mut Self, index: &SizeIndex, ran| -> Result<_, Trap> {
+                    if let (Some(anchor), Some((port, ..))) = (&anchor, list.port) {
+                        // A trim replaces a deleted anchor with the nearest surviving row.
+                        let resolve = |i: usize| {
+                            (count != 0)
+                                .then(|| new_start + i.saturating_sub(old_start).min(count - 1))
+                        };
+                        list.offset = index
+                            .restore_anchor(anchor, port, resolve)
+                            .map_err(corrupt)?;
+                    }
+                    Ok((ran, visits))
+                };
                 // Pure append: `old_start == 0, new_start == 0, count == old_len < found.len`.
                 if old_start == 0 && new_start == 0 && count == old_len && found.len > old_len {
                     let ran = found.keyed.len() as u64;
@@ -859,10 +872,7 @@ impl List {
                     if body_changed {
                         self.invalidate(&mut index).map_err(corrupt)?;
                     }
-                    if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                        self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
-                    }
-                    return Ok((ran, visits));
+                    return finish(self, &index, ran);
                 }
                 // Pure prepend: `old_start == 0, new_start == delta, count == old_len`.
                 if old_start == 0
@@ -882,10 +892,7 @@ impl List {
                     if body_changed || program.positions || !self.measured_reads.rows.is_empty() {
                         self.invalidate(&mut index).map_err(corrupt)?;
                     }
-                    if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                        self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
-                    }
-                    return Ok((ran, visits));
+                    return finish(self, &index, ran);
                 }
                 // Pure pop_back from suffix buffer.
                 if old_start == 0
@@ -903,10 +910,7 @@ impl List {
                     if body_changed {
                         self.invalidate(&mut index).map_err(corrupt)?;
                     }
-                    if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                        self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
-                    }
-                    return Ok((0, visits));
+                    return finish(self, &index, 0);
                 }
                 // Pure pop_front from prefix buffer.
                 if new_start == 0
@@ -923,10 +927,7 @@ impl List {
                     if body_changed || program.positions || !self.measured_reads.rows.is_empty() {
                         self.invalidate(&mut index).map_err(corrupt)?;
                     }
-                    if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                        self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
-                    }
-                    return Ok((0, visits));
+                    return finish(self, &index, 0);
                 }
             }
         }
@@ -955,7 +956,7 @@ impl List {
                 }
             }
             if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
+                self.offset = index.restore_anchor(&anchor, port, Some).map_err(corrupt)?;
             }
             let ran = found.keyed.len() as u64;
             self.fresh = found.keyed;
@@ -1070,17 +1071,23 @@ impl List {
             }
         }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-            if let Some((source, _)) = self.pending_reorder_drop.take() {
-                let moved = (0..old_len).position(|i| self.row(i).identity == source)
-                    != items.iter().position(|r| r.identity == source);
-                if moved {
-                    let max_off = (index.total_height() - port).max(0.0);
-                    self.offset = self.offset.clamp(0.0, max_off);
-                } else {
-                    self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
-                }
+            let moved = self.pending_reorder_drop.take().is_some_and(|(source, _)| {
+                (0..old_len).position(|i| self.row(i).identity == source)
+                    != items.iter().position(|r| r.identity == source)
+            });
+            if moved {
+                let max_off = (index.total_height() - port).max(0.0);
+                self.offset = self.offset.clamp(0.0, max_off);
             } else {
-                self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
+                // A deleted key falls back to its next surviving neighbour, then its previous one.
+                let resolve = |old| {
+                    (old..old_len)
+                        .chain((0..old).rev())
+                        .find_map(|i| index.position(&self.row(i).identity))
+                };
+                self.offset = index
+                    .restore_anchor(&anchor, port, resolve)
+                    .map_err(corrupt)?;
             }
         }
         let keys = items.len() as u64;
