@@ -543,6 +543,37 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
+  @MainActor static func leaveSharedQueue() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "shared")
+    let new = DispatchQueue(label: "separate")
+    a.handlerQueue = old
+    b.handlerQueue = old
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    old.suspend()
+    b.extendedGamepad!.buttonA.setValue(1)
+    a.extendedGamepad!.buttonA.setValue(1)
+    let observation = a.observe(\.handlerQueue, options: [.new]) { pad, _ in
+      pad.extendedGamepad!.buttonA.setValue(0)
+      new.sync {}
+      old.resume()
+      old.sync {}
+    }
+    a.handlerQueue = new
+    observation.invalidate()
+    b.extendedGamepad!.buttonA.setValue(0)
+    old.sync {}
+    for expected: [UInt32: Set<UInt8>] in [
+      [1: [0]], [0: [0], 1: [0]], [0: [], 1: [0]], [0: [], 1: []],
+    ] {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == expected)
+    }
+  }
+
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
@@ -699,6 +730,7 @@ struct WorldGamepadsTests {
         changesInsideSetter(pressInside: pressInside, releaseInside: releaseInside)
       }
     }
+    leaveSharedQueue()
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)

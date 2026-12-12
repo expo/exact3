@@ -167,7 +167,7 @@ final class WorldGamepads {
     let lock = NSLock()
     // Callback queues share this value only within one view. All accesses
     // to the timestamp and queue registrations hold that view’s lock.
-    private final class Stream: @unchecked Sendable {
+    fileprivate final class Stream: @unchecked Sendable {
       var last: TimeInterval = 0
       var ends: [TimeInterval] = []
     }
@@ -190,12 +190,11 @@ final class WorldGamepads {
           // Timestamp the change before observers can use the new queue.
           // Append the marker after their last press on the old queue.
           if change.isPrior {
-            input.beginMove(from: ObjectIdentifier(stream), levels: actual)
+            input.beginMove(from: stream, levels: actual)
             return
           }
           guard let end = input.finishMove(changed: old !== change.newValue, levels: actual)
           else { return }
-          stream.ends.append(end)
           old.async { [weak self, weak input] in
             self?.lock.withLock {
               stream.ends.removeAll { $0 == end }
@@ -219,9 +218,9 @@ final class WorldGamepads {
       guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
       // An unchanged profile timestamp can span several assignments.
       // The oldest undrained use of this queue owns the callback.
-      let move = input?.transfers.first { $0.stream == ObjectIdentifier(stream) }
+      let move = input?.transfers.first { $0.stream === stream }
       let start = move?.start ?? input?.start ?? 0
-      let end = min(stream.ends.first ?? .infinity, move?.at ?? .infinity)
+      let end = stream.ends.first ?? .infinity
       stream.last = max(stream.last, min(max(at, start.nextUp), end))
       return (stream.last, order)
     }
@@ -258,8 +257,8 @@ final class WorldGamepads {
     private var captured: UInt32 = 0
     private var expected: UInt32 = 0
     private var checkpoint: TimeInterval = 0
-    struct Move {
-      let stream: ObjectIdentifier
+    fileprivate struct Move {
+      let stream: ButtonClock.Stream
       let start: TimeInterval
       let at = ProcessInfo.processInfo.systemUptime
       var mask: UInt32
@@ -280,15 +279,19 @@ final class WorldGamepads {
       return value
     }
 
-    func beginMove(from stream: ObjectIdentifier, levels actual: UInt32) {
+    fileprivate func beginMove(from stream: ButtonClock.Stream, levels actual: UInt32) {
       guard accepting else { return }
-      transfers.append(Move(stream: stream, start: start, mask: expected ^ actual))
+      // Another pad can advance the shared clock while the setter runs.
+      let move = Move(stream: stream, start: start, mask: expected ^ actual)
+      stream.ends.append(move.at)
+      transfers.append(move)
     }
 
     func finishMove(changed: Bool, levels actual: UInt32) -> TimeInterval? {
       guard let i = transfers.lastIndex(where: { $0.assigning }) else { return nil }
       guard changed else {
-        transfers.remove(at: i)
+        let move = transfers.remove(at: i)
+        move.stream.ends.removeAll { $0 == move.at }
         return nil
       }
       transfers[i].assigning = false
@@ -362,6 +365,9 @@ final class WorldGamepads {
     func close(cancel: Bool) {
       clock.lock.withLock {
         accepting = false
+        for move in transfers where move.assigning {
+          move.stream.ends.removeAll { $0 == move.at }
+        }
         transfers.removeAll()
         if cancel { pending.removeAll() }
       }
