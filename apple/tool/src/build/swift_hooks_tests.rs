@@ -320,7 +320,7 @@ fn tier2_hooks_keep_standalone_glyph_text_interactive_and_control_labels_non_int
     SwiftHooks::default().emit(&mut plain);
     assert!(
         plain.contains(
-            "@inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel && !view.interactions.contains { $0 is UIContextMenuInteraction } }"
+            "@inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel && !view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }"
         ),
         "{plain}"
     );

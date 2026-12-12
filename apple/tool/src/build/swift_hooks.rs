@@ -514,7 +514,7 @@ impl SwiftHooks {
         if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
-            out.push_str("    if view is UILabel { return !view.interactions.contains { $0 is UIContextMenuInteraction } }\n");
+            out.push_str("    if view is UILabel { return !view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n");
             out.push_str("    guard view is GlyphTextView else { return false }\n");
             out.push_str("    var cur = view.superview\n");
             out.push_str("    while let ancestor = cur {\n");
@@ -537,7 +537,7 @@ impl SwiftHooks {
             }
         } else {
             out.push_str("  @inline(__always) func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }\n");
-            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel && !view.interactions.contains { $0 is UIContextMenuInteraction } }\n");
+            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel && !view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n");
             out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
             out.push_str("  @inline(__always) func resetRecycledGlyphText(_ view: UIView) {}\n");

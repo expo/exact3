@@ -1169,6 +1169,18 @@ struct ChromeBarItemsMain {
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
 
+    if #available(iOS 26, *) {
+      let key = (UInt64(SceneTable.chrome.rawValue) << 32) | 20
+      snap.chromes[20]?.large = 1
+      snap.store.texts[key] = "\u{200B}"
+      session.applyNavigationChrome(changed: true, coverage: [])
+      check(detailVC.title == "", "a blank title must stay empty for accessibility")
+      check(detailVC.navigationItem.largeTitle == "\u{200B}", "reserve the blank large title line")
+      snap.store.texts[key] = "Detail"
+      session.applyNavigationChrome(changed: true, coverage: [])
+      check(detailVC.navigationItem.largeTitle == nil && detailVC.title == "Detail", "restore native title fallback")
+    }
+
     // Leading item supplements Back button.
     check(detailVC.navigationItem.leftItemsSupplementBackButton, "leading items must supplement Back button")
     let leftItems = detailVC.navigationItem.leftBarButtonItems ?? []

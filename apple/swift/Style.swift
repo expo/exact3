@@ -111,7 +111,11 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
     }
   }
   if let scrollSurface { return scrollSurface }
-  if inside && !clipped && view.interactions.contains(where: { $0 is UIContextMenuInteraction }) {
+  if inside && !clipped
+    && view.interactions.contains(where: {
+      $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction
+    })
+  {
     return view
   }
   #if HOVER

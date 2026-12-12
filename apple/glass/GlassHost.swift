@@ -363,14 +363,32 @@ final class GlassHost {
   private func applyButtonStyle(
     _ button: UIButton, id: UInt32, row: ExactSceneMaterial, session: SessionView
   ) {
-    var config = buttonConfiguration(for: row.button_style)
+    #if APPEARANCE
+      let effect: ExactSceneEffect? = session.snapshot?.row(id, .effect)
+      let disabled = (session.snapshot?.node(id)?.flags ?? 0) & SceneFlag.disabled != 0
+      let styled = disabled && effect?.disabled_styled == 1
+    #else
+      let styled = false
+    #endif
+    // UIKit replaces a filled button’s background on disable. Use the authored
+    // fill directly only when the disabled style explicitly preserves it.
+    let hasTint = row.tinted != 0 && ((row.tint_light & 0xFF) != 0 || (row.tint_dark & 0xFF) != 0)
+    let keepFill = styled && row.button_style == 4 && hasTint
+    var config =
+      keepFill ? UIButton.Configuration.plain() : buttonConfiguration(for: row.button_style)
     if let snapshot = session.snapshot {
       let ids = snapshot.subtree([id])
       let text = ids.map { snapshot.text($0) }.filter { !$0.isEmpty }.joined(separator: " ")
       if !text.isEmpty {
         config.title = text
       }
-      if let font = button.titleLabel?.font {
+      // UIKit may already have resolved titleLabel for a different control state
+      if let node = ids.first(where: { node in
+        if snapshot.font(node) != nil { return true }
+        guard let style: ExactSceneTextStyle = snapshot.row(node, .textstyle) else { return false }
+        return style.weight != 0 || style.slant != 0 || style.numeric != 0
+      }) {
+        let font = session.platformFont(node)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
           incoming in
           var out = incoming
@@ -384,15 +402,13 @@ final class GlassHost {
         config.baseForegroundColor = dynamicColor(light: ink.light, dark: ink.dark)
       }
     }
-    if row.tinted != 0 && ((row.tint_light & 0xFF) != 0 || (row.tint_dark & 0xFF) != 0) {
+    if hasTint {
       config.baseBackgroundColor = dynamicColor(light: row.tint_light, dark: row.tint_dark)
     }
     #if APPEARANCE
       // Preserve an authored disabled appearance without enabling the control
-      if let effect: ExactSceneEffect = session.snapshot?.row(id, .effect),
-        effect.disabled_styled != 0,
-        let node = session.snapshot?.node(id), node.flags & SceneFlag.disabled != 0
-      {
+      if styled {
+        if keepFill { config.background.backgroundColor = config.baseBackgroundColor }
         if let foreground = config.baseForegroundColor {
           let title = config.titleTextAttributesTransformer
           config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {

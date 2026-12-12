@@ -879,8 +879,8 @@
         "button-ignores-colour"
       ],
       "infrastructure": false,
-      "find": "    }.first\n    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    let slop: ExactSceneSlop? = snapshot.row(id, .slop)\n",
-      "replace": "    }.first\n    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n    let slop: ExactSceneSlop? = snapshot.row(id, .slop)\n"
+      "find": "    }.first\n    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n",
+      "replace": "    }.first\n    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n"
     },
     {
       "file": "Chrome.swift",
@@ -906,8 +906,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never\n",
-      "replace": "    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n"
+      "find": "    item.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never\n",
+      "replace": "    item.largeTitleDisplayMode = chrome?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n"
     },
     {
       "file": "Chrome.swift",
@@ -915,8 +915,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "      }\n      c.setContentScrollView(scroll, for: .top)\n      if r?.mode == 2 {\n",
-      "replace": "      }\n      c.setContentScrollView(seeded(\"chrome-scroll\") ? nil : scroll, for: .top)\n      if r?.mode == 2 {\n"
+      "find": "      }\n      c.setContentScrollView(scroll, for: .top)\n",
+      "replace": "      }\n      c.setContentScrollView(seeded(\"chrome-scroll\") ? nil : scroll, for: .top)\n"
     },
     {
       "file": "Chrome.swift",
@@ -1848,8 +1848,8 @@
         "css-disabled-dims"
       ],
       "infrastructure": false,
-      "find": "        if let button = view as? SceneButton {\n          let styled = r?.disabled_styled == 1\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n",
-      "replace": "        if let button = view as? SceneButton {\n          let styled = r?.disabled_styled == 1 && !seeded(\"css-disabled-dims\")\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n"
+      "find": "        if let button = view as? SceneButton, button.configuration == nil {\n          let styled = r?.disabled_styled == 1\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n",
+      "replace": "        if let button = view as? SceneButton, button.configuration == nil {\n          let styled = r?.disabled_styled == 1 && !seeded(\"css-disabled-dims\")\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n"
     },
     {
       "file": "NativeInput.swift",

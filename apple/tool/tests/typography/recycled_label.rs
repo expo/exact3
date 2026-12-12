@@ -94,8 +94,9 @@ enum SceneKernelWhiteSpace: UInt32 { case normal = 0, pre = 1, nowrap = 2, prewr
 enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
 enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
-enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
-enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4 }
+enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5 }
+enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, material = 5 }
+struct ExactSceneMaterial { var button_style: UInt32 }
 enum SceneNativeEvent: UInt32 { case navigate = 1 }
 
 struct ExactSceneTextStyle {
@@ -142,6 +143,7 @@ final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
   deinit { raw.deallocate() }
   var texts: [UInt32: String] = [:]
+  var materials: [UInt32: ExactSceneMaterial] = [:]
   var styles: [UInt32: ExactSceneTextStyle] = [:]
   var subtrees: [UInt32: [UInt32]] = [:]
   var parents: [UInt32: Int64] = [:]
@@ -158,6 +160,7 @@ final class Snapshot {
   }
   func nativeTarget(_ id: UInt32) -> NativeTarget? { nil }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .material { return materials[id] as? T }
     if table == .textstyle { return styles[id] as? T }
     return nil
   }
@@ -463,6 +466,15 @@ struct RecycledLabelMain {
         check(tl.text == "Plain Button", "reused SceneButton must display new plain title, got \(tl.text ?? "nil")")
         checkNoStaleAttributes(tl, context: "recycled SceneButton.titleLabel")
       }
+
+      var config = UIButton.Configuration.plain()
+      config.title = "Configured"
+      btn.configuration = config
+      snap.materials[50] = ExactSceneMaterial(button_style: 1)
+      btn.isHighlighted = true
+      host.buttonFace(50)
+      btn.isHighlighted = false
+      check(btn.configuration?.title == "Configured", "legacy title writes must leave configured buttons alone")
 
       let link = LinkTextControl(frame: CGRect(x: 0, y: 0, width: 160, height: 24))
       host.views[60] = link

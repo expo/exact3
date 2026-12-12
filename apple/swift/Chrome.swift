@@ -97,19 +97,19 @@ private func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
 extension SessionView {
   func chrome(_ id: UInt32) -> ExactSceneChrome? { snapshot?.row(id, .chrome) }
   func applyTitle(to controller: UIViewController, node: UInt32, chrome: ExactSceneChrome?) {
-    controller.title = chromeTitle(node)
-    controller.navigationItem.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never
-  }
-  func chromeTitle(_ id: UInt32) -> String {
-    guard let s = snapshot else { return "" }
+    guard let s = snapshot else { return }
     let title = stringBytes {
-      exact_snapshot_side_text(s.raw, SceneTable.chrome.rawValue, UInt64(id), $0)
+      exact_snapshot_side_text(s.raw, SceneTable.chrome.rawValue, UInt64(node), $0)
     }
-    // Give UIKit an empty title for a heading of only white space or default-ignorable
-    // characters, such as U+200B: UIKit shows such a title between quotes
-    return title.unicodeScalars.allSatisfy {
+    let blank = title.unicodeScalars.allSatisfy {
       $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint
-    } ? "" : title
+    }
+    // UIKit quotes invisible navigation titles. A separate large title can
+    // reserve the heading line while the accessible navigation title stays empty.
+    controller.title = blank ? "" : title
+    let item = controller.navigationItem
+    item.largeTitleDisplayMode = chrome?.large == 1 ? .always : .never
+    if #available(iOS 26.0, *) { item.largeTitle = blank && chrome?.large == 1 ? title : nil }
   }
   func chromeRect(_ entry: ExactSceneEntry) -> CGRect {
     guard let c = controllers[entry.visit] else { return bounds }
@@ -153,15 +153,10 @@ extension SessionView {
     let cache = ChromeBarCache.ensure(on: self)
     guard let chrome, chrome.bar != 2, chrome.header != 0 else {
       cache.removeItems(for: controller, route: routeNode)
-      if controller.navigationItem.leftItemsSupplementBackButton {
-        controller.navigationItem.leftItemsSupplementBackButton = false
-      }
-      if controller.navigationItem.leftBarButtonItems != nil {
-        controller.navigationItem.leftBarButtonItems = nil
-      }
-      if controller.navigationItem.rightBarButtonItems != nil {
-        controller.navigationItem.rightBarButtonItems = nil
-      }
+      let item = controller.navigationItem
+      if item.leftItemsSupplementBackButton { item.leftItemsSupplementBackButton = false }
+      if item.leftBarButtonItems != nil { item.leftBarButtonItems = nil }
+      if item.rightBarButtonItems != nil { item.rightBarButtonItems = nil }
       return
     }
     var leadingRows: [(UInt32, ExactSceneChromeItem)] = []
@@ -258,15 +253,10 @@ extension SessionView {
         $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
       }
       c.setContentScrollView(scroll, for: .top)
-      if r?.mode == 2 {
-        let clear = UINavigationBarAppearance()
-        clear.configureWithTransparentBackground()
-        c.navigationItem.scrollEdgeAppearance = clear
-        c.navigationItem.compactScrollEdgeAppearance = clear
-      } else {
-        c.navigationItem.scrollEdgeAppearance = nil
-        c.navigationItem.compactScrollEdgeAppearance = nil
-      }
+      let edge = r?.mode == 2 ? UINavigationBarAppearance() : nil
+      edge?.configureWithTransparentBackground()
+      c.navigationItem.scrollEdgeAppearance = edge
+      c.navigationItem.compactScrollEdgeAppearance = edge
       applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
     }
     let hidden =

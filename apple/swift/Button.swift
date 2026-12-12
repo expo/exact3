@@ -26,6 +26,17 @@ extension SessionView {
   }
   func buttonFace(_ id: UInt32) {
     guard let snapshot = snapshot, let button = views[id] as? SceneButton else { return }
+    let slop: ExactSceneSlop? = snapshot.row(id, .slop)
+    button.slop =
+      slop.map {
+        UIEdgeInsets(
+          top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
+          right: -CGFloat($0.right))
+      } ?? .zero
+    // A configuration owns the title, typography and state transitions together
+    if let material: ExactSceneMaterial = snapshot.row(id, .material), material.button_style != 0 {
+      return
+    }
     let ids = snapshot.subtree([id])
     if let label = button.titleLabel { clearAttributedForTypography(self, label) }
     button.setTitle(
@@ -44,13 +55,6 @@ extension SessionView {
       snapshot.row($0, .textcolour) as ExactSceneTextColour?
     }.first
     button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)
-    let slop: ExactSceneSlop? = snapshot.row(id, .slop)
-    button.slop =
-      slop.map {
-        UIEdgeInsets(
-          top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
-          right: -CGFloat($0.right))
-      } ?? .zero
   }
 }
 @inline(__always)
