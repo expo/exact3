@@ -416,6 +416,7 @@ grow = [
   [2, "Reuse the haptic engine after an idle timeout (LLP 1226.002 D3.1)."],
   [6, "Share session feedback and defer hardware checks until the first cue (LLP 1226.002 D3.1)."],
   [-15, "Select the worker cue mailbox only for haptic actions and pass the product to its archive recipe (LLP 1226.002 D3.1)."],
+  [-1, "Use the worker mailbox wake for haptic-only turns (LLP 1250.001 D3)."],
 ]
 
 [[piece]]
@@ -641,6 +642,7 @@ grow = [
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [22, "Select haptic commands and deliver their indices in action order (LLP 1226.002 D3.1)."],
   [-7, "Preserve committed haptics when a dialog handles cancellation (LLP 1226.002 D3.1)."],
+  [12, "Coalesce host output with revisions and transport work in one worker wake (LLP 1250.001 D3)."],
 ]
 
 [[piece]]

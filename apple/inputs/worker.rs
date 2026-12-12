@@ -158,25 +158,22 @@ struct WorkerCore {
 
 impl WorkerCore {
     #[cfg(any(test, feature = "worker-haptics"))]
-    fn publish_haptics(&mut self) {
+    fn publish_haptics(&mut self) -> bool {
         let mut cues = Vec::new();
         self.loaded.engine.take_haptics(|code| cues.push(code));
         if cues.is_empty() {
-            return;
+            return false;
         }
         let mut m = self.meta.0.lock().unwrap();
         if m.closed {
-            return;
+            return false;
         }
-        if !m.haptics.is_empty() {
+        if m.haptics.is_empty() {
+            m.haptics = cues;
+            true
+        } else {
             m.haptics.extend(cues);
-            return;
-        }
-        m.haptics = cues;
-        let wake = m.wake.clone();
-        drop(m);
-        if let Some(wake) = wake {
-            wake.call();
+            false
         }
     }
 
@@ -413,10 +410,6 @@ impl Engine for WorkerCore {
     }
 
     fn take_work(&mut self) -> Vec<Work<Self::Capability>> {
-        // The worker polls work on every publication. An accepted turn with
-        // only feedback has no revision or transport work to wake UIKit.
-        #[cfg(any(test, feature = "worker-haptics"))]
-        self.publish_haptics();
         self.apply_pending_fixtures();
         self.advance_loader_clock();
         let mut out = Vec::new();
@@ -533,7 +526,7 @@ impl WorkerSession {
         let image_sizes_construct = pending_image_sizes.clone();
         let meta_wake = meta.clone();
 
-        let started = Worker::start(
+        let started = Worker::start_with_output(
             WORKER_QUEUE_CAPACITY,
             move || {
                 // Run the dedicated engine thread at QOS_CLASS_USER_INTERACTIVE (0x21)
@@ -613,6 +606,10 @@ impl WorkerSession {
                     w.call();
                 }
             },
+            #[cfg(any(test, feature = "worker-haptics"))]
+            WorkerCore::publish_haptics,
+            #[cfg(not(any(test, feature = "worker-haptics")))]
+            |_| false,
         );
 
         match started {

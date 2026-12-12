@@ -113,18 +113,32 @@ fn revision_texts(rev: &Revision) -> Vec<String> {
 
 #[test]
 fn worker_wakes_for_committed_haptics_without_a_revision() {
+    check_haptic_wake(false);
+}
+
+#[test]
+fn worker_wakes_once_for_a_revision_with_haptics() {
+    check_haptic_wake(true);
+}
+
+fn check_haptic_wake(redraw: bool) {
     extern "C" fn record(context: *mut c_void, code: u8) {
         unsafe { (*context.cast::<Vec<u8>>()).push(code) }
     }
-    let plan = contract::compile(
+    let change = if redraw { "    count = count + 1" } else { "" };
+    let plan = contract::compile(&format!(
         r#"component App:
+  state count = 0
   action confirm:
     haptic("selection")
     haptic("success")
+{change}
   view:
-    button "Tap" press=confirm
-"#,
-    )
+    column:
+      button "Tap" press=confirm
+      text count
+"#
+    ))
     .unwrap()
     .encode();
     unsafe {
@@ -146,7 +160,13 @@ fn worker_wakes_for_committed_haptics_without_a_revision() {
             .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
             .unwrap();
         let target = Target::new(first.header.revision, button.node, button.generation);
-        let mut seen = *wake.count.lock().unwrap();
+        // Fence the initial acknowledgement and each press before counting callbacks.
+        let fence = || {
+            let session = &*session.cast::<WorkerSession>();
+            session.worker.as_ref().unwrap().turns(0).unwrap();
+        };
+        fence();
+        let seen = *wake.count.lock().unwrap();
         let mut cues = Vec::<u8>::new();
         let context = ptr::from_mut(&mut cues).cast();
         let mut queued = false;
@@ -157,15 +177,15 @@ fn worker_wakes_for_committed_haptics_without_a_revision() {
             &mut queued
         ));
         assert!(queued);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while cues.is_empty() {
-            let next =
-                wake.wait_for_increment(seen, deadline.saturating_duration_since(Instant::now()));
-            assert!(next > seen, "haptic-only turn did not wake the host");
-            seen = next;
-            assert!(exact_worker_take(session).is_null());
-            exact_worker_take_haptics(session, context, Some(record));
+        assert!(wake.wait_for_increment(seen, Duration::from_secs(5)) > seen);
+        fence();
+        assert_eq!(*wake.count.lock().unwrap(), seen + 1);
+        let revision = exact_worker_take(session);
+        assert_eq!(!revision.is_null(), redraw);
+        if redraw {
+            drop(Box::from_raw(revision.cast::<Revision>()));
         }
+        exact_worker_take_haptics(session, context, Some(record));
         exact_worker_take_haptics(session, context, Some(record));
         let kinds: Vec<_> = cues
             .into_iter()
