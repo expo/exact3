@@ -159,6 +159,12 @@ pub(super) fn validate(bytes: &[u8]) -> Result<Validation, String> {
     Ok(result)
 }
 
+// Core Haptics can round AHAP times to Float. Check signs before rounding
+// and the scheduled time after rounding both operands.
+fn valid_timing(start: f64, offset: f64) -> bool {
+    start >= 0.0 && offset >= 0.0 && (start as f32 + offset as f32).is_finite()
+}
+
 impl Control {
     fn validate(&self, relative_time: f64, value: f32) -> Result<(), String> {
         if !matches!(
@@ -178,8 +184,8 @@ impl Control {
         ) {
             return Err(format!("unknown dynamic ParameterID {:?}", self.id));
         }
-        if self.time < 0.0 || relative_time < 0.0 || !(self.time + relative_time).is_finite() {
-            return Err(format!("{} needs nonnegative Time", self.id));
+        if !valid_timing(self.time, relative_time) {
+            return Err(format!("{} needs finite, nonnegative Time", self.id));
         }
         if !value.is_finite() {
             return Err(format!("{} needs a finite ParameterValue", self.id));
@@ -192,16 +198,17 @@ impl Event {
     fn validate(self, result: &mut Validation) -> Result<(), String> {
         let kind = self.event_type.as_str();
         let duration = self.event_duration;
-        if self.time < 0.0 || duration < 0.0 || !(self.time + duration).is_finite() {
-            return Err("use nonnegative Time and EventDuration in seconds".into());
+        if !valid_timing(self.time, duration) {
+            return Err("use finite, nonnegative Time and EventDuration in seconds".into());
         }
+        let has_duration = duration as f32 > 0.0;
         let audio = match kind {
-            "HapticContinuous" if duration == 0.0 || duration > 30.0 => {
+            "HapticContinuous" if !has_duration || duration > 30.0 => {
                 return Err(
                     "set HapticContinuous EventDuration above 0 and at most 30 seconds".into(),
                 );
             }
-            "AudioContinuous" if duration == 0.0 => {
+            "AudioContinuous" if !has_duration => {
                 return Err("set a positive AudioContinuous EventDuration".into());
             }
             "HapticTransient" | "HapticContinuous" => false,
@@ -213,7 +220,7 @@ impl Event {
                 .event_waveform_path
                 .filter(|s| !s.trim().is_empty())
                 .ok_or("set EventWaveformPath for AudioCustom")?;
-            if self.event_waveform_loop_enabled == Some(true) && duration == 0.0 {
+            if self.event_waveform_loop_enabled == Some(true) && !has_duration {
                 return Err("set a positive EventDuration for looping AudioCustom".into());
             }
             result.waveforms.push(path);
@@ -309,6 +316,35 @@ mod tests {
             let pattern = json!({"Version":1,"Pattern":[{"Event":{
                 "Time":0,"EventType":"HapticTransient",field:null}}]});
             assert!(validate(pattern.to_string().as_bytes()).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn ahap_checks_timing_at_input_and_playback_precision() {
+        let curve = |time: f64, offset: f64| {
+            json!({"ParameterCurve":{"Time":time,"ParameterID":"HapticIntensityControl",
+                "ParameterCurveControlPoints":[{"Time":offset,"ParameterValue":1}]}})
+        };
+        for entry in [
+            json!({"Event":{"Time":-1e-50,"EventType":"HapticTransient"}}),
+            json!({"Event":{"Time":1e39,"EventType":"HapticTransient"}}),
+            json!({"Event":{"Time":0,"EventType":"HapticContinuous","EventDuration":30.0000001}}),
+            json!({"Event":{"Time":0,"EventType":"HapticContinuous","EventDuration":1e-50}}),
+            json!({"Event":{"Time":0,"EventType":"AudioContinuous","EventDuration":1e-50}}),
+            json!({"Event":{"Time":0,"EventType":"AudioCustom","EventDuration":1e-50,
+                "EventWaveformPath":"loop.wav","EventWaveformLoopEnabled":true}}),
+            json!({"Event":{"Time":0,"EventType":"AudioContinuous","EventDuration":1e39}}),
+            json!({"Event":{"Time":2e38,"EventType":"AudioContinuous","EventDuration":2e38}}),
+            json!({"Parameter":{"Time":1e39,"ParameterID":"HapticIntensityControl","ParameterValue":1}}),
+            curve(1e39, 0.0),
+            curve(0.0, 1e39),
+            curve(2e38, 2e38),
+        ] {
+            let pattern = json!({"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"HapticTransient"}},entry]});
+            assert!(
+                validate(pattern.to_string().as_bytes()).is_err(),
+                "accepted {entry}"
+            );
         }
     }
 

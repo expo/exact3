@@ -411,6 +411,7 @@ grow = [
   [-3, "Mark each retired engine synchronously so queued cues see resets (LLP 1226.002 D3.1)."],
   [8, "Route unsupported devices directly to UIKit without a worker or file reads (LLP 1226.002 D3.1)."],
   [19, "Find the active window of a fullscreen presentation for session haptics (LLP 1226.002 D3.1)."],
+  [32, "Check event and control times at playback precision (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]
