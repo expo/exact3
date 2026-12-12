@@ -199,6 +199,50 @@ fn the_generator_selects_the_block_only_for_a_plan_whose_guard_calls() {
     }
 }
 
+fn check_tab_switch<const DATA: bool, const SELECT: u32>(
+    mut session: exact_core_plan::Session<DATA, SELECT>,
+) {
+    // A panel's text has its lines' height where its panel is shown, and none where hidden.
+    let laid_out = |session: &exact_core_plan::Session<DATA, SELECT>| {
+        let reader = session.reader();
+        let mut panels = Vec::new();
+        for node in (0..).map_while(|at| reader.node_at(at)) {
+            for name in ["home", "cart"] {
+                if node.text == name {
+                    let frame = node.layout.expect("each panel's text is laid out");
+                    panels.push((name, frame.rect.height != 0));
+                }
+            }
+        }
+        panels
+    };
+    assert_eq!(laid_out(&session), [("cart", false), ("home", true)]);
+    session
+        .action(exact_plan::ActionsId(0), &[])
+        .expect("the cart tab is selected");
+    assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
+}
+
+#[test]
+fn retained_panels_follow_prefix_and_suffix_guards_on_a_tab_change() {
+    let guard = concat!(
+        r#"display=(e.name.trim().startsWith("ho") && top(nav).name == "home" ? "flex" : "#,
+        r#"(e.name.endsWith("rt") && top(nav).name == "cart" ? "flex" : "none"))"#,
+    );
+    let plan = page(guard);
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for call in ["calls::trim", "calls::starts_with", "calls::ends_with"] {
+        assert!(emitted.contains(call), "{call}");
+    }
+    check_tab_switch(
+        exact_core_link::boot(&plan, 7, Default::default(), StyleColumn::Web).unwrap(),
+    );
+    let unsupported = guard.replace(r#"endsWith("rt")"#, r#"toLowerCase() == "cart""#);
+    assert_eq!(refused(&page(&unsupported)), COMPUTED);
+    let grid = guard.replace(r#""none""#, r#""grid""#);
+    assert_eq!(refused(&page(&grid)), COMPUTED[1..]);
+}
+
 /// The product of the panel page: its emitted links are the fixture's, they boot its plan
 /// with the home panel shown and the cart's hidden, and after the route's other tab is
 /// selected the two are exchanged. They refuse a guard that calls another function, and an entry
@@ -218,28 +262,10 @@ fn a_product_shows_the_panel_its_route_selects() {
         exact_core_plan::GUARD_CALLS
     );
     let links = LINKS.in_column(StyleColumn::Web);
-    let mut session =
+    let session =
         exact_core_plan::boot_linked::<false, SELECT>(&plan, 7, Default::default(), "/", 0., links)
             .unwrap();
-    // A panel's text has its lines' height where its panel is shown, and none where hidden.
-    let laid_out = |session: &exact_core_plan::Session<false, SELECT>| {
-        let reader = session.reader();
-        let mut panels = Vec::new();
-        for node in (0..).map_while(|at| reader.node_at(at)) {
-            for name in ["home", "cart"] {
-                if node.text == name {
-                    let frame = node.layout.expect("each panel's text is laid out");
-                    panels.push((name, frame.rect.height != 0));
-                }
-            }
-        }
-        panels
-    };
-    assert_eq!(laid_out(&session), [("cart", false), ("home", true)]);
-    session
-        .action(exact_plan::ActionsId(0), &[])
-        .expect("the cart tab is selected");
-    assert_eq!(laid_out(&session), [("cart", true), ("home", false)]);
+    check_tab_switch(session);
     for guard in [INCLUDES, STARTS_WITH, ENDS_WITH] {
         let refused = links.admit_linked::<false, SELECT>(&page(guard)).unwrap();
         assert_eq!(
