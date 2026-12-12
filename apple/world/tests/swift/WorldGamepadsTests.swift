@@ -828,6 +828,41 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false])
   }
 
+  @MainActor static func nestedPriorTap(drain: Bool) {
+    let old = DispatchQueue(label: "old")
+    let middle = DispatchQueue(label: "middle")
+    let temporary = DispatchQueue(label: "temporary")
+    let pad = controller(on: old)
+    let (world, input) = connect([pad])
+    old.suspend()
+    temporary.suspend()
+    // Only the nested setter sees the button held on the old queue.
+    let token = pad.observe(\.handlerQueue, options: [.prior, .new]) { controller, note in
+      let button = controller.extendedGamepad!.rightShoulder
+      if note.isPrior && controller.handlerQueue === old && !button.isPressed {
+        button.setValue(1)
+        controller.handlerQueue = middle
+      } else if drain && note.isPrior && controller.handlerQueue === old {
+        resumeAndDrain(old)
+        old.suspend()
+      } else if !note.isPrior && controller.handlerQueue === middle {
+        controller.handlerQueue = temporary
+        button.setValue(0)
+      }
+    }
+    pad.handlerQueue = .init(label: "final")
+    token.invalidate()
+    middle.sync {}
+    resumeAndDrain(temporary)
+    defer { if drain { old.resume() } }
+    if !drain {
+      input.sample()
+      precondition(world.taps.isEmpty)
+      resumeAndDrain(old)
+    }
+    world.expectOnePerTick(input, [[0: [5]], [0: []]])
+  }
+
   @MainActor static func nestedReturn(pressOnOriginal: Bool) {
     let old = DispatchQueue(label: "original")
     let middle = DispatchQueue(label: "temporary")
@@ -1288,6 +1323,8 @@ struct WorldGamepadsTests {
     handoffWithJoin(.unchangedAfterRelease)
     handoffWithJoin(.beforeRelease)
     nestedMove()
+    nestedPriorTap(drain: false)
+    nestedPriorTap(drain: true)
     nestedReturn(pressOnOriginal: false)
     nestedReturn(pressOnOriginal: true)
     earlyMarker(repress: true)

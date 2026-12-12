@@ -261,6 +261,7 @@ final class WorldGamepads {
             // Setters nested before a departure share the outgoing queue.
             // Each return leaves the next setter on the queue just installed.
             if let outer = input.assignments.last, outer.nextStart == nil {
+              input.observeLevels(actual, for: outer)
               outer.depth += 1
               return
             }
@@ -397,11 +398,16 @@ final class WorldGamepads {
       finishMove(to: stream, levels: levels ?? captured)
     }
 
+    fileprivate func observeLevels(_ actual: UInt32, for move: ButtonClock.Move) {
+      // A nested setter can be the only observer of a pending press.
+      move.before = actual
+      move.unseen |= parity ^ actual
+    }
+
     fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
       guard accepting else { return }
       if transfers.isEmpty { parity = captured }
-      move.before = actual
-      move.unseen = parity ^ actual
+      observeLevels(actual, for: move)
       assignments.append(move)
       transfers.append(move)
     }
@@ -500,6 +506,7 @@ final class WorldGamepads {
             if stamp.at <= move.start {
               move.unseen ^= bit
             } else if move.nextStart == nil {
+              move.unseen &= ~bit
               move.before = (move.before & ~bit) | (captured & bit)
             } else if move.nextStart == stamp.start || move.uncertain & bit != 0,
               stamp.at > move.at, stamp.at < move.first[index, default: .infinity]
