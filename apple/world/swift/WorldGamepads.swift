@@ -123,9 +123,17 @@ final class WorldGamepads {
     // GameController or the host while callbacks wait on the lock.
     var changes: [(pad: Pad, edge: Edge)] = []
     clock.lock.withLock {
+      let transfers = pads.flatMap { $0.inbox.transfers }
       for pad in pads {
         let captured = pad.inbox.pending
-        for edge in captured { changes.append((pad, edge)) }
+        for edge in captured {
+          if pad.controller != nil, case .button(let index, _) = edge.kind,
+            transfers.contains(where: { $0.at < edge.stamp.at && $0.mask & (1 << index) != 0 })
+          {
+            continue
+          }
+          changes.append((pad, edge))
+        }
         if pad.controller == nil {
           let at = max(pad.leftAt, captured.last?.stamp.at ?? 0)
           changes.append((pad, .init(stamp: (at, .max), kind: .left)))
@@ -137,8 +145,12 @@ final class WorldGamepads {
       let at = max(edge.stamp.at, focusAt)
       switch edge.kind {
       case .button(let index, let down):
-        guard exact_world_gamepad_button(handle, pad.id, index, down, at) else { return }
-        pad.inbox.consume()
+        let bit = UInt32(1) << index
+        if down != (pad.sent & bit != 0) {
+          guard exact_world_gamepad_button(handle, pad.id, index, down, at) else { return }
+          pad.sent ^= bit
+        }
+        pad.inbox.consume(edge)
       case .left:
         guard exact_world_gamepad_left(handle, pad.id, at) else { return }
         pads.removeAll { $0 === pad }
@@ -155,17 +167,37 @@ final class WorldGamepads {
     let lock = NSLock()
     // Callback queues share this value only within one view. All accesses
     // to the timestamp and queue registrations hold that view’s lock.
-    private final class Stream: @unchecked Sendable { var last: TimeInterval = 0 }
+    private final class Stream: @unchecked Sendable {
+      var last: TimeInterval = 0
+      var ends: [TimeInterval] = []
+    }
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
     private var order: UInt64 = 0
 
     // A new assignment does not move callbacks already on the old queue.
     // Register even a temporary assignment before its callbacks run.
-    func watch(_ controller: GCController) -> NSKeyValueObservation {
-      controller.observe(\.handlerQueue, options: [.initial, .new]) { [weak self] _, change in
+    func watch(_ controller: GCController, input: Buttons? = nil) -> NSKeyValueObservation {
+      controller.observe(\.handlerQueue, options: [.initial, .old, .new]) {
+        [weak self, weak input] _, change in
         guard let self, let queue = change.newValue else { return }
-        self.lock.withLock { self.observe(queue) }
+        let old = change.oldValue
+        let actual = old == nil ? nil : input?.readLevels()
+        self.lock.withLock {
+          self.observe(queue)
+          guard let old, old !== queue, let stream = old.getSpecific(key: self.key) else { return }
+          // Callbacks ahead of this marker were queued before the change.
+          // Hold later input if the old queue still owes a transition.
+          let end = ProcessInfo.processInfo.systemUptime
+          stream.ends.append(end)
+          if let actual { input?.moved(at: end, levels: actual) }
+          old.async { [weak self, weak input] in
+            self?.lock.withLock {
+              stream.ends.removeFirst(1)
+              input?.transfers.removeAll { $0.at == end }
+            }
+          }
+        }
       }
     }
 
@@ -180,7 +212,7 @@ final class WorldGamepads {
       guard let queue else { return (at, order) }
       observe(queue)
       guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
-      stream.last = max(at, stream.last)
+      stream.last = max(min(at, stream.ends.first ?? at), stream.last)
       return (stream.last, order)
     }
 
@@ -189,7 +221,7 @@ final class WorldGamepads {
     }
   }
 
-  private struct Edge {
+  struct Edge {
     enum Kind {
       case button(UInt8, Bool)
       case left
@@ -198,134 +230,120 @@ final class WorldGamepads {
     let kind: Kind
   }
 
-  // A callback scheduled during installation may report a press that
-  // the initial read already saw. Mark just that prefix of the original
-  // queue, even if a second queue has started delivering newer input.
-  final class InitialRead: @unchecked Sendable {
-    private let key = DispatchSpecificKey<Bool>()
-
-    init(_ queue: DispatchQueue) { queue.setSpecific(key: key, value: true) }
-
-    func finish(on queue: DispatchQueue) {
-      queue.async { queue.setSpecific(key: self.key, value: nil) }
-    }
-
-    var current: Bool { DispatchQueue.getSpecific(key: key) == true }
-  }
-
-  struct ButtonLevels {
-    enum Change { case none, edge, pair }
-    private var awaiting: UInt32 = 0
-    private var unmatched: [UInt8: Int] = [:]
-    private var observed: [UInt8: (read: InitialRead, down: Bool)] = [:]
-    private(set) var held: UInt32 = 0
-
-    mutating func listen(_ index: UInt8) {
-      awaiting |= 1 << index
-      unmatched[index] = nil
-      observed[index] = nil
-    }
-
-    mutating func update(
-      _ index: UInt8, down: Bool, initial: InitialRead? = nil, callback: Bool = false
-    ) -> Change {
-      let bit = UInt32(1) << index
-      let reading = awaiting & bit != 0
-      if let initial {
-        guard reading else { return .none }
-        observed[index] = (initial, down)
-      }
-      awaiting &= ~bit
-      let changed = down != (held & bit != 0)
-      // Pressed callbacks alternate. Across queues, several releases can
-      // precede their presses. Pair each with the next opposite callback.
-      // A callback during the initial read establishes the level itself.
-      if callback && !reading {
-        if let prior = observed[index], prior.read.current {
-          observed[index] = nil
-          if prior.down == down { return .none }
-        }
-        if !changed {
-          unmatched[index, default: 0] += 1
-          return .none
-        }
-        if let count = unmatched[index], count > 0 {
-          unmatched[index] = count - 1
-          return .pair
-        }
-      }
-      guard changed else { return .none }
-      held ^= bit
-      return .edge
-    }
-  }
-
-  // A profile can call its handler on a private queue. Capture the transition
-  // there, before a main-thread disconnect can retire the subscription.
-  private final class Buttons: @unchecked Sendable {
+  // A profile can call its handler on a private queue. Keep actual changes
+  // until the main actor can order them with samples from the other pads.
+  final class Buttons: @unchecked Sendable {
     final class Source: Sendable {}
     private var sources: [UInt8: Source] = [:]
     let activated = ProcessInfo.processInfo.systemUptime
     private let clock: ButtonClock
-    private var last: TimeInterval = 0
     private var accepting = true
-    private var buttons = ButtonLevels()
+    private var awaiting: [UInt8: Stamp] = [:]
     private(set) var pending: [Edge] = []
-    // Once full, coalesce further changes to the final level of each button.
-    private var changed: [(index: UInt8, stamp: Stamp)] = []
+    private var changed: [UInt8: Edge] = [:]
+    private var latest: [UInt8: Stamp] = [:]
+    private var delivered: [UInt8: (stamp: Stamp, down: Bool)] = [:]
+    private var late: UInt32 = 0
+    private var levels: UInt32 = 0
+    private var checkpoint: TimeInterval = 0
+    fileprivate var transfers: [(at: TimeInterval, mask: UInt32)] = []
+    let inputs: [GCControllerButtonInput?]
 
-    init(_ clock: ButtonClock) { self.clock = clock }
+    init(_ clock: ButtonClock, _ inputs: [GCControllerButtonInput?]) {
+      self.clock = clock
+      self.inputs = inputs
+    }
+
+    func readLevels() -> UInt32 {
+      var value: UInt32 = 0
+      for (i, input) in inputs.enumerated() where input?.isPressed == true { value |= 1 << i }
+      return value
+    }
+
+    func moved(at end: TimeInterval, levels actual: UInt32) {
+      guard accepting else { return }
+      if levels != actual {
+        transfers.append((end, levels ^ actual))
+      }
+      levels = actual
+      checkpoint = end
+    }
 
     func listen(_ index: UInt8, to source: Source) {
       clock.lock.withLock {
         sources[index] = source
-        buttons.listen(index)
+        late &= ~(1 << index)
+        awaiting[index] = clock.record(ProcessInfo.processInfo.systemUptime, on: nil)
       }
     }
 
     func capture(
       _ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil,
-      on queue: DispatchQueue? = nil, initial: InitialRead? = nil
+      on queue: DispatchQueue? = nil, initial: Bool = false
     ) {
       clock.lock.withLock {
         if let source, sources[index] !== source { return }
         guard accepting, at >= activated else { return }
-        let change = buttons.update(
-          index, down: down, initial: initial, callback: source != nil && initial == nil)
-        guard change != .none else { return }
-        let stamp = clock.record(max(at, last), on: queue)
-        last = stamp.at
+        // A callback during the read supersedes the sampled level. Order
+        // other initial levels at subscription, before delayed callbacks.
+        let start = awaiting.removeValue(forKey: index)
+        let bit = UInt32(1) << index
+        let stamp: Stamp
+        if initial {
+          guard let start, down || latest[index] != nil else { return }
+          stamp = start
+        } else {
+          stamp = clock.record(at, on: queue)
+        }
+        // If levels agreed at the switch, a complete tap may still be
+        // queued. Replay both halves around the level already delivered.
+        if let sent = delivered[index], stamp < sent.stamp {
+          late ^= bit
+          if late & bit == 0 {
+            enqueue(index, !sent.down, clock.record(sent.stamp.at, on: nil))
+            enqueue(index, sent.down, clock.record(sent.stamp.at, on: nil))
+          }
+          return
+        }
+        if latest[index].map({ stamp > $0 }) ?? true {
+          latest[index] = stamp
+          if stamp.at > checkpoint {
+            if down { levels |= bit } else { levels &= ~bit }
+          }
+        }
         enqueue(index, down, stamp)
-        if change == .pair { enqueue(index, !down, stamp) }
       }
     }
 
     private func enqueue(_ index: UInt8, _ down: Bool, _ stamp: Stamp) {
-      if pending.count < 64 {
-        pending.append(Edge(stamp: stamp, kind: .button(index, down)))
-      } else if let i = changed.firstIndex(where: { $0.index == index }) {
-        // A second change returns to the level already in the queue.
-        changed.remove(at: i)
-      } else {
-        changed.append((index, stamp))
+      let edge = Edge(stamp: stamp, kind: .button(index, down))
+      let place = pending.lastIndex { $0.stamp < stamp }.map { $0 + 1 } ?? 0
+      pending.insert(edge, at: place)
+      if pending.count > 64 {
+        let extra = pending.removeLast()
+        if case .button(let button, _) = extra.kind, latest[button]?.order == extra.stamp.order {
+          changed[button] = extra
+        }
       }
     }
 
     func close(cancel: Bool) {
       clock.lock.withLock {
         accepting = false
+        transfers.removeAll()
         if cancel { pending.removeAll() }
       }
     }
 
-    var held: UInt32 { clock.lock.withLock { buttons.held } }
+    var held: UInt32 { clock.lock.withLock { levels } }
 
-    func consume() {
+    func consume(_ edge: Edge) {
       clock.lock.withLock {
-        pending.removeFirst()
-        if accepting && !changed.isEmpty {
-          let level = changed.removeFirst()
-          enqueue(level.index, buttons.held & (1 << level.index) != 0, level.stamp)
+        if case .button(let index, let down) = edge.kind { delivered[index] = (edge.stamp, down) }
+        pending.removeAll { $0.stamp == edge.stamp }
+        if accepting, let (index, edge) = changed.min(by: { $0.value.stamp < $1.value.stamp }) {
+          changed[index] = nil
+          pending.append(edge)
         }
       }
     }
@@ -336,26 +354,28 @@ final class WorldGamepads {
     private(set) var leftAt: TimeInterval = 0
     let id: UInt32
     let profile: GCExtendedGamepad
-    let buttons: [GCControllerButtonInput?]
+    var buttons: [GCControllerButtonInput?] { inbox.inputs }
     let inbox: Buttons
+    var sent: UInt32 = 0
     var axes = [Float](repeating: 0, count: 6)
     private var edges: ButtonEdges?
     private var axisStamp: TimeInterval?
     private var queueObservation: NSKeyValueObservation?
 
     init(_ controller: GCController, _ pad: GCExtendedGamepad, _ id: UInt32, _ clock: ButtonClock) {
-      inbox = Buttons(clock)
-      queueObservation = clock.watch(controller)
       self.controller = controller
       self.id = id
       profile = pad
       // Standard GamepadButton order, including digital and analog triggers.
-      buttons = [
-        pad.buttonA, pad.buttonB, pad.buttonX, pad.buttonY,
-        pad.leftShoulder, pad.rightShoulder, pad.leftTrigger, pad.rightTrigger,
-        pad.buttonOptions, pad.buttonMenu, pad.leftThumbstickButton, pad.rightThumbstickButton,
-        pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
-      ]
+      inbox = Buttons(
+        clock,
+        [
+          pad.buttonA, pad.buttonB, pad.buttonX, pad.buttonY,
+          pad.leftShoulder, pad.rightShoulder, pad.leftTrigger, pad.rightTrigger,
+          pad.buttonOptions, pad.buttonMenu, pad.leftThumbstickButton, pad.rightThumbstickButton,
+          pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
+        ])
+      queueObservation = clock.watch(controller, input: inbox)
       edges = ButtonEdges.listen(self)
     }
 
@@ -463,9 +483,6 @@ final class WorldGamepads {
     private func add(_ pad: Pad) {
       listeners.removeAll { $0.inbox == nil }
       listeners.append(Listener(inbox: pad.inbox))
-      guard let queue = pad.controller?.handlerQueue else { return }
-      let read = InitialRead(queue)
-      defer { read.finish(on: queue) }
       for (index, element) in pad.buttons.enumerated() {
         guard let button = element else { continue }
         let old = handlers[index]
@@ -490,7 +507,7 @@ final class WorldGamepads {
         let down = button.isPressed
         let now = ProcessInfo.processInfo.systemUptime
         for listener in joining {
-          listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: read)
+          listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: true)
         }
       }
     }

@@ -306,25 +306,6 @@ struct WorldGamepadsTests {
   }
 
   @MainActor static func delayedTakeover() {
-    // The release callback can finish while the main thread still holds
-    // a sampled press. It supersedes just that button’s initial level.
-    let read = WorldGamepads.InitialRead(.main)
-    defer { read.finish(on: .main) }
-    var levels = WorldGamepads.ButtonLevels()
-    levels.listen(0)
-    levels.listen(1)
-    precondition(levels.update(0, down: false, callback: true) == .none)
-    precondition(levels.update(0, down: true, initial: read) == .none)
-    precondition(levels.update(1, down: true, initial: read) == .edge && levels.held == 2)
-    precondition(levels.update(0, down: true, callback: true) == .edge)
-    levels.listen(0)
-    precondition(levels.update(0, down: false, initial: read) == .edge)
-    // A release on a new queue precedes the callback for the initial press.
-    let moved = DispatchQueue(label: "new")
-    precondition(moved.sync { levels.update(1, down: false, callback: true) } == .edge)
-    precondition(levels.update(1, down: true, callback: true) == .none)
-    precondition(levels.held == 0)
-
     let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
     pad.handlerQueue = queue
@@ -431,7 +412,131 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: [], 1: [0]])
   }
 
+  @MainActor static func delayedHandoff() {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let first = a.extendedGamepad!.buttonA
+    let second = b.extendedGamepad!.buttonA
+    let old = DispatchQueue(label: "delayed")
+    let shared = DispatchQueue(label: "shared")
+    a.handlerQueue = old
+    b.handlerQueue = shared
+    second.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    old.suspend()
+    first.setValue(1)
+    a.handlerQueue = shared
+    first.setValue(0)
+    first.setValue(1)
+    second.setValue(0)
+    shared.sync {}
+    world.slots = 1
+    input.sample()
+    precondition(world.slots == 1)
+    old.resume()
+    old.sync {}
+    for expected: [UInt32: Set<UInt8>] in [
+      [0: [0], 1: [0]], [0: [], 1: [0]], [0: [0], 1: [0]], [0: [0], 1: []],
+    ] {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == expected)
+    }
+  }
+
+  @MainActor static func moveDuringInstallation(earlyRelease: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "original")
+    let moved = DispatchQueue(label: "moved")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    let delayed = earlyRelease ? old : moved
+    delayed.suspend()
+    let move: @MainActor @Sendable () -> Void = { pad.handlerQueue = moved }
+    let token = button.observe(\.pressedChangedHandler, options: [.new]) { installed, _ in
+      if earlyRelease { installed.setValue(1) }
+      MainActor.assumeIsolated { move() }
+      installed.setValue(earlyRelease ? 0 : 1)
+      if earlyRelease { moved.sync {} }
+    }
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    token.invalidate()
+    delayed.resume()
+    old.sync {}
+    moved.sync {}
+    input.sample()
+    if !earlyRelease {
+      button.setValue(0)
+      moved.sync {}
+    }
+    input.sample()
+    precondition(world.taps == [true, false] && !button.isPressed)
+  }
+
+  @MainActor static func leaveMainQueue() {
+    let pad = GCController.withExtendedGamepad()
+    let button = pad.extendedGamepad!.rightShoulder
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    button.setValue(1)
+    let moved = DispatchQueue(label: "after-main")
+    pad.handlerQueue = moved
+    button.setValue(0)
+    moved.sync {}
+    input.sample()
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    until { drained }
+    input.sample()
+    precondition(world.taps == [true, false])
+  }
+
+  @MainActor static func idleQueue() {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "idle")
+    let active = DispatchQueue(label: "active")
+    pad.handlerQueue = old
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    defer { old.resume() }
+    pad.handlerQueue = active
+    pad.extendedGamepad!.rightShoulder.setValue(1)
+    active.sync {}
+    input.sample()
+    precondition(world.taps == [true])
+  }
+
+  @MainActor static func lateTap() {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "tap")
+    let active = DispatchQueue(label: "active")
+    let button = pad.extendedGamepad!.rightShoulder
+    pad.handlerQueue = old
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    button.setValue(1)
+    button.setValue(0)
+    pad.handlerQueue = active
+    button.setValue(1)
+    active.sync {}
+    input.sample()
+    old.resume()
+    old.sync {}
+    input.sample()
+    precondition(world.taps == [true, false, true])
+  }
+
   @MainActor static func main() {
+    idleQueue()
+    lateTap()
+    leaveMainQueue()
+    delayedHandoff()
+    moveDuringInstallation(earlyRelease: false)
+    moveDuringInstallation(earlyRelease: true)
     consecutiveTaps()
     handoffAfterRepress()
     overtakenTap(restoreQueue: false)
