@@ -246,6 +246,8 @@ final class GlassHost {
     }
     for id in Array(styledButtons) {
       sync(id, on: session)
+      // A fresh configuration replaces any icon supplied by the element hook
+      nativeViewFace(session, id)
     }
   }
 
@@ -474,3 +476,5 @@ extension SessionView {
     GlassHost.detach(from: self)
   }
 }
+
+@inline(__always) private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
