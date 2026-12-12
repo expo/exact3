@@ -256,7 +256,7 @@ fn android_piece_ceilings_are_independent() {
         // and bundled .mp4/.m4v verification (+38, LLP 1042) and bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019) grow android/tool;
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
         ("android", 2892, false),
-        ("android/tool", 3574, false),
+        ("android/tool", 3671, false),
         ("android/hello", 85, true),
         ("android/shell", 5208, false),
     ] {

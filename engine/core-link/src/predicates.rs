@@ -166,3 +166,9 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
+
+/// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
+pub fn plan_uses_vectors(p: &Plan) -> bool {
+    let svg = exact_kernel_style::generated::NodeType::Svg as u8;
+    p.nodes.iter().any(|n| n.node_type == svg)
+}

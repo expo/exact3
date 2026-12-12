@@ -14,6 +14,7 @@ internal class ExactDialogHost(
     @Suppress("UNUSED_PARAMETER") scene: SceneState,
     @Suppress("UNUSED_PARAMETER") measurer: TextMeasurer,
     @Suppress("UNUSED_PARAMETER") images: ImageStore,
+    @Suppress("UNUSED_PARAMETER") vectors: ExactVectorRenderer,
     @Suppress("UNUSED_PARAMETER") owner: OwnerGate,
     @Suppress("UNUSED_PARAMETER") handleProvider: () -> Long,
     @Suppress("UNUSED_PARAMETER") nowMsProvider: () -> Long,

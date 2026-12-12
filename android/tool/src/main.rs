@@ -5,7 +5,7 @@ use exact_android_tool::{
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
 
 fn parse_verify_hybrid(rest: &[std::ffi::OsString]) -> Result<HybridVerifyOptions> {
     let Some(apk) = rest.first() else {
@@ -120,6 +120,17 @@ fn run() -> Result<()> {
             } else {
                 println!("exls_none=1");
             }
+        }
+        [command, plan_file, out_file] if command == "bake-vectors" => {
+            let bytes = std::fs::read(plan_file)
+                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
+            let plan = exact_plan::Plan::decode(&bytes)
+                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
+            let baked = exact_vector::bake(&plan)
+                .map_err(|e| format!("bake vectors {}: {e}", Path::new(plan_file).display()))?;
+            std::fs::write(out_file, &baked)
+                .map_err(|e| format!("write vectors {}: {e}", Path::new(out_file).display()))?;
+            println!("vectors_bytes={}", baked.len());
         }
         [command, rest @ ..] if command == "verify-hybrid" => {
             let opts = parse_verify_hybrid(rest)?;

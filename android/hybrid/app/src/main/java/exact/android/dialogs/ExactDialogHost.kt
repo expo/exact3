@@ -72,6 +72,7 @@ internal class ExactDialogHost(
     private val scene: SceneState,
     private val measurer: TextMeasurer,
     private val images: ImageStore,
+    private val vectors: ExactVectorRenderer,
     private val owner: OwnerGate,
     private val handleProvider: () -> Long,
     private val nowMsProvider: () -> Long,
@@ -660,6 +661,7 @@ internal class ExactDialogHost(
             scene = scene,
             measurer = measurer,
             images = images,
+            vectors = vectors,
             onPress = onPress,
             onScrollReport = { nodeId, offsetY -> onScrollReport(sheetCanvas, nodeId, offsetY) },
             onGestureCommit = { rev, node, gen, wireKind, payload ->

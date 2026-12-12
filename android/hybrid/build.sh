@@ -227,6 +227,14 @@ has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profil
 has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-dialogs "$stage/assets/app.plan")
+has_vectors=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-vectors "$stage/assets/app.plan")
+if [ "$has_vectors" = "1" ]; then
+    cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p exact-android-tool --bin exact-android-tool -- \
+        bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
+fi
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -262,6 +270,12 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
+if [ "$has_vectors" = "1" ]; then
+    rustflags="--cfg exact_vectors $rustflags"
+fi
+if [ "$has_images" = "1" ] && [ "$has_vectors" = "1" ]; then
+    rustflags="--cfg exact_vector_images $rustflags"
+fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
@@ -294,7 +308,7 @@ if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_vectors=$has_vectors has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -310,6 +324,12 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_vectors" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_vectors"
+    fi
+    if [ "$has_images" = "1" ] && [ "$has_vectors" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_vector_images"
+    fi
     if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography"
     fi
@@ -320,7 +340,7 @@ if [ "$use_core" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -339,6 +359,12 @@ else
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_vectors" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_vectors"
+    fi
+    if [ "$has_images" = "1" ] && [ "$has_vectors" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_vector_images"
+    fi
     if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography"
     fi
@@ -349,7 +375,7 @@ else
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links-check.rs" $link_extra_flags
@@ -470,6 +496,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_images" = "1" ] && [ "$base" = "ImageStoreStub.kt" ]; then
         continue
     fi
+    if [ "$has_vectors" = "1" ] && [ "$base" = "ExactVectorRendererStub.kt" ]; then
+        continue
+    fi
     if [ "$has_tier2" = "1" ] && [ "$base" = "Tier2HostStub.kt" ]; then
         continue
     fi
@@ -490,6 +519,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     fi
     kt_sources="$kt_sources $f"
 done
+if [ "$has_vectors" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/vectors/ExactVectorRenderer.kt"
+fi
 if [ "$has_clock" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
@@ -611,6 +643,7 @@ fi
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
     -0 .plan \
+    -0 .bin \
     -0 .shaders \
     -0 .assets \
     -0 .name \

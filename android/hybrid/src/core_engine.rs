@@ -57,6 +57,18 @@ fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_vectors` compile out `VectorPaint`
+/// wire projection, so fail closed (P13) when a plan contains inline `<svg>` nodes.
+#[cfg(all(not(exact_core_product), not(exact_vectors)))]
+fn refuse_unlinked_vectors(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_vectors(plan) {
+        return Err(
+            "plan uses node.Svg, which requires --cfg exact_vectors on android/hybrid".into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -74,6 +86,8 @@ pub(crate) fn boot_with_plan(
     refuse_unlinked_video(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_vectors)))]
+    refuse_unlinked_vectors(&plan)?;
     let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
@@ -118,6 +132,8 @@ pub(crate) fn boot_in_app(
     refuse_unlinked_video(app.plan())?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_vectors)))]
+    refuse_unlinked_vectors(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,

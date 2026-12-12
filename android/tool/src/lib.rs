@@ -9,6 +9,8 @@ mod game_tests;
 #[cfg(test)]
 mod hybrid_verify_tests;
 #[cfg(test)]
+mod hybrid_verify_vectors_tests;
+#[cfg(test)]
 #[path = "../tests/fixtures/modules.rs"]
 mod modules_fixture;
 #[cfg(test)]

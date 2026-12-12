@@ -45,12 +45,16 @@ mod measure;
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(exact_vectors)]
+pub mod vectors;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
 pub mod window;
+mod wire_prim;
 
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+use wire_prim::{push_f32, push_str, push_u16, push_u32, push_u64, rgba_to_argb, scroll_extent};
 
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
@@ -66,6 +70,8 @@ pub const BODY_CEILING: usize = 1_048_576;
 
 const MASK_GEOM: u8 = 1 << 0;
 const KIND_VIDEO: u8 = 7;
+#[cfg(exact_vectors)]
+const KIND_SVG: u8 = 8;
 const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
 const MASK_CLIP: u8 = 1 << 3;
@@ -123,6 +129,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(exact_vectors)]
+    pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
     #[cfg(test)]
@@ -269,6 +277,8 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(exact_vectors)]
+            live_vectors: BTreeSet::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -684,6 +694,7 @@ impl Session {
             &[],
             &[],
             &node_ids,
+            &[],
             &gestures,
             &[],
         );
@@ -691,7 +702,18 @@ impl Session {
 
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) fn encode_dialog_tail_only(&mut self, revision: u64, generation: u32) {
-        self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
+        self.encode_nodes(
+            revision,
+            generation,
+            false,
+            None,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
     }
 
     pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
@@ -768,6 +790,10 @@ impl Session {
             *entry |= bit;
         };
 
+        #[cfg(all(exact_native, exact_scene_admission))]
+        let mut scope_invalidated: Vec<u32> = Vec::new();
+        #[cfg(not(all(exact_native, exact_scene_admission)))]
+        let scope_invalidated: Vec<u32> = Vec::new();
         if !whole {
             for &id in self.prev_inert.symmetric_difference(&now_inert) {
                 add_mask(id, MASK_GEOM);
@@ -844,8 +870,12 @@ impl Session {
                 add_mask(row.node, MASK_PAINT);
             }
             #[cfg(all(exact_native, exact_scene_admission))]
-            for id in material::collect_scope_invalidations(snapshot, rev, &mut self.sent_schemes) {
-                add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
+            {
+                scope_invalidated =
+                    material::collect_scope_invalidations(snapshot, rev, &mut self.sent_schemes);
+                for &id in &scope_invalidated {
+                    add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
+                }
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
@@ -1001,6 +1031,7 @@ impl Session {
             &removed,
             renewed,
             &node_entries,
+            &scope_invalidated,
             &gesture_updates,
             &removed_gestures,
         );
@@ -1016,6 +1047,7 @@ impl Session {
         removed: &[u32],
         renewed: &[u32],
         node_entries: &[(u32, u8)],
+        scope_invalidated: &[u32],
         gesture_updates: &[(u32, String)],
         removed_gestures: &[u32],
     ) {
@@ -1120,6 +1152,8 @@ impl Session {
                         k if k == Kind::Scroll as u32 => 5,
                         #[cfg(exact_canvas_images)]
                         k if k == Kind::Image as u32 => 6,
+                        #[cfg(exact_vectors)]
+                        k if k == Kind::Svg as u32 => KIND_SVG,
                         _ => 0,
                     }
                 };
@@ -1414,6 +1448,20 @@ impl Session {
             &node_entries,
             &mut self.live_videos,
         );
+        #[cfg(not(exact_vectors))]
+        let _ = scope_invalidated;
+        #[cfg(exact_vectors)]
+        crate::vectors::encode_vector_tail(
+            &mut buf,
+            whole,
+            _rev,
+            &self.snapshot,
+            &node_entries,
+            scope_invalidated,
+            host_dark,
+            ignore_colour_scope,
+            &mut self.live_vectors,
+        );
         #[cfg(all(exact_native, exact_dialogs))]
         {
             let force_emit = self.dialogs.pending_tail_sync;
@@ -1430,62 +1478,6 @@ impl Session {
 
         self.delta_buf = buf;
     }
-}
-
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
-    let mut mw = 0.0f32;
-    let mut mh = 0.0f32;
-    for &id in ids {
-        let Some(item) = snap.item(id) else {
-            continue;
-        };
-        let x = ox + item.node.x;
-        let y = oy + item.node.y;
-        mw = mw.max(x + item.node.width);
-        mh = mh.max(y + item.node.height);
-        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
-            mw = mw.max(iw);
-            mh = mh.max(ih);
-        }
-    }
-    (mw, mh)
-}
-
-#[inline]
-fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
-}
-
-#[inline]
-fn push_u16(buf: &mut Vec<u8>, v: u16) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_f32(buf: &mut Vec<u8>, v: f32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    push_u32(buf, bytes.len() as u32);
-    buf.extend_from_slice(bytes);
 }
 
 #[cfg(test)]

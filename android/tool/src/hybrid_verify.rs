@@ -25,6 +25,7 @@ const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
+const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
@@ -555,6 +556,7 @@ pub(crate) fn verify_hybrid_with(
     let mut surface_lib: Option<&[u8]> = None;
     let mut dex_entries: Vec<&[u8]> = Vec::new();
     let mut plan_bytes: Option<&[u8]> = None;
+    let mut vectors_bytes: Option<&[u8]> = None;
     let mut launch_exls_bytes: Option<&[u8]> = None;
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
@@ -606,6 +608,18 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            HYBRID_VECTORS => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_VECTORS} must be stored uncompressed (aapt2 -0 .bin)"
+                    ));
+                }
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("{HYBRID_VECTORS} is empty"));
+                }
+                vectors_bytes = Some(item.data);
+                sizes.resources += len;
+            }
             HYBRID_LAUNCH_EXLS => {
                 if item.method != 0 {
                     return Err(format!(
@@ -793,6 +807,33 @@ pub(crate) fn verify_hybrid_with(
         return Err("required hybrid APK entries are missing".into());
     }
 
+    if let Some(vb) = vectors_bytes {
+        validate_vectors_bin(vb)?;
+    }
+    if let Some(pb) = plan_bytes {
+        let plan = exact_plan::Plan::decode(pb)
+            .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
+        let needs_vectors = exact_core_link::plan_uses_vectors(&plan);
+        if needs_vectors {
+            let Some(vb) = vectors_bytes else {
+                return Err(format!(
+                    "plan declares inline <svg> but {HYBRID_VECTORS} is missing"
+                ));
+            };
+            let baked =
+                exact_vector::bake(&plan).map_err(|e| format!("bake vectors check failed: {e}"))?;
+            if vb != baked.as_slice() {
+                return Err(format!(
+                    "{HYBRID_VECTORS} does not match canonical bake of {HYBRID_PLAN}"
+                ));
+            }
+        } else if vectors_bytes.is_some() {
+            return Err(format!(
+                "{HYBRID_VECTORS} present on non-vector plan (violates P9)"
+            ));
+        }
+    }
+
     // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
     if let Some(exls) = launch_exls_bytes {
         let manifest = exact_loader::exls::decode(exls, plan_bytes, expected.allow_cleartext)
@@ -874,4 +915,49 @@ pub(crate) fn verify_hybrid_with(
         + sizes.signature;
     sizes.zip_overhead = sizes.apk.checked_sub(accounted).ok_or(invalid)?;
     Ok(sizes)
+}
+
+fn validate_vectors_bin(bytes: &[u8]) -> Result<()> {
+    if bytes.len() < 4 {
+        return Err(format!("{HYBRID_VECTORS} is truncated"));
+    }
+    let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    if count == 0 {
+        return Err(format!("{HYBRID_VECTORS} has zero records (violates P9)"));
+    }
+    let mut at = 4usize;
+    let mut sites = HashSet::new();
+    for _ in 0..count {
+        let Some(hdr) = bytes.get(at..at + 8) else {
+            return Err(format!("{HYBRID_VECTORS} is truncated"));
+        };
+        let site = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+        let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+        at += 8;
+        if len == 0 {
+            let Some(alias_b) = bytes.get(at..at + 4) else {
+                return Err(format!("{HYBRID_VECTORS} alias is truncated"));
+            };
+            let alias = u32::from_le_bytes(alias_b.try_into().unwrap());
+            if !sites.contains(&alias) {
+                return Err(format!(
+                    "{HYBRID_VECTORS} has unresolved alias {site} -> {alias}"
+                ));
+            }
+            at += 4;
+        } else {
+            let end = at
+                .checked_add(len)
+                .filter(|&e| e <= bytes.len())
+                .ok_or_else(|| format!("{HYBRID_VECTORS} record is truncated"))?;
+            at = end;
+        }
+        if !sites.insert(site) {
+            return Err(format!("duplicate site {site} in {HYBRID_VECTORS}"));
+        }
+    }
+    if at != bytes.len() {
+        return Err(format!("{HYBRID_VECTORS} has trailing bytes"));
+    }
+    Ok(())
 }

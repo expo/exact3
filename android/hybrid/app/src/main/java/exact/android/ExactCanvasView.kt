@@ -38,6 +38,7 @@ class ExactCanvasView(
     private val scene: SceneState,
     private val measurer: TextMeasurer,
     private val images: ImageStore,
+    private val vectors: ExactVectorRenderer,
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
@@ -361,6 +362,7 @@ class ExactCanvasView(
             if ((node.textColor ushr 24) != 0) return node.textColor
             if (node.textColor == 0) return ink()
         }
+        if (node.kind == KIND_SVG && node.width > 0f && node.height > 0f) return vectors.currentColorOf(node.id, ink(), ink(false), ink(true))
         if (depth < MAX_SCENE_DEPTH) {
             for (id in node.children) {
                 val child = scene.nodes[id] ?: continue
@@ -373,7 +375,7 @@ class ExactCanvasView(
     }
 
     /** The scheme's colour for text that names none. */
-    private fun ink(): Int = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
+    private fun ink(dark: Boolean = isDarkMode): Int = if (dark) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
 
     private fun isInvisibleLeaf(node: SceneNode): Boolean =
         node.kind == KIND_BOX &&
@@ -434,6 +436,7 @@ class ExactCanvasView(
             !scene.scrollAncestors.contains(node.id) &&
             !scene.gestureAncestors.contains(node.id) &&
             node.kind != KIND_VIDEO &&
+            node.kind != KIND_SVG &&
             !hasVideoDescendant &&
             node.children.isNotEmpty() &&
             wPx >= 1f &&
@@ -618,6 +621,7 @@ class ExactCanvasView(
             }
         }
 
+        if (node.kind == KIND_SVG && wPx > 0f && hPx > 0f) vectors.draw(canvas, node.id, wPx, hPx, density, ink(false), ink(true))
         if (node.kind == KIND_TEXT && wPx > 0f) {
             if (!scene.tier2.draw(canvas, node, density, isDarkMode) && node.text.isNotEmpty()) {
                 drawTextFast(canvas, node, wPx)
@@ -688,7 +692,7 @@ class ExactCanvasView(
                     canvas.restoreToCount(es)
                 }
             }
-        } else if (node.children.isNotEmpty()) {
+        } else if (node.children.isNotEmpty() && node.kind != KIND_SVG) {
             val clipSave = if (node.clipEnabled) {
                 canvas.save().also {
                     canvas.clipRect(
@@ -1315,8 +1319,8 @@ class ExactCanvasView(
         val childSx = if (node.isScrollable) sx - node.scrollX else sx
         val childSy = if (node.isScrollable) sy - node.scrollY else sy
         // Children outside a clipping container's rect are not drawn, so they are not hit.
-        val clipped = !node.isScrollable && node.clipEnabled &&
-            (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
+        val clipped = node.kind == KIND_SVG || (!node.isScrollable && node.clipEnabled &&
+            (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH))
         for (i in node.children.size - 1 downTo 0) {
             if (clipped) break
             val child = scene.nodes[node.children[i]] ?: continue

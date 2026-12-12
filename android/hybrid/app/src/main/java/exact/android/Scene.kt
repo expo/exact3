@@ -17,6 +17,7 @@ const val KIND_FIELD = 4
 const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
+const val KIND_SVG = 8
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -83,6 +84,7 @@ const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
+const val VECTOR_TAIL_MAGIC = 0x45585643
 
 data class SceneEntry(
     val visit: Long,
@@ -285,6 +287,9 @@ class SceneState {
     var entriesChanged: Boolean = true
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: ((Boolean) -> Unit)? = null
+    var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
+    var vectorClearHook: (() -> Unit)? = null
+    var vectorRemoveHook: ((Int) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
     var dialogClearHook: (() -> Unit)? = null
 
@@ -327,6 +332,7 @@ class SceneState {
         dirtyPos.clear()
         tier2.clear()
         videoClearHook?.invoke(true)
+        vectorClearHook?.invoke()
         dialogClearHook?.invoke()
         editableChanged = true
         gesturesChanged = true
@@ -366,11 +372,13 @@ class SceneState {
             reorderHandles.clear()
             tier2.clear()
             videoClearHook?.invoke(false)
+            vectorClearHook?.invoke()
             dialogClearHook?.invoke()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
                 tier2.removeNode(id)
+                vectorRemoveHook?.invoke(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -831,7 +839,9 @@ class SceneState {
         entriesChanged = true
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
+        vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }
         dialogTailHook?.invoke(buf)
+        check(!buf.hasRemaining()) { "unconsumed scene delta tail bytes: ${buf.remaining()}" }
     }
 
     private fun rebuildGestureAncestors() {
