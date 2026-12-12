@@ -121,7 +121,7 @@ final class WorldGamepads {
     for pad in pads where pad.controller != nil { pad.readButtons(now) }
     // A handoff can span two controllers. Take one snapshot without calling
     // GameController or the host while callbacks wait on the lock.
-    var changes: [(pad: Pad, edge: Edge)] = []
+    var changes: [(pad: Pad, edge: Edge, at: TimeInterval)] = []
     clock.lock.withLock {
       let transfers = pads.flatMap { $0.inbox.transfers }
       for pad in pads {
@@ -132,17 +132,30 @@ final class WorldGamepads {
           {
             continue
           }
-          changes.append((pad, edge))
+          changes.append((pad, edge, edge.stamp.at))
         }
         if pad.controller == nil {
           let at = max(pad.leftAt, captured.last?.stamp.at ?? 0)
-          changes.append((pad, .init(stamp: (at, .max), kind: .left)))
+          changes.append((pad, .init(stamp: Stamp(at: at, order: .max), kind: .left), at))
         }
       }
     }
-    changes.sort { $0.edge.stamp < $1.edge.stamp }
-    for (pad, edge) in changes {
-      let at = max(edge.stamp.at, focusAt)
+    // A callback left on its former queue may predate another pad’s
+    // profile time. Only callbacks ahead of it on that queue inherit
+    // its deadline. Later arrivals and other queues remain independent.
+    if changes.contains(where: { $0.edge.stamp.outgoing }) {
+      changes.sort { $0.edge.stamp.order < $1.edge.stamp.order }
+      var deadlines: [ObjectIdentifier: TimeInterval] = [:]
+      for i in changes.indices.reversed() {
+        let stamp = changes[i].edge.stamp
+        guard let stream = stamp.stream else { continue }
+        if let end = deadlines[stream] { changes[i].at = min(end, stamp.at) }
+        if stamp.outgoing { deadlines[stream] = changes[i].at }
+      }
+    }
+    changes.sort { ($0.at, $0.edge.stamp.order) < ($1.at, $1.edge.stamp.order) }
+    for (pad, edge, time) in changes {
+      let at = max(time, focusAt)
       switch edge.kind {
       case .button(let index, let down):
         let bit = UInt32(1) << index
@@ -162,14 +175,22 @@ final class WorldGamepads {
   // lastEventTimestamp covers the whole profile. A stick can advance it
   // before a queued press runs. Keep the order of callbacks on the same
   // handler queue, even when the next profile reports an earlier time.
-  typealias Stamp = (at: TimeInterval, order: UInt64)
+  struct Stamp: Comparable {
+    let at: TimeInterval
+    let order: UInt64
+    var stream: ObjectIdentifier?
+    var outgoing = false
+
+    static func < (lhs: Stamp, rhs: Stamp) -> Bool {
+      (lhs.at, lhs.order) < (rhs.at, rhs.order)
+    }
+  }
   final class ButtonClock: @unchecked Sendable {
     let lock = NSLock()
     // Callback queues share this value only within one view. All accesses
     // to the timestamp and queue registrations hold that view’s lock.
-    fileprivate final class Stream: @unchecked Sendable {
+    private final class Stream: @unchecked Sendable {
       var last: TimeInterval = 0
-      var ends: [TimeInterval] = []
     }
     private let key = DispatchSpecificKey<Stream>()
     private let queues = NSHashTable<DispatchQueue>.weakObjects()
@@ -190,14 +211,13 @@ final class WorldGamepads {
           // Timestamp the change before observers can use the new queue.
           // Append the marker after their last press on the old queue.
           if change.isPrior {
-            input.beginMove(from: stream, levels: actual)
+            input.beginMove(from: ObjectIdentifier(stream), levels: actual)
             return
           }
           guard let end = input.finishMove(changed: old !== change.newValue, levels: actual)
           else { return }
           old.async { [weak self, weak input] in
             self?.lock.withLock {
-              stream.ends.removeAll { $0 == end }
               input?.transfers.removeAll { $0.at == end }
             }
           }
@@ -213,16 +233,19 @@ final class WorldGamepads {
 
     func record(_ at: TimeInterval, on queue: DispatchQueue?, input: Buttons? = nil) -> Stamp {
       order &+= 1
-      guard let queue else { return (at, order) }
+      guard let queue else { return Stamp(at: at, order: order) }
       observe(queue)
-      guard let stream = DispatchQueue.getSpecific(key: key) else { return (at, order) }
+      guard let stream = DispatchQueue.getSpecific(key: key) else {
+        return Stamp(at: at, order: order)
+      }
       // An unchanged profile timestamp can span several assignments.
       // The oldest undrained use of this queue owns the callback.
-      let move = input?.transfers.first { $0.stream === stream }
+      let id = ObjectIdentifier(stream)
+      let move = input?.transfers.first { $0.stream == id }
       let start = move?.start ?? input?.start ?? 0
-      let end = stream.ends.first ?? .infinity
-      stream.last = max(stream.last, min(max(at, start.nextUp), end))
-      return (stream.last, order)
+      let end = move?.at ?? .infinity
+      stream.last = min(max(stream.last, at, start.nextUp), end)
+      return Stamp(at: stream.last, order: order, stream: id, outgoing: move != nil)
     }
 
     deinit {
@@ -257,8 +280,8 @@ final class WorldGamepads {
     private var captured: UInt32 = 0
     private var expected: UInt32 = 0
     private var checkpoint: TimeInterval = 0
-    fileprivate struct Move {
-      let stream: ButtonClock.Stream
+    struct Move {
+      let stream: ObjectIdentifier
       let start: TimeInterval
       let at = ProcessInfo.processInfo.systemUptime
       var mask: UInt32
@@ -279,19 +302,15 @@ final class WorldGamepads {
       return value
     }
 
-    fileprivate func beginMove(from stream: ButtonClock.Stream, levels actual: UInt32) {
+    func beginMove(from stream: ObjectIdentifier, levels actual: UInt32) {
       guard accepting else { return }
-      // Another pad can advance the shared clock while the setter runs.
-      let move = Move(stream: stream, start: start, mask: expected ^ actual)
-      stream.ends.append(move.at)
-      transfers.append(move)
+      transfers.append(Move(stream: stream, start: start, mask: expected ^ actual))
     }
 
     func finishMove(changed: Bool, levels actual: UInt32) -> TimeInterval? {
       guard let i = transfers.lastIndex(where: { $0.assigning }) else { return nil }
       guard changed else {
-        let move = transfers.remove(at: i)
-        move.stream.ends.removeAll { $0 == move.at }
+        transfers.remove(at: i)
         return nil
       }
       transfers[i].assigning = false
@@ -365,9 +384,6 @@ final class WorldGamepads {
     func close(cancel: Bool) {
       clock.lock.withLock {
         accepting = false
-        for move in transfers where move.assigning {
-          move.stream.ends.removeAll { $0 == move.at }
-        }
         transfers.removeAll()
         if cancel { pending.removeAll() }
       }

@@ -574,6 +574,45 @@ struct WorldGamepadsTests {
     }
   }
 
+  @MainActor static func overlappingMoves(swap: Bool, unchanged: Bool) {
+    let a = GCController.withExtendedGamepad()
+    let b = GCController.withExtendedGamepad()
+    let left = DispatchQueue(label: "left")
+    let right = DispatchQueue(label: "right")
+    a.handlerQueue = left
+    b.handlerQueue = swap ? right : left
+    let world = World()
+    let input = connect(world, NotificationCenter(), [a, b])
+    if swap { right.suspend() }
+    b.extendedGamepad!.buttonA.setValue(1)
+    if !swap { left.sync {} }
+    let transfer: @MainActor @Sendable () -> Void = {
+      if swap {
+        b.handlerQueue = left
+      } else {
+        a.extendedGamepad!.buttonA.setValue(1)
+        right.sync {}
+      }
+      b.extendedGamepad!.buttonA.setValue(0)
+      left.sync {}
+    }
+    let observation = a.observe(\.handlerQueue, options: [.new]) { _, _ in
+      MainActor.assumeIsolated { transfer() }
+    }
+    a.handlerQueue = unchanged ? left : right
+    observation.invalidate()
+    if swap { right.resume() }
+    left.sync {}
+    right.sync {}
+    let states: [[UInt32: Set<UInt8>]] =
+      swap ? [[1: [0]], [1: []]] : [[1: [0]], [0: [0], 1: [0]], [0: [0], 1: []]]
+    for expected in states {
+      world.slots = 1
+      input.sample()
+      precondition(world.buttons == expected)
+    }
+  }
+
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
@@ -731,6 +770,9 @@ struct WorldGamepadsTests {
       }
     }
     leaveSharedQueue()
+    overlappingMoves(swap: true, unchanged: false)
+    overlappingMoves(swap: true, unchanged: true)
+    overlappingMoves(swap: false, unchanged: false)
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)
