@@ -1277,7 +1277,7 @@ impl Plan {
 
     /// Apply the values of a structurally equivalent design without renumbering
     /// strings used by retained bytecode or by other tables.
-    pub fn with_design(&self, next: Plan) -> Option<Plan> {
+    pub fn with_design<'a>(&self, next: &'a Plan) -> Option<Cow<'a, Plan>> {
         let (structure, mut values) = self.structure_parts();
         if structure != next.structure() {
             return None;
@@ -1289,7 +1289,7 @@ impl Plan {
                 .enumerate()
                 .all(|(i, text)| values[i] || next.strings.get(i) == Some(text))
         {
-            return Some(next);
+            return Some(Cow::Borrowed(next));
         }
         // A token may share a string with an instruction or another token.
         // Only the slots omitted from the structure are free to overwrite.
@@ -1313,7 +1313,7 @@ impl Plan {
         for (row, new) in live.theme_slices.iter_mut().zip(&next.theme_slices) {
             replace(&mut row.value, new.value);
         }
-        Some(live)
+        Some(Cow::Owned(live))
     }
 
     fn intern(&mut self, text: &str) -> StrId {

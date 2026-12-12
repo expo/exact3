@@ -487,9 +487,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        if self.plan.code != plan.code || self.plan.structure() != plan.structure() {
-            return Err("the app structure changed; reload before editing a token".into());
-        }
+        // Only retained programs need the previous string indices. The engine
+        // keeps the published plan for development tables and future opens.
+        let plan = match self.plan.with_design(&plan) {
+            Some(alloc::borrow::Cow::Borrowed(_)) => plan,
+            Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
+            None => return Err("the app structure changed; reload before editing a token".into()),
+        };
         let stateful = self.state.as_ref().is_some();
         let next_styles = (SELECT & crate::MOUNTED_STYLE != 0)
             .then(|| crate::baked::mount_operands(&plan, links, stateful));

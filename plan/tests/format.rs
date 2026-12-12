@@ -120,7 +120,7 @@ fn design_edits_cannot_replace_a_string_in_an_overlapping_body() {
     edited
         .strings
         .set(plan.theme[0].value.0 as usize, "#445566");
-    assert!(plan.with_design(edited).is_none());
+    assert!(plan.with_design(&edited).is_none());
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn design_edits_keep_the_live_programs_string_ids() {
     assert_ne!(a.code, b.code);
     let mut live = a.clone();
     for next in [&b, &b, &split, &a, &b] {
-        live = live.with_design(next.clone()).unwrap();
+        live = live.with_design(next).unwrap().into_owned();
         assert_eq!(live.code, a.code);
         assert_eq!(live.structure(), next.structure());
         assert_eq!(live.str(live.theme[0].value), next.str(next.theme[0].value));
@@ -151,7 +151,7 @@ fn design_edits_keep_the_live_programs_string_ids() {
         }
         assert_eq!(live.strings.len(), next.strings.len());
     }
-    assert!(live.with_design(sample()).is_none());
+    assert!(live.with_design(&sample()).is_none());
 }
 
 #[test]

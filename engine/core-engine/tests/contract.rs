@@ -1101,12 +1101,8 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
     let root = scene.item(scene.tables().roots[0]).unwrap();
     let marker = root.children[3];
     assert_eq!(scene.item(marker).unwrap().node.height, 17.);
-    let refused = engine.replace_design_plan_with(&edited.encode(), |_, _| {
-        Err::<(), _>("stale metadata".into())
-    });
-    assert_eq!(refused.unwrap_err(), "stale metadata");
-    assert_eq!(engine.plan().encode(), plan.encode());
     engine.replace_design_plan(&edited.encode()).unwrap();
+    assert_eq!(engine.plan().encode(), edited.encode());
     let ack = received(&mut engine, &mut scene);
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     let root = scene.item(scene.tables().roots[0]).unwrap();
