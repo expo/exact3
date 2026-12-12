@@ -496,6 +496,30 @@ struct WorldGamepadsTests {
     precondition(world.taps == [true, false] && !button.isPressed)
   }
 
+  @MainActor static func releaseDuringMove() {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "first")
+    let new = DispatchQueue(label: "second")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    button.setValue(1)
+    // A second observer can use the new queue inside the setter.
+    let release: @MainActor @Sendable () -> Void = { button.setValue(0) }
+    let observation = pad.observe(\.handlerQueue, options: [.new]) { _, _ in
+      MainActor.assumeIsolated { release() }
+      new.sync {}
+    }
+    pad.handlerQueue = new
+    observation.invalidate()
+    old.resume()
+    old.sync {}
+    input.sample()
+    precondition(world.taps == [true, false])
+  }
+
   @MainActor static func leaveMainQueue() {
     let pad = GCController.withExtendedGamepad()
     let button = pad.extendedGamepad!.rightShoulder
@@ -560,6 +584,7 @@ struct WorldGamepadsTests {
     idleQueue()
     lateTap(duringSubmission: false)
     lateTap(duringSubmission: true)
+    releaseDuringMove()
     leaveMainQueue()
     delayedHandoff()
     moveDuringInstallation(earlyRelease: false)

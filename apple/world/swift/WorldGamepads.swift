@@ -178,16 +178,18 @@ final class WorldGamepads {
     // A new assignment does not move callbacks already on the old queue.
     // Register even a temporary assignment before its callbacks run.
     func watch(_ controller: GCController, input: Buttons? = nil) -> NSKeyValueObservation {
-      controller.observe(\.handlerQueue, options: [.initial, .old, .new]) {
+      controller.observe(\.handlerQueue, options: [.initial, .prior, .old, .new]) {
         [weak self, weak input] _, change in
-        guard let self, let queue = change.newValue else { return }
-        let old = change.oldValue
-        let actual = old == nil ? nil : input?.readLevels()
+        guard let self else { return }
+        guard change.isPrior, let old = change.oldValue else {
+          if let queue = change.newValue { self.lock.withLock { self.observe(queue) } }
+          return
+        }
+        // Another observer can deliver events on the new queue inside
+        // the setter. Mark the old queue before that can happen.
+        let actual = input?.readLevels()
         self.lock.withLock {
-          self.observe(queue)
-          guard let old, old !== queue, let stream = old.getSpecific(key: self.key) else { return }
-          // Callbacks ahead of this marker were queued before the change.
-          // Hold later input if the old queue still owes a transition.
+          guard let stream = old.getSpecific(key: self.key) else { return }
           let end = ProcessInfo.processInfo.systemUptime
           stream.ends.append(end)
           if let actual { input?.moved(at: end, levels: actual) }
