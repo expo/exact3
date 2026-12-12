@@ -245,6 +245,7 @@ impl Forest {
                     ));
                 }
                 Some(Occurrences {
+                    key_bytes: None,
                     len: items.len(),
                     keyed,
                     runs: Some(runs),
@@ -286,6 +287,7 @@ impl Forest {
                 }
                 let len = items.len();
                 Some(Occurrences {
+                    key_bytes: None,
                     len,
                     keyed,
                     runs: None,
@@ -340,7 +342,7 @@ mod tests {
             assert!(!own(&outer), "{op:?} of an enclosing occurrence");
         }
     }
-    const REFUSED: [&str; 22] = [
+    const REFUSED: [&str; 29] = [
         "LoadSlot",
         "LoadDerive",
         "LoadResource",
@@ -363,6 +365,13 @@ mod tests {
         "FailedMutation",
         "FailureMutation",
         "CurrentResource",
+        "MoreResource",
+        "RetryResource",
+        "HasMoreResource",
+        "CappedResource",
+        "PendingMoreResource",
+        "FailedMoreResource",
+        "FailureMoreResource",
     ];
 
     /// Each library entry that answers from the router, the clock, the plan's words or the

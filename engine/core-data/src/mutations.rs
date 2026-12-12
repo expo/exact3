@@ -133,9 +133,9 @@ impl MutationChanges {
 
     /// Each unsettled send is a writer of its declared refresh targets. A
     /// failure reconciles only targets whose last writer has gone.
-    fn adjust_refreshes<const S: bool, const C: bool, const M: bool>(
+    fn adjust_refreshes<const S: bool, const C: bool, const M: bool, const P: bool>(
         &mut self,
-        data: &Data<S, C, M>,
+        data: &Data<S, C, M, P>,
         plan: &Plan,
         index: usize,
         delta: isize,
@@ -160,7 +160,9 @@ impl MutationChanges {
     }
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>
+    Data<SENDS, CALLS, MEMBERS, PAGINATED>
+{
     fn refresh_count(&self, resource: usize) -> usize {
         #[cfg(all(test, debug_assertions))]
         self.refresh_reads.set(self.refresh_reads.get() + 1);
@@ -449,9 +451,9 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
 impl MutationChanges {
     /// A send starts: it is released, or, when its request cannot be assembled, it is a
     /// writer that ends failed in this turn, as a failed reply would end it.
-    fn start<const S: bool, const C: bool, const M: bool>(
+    fn start<const S: bool, const C: bool, const M: bool, const P: bool>(
         &mut self,
-        data: &Data<S, C, M>,
+        data: &Data<S, C, M, P>,
         plan: &Plan,
         index: usize,
         candidate: &mut Mutation,

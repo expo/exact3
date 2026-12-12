@@ -30,6 +30,7 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
         let resource = delivered::resource(p.code(row.subject))?;
         let fed = p.resources.get(resource as usize).is_some_and(|r| {
             r.each.len == 0
+                && p.pagination(exact_plan::ResourcesId(resource)).is_none()
                 && p.type_(r.ty).kind == TypeKind::List
                 && p.fetch_named(p.str(r.source)).is_some()
         });
@@ -350,6 +351,15 @@ impl<const SELECT: u32> Session<true, SELECT> {
     #[inline(always)]
     fn held(&self, target: Target) -> Option<&Value> {
         match target {
+            Target::Resource(index)
+                if SELECT & crate::PAGINATED != 0
+                    && self
+                        .plan
+                        .pagination(exact_plan::ResourcesId(index as u32))
+                        .is_some() =>
+            {
+                None
+            }
             Target::Resource(index) => self.resource_value(index),
             Target::Member { family, id } => {
                 (self.state.as_ref()?.data.as_ref()?).member_value(family, id)

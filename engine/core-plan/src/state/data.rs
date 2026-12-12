@@ -39,7 +39,7 @@ pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
     readers.into_iter().collect()
 }
 
-pub(super) fn sources(
+pub(super) fn sources<const SELECT: u32>(
     state: &mut State,
     core: &mut CoreSession,
     mutations: usize,
@@ -51,6 +51,25 @@ pub(super) fn sources(
                 Value::Bool(false),
                 Value::Bool(false),
                 Value::Bool(false),
+            ] {
+                state
+                    .graph
+                    .source(core, value)
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let pages = if SELECT & crate::PAGINATED != 0 {
+            data.page_count()
+        } else {
+            0
+        };
+        for _ in 0..pages {
+            for value in [
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::NONE,
             ] {
                 state
                     .graph
@@ -112,7 +131,7 @@ pub(super) fn ask(
     state: &State,
     resource: usize,
     scope: &mut dyn Scope,
-    force: bool,
+    demand: Demand,
     prior: Option<&Question>,
 ) -> Result<Option<Question>, Trap> {
     let data = state.data.as_ref().ok_or(Trap::Malformed { pc: 0 })?;
@@ -121,12 +140,22 @@ pub(super) fn ask(
         plan,
         state.run.ok_or(Trap::Malformed { pc: 0 })?,
         scope,
-        force,
+        demand,
         prior,
     )
 }
 
-pub(super) fn boot_question(
+fn tail_flags<const SELECT: u32>(
+    question: &Question,
+) -> Option<[Value; exact_core_data::PAGE_CELLS]> {
+    if SELECT & crate::PAGINATED != 0 {
+        question.page_flags()
+    } else {
+        None
+    }
+}
+
+pub(super) fn boot_question<const SELECT: u32>(
     plan: &Plan,
     state: &mut State,
     changes: &BTreeMap<usize, Value>,
@@ -135,7 +164,7 @@ pub(super) fn boot_question(
 ) -> Result<(), String> {
     let mut scope = Image::<true>::new(state, changes);
     scope.questions = Some(questions);
-    let question = ask(plan, state, resource, &mut scope, false, None)
+    let question = ask(plan, state, resource, &mut scope, Demand::Observe, None)
         .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
@@ -149,6 +178,12 @@ pub(super) fn boot_question(
         state.graph.slots[cell(plan, resource, Failed)].value = Value::Bool(question.failed());
         state.graph.slots[cell(plan, resource, Current)].value =
             Value::Bool(data.question_current(resource, &question));
+        if let Some(flags) = tail_flags::<SELECT>(&question) {
+            let start = data.cell(resource, ResourcePart::HasMore);
+            for (offset, value) in flags.into_iter().enumerate() {
+                state.graph.slots[start + offset].value = value;
+            }
+        }
         if let Some(index) = data.failure_cell(resource) {
             state.graph.slots[index].value =
                 exact_core_data::Failure::option(data.cause(resource, &question));
@@ -199,7 +234,7 @@ pub(super) fn stage_flags(
     Ok(())
 }
 
-pub(super) fn stage_question(
+pub(super) fn stage_question<const SELECT: u32>(
     plan: &Plan,
     state: &State,
     turn: &mut Turn<'_>,
@@ -220,6 +255,19 @@ pub(super) fn stage_question(
         question.failed(),
         data.question_current(resource, question),
     )?;
+    if let Some(flags) = tail_flags::<SELECT>(question) {
+        let start = data.cell(resource, ResourcePart::HasMore);
+        for (offset, value) in flags.into_iter().enumerate() {
+            candidate.stage(
+                &state.graph,
+                turn,
+                start + offset,
+                value,
+                affected,
+                exact_core_eval::equivalent,
+            )?;
+        }
+    }
     if let Some(index) = data.failure_cell(resource) {
         candidate.stage(
             &state.graph,
@@ -354,14 +402,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
         data.aggregate(family, None)
     }
 
-    pub fn resource_value(&self, index: usize) -> Option<&Value> {
-        let state = self.state.as_ref()?;
-        self.plan.resources.get(index)?;
-        if let Some(value) = state.data.as_ref().and_then(|d| d.aggregate(index, None)) {
-            return Some(value);
-        }
-        Some(&state.graph.slots[cell(&self.plan, index, ResourcePart::Value)].value)
-    }
     /// The canonical asked arguments currently held for root resource `index`, if any.
     pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.state.as_ref()?.data.as_ref()?.resource_asked(index)
@@ -402,6 +442,15 @@ impl<const SELECT: u32> Session<true, SELECT> {
     pub(super) fn decode_held(&self, cap: Capability, body: &[u8]) -> Option<Value> {
         let target = self.work_target(cap)?;
         let held = match target {
+            exact_core_data::Target::Resource(index)
+                if SELECT & crate::PAGINATED != 0
+                    && self
+                        .plan
+                        .pagination(exact_plan::ResourcesId(index as u32))
+                        .is_some() =>
+            {
+                None
+            }
             exact_core_data::Target::Resource(index) => self.resource_value(index),
             exact_core_data::Target::Member { family, id } => {
                 self.state.as_ref()?.data.as_ref()?.member_value(family, id)
@@ -574,6 +623,17 @@ impl<const SELECT: u32> Session<true, SELECT> {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn resource_value(&self, index: usize) -> Option<&Value> {
+        if !DATA {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        self.plan.resources.get(index)?;
+        if let Some(value) = state.data.as_ref().and_then(|d| d.aggregate(index, None)) {
+            return Some(value);
+        }
+        Some(&state.graph.slots[cell(&self.plan, index, ResourcePart::Value)].value)
+    }
     pub fn due(&self) -> Option<(f64, crate::Due)> {
         let state = self.state.as_ref()?;
         let data = if DATA {
@@ -731,7 +791,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     &Context::default(),
                     |_, _| {
                         Ok(ActionIntents {
-                            refresh: BTreeSet::from([resource]),
+                            demands: BTreeMap::from([(resource, Demand::Refresh)]),
                             ..Default::default()
                         })
                     },

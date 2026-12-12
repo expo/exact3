@@ -72,8 +72,9 @@ pub use links::{
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    MOUNTED_STYLE, NATIVE_BAR, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES,
+    SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
+    WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -137,13 +138,14 @@ impl Links {
     /// whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
     /// compiled components), independently of `COMPONENTS` execution linking.
     pub const fn admitted_tables_mask(&self) -> u128 {
+        let mut mask = exact_plan::table_id::BASE_MASK;
         if self.property_mask & DECODE_COMPONENTS != 0 {
-            exact_plan::table_id::BASE_MASK
-                | exact_plan::table_id::COMPONENT_MASK
-                | exact_plan::table_id::FRAMES_MASK
-        } else {
-            exact_plan::table_id::BASE_MASK
+            mask |= exact_plan::table_id::COMPONENT_MASK | exact_plan::table_id::FRAMES_MASK;
         }
+        if self.property_mask & PAGINATED != 0 {
+            mask |= exact_plan::table_id::PAGINATED_MASK;
+        }
+        mask
     }
 
     pub const fn selection(&self) -> u32 {
@@ -180,6 +182,7 @@ impl Links {
                     | PAINT_ORDER
                     | TABS
                     | DECODE_COMPONENTS
+                    | PAGINATED
                     | COMPONENTS))
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
@@ -291,6 +294,13 @@ use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
 
+/// Link transport diagnostics only for plans that inspect failure records.
+pub fn needs_failure_records(used: &Counts) -> bool {
+    used.contains_key("opcode.FailureMutation")
+        || used.contains_key("opcode.FailureResource")
+        || used.contains_key("opcode.FailureMoreResource")
+}
+
 /// The unsupported keys, with the repair for a product's list selection.
 pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(), String> {
     admission.require_supported().map_err(|mut reason| {
@@ -336,8 +346,17 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         links.styles,
         links.clips,
     );
-    p.validate_admitted::<{ exact_plan::table_id::ALL_MASK & !exact_plan::table_id::PAGINATED_MASK }>()
-        .map_err(|e| format!("invalid format-7 plan: {e}"))?;
+    const WITHOUT_PAGES: u128 =
+        exact_plan::table_id::ALL_MASK & !exact_plan::table_id::PAGINATED_MASK;
+    if SELECT & PAGINATED != 0
+        && links.property_mask & PAGINATED != 0
+        && links.data.is_some_and(|link| link.paginated)
+    {
+        p.validate()
+    } else {
+        p.validate_admitted::<WITHOUT_PAGES>()
+    }
+    .map_err(|e| format!("invalid format-7 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }
@@ -374,13 +393,17 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
         // A reply settles its destination's type: a resource declared unlike its
         // source, or a type too deep or too large for its stand-in, is refused here.
-        for r in &p.resources {
+        for (index, r) in p.resources.iter().enumerate() {
             let signature = p.sources.iter().find(|s| s.name == r.source);
             if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
                 mapped("resources.members-unlinked".into(), 1);
             }
-            // A member settles the element type. The aggregate itself asks nothing.
-            let answer = if r.each.len == 0 {
+            // A page or a family member settles one element of the aggregate.
+            let answer = if r.each.len == 0
+                && (SELECT & PAGINATED == 0
+                    || p.pagination(exact_plan::ResourcesId(index as u32))
+                        .is_none())
+            {
                 Some(r.ty)
             } else {
                 p.type_(r.ty).elem
@@ -607,7 +630,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
         }
     }
-    if code::derive_order::<DATA>(p, false).is_err() {
+    if code::derive_order::<DATA, SELECT>(p, false).is_err() {
         mapped("derives.cycle".into(), 1);
     }
     if !p.component_defs.is_empty()
@@ -1143,8 +1166,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     }
     if DATA
         && !p.fetches.is_empty()
-        && (a.used.contains_key("opcode.FailureMutation")
-            || a.used.contains_key("opcode.FailureResource"))
+        && needs_failure_records(&a.used)
         && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
     {
         a.count("fetches.failure-unlinked".into(), 1, false);

@@ -59,6 +59,7 @@ pub struct SourceLinks {
     pub(crate) host_facts: Option<exact_core_data::host_facts::Project>,
     pub(crate) accounts: bool,
     pub(crate) members: bool,
+    pub(crate) paginated: bool,
     pub(crate) lower: exact_core_data::DataLink,
     pub(crate) sends: bool,
     pub(crate) calls: bool,
@@ -106,6 +107,7 @@ impl SourceLinks {
         Self {
             members: true,
             lower: match (self.sends, self.calls) {
+                _ if self.paginated => exact_core_data::paginated(self.sends, self.calls, true),
                 (false, _) => exact_core_data::MEMBER_READS,
                 (true, true) => exact_core_data::MEMBER_SOURCES,
                 (true, false) => exact_core_data::MEMBER_HTTP_SENDS,
@@ -113,6 +115,15 @@ impl SourceLinks {
             ..*self
         }
     }
+    /// Link cursor requests only when the plan selects the pagination table.
+    pub const fn with_pages(&self) -> Self {
+        Self {
+            paginated: true,
+            lower: exact_core_data::paginated(self.sends, self.calls, self.members),
+            ..*self
+        }
+    }
+
     pub const fn has_schedule(&self) -> bool {
         self.schedule
     }
@@ -124,6 +135,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
@@ -135,6 +147,7 @@ pub const CALL_SENDS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::SOURCES,
     sends: true,
     calls: true,
@@ -146,6 +159,7 @@ pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
     host_facts: None,
     accounts: false,
     members: false,
+    paginated: false,
     lower: exact_core_data::HTTP_SENDS,
     sends: true,
     calls: false,
@@ -411,6 +425,8 @@ pub const CONTROLS: u32 = 1 << 21;
 pub const HOST_COMMANDS: u32 = 1 << 22;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// A product with cursor resources and tail status readers (LLP 1262).
+pub const PAGINATED: u32 = 1 << 24;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -441,7 +457,8 @@ const _: () = assert!(
         | COMPONENTS
         | CONTROLS
         | HOST_COMMANDS
-        | LITERAL_COLOURS)
+        | LITERAL_COLOURS
+        | PAGINATED)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -463,6 +480,7 @@ const _: () = assert!(
                 | DECODE_COMPONENTS
                 | COMPONENTS
                 | CONTROLS
-                | HOST_COMMANDS)
+                | HOST_COMMANDS
+                | PAGINATED)
             == 0
 );

@@ -1,0 +1,224 @@
+//! A settled `pages.map(p => p.items).flat()` subscribes to the page cell. A keyed
+//! list consumes only the new chunk. Other readers request the complete value lazily.
+use crate::{Book, Question};
+use alloc::{collections::BTreeMap, vec::Vec};
+use core::cell::{OnceCell, RefCell};
+use exact_core_eval::{ResourcePart, Trap, ValueSize};
+use exact_plan::{
+    bytecode::{instructions, page_derive, page_projection, PageProjection, MAX_LIST_STEPS},
+    Opcode, Plan, Value,
+};
+
+#[cfg(test)]
+mod tests;
+
+fn chunk(page: &Value, field: usize) -> Option<&[Value]> {
+    let Value::Record(fields) = page else {
+        return None;
+    };
+    let Value::List(items) = fields.get(field)? else {
+        return None;
+    };
+    Some(items.as_slice())
+}
+
+struct View {
+    flat: PageProjection,
+    maximum: Option<usize>,
+    value: OnceCell<Value>,
+    #[cfg(debug_assertions)]
+    reads: core::cell::Cell<usize>,
+    // Dropping a materialized prefix visits every element. Charge it to the next full read.
+    previous: RefCell<Option<Value>>,
+}
+
+impl View {
+    fn collect(&self, pages: &Value) -> Value {
+        #[cfg(debug_assertions)]
+        self.reads.set(self.reads.get() + 1);
+        self.previous.borrow_mut().take();
+        let Value::List(pages) = pages else {
+            unreachable!("page aggregate")
+        };
+        Value::list(
+            pages
+                .iter()
+                .flat_map(|page| chunk(page, self.flat.field).expect("checked page"))
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+/// A draft carries the new cumulative extent. Neither a refused turn nor an
+/// unanswered request changes the extent used to validate the next page.
+pub struct Costs {
+    size: ValueSize,
+    lengths: Vec<usize>,
+}
+
+pub struct Cache {
+    views: BTreeMap<usize, View>,
+    costs: Option<Costs>,
+}
+
+impl Cache {
+    pub(crate) fn new(p: &Plan, resource: usize) -> Self {
+        let mut views = BTreeMap::new();
+        for (i, row) in p.derives.iter().enumerate() {
+            let Some(flat) = page_derive(p, i).filter(|v| v.resource == resource) else {
+                continue;
+            };
+            views.insert(
+                i,
+                View {
+                    flat,
+                    maximum: p.list_maximum(row.ty).map(|n| n.get() as usize),
+                    value: OnceCell::new(),
+                    #[cfg(debug_assertions)]
+                    reads: Default::default(),
+                    previous: RefCell::new(None),
+                },
+            );
+        }
+        Self { views, costs: None }
+    }
+
+    pub(crate) fn check(&self, page: &Value, previous: usize) -> Result<Costs, Trap> {
+        let prefix = self.costs.as_ref().filter(|_| previous != 0);
+        // Each projected list is a subtree of the page. Its flattened result
+        // cannot exceed the aggregate's depth, node count or string bytes.
+        let mut size = prefix.map_or_else(ValueSize::container, |costs| costs.size);
+        size.add_value(page, 0)?;
+        let mut lengths = Vec::new();
+        if let Value::Record(fields) = page {
+            for (i, field) in fields.iter().enumerate() {
+                let old = prefix.map_or(0, |costs| costs.lengths[i]);
+                lengths.push(match field {
+                    Value::List(items) => old + items.len(),
+                    _ => 0,
+                });
+            }
+        }
+        for view in self.views.values() {
+            let flat = &view.flat;
+            let n = *lengths
+                .get(flat.field)
+                .ok_or(Trap::Malformed { pc: flat.pc })?;
+            if !within_steps(previous + 1, n) {
+                return Err(Trap::IterationLimit { pc: flat.pc });
+            }
+            if view.maximum.is_some_and(|limit| n > limit) {
+                return Err(Trap::ValueTooLarge { pc: flat.pc });
+            }
+        }
+        Ok(Costs { size, lengths })
+    }
+
+    pub(crate) fn invalidate(&mut self, reset: bool) {
+        self.costs = None;
+        for view in self.views.values_mut() {
+            let old = view.value.take();
+            if reset {
+                view.previous.get_mut().take();
+            } else if old.is_some() {
+                *view.previous.get_mut() = old;
+            }
+        }
+    }
+
+    pub(super) fn commit_reads(&mut self, reads: BTreeMap<usize, Value>) {
+        for (derive, value) in reads {
+            let _ = self.views[&derive].value.set(value);
+        }
+    }
+
+    pub(crate) fn install(&mut self, costs: Costs) {
+        self.costs = Some(costs);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn full_reads(&self, derive: usize) -> Option<usize> {
+        Some(self.views.get(&derive)?.reads.get())
+    }
+
+    pub fn committed(&self, derive: usize, pages: &Value) -> Option<&Value> {
+        let view = self.views.get(&derive)?;
+        Some(view.value.get_or_init(|| view.collect(pages)))
+    }
+}
+
+// Map charges one step per page. Flat charges once for each page and each item.
+fn within_steps(pages: usize, items: usize) -> bool {
+    items + 2 * pages <= MAX_LIST_STEPS as usize
+}
+
+pub fn resource_at(local_slots: usize, cell: usize) -> Option<usize> {
+    let offset = cell.checked_sub(local_slots)?;
+    (offset % 4 == ResourcePart::Value as usize).then_some(offset / 4)
+}
+
+pub(crate) fn read(
+    book: &dyn Book,
+    local_slots: usize,
+    cell: usize,
+    derive: usize,
+    questions: Option<&BTreeMap<usize, Question>>,
+) -> Option<Value> {
+    let resource = resource_at(local_slots, cell)?;
+    let cache = book.page_projections(resource)?;
+    let view = cache.views.get(&derive)?;
+    let question = questions.and_then(|q| q.get(&resource));
+    let pages = book.aggregate(resource, question)?;
+    if let Some(change) = question
+        .filter(|q| q.list_changed())
+        .and_then(Question::page_change)
+    {
+        // Share a full read within the draft. A refusal discards it with the new page.
+        let mut reads = change.projections.borrow_mut();
+        return Some(
+            reads
+                .entry(derive)
+                .or_insert_with(|| view.collect(pages))
+                .clone(),
+        );
+    }
+    cache.committed(derive, pages).cloned()
+}
+
+pub(crate) fn suffix<'a>(
+    book: &dyn Book,
+    p: &Plan,
+    region: u32,
+    questions: &'a BTreeMap<usize, Question>,
+    kept: usize,
+) -> Option<(usize, &'a [Value])> {
+    let body = p.code(p.regions.get(region as usize)?.subject);
+    let mut code = instructions(body);
+    let first = code.next()?.ok()?;
+    let direct = code.next()?.ok()?.op == Opcode::Return && code.next().is_none();
+    if direct && first.op == Opcode::LoadResource {
+        let resource = first.args[0] as usize;
+        let (previous, page) = questions.get(&resource)?.appended_page()?;
+        return (previous == kept).then(|| {
+            (
+                book.cell(resource, ResourcePart::Value),
+                core::slice::from_ref(page),
+            )
+        });
+    }
+    let flat = if direct && first.op == Opcode::LoadDerive {
+        page_derive(p, first.args[0] as usize)?
+    } else {
+        page_projection(p, body)?
+    };
+    let (previous, page) = questions.get(&flat.resource)?.appended_page()?;
+    let costs = book.page_projections(flat.resource)?.costs.as_ref()?;
+    let items = chunk(page, flat.field)?;
+    // A newly mounted list has no retained prefix. A direct expression past
+    // the VM's budget takes the ordinary path to report its authored trap.
+    if kept != costs.lengths[flat.field] || !within_steps(previous + 1, kept + items.len()) {
+        return None;
+    }
+    Some((book.cell(flat.resource, ResourcePart::Value), items))
+}

@@ -175,3 +175,32 @@ impl Rows {
         (edits, placed)
     }
 }
+
+impl exact_core_regions::template::Kept for Recurring<'_> {
+    /// Reads the occurrence `stands` read at the same index, so it counts no visit.
+    fn identity(&self, index: usize, key: &Value) -> Option<String> {
+        let k = self.0.kept.get(index)?;
+        equivalent(&k.key, key).then(|| k.identity.clone())
+    }
+    fn stands(&self, index: usize, item: &Value) -> Option<usize> {
+        let k = self.0.kept.get(index)?;
+        self.visit();
+        (k.own && identical(&k.item, item)).then_some(k.key_bytes)
+    }
+    fn at(&self, index: usize) -> &str {
+        self.visit();
+        &self.0.kept[index].identity
+    }
+    fn unique_len(&self) -> Option<usize> {
+        if self.0.positions {
+            return None;
+        }
+        self.append_len()
+    }
+    fn append_len(&self) -> Option<usize> {
+        (!self.0.duplicates && self.0.width == Some(1)).then_some(self.0.kept.len())
+    }
+    fn identity_index(&self, id: &str) -> Option<usize> {
+        self.0.at.get(id).copied()
+    }
+}

@@ -15,11 +15,12 @@ use exact_core::{
     vm::{text_opcode_table, PlanLoader, VmBudget},
     CoreFault, CoreSession, CoreVerdict, SlotId, Turn,
 };
-use exact_core_eval::{check_value, ReadSite, Scope, Step, Trap};
+use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};
 use exact_core_regions::mounted::{EventError, Sites};
 use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, Value};
 use support::Field;
 
+mod append;
 mod list;
 pub use list::WindowFeedback;
 pub(crate) use list::Windows;
@@ -33,7 +34,19 @@ pub const MAX_CLOCK: f64 = 9_007_199_254_740_991.;
 #[derive(Clone, Copy)]
 struct Derived {
     slot: SlotsId,
-    alias: Option<CellId>,
+    alias: Option<Alias>,
+}
+#[derive(Clone, Copy)]
+enum Alias {
+    Slot(CellId),
+    Projection(CellId),
+}
+impl Derived {
+    fn alias_cell(&self) -> Option<CellId> {
+        match self.alias? {
+            Alias::Slot(cell) | Alias::Projection(cell) => Some(cell),
+        }
+    }
 }
 enum Destination {
     Resource(usize),
@@ -270,6 +283,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     pub fn derive(&self, id: DerivesId) -> Option<&Value> {
         let state = self.state.as_ref()?;
+        if SELECT & crate::PAGINATED != 0 {
+            if let Some(value) = append::committed(&self.plan, state, id) {
+                return Some(value);
+            }
+        }
         Some(&state.graph.slots[state.derives.get(id.0 as usize)?.as_ref()?.slot.0 as usize].value)
     }
     pub fn role(&self, id: SlotId) -> Option<(bool, Option<&str>)> {
@@ -954,7 +972,7 @@ struct Prepared {
 struct ActionIntents {
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
-    refresh: BTreeSet<usize>,
+    demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
@@ -1044,7 +1062,7 @@ struct Image<'a, const DATA: bool> {
     params: &'a [Value],
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     writes: Vec<(SlotsId, Value)>,
-    refresh: BTreeSet<usize>,
+    demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     did_reset: bool,
@@ -1062,7 +1080,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             params: &[],
             allowed: None,
             writes: Vec::new(),
-            refresh: BTreeSet::new(),
+            demands: BTreeMap::new(),
             sends: Vec::new(),
             commands: Vec::new(),
             did_reset: false,
@@ -1177,11 +1195,14 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         self.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
-    fn refresh(&mut self, index: usize, pc: usize) -> Result<(), Trap> {
+    fn demand(&mut self, index: usize, demand: Demand, pc: usize) -> Result<(), Trap> {
         if !DATA || self.allowed.is_none() {
             return Err(Trap::Malformed { pc });
         }
-        self.refresh.insert(index);
+        self.demands
+            .entry(index)
+            .and_modify(|d| *d = d.merge(demand))
+            .or_insert(demand);
         Ok(())
     }
     fn refuse(&mut self, intent: &str, message: &str) {
@@ -1285,6 +1306,18 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             // The graph reserves a source per derive. An alias uses its original
             // slot, leaving the last reserved source free to record this wait.
             self.reads.insert(self.state.graph.clock_source() - 1);
+        }
+        if DATA && matches!(derived.alias, Some(Alias::Projection(_))) {
+            let cell = derived.slot.0 as usize;
+            if let Some(value) = self
+                .state
+                .data
+                .as_ref()
+                .and_then(|data| data.projected(cell, i as usize, self.questions))
+            {
+                self.reads.insert(cell);
+                return Ok(value);
+            }
         }
         self.slot(derived.slot, pc)
     }

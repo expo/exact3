@@ -75,6 +75,10 @@ pub trait Kept {
     fn unique_len(&self) -> Option<usize> {
         None
     }
+    /// Appending keeps earlier indices valid even for position-dependent bodies.
+    fn append_len(&self) -> Option<usize> {
+        self.unique_len()
+    }
     /// The old index of `identity` among the kept occurrences, if present.
     fn identity_index(&self, _: &str) -> Option<usize> {
         None
@@ -99,6 +103,8 @@ impl Kept for Fresh {
 /// is `Some`, each `(old_start, new_start, count)` names a contiguous run of surviving
 /// occurrences whose keys depend only on their items.
 pub struct Occurrences {
+    /// The full key charge when the render saw every key or a checked prefix.
+    pub key_bytes: Option<usize>,
     pub len: usize,
     pub keyed: Vec<(usize, Keyed)>,
     pub runs: Option<Vec<(usize, usize, usize)>>,
@@ -703,6 +709,41 @@ impl Forest {
         self.charged_occurrences(region, p, scope, kept, |_| Ok(()))
     }
 
+    /// Key the suffix of a page turn that preserves every earlier item.
+    /// A collision still needs the ordinary occurrence numbering pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn appended(
+        &self,
+        region: u32,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        kept: &dyn Kept,
+        len: usize,
+        bytes: usize,
+        suffix: &[Value],
+    ) -> Result<Option<Occurrences>, Trap> {
+        let program = &self.regions[region as usize];
+        let Some(key) = &program.key else {
+            return Ok(None);
+        };
+        if !delivered::own(p.code(p.regions[region as usize].key)) {
+            return Ok(None);
+        }
+        program
+            .append_keys(
+                suffix,
+                key,
+                p,
+                scope,
+                region,
+                kept,
+                len,
+                Budget(bytes),
+                &mut |_| Ok(()),
+            )
+            .map_err(|e| e.at(ReadSite::Region(region)))
+    }
+
     /// [`Forest::occurrences`], each key's bytes passed to `charge` as the key is read,
     /// before the next key runs.
     pub(crate) fn charged_occurrences(
@@ -1229,6 +1270,11 @@ fn code_reads_external(code: &[u8]) -> bool {
                 | Opcode::FailedResource
                 | Opcode::FailureResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::PendingMutation
                 | Opcode::FailedMutation
                 | Opcode::FailureMutation

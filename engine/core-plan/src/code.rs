@@ -78,7 +78,7 @@ impl Scan {
 /// Rank settled roots once. A successor only enters the queue after every
 /// referenced derive has had a chance to propagate its changed value. The same
 /// scan identifies families whose join can wait for a derive or resource.
-pub(super) fn derive_order<const DATA: bool>(
+pub(super) fn derive_order<const DATA: bool, const SELECT: u32>(
     p: &exact_plan::Plan,
     track_joins: bool,
 ) -> Result<(Vec<usize>, Vec<usize>), &'static str> {
@@ -95,6 +95,11 @@ pub(super) fn derive_order<const DATA: bool>(
                 | Opcode::FailedResource
                 | Opcode::FailureResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                     if DATA =>
                 {
                     n + s.operand as usize
@@ -114,6 +119,12 @@ pub(super) fn derive_order<const DATA: bool>(
         for (i, row) in p.resources.iter().enumerate() {
             for id in row.gate.iter().chain(row.args.iter()) {
                 dependencies(n + i, p.arg(id).expr);
+            }
+            if SELECT & crate::PAGINATED != 0 {
+                if let Some(pages) = p.pagination(exact_plan::ResourcesId(i as u32)) {
+                    dependencies(n + i, pages.query_key_expr);
+                    dependencies(n + i, pages.next_expr);
+                }
             }
             let mut dependent = false;
             for id in row.each.iter() {
@@ -237,6 +248,11 @@ mod domain {
                         | Opcode::PendingResource
                         | Opcode::FailedResource
                         | Opcode::CurrentResource
+                        | Opcode::HasMoreResource
+                        | Opcode::CappedResource
+                        | Opcode::PendingMoreResource
+                        | Opcode::FailedMoreResource
+                        | Opcode::FailureMoreResource
                         | Opcode::PendingMutation
                         | Opcode::FailedMutation
                         | Opcode::LoadItem

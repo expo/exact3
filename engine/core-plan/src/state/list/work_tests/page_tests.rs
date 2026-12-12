@@ -1,0 +1,231 @@
+use super::*;
+
+const FEED: &str = r#"type Page = {
+  items: number[64],
+  after: number?,
+}
+component App:
+  resource feed = read(cursor)
+    pages cursor: number
+    next page => page.after
+    limit 10
+    as shape Page
+  derive rows = feed.map(page => page.items).flat()
+  action advance:
+    more feed
+  action reload:
+    refresh feed
+  view:
+    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+      for i in rows key=i:
+        view height=24 testId=`row-${i}`
+"#;
+
+fn boot_feed(p: &Plan) -> Session {
+    const LINKS: crate::Links = crate::Links {
+        property_mask: crate::DYNAMIC.property_mask | crate::PAGINATED,
+        data: Some(&crate::SOURCES.with_pages()),
+        ..crate::DYNAMIC
+    };
+    crate::boot_selected(p, 1, Constraints::new(120 * 64, 96 * 64), "/", 0., LINKS).unwrap()
+}
+
+fn deliver(s: &mut Session, items: std::ops::Range<i32>, cursor: i32) {
+    let [work] = s.take_calls().try_into().ok().expect("one page");
+    let page = Value::record(vec![
+        numbers(items),
+        Value::some(Value::Number(cursor.into())),
+    ]);
+    let delivery = s
+        .deliver_answer_at(work.capability, Ok(page), None)
+        .unwrap();
+    assert!(delivery.answer_committed, "{delivery:?}");
+}
+
+#[test]
+fn appending_a_page_keys_only_its_items_and_keeps_the_mounted_window() {
+    for subject in [
+        "rows",
+        "feed.map(page => page.items).flat()",
+        "rows.slice(0, rows.length)",
+    ] {
+        let source = FEED.replace("in rows key=", &format!("in {subject} key="));
+        let p = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
+        let mut s = boot_feed(&p);
+        let id = s.target("list").unwrap();
+        deliver(&mut s, 0..64, 1);
+        settle(&mut s, id, 240.);
+        let mounted = rows(&s, id);
+        #[cfg(debug_assertions)]
+        let reads = |s: &Session| {
+            s.state
+                .as_ref()
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap()
+                .page_projections(0)
+                .unwrap()
+                .full_reads(0)
+                .unwrap()
+        };
+        let mut start = 64;
+        for page in 1..10 {
+            s.action(ActionsId(0), &[]).unwrap();
+            let added = if page == 5 { 0 } else { 64 };
+            let before = s.core().table_work().read();
+            #[cfg(debug_assertions)]
+            let full = reads(&s);
+            deliver(&mut s, start..start + added, page + 1);
+            #[cfg(debug_assertions)]
+            assert_eq!(
+                reads(&s) - full,
+                usize::from(subject.contains("slice")),
+                "{subject}, page {page}"
+            );
+            let after = s.core().table_work().read();
+            start += added;
+            assert_eq!(s.list(id).unwrap().len(), start as usize);
+            assert_eq!(rows(&s, id), mounted);
+            assert_eq!(s.window_position(id).unwrap().0, 240.);
+            if cfg!(debug_assertions) {
+                let visits = after.rows_visited - before.rows_visited;
+                let keyed = after.keys_compared - before.keys_compared;
+                assert_eq!(keyed, added as u64, "{subject}, page {page}");
+                assert_eq!(after.rows_rendered, before.rows_rendered);
+                // The slice has identical contents and deliberately walks the complete prefix.
+                assert_eq!(
+                    visits < 64,
+                    !subject.contains("slice"),
+                    "{subject}, page {page}: {visits}"
+                );
+            }
+            if page == 4 || page == 9 {
+                assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(0..start)));
+            }
+        }
+        settle(&mut s, id, f64::from(start * 24));
+        assert!(s.target(&format!("row-{}", start - 1)).is_some());
+        s.action(ActionsId(1), &[]).unwrap();
+        deliver(&mut s, 40..55, 1);
+        assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(40..55)));
+        assert_eq!(s.list(id).unwrap().len(), 15);
+    }
+}
+
+#[test]
+fn appending_a_page_preserves_indices_in_a_window_of_whole_pages() {
+    let source = FEED.replace("for i in rows", "for page, i in feed");
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    let id = s.target("list").unwrap();
+    deliver(&mut s, 0..3, 1);
+    let first = s.target("row-0").unwrap();
+    for page in 1..10 {
+        s.action(ActionsId(0), &[]).unwrap();
+        let before = s.core().table_work().read();
+        deliver(&mut s, 0..3, page + 1);
+        let after = s.core().table_work().read();
+        assert_eq!(s.list(id).unwrap().len(), page as usize + 1);
+        assert_eq!(s.target("row-0"), Some(first));
+        if cfg!(debug_assertions) {
+            assert_eq!(after.keys_compared - before.keys_compared, 3);
+            assert_eq!(after.rows_visited, before.rows_visited);
+        }
+    }
+}
+
+#[test]
+fn appending_a_page_numbers_duplicate_keys_across_the_boundary() {
+    let p = contract::compile(FEED).unwrap();
+    let mut s = boot_feed(&p);
+    let id = s.target("list").unwrap();
+    deliver(&mut s, 0..4, 1);
+    s.action(ActionsId(0), &[]).unwrap();
+    deliver(&mut s, 3..5, 2);
+    let list = s.list(id).unwrap();
+    assert_eq!(list.len(), 6);
+    assert_eq!(list.row(3).identity, "n:3");
+    assert_eq!(list.row(4).identity, "d1:n:3");
+    assert_eq!(list.row(5).identity, "n:4");
+}
+
+#[test]
+fn appending_a_page_charges_the_retained_keys_before_new_keys() {
+    let p = contract::compile(FEED).unwrap();
+    for left in [23, 24] {
+        let mut s = boot_feed(&p);
+        let id = s.target("list").unwrap();
+        deliver(&mut s, 0..1, 1);
+        s.action(ActionsId(0), &[]).unwrap();
+        // Seed a prefix occupying all but one numeric key, or one byte less.
+        let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+        let list = list_mut(region.rows.as_mut().unwrap().1.as_mut());
+        list.key_bytes = Some(MAX_STRING - left);
+        let work = s.take_calls().pop().unwrap();
+        let page = Value::record(vec![numbers(1..2), Value::NONE]);
+        let result = s.settle_work(work.capability, Some(page));
+        if left == 24 {
+            result.unwrap();
+            assert_eq!(s.list(id).unwrap().key_bytes, Some(MAX_STRING));
+        } else {
+            assert!(
+                matches!(result, Err(ActionError::Trap(Trap::Reader {cause, ..}))
+                if matches!(*cause, Trap::ValueTooLarge { .. }))
+            );
+            assert_eq!(s.list(id).unwrap().len(), 1);
+            assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(0..1)));
+        }
+    }
+}
+
+#[test]
+fn appending_a_page_in_an_eager_region_only_renders_the_suffix() {
+    let source = FEED.replace(
+        "list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120",
+        "column",
+    );
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    deliver(&mut s, 0..16, 1);
+    let first = s.target("row-0").unwrap();
+    for page in 1..10 {
+        s.action(ActionsId(0), &[]).unwrap();
+        let before = s.core().table_work().read();
+        let start = 16 * page;
+        deliver(&mut s, start..start + 16, page + 1);
+        let after = s.core().table_work().read();
+        assert_eq!(s.target("row-0"), Some(first));
+        assert!(s.target(&format!("row-{}", start + 15)).is_some());
+        if cfg!(debug_assertions) {
+            assert_eq!(after.rows_rendered - before.rows_rendered, 16);
+            assert_eq!(after.rows_visited, before.rows_visited);
+        }
+    }
+}
+
+#[test]
+fn appending_pages_keeps_eager_index_keys_in_place() {
+    let source = FEED
+        .replace(
+            "list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120",
+            "column",
+        )
+        .replace("for i in rows", "for page, i in feed");
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    deliver(&mut s, 0..3, 1);
+    let first = s.target("row-0").unwrap();
+    for page in 1..10 {
+        s.action(ActionsId(0), &[]).unwrap();
+        let before = s.core().table_work().read();
+        deliver(&mut s, 0..3, page + 1);
+        let after = s.core().table_work().read();
+        assert_eq!(s.target("row-0"), Some(first));
+        assert!(s.target(&format!("row-{page}")).is_some());
+        if cfg!(debug_assertions) {
+            assert_eq!(after.rows_rendered - before.rows_rendered, 1);
+            assert_eq!(after.rows_visited, before.rows_visited);
+        }
+    }
+}

@@ -12,7 +12,9 @@ enum Row {
     Member,
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>
+    Data<SENDS, CALLS, MEMBERS, PAGINATED>
+{
     fn producer<'a>(
         &self,
         plan: &Plan,
@@ -21,12 +23,17 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     ) -> Option<(usize, Row)> {
         let offset = cell.checked_sub(self.local_slots)?;
         let scalar_end = self.resources.len() * 4;
+        let pages_end = scalar_end + self.page_count() * PAGE_CELLS;
         let index = if offset < scalar_end {
             offset / 4
-        } else if let Some(&index) = self.failure_readers.get(offset - scalar_end) {
+        } else if offset < pages_end {
+            plan.resource_pages[(offset - scalar_end) / PAGE_CELLS]
+                .resource
+                .0 as usize
+        } else if let Some(&index) = self.failure_readers.get(offset - pages_end) {
             index
         } else {
-            let start = scalar_end + self.failure_readers.len() + plan.mutations.len() * 2;
+            let start = pages_end + self.failure_readers.len() + plan.mutations.len() * 2;
             // From here on a cell is a derive's or one that no root binding reads, such as a
             // landing's: the map below names the derives.
             if offset < start {
@@ -48,8 +55,14 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     }
 }
 
-pub(super) fn order<'a, const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
-    data: &Data<SENDS, CALLS, MEMBERS>,
+pub(super) fn order<
+    'a,
+    const SENDS: bool,
+    const CALLS: bool,
+    const MEMBERS: bool,
+    const PAGINATED: bool,
+>(
+    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED>,
     plan: &Plan,
     edits: &mut [(usize, Box<Edit>)],
     roots: &dyn Fn(usize) -> Option<RootReads<'a>>,

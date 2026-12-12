@@ -62,6 +62,7 @@ pub(crate) struct List {
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
     subject: BTreeSet<usize>,
+    key_bytes: Option<usize>,
     body_reads: BTreeSet<usize>,
     measured_reads: MeasuredReads,
     bytes: usize,
@@ -552,6 +553,7 @@ impl List {
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
             subject: Default::default(),
+            key_bytes: Some(0),
             body_reads: Default::default(),
             measured_reads: Default::default(),
             bytes: 0,
@@ -826,10 +828,11 @@ impl List {
             let kept = Standing(self, &index, Default::default());
             let found =
                 exact_core_regions::template::window_subject(&self.site.context, scope, |scope| {
-                    (program.links.occurrences)(program.program, p, self.site.region, scope, &kept)
+                    program.occurrences(p, self.site.region, scope, &kept, self.key_bytes)
                 })?;
             (found, kept.2.get())
         };
+        self.key_bytes = found.key_bytes;
         if let Some(reads) = scope.reads() {
             self.subject = reads.clone();
             if let Some(earlier) = earlier {

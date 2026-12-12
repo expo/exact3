@@ -1,6 +1,6 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
-use super::Session;
+use super::{Demand, Session};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
@@ -207,13 +207,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, state| {
                 Ok(super::ActionIntents {
-                    refresh: state
+                    demands: state
                         .data
                         .as_ref()
                         .expect("viewport source")
                         .sampled_rows()
                         .iter()
-                        .copied()
+                        .map(|&i| (i, Demand::Refresh))
                         .collect(),
                     ..Default::default()
                 })
@@ -305,13 +305,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, state| {
                 Ok(super::ActionIntents {
-                    refresh: state
+                    demands: state
                         .data
                         .as_ref()
                         .expect("viewport source")
                         .sampled_rows()
                         .iter()
-                        .copied()
+                        .map(|&i| (i, Demand::Refresh))
                         .collect(),
                     ..Default::default()
                 })
@@ -353,13 +353,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, state| {
                 Ok(super::ActionIntents {
-                    refresh: state
+                    demands: state
                         .data
                         .as_ref()
                         .expect("terminal surface source")
                         .surface_rows()
                         .iter()
-                        .copied()
+                        .map(|&i| (i, Demand::Refresh))
                         .collect(),
                     ..Default::default()
                 })
@@ -388,7 +388,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !DATA {
             return Ok(false);
         }
-        let refresh: alloc::collections::BTreeSet<usize> = self
+        let refresh: alloc::collections::BTreeMap<usize, Demand> = self
             .plan
             .resources
             .iter()
@@ -400,7 +400,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 sources.is_empty() || sources.contains(&name)
             })
-            .map(|(i, _)| i)
+            .map(|(i, _)| (i, Demand::Refresh))
             .collect();
         if refresh.is_empty() {
             return Ok(false);
@@ -409,7 +409,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, _| {
                 Ok(super::ActionIntents {
-                    refresh: refresh.clone(),
+                    demands: refresh.clone(),
                     ..Default::default()
                 })
             },
@@ -458,13 +458,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, state| {
                 Ok(super::ActionIntents {
-                    refresh: state
+                    demands: state
                         .data
                         .as_ref()
                         .expect("host facts source")
                         .host_fact_rows()
                         .iter()
-                        .copied()
+                        .map(|&i| (i, Demand::Refresh))
                         .collect(),
                     ..Default::default()
                 })

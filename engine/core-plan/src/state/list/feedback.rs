@@ -393,6 +393,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         );
         let program = rows::Program {
             member_questions: None,
+            page_append: None,
             links: region
                 .rows
                 .as_ref()

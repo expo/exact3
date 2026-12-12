@@ -191,16 +191,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !DATA {
             return None;
         }
-        let state = self.state.as_ref()?;
-        let data = state.data.as_ref()?;
-        let (index, _) = self
+        let index = self
             .plan
             .resources
             .iter()
-            .enumerate()
-            .find(|(_, row)| self.plan.str(row.name) == name)?;
-        let cell = data.cell(index, exact_core_eval::ResourcePart::Value);
-        Some(&state.graph.slots.get(cell)?.value)
+            .position(|r| self.plan.str(r.name) == name)?;
+        self.resource_value(index)
     }
 
     /// Read a scalar resource's settled value (excluding failed or never-loaded resources).
@@ -229,12 +225,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .slots
             .get(data.cell(index, exact_core_eval::ResourcePart::Pending))
             .is_some_and(|s| s.value == Value::Bool(true));
-        let cell = data.cell(index, exact_core_eval::ResourcePart::Value);
-        let value = &state.graph.slots.get(cell)?.value;
+        let value = self.resource_value(index)?;
         if pending && value == data.stand_in(index) {
             return None;
         }
         Some(value)
+    }
+
+    /// Committed tail cells for a paginated resource in the development snapshot.
+    pub fn resource_tail(&self, name: &str) -> Option<[Value; exact_core_data::PAGE_CELLS]> {
+        let state = self.state.as_ref()?;
+        let row = self
+            .plan
+            .resource_pages
+            .iter()
+            .find(|row| self.plan.str(self.plan.resource(row.resource).name) == name)?;
+        let start = state.data.as_ref()?.cell(
+            row.resource.0 as usize,
+            exact_core_eval::ResourcePart::HasMore,
+        );
+        Some(core::array::from_fn(|offset| {
+            state.graph.slots[start + offset].value.clone()
+        }))
     }
 
     /// Return `(pending, failed, current, value, failure_message)` for resource `name` from the
@@ -269,12 +281,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .slots
             .get(data.cell(index, exact_core_eval::ResourcePart::Current))
             .is_some_and(|s| s.value == Value::Bool(true));
-        let value = state
-            .graph
-            .slots
-            .get(data.cell(index, exact_core_eval::ResourcePart::Value))?
-            .value
-            .clone();
+        let value = self.resource_value(index)?.clone();
         let failure_message = if failed {
             Some(
                 data.failure_cell(index)
@@ -881,7 +888,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         out.extend_from_slice(&(res_count as u64).to_le_bytes());
                         for i in 0..res_count {
                             *work_items += 1;
-                            if !options.omit_cached_resources_seed {
+                            // The page book encodes its committed prefix. Its graph cell
+                            // only tells readers that the prefix changed.
+                            if !options.omit_cached_resources_seed
+                                && p.pagination(exact_plan::ResourcesId(i as u32)).is_none()
+                            {
                                 let v_cell = data.cell(i, exact_core_eval::ResourcePart::Value);
                                 let bytes = state.graph.slots[v_cell].value.to_bytes();
                                 out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());

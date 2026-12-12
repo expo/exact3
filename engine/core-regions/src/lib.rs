@@ -452,7 +452,7 @@ impl Region {
             }
         }
         let mut keyed = Vec::new();
-        let len = self.keys_from_items(
+        let key_bytes = self.keys_from_items(
             &items,
             key,
             p,
@@ -475,10 +475,77 @@ impl Region {
             },
         )?;
         Ok(template::Occurrences {
-            len,
+            len: items.len(),
+            key_bytes: Some(key_bytes),
             keyed,
             runs: None,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_keys(
+        &self,
+        suffix: &[Value],
+        key: &[Step],
+        p: &Plan,
+        scope: &mut dyn Scope,
+        region: u32,
+        kept: &dyn template::Kept,
+        old_len: usize,
+        mut budget: Budget,
+        charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
+    ) -> Result<Option<template::Occurrences>, Trap> {
+        let delta = suffix.len();
+        let mut keyed = Vec::with_capacity(delta);
+        let mut seen: Option<alloc::collections::BTreeSet<String>> =
+            (delta > 8).then(Default::default);
+
+        for (offset, value) in suffix.iter().enumerate() {
+            let index = old_len + offset;
+            let mut frame = Own {
+                frame: Item {
+                    region: Some(region),
+                    value: Some(value),
+                    index: Some(index),
+                    outer: scope,
+                    context: Default::default(),
+                    initializing: BTreeMap::new(),
+                    track_owned: false,
+                },
+                beyond: core::cell::Cell::new(false),
+            };
+            let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
+            charge(bytes)?;
+            let own = !frame.beyond.get();
+            let identity = typed(key, raw.clone())?;
+            let dup = kept.identity_index(&identity).is_some()
+                || match &mut seen {
+                    Some(set) => !set.insert(identity.clone()),
+                    None => keyed
+                        .iter()
+                        .any(|(_, k): &(usize, template::Keyed)| k.identity == identity),
+                };
+            if dup {
+                return Ok(None);
+            }
+            keyed.push((
+                index,
+                template::Keyed {
+                    identity,
+                    key: raw,
+                    item: value.clone(),
+                    bytes,
+                    own,
+                },
+            ));
+        }
+
+        Ok(Some(template::Occurrences {
+            len: old_len + delta,
+            keyed,
+            key_bytes: Some(budget.0),
+            runs: (delta > 0).then(|| vec![(0, 0, old_len)]),
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -512,58 +579,17 @@ impl Region {
                     budget.charge(bytes, key)?;
                 }
                 if all_stand {
-                    let mut keyed = Vec::with_capacity(delta);
-                    let mut seen: Option<alloc::collections::BTreeSet<String>> =
-                        (delta > 8).then(Default::default);
-                    let mut collision = false;
-                    for (offset, value) in items[old_len..].iter().enumerate() {
-                        let index = old_len + offset;
-                        let mut frame = Own {
-                            frame: Item {
-                                region: Some(region),
-                                value: Some(value),
-                                index: Some(index),
-                                outer: scope,
-                                context: Default::default(),
-                                initializing: BTreeMap::new(),
-                                track_owned: false,
-                            },
-                            beyond: core::cell::Cell::new(false),
-                        };
-                        let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
-                        charge(bytes)?;
-                        let own = !frame.beyond.get();
-                        let identity = typed(key, raw.clone())?;
-                        let dup = kept.identity_index(&identity).is_some()
-                            || match &mut seen {
-                                Some(set) => !set.insert(identity.clone()),
-                                None => keyed.iter().any(|(_, k): &(usize, template::Keyed)| {
-                                    k.identity == identity
-                                }),
-                            };
-                        if dup {
-                            collision = true;
-                            break;
-                        }
-                        keyed.push((
-                            index,
-                            template::Keyed {
-                                identity,
-                                key: raw,
-                                item: value.clone(),
-                                bytes,
-                                own,
-                            },
-                        ));
-                    }
-                    if !collision {
-                        return Ok(Some(template::Occurrences {
-                            len: new_len,
-                            keyed,
-                            runs: Some(vec![(0, 0, old_len)]),
-                        }));
-                    }
-                    return Ok(None);
+                    return self.append_keys(
+                        &items[old_len..],
+                        key,
+                        p,
+                        scope,
+                        region,
+                        kept,
+                        old_len,
+                        budget,
+                        charge,
+                    );
                 }
             }
             // Pure prepend: `delta..new_len` stand unchanged, `0..delta` are fresh.
@@ -626,6 +652,7 @@ impl Region {
                         budget.charge(kept_bytes, key)?;
                         return Ok(Some(template::Occurrences {
                             len: new_len,
+                            key_bytes: Some(budget.0),
                             keyed,
                             runs: Some(vec![(0, delta, old_len)]),
                         }));
@@ -648,6 +675,7 @@ impl Region {
                 if all_stand {
                     return Ok(Some(template::Occurrences {
                         len: new_len,
+                        key_bytes: Some(budget.0),
                         keyed: Vec::new(),
                         runs: Some(vec![(0, 0, new_len)]),
                     }));
@@ -669,6 +697,7 @@ impl Region {
                 if all_stand {
                     return Ok(Some(template::Occurrences {
                         len: new_len,
+                        key_bytes: Some(budget.0),
                         keyed: Vec::new(),
                         runs: Some(vec![(delta, 0, new_len)]),
                     }));
@@ -731,7 +760,7 @@ impl Region {
             };
             each(index, identity, raw, value, bytes, own)?;
         }
-        Ok(items.len())
+        Ok(budget.0)
     }
 }
 
@@ -812,9 +841,14 @@ impl Scope for Own<'_> {
         self.outside();
         self.frame.store(slot, value, pc)
     }
-    fn refresh(&mut self, resource: usize, pc: usize) -> Result<(), Trap> {
+    fn demand(
+        &mut self,
+        resource: usize,
+        demand: exact_core_eval::Demand,
+        pc: usize,
+    ) -> Result<(), Trap> {
         self.outside();
-        self.frame.refresh(resource, pc)
+        self.frame.demand(resource, demand, pc)
     }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         self.outside();

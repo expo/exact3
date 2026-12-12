@@ -303,7 +303,8 @@ impl Rows {
                 }
             }
         }
-        if let Some(subject) = patch.subject {
+        if let Some((subject, bytes)) = patch.subject {
+            self.key_bytes = bytes;
             self.subject = subject;
         }
         self.bytes = patch.bytes;

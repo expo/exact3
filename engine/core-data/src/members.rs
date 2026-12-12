@@ -45,20 +45,7 @@ struct Member {
     positions: Vec<usize>,
 }
 
-/// A scalar product reads only the status bits. The selected family owns and drops
-/// its reconciliation or reply state across the settlement boundary.
-pub struct Change {
-    pub(super) pending: bool,
-    pub(super) failed: bool,
-    pub(super) current: bool,
-    pub(super) changed: bool,
-    pub(super) payload: Box<dyn core::any::Any>,
-}
-
-impl Change {
-    pub(super) fn get<T: 'static>(&self) -> Option<&T> {
-        self.payload.downcast_ref()
-    }
+impl ListChange {
     pub(super) fn reply(land: Box<Land>) -> Question {
         Question::Family(Self {
             pending: land.pending(),
@@ -273,8 +260,12 @@ impl Family {
         let mut changed = false;
         let mut argument_reads = BTreeSet::new();
         for (i, item) in items.iter().enumerate() {
-            let keyed = run(&self.key, plan, &mut Element(scope, item))
-                .map_err(|t| t.asking(QuestionSite::Key))?;
+            let keyed = run(
+                &self.key,
+                plan,
+                &mut Parameters(scope, core::slice::from_ref(item)),
+            )
+            .map_err(|t| t.asking(QuestionSite::Key))?;
             let key = match keyed {
                 Value::Number(n) if n.is_finite() => format!(
                     "n:{}",
@@ -327,7 +318,7 @@ impl Family {
                 &member.asked,
                 plan,
                 run,
-                &mut Element(scope, item),
+                &mut Parameters(scope, core::slice::from_ref(item)),
                 force,
                 None,
                 seal,
@@ -408,7 +399,7 @@ impl Family {
         }
         changed |= order_changed;
         Ok(changed.then(|| {
-            Question::Family(Change {
+            Question::Family(ListChange {
                 pending: live.pending != 0,
                 failed: live.failed(),
                 current: live.stale == 0,
@@ -430,8 +421,14 @@ impl Edit {
     pub(super) fn aggregate(&self) -> &Value {
         self.live.aggregate()
     }
-    pub(super) fn prepare<'a, const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
-        data: &Data<SENDS, CALLS, MEMBERS>,
+    pub(super) fn prepare<
+        'a,
+        const SENDS: bool,
+        const CALLS: bool,
+        const MEMBERS: bool,
+        const PAGINATED: bool,
+    >(
+        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED>,
         plan: &Plan,
         changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,
@@ -445,7 +442,7 @@ impl Edit {
         for (index, change) in changes {
             match change.downcast::<Edit>() {
                 Ok(edit) => edits.push((index, edit)),
-                Err(reply) => prepared.members.push((index, reply)),
+                Err(reply) => prepared.lists.push((index, reply)),
             }
         }
         sweeps::order(data, plan, &mut edits, reads);
@@ -478,7 +475,7 @@ impl Edit {
             prepared.sends.push((cap, target, work));
         }
         for (index, edit) in edits {
-            prepared.members.push((index, edit));
+            prepared.lists.push((index, edit));
         }
         Ok(())
     }
@@ -605,14 +602,13 @@ impl Land {
     }
 }
 
-struct Element<'a>(&'a mut dyn Scope, &'a Value);
-impl Scope for Element<'_> {
+pub(super) struct Parameters<'a>(pub(super) &'a mut dyn Scope, pub(super) &'a [Value]);
+impl Scope for Parameters<'_> {
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
-        if index == 0 {
-            Ok(self.1.clone())
-        } else {
-            Err(Trap::BadParam { pc, index })
-        }
+        self.1
+            .get(index as usize)
+            .cloned()
+            .ok_or(Trap::BadParam { pc, index })
     }
     fn slot(&mut self, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap> {
         self.0.slot(id, pc)

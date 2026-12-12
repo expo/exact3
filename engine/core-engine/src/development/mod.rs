@@ -1175,7 +1175,12 @@ fn subject_reads(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
-                | Opcode::CurrentResource => {
+                | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {

@@ -20,6 +20,29 @@ pub trait Book: Any {
     #[cfg(debug_assertions)]
     fn member_work(&self, family: usize) -> Option<(usize, usize)>;
     fn resources(&self) -> usize;
+    fn page_count(&self) -> usize;
+    fn page_answer(
+        &self,
+        index: usize,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        answer: Answer,
+    ) -> Result<Question, Trap>;
+    fn page_projections(&self, resource: usize) -> Option<&projection::Cache>;
+    fn projected(
+        &self,
+        cell: usize,
+        derive: usize,
+        questions: Option<&BTreeMap<usize, Question>>,
+    ) -> Option<Value>;
+    fn page_suffix<'a>(
+        &self,
+        plan: &Plan,
+        region: u32,
+        questions: &'a BTreeMap<usize, Question>,
+        kept: usize,
+    ) -> Option<(usize, &'a [Value])>;
     fn sampled_rows(&self) -> &[usize];
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]>;
     fn replace_viewport_sample(&mut self, sample: viewport::Sample) -> Option<viewport::Sample>;
@@ -69,7 +92,7 @@ pub trait Book: Any {
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap>;
     fn state(&self, cap: Capability) -> TicketState;
@@ -139,8 +162,8 @@ pub trait Book: Any {
     fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64>;
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
-    for Data<SENDS, CALLS, MEMBERS>
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool> Book
+    for Data<SENDS, CALLS, MEMBERS, PAGINATED>
 {
     #[cfg(debug_assertions)]
     fn member_work(&self, index: usize) -> Option<(usize, usize)> {
@@ -204,6 +227,58 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     }
     fn resources(&self) -> usize {
         self.resources.len()
+    }
+    fn page_count(&self) -> usize {
+        if PAGINATED {
+            self.page_count
+        } else {
+            0
+        }
+    }
+    fn page_answer(
+        &self,
+        index: usize,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        answer: Answer,
+    ) -> Result<Question, Trap> {
+        if !PAGINATED {
+            return Err(Trap::Malformed { pc: 0 });
+        }
+        self.resources[index]
+            .pages()
+            .ok_or(Trap::Malformed { pc: 0 })?
+            .answer(plan, run, scope, answer)
+    }
+    fn page_projections(&self, resource: usize) -> Option<&projection::Cache> {
+        if !PAGINATED {
+            return None;
+        }
+        Some(&self.resources.get(resource)?.pages()?.projection)
+    }
+    fn projected(
+        &self,
+        cell: usize,
+        derive: usize,
+        questions: Option<&BTreeMap<usize, Question>>,
+    ) -> Option<Value> {
+        if !PAGINATED {
+            return None;
+        }
+        projection::read(self, self.local_slots, cell, derive, questions)
+    }
+    fn page_suffix<'a>(
+        &self,
+        plan: &Plan,
+        region: u32,
+        questions: &'a BTreeMap<usize, Question>,
+        kept: usize,
+    ) -> Option<(usize, &'a [Value])> {
+        if !PAGINATED {
+            return None;
+        }
+        projection::suffix(self, plan, region, questions, kept)
     }
 
     fn sampled_rows(&self) -> &[usize] {
@@ -284,7 +359,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
 
     fn failure_cell(&self, index: usize) -> Option<usize> {
         let offset = self.failure_readers.binary_search(&index).ok()?;
-        Some(self.local_slots + self.resources.len() * 4 + offset)
+        Some(self.local_slots + self.resources.len() * 4 + self.page_count() * PAGE_CELLS + offset)
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -295,6 +370,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {
         match question {
             Question::Rejected { cause, .. } => Some(cause),
+            Question::Pages(update) if PAGINATED => update.get::<pages::Change>()?.cause(),
             Question::Family(update) if MEMBERS => {
                 update.cause(&self.resources[resource].family()?.live)
             }
@@ -320,7 +396,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Question>,
     ) -> Result<Option<Question>, Trap> {
         let sample = self
@@ -354,7 +430,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         };
         #[cfg(exact_core_no_std)]
         let seal: Option<&str> = None;
-        self.resources[index].ask::<MEMBERS>(plan, run, scope, force, prior, sample, seal)
+        self.resources[index]
+            .ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -422,7 +499,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             _ => unreachable!("member answers precede reasks"),
         };
         land.add(&f.live, id, answer, self.resources[family].context);
-        members::Change::reply(land)
+        ListChange::reply(land)
     }
     fn indexed_changes(
         &self,
@@ -441,6 +518,11 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         Some(change.get::<members::Land>()?.positions(live))
     }
     fn aggregate<'a>(&'a self, family: usize, question: Option<&'a Question>) -> Option<&'a Value> {
+        if PAGINATED {
+            if let Some(pages) = self.resources[family].pages() {
+                return Some(pages.aggregate(question));
+            }
+        }
         if !MEMBERS {
             return None;
         }
@@ -630,7 +712,10 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                     out.extend_from_slice(msg.as_bytes());
                 }
             }
-            if let Some(family) = row.family() {
+            if PAGINATED && row.pages().is_some() {
+                out.push(2);
+                row.pages().unwrap().canonical_encode(omit_cached, out);
+            } else if let Some(family) = row.family() {
                 out.push(1);
                 family
                     .live

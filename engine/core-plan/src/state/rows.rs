@@ -54,6 +54,7 @@ pub(crate) struct Rows {
     /// The occurrences whose nested regions read each cell.
     inner: readers::Readers,
     subject: BTreeSet<usize>,
+    key_bytes: Option<usize>,
     bytes: usize,
     /// Some body of the plan reads an occurrence's index.
     positions: bool,
@@ -82,7 +83,7 @@ pub(crate) struct Patch {
     runs: Option<runs::RunPatch>,
     /// Each occurrence rendered again, or removed, by identity.
     kept: Vec<(String, Option<Kept>)>,
-    subject: Option<BTreeSet<usize>>,
+    subject: Option<(BTreeSet<usize>, Option<usize>)>,
     bytes: usize,
     replaced: Vec<String>,
     dropped: Vec<SlotId>,
@@ -121,6 +122,7 @@ pub(crate) struct Program<'a> {
         &'a dyn exact_core_data::Book,
         &'a BTreeMap<usize, exact_core_data::Question>,
     )>,
+    pub page_append: Option<append::Link>,
     pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
@@ -506,6 +508,7 @@ impl Program<'_> {
             at: Default::default(),
             readers: Default::default(),
             subject,
+            key_bytes: items.key_bytes,
             bytes: 0,
             positions,
             duplicates: false,
@@ -562,29 +565,6 @@ impl Recurring<'_> {
         self.1.set(self.1.get() + 1);
     }
 }
-impl exact_core_regions::template::Kept for Recurring<'_> {
-    /// Reads the occurrence `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
-        let k = self.0.kept.get(index)?;
-        equivalent(&k.key, key).then(|| k.identity.clone())
-    }
-    fn stands(&self, index: usize, item: &Value) -> Option<usize> {
-        let k = self.0.kept.get(index)?;
-        self.visit();
-        (k.own && identical(&k.item, item)).then_some(k.key_bytes)
-    }
-    fn at(&self, index: usize) -> &str {
-        self.visit();
-        &self.0.kept[index].identity
-    }
-    fn unique_len(&self) -> Option<usize> {
-        (!self.0.duplicates && self.0.width == Some(1) && !self.0.positions)
-            .then_some(self.0.kept.len())
-    }
-    fn identity_index(&self, id: &str) -> Option<usize> {
-        self.0.at.get(id).copied()
-    }
-}
 
 /// One allocation for a list, record, option or heap text; equal bits for a number.
 pub(super) fn identical(a: &Value, b: &Value) -> bool {
@@ -639,7 +619,7 @@ impl Rows {
     /// Every cell the rows read, nested regions included, as `patch` leaves them.
     fn cells(&self, patch: Option<&Patch>, into: &mut BTreeSet<usize>) {
         let subject = patch.and_then(|p| p.subject.as_ref());
-        into.extend(subject.unwrap_or(&self.subject));
+        into.extend(subject.map_or(&self.subject, |(reads, _)| reads));
         let staged = patch.map(|p| &p.staged);
         let readers = staged.and_then(|s| s.readers.as_ref());
         let inner = staged.and_then(|s| s.inner.as_ref());
@@ -925,9 +905,9 @@ impl Rows {
             }
             let kept = Recurring(self, Default::default());
             let (items, subject) = reading(scope, |scope| {
-                (program.links.occurrences)(program.program, p, self.region, scope, &kept)
+                program.occurrences(p, self.region, scope, &kept, self.key_bytes)
             })?;
-            patch.subject = Some(subject);
+            patch.subject = Some((subject, items.key_bytes));
             turn.table_work().count(|c| {
                 c.keys_compared += items.keyed.len() as u64;
                 c.rows_visited += kept.1.take();

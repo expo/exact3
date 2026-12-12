@@ -18,6 +18,7 @@ pub(crate) mod no_std_prelude {
 #[allow(unused_imports)]
 use no_std_prelude::*;
 mod bounds;
+pub use bounds::Size as ValueSize;
 mod callback;
 pub mod calls;
 mod expressions;
@@ -46,6 +47,8 @@ pub enum QuestionSite {
     Argument(usize),
     List,
     Key,
+    PageKey,
+    Continuation,
 }
 
 /// The plan expression whose evaluation refused settlement.
@@ -210,6 +213,8 @@ impl Trap {
                             QuestionSite::Argument(n) => format!("argument {}", n + 1),
                             QuestionSite::List => "each subject".into(),
                             QuestionSite::Key => "each key".into(),
+                            QuestionSite::PageKey => "query identity".into(),
+                            QuestionSite::Continuation => "next cursor".into(),
                         };
                         format!(
                             "Trap({cause:?}) in resource {name:?} {place}{}",
@@ -390,7 +395,7 @@ pub trait Scope {
     fn store(&mut self, slot: SlotsId, _: Value, pc: usize) -> Result<(), Trap> {
         Err(Trap::WriteNotDeclared { pc, slot: slot.0 })
     }
-    fn refresh(&mut self, _resource: usize, pc: usize) -> Result<(), Trap> {
+    fn demand(&mut self, _resource: usize, _demand: Demand, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
     fn mutation(&mut self, _index: usize, _failed: bool, pc: usize) -> Result<Value, Trap> {
@@ -428,12 +433,39 @@ pub trait Scope {
     }
 }
 
+/// Demand is collected for one turn. The resource decides which requests
+/// are eligible after its query inputs have settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Demand {
+    Observe,
+    More,
+    Retry,
+    MoreOrRetry,
+    Refresh,
+}
+
+impl Demand {
+    pub fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
+            (Self::Observe, d) | (d, Self::Observe) => d,
+            (a, b) if a == b => a,
+            _ => Self::MoreOrRetry,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum ResourcePart {
     Value,
     Pending,
     Failed,
     Current,
+    HasMore,
+    Capped,
+    PendingMore,
+    FailedMore,
+    FailureMore,
 }
 
 #[derive(Clone)]
@@ -718,12 +750,36 @@ pub mod op {
     pub fn current_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Current)
     }
+    pub fn has_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::HasMore)
+    }
+    pub fn capped_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::Capped)
+    }
+    pub fn pending_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::PendingMore)
+    }
+    pub fn failed_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::FailedMore)
+    }
+    pub fn failure_more_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        resource(f, s, ResourcePart::FailureMore)
+    }
     pub fn refresh(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        demand(f, s, Demand::Refresh)
+    }
+    pub fn more(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        demand(f, s, Demand::More)
+    }
+    pub fn retry(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        demand(f, s, Demand::Retry)
+    }
+    fn demand(f: &mut Frame<'_>, s: &Step, demand: Demand) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         if f.depth != 0 {
             return Err(Trap::Malformed { pc: s.pc });
         }
-        f.scope.refresh(index as usize, s.pc)
+        f.scope.demand(index as usize, demand, s.pc)
     }
     pub fn pending_mutation(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         mutation(f, s, false)
@@ -833,7 +889,12 @@ handlers! {
     Number => number, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
     LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
-    Refresh => refresh,
+    HasMoreResource => has_more_resource,
+    CappedResource => capped_resource,
+    PendingMoreResource => pending_more_resource,
+    FailedMoreResource => failed_more_resource,
+    FailureMoreResource => failure_more_resource,
+    Refresh => refresh, MoreResource => more, RetryResource => retry,
     Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
     Unit => unit, Bool => boolean, Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,

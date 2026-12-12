@@ -34,13 +34,16 @@ pub mod host_facts;
 pub mod kept;
 mod members;
 mod mutations;
+mod pages;
 pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects};
+pub use exact_core_eval::Demand;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
+pub use pages::projection;
 
 /// The failure value visible to Contract, with fields in declaration order.
 #[derive(Clone, Debug)]
@@ -93,12 +96,24 @@ pub type DataLink = fn(
     Option<terminal_surface::Project>,
     Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true, false>;
-pub const MEMBER_SOURCES: DataLink = lower::<true, true, true>;
-pub const READS: DataLink = lower::<false, false, false>;
-pub const MEMBER_READS: DataLink = lower::<false, false, true>;
-pub const HTTP_SENDS: DataLink = lower::<true, false, false>;
-pub const MEMBER_HTTP_SENDS: DataLink = lower::<true, false, true>;
+pub const SOURCES: DataLink = lower::<true, true, false, false>;
+pub const MEMBER_SOURCES: DataLink = lower::<true, true, true, false>;
+pub const READS: DataLink = lower::<false, false, false, false>;
+pub const MEMBER_READS: DataLink = lower::<false, false, true, false>;
+pub const HTTP_SENDS: DataLink = lower::<true, false, false, false>;
+pub const MEMBER_HTTP_SENDS: DataLink = lower::<true, false, true, false>;
+
+/// Select the page implementation independently of keyed members and writes.
+pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
+    match (sends, calls, members) {
+        (false, _, false) => lower::<false, false, false, true>,
+        (false, _, true) => lower::<false, false, true, true>,
+        (true, false, false) => lower::<true, false, false, true>,
+        (true, false, true) => lower::<true, false, true, true>,
+        (true, true, false) => lower::<true, true, false, true>,
+        (true, true, true) => lower::<true, true, true, true>,
+    }
+}
 
 pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Result<HttpRequest, Failure>;
 pub type SealedFetchRequest =
@@ -195,6 +210,7 @@ struct Resource {
     /// is mounted (LLP 1191 S4b). Read only while the gate is closed.
     mount: Option<Vec<Step>>,
     held: Asked,
+    // A keyed family or a sequential page chain, never both.
     family: Option<Box<dyn core::any::Any>>,
     pub binding: usize,
     fetch: Option<(FetchesRow, FetchLink)>,
@@ -232,16 +248,22 @@ impl Resource {
         self.family.as_deref_mut()?.downcast_mut()
     }
     /// Asking a question equal to the last one preserves its settled state.
-    pub fn ask<const MEMBERS: bool>(
+    pub fn ask<const MEMBERS: bool, const PAGINATED: bool>(
         &self,
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Question>,
         sample: Option<Value>,
         seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
+        if PAGINATED {
+            if let Some(pages) = self.pages() {
+                return pages.ask(self, plan, run, scope, demand, prior, seal);
+            }
+        }
+        let force = matches!(demand, Demand::Refresh);
         if let Some(family) = MEMBERS.then(|| self.family()).flatten() {
             let reply = match prior {
                 Some(Question::Family(update)) => update.get::<members::Land>(),
@@ -280,13 +302,7 @@ impl Resource {
                 });
             }
         }
-        let args = self
-            .args
-            .iter()
-            .enumerate()
-            .map(|(i, arg)| run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i))))
-            .collect::<Result<Vec<_>, _>>()?;
-        arguments(&args, None)?;
+        let args = self.arguments(plan, run, scope)?;
         if let Some(value) = sample {
             if !force && held.asked.is_some() {
                 return Ok(None);
@@ -306,6 +322,32 @@ impl Resource {
                 }
             }
         }
+        Ok(Some(self.request(
+            plan,
+            args,
+            held.in_flight_http.as_ref(),
+            force || held.closed,
+            seal,
+        )))
+    }
+    fn arguments(&self, plan: &Plan, run: Run, scope: &mut dyn Scope) -> Result<Vec<Value>, Trap> {
+        let args = self
+            .args
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i))))
+            .collect::<Result<Vec<_>, _>>()?;
+        arguments(&args, None)?;
+        Ok(args)
+    }
+    fn request(
+        &self,
+        plan: &Plan,
+        args: Vec<Value>,
+        in_flight: Option<&HttpRequest>,
+        forced: bool,
+        seal: Option<&str>,
+    ) -> Question {
         let work = if let Some((row, fetch)) = &self.fetch {
             let built = match (seal, fetch.sealed_request) {
                 (Some(seal), Some(req)) => req(plan, row, &args, seal),
@@ -313,10 +355,10 @@ impl Resource {
             };
             let request = match built {
                 Ok(request) => request,
-                Err(cause) => return Ok(Some(Question::Rejected { args, cause })),
+                Err(cause) => return Question::Rejected { args, cause },
             };
-            if !force && !held.closed && held.in_flight_http.as_ref() == Some(&request) {
-                return Ok(Some(Question::Reuse { args }));
+            if !forced && in_flight == Some(&request) {
+                return Question::Reuse { args };
             }
             let cacheable = if request.method == "GET" && request.body.is_empty() {
                 true
@@ -339,7 +381,7 @@ impl Resource {
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
-                forced: force || held.closed,
+                forced,
                 cacheable,
             })
         } else {
@@ -349,7 +391,7 @@ impl Resource {
                 args: Value::list(args.clone()).to_bytes(),
             })
         };
-        Ok(Some(Question::Ask { args, work }))
+        Question::Ask { args, work }
     }
 
     pub fn is_http(&self) -> bool {
@@ -379,9 +421,36 @@ pub fn finite(value: &Value) -> bool {
     }
 }
 
+/// Sparse tail cells follow all four-cell resource rows.
+pub const PAGE_CELLS: usize =
+    ResourcePart::FailureMore as usize + 1 - ResourcePart::HasMore as usize;
+
 #[inline]
 pub fn cell(plan: &Plan, resource: usize, part: ResourcePart) -> usize {
+    if part as usize >= 4 {
+        let ordinal = plan
+            .resource_pages
+            .binary_search_by_key(&resource, |p| p.resource.0 as usize)
+            .expect("tail predicate on a paginated resource");
+        return pages::cell(plan.slots.len(), plan.resources.len(), ordinal, part);
+    }
     plan.slots.len() + resource * 4 + part as usize
+}
+
+/// A scalar product reads only the status bits. Each selected list implementation
+/// carries its own update across the settlement boundary.
+pub struct ListChange {
+    pending: bool,
+    failed: bool,
+    current: bool,
+    changed: bool,
+    payload: Box<dyn core::any::Any>,
+}
+
+impl ListChange {
+    fn get<T: 'static>(&self) -> Option<&T> {
+        self.payload.downcast_ref()
+    }
 }
 
 /// What settlement does with a resource. `Unmount` closes it because the
@@ -390,7 +459,8 @@ pub fn cell(plan: &Plan, resource: usize, part: ResourcePart) -> usize {
 pub enum Question {
     Sample(Value),
     Baked { args: Vec<Value>, value: Value },
-    Family(members::Change),
+    Family(ListChange),
+    Pages(ListChange),
     Close,
     Unmount(Value),
     Reuse { args: Vec<Value> },
@@ -409,20 +479,20 @@ impl Question {
     #[inline]
     pub fn pending(&self) -> bool {
         match self {
-            Self::Family(update) => update.pending,
+            Self::Family(update) | Self::Pages(update) => update.pending,
             _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
         }
     }
     #[inline]
     pub fn failed(&self) -> bool {
         match self {
-            Self::Family(update) => update.failed,
+            Self::Family(update) | Self::Pages(update) => update.failed,
             _ => matches!(self, Self::Rejected { .. }),
         }
     }
     pub fn list_changed(&self) -> bool {
         match self {
-            Self::Family(update) => update.changed,
+            Self::Family(update) | Self::Pages(update) => update.changed,
             _ => false,
         }
     }
@@ -435,13 +505,19 @@ pub struct Events {
 }
 
 #[cfg_attr(all(test, debug_assertions), derive(Default))]
-struct Data<const SENDS: bool = true, const CALLS: bool = true, const MEMBERS: bool = true> {
+struct Data<
+    const SENDS: bool = true,
+    const CALLS: bool = true,
+    const MEMBERS: bool = true,
+    const PAGINATED: bool = false,
+> {
     pub resources: Vec<Resource>,
     viewport: Option<Box<viewport::Samples>>,
     terminal_surface: Option<Box<terminal_surface::Samples>>,
     host_facts: Option<Box<host_facts::Samples>>,
     polls: Option<Box<polls::Samples>>,
     local_slots: usize,
+    page_count: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
     next: u64,
@@ -508,7 +584,7 @@ struct PreparedQuestion {
 }
 
 struct Prepared {
-    members: Vec<(usize, Box<dyn core::any::Any>)>,
+    lists: Vec<(usize, Box<dyn core::any::Any>)>,
     changes: Vec<PreparedQuestion>,
     cancelled: Vec<u64>,
     retired: Readers,
@@ -542,13 +618,24 @@ impl Prepared {
     }
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
+impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>
+    Data<SENDS, CALLS, MEMBERS, PAGINATED>
+{
     pub fn cell(&self, resource: usize, part: ResourcePart) -> usize {
+        if PAGINATED && part as usize >= 4 {
+            let ordinal = self.resources[resource].pages().expect("page cell").ordinal;
+            return pages::cell(self.local_slots, self.resources.len(), ordinal, part);
+        }
         self.local_slots + resource * 4 + part as usize
     }
 
     pub fn is_current(&self, resource: usize) -> bool {
         let row = &self.resources[resource];
+        if PAGINATED {
+            if let Some(pages) = row.pages() {
+                return pages.current();
+            }
+        }
         if MEMBERS {
             if let Some(family) = row.family() {
                 return family.live.current();
@@ -565,7 +652,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
-            Question::Family(update) => update.current,
+            Question::Family(update) | Question::Pages(update) => update.current,
             Question::Reuse { args }
             | Question::Rejected { args, .. }
             | Question::Ask { args, .. } => row.held.is_current(args, row.context),
@@ -604,7 +691,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
         changes.try_reserve(questions.len())?;
         cancelled.try_reserve(questions.len())?;
         let mut prepared = Prepared {
-            members: Vec::new(),
+            lists: Vec::new(),
             changes,
             cancelled,
             retired: self.retired.clone(),
@@ -630,10 +717,27 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 families.push((index, update.payload));
                 continue;
             }
+            let (question, answered) = if let Question::Pages(update) = question {
+                if !PAGINATED {
+                    return Err(CoreFault::InvalidPlan);
+                }
+                let Some(ask) = pages::prepare(
+                    index,
+                    &mut self.resources[index],
+                    update.payload,
+                    &mut prepared,
+                )?
+                else {
+                    continue;
+                };
+                ask
+            } else {
+                (question, false)
+            };
             if let Some(cap) = self.resources[index]
                 .held
                 .active
-                .filter(|_| !matches!(&question, Question::Reuse { .. }))
+                .filter(|_| !answered && !matches!(&question, Question::Reuse { .. }))
             {
                 prepared.retire(turn, cap)?;
             }
@@ -648,8 +752,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 }
             }
             let issue = match &question {
-                Question::Family(_) => {
-                    unreachable!("prepared family change")
+                Question::Family(_) | Question::Pages(_) => {
+                    unreachable!("prepared list change")
                 }
                 Question::Sample(_)
                 | Question::Baked { .. }
@@ -745,8 +849,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 };
             }
             row.held.asked = match question {
-                Question::Family(_) => {
-                    unreachable!("prepared family change")
+                Question::Family(_) | Question::Pages(_) => {
+                    unreachable!("prepared list change")
                 }
                 Question::Sample(_) => Some(Vec::new()),
                 Question::Baked { args, .. } => Some(args),
@@ -773,9 +877,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 }
             }
         }
-        if MEMBERS {
-            for (index, change) in prepared.members {
-                let family = self.resources[index].family_mut().expect("prepared family");
+        for (index, change) in prepared.lists {
+            let resource = &mut self.resources[index];
+            if PAGINATED && resource.pages().is_some() {
+                pages::install(resource, change);
+            } else if MEMBERS {
+                let family = resource.family_mut().expect("prepared family");
                 members::install(&mut family.live, change);
             }
         }
@@ -830,7 +937,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
             Target::Resource(index) => {
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
-                } else {
+                } else if !PAGINATED || self.resources[index].pages().is_none() {
                     let held = &mut self.resources[index].held;
                     match outcome {
                         Ok(()) => {
@@ -896,7 +1003,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
 }
 
 #[inline(never)]
-fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
+fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
     plan: &Plan,
     lower: Lower,
     fetch: Option<FetchLink>,
@@ -906,6 +1013,10 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
     terminal_surface: Option<terminal_surface::Project>,
     host_facts: Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String> {
+    if !PAGINATED && !plan.resource_pages.is_empty() {
+        return Err("link paginated resources".into());
+    }
+    let mut page_count = 0;
     let fetches: BTreeMap<_, _> = plan
         .fetches
         .iter()
@@ -933,7 +1044,12 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         if !MEMBERS && row.each.len != 0 {
             return Err("link resource members".into());
         }
-        let ty = if each.is_some() {
+        let pages = if PAGINATED {
+            plan.pagination(exact_plan::ResourcesId(index as u32))
+        } else {
+            None
+        };
+        let ty = if each.is_some() || pages.is_some() {
             plan.type_(row.ty).elem.ok_or("declare a member list")?
         } else {
             row.ty
@@ -953,6 +1069,9 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             })
             .flatten();
         let sampled = sampled_viewport || sampled_surface || sampled_host || sampled_poll.is_some();
+        if sampled && pages.is_some() {
+            return Err(format!("declare {name} over a request source"));
+        }
         if sampled_viewport {
             let (project, initial) = viewport.ok_or("link viewport sampling")?;
             if row.args.len != 0 || each.is_some() || project(plan, ty, &initial).is_none() {
@@ -1053,8 +1172,12 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             gate: row.gate.iter().next().map(body).transpose()?,
             mount: row.gate.iter().nth(1).map(body).transpose()?,
             held: Asked::default(),
-            family: each
-                .map(|(list, key)| {
+            family: if let Some(pages) = pages {
+                let state = pages::Pages::new(plan, pages, lower, page_count)?;
+                page_count += 1;
+                Some(Box::new(state))
+            } else {
+                each.map(|(list, key)| {
                     Ok::<Box<dyn core::any::Any>, String>(Box::new(members::Family {
                         dependent_join: dependent_joins.binary_search(&index).is_ok(),
                         list: lower(plan.code(list))?,
@@ -1063,7 +1186,8 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
                         live: Default::default(),
                     }))
                 })
-                .transpose()?,
+                .transpose()?
+            },
             binding: 0,
             fetch: fetches
                 .get(&row.source.0)
@@ -1075,13 +1199,14 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
                 .transpose()?,
         });
     }
-    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS> {
+    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED> {
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,
         polls: poll_samples,
         resources,
         local_slots: plan.slots.len(),
+        page_count,
         failure_readers,
         mutation_by_slot: if SENDS {
             plan.mutations

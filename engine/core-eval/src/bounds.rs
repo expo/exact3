@@ -6,7 +6,7 @@ use crate::no_std_prelude::*;
 use alloc::collections::BTreeMap as HashMap;
 use exact_plan::strings::MAX_STRING;
 #[derive(Clone, Copy)]
-pub(crate) struct Size {
+pub struct Size {
     nodes: u64,
     bytes: usize,
     depth: usize,
@@ -18,6 +18,9 @@ impl Size {
             bytes: 0,
             depth: 0,
         }
+    }
+    pub fn add_value(&mut self, child: &Value, pc: usize) -> Result<(), Trap> {
+        self.add(size(child, pc)?, pc)
     }
     pub fn add(&mut self, child: Size, pc: usize) -> Result<(), Trap> {
         self.nodes += child.nodes;
