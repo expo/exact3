@@ -884,19 +884,19 @@ fn reindexed_grid(plan: &Plan) -> Vec<u8> {
 
 #[test]
 #[cfg(feature = "development")]
-fn grid_column_choices_refresh_the_regional_program_after_reindexing() {
+fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
     let plan = contract::compile(r#"component App:
   state shown = true
   state mode = "off"
-  action move:
-    mode = "40px 120px"
+  action move(next: string):
+    mode = next
   view:
     view:
       if shown:
-        view display="grid" width=160 grid-template-columns=(mode != "off" ? "40px 120px" : "100px 60px"):
+        view display="grid" width=160 grid-template-columns=(mode == "40px 120px" ? "40px 120px" : "100px 60px"):
           view height=20
           view height=20
-      button "Move" press=move
+      button "Move" press=move("40px 120px")
       text mode
 "#).unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
