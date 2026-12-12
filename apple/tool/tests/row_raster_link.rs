@@ -19,6 +19,7 @@ fn compile_list_swift_object(dir: &Path, row_raster: bool) -> Result<String> {
         links_swift,
         root().join("apple/swift/App.swift"),
         root().join("apple/swift/Applier.swift"),
+        root().join("apple/swift/TextBreaks.swift"),
         root().join("apple/swift/ApplierTake.swift"),
         root().join("apple/swift/ApplierApply.swift"),
         root().join("apple/swift/Snapshot.swift"),

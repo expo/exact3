@@ -171,7 +171,8 @@ final class WorkerCoreTextMeasurer {
     let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap
     let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre
     let clamp = nowrap ? 1 : Int(paragraph.clamp)
-    let measureWidth: Float = preserveNoWrap ? .infinity : width
+    let measureWidth: Float =
+      preserveNoWrap || (nowrap && width == minContentOffer) ? .infinity : width
 
     // Fast single-run cached path (covers >99.9% of list row text).
     if runs.count == 1 {
@@ -209,7 +210,7 @@ final class WorkerCoreTextMeasurer {
       }
       let result: ExactSceneMetrics
       // Single-line CTLine fast path when no embedded newline and either nowrap, clamp==1, or fits in width.
-      if !text.contains("\n") {
+      if measureWidth != minContentOffer && !text.contains("\n") {
         let attrStr = CFAttributedStringCreate(
           kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
         let line = CTLineCreateWithAttributedString(attrStr)
@@ -292,6 +293,7 @@ final class WorkerCoreTextMeasurer {
     naturalLH: CGFloat, baseAscender: CGFloat
   ) -> ExactSceneMetrics {
     let framesetter = CTFramesetterCreateWithAttributedString(combined)
+    let width = textLayoutWidth(width, combined)
     let maxW: CGFloat = width.isFinite ? CGFloat(width) : 1_000_000.0
     if clamp == 0 {
       let fit = CTFramesetterSuggestFrameSizeWithConstraints(

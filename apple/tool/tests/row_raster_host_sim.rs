@@ -643,6 +643,7 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         links_swift,
         app_swift_copy,
         root().join("apple/swift/Applier.swift"),
+        root().join("apple/swift/TextBreaks.swift"),
         root().join("apple/swift/ApplierTake.swift"),
         root().join("apple/swift/ApplierApply.swift"),
         root().join("apple/swift/Snapshot.swift"),

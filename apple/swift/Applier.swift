@@ -42,7 +42,8 @@ func measureText(
   }
   let label = UILabel()
   (label.font, label.numberOfLines, label.text) = (font, 0, String(decoding: raw, as: UTF8.self))
-  let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+  let proposed = textLayoutWidth(width, label.attributedText)
+  let m = label.sizeThatFits(CGSize(width: CGFloat(proposed), height: .greatestFiniteMagnitude))
   let h = Float(ceil(m.height))
   output.pointee = ExactSceneMetrics(
     width: Float(ceil(m.width)), height: h, baseline: clampBaseline(font.ascender, height: h))

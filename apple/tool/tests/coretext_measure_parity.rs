@@ -43,7 +43,8 @@ fn extract_swift_function(source: &str, signature: &str) -> String {
 
 fn extract_measure_single_line_coretext(applier_swift: &str) -> String {
     format!(
-        "{}\n\n{}\n\n{}",
+        "{}\n\n{}\n\n{}\n\n{}",
+        include_str!("../../swift/TextBreaks.swift"),
         extract_swift_function(applier_swift, "func clampBaseline("),
         extract_swift_function(applier_swift, "func measureSingleLineCoreText("),
         extract_swift_function(applier_swift, "func measureText("),
@@ -134,6 +135,16 @@ if totalMismatched != 0 {{
 if totalMatched < 2000 {{
   fputs("CTLine fast path hit too few cases: \(totalMatched)\n", stderr)
   exit(3)
+}}
+func plainWidth(_ text: String, _ offer: Float) -> Float {{
+  var metrics = ExactSceneMetrics(width: -1, height: -1, baseline: -1)
+  let bytes = Array(text.utf8)
+  measureText(bytes, bytes.count, 17, offer, &metrics)
+  return metrics.width
+}}
+if plainWidth("The connection failed", -.infinity) != plainWidth("connection", .infinity) {{
+  fputs("Plain text minimum must equal the width of the longest word\n", stderr)
+  exit(6)
 }}
 // Empty text regression: measureText must return (0, 0, 0) for "" so 0 <= baseline <= height.
 for size in sizes {{

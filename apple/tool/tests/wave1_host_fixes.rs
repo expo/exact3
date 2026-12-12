@@ -1059,6 +1059,10 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "-D",
                 "REPORTS",
                 applier_path.to_str().unwrap(),
+                repo_root()
+                    .join("apple/swift/TextBreaks.swift")
+                    .to_str()
+                    .unwrap(),
                 dialogs_path.to_str().unwrap(),
                 modal_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),

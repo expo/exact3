@@ -73,6 +73,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
         links.clone(),
         swift_dir.join("RowRecycle.swift"),
         swift_dir.join("Applier.swift"),
+        swift_dir.join("TextBreaks.swift"),
         swift_dir.join("ApplierTake.swift"),
         swift_dir.join("Reports.swift"),
         swift_dir.join("Hover.swift"),

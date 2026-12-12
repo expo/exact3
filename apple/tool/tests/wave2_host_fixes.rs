@@ -677,7 +677,11 @@ func clampBaseline(_ baseline: CGFloat, height: Float) -> Float {
   return min(max(0, b), height)
 }
 enum SceneTable { case textstyle }
+enum SceneKind: UInt32 { case button, field, select }
+struct ExactSceneNode { var kind: UInt32 }
 final class Snapshot {
+  func parent<T: BinaryInteger>(_ id: T) -> Int64 { -1 }
+  func node<T: BinaryInteger>(_ id: T) -> ExactSceneNode? { nil }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { nil }
   func text(_ id: UInt32) -> String { "" }
 }
@@ -705,7 +709,8 @@ struct TextMeasureMain {
   }
 
   static func measureOne(
-    _ text: String, _ configure: (inout ExactSceneResolvedStyle, inout [UInt8]) -> Void
+    _ text: String, width: Float = .infinity, whiteSpace: SceneKernelWhiteSpace = .normal,
+    _ configure: (inout ExactSceneResolvedStyle, inout [UInt8]) -> Void
   ) -> ExactSceneMetrics {
     var arena = Array(text.utf8)
     var style = ExactSceneResolvedStyle()
@@ -715,9 +720,10 @@ struct TextMeasureMain {
     var run = ExactSceneMeasureRun(style: style, text_offset: 0, text_count: UInt32(text.utf8.count))
     var p = ExactSceneMeasureParagraph()
     p.strut = style
+    p.whitespace = whiteSpace.rawValue
     var out = ExactSceneMetrics()
     arena.withUnsafeBufferPointer { buf in
-      measureStyledText(&run, 1, &p, buf.baseAddress, buf.count, .infinity, &out)
+      measureStyledText(&run, 1, &p, buf.baseAddress, buf.count, width, &out)
     }
     return out
   }
@@ -817,6 +823,38 @@ struct TextMeasureMain {
       "plain tabular-nums ASCII fast path must match NSString width: got=\(tabMetrics.width) ref=\(refWidth)"
     )
 
+    func width(_ text: String, _ offer: Float = .infinity, _ white: SceneKernelWhiteSpace = .normal) -> Float {
+      measureOne(text, width: offer, whiteSpace: white) { _, _ in }.width
+    }
+    let message = "The connection failed"
+    let natural = width(message)
+    let minimum = width(message, -.infinity)
+    check(minimum == width("connection") && minimum < natural,
+      "Expected the widest unbreakable segment, got \(minimum) for a \(natural) pt message")
+    check(width(message, 0) == natural && width(message) == natural,
+      "A min-content query must leave the natural and definite zero measurements intact")
+    for white in [SceneKernelWhiteSpace.nowrap, .pre] {
+      check(width(message, -.infinity, white) == natural, "Unexpected wrap in \(white)")
+    }
+    let joined = "connection\u{a0}failed"
+    check(width(joined, -.infinity) == width(joined), "Unexpected break at a nonbreaking space")
+    check(width("東京", -.infinity) == max(width("東"), width("京")), "Missing CJK line break")
+
+    // A change of style inside a word must preserve the word as one line fragment.
+    func styled(_ suffix: String, _ offer: Float) -> Float {
+      let bytes = Array(("connection" + suffix).utf8)
+      let runs = [
+        ExactSceneMeasureRun(text_count: 3),
+        ExactSceneMeasureRun(style: ExactSceneResolvedStyle(size: 26), text_offset: 3,
+          text_count: UInt32(bytes.count - 3)),
+      ]
+      var paragraph = ExactSceneMeasureParagraph()
+      var out = ExactSceneMetrics()
+      measureStyledText(runs, runs.count, &paragraph, bytes, bytes.count, offer, &out)
+      return out.width
+    }
+    check(styled(" failed", -.infinity) == styled("", .infinity), "Style boundary split a word")
+
     print("TEXT_MEASUREMENT_FULL_TYPOGRAPHY_PASSED")
     exit(0)
   }
@@ -831,6 +869,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
     let ts_src = fs::read_to_string(repo_root().join("apple/swift/TextStyle.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
+    let breaks = repo_root().join("apple/swift/TextBreaks.swift");
     let tm_path = tmp.path().join("TextMeasurement.swift");
     let tmt_path = tmp.path().join("TextMeasureTypography.swift");
     let typo_path = tmp.path().join("Typography.swift");
@@ -845,7 +884,14 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     fs::write(&harness_path, TEXT_MEASURE_HARNESS).unwrap();
     let defines = ["TYPOGRAPHY"];
     compile_swift(
-        &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
+        &[
+            &breaks,
+            &tm_path,
+            &tmt_path,
+            &typo_path,
+            &ts_path,
+            &harness_path,
+        ],
         &defines,
         &bin,
     );
@@ -867,6 +913,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     fs::write(&seeded_tm_path, &seeded_tm).unwrap();
     compile_swift(
         &[
+            &breaks,
             &seeded_tm_path,
             &tmt_path,
             &typo_path,
@@ -894,8 +941,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
         "W1 seeded TextMeasurement dropping family/stretch/variations MUST fail"
     );
 
-    // Also verify TextMeasurement.swift compiles cleanly against TextMeasureLabel.swift
-    // (the non-TYPOGRAPHY build configuration used by apps without typography rows).
+    // Exercise the label path used by apps without typography rows.
     let tml_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureLabel.swift")).unwrap();
     let tml_path = tmp.path().join("TextMeasureLabel.swift");
@@ -938,14 +984,32 @@ final class SessionView: UIView {
 func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
 func clampBaseline(_ baseline: CGFloat, height: Float) -> Float { Float(baseline) }
 func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float) -> ExactSceneMetrics? { nil }
-@main struct LabelMain { static func main() {} }
+@main struct LabelMain {
+  static func main() {
+    func width(_ text: String, _ offer: Float) -> Float {
+      let bytes = Array(text.utf8)
+      var run = ExactSceneMeasureRun(text_count: UInt32(bytes.count))
+      var paragraph = ExactSceneMeasureParagraph()
+      var out = ExactSceneMetrics()
+      measureStyledText(&run, 1, &paragraph, bytes, bytes.count, offer, &out)
+      return out.width
+    }
+    precondition(width("The connection failed", -.infinity) == width("connection", .infinity))
+  }
+}
 "#,
     )
     .unwrap();
     compile_swift(
-        &[&tm_path, &tml_path, &ts_path, &label_harness_path],
+        &[&breaks, &tm_path, &tml_path, &ts_path, &label_harness_path],
         &[],
         &label_bin,
+    );
+    let labels = run_on_sim(&sim, &label_bin);
+    assert!(
+        labels.status.success(),
+        "Label sizing failed: {}",
+        String::from_utf8_lossy(&labels.stderr)
     );
 }
 

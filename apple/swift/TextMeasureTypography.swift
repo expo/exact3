@@ -64,7 +64,10 @@ final class TextMeasurementResources {
     #endif
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
-    if runs.count == 1 && runs[0].style.spacing == 0 && !rtl {
+    let white = SceneKernelWhiteSpace(rawValue: p.whitespace)!
+    let offer: Float =
+      width == minContentOffer && (white == .nowrap || white == .pre) ? .infinity : width
+    if offer != minContentOffer && runs.count == 1 && runs[0].style.spacing == 0 && !rtl {
       let run = runs[0]
       let start = Int(run.text_offset)
       let len = Int(run.text_count)
@@ -90,14 +93,14 @@ final class TextMeasurementResources {
         if size == nil {
           let text = measurementText(run, bytes)
           if !text.contains("\n") && !text.contains("\t")
-            && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
+            && isCleanParagraph(text, white)
           {
             size = (text as NSString).size(withAttributes: [.font: font])
           }
         }
         if let s = size,
           (height.map { (s.height / $0).rounded() <= 1 } ?? true)
-            && (!width.isFinite || ceil(s.width) <= CGFloat(width))
+            && (!offer.isFinite || ceil(s.width) <= CGFloat(offer))
         {
           let base =
             font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
@@ -132,6 +135,7 @@ final class TextMeasurementResources {
       ? buildRun(runs[0])
       : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
     let final = paragraphText(content, p.whitespace)
+    let width = textLayoutWidth(offer, final)
     if settings.0 == 0 && settings.1 == .byWordWrapping && runs.count == 1
       && runs[0].style.spacing == 0 && !rtl
     {

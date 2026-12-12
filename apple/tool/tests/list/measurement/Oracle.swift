@@ -42,6 +42,7 @@ func referenceStyledText(
     let label = UILabel()
     label.numberOfLines = Int(paragraph.pointee.clamp)
     label.attributedText = content
+    let width = textLayoutWidth(width, content)
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
     let h = Float(ceil(measured.height))
@@ -113,7 +114,12 @@ func referenceStyledText(
             p.direction == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .leftToRight)))
       label.font = font
     }
-    label.attributedText = paragraphText(content, p.whitespace)
+    let final = paragraphText(content, p.whitespace)
+    label.attributedText = final
+    let white = SceneKernelWhiteSpace(rawValue: p.whitespace)!
+    let offer: Float =
+      width == minContentOffer && (white == .nowrap || white == .pre) ? .infinity : width
+    let width = textLayoutWidth(offer, final)
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
     let mh = Float(measured.height)

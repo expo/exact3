@@ -9,7 +9,7 @@ use alloc::{
 use exact_core_engine::HostInputs;
 use exact_core_plan::StyleColumn as Column;
 use exact_engine_api::{Metrics, Platform, Viewport};
-use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+use exact_scene::text::{Measurement, StyledPlatform};
 
 /// The links the tool generated for this product's plan, or dynamic core links
 /// when building the stampable `dev-device` host (LLP 1242 D2.2) or world/non-product builds.
@@ -58,11 +58,7 @@ impl StyledPlatform for Plain {
             .iter()
             .map(|run| AsRef::<str>::as_ref(&run.text))
             .collect();
-        let width = match request.width {
-            AxisOffer::Definite(width) => width,
-            AxisOffer::MinContent => 0.,
-            AxisOffer::MaxContent => f32::INFINITY,
-        };
+        let width = crate::measurement_width(request.width);
         self.0
             .measure(&text, request.runs[0].style.font_size, width)
     }

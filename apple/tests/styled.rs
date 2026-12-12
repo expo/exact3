@@ -27,7 +27,7 @@ unsafe extern "C" fn capture(
         && runs[1].style.line_height_set == 1
         && runs[1].style.line_height == 35.
         && (*paragraph).strut.size == 17.
-        && width == 0.;
+        && width == f32::NEG_INFINITY;
     *out = Metrics {
         width: if good { 93. } else { f32::NAN },
         height: 34.,

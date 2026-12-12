@@ -72,11 +72,7 @@ impl StyledPlatform for PlatformStyledMeasure {
             trim: p.text_box_trim as u32,
             edge: p.text_box_edge as u32,
         };
-        let width = match r.width {
-            exact_scene::text::AxisOffer::Definite(w) => w,
-            exact_scene::text::AxisOffer::MinContent => 0.,
-            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
-        };
+        let width = crate::measurement_width(r.width);
         #[cfg(exact_apple_canvas)]
         let width = if r.width == exact_scene::text::AxisOffer::MinContent {
             let mut unwrapped = paragraph;

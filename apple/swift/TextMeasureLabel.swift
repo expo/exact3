@@ -47,6 +47,7 @@ final class TextMeasurementResources {
         NSAttributedString(
           string: measurementText(run, bytes), attributes: [.font: font, .paragraphStyle: style]))
     }
+    let width = textLayoutWidth(width, content)
     let sizing = label ?? makeSizingLabel()
     label = sizing
     sizing.numberOfLines = Int(paragraph.clamp)

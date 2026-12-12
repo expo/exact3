@@ -70,6 +70,17 @@ impl TurnRetention {
     }
 }
 
+/// Reserve the two infinities for intrinsic offers across the Apple callback ABI.
+/// A definite zero remains distinct from the minimum wrapping width.
+pub fn measurement_width(offer: exact_scene::text::AxisOffer) -> f32 {
+    use exact_scene::text::AxisOffer;
+    match offer {
+        AxisOffer::Definite(width) => width,
+        AxisOffer::MinContent => f32::NEG_INFINITY,
+        AxisOffer::MaxContent => f32::INFINITY,
+    }
+}
+
 pub type Measure = unsafe extern "C" fn(*const u8, usize, f32, f32, *mut Metrics);
 pub struct PlatformMeasure(pub Measure);
 impl Platform for PlatformMeasure {

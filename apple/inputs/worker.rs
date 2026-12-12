@@ -818,11 +818,7 @@ impl StyledPlatform for ContextStyledMeasure {
             trim: p.text_box_trim as u32,
             edge: p.text_box_edge as u32,
         };
-        let width = match r.width {
-            exact_scene::text::AxisOffer::Definite(w) => w,
-            exact_scene::text::AxisOffer::MinContent => 0.,
-            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
-        };
+        let width = exact_apple_session::measurement_width(r.width);
         let mut result = Metrics {
             width: f32::NAN,
             height: f32::NAN,
