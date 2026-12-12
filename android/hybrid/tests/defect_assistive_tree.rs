@@ -85,10 +85,12 @@ fn pick_available_device() -> String {
             online.push(serial.to_owned());
         }
     }
-    assert!(
-        !online.is_empty(),
-        "no online Android device/emulator found (adb devices output: {stdout})"
-    );
+    if online.is_empty() {
+        eprintln!(
+            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
+        );
+        std::process::exit(77);
+    }
     // Prefer a device not currently holding a foreign UiAutomation connection.
     for serial in &online {
         let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
@@ -96,7 +98,10 @@ fn pick_available_device() -> String {
             return serial.clone();
         }
     }
-    online.remove(0)
+    eprintln!(
+        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
+    );
+    std::process::exit(77);
 }
 
 struct TempStage(PathBuf);

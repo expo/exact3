@@ -1,4 +1,4 @@
-check = '''adb devices 2>/dev/null | awk '$2=="device"{found=1} END{exit(found?0:77)}' && cargo test -p exact-android --test defect_assistive_tree -- --ignored --nocapture'''
+check = "cargo test -p exact-android --test defect_assistive_tree -- --ignored --nocapture"
 hourly_seconds = 90.0
 
 unavailable_exit = 77
