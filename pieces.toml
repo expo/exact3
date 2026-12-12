@@ -148,6 +148,8 @@ grow = [
   [8, "Keep the focused element local when specializing the cold patch cursor."],
   [10, "Deliver image errors without linking the playback runtime."],
   [21, "Share focus target resolution and committed command ordering with selectText."],
+  [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
+  [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
 ]
 
 [[piece]]
@@ -407,6 +409,7 @@ grow = [
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
   [5, "Call a launch-observation foreground hook from the only sceneWillEnterForeground, with an empty Links.swift stub when launch marks are off, so launch-mark builds compile."],
   [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
+  [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
 ]
 
 [[piece]]

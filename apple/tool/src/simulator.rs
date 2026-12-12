@@ -394,12 +394,7 @@ impl Simulator {
         let mut simulator = Self::unbooted(session, false)?;
         simulator.create_device()?;
         eprintln!("created {} ({})", simulator.name, simulator.id);
-        simctl(&["boot", &simulator.id])?;
-        // The first boot of an owned device also migrates the fresh disk image.
-        simctl_with_limit(
-            &["bootstatus", &simulator.id, "-b"],
-            Duration::from_secs(240),
-        )?;
+        simulator.boot()?;
         Ok(simulator)
     }
 
@@ -471,7 +466,8 @@ impl Simulator {
 
     fn boot(&self) -> Result<()> {
         simctl(&["boot", &self.id])?;
-        simctl(&["bootstatus", &self.id, "-b"])?;
+        // The first boot of an owned device also migrates the fresh disk image.
+        simctl_with_limit(&["bootstatus", &self.id, "-b"], Duration::from_secs(240))?;
         Ok(())
     }
 
