@@ -159,21 +159,23 @@ struct WorldGamepadsTests {
     // Writable profiles may report zero. Exercise the profile times for a
     // press at 1, a release at 2 and a stick update at 3 before callbacks.
     let clock = WorldGamepads.ButtonClock()
-    let press = clock.record(3)
-    let release = clock.record(2)
+    let queue = DispatchQueue(label: "handoff")
+    let press = clock.record(3, on: queue)
+    let release = clock.record(2, on: queue)
     precondition(press.at == 3 && release.at == 3 && press < release)
-    precondition(clock.record(4).at == 4)
+    precondition(clock.record(2, on: .main).at == 2)
+    precondition(clock.record(4, on: queue).at == 4)
 
     let center = NotificationCenter()
     let a = GCController.withExtendedGamepad()
     let b = GCController.withExtendedGamepad()
-    let queue = DispatchQueue(label: "handoff")
-    a.handlerQueue = queue
-    b.handlerQueue = queue
+    a.handlerQueue = DispatchQueue(label: "original")
     let south = a.extendedGamepad!.buttonA
     south.setValue(1)
     let world = World()
     let input = connect(world, center, [a, b])
+    a.handlerQueue = queue
+    b.handlerQueue = queue
     precondition(world.buttons == [0: [0]])
     queue.suspend()
     b.extendedGamepad!.buttonA.setValue(1)

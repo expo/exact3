@@ -32,7 +32,7 @@ final class WorldGamepads {
   private let center: NotificationCenter
   private var tokens: [NSObjectProtocol] = []
   private var timer: Timer?
-  private let captureLock = NSLock()
+  private let clock = ButtonClock()
   private var pads: [Pad] = []
   private var nextID: UInt32 = 0
   private var needsFocus = false
@@ -87,9 +87,7 @@ final class WorldGamepads {
     guard let profile = controller.extendedGamepad,
       !pads.contains(where: { $0.controller === controller })
     else { return }
-    let sibling = pads.first { $0.controller?.handlerQueue === controller.handlerQueue }
-    let inbox = Buttons(captureLock, sibling?.inbox.clock ?? ButtonClock())
-    pads.append(Pad(controller, profile, nextID, inbox))
+    pads.append(Pad(controller, profile, nextID, Buttons(clock)))
     nextID &+= 1
   }
 
@@ -124,7 +122,7 @@ final class WorldGamepads {
     // A handoff can span two controllers. Take one snapshot without calling
     // GameController or the host while callbacks wait on the lock.
     var changes: [(pad: Pad, edge: Edge)] = []
-    captureLock.withLock {
+    clock.lock.withLock {
       for pad in pads {
         let captured = pad.inbox.pending
         for edge in captured { changes.append((pad, edge)) }
@@ -154,14 +152,17 @@ final class WorldGamepads {
   // handler queue, even when the next profile reports an earlier time.
   typealias Stamp = (at: TimeInterval, order: UInt64)
   final class ButtonClock {
-    private var last: TimeInterval = 0
+    let lock = NSLock()
+    private let last = NSMapTable<DispatchQueue, NSNumber>.weakToStrongObjects()
     private var order: UInt64 = 0
 
-    // Each view protects all of its clocks with its capture lock.
-    func record(_ at: TimeInterval) -> Stamp {
-      last = max(at, last)
+    // Under the same lock as the view’s button queues.
+    func record(_ at: TimeInterval, on queue: DispatchQueue?) -> Stamp {
       order &+= 1
-      return (last, order)
+      guard let queue else { return (at, order) }
+      let time = max(at, last.object(forKey: queue)?.doubleValue ?? 0)
+      last.setObject(NSNumber(value: time), forKey: queue)
+      return (time, order)
     }
   }
 
@@ -180,36 +181,38 @@ final class WorldGamepads {
     final class Source: Sendable {}
     private var sources: [UInt8: Source] = [:]
     let activated = ProcessInfo.processInfo.systemUptime
-    private let lock: NSLock
-    let clock: ButtonClock
+    private let clock: ButtonClock
+    private var last: TimeInterval = 0
     private var accepting = true
     private var held: UInt32 = 0
     private(set) var pending: [Edge] = []
     // Once full, coalesce further changes to the final level of each button.
     private var changed: [(index: UInt8, stamp: Stamp)] = []
 
-    init(_ lock: NSLock, _ clock: ButtonClock) {
-      self.lock = lock
-      self.clock = clock
-    }
+    init(_ clock: ButtonClock) { self.clock = clock }
 
     func listen(_ index: UInt8, to source: Source) {
-      lock.withLock { sources[index] = source }
+      clock.lock.withLock { sources[index] = source }
     }
 
-    func capture(_ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil) {
-      lock.withLock {
+    func capture(
+      _ index: UInt8, down: Bool, at: TimeInterval, from source: Source? = nil,
+      on queue: DispatchQueue? = nil
+    ) {
+      clock.lock.withLock {
         if let source, sources[index] !== source { return }
         let bit = UInt32(1) << index
         guard accepting, at >= activated, down != (held & bit != 0) else { return }
         held ^= bit
+        let stamp = clock.record(max(at, last), on: queue)
+        last = stamp.at
         if pending.count < 64 {
-          append(index, clock.record(at))
+          append(index, stamp)
         } else if let i = changed.firstIndex(where: { $0.index == index }) {
           // A second change returns to the level already in the queue.
           changed.remove(at: i)
         } else {
-          changed.append((index, clock.record(at)))
+          changed.append((index, stamp))
         }
       }
     }
@@ -219,16 +222,16 @@ final class WorldGamepads {
     }
 
     func close(cancel: Bool) {
-      lock.withLock {
+      clock.lock.withLock {
         accepting = false
         if cancel { pending.removeAll() }
       }
     }
 
-    var levels: UInt32 { lock.withLock { held } }
+    var levels: UInt32 { clock.lock.withLock { held } }
 
     func consume() {
-      lock.withLock {
+      clock.lock.withLock {
         pending.removeFirst()
         if accepting && !changed.isEmpty {
           let level = changed.removeFirst()
@@ -360,8 +363,9 @@ final class WorldGamepads {
       { [weak profile] button, value, down in
         let stamp = profile?.lastEventTimestamp ?? 0
         let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
+        let queue = profile?.device?.handlerQueue
         for listener in listeners {
-          listener.inbox?.capture(index, down: down, at: at, from: source)
+          listener.inbox?.capture(index, down: down, at: at, from: source, on: queue)
         }
         previous?(button, value, down)
       }
