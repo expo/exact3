@@ -51,6 +51,40 @@ component App:
         text "Open daily at 12:30" color="light-dark(#18202a, #eaeef2)"
 ```
 
+## Mount a built game
+
+Put the game’s built directory inside the app and declare the name used by the Contract canvas in `app.json`.
+
+```json
+{"web_worlds":{"world":{"dir":"worlds/preview"}}}
+```
+
+The directory must contain the game builder’s `bridge.json`, `embed.mjs` and the files listed in the manifest. The publisher copies those files together under a content address. Changing any listed file changes the import URL. A standalone live page runs the app-local bundle as supplied.
+
+```contract
+type Count = {
+  count: number,
+}
+type Hud = {
+  count: Count,
+}
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  state problem = ""
+  action startupError(reason: string):
+    problem = reason
+  action add:
+    postMessage("add 7", "world")
+  view:
+    column:
+      canvas surface=world(every=1) width=320 height=180 aria-label="Preview" error=startupError:
+        button "Add" press=add
+      text hud.count.count.toString()
+      text problem
+```
+
+This example uses the bridge fixture’s `count` publication and text command. A canvas `message=` action takes one string containing a JSON object with the game’s `topic` and `payload`. The HUD inside the canvas takes input after the first record arrives. Removing the canvas closes its game. Put controls that must work during startup outside the canvas.
+
 ## Routes with parameters
 A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
 

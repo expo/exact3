@@ -172,6 +172,7 @@ grow = [
   [4, "Check the declared list maximum before hydrating a persisted root slot (LLP 1172.013 E2)."],
   [44, "Settle keyed TypeScript resources with the same member lifetime as declared HTTP sources."],
   [54, "Drive mounted web frame tasks from a shared display callback and cancel retired registrations."],
+  [328, "Publish app-local game bundles with their relative imports and bind each canvas to its game mount."],
 ]
 
 [[piece]]
