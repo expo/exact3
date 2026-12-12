@@ -572,6 +572,16 @@ fn cases() -> serde_json::Value {
             .iter()
             .map(|h| format!("{:?}", h.event)),
     );
+    let pointer_rows = include_str!("fixtures/pointer-rows.contract");
+    let (_, result) = build_source(pointer_rows);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    actual.extend(
+        contract::compile(pointer_rows)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
     let media_events = include_str!("fixtures/media-events.contract");
     let media_temp = tempfile::tempdir().unwrap();
     let media_app = media_temp.path().join("app");

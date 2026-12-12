@@ -173,6 +173,7 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `text-box` | Expands to CSS longhands |
 | `-exact-mode` | Forma mode selection |
+| `::placeholder color` | Literal color on the control’s CSS state or part |
 | `outline_color`, `outline_offset`, `outline_width`, `press_background_color`, `press_color`, `press_scale` | No direct style attribute |
 | `-webkit-font-smoothing` | Refused by the CSS projector (-webkit-font-smoothing affects macOS rasterization; this browser comparison cannot qualify it on Linux) |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
@@ -183,7 +184,6 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `vertical-align` | Refused by the CSS projector (inline image and atom paint rows need the paragraph atom projection) |
 | `-exact-drag-timeline`, `-exact-exit-animation`, `-exact-layout-transition`, `-exact-translate-velocity`, `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
 | `animation` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
-| `::placeholder color` | Refused by the CSS projector (needs a ::placeholder rule, not an element declaration) |
 | `position-area` | Refused by the CSS projector (popover placement needs invoker and anchor-positioning browser cases) |
 | `rotate` | Refused by the CSS projector (rotation needs the axis and angle rows combined with a deg unit) |
 | `-exact-fit` | Refused by the CSS projector (text shrinking needs measured font scaling; CSS has no equivalent property) |

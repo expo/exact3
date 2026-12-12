@@ -909,6 +909,9 @@ fn emit_checked(
     if crate::height_drag::target(plan, site) {
         attrs.push_str(" data-exact-height-target");
     }
+    if census.control_paint.contains_key(&(site.0 as usize)) {
+        attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
+    }
     if census.pointer.marks(site.0) {
         attrs.push_str(&format!(" data-exact-pointer=\"{}\"", site.0));
     }
