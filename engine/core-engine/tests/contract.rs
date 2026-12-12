@@ -804,3 +804,79 @@ fn native_button_sizing_follows_the_label_from_open() {
         }
     }
 }
+
+#[test]
+fn viewport_zero_minima_distinguish_a_theme_entry_from_a_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma viewport\n\ntheme\n  box.zero: length = 0px\n",
+    )
+    .unwrap();
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width="box.zero":
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let build = |src: &str| {
+        let plan = contract::compile_path_source(&dir.path().join("app.contract"), src).unwrap();
+        exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
+    };
+    build(&source.replace("box.zero", "0px")).unwrap();
+    let refusal = build(source).err().unwrap();
+    assert!(
+        refusal.contains("layout.positioned-viewport-geometry"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_margin_that_can_move_the_root() {
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 min-height=0:
+      view height=10 margin-top=8
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let plan = contract::compile(source).unwrap();
+    let refusal = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
+        .err()
+        .unwrap();
+    assert!(
+        refusal.contains("layout.positioned-viewport-geometry"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 min-height=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+      text "Box"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let resized = Viewport {
+        width: 481.5,
+        height: 240.25,
+        ..VIEWPORT
+    };
+    for (step, size) in [VIEWPORT, resized, VIEWPORT].into_iter().enumerate() {
+        if step != 0 {
+            assert_eq!(engine.resize(size), Verdict::Accepted);
+        }
+        let (width, height) = (size.width, size.height);
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        assert_eq!((root.node.x, root.node.y), (0., 0.));
+        assert_eq!((root.node.width, root.node.height), (width, height));
+        let child = &scene.item(root.children[0]).unwrap().node;
+        assert_eq!((child.x, child.y), (width - 20., height - 20.));
+        assert_eq!((child.width, child.height), (20., 20.));
+    }
+}
