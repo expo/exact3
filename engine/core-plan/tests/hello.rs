@@ -318,6 +318,19 @@ fn viewport_zero_minima_require_a_full_static_root() {
             .get("layout.positioned-viewport-geometry"),
         Some(&1)
     );
+    let mixed = compile(&format!(
+        r#"component App:
+  view:
+    {root}:
+      view position="absolute" right=0 width=20 height=20
+      view:
+        view position="absolute" right=0 width=20 height=20
+"#
+    ));
+    let admission = admit(&mixed).unwrap();
+    let key = "layout.positioned-viewport-geometry";
+    assert_eq!(admission.used.get(key), Some(&2));
+    assert_eq!(admission.missing.get(key), Some(&1));
 }
 
 #[test]

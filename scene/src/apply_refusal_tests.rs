@@ -67,6 +67,10 @@ fn receipt_publication_refuses_removal_of_an_entry_node_or_outlet() {
     }
 }
 
+fn entry(visit: u64, node: u32, outlet: u32, order: u32, presentation: Presentation) -> Entry {
+    Entry { visit, node, outlet, order, presentation: presentation as u32, ..Entry::default() }
+}
+
 /// Build a richly populated snapshot for Check 2 (refusal leaves no trace):
 /// root 1 -> [2 (outlet), 3 (authored_inert -> 4 (sheet modal)), 5 (covered), 6 (top)]
 /// with all side tables populated, `authored_inert > 0`, `covered` non-empty, `modals` non-empty.
@@ -83,17 +87,9 @@ fn populated_snapshot_for_refusals() -> Snapshot {
     for id in 1u32..=6 {
         populate_all_sides_for_node(&mut sides, id, 2, None);
     }
-    let entry = |visit, node, outlet, order, presentation| Entry {
-        visit,
-        node,
-        outlet,
-        order,
-        presentation,
-        ..Entry::default()
-    };
-    sides.entries.insert(10, (entry(10, 5, 2, 0, Presentation::Push as u32), "/covered".into()));
-    sides.entries.insert(11, (entry(11, 6, 2, 1, Presentation::Push as u32), "/top".into()));
-    sides.entries.insert(12, (entry(12, 4, 3, 0, Presentation::Sheet as u32), "/sheet".into()));
+    sides.entries.insert(10, (entry(10, 5, 2, 0, Presentation::Push), "/covered".into()));
+    sides.entries.insert(11, (entry(11, 6, 2, 1, Presentation::Push), "/top".into()));
+    sides.entries.insert(12, (entry(12, 4, 3, 0, Presentation::Sheet), "/sheet".into()));
     assert_all_side_tables_populated(&sides);
     let refs: Vec<&Item> = items.iter().collect();
     let rev = encode(delta_header(5, 0, 1), &[1], &refs, &sides, vec![]).unwrap();
@@ -116,20 +112,7 @@ fn valid_mutating_delta() -> Revision {
         6,
         (Paint { node: 6, background_light: 0xffabcdef, ..Paint::default() }, String::new()),
     );
-    sides.entries.insert(
-        11,
-        (
-            Entry {
-                visit: 11,
-                node: 6,
-                outlet: 2,
-                order: 1,
-                presentation: Presentation::Push as u32,
-                ..Entry::default()
-            },
-            "/top-mutated".into(),
-        ),
-    );
+    sides.entries.insert(11, (entry(11, 6, 2, 1, Presentation::Push), "/top-mutated".into()));
     let item6 = node_item(6, 1, 12.0, flag::PRESSABLE | flag::AUTHOREDINERT, vec![]);
     encode(
         delta_header(6, 5, 0),
@@ -320,6 +303,10 @@ fn every_refusal_after_decoding_leaves_snapshot_untouched() {
         ("E19_listed_twice", "is listed more than once", {
             let p2 = node_item(2, 1, 0.0, 0, vec![5]);
             encode_with_text(0, &[&p2], Sides::default(), vec![], "twice-fail")
+        }),
+        ("E19b_duplicate_sibling", "node 5 is listed more than once", {
+            let root = node_item(1, 1, 0., 0, vec![5, 2, 3, 6, 5]);
+            encode_with_text(0, &[&root], Sides::default(), vec![], "sibling-fail")
         }),
         ("E20_listed_missing_node", "is listed but has no record", {
             let p2 = node_item(2, 1, 0.0, 0, vec![999]);
