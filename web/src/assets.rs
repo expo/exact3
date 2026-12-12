@@ -124,25 +124,6 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-/// Build a view of `cache` keyed by `published_path` for `output::publish_recorded` /
-/// `output::check_document_assets`, avoiding key mismatches between authored and published paths.
-pub(crate) fn by_published_path(cache: &Cache) -> Cache {
-    cache
-        .values()
-        .map(|fp| (fp.published_path.clone(), fp.clone()))
-        .collect()
-}
-
-/// Sync updated `Emitted` hard-link metadata from a `published_path`-keyed map back to the
-/// authored-path incremental cache.
-pub(crate) fn sync_published_back(authored: &mut Cache, published: &Cache) {
-    for fp in authored.values_mut() {
-        if let Some(updated) = published.get(&fp.published_path) {
-            fp.emitted = updated.emitted.clone();
-        }
-    }
-}
-
 fn local_asset_literal(s: &str) -> bool {
     if s.starts_with("//") {
         return false;
@@ -212,38 +193,18 @@ fn push_field_path(mut path: Vec<u16>, field_idx: u16) -> Vec<u16> {
 }
 
 impl AssetFlow {
-    fn extend_from(&mut self, other: &Self) -> bool {
-        let mut changed = false;
-        if other.url_suffix && !self.url_suffix {
-            self.url_suffix = true;
-            changed = true;
-        }
-        if other.has_query_or_fragment && !self.has_query_or_fragment {
-            self.has_query_or_fragment = true;
-            changed = true;
-        }
-        for s in &other.strings {
-            changed |= self.strings.insert(s.clone());
-        }
+    fn extend_from(&mut self, other: &Self) {
+        self.url_suffix |= other.url_suffix;
+        self.has_query_or_fragment |= other.has_query_or_fragment;
+        self.strings.extend(other.strings.iter().cloned());
         for (&idx, field_flow) in &other.fields {
-            changed |= self.fields.entry(idx).or_default().extend_from(field_flow);
+            self.fields.entry(idx).or_default().extend_from(field_flow);
         }
-        for p in &other.params {
-            changed |= self.params.insert(p.clone());
-        }
-        for d in &other.derives {
-            changed |= self.derives.insert(d.clone());
-        }
-        for s in &other.slots {
-            changed |= self.slots.insert(s.clone());
-        }
-        for r in &other.resources {
-            changed |= self.resources.insert(r.clone());
-        }
-        for i in &other.items {
-            changed |= self.items.insert(i.clone());
-        }
-        changed
+        self.params.extend(other.params.iter().cloned());
+        self.derives.extend(other.derives.iter().cloned());
+        self.slots.extend(other.slots.iter().cloned());
+        self.resources.extend(other.resources.iter().cloned());
+        self.items.extend(other.items.iter().cloned());
     }
 
     /// Flatten all field flows into a single `AssetFlow` (used when an unprojected value is
@@ -443,16 +404,13 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
     Some(BodyFlow { returned, stored })
 }
 
-fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) -> bool {
-    let mut changed = false;
+fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) {
     if cur.len() < incoming.len() {
         cur.resize_with(incoming.len(), AssetFlow::default);
-        changed = true;
     }
-    for (c, i) in cur.iter_mut().zip(incoming.iter()) {
-        changed |= c.extend_from(i);
+    for (c, i) in cur.iter_mut().zip(incoming) {
+        c.extend_from(i);
     }
-    changed
 }
 
 fn analyze_flow_range(
@@ -464,67 +422,33 @@ fn analyze_flow_range(
     init_locals: &[AssetFlow],
     stored: &mut BTreeMap<u32, AssetFlow>,
 ) -> AssetFlow {
+    #[cfg(test)]
+    let mut visited = BTreeSet::new();
     if start >= end {
         return AssetFlow::default();
     }
-    // Only retain saved states at explicit jump targets (join points) to avoid quadratic
-    // stack cloning across long straight-line list/record literals.
-    let len = end - start;
-    let mut is_join = vec![false; len];
-    for ins in &insns[start..end] {
-        if matches!(
-            ins.op,
-            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
-        ) {
-            if let Some(&target) = pc_map.get(&(ins.args[0] as usize)) {
-                if target >= start && target < end {
-                    is_join[target - start] = true;
-                }
-            }
-        }
-    }
-    let mut states: Vec<Option<(Vec<AssetFlow>, Vec<AssetFlow>)>> = vec![None; len];
-    let mut worklist: Vec<(usize, Vec<AssetFlow>, Vec<AssetFlow>)> =
-        vec![(start, Vec::new(), init_locals.to_vec())];
+    // Plan jumps only go forward. Visit targets in instruction order so every
+    // predecessor contributes before we run the shared tail, then drop the join.
+    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals.to_vec()))]);
     let mut returned = AssetFlow::default();
-
-    let enqueue_edge = |states: &mut Vec<Option<(Vec<AssetFlow>, Vec<AssetFlow>)>>,
-                        worklist: &mut Vec<(usize, Vec<AssetFlow>, Vec<AssetFlow>)>,
-                        returned: &mut AssetFlow,
-                        target: usize,
-                        in_stack: Vec<AssetFlow>,
-                        in_locals: Vec<AssetFlow>| {
-        if target == end {
-            if let Some(top) = in_stack.last() {
-                returned.extend_from(top);
-            }
-            return;
-        }
-        if target < start || target > end {
-            return;
-        }
-        if !is_join[target - start] {
-            worklist.push((target, in_stack, in_locals));
-            return;
-        }
-        let slot = &mut states[target - start];
-        match slot {
-            None => {
-                *slot = Some((in_stack.clone(), in_locals.clone()));
-                worklist.push((target, in_stack, in_locals));
-            }
-            Some((cur_stack, cur_locals)) => {
-                let changed =
-                    join_flow_vec(cur_stack, &in_stack) | join_flow_vec(cur_locals, &in_locals);
-                if changed {
-                    worklist.push((target, cur_stack.clone(), cur_locals.clone()));
-                }
-            }
-        }
-    };
-
-    while let Some((mut idx, mut stack, mut locals)) = worklist.pop() {
+    while let Some((mut idx, (mut stack, mut locals))) = pending.pop_first() {
         while idx < end {
+            let mut enqueue = |target, stack: Vec<AssetFlow>, locals: Vec<AssetFlow>| {
+                if target == end {
+                    if let Some(top) = stack.last() {
+                        returned.extend_from(top);
+                    }
+                } else if target < end {
+                    if let Some((old_stack, old_locals)) = pending.get_mut(&target) {
+                        join_flow_vec(old_stack, &stack);
+                        join_flow_vec(old_locals, &locals);
+                    } else {
+                        pending.insert(target, (stack, locals));
+                    }
+                }
+            };
+            #[cfg(test)]
+            assert!(visited.insert(idx), "revisited asset instruction {idx}");
             let ins = insns[idx];
             let a0 = ins.args[0];
             let mut next_idx = Some(idx + 1);
@@ -633,15 +557,9 @@ fn analyze_flow_range(
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
                     let mut lhs = stack.pop().unwrap_or_default();
-                    if lhs.has_query_or_fragment {
-                        // Already past `?` or `#` on a local asset (e.g. `${path}?v=${ver}` or
-                        // `assets/hero.svg?v=${ver}`): keep lhs unchanged across further suffixes.
-                        lhs.url_suffix = false;
-                        stack.push(lhs);
-                    } else if rhs.url_suffix && lhs.has_any_source() {
-                        // `${localAsset}?v=1` or `${localAsset}#frag`: preserve lhs and mark that
-                        // its pathname is now fixed before `?`/`#`.
-                        lhs.url_suffix = false;
+                    // A joined value can be both a suffix on one branch and a
+                    // complete asset URL on another. Keep both possibilities.
+                    if lhs.has_query_or_fragment || (rhs.url_suffix && lhs.has_any_source()) {
                         lhs.has_query_or_fragment = true;
                         stack.push(lhs);
                     } else if lhs.url_suffix {
@@ -708,38 +626,15 @@ fn analyze_flow_range(
                 }
                 Opcode::Jump => {
                     let target = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
-                    enqueue_edge(
-                        &mut states,
-                        &mut worklist,
-                        &mut returned,
-                        target,
-                        stack,
-                        locals,
-                    );
+                    enqueue(target, stack, locals);
                     break;
                 }
-                Opcode::JumpIfFalse => {
-                    stack.pop();
+                Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    if ins.op == Opcode::JumpIfFalse {
+                        stack.pop();
+                    }
                     let target = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
-                    enqueue_edge(
-                        &mut states,
-                        &mut worklist,
-                        &mut returned,
-                        target,
-                        stack.clone(),
-                        locals.clone(),
-                    );
-                }
-                Opcode::JumpIfNone => {
-                    let target = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
-                    enqueue_edge(
-                        &mut states,
-                        &mut worklist,
-                        &mut returned,
-                        target,
-                        stack.clone(),
-                        locals.clone(),
-                    );
+                    enqueue(target, stack.clone(), locals.clone());
                 }
                 Opcode::Map | Opcode::Filter => {
                     let list_flow = stack.pop().unwrap_or_default();
@@ -808,18 +703,11 @@ fn analyze_flow_range(
                     }
                     break;
                 }
-                Some(next) if is_join[next - start] => {
-                    enqueue_edge(
-                        &mut states,
-                        &mut worklist,
-                        &mut returned,
-                        next,
-                        stack,
-                        locals,
-                    );
-                    break;
-                }
                 Some(next) => {
+                    if let Some((other_stack, other_locals)) = pending.remove(&next) {
+                        join_flow_vec(&mut stack, &other_stack);
+                        join_flow_vec(&mut locals, &other_locals);
+                    }
                     idx = next;
                 }
             }
@@ -1351,4 +1239,32 @@ pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, 
         return format!("/{published}{suffix}").into();
     }
     url(source)
+}
+
+#[test]
+fn conditional_photos_visit_each_instruction_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  state dark = false
+  state v = 1
+  derive photos = [
+    dark ? "assets/a" : "assets/b",
+    `assets/c${`${(dark ? "?v=" : "assets/b?v=")}${v}`}`,
+    `assets/d${`${(dark ? "assets/a?v=" : "?v=")}${v}`}`
+  ]
+  view:
+    column:
+      for photo in photos key=photo:
+        image photo alt=photo width=40 height=40
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let flow = analyze_flow(&plan, plan.derives[0].body).unwrap();
+    assert_eq!(
+        flow.returned.strings,
+        ["assets/a", "assets/b", "assets/c", "assets/d"]
+            .map(String::from)
+            .into()
+    );
 }

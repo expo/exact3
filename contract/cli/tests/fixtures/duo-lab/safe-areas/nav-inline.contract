@@ -1,0 +1,22 @@
+use Expect, ContentRoot, Route, BoxGeometry, frameTop, safe from "./readouts.contract"
+
+// `nav-inline` (LLP 1123 C7, C12): a route under UIKit's navigation bar with an inline title. Its header is lifted into
+// the bar, so it is `display: none` and takes no space (D3), and the content root starts below the bar while the
+// route's background reaches under it. The first box in the root starts at the root's top and observes no safe area.
+// `nav-large` pushes the same route (C9), so `name` prefixes its ids.
+component NavInlineScreen
+  props
+    routeKey: string
+    name: string
+  resource first = exactGeometry(`${name}-first`) as shape BoxGeometry
+  resource root = exactGeometry(`${name}-root`) as shape BoxGeometry
+  view
+    column navigationKey=routeKey id=`${name}-root` class=Route background-color="-exact-grouped-background" testId=`${name}-root`
+      header testId=`${name}-header`
+        text "Inline title" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId=`${name}-scroll`
+        column id=`${name}-first` padding=16 testId=`${name}-first`
+          text "The bar holds this route's inline title. The header that made it is lifted into the bar, so it takes no space here, and the route's grouped background fills under the bar."
+          ContentRoot(id=`${name}-root`, name=name)
+          Expect(id=`${name}-first-top`, says="The first box starts at the root's top: the lifted header takes no space", got=frameTop(first), want=frameTop(root))
+          Expect(id=`${name}-first-observes`, says="It lies in the content root, so it observes no safe area at the top", got=safe(first, "top"), want=some(0))

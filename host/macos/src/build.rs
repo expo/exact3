@@ -188,7 +188,17 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     }
     config.validate()?;
 
-    let (plan, plan_bytes, origin_envelope) = compile_app_or_origin(&app_dir)?;
+    let compiled = compile_app_or_origin(&app_dir)?;
+    build_compiled(&app_dir, config, options, compiled, None)
+}
+
+fn build_compiled(
+    app_dir: &Path,
+    config: MacosAppConfig,
+    options: &MacosBuildOptions,
+    (plan, plan_bytes, origin_envelope): (Plan, Vec<u8>, Option<Vec<u8>>),
+    generation: Option<u64>,
+) -> Result<MacosProduct, String> {
     let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
     let mut selected = select_for_plan(&plan, &config, options.release);
     if origin_envelope.is_some() {
@@ -216,7 +226,7 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         None
     };
 
-    let out_dir = options
+    let mut out_dir = options
         .out_dir
         .clone()
         .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
@@ -226,12 +236,16 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
                 .into(),
         );
     }
+    // Only the bundle is disposable. Keep Cargo and Swift caches across reloads.
     let work_dir = out_dir.join("work");
+    if let Some(id) = generation {
+        out_dir = out_dir.join(format!("app-gen-{id}"));
+    }
     fs::create_dir_all(&work_dir).map_err(|e| format!("create {}: {e}", work_dir.display()))?;
 
     let world_build = if !selected.origin {
         build_target_world_archive_with_options(
-            &app_dir,
+            app_dir,
             macos_target_triple(),
             &work_dir,
             options.release,
@@ -870,32 +884,22 @@ pub fn build_or_stamp_dev_host_generation(
         );
     }
     let config = MacosAppConfig::load(&app_dir)?;
-    let (plan, plan_bytes, origin_envelope) = compile_app_or_origin(&app_dir)?;
-    let plan_digest = sha256_hex(origin_envelope.as_deref().unwrap_or(&plan_bytes));
-    let needs_tier2 = selection::needs_tier2_text(&plan);
+    let compiled = compile_app_or_origin(&app_dir)?;
+    // Tier-2 text, Origin and Metal worlds require a per-app host (LLP 1258.002 D2).
+    let (plan, _, origin_envelope) = &compiled;
+    let needs_tier2 = selection::needs_tier2_text(plan);
     let has_worlds = app_has_worlds(&app_dir)?;
-
-    // Tier-2 inline text, Origin collections, and Metal `worlds` require capabilities not linked
-    // into the shared dynamic dev archive; fall back to an isolated per-app dev build (`LLP 1258.002` D2).
     if needs_tier2 || origin_envelope.is_some() || has_worlds {
-        let fallback_out = match generation {
-            Some(gen_id) => cache_dir.join(format!("app-gen-{gen_id}")),
-            None => cache_dir.to_path_buf(),
+        config.validate()?;
+        let options = MacosBuildOptions {
+            out_dir: Some(cache_dir.to_path_buf()),
+            ..Default::default()
         };
-        return build_app(
-            &app_dir,
-            &MacosBuildOptions {
-                release: false,
-                unsigned: false,
-                out_dir: Some(fallback_out),
-                bundle_id_override: None,
-                version_override: None,
-                build_number_override: None,
-                signing_identity: None,
-            },
-        );
+        return build_compiled(&app_dir, config, &options, compiled, generation);
     }
 
+    let (plan, plan_bytes, _) = compiled;
+    let plan_digest = sha256_hex(&plan_bytes);
     fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let ws = root();
     let swift_dir = ws.join("host/macos/swift");

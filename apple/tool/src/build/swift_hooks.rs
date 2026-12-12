@@ -7,7 +7,7 @@ pub(super) use row_raster::{
 };
 #[path = "window_hooks.rs"]
 mod window_hooks;
-pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
+pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts, owner_policy};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
 pub const IBEX_CARRIER_C_HEADER: &str = "\
@@ -302,6 +302,7 @@ pub(super) struct SwiftHooks {
     pub scroll_touch: bool,
     pub viewport: bool,
     pub fold_env: bool,
+    pub owner: window_hooks::OwnerPolicy,
     pub clock: bool,
     pub alerts: bool,
     pub captured_shown: bool,
@@ -388,6 +389,7 @@ pub(super) fn launch_hooks(
         };
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
         let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
+        out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
         out += if origin_observation {
             "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n"
         } else {
@@ -1045,15 +1047,7 @@ impl SwiftHooks {
             );
         }
         if self.native_views {
-            out.push_str(
-                "@MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
-                 @MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
-                 @MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
-                 @MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
-                 @MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeView(child) }\n\
-                 @MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
-                 @MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeView(child) }\n",
-            );
+            out.push_str(super::native_views::NATIVE_VIEW_HOOKS);
         }
         if self.material {
             out.push_str(
@@ -1162,12 +1156,7 @@ impl SwiftHooks {
         if let Some(hooks) = &self.auth {
             out.push_str(hooks);
         }
-        if self.window_host && self.modal_sheets {
-            out.push_str(
-                "@MainActor @inline(__always) func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) { if let c = content as? SceneContent { view.sceneContentDidLayout(c) } }\n\
-                 @MainActor @inline(__always) func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n",
-            );
-        }
+        window_hooks::emit_owner_hooks(out, self);
         if self.ibex_carrier {
             out.push_str(
                 "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\

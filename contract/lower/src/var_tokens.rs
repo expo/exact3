@@ -708,9 +708,11 @@ fn text(
 /// Whether `name` (after its `--`) is a custom property the host sets.
 fn host_property(name: &str) -> bool {
     let prefix = exact_kernel_style::style::env::LOCAL_PREFIX.trim_start_matches('-');
-    name.strip_prefix(prefix)
-        .and_then(exact_kernel_style::style::Edge::from_name)
-        .is_some()
+    name == exact_kernel_style::style::env::KEYBOARD_BOTTOM.trim_start_matches('-')
+        || name
+            .strip_prefix(prefix)
+            .and_then(exact_kernel_style::style::Edge::from_name)
+            .is_some()
 }
 
 /// Each `var(` in `text` outside a quoted string, in order.
