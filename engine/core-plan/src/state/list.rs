@@ -1004,30 +1004,23 @@ impl List {
         }
         let keys = items.iter().map(|r| Rc::from(r.identity.as_str()));
         index.replace_keys(keys.collect()).map_err(corrupt)?;
-        let old_first = (old_len > 0).then(|| self.row(0).identity.as_str());
-        let old_second = (old_len > 1).then(|| self.row(1).identity.as_str());
-        let start_paged = old_first
-            .and_then(|first| index.position(first))
-            .is_some_and(|first_at| {
-                let new_between = |range: core::ops::Range<usize>| {
-                    let keys: BTreeSet<&str> =
-                        range.map(|at| items[at].identity.as_str()).collect();
-                    !(0..old_len).any(|j| keys.contains(self.row(j).identity.as_str()))
-                };
-                match (first_at, old_second) {
-                    (0, None) => items.len() > 1,
-                    (0, Some(second)) => index
-                        .position(second)
-                        .is_some_and(|q| q > 1 && new_between(1..q)),
-                    (p, _) => new_between(0..p),
-                }
+        let position = |i| index.position(&self.row(i).identity);
+        let new_between = |range: Range<usize>| {
+            !(0..old_len)
+                .filter_map(position)
+                .any(|i| range.contains(&i))
+        };
+        // A new page precedes the first row or follows a header that stays first.
+        let start_paged = old_len > 0
+            && position(0).is_some_and(|first| match first {
+                0 if old_len == 1 => items.len() > 1,
+                0 => position(1).is_some_and(|second| second > 1 && new_between(1..second)),
+                _ => new_between(0..first),
             });
+        let old_last = old_len.checked_sub(1).and_then(position);
         if items.is_empty() || start_paged {
             self.start_armed = true;
         }
-        let old_last = (old_len > 0)
-            .then(|| self.row(old_len - 1))
-            .and_then(|row| index.position(&row.identity));
         if items.is_empty()
             || old_last.is_some_and(|i| i + 1 < items.len() || items.len() > old_len)
         {
