@@ -58,6 +58,34 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    // Horizontal line baselines progress downwards, even when the
+    // container's inline direction runs from bottom to top.
+    pub fn baseline_at_end(&self, c: &Container) -> bool {
+        let reversed = c.main == 1 && vertical(c.writing) && c.writing.direction == Direction::Rtl;
+        (self.align == AlignItems::LastBaseline) ^ reversed
+    }
+
+    pub fn cross_baseline(&self, c: &Container, writing: Writing, lines: Baselines) -> U {
+        let b = 1 - c.main;
+        let last = self.align == AlignItems::LastBaseline;
+        let (offset, reversed) = if physical(b, c.writing) == 1 {
+            (
+                lines.horizontal(c.writing.mode, writing.mode, self.natural, last),
+                c.reverse[b],
+            )
+        } else if c.main == 0 {
+            let line = lines.for_alignment(last);
+            (line.unwrap_or(self.natural), c.flex_reverse[b])
+        } else {
+            (ZERO, c.reverse[b])
+        };
+        if reversed {
+            self.natural - offset
+        } else {
+            offset
+        }
+    }
+
     #[inline(never)]
     pub fn new(
         node: NodeKey,

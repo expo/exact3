@@ -386,16 +386,29 @@ impl GridFrame {
                 .area(self.range(item, axis));
             (offset + i64::from(parent.start[axis].raw()), width)
         });
-        ItemGeometry::new(
+        let child = ctx.tree.style(item.node);
+        let calc = ctx.tree.calc_table();
+        let mut geometry = ItemGeometry::new(
             (parent, ctx.tree.style(ctx.node)),
-            (
-                ctx.tree.style(item.node),
-                ctx.tree.has_measured_leaf(item.node),
-            ),
+            (child, ctx.tree.has_measured_leaf(item.node)),
             areas,
             measure,
-            ctx.tree.calc_table(),
-        )
+            calc,
+        )?;
+        // CSS Grid 2 §11.5. A percentage inline size that depends on
+        // the intrinsic track it would grow uses fallback alignment.
+        if !measure && child.writing.mode.is_vertical() && child.size[0].reads_basis(calc) {
+            let axis = usize::from(!parent.writing.mode.is_vertical());
+            let tracks = self.axes[axis].as_ref().unwrap();
+            if tracks.contribution_need(&self.range(item, axis)) != sizing::ContributionNeed::None {
+                geometry.align[axis] = match geometry.align[axis] {
+                    AlignSelf::Baseline => AlignSelf::Start,
+                    AlignSelf::LastBaseline => AlignSelf::End,
+                    other => other,
+                };
+            }
+        }
+        Ok(geometry)
     }
 
     #[inline(never)]
@@ -647,68 +660,37 @@ impl GridFrame {
             ),
         );
         let margins = margin[axis][0] + margin[axis][1];
-        let (min_content, mut max_content) =
-            match answer {
-                FrameAnswer::Intrinsic(sizes) => (sizes.min_content, sizes.max_content),
-                FrameAnswer::Layout(id) => {
-                    let (proof, f_size, f_baselines, can_reuse) = ctx.arena.with(id, |fragment| {
-                        (
-                            fragment.proof,
-                            fragment.size,
-                            fragment.baselines,
-                            fragment.proof != HeightProof::Unproved
-                                && fragment.out_of_flow.is_empty()
-                                && (fragment.scroll.is_none() || non_scrolling_overflow(style)),
-                        )
+        let (min_content, mut max_content, measured_baseline) = match answer {
+            FrameAnswer::Intrinsic(sizes) => (sizes.min_content, sizes.max_content, None),
+            FrameAnswer::Layout(id) => {
+                let (proof, f_size, f_baselines, can_reuse) = ctx.arena.with(id, |fragment| {
+                    (
+                        fragment.proof,
+                        fragment.size,
+                        fragment.baselines,
+                        fragment.proof != HeightProof::Unproved
+                            && fragment.out_of_flow.is_empty()
+                            && (fragment.scroll.is_none() || non_scrolling_overflow(style)),
+                    )
+                });
+                self.measured_block &= proof != HeightProof::Unproved;
+                if let Some(spec) = saved_spec.filter(|_| can_reuse) {
+                    if self.row_measured.is_empty() {
+                        let count = self.placement.as_ref().unwrap().items.len();
+                        self.row_measured.resize_with(count, || None);
+                    }
+                    ctx.arena.retain(id);
+                    self.row_measured[index] = Some(RowMeasured {
+                        id,
+                        space: spec.space,
+                        exact_only: spec.exact_only,
+                        fit_offer: spec.fit_offer,
                     });
-                    self.measured_block &= proof != HeightProof::Unproved;
-                    if let Some(spec) = saved_spec.filter(|_| can_reuse) {
-                        if self.row_measured.is_empty() {
-                            let count = self.placement.as_ref().unwrap().items.len();
-                            self.row_measured.resize_with(count, || None);
-                        }
-                        ctx.arena.retain(id);
-                        self.row_measured[index] = Some(RowMeasured {
-                            id,
-                            space: spec.space,
-                            exact_only: spec.exact_only,
-                            fit_offer: spec.fit_offer,
-                        });
-                    }
-                    let size = logical_size(parent.writing, f_size)[axis];
-                    let (align, _) = item_alignment(ctx.tree.style(ctx.node), style, axis);
-                    let orthogonal =
-                        parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
-                    if axis == 1
-                        && !orthogonal
-                        && matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
-                    {
-                        let row = self.range(item, axis);
-                        if row.len() == 1
-                            && !logical_sides(
-                                parent.writing,
-                                sides(style.margin.map(|v| {
-                                    LayoutUnit::from_raw(i32::from(v == LengthValue::Auto))
-                                })),
-                            )[1]
-                            .into_iter()
-                            .any(|v| v != LayoutUnit::ZERO)
-                        {
-                            let baseline = if align == AlignSelf::LastBaseline {
-                                f_baselines.last.or(f_baselines.first).unwrap_or(size)
-                            } else {
-                                f_baselines.first.unwrap_or(size)
-                            };
-                            self.axes[axis].as_mut().unwrap().include_baseline(
-                                row.start,
-                                baseline + margin[axis][0],
-                                size - baseline + margin[axis][1],
-                            );
-                        }
-                    }
-                    (size, size)
                 }
-            };
+                let size = logical_size(parent.writing, f_size)[axis];
+                (size, size, Some((size, f_baselines)))
+            }
+        };
         let calc = ctx.tree.calc_table();
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
         if axis == 1 && orthogonal {
@@ -761,6 +743,34 @@ impl GridFrame {
         };
         let min_content = clamp(min_content);
         let max_content = clamp(max_content).max(min_content);
+        let span = self.range(item, axis);
+        if axis == 1 && span.len() == 1 {
+            let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
+            let auto_margin =
+                logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto);
+            if matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline) && !auto_margin {
+                let last = align == AlignSelf::LastBaseline;
+                // Orthogonal items answer an intrinsic inline question, so
+                // their clamped border box supplies the horizontal baseline.
+                let contribution = if orthogonal {
+                    (!parent.writing.mode.is_vertical() && !style.size[0].reads_basis(calc))
+                        .then_some((max_content, max_content))
+                } else {
+                    measured_baseline.map(|(size, lines)| {
+                        let line = lines.for_alignment(last);
+                        (size, line.unwrap_or(size))
+                    })
+                };
+                if let Some((size, baseline)) = contribution {
+                    self.axes[axis].as_mut().unwrap().include_baseline(
+                        span.start,
+                        last,
+                        baseline + margin[axis][0],
+                        size - baseline + margin[axis][1],
+                    );
+                }
+            }
+        }
         let content_minimum = matches!(
             style.overflow[child_axis],
             Overflow::Visible | Overflow::Clip
@@ -787,7 +797,6 @@ impl GridFrame {
             max_content: max_content + margins,
             ..Default::default()
         };
-        let span = self.range(item, axis);
         if axis == 0 && !self.reviewed_columns {
             if self.inline_contributions.capacity() == 0 {
                 self.inline_contributions =
@@ -955,40 +964,15 @@ impl GridFrame {
         already_retained: bool,
     ) {
         let parent = self.geometry.as_ref().unwrap();
-        let style = ctx.tree.style(self.item(index).node);
-        let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
         let item = self.item(index);
-        for axis in 0..2 {
-            let aligns_on_axis = (axis == 1) != orthogonal;
-            if !aligns_on_axis
-                || !matches!(
-                    geometry.align[axis],
-                    AlignSelf::Baseline | AlignSelf::LastBaseline
-                )
-                || !geometry.margin[axis].iter().all(Option::is_some)
-            {
+        let (size, lines) = ctx
+            .arena
+            .with(id, |f| (logical_size(parent.writing, f.size), f.baselines));
+        for (axis, sz) in size.into_iter().enumerate() {
+            let Some((b, use_end)) = geometry.baseline(parent.writing, axis, sz, lines) else {
                 continue;
-            }
-            let track = self.range(item, axis);
-            let physical_axis = axis ^ usize::from(parent.writing.mode.is_vertical());
-            let reversed_axis = parent.writing.reversed_physical_axes()[physical_axis]
-                != style.writing.reversed_physical_axes()[physical_axis];
-            let (sz, first_b, last_b) = ctx.arena.with(id, |f| {
-                let sz = logical_size(parent.writing, f.size)[axis];
-                let fb = f.baselines.first.unwrap_or(sz);
-                let lb = f.baselines.last.or(f.baselines.first).unwrap_or(sz);
-                if reversed_axis {
-                    (sz, sz - fb, sz - lb)
-                } else {
-                    (sz, fb, lb)
-                }
-            });
-            let use_end = (geometry.align[axis] == AlignSelf::LastBaseline) ^ reversed_axis;
-            let b = if geometry.align[axis] == AlignSelf::LastBaseline {
-                last_b
-            } else {
-                first_b
             };
+            let track = self.range(item, axis);
             if !use_end {
                 let ascent = i64::from(b.raw())
                     + i64::from(geometry.margin[axis][0].unwrap_or_default().raw());

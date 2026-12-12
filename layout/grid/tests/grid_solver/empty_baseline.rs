@@ -1,4 +1,4 @@
-//! CSS Box Alignment 3 §9.1 synthesized margin-box baselines for empty grid items
+//! CSS Box Alignment 3 §9.1 synthesized border-box baselines for empty grid items
 //! (LLP 1236.001 D1).
 use super::*;
 
@@ -149,4 +149,40 @@ fn seeded_empty_grid_item_baseline_aligns_text_sibling_and_grows_row() {
     assert_eq!(items[1].0, point(50, 37));
     assert_eq!(f.size.height, px(57));
     assert_eq!(f.baselines.first, Some(px(45)));
+}
+
+#[test]
+fn last_baseline_shares_the_orthogonal_border_edge_unless_a_margin_is_auto() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            align_items: AlignItems::LastBaseline,
+            ..source(vec![length(50.); 3], vec![length(100.)])
+        },
+    );
+    let text = tree.insert(
+        Some(root),
+        BoxStyle {
+            size: [LengthValue::Px(20.); 2],
+            ..Default::default()
+        },
+    );
+    tree.set_text(text, "x".into());
+    let mut vertical = BoxStyle {
+        size: [LengthValue::Px(16.); 2],
+        ..Default::default()
+    };
+    vertical.writing.mode = WritingMode::VerticalLr;
+    tree.insert(Some(root), vertical.clone());
+    vertical.margin[0] = LengthValue::Auto;
+    tree.insert(Some(root), vertical);
+
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, empty_aware_registry());
+    let (id, _, _) = run(&mut job, root, 1);
+    let items = geometry(&job, id);
+    // The text baseline is 12px from the end. The auto margin takes the full 84px of free space.
+    assert_eq!(items[0].0.y, px(80));
+    assert_eq!(items[1].0.y, px(72));
+    assert_eq!(items[2].0.y, px(84));
 }

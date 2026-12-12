@@ -695,3 +695,33 @@ fn fixed_container_visits_each_item_once() {
         }
     }
 }
+
+#[test]
+fn horizontal_baseline_export_uses_the_aligned_orthogonal_edge() {
+    let vertical = BoxStyle {
+        display: Display::Block,
+        writing: Writing {
+            mode: WritingMode::VerticalLr,
+            ..Default::default()
+        },
+        ..item(20.)
+    };
+    let (tree, root) = flat(
+        BoxStyle {
+            align_items: AlignItems::Baseline,
+            ..container()
+        },
+        &[vertical],
+    );
+    let (result, _) = observe(
+        tree,
+        root,
+        registry(),
+        Solver::Flex,
+        ConstraintSpace::default(),
+    );
+    let row = &result.fragments[result.root.0 as usize];
+    let bottom = children(&result)[0].1.height;
+    assert_eq!(row.baselines.first, Some(bottom));
+    assert_eq!(row.baselines.last, Some(bottom));
+}

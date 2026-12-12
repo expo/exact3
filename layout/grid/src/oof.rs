@@ -129,28 +129,11 @@ impl GridFrame {
         let column = self.range(item, 0).start;
         let mut offset = core::array::from_fn(|axis| geometry.offset(axis, size[axis]));
         for axis in 0..2 {
-            let aligns_on_axis = (axis == 1) != orthogonal;
-            if !aligns_on_axis
-                || !matches!(
-                    geometry.align[axis],
-                    AlignSelf::Baseline | AlignSelf::LastBaseline
-                )
-                || !geometry.margin[axis].iter().all(Option::is_some)
-            {
+            let Some((b, use_end)) = geometry.baseline(writing, axis, size[axis], f_baselines)
+            else {
                 continue;
-            }
-            let track = self.range(item, axis);
-            let physical_axis = axis ^ usize::from(writing.mode.is_vertical());
-            let reversed_axis = writing.reversed_physical_axes()[physical_axis]
-                != style.writing.reversed_physical_axes()[physical_axis];
-            let sz = size[axis];
-            let raw_b = if geometry.align[axis] == AlignSelf::LastBaseline {
-                f_baselines.last.or(f_baselines.first).unwrap_or(sz)
-            } else {
-                f_baselines.first.unwrap_or(sz)
             };
-            let b = if reversed_axis { sz - raw_b } else { raw_b };
-            let use_end = (geometry.align[axis] == AlignSelf::LastBaseline) ^ reversed_axis;
+            let track = self.range(item, axis);
             if !use_end {
                 if let Some(&shared) = self.baselines.shared[axis].get(&track.start) {
                     offset[axis] = geometry.origin[axis] + shared - i64::from(b.raw());

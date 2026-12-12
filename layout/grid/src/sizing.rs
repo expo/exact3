@@ -196,7 +196,7 @@ pub(crate) struct AxisSizing {
     single_flex_item_slot: Vec<u32>,
     has_spanning_flex: bool,
     baselines: Vec<(usize, LayoutUnit, LayoutUnit)>,
-    baseline_slot: Vec<u32>,
+    baseline_slot: Vec<[u32; 2]>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
@@ -398,11 +398,17 @@ impl AxisSizing {
         }
     }
 
-    pub fn include_baseline(&mut self, row: usize, ascent: LayoutUnit, descent: LayoutUnit) {
+    pub fn include_baseline(
+        &mut self,
+        row: usize,
+        last: bool,
+        ascent: LayoutUnit,
+        descent: LayoutUnit,
+    ) {
         if self.baseline_slot.is_empty() {
-            self.baseline_slot.resize(self.count, u32::MAX);
+            self.baseline_slot.resize(self.count, [u32::MAX; 2]);
         }
-        let slot = &mut self.baseline_slot[row];
+        let slot = &mut self.baseline_slot[row][usize::from(last)];
         if *slot == u32::MAX {
             *slot = self.baselines.len() as u32;
             self.baselines.push((row, ascent, descent));
