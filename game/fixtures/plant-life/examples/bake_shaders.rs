@@ -38,8 +38,7 @@ const CONTRACT_PROBES: &[exact_game_bake::ProbeStep] = &[
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn bake_assets(out: &std::path::Path) {
     use exact_game_asset::model_picture::Encoding;
-    use exact_game_asset::AssetBundle;
-    use exact_game_asset_bake::model_picture::build_dual_family_bundle;
+    use exact_game_asset_bake::model_picture::bake_dual_family;
 
     let described = exact_game_core::authoring::describe::<
         exact_game_plant_life::Drawn,
@@ -93,19 +92,11 @@ fn bake_assets(out: &std::path::Path) {
         }
         std::process::exit(1);
     });
-    let bundle = build_dual_family_bundle(&prepared.baked).unwrap_or_else(|e| {
+    let (decoded, wire) = bake_dual_family(&prepared.baked).unwrap_or_else(|e| {
         eprintln!(
             "plant-life dual-family asset bundle failed: {}: {}",
             e.id, e.message
         );
-        std::process::exit(1);
-    });
-    let wire = bundle.encode().unwrap_or_else(|e| {
-        eprintln!("plant-life asset bundle encode failed: {}", e.code());
-        std::process::exit(1);
-    });
-    let decoded = AssetBundle::decode(&wire).unwrap_or_else(|e| {
-        eprintln!("plant-life asset bundle verify failed: {}", e.code());
         std::process::exit(1);
     });
     if let Some(parent) = out.parent() {

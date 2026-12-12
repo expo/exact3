@@ -157,4 +157,13 @@ fn the_places_of_a_list_of_lists_are_the_outer_lists() {
         panic!("a landing");
     };
     assert_eq!(landing[1], Value::list(vec![Value::Number(2.)]));
+
+    let grown = b"[[7],[8],[1,2],[3,4],[5,6]]";
+    let Some(Value::Record(landing)) = listed(&plan, row, ty, grown, Some(&ask), |_, _| true)
+    else {
+        panic!("a landing")
+    };
+    let numbers = |v: &[f64]| Value::list(v.iter().copied().map(Value::Number).collect());
+    assert_eq!(landing[1], numbers(&[0., 1.]));
+    assert_eq!(landing[4], numbers(&[0., 2., 3.]));
 }

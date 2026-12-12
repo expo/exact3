@@ -78,6 +78,7 @@ admission! {
         ("table.source_params", Metadata),
         ("table.resources", Metadata),
         ("resources.args", Metadata),
+        ("resources.context", Metadata),
         ("resources.gate", Metadata),
         ("resources.placeholder_value", Metadata),
         ("resources.initial", Metadata),

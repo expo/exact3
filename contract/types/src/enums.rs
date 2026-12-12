@@ -11,9 +11,7 @@ pub(super) fn contains(ty: &Ty) -> bool {
     }
 }
 
-/// Check literal membership recursively, retaining declared constraints.
-/// Each child is inferred in its own context: mixed enum/literal lists may
-/// have widened during expression inference without becoming unsafe assignments.
+/// Check an already inferred expression against its declared constraints.
 pub(super) fn accepts_expr(
     want: &Ty,
     expr: &Expr,
@@ -21,7 +19,7 @@ pub(super) fn accepts_expr(
     scope: &Scope,
     shapes: &Shapes,
 ) -> bool {
-    accepts(want, expr, have, scope, shapes, false)
+    accepts(want, expr, Some(have), scope, shapes, false)
 }
 
 pub(super) fn accepts_write(
@@ -31,77 +29,78 @@ pub(super) fn accepts_write(
     scope: &Scope,
     shapes: &Shapes,
 ) -> bool {
-    accepts(want, expr, have, scope, shapes, true)
+    accepts(want, expr, Some(have), scope, shapes, true)
 }
 
 fn accepts(
     want: &Ty,
     expr: &Expr,
-    have: &Ty,
+    have: Option<&Ty>,
     scope: &Scope,
     shapes: &Shapes,
     writer: bool,
 ) -> bool {
-    let child = |want: &Ty, expr: &Expr, scope: &Scope| {
-        infer(expr, scope, shapes)
-            .is_ok_and(|have| accepts(want, expr, &have, scope, shapes, writer))
+    // A compatible inferred type already accounts for every child unless we
+    // need a length proof. Mixed enum/literal lists can widen to strings.
+    let bounded = want.contains_list_maximum();
+    if !bounded && have.is_some_and(|t| checks::can_unify(want, t)) {
+        return true;
+    }
+    let child = |e: &Expr, scope: &Scope| accepts(want, e, None, scope, shapes, writer);
+    let constrained = || bounded || contains(want);
+    let fits = |have: &Ty| match (want, have) {
+        (Ty::BoundedList(item, max), Ty::List(got) | Ty::BoundedList(got, _)) => {
+            checks::can_unify(item, got)
+                && super::list_maximum::fits(*max, expr, have, scope, shapes, writer)
+        }
+        (Ty::BoundedList(..), _) => false,
+        _ => checks::can_unify(want, have),
     };
-    let constrained = || contains(want) || want.contains_list_maximum();
-    match (want, expr) {
-        (Ty::Enum(values), Expr::Str(value, _)) => values.contains(value),
-        (Ty::Option(inner), Expr::Some(value, _)) => child(inner, value, scope),
-        (Ty::BoundedList(_, max), Expr::List(values, _)) if values.len() > *max as usize => false,
-        (Ty::List(inner) | Ty::BoundedList(inner, _), Expr::List(values, _)) => {
-            values.iter().all(|value| {
-                infer(value, scope, shapes)
-                    .is_ok_and(|have| accepts(inner, value, &have, scope, shapes, false))
-            })
-        }
-        (_, Expr::Ternary(_, a, b, _)) if constrained() => {
-            child(want, a, scope) && child(want, b, scope)
-        }
-        (
-            _,
-            Expr::Match {
-                subject,
-                var,
-                some,
-                none,
-                ..
-            },
-        ) if constrained() => {
-            let Ok(Ty::Option(inner)) = infer(subject, scope, shapes) else {
+    match expr {
+        Expr::Ternary(_, a, b, _) if constrained() => child(a, scope) && child(b, scope),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } if constrained() => {
+            let Ok(Ty::Option(t)) = infer(subject, scope, shapes) else {
                 return false;
             };
-            let mut inner_scope = scope.clone();
-            inner_scope.push(vec![(var.clone(), Ref::Local(0), *inner)]);
-            child(want, some, &inner_scope) && child(want, none, scope)
+            let mut inner = scope.clone();
+            inner.push(vec![(var.clone(), Ref::Local(0), *t)]);
+            child(some, &inner) && child(none, scope)
         }
-        (
-            _,
-            Expr::Let {
-                name, value, body, ..
-            },
-        ) if constrained() => {
+        Expr::Let {
+            name, value, body, ..
+        } if constrained() => {
             let Ok(t) = infer(value, scope, shapes) else {
                 return false;
             };
-            let mut inner_scope = scope.clone();
-            inner_scope.push(vec![(name.clone(), Ref::Local(0), t)]);
-            child(want, body, &inner_scope)
+            let mut inner = scope.clone();
+            inner.push(vec![(name.clone(), Ref::Local(0), t)]);
+            child(body, &inner)
         }
-        (Ty::BoundedList(want, max), _) => match have {
-            Ty::List(item) | Ty::BoundedList(item, _) => {
-                checks::can_unify(want, item)
-                    && (super::list_maximum::fits(*max, expr, have, scope, shapes)
-                        || (writer
-                            && super::list_maximum::computed_write(
-                                *max, expr, have, scope, shapes,
-                            )))
+        _ => match (want, expr, have) {
+            (Ty::Enum(values), Expr::Str(value, _), _) => values.contains(value),
+            (Ty::Option(inner), Expr::Some(v, _), _) => {
+                accepts(inner, v, None, scope, shapes, writer)
             }
-            _ => false,
+            (Ty::BoundedList(_, n), Expr::List(xs, _), _) if xs.len() > *n as usize => false,
+            (Ty::List(t) | Ty::BoundedList(t, _), Expr::List(xs, _), _) => {
+                xs.iter().all(|x| accepts(t, x, None, scope, shapes, false))
+            }
+            (_, _, Some(t)) => fits(t),
+            // Inference checked the arguments. Resource status reads take precedence over a fn.
+            (_, Expr::Call(name, args, span), _)
+                if shapes.fns.contains_key(name)
+                    && super::failure::check(name, args, *span, scope, shapes).is_none() =>
+            {
+                fits(&shapes.fns[name].1)
+            }
+            _ => infer(expr, scope, shapes).is_ok_and(|t| fits(&t)),
         },
-        _ => checks::can_unify(want, have),
     }
 }
 
@@ -233,36 +232,22 @@ fn meant(value: &str, members: &[String]) -> String {
 /// The literal in `expr` that `want`'s enum refuses, and the member it
 /// misspells, as a clause to append to a refusal; empty when there is none.
 pub(super) fn rejection(want: &Ty, expr: &Expr) -> String {
-    match rejected(want, expr) {
-        Some((value, members)) => {
-            format!(
-                "; {value:?} is not a declared member{}",
-                meant(value, members)
-            )
-        }
-        None => String::new(),
-    }
+    rejected(want, expr).unwrap_or_default()
 }
 
 /// An assignment diagnostic keeps the rejected literal visible through wrappers.
 pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
     let mut message = format!("`{target}` is `{want}`, cannot assign `{have}`");
     message.push_str(&super::ids::mismatch_hint(want, have));
-    message.push_str(&rejection(want, expr));
+    message.push_str(&literal_error(want, expr));
     if let Ty::BoundedList(_, max) = want {
-        if let Expr::List(values, _) = expr {
-            if values.len() > *max as usize {
-                message.push_str(&format!(
-                    "; list length {} exceeds the declared maximum {max}",
-                    values.len()
-                ));
-            }
-        } else if let Ty::BoundedList(_, have_max) = have {
-            if have_max > max {
-                message.push_str(&format!(
-                    "; cap the result to at most {max} items with `.slice(0, {max})` (or `.prepend(item, {max})` / `.toggle(item, {max})`), or raise the declared bound on `{target}`"
-                ));
-            }
+        if matches!(expr, Expr::List(..)) {
+            return message;
+        }
+        if have.list_maximum().is_some_and(|n| n > *max) {
+            message.push_str(&format!(
+                "; cap the result to at most {max} items with `.slice(0, {max})` (or `.prepend(item, {max})` / `.toggle(item, {max})`), or raise the declared bound on `{target}`"
+            ));
         } else if matches!(have, Ty::List(_)) {
             message.push_str(&format!(
                 "; cap the list to at most {max} items with `.slice(0, {max})` so it fits `{want}`"
@@ -275,33 +260,32 @@ pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) 
 /// A state's initializer that does not fit its declared type, worded as an
 /// assignment's refusal is.
 pub(super) fn initializer_error(state: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
-    let mut message = format!(
-        "state `{state}` is declared `{want}`, and its initializer is `{have}`{}",
-        rejection(want, expr)
-    );
-    if let Ty::BoundedList(_, max) = want {
-        if let Expr::List(values, _) = expr {
-            if values.len() > *max as usize {
-                message.push_str(&format!(
-                    "; list length {} exceeds the declared maximum {max}",
-                    values.len()
-                ));
-            }
-        }
-    }
-    message.push_str(": start it from a value of the declared type, or declare the type it holds");
-    message
+    let hint = literal_error(want, expr);
+    format!("state `{state}` is declared `{want}`, and its initializer is `{have}`{hint}: start it from a value of the declared type, or declare the type it holds")
 }
 
-fn rejected<'a>(want: &'a Ty, expr: &'a Expr) -> Option<(&'a str, &'a [String])> {
+fn literal_error(want: &Ty, expr: &Expr) -> String {
+    let hint = rejection(want, expr);
     match (want, expr) {
-        (Ty::Enum(values), Expr::Str(value, _)) if !values.contains(value) => Some((value, values)),
+        (Ty::BoundedList(_, max), Expr::List(items, _)) if items.len() > *max as usize => {
+            let n = items.len();
+            format!("{hint}; list length {n} exceeds the declared maximum {max}")
+        }
+        _ => hint,
+    }
+}
+
+fn rejected(want: &Ty, expr: &Expr) -> Option<String> {
+    match (want, expr) {
+        (Ty::Enum(values), Expr::Str(value, _)) if !values.contains(value) => Some(format!(
+            "; {value:?} is not a declared member{}",
+            meant(value, values)
+        )),
         (Ty::Option(inner), Expr::Some(value, _)) => rejected(inner, value),
         (Ty::List(inner) | Ty::BoundedList(inner, _), Expr::List(values, _)) => {
             values.iter().find_map(|v| rejected(inner, v))
         }
-        (_, Expr::Ternary(_, a, b, _)) => rejected(want, a).or_else(|| rejected(want, b)),
-        (_, Expr::Match { some, none, .. }) => {
+        (_, Expr::Ternary(_, some, none, _) | Expr::Match { some, none, .. }) => {
             rejected(want, some).or_else(|| rejected(want, none))
         }
         (_, Expr::Let { body, .. }) => rejected(want, body),
