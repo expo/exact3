@@ -434,8 +434,11 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
         "app.contract",
         "use t, Card from \"./ui.contract\"\ncomponent App\n  state t = 0\n  view\n    column\n      Card()\n      text t(\"hi\")\n",
     );
-    let text = plan(&root);
-    assert!(text.contains("from-fn"), "{text}");
+    let p = contract::compile_path(&root).unwrap();
+    assert!(format!("{p:?}").contains("from-fn"));
+    assert!(p.locale.is_none() && p.locales.is_empty());
+    dir.write("strings/ar.json", r#"{"hi":"مرحبا"}"#);
+    assert!(contract::compile_path(&root).unwrap().locale.is_some());
 }
 
 #[test]

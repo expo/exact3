@@ -582,7 +582,13 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let Disposition::Print(printer) = disposition(id) else {
-        if plan.facts.motion.enabled() {
+        let pixels = match (id, style.get(id)) {
+            (StyleId::Translate, _) => true,
+            (StyleId::TranslatePercent, RowValue::Vec2(v)) => v.x == 0.0 && v.y == 0.0,
+            (StyleId::TranslateZ, RowValue::Number(0.0)) => true,
+            _ => false,
+        };
+        if pixels || plan.facts.motion.enabled() {
             if let Some(css) = motion_style_declaration(style, id) {
                 return Ok(css);
             }
@@ -687,16 +693,7 @@ pub(crate) fn value(
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
         (Printer::Text, RowValue::BoxShadow(v)) => {
-            if v.shadows().len() > 1 {
-                return Err(
-                    "box-shadow: more than one shadow is not projected; use one outer shadow"
-                        .into(),
-                );
-            }
             for shadow in v.shadows() {
-                if shadow.inset {
-                    return Err("box-shadow: inset is not projected; use one outer shadow".into());
-                }
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
                     .iter()
                     .all(|n| n.is_finite())

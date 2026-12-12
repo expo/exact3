@@ -1,9 +1,8 @@
 # Build a website
 
-Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Choose a new directory. Exact publishes it once the build succeeds. See the [checkout instructions](README.md) to build Exact from source.
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. For links with literal paths, serve `dist` over HTTP and return `404.html` with status 404 for unknown paths.
 
-Open `dist/index.html` to preview the first page. For links between pages, serve `dist` with a static server that returns `404.html` with HTTP status 404 for unknown paths.
-To use each document’s recorded Content Security Policy, run `exact --static-web build APP --out dist --json > dist.json` from the checkout, then `bun web/serve/serve.mjs --publication dist`. Keep the build report beside `dist`.
+From an [Exact checkout](README.md), run `exact --static-web build APP --out dist --json > dist.json` and then `bun web/serve/serve.mjs --publication dist`. The server reads the build record in `dist.json` and sends each document’s Content Security Policy. Only this device can connect by default. Pass `--lan` to listen on all IPv4 interfaces.
 
 ## Start with one page
 
@@ -74,6 +73,8 @@ For build-time data, declare a finite list of URLs in `web.url_states` and map r
 
 ## Data layers and `app.ts`
 
+Author app logic on the `Contract -> .ts -> Rust` ladder:
+
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header "Authorization" "Bearer {secret:name}"`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Durable local rows:** declare Contract `collection`s and write through closed `write` operations.
 - **TypeScript (`app.ts`):** export one named function per declared Contract source (`export function load(...)` / `export async function load(...)`) rather than a single `answer(...)` dispatcher. On static web, `app.ts` is currently specialized as a single import-free pure ES module (`<= 256 KiB`) for non-`each` resources; mutations, multi-file imports, `each` resource families, and network/storage globals are refused at build time, so HTTP mutations and authenticated requests belong in declared Contract `source` blocks.
@@ -93,8 +94,6 @@ A page is admitted only when every control and every button on it is plain. A co
 A page outside these conditions still builds and works, without the recorder: a press made before the script runs is not replayed and no control is repaired early. The build says so in a `note:` line after `pass: Built N files`, naming the row `early-control-interference`, the pages and the condition that failed; the `--json` result carries the same in `control_needs`. This note is informational and expected for forms that clear inputs after submit, presets sharing a slider slot, tab strips styled by selection, or master-detail editors. To earn the early-input recorder on a simple form page, bind each control's `value` or `checked` to its own state, make its reader only store its argument there, read a text field with `input`, let nothing else about a control or a button read state a control or a press changes, and read state directly in a button's action.
 
 ## Elements and styles
-
-`audio` and `video` support `paused`, `volume`, `playbackRate`, `currentTime`, `playbackVisibilityThreshold` and media events. The publisher hashes local `assets/*` sources and posters. Playback pauses when the element unmounts or its route becomes inert or inactive.
 
 - For a static list, use `column role="list"` and give each row `role="listitem"`.
 - For a field label, use adjacent `text` with an `id` and set `aria-labelledby` on the field.

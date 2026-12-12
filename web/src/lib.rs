@@ -21,8 +21,8 @@ pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
-    build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
-    build_with_cold_entries, build_with_page_drawer_for_lab,
+    build_dev, build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
+    build_with_cold_entries, build_with_page_drawer_for_lab, DevSession,
 };
 pub mod build_record;
 pub(crate) mod census;
@@ -848,6 +848,8 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
+    // SDUI's document policy excludes the blob modules used by transactional route splits.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     let tx_split = region_tx::check_eligible(
         &plan,
         options,
@@ -855,7 +857,7 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    );
+    ) && !uses_sdui;
     census.tx_split = tx_split;
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.data_regions = supports_regions
@@ -1343,8 +1345,8 @@ fn prepare_inner(
     );
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if options.fragment.is_none() {
-        sdui::publish::attach_if_used(&plan, &document_files, &mut files)
+    if uses_sdui {
+        sdui::publish::attach(&document_files, &mut files)
             .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if !census.edit_only && census.embed.is_none() {

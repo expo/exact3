@@ -151,44 +151,42 @@ impl Group {
 }
 
 // At a unit boundary only the start of a frame can begin with a tag.
-fn part(at: &mut usize, count: usize, first: bool) -> (usize, usize) {
-    let pad = if !first && at.is_multiple_of(UNIT) {
-        8
-    } else {
-        0
-    };
+fn part(at: &mut usize, count: usize, start: usize) -> (usize, usize) {
+    let pad = 8 * usize::from(*at != start && at.is_multiple_of(UNIT));
     *at += pad;
     let size = count.min(UNIT - *at % UNIT);
     *at += size;
     (pad, size)
 }
-fn frame(ids: &Ids, tag: &[u8; 8], origin: u64, logical: u64, data: &[u8], at: u64) -> Vec<u8> {
-    let mut header = tag.to_vec();
-    header.extend(ids.store.to_le_bytes());
-    header.extend(ids.file.to_le_bytes());
-    header.extend(ids.session.to_le_bytes());
-    header.extend(origin.to_le_bytes());
-    header.extend(logical.to_le_bytes());
-    header.extend((data.len() as u32).to_le_bytes());
-    header.extend(crc32(&[&header, data]).to_le_bytes());
-    let mut out = Vec::with_capacity(header.len() + data.len());
-    let mut pos = at as usize;
-    for mut bytes in [&header[..], data] {
-        while !bytes.is_empty() {
-            let (pad, size) = part(&mut pos, bytes.len(), out.is_empty());
-            out.resize(out.len() + pad, 0);
-            out.extend(&bytes[..size]);
-            bytes = &bytes[size..];
-        }
-    }
-    out
-}
 
 impl Group {
+    fn frame(&self, out: &mut Vec<u8>, tag: &[u8; 8], logical: u64, data: &[u8]) {
+        let mut header = [0; FRAME];
+        header[..8].copy_from_slice(tag);
+        header[8..24].copy_from_slice(&self.ids.store.to_le_bytes());
+        header[24..32].copy_from_slice(&self.ids.file.to_le_bytes());
+        header[32..40].copy_from_slice(&self.ids.session.to_le_bytes());
+        header[40..48].copy_from_slice(&self.start.to_le_bytes());
+        header[48..56].copy_from_slice(&logical.to_le_bytes());
+        header[56..60].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        let sum = crc32(&[&header[..60], data]);
+        header[60..].copy_from_slice(&sum.to_le_bytes());
+        let start = self.end as usize + out.len();
+        let mut pos = start;
+        for mut bytes in [&header[..], data] {
+            while !bytes.is_empty() {
+                let (pad, size) = part(&mut pos, bytes.len(), start);
+                out.resize(out.len() + pad, 0);
+                out.extend_from_slice(&bytes[..size]);
+                bytes = &bytes[size..];
+            }
+        }
+    }
     pub fn append(&mut self, logical: u64, data: &[u8]) -> (u64, Vec<u8>) {
         let at = self.end;
         let tag = if self.start == at { FIRST } else { MORE };
-        let bytes = frame(&self.ids, tag, self.start, logical, data, at);
+        let mut bytes = Vec::with_capacity(crate::log::framed_length(at, FRAME + data.len()));
+        self.frame(&mut bytes, tag, logical, data);
         self.charge(bytes.len(), Some(&bytes));
         (at, bytes)
     }
@@ -215,19 +213,12 @@ impl Group {
         data.resize(HOST, 0);
         data[8..16].copy_from_slice(&primary.to_le_bytes());
         data[BEFORE..BEFORE + 8].copy_from_slice(&(primary - self.start).to_le_bytes());
-        let one = frame(&self.ids, tag, self.start, HOST_OFFSET, &data, primary);
+        let pad = (primary - at) as usize;
+        let mut bytes = Vec::with_capacity(pad + 2 * UNIT);
+        bytes.resize(pad, 0);
+        self.frame(&mut bytes, tag, HOST_OFFSET, &data);
         data[COPY] = 1;
-        let copy = frame(
-            &self.ids,
-            tag,
-            self.start,
-            HOST_OFFSET,
-            &data,
-            primary + UNIT as u64,
-        );
-        let mut bytes = vec![0; (primary - at) as usize];
-        bytes.extend(&one);
-        bytes.extend(&copy);
+        self.frame(&mut bytes, tag, HOST_OFFSET, &data);
         self.charge(bytes.len(), None);
         (at, bytes, primary)
     }
@@ -270,10 +261,10 @@ impl Group {
             return None;
         }
         let at = self.end;
-        let one = frame(&self.ids, FLOOR, at, logical, &[], at);
-        let mut bytes = one.clone();
+        let mut bytes = Vec::with_capacity(UNIT + FRAME);
+        self.frame(&mut bytes, FLOOR, logical, &[]);
         bytes.resize(UNIT, 0);
-        bytes.extend(one);
+        bytes.extend_from_within(..FRAME);
         self.start = at + 2 * UNIT as u64;
         self.end = self.start;
         (self.owes, self.since) = (false, false);
@@ -398,21 +389,21 @@ fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
         return None;
     }
     let mut pos = start;
-    let mut take = |mut count| {
-        let mut out = Vec::with_capacity(count);
-        while count != 0 {
+    let mut take = |mut out: &mut [u8]| {
+        while !out.is_empty() {
             let old = pos;
-            let (pad, size) = part(&mut pos, count, old == start);
+            let (pad, size) = part(&mut pos, out.len(), start);
             if b.get(old..old + pad)?.iter().any(|&x| x != 0) {
                 return None;
             }
-            out.extend(b.get(old + pad..pos)?);
-            count -= size;
+            out.split_off_mut(..size)?
+                .copy_from_slice(b.get(old + pad..pos)?);
         }
-        Some(out)
+        Some(())
     };
     // A tag can straddle a unit boundary: it is read through the continuation word.
-    let header = take(FRAME)?;
+    let mut header = [0; FRAME];
+    take(&mut header)?;
     let tag: [u8; 8] = header[..8].try_into().ok()?;
     if ![FIRST, MORE, FLOOR].contains(&&tag) {
         return None;
@@ -426,7 +417,8 @@ fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
     if n > MAX_FRAME || n > b.len() - start || (tag == *FLOOR) != (n == 0) {
         return None;
     }
-    let mut data = take(n)?;
+    let mut data = vec![0; n];
+    take(&mut data)?;
     let raw = u64_at(&header, 48)?;
     let logical = match raw {
         HOST_OFFSET => None,
@@ -468,15 +460,15 @@ fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
 /// record by the record's own length field and its complement (§6, One record a frame).
 fn one_record(logical: usize, data: &[u8]) -> bool {
     // The record's first eight bytes, read through the engine's word at a unit boundary.
-    let (mut prefix, mut at) = (Vec::with_capacity(8), 0);
-    while prefix.len() < 8 {
+    let (mut prefix, mut at) = ([0; 8], 0);
+    for byte in &mut prefix {
         if at != 0 && (logical + at).is_multiple_of(UNIT) {
             at += 8;
         }
         let Some(&x) = data.get(at) else {
             return false;
         };
-        prefix.push(x);
+        *byte = x;
         at += 1;
     }
     let length = u32::from_le_bytes(prefix[..4].try_into().unwrap());
@@ -615,7 +607,7 @@ fn group_at(
     let known = primary.as_ref().map(|p| p.1.session).or(session);
     // A copy is read only where its own frames place it: at their aligned end, as far past
     // `place` as `place` is past the group's origin. The copy's frames read while finding
-    // it are kept by offset, so each is summed once.
+    // it are kept with their next offsets, so each is summed once.
     let mut kept: Vec<(usize, Packet)> = Vec::new();
     let copy = (1..=PROBE)
         .map(|k| at.place + k * UNIT)
@@ -623,9 +615,9 @@ fn group_at(
         .find_map(|c| {
             let (mut o, p) = item(b, ids, chain, c, 0, at, known, &mut hosts)?;
             let session = p.session;
-            let mut frames = vec![(0, p)];
+            let mut frames = vec![(o, p)];
             while let Some((next, q)) = item(b, ids, chain, c, o, at, Some(session), &mut hosts) {
-                frames.push((o, q));
+                frames.push((next, q));
                 o = next;
             }
             let found = (at.place + o).next_multiple_of(UNIT) + (at.place - at.origin) == c;
@@ -643,30 +635,14 @@ fn group_at(
     };
     let copy = copy.map(|c| c.0);
     let (mut records, mut offset, mut equal) = (Vec::new(), 0, true);
+    // The walks advance together while both supply frames: equal records have
+    // equal framed lengths and a host frame skips the same two units in both.
     let mut first = primary;
+    let mut kept = kept.into_iter();
     loop {
-        let mut read = |base: usize| {
-            if base == at.place {
-                if let Some(p) = first.take() {
-                    return Some(p);
-                }
-            }
-            let held = (base != at.place)
-                .then(|| kept.iter().position(|(k, _)| *k == offset))
-                .flatten();
-            match held {
-                Some(i) => Some((offset, kept.swap_remove(i).1)).map(|(o, p)| {
-                    let next = match p.logical {
-                        Some(_) => p.end - base,
-                        None => o.next_multiple_of(UNIT) + 2 * UNIT,
-                    };
-                    (next, p)
-                }),
-                None => item(b, ids, chain, base, offset, at, Some(session), &mut hosts),
-            }
-        };
-        let one = read(at.place);
-        let two = copy.and_then(&mut read);
+        let mut read = |base| item(b, ids, chain, base, offset, at, Some(session), &mut hosts);
+        let one = first.take().or_else(|| read(at.place));
+        let two = copy.and_then(|c| kept.next().or_else(|| read(c)));
         if let (Some((_, a)), Some((_, c))) = (&one, &two) {
             if a.logical != c.logical || a.data != c.data {
                 return Err(bad());

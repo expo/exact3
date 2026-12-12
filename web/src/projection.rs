@@ -695,6 +695,13 @@ fn emit_checked(
     if node.is_root {
         page.root_height |= styles::root_value(node.style);
     }
+    if !*live
+        && !*split
+        && node.props.str(PropId::NavigationKey).is_some()
+        && runner.inactive(node.id)
+    {
+        return Ok(());
+    }
     if census.native {
         let row = plan.node(site);
         for key in row
@@ -727,6 +734,7 @@ fn emit_checked(
         return Ok(());
     }
     let range = provenance::range(map, site.0 as usize, app).map_err(unsupported)?;
+    let needs = |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone());
     if node.node_type == NodeType::Head {
         for (id, _) in node.props.iter() {
             if crate::head::field(id).is_none() {
@@ -755,8 +763,7 @@ fn emit_checked(
     let (tag, namespace) = if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
     } else {
-        nodes::element(kind, node.props)
-            .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?
+        nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
         true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
@@ -858,7 +865,7 @@ fn emit_checked(
         census.literal_window.map(|_| runner),
         if split_prefix { Some(&excluded) } else { None },
     )
-    .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?;
+    .map_err(needs)?;
     let (css, prefix_split) = if census.development {
         (format!("{prefix}{body_css}"), None)
     } else if split_prefix {
@@ -980,21 +987,17 @@ fn emit_checked(
                         NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
                     ) => {}
                 PropId::NavigationKey if namespace == nodes::HTML => {
-                    let covered = outlet.covers(plan, site, value.as_str(), census.pattern_cover);
-                    let list = if split_root.as_deref() == value.as_str() {
-                        crate::routes::split::width(plan, site.0 as usize)
-                    } else {
-                        None
-                    };
-                    let decl_info = if *split && !plan.route_splits.is_empty() {
-                        value.as_str().and_then(|k| {
-                            crate::routes::split::cold_decl_split_info(plan, runner, k)
-                        })
-                    } else {
-                        None
-                    };
+                    use crate::routes::split;
+                    let key = value.as_str();
+                    let covered = outlet.covers(plan, site, key, census.pattern_cover);
+                    let list = (split_root.as_deref() == key)
+                        .then(|| split::width(plan, site.0 as usize))
+                        .flatten();
+                    let decl_info = key
+                        .filter(|_| *split && !plan.route_splits.is_empty())
+                        .and_then(|k| split::cold_decl_split_info(plan, runner, k));
                     let decl_list = decl_info.and_then(|(spec, _)| spec);
-                    if *split && crate::routes::split::pane(plan, site.0 as usize) {
+                    if *split && split::pane(plan, site.0 as usize) {
                         attrs.push_str(if covered {
                             " data-route-top=\"false\""
                         } else {
@@ -1010,23 +1013,18 @@ fn emit_checked(
                         if let Some((_, col)) = decl_info {
                             attrs.push_str(&format!(" data-route-col=\"{col}\""));
                         }
-                        if crate::routes::split::modal(plan, site.0 as usize) {
+                        if split::modal(plan, site.0 as usize) {
                             attrs.push_str(" data-route-modal");
                         }
                     }
                     if !*split {
-                        crate::routes::split::append_cold_modal_attrs(
-                            plan,
-                            site.0 as usize,
-                            &node,
-                            &mut attrs,
-                        );
+                        split::append_cold_modal_attrs(plan, site.0 as usize, &node, &mut attrs);
                     }
                     if covered {
                         page.covered = true;
                         collect_links = false;
                         if (list.is_none() && decl_list.is_none())
-                            || crate::routes::split::cold_modal(plan, &node, runner)
+                            || split::cold_modal(plan, &node, runner)
                         {
                             if !*split && list.is_none() {
                                 attrs.push_str(" data-route-pane");
@@ -1120,9 +1118,7 @@ fn emit_checked(
                             (tag, namespace),
                             ids,
                         )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                        .map_err(needs)?;
                         attrs.push_str(&attr);
                     }
                     if needs_noopener && node.props.str(PropId::Rel).is_none() {
@@ -1146,9 +1142,7 @@ fn emit_checked(
                             (tag, namespace),
                             ids,
                         )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                        .map_err(needs)?;
                         attrs.push_str(&attr);
                     }
                 }
@@ -1175,9 +1169,7 @@ fn emit_checked(
                 _ => {
                     let attr =
                         props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids)
-                            .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                            .map_err(needs)?;
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
@@ -1264,7 +1256,9 @@ fn emit_checked(
             }
         ));
     }
-    page.elements.insert(path.into(), range);
+    if census.development {
+        page.elements.insert(path.into(), range);
+    }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
         page.html
