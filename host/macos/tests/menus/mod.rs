@@ -37,3 +37,23 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         assert!(contract::compile(&bad).is_err(), "admitted {invalid}");
     }
 }
+
+#[test]
+fn a_title_selects_tooltips_independently_of_menus() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+
+    for (attr, help) in [(r#" title="Save this note""#, true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Save\"{attr}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("title"), true);
+        assert!(!selected.menus);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains("SceneTable.advisorytitle"), help);
+        assert!(!links.contains("ExactSceneMenuCommand"));
+    }
+}

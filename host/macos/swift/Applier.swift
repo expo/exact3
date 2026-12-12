@@ -179,6 +179,7 @@ extension SessionView {
         newlyMountedIds.append(id)
       }
       configureView(view, id: id, node: node, snapshot: snapshot)
+      applyMacTitle(view, snapshot, id)
       let nextZ = view.layer?.zPosition ?? 0
       if prevZ != nextZ, let parent = view.superview {
         dirtyParentViews[ObjectIdentifier(parent)] = parent

@@ -72,6 +72,20 @@ extension ExactMacAppDelegate {
     let names = NSApp.mainMenu!.items.compactMap { $0.submenu?.title }
     precondition(
       names.filter { $0 == "File" }.count == 1 && !names.contains("Document"), "menus \(names)")
+    guard let add = find("new-note-btn").flatMap({ host.views[$0] }),
+      add.toolTip == "Create a note (⌘N)", add.accessibilityLabel() == "New Note",
+      let create = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "File" })?
+        .submenu?.items.first(where: { $0.title == "New Note" }),
+      create.toolTip == add.toolTip
+    else { fatalError("the new note button and File command need the same help") }
+    let toolbar = MacToolbarHost(identifier: "Actions", host: host)
+    let createSpec = MacToolbarHost.ItemSpec(
+      identifier: "create", title: create.title, toolTip: add.toolTip, symbolName: nil,
+      nodeId: find("new-note-btn")!, enabled: true)
+    toolbar.sync(items: [createSpec], showBack: false)
+    guard let action = toolbar.toolbar.items.first, action.label == "New Note",
+      action.toolTip == create.toolTip, action.view?.toolTip == create.toolTip
+    else { fatalError("toolbar lost command help") }
     let save = saveCommands()
     precondition(save.count == 1 && save[0].tag == Int(find("save-note")!), "wrong save binding")
     let chord = MacKeyChord.parse("Meta+S")!

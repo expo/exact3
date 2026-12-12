@@ -10,6 +10,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
   struct ItemSpec: Equatable {
     let identifier: String
     let title: String
+    let toolTip: String?
     let symbolName: String?
     let nodeId: UInt32
     let enabled: Bool
@@ -87,7 +88,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     item.label = spec.title
-    item.toolTip = spec.title
+    item.toolTip = spec.toolTip ?? spec.title
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
     if let sym = spec.symbolName,
@@ -99,6 +100,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate {
       btn.bezelStyle = .texturedRounded
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
+      btn.toolTip = item.toolTip
       item.view = btn
     }
     item.target = self

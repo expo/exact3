@@ -3204,6 +3204,25 @@
       ]
     },
     {
+      "name": "AdvisoryTitle",
+      "rows": "advisory_titles",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "text",
+          "str"
+        ]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -3825,8 +3844,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 39,
-  "admission_version": 40,
+  "native_version": 41,
+  "admission_version": 42,
   "field_traits": {
     "content": [
       [
@@ -4368,8 +4387,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 109,
-  "native_vector_version": 125,
-  "admission_vector_version": 126,
+  "native_vector_version": 127,
+  "admission_vector_version": 128,
   "vector_kinds": [
     {
       "name": "Svg",

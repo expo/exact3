@@ -12,7 +12,29 @@ extension ExactMacAppDelegate {
     func contains(_ menu: NSMenu, _ title: String) -> Bool {
       menu.items.contains { $0.title == title }
     }
+    func view(_ name: String) -> NSView? {
+      guard let id = host.testIds.first(where: { $0.value == name })?.key else { return nil }
+      return host.views[id]
+    }
+    func checkTitles(_ flagged: Bool) {
+      let help = flagged ? nil : "Marquer comme lu : ⌘↩"
+      guard let mark = view("mark"), mark.toolTip == help, mark.accessibilityHelp() == help,
+        mark.accessibilityLabel() == "Mark read"
+      else { fatalError("button lost its title or accessible name") }
+      guard let command = edit.items.first(where: { $0.title == "Mark read" }),
+        command.toolTip == help
+      else { fatalError("wrong menu tooltip") }
+      guard let details = view("details"), details.window === window,
+        details.toolTip == (flagged ? "Hide details" : "Show details"),
+        view("group")?.toolTip == (flagged ? nil : "Action group")
+      else { fatalError("ordinary tooltips or their mounted children went stale") }
+      guard let strip = view("scope")?.subviews.compactMap({ $0 as? NSSegmentedControl }).first,
+        strip.toolTip(forSegment: 0) == nil,
+        strip.toolTip(forSegment: 1) == (flagged ? nil : "Show flagged messages")
+      else { fatalError("the segmented control lost the tab's title") }
+    }
     window.becomeKey()
+    checkTitles(false)
     guard contains(app, "Mailboxes"), contains(edit, "Mark read"), contains(windows, "Next message")
     else {
       fatalError(
@@ -66,6 +88,7 @@ extension ExactMacAppDelegate {
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Flagged" })
     let view = bar.items.first { $0.submenu?.title == "View" }!.submenu!
     precondition(view.items.first { $0.title == "Show unread" }?.state == .on)
+    checkTitles(true)
     let changed = bar.items.compactMap(\.submenu)
     guard changed[4].items[0].state == .on, changed[5].items[0].state == .on else {
       fatalError("pressed or selected menu state missing")
@@ -73,6 +96,7 @@ extension ExactMacAppDelegate {
     precondition(!changed[4].items[1].isEnabled && !handler.validateMenuItem(archive))
     precondition(handler.shortcutIndex[MacKeyChord.parse("e")!] == nil)
     precondition(handler.dispatchKeyEquivalent(functionKey))
+    checkTitles(false)
     let reset = bar.items.compactMap(\.submenu)
     precondition(reset[4].items[0].state == .off && reset[5].items[0].state == .off)
     precondition(reset[4].items[1].isEnabled)

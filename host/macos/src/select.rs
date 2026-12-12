@@ -34,6 +34,7 @@ pub struct SelectedPlan {
     pub test_identifiers: bool,
     pub router: bool,
     pub menus: bool,
+    pub tooltips: bool,
     pub dialogs: bool,
     pub dialog_commands: bool,
     pub shortcuts: bool,
@@ -164,6 +165,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
             .handlers
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Contextmenu);
+    let tooltips = plan_uses_prop(plan, PropId::Title);
     let menus = plan_uses_prop(plan, PropId::MenuPlacement)
         || plan_uses_prop(plan, PropId::AccessibilityKeyShortcuts);
     let shortcuts = plan_uses_prop(plan, PropId::AccessibilityKeyShortcuts);
@@ -198,6 +200,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         || selection::native_hints(plan)
         || has_secure_field
         || menus
+        || tooltips
         || scene_admission
         || dialogs
         || form_controls
@@ -336,6 +339,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         test_identifiers,
         router,
         menus,
+        tooltips,
         dialogs,
         dialog_commands,
         shortcuts,
@@ -405,6 +409,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         test_identifiers: true,
         router: true,
         menus: true,
+        tooltips: true,
         dialogs: true,
         dialog_commands: true,
         shortcuts: true,

@@ -108,6 +108,9 @@ final class MacTabStrip: NSSegmentedControl {
     for (i, button) in tabs.enumerated() {
       button.isHidden = true
       if label(forSegment: i) != button.axLabel { setLabel(button.axLabel, forSegment: i) }
+      if toolTip(forSegment: i) != button.toolTip {
+        setToolTip(button.toolTip, forSegment: i)
+      }
       setEnabled(!button.isDisabled, forSegment: i)
       setWidth(button.frame.width, forSegment: i)
     }
