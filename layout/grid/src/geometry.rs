@@ -335,7 +335,7 @@ pub(crate) fn cyclic_baseline(
     (vertical || lines.for_alignment(last).is_none())
         && [style.size, style.min_size, style.max_size]
             .iter()
-            .any(|size| size[height].reads_basis(calc))
+            .any(|size| size[height].is_stretch() || size[height].reads_basis(calc))
 }
 
 pub(crate) fn item_alignment(
