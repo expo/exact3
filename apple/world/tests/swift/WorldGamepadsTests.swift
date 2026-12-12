@@ -3,6 +3,11 @@ import Foundation
 import GameController
 import QuartzCore
 
+private func resumeAndDrain(_ queue: DispatchQueue) {
+  queue.resume()
+  queue.sync {}
+}
+
 private final class World: WorldGamepadHost {
   var enabled = false
   var ready = false
@@ -212,8 +217,7 @@ struct WorldGamepadsTests {
     south.setValue(0)
     b.extendedGamepad!.leftThumbstick.xAxis.setValue(0.5)
     a.handlerQueue = moved
-    queue.resume()
-    queue.sync {}
+    resumeAndDrain(queue)
     a.handlerQueue = queue
     // The earlier press must use the only slot. A release first would
     // let the action go up for one tick and turn a handoff into a jump.
@@ -391,8 +395,7 @@ struct WorldGamepadsTests {
     one.sample()
     two!.sample()
     if !prior { precondition(first.taps == [true, false] && second.taps == [true, false]) }
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     one.sample()
     two!.sample()
     precondition(first.taps == [true, false] && second.taps == [true, false])
@@ -453,8 +456,7 @@ struct WorldGamepadsTests {
     button.pressedChangedHandler = nil
     button.setValue(0)
     let two = connect(second, center, [pad])
-    queue.resume()
-    queue.sync {}
+    resumeAndDrain(queue)
     one.sample()
     two.sample()
     precondition(first.buttons.isEmpty && second.buttons.isEmpty)
@@ -480,8 +482,7 @@ struct WorldGamepadsTests {
     new.sync {}
     input.sample()
     if restoreQueue { pad.handlerQueue = old }
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     input.sample()
     precondition(world.taps == [true, false] && world.buttons == [0: []])
   }
@@ -504,8 +505,7 @@ struct WorldGamepadsTests {
     }
     input.sample()
     for queue in presses {
-      queue.resume()
-      queue.sync {}
+      resumeAndDrain(queue)
       input.sample()
     }
     precondition(world.taps == [true, false, true, false])
@@ -527,8 +527,7 @@ struct WorldGamepadsTests {
     button.setValue(0)
     button.setValue(1)
     shared.sync {}
-    early.resume()
-    early.sync {}
+    resumeAndDrain(early)
     input.sample()
     precondition(world.buttons == [0: [0]])
     shared.suspend()
@@ -537,8 +536,7 @@ struct WorldGamepadsTests {
     world.slots = 1
     input.sample()
     precondition(world.slots == 1)
-    shared.resume()
-    shared.sync {}
+    resumeAndDrain(shared)
     input.sample()
     precondition(world.buttons == [0: [0], 1: [0]])
     world.expectOnePerTick(input, [[0: [], 1: [0]]])
@@ -566,8 +564,7 @@ struct WorldGamepadsTests {
     world.slots = 1
     input.sample()
     precondition(world.slots == 1)
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     world.expectOnePerTick(
       input,
       [
@@ -636,8 +633,7 @@ struct WorldGamepadsTests {
     new.sync {}
     input.sample()
     precondition(world.taps.isEmpty)
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     input.sample()
     precondition(world.taps == [true, false])
   }
@@ -657,8 +653,7 @@ struct WorldGamepadsTests {
     let observation = a.observe(\.handlerQueue, options: [.new]) { pad, _ in
       pad.extendedGamepad!.buttonA.setValue(0)
       new.sync {}
-      old.resume()
-      old.sync {}
+      resumeAndDrain(old)
     }
     a.handlerQueue = new
     observation.invalidate()
@@ -754,8 +749,7 @@ struct WorldGamepadsTests {
       input.sample()
       precondition(world.buttons == [1: [0]])
     }
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     let states: [[UInt32: Set<UInt8>]] =
       beforeRelease
       ? [[0: [0], 1: [0]], [0: [0, 1], 1: [0]], [0: [1], 1: [0]]]
@@ -826,8 +820,7 @@ struct WorldGamepadsTests {
     observation.invalidate()
     if delayed { left.resume() }
     left.sync {}
-    right.resume()
-    right.sync {}
+    resumeAndDrain(right)
     for _ in 0..<3 {
       world.slots = slots
       input.sample()
@@ -857,8 +850,7 @@ struct WorldGamepadsTests {
     middle.sync {}
     pad.extendedGamepad!.rightShoulder.setValue(0)
     new.sync {}
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     input.sample()
     precondition(world.taps == [true, false])
   }
@@ -882,10 +874,8 @@ struct WorldGamepadsTests {
     }
     pad.handlerQueue = middle
     observation.invalidate()
-    old.resume()
-    old.sync {}
-    middle.resume()
-    middle.sync {}
+    resumeAndDrain(old)
+    resumeAndDrain(middle)
     for _ in 0..<2 {
       world.slots = 1
       input.sample()
@@ -905,8 +895,7 @@ struct WorldGamepadsTests {
     old.suspend()
     button.setValue(1)
     let observation = pad.observe(\.handlerQueue, options: [.new]) { _, _ in
-      old.resume()
-      old.sync {}
+      resumeAndDrain(old)
       // The press itself enqueues the marker. Wait for it too.
       old.sync {}
     }
@@ -921,8 +910,7 @@ struct WorldGamepadsTests {
     new.sync {}
     input.sample()
     precondition(world.taps == (repress ? [true] : [true, false]))
-    middle.resume()
-    middle.sync {}
+    resumeAndDrain(middle)
     input.sample()
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
   }
@@ -947,12 +935,10 @@ struct WorldGamepadsTests {
     }
     a.handlerQueue = new
     token.invalidate()
-    new.resume()
-    new.sync {}
+    resumeAndDrain(new)
     input.sample()
     precondition(world.buttons == [1: [0]])
-    old.resume()
-    old.sync {}
+    resumeAndDrain(old)
     world.expectOnePerTick(
       input,
       [
@@ -984,8 +970,7 @@ struct WorldGamepadsTests {
     active.sync {}
     // Only A’s release depends on the press waiting on the middle queue.
     world.expectOnePerTick(input, [[1: []]])
-    middle.resume()
-    middle.sync {}
+    resumeAndDrain(middle)
     world.expectOnePerTick(input, [[0: [0], 1: []], [0: [], 1: []]])
   }
 
@@ -1010,15 +995,13 @@ struct WorldGamepadsTests {
         // The second press arrives before the release, both inside the setter.
         button.setValue(1)
         new.sync {}
-        middle.resume()
-        middle.sync {}
+        resumeAndDrain(middle)
       }
     }
     pad.handlerQueue = middle
     observation.invalidate()
     if !repress {
-      middle.resume()
-      middle.sync {}
+      resumeAndDrain(middle)
     }
     input.sample()
     precondition(world.taps == (repress ? [true, false, true] : [true, false]))
@@ -1044,8 +1027,7 @@ struct WorldGamepadsTests {
       if note.isPrior && controller.handlerQueue === old {
         button.setValue(1)
         if drainDuringPrior {
-          old.resume()
-          old.sync {}
+          resumeAndDrain(old)
         }
       } else if !note.isPrior && controller.handlerQueue === middle {
         if pendingRelease { button.setValue(0) }
@@ -1061,8 +1043,7 @@ struct WorldGamepadsTests {
     input.sample()
     let complete = [true, false, true, false]
     precondition(world.taps == (pendingRelease ? [true, false, true] : complete))
-    middle.resume()
-    middle.sync {}
+    resumeAndDrain(middle)
     input.sample()
     precondition(world.taps == (pendingRelease ? complete + [true] : complete))
   }
@@ -1088,11 +1069,9 @@ struct WorldGamepadsTests {
     }
     pad.handlerQueue = second
     observation.invalidate()
-    first.resume()
-    first.sync {}
+    resumeAndDrain(first)
     input.sample()
-    second.resume()
-    second.sync {}
+    resumeAndDrain(second)
     input.sample()
     precondition(world.taps == [true, false, true, false])
   }
@@ -1134,8 +1113,7 @@ struct WorldGamepadsTests {
       press.invalidate()
       join.invalidate()
       new.sync { first.capture(0, down: false, at: time, from: source, on: new) }
-      old.resume()
-      old.sync {}
+      resumeAndDrain(old)
       precondition(first.snapshot().count == 2 && first.held == 0)
       return
     }
@@ -1212,8 +1190,7 @@ struct WorldGamepadsTests {
     button.setValue(1)
     active.sync {}
     let release = {
-      old.resume()
-      old.sync {}
+      resumeAndDrain(old)
     }
     if duringSubmission { world.onButton = release }
     input.sample()
@@ -1241,8 +1218,7 @@ struct WorldGamepadsTests {
       queue.async { inbox.capture(0, down: i % 2 == 0, at: time, from: source, on: queue) }
     }
     for queue in queues.reversed() {
-      queue.resume()
-      queue.sync {}
+      resumeAndDrain(queue)
     }
     let changes = inbox.snapshot()
     precondition(changes.count == 4)
@@ -1291,12 +1267,10 @@ struct WorldGamepadsTests {
       third.sync {}
       input.sample()
       precondition(world.taps == [true])
-      second.resume()
-      second.sync {}
+      resumeAndDrain(second)
       world.slots = 0
       input.sample()
-      first.resume()
-      first.sync {}
+      resumeAndDrain(first)
       for _ in 0..<(count + 3) {
         world.slots = 1
         input.sample()
