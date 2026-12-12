@@ -405,17 +405,11 @@ fn extract_inline_blocks<'a>(
     out
 }
 
-/// Attach opt-in SDUI ES modules, build-closed SRI importmap, and `sdui-csp.json` when
-/// `plan_uses_sdui(plan)` is true. Guaranteed no-op (`0 B`) otherwise.
-pub(crate) fn attach_if_used(
-    plan: &crate::plan::Plan<'_>,
+/// Attach SDUI modules, the integrity map and the document policy.
+pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    if !plan_uses_sdui(plan) {
-        return Ok(());
-    }
-
     let modules: [(&str, &str, &str); 7] = [
         ("exact-sdui/host-core", "sdui/host-core.mjs", HOST_CORE_MJS),
         (

@@ -1,46 +1,11 @@
 //! W1 seeded-failure and end-to-end tests for LLP 1234 (build-time typed static `data`)
 //! and LLP 1235 (pure compile-time `pages=<expr>`).
 
+use super::diagnostics::App as TempApp;
 use crate::exact_runner::Runner;
 use crate::exact_runner::Kernel;
 use exact_plan::Opcode;
 use std::fs;
-use std::path::{Path, PathBuf};
-
-struct TempApp(PathBuf);
-
-impl TempApp {
-    fn new(tag: &str) -> Self {
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "exact-llp1234-1235-{tag}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn write(&self, rel: &str, content: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(&p, content).unwrap();
-        p
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempApp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn seeded_static_data_validation_errors_report_exact_json_pointers() {
@@ -190,7 +155,7 @@ component App:
     {
         let sym_outer = TempApp::new("sym-outer");
         let outside = sym_outer.write("secret.json", r#"{"x": 1}"#);
-        let app_dir = sym_outer.path().join("app");
+        let app_dir = sym_outer.0.join("app");
         fs::create_dir_all(&app_dir).unwrap();
         std::os::unix::fs::symlink(&outside, app_dir.join("link.json")).unwrap();
         let entry = sym_outer.write(
@@ -615,7 +580,7 @@ component App:
 #[test]
 fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
     let dir = TempApp::new("policy-why");
-    let ws = dir.path().join("workspace");
+    let ws = dir.0.join("workspace");
     let app = ws.join("app");
     fs::create_dir_all(&app).unwrap();
     fs::write(
@@ -946,4 +911,20 @@ component App:
         bad_data.get("type").is_none(),
         "left-out bad data must not attach an unsound editor type: {bad_data}"
     );
+}
+
+/// Check must refuse the same ambiguous URL table as the engine.
+#[test]
+fn check_refuses_overlapping_siblings() {
+    let app = TempApp::new("routes");
+    let src = "routes nav:\n  home \"/\"\n  edit \"/journal/edit\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
+    let path = app.write("app.contract", src);
+    let report = contract::check_path(&path);
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics[0].error.id, "route-pattern");
+    assert_eq!(report.diagnostics[0].error.span.line, 4);
+    let typed = src.replace(":id", ":id: uint");
+    let closed = src.replace(":id\"", ":id\" render=build pages=[\"old\"]");
+    assert!(contract::check_path_source(&path, &typed).ok);
+    assert!(contract::check_path_source(&path, &closed).ok);
 }

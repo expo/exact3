@@ -1,0 +1,11 @@
+{
+  "eye": [6.19, 1.74, 1.67],
+  "focus": [0.65, 1.74, 0.2],
+  "travel": [0, 0, 0],
+  "lens": 0.8,
+  "sun": [-0.673, 0.138, -1.0],
+  "exposure": -12.28,
+  "ripples": 0.83,
+  "visitors": true,
+  "reflections": true
+}

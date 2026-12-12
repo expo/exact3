@@ -111,19 +111,31 @@ impl<'a> RedirectTable<'a> {
     /// Resolve a URL through static redirects and validate/canonicalize the resulting destination
     /// (including query parameters and `#fragment`) through the typed location codec.
     pub fn resolve(&self, raw: &str) -> Result<ResolvedRedirect, Refusal> {
-        let (base, fragment) = match raw.split_once('#') {
-            Some((b, f)) => (b, Some(f)),
-            None => (raw, None),
-        };
-        let (path, query) = match base.split_once('?') {
-            Some((p, q)) => (p, Some(q)),
-            None => (base, None),
-        };
-        let (candidate, redirected, status) = match self.match_rule(path)? {
+        let (candidate, status) = Self::rewrite(self.rules, raw, |name| {
+            self.routes.row(name).map(|row| row.pattern)
+        })?;
+        let location = self.routes.open_with_fragment(&candidate)?;
+        let url = self.routes.url_with_fragment(&location)?;
+        Ok(ResolvedRedirect {
+            url,
+            location,
+            redirected: status.is_some(),
+            status,
+        })
+    }
+
+    /// Project path captures into the target before its typed route codec runs.
+    pub fn rewrite(
+        rules: &'a [Redirect<'a>],
+        raw: &str,
+        pattern: impl FnOnce(&str) -> Result<&'a str, Refusal>,
+    ) -> Result<(String, Option<u16>), Refusal> {
+        let (path, suffix) = raw.split_at(raw.find(['?', '#']).unwrap_or(raw.len()));
+        let (candidate, status) = match Self::match_rule(rules, path)? {
             Some((rule, bound)) => {
-                let target = self.routes.row(rule.to_route)?;
+                let target = pattern(rule.to_route)?;
                 let mut next_path = String::new();
-                for seg in parts(target.pattern) {
+                for seg in parts(target) {
                     next_path.push('/');
                     if let Some(dst_name) = seg.strip_prefix(':') {
                         let src_name = rule
@@ -145,38 +157,23 @@ impl<'a> RedirectTable<'a> {
                 if next_path.is_empty() {
                     next_path.push('/');
                 }
-                let mut out = next_path;
-                if let Some(q) = query {
-                    out.push('?');
-                    out.push_str(q);
-                }
-                if let Some(f) = fragment {
-                    out.push('#');
-                    out.push_str(f);
-                }
-                (out, true, Some(rule.status))
+                next_path.push_str(suffix);
+                (next_path, Some(rule.status))
             }
-            None => (raw.to_owned(), false, None),
+            None => (raw.to_owned(), None),
         };
-        let location = self.routes.open_with_fragment(&candidate)?;
-        let url = self.routes.url_with_fragment(&location)?;
-        Ok(ResolvedRedirect {
-            url,
-            location,
-            redirected,
-            status,
-        })
+        Ok((candidate, status))
     }
 
     fn match_rule(
-        &self,
+        rules: &'a [Redirect<'a>],
         path: &str,
     ) -> Result<Option<(&'a Redirect<'a>, BTreeMap<&'a str, String>)>, Refusal> {
         if !path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#', '\\']) {
             return Ok(None);
         }
         let incoming: Vec<String> = parts(path).map(unescape).collect::<Result<_, _>>()?;
-        for rule in self.rules {
+        for rule in rules {
             let pattern: Vec<&str> = parts(rule.from_pattern).collect();
             if pattern.len() != incoming.len() {
                 continue;

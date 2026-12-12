@@ -2,9 +2,11 @@
 //! and app delivery (LLP 1193 D1).
 #![forbid(unsafe_code)]
 
+mod origin;
 mod parse;
 mod verify;
 
+pub use origin::valid_origin_url;
 pub use parse::{
     encode_envelope, parse_envelope, parse_root, parse_targets, parse_timestamp, serialize_root,
     serialize_targets, serialize_timestamp, Envelope, SignatureEntry,

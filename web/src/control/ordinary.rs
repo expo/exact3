@@ -32,15 +32,7 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.text_writer {
-            if self.range {
-                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
-            } else {
-                "writeTextarea(n,n.model);"
-            }
-        } else {
-            "n.value=n.model;"
-        };
+        let write_value = self.write_value();
         let paint = if text_only {
             if self.text_writer {
                 format!("if({bound}(write||n.value!==n.model)){{{write_value}}}")

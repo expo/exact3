@@ -102,7 +102,7 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct TestResult {
     pub assertions: Vec<String>,
     pub failures: Vec<String>,
@@ -117,6 +117,17 @@ pub fn run<T>(
     mode: CompileMode,
     read: impl FnOnce(&mut Client, TestResult) -> Result<T, String>,
 ) -> Result<(T, Vec<String>), String> {
+    run_case(app, carrying, test, mode, None, read)
+}
+
+pub(crate) fn run_case<T>(
+    app: &Path,
+    carrying: Carrying,
+    test: &TestDecl,
+    mode: CompileMode,
+    suite: Option<&crate::startup::SuitePlan>,
+    read: impl FnOnce(&mut Client, TestResult) -> Result<T, String>,
+) -> Result<(T, Vec<String>), String> {
     if !test.hosts.is_empty() {
         return Err(format!(
             "{:?} names hosts; exact test drives a hostless session",
@@ -128,7 +139,7 @@ pub fn run<T>(
     let started = crate::start_chosen(
         &dir.0,
         app,
-        (Hosts::default(), None, Some(faults.clone()), None, mode),
+        (Hosts::default(), suite, Some(faults.clone()), None, mode),
         carrying,
         crate::app_calls,
     )?;
@@ -137,8 +148,7 @@ pub fn run<T>(
     };
     let result = (|| {
         let mut client = Client::connect(&dir.0).map_err(|error| error.to_string())?;
-        let known_ids = authored_test_ids(app);
-        let result = drive(&mut client, test, faults, &known_ids);
+        let result = drive(&mut client, test, faults, app);
         read(&mut client, result)
     })();
     let closing = crate::close(&dir.0).map_err(|refusal| refusal.message);
@@ -152,29 +162,25 @@ fn authored_test_ids(app: &Path) -> Vec<String> {
     let Ok(sources) = crate::authored::Sources::read(app) else {
         return Vec::new();
     };
-    let mut ids = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
     for (_, _, text) in sources.contracts() {
-        let Some(text) = text else { continue };
-        if let Ok(parsed) = contract_syntax::parse(text) {
-            for (_, attr) in crate::authored::test_ids(&parsed) {
-                if let contract_syntax::Expr::Str(s, _) = &attr.value {
-                    if !ids.contains(s) {
-                        ids.push(s.clone());
-                    }
-                }
+        let Some(parsed) = text.and_then(|text| contract_syntax::parse(text).ok()) else {
+            continue;
+        };
+        for (_, attr) in crate::authored::test_ids(&parsed) {
+            if let contract_syntax::Expr::Str(s, _) = &attr.value {
+                ids.insert(s.clone());
             }
         }
     }
-    ids.sort();
-    ids
+    ids.into_iter().collect()
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut curr = vec![0; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
+    for (i, ca) in a.chars().enumerate() {
         curr[0] = i + 1;
         for (j, &cb) in b.iter().enumerate() {
             let cost = usize::from(ca != cb);
@@ -186,13 +192,13 @@ fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 fn did_you_mean(target: &str, known: &[String]) -> String {
-    let lower = target.to_ascii_lowercase();
-    if let Some(exact_ci) = known
+    if let Some(id) = known
         .iter()
-        .find(|id| id.to_ascii_lowercase() == lower && id.as_str() != target)
+        .find(|id| *id != target && id.eq_ignore_ascii_case(target))
     {
-        return format!(" (did you mean {exact_ci:?}?)");
+        return format!(" (did you mean {id:?}?)");
     }
+    let lower = target.to_ascii_lowercase();
     let limit = (target.chars().count() / 3).max(2);
     known
         .iter()
@@ -205,9 +211,9 @@ fn did_you_mean(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn drive(client: &mut Client, test: &TestDecl, faults: Faults, known_ids: &[String]) -> TestResult {
+fn drive(client: &mut Client, test: &TestDecl, faults: Faults, app: &Path) -> TestResult {
     let mut assertions = Vec::new();
-    let refused = run_lines(client, test, &faults, known_ids, &mut assertions).err();
+    let refused = run_lines(client, test, &faults, app, &mut assertions).err();
     let mut table = faults.lock();
     let mut failures = table.unmet();
     failures.append(&mut table.errors);
@@ -248,7 +254,7 @@ fn run_lines(
     client: &mut Client,
     test: &TestDecl,
     faults: &Faults,
-    known_ids: &[String],
+    app: &Path,
     assertions: &mut Vec<String>,
 ) -> Result<(), String> {
     let (launch, steps) = test.steps.split_at(
@@ -271,19 +277,14 @@ fn run_lines(
             }
         }
     }
-    run_step(
-        client,
-        &Step::At {
-            location: location.into(),
-            span: test.span,
-        },
-    )?;
+    open(client, location)?;
     let has_request_assertions = steps.iter().any(|step| {
         matches!(
             step,
             Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. }
         )
     });
+    let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     for step in steps {
         if faults.lock().arm(step) {
             continue;
@@ -311,7 +312,7 @@ fn run_lines(
                     }
                 }
                 None => {
-                    let hint = did_you_mean(target, known_ids);
+                    let hint = did_you_mean(target, &known_ids);
                     assertions.push(format!(
                         "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
                     ));
@@ -368,7 +369,7 @@ fn run_lines(
                         .filter(|_| {
                             err.contains("found no control") || err.contains("found no field")
                         })
-                        .map(|t| did_you_mean(t, known_ids))
+                        .map(|t| did_you_mean(t, &known_ids))
                         .unwrap_or_default();
                     return Err(format!("{err}{hint}"));
                 }
@@ -392,24 +393,21 @@ fn find(client: &Client, target: &str) -> Result<Option<u32>, String> {
     }
 }
 
+fn open(client: &Client, location: &str) -> Result<(), String> {
+    match call(client, Op::Open(location.into()))? {
+        Answer::Opened(Ok(_)) => settle(client),
+        Answer::Opened(Err(why)) => Err(format!(
+            "the Contract test could not open {location}: {}",
+            why.refusal().detail
+        )),
+        _ => Err(format!("the Contract test could not open {location}")),
+    }
+}
+
 /// The steps shared by the authored test runner and the verifier's replays.
 pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
     let event = match step {
-        Step::At { location, .. } => {
-            match call(client, Op::Open(location.clone()))? {
-                Answer::Opened(Ok(_)) => {}
-                Answer::Opened(Err(why)) => {
-                    let detail = why.refusal().detail;
-                    return Err(format!(
-                        "the Contract test could not open {location}: {detail}"
-                    ));
-                }
-                _ => {
-                    return Err(format!("the Contract test could not open {location}"));
-                }
-            }
-            return settle(client);
-        }
+        Step::At { location, .. } => return open(client, location),
         Step::Tap {
             form: TapForm::Press,
             target,

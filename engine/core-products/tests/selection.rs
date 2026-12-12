@@ -236,6 +236,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
+    pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
     pair!("clips", 0, "layout.clips-unlinked");
@@ -255,4 +256,84 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("fixed-paint", 0, "paint.unlinked");
     pair!("named", 0, "style.named-unlinked");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn prefix_row_background_moves_between_retained_rows() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/prefix-rows.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/prefix-rows.without.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/prefix-rows.plan"
+    )))
+    .unwrap();
+
+    fn check(mut engine: impl Engine) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let root = scene.tables().roots[0];
+        let &[button, first, second] = scene.item(root).unwrap().children.as_slice() else {
+            panic!("expected the button and both search results");
+        };
+        let rows = [first, second];
+        let generations = rows.map(|id| scene.item(id).unwrap().node.generation);
+        let normal = (0xffffffff, 0x222222ff);
+        let hit = (0xffcc88ff, 0x443311ff);
+        for (turn, expected) in [[normal, normal], [hit, normal], [normal, hit]]
+            .into_iter()
+            .enumerate()
+        {
+            if turn != 0 {
+                assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                drain_scene(&mut engine, &mut scene);
+            }
+            assert_eq!(scene.item(root).unwrap().children, [button, first, second]);
+            assert_eq!(
+                rows.map(|id| scene.item(id).unwrap().node.generation),
+                generations
+            );
+            for (node, pair) in rows.into_iter().zip(expected) {
+                let (paint, _) = scene.row::<exact_scene::Paint>(node).unwrap();
+                assert_eq!((paint.background_light, paint.background_dark), pair);
+            }
+        }
+    }
+
+    check(CoreEngine::new(&plan, 7, measured()).unwrap());
+    check(
+        CoreEngine::<
+            { WITH.data.is_some() },
+            { edits(&WITH) },
+            { routes(&WITH) },
+            { WITH.selection() },
+        >::product(&plan, 7, measured(), WITH)
+        .unwrap(),
+    );
+    assert_eq!(
+        WITH.selection() ^ WITHOUT.selection(),
+        exact_core_plan::GUARD_CALLS
+    );
+    let missing = WITHOUT
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    for key in ["style-binding.computed", "regions.style-binding.computed"] {
+        assert_eq!(missing.get(key), Some(&1), "{missing:?}");
+    }
+    let foreign = Links {
+        body: WITHOUT.body,
+        ..WITH
+    }
+    .in_column(StyleColumn::Web)
+    .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+    .unwrap()
+    .missing;
+    assert_eq!(
+        foreign.get("evaluator.body-unlinked"),
+        Some(&1),
+        "{foreign:?}"
+    );
 }

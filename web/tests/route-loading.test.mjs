@@ -140,11 +140,13 @@ test('the static file handler serves hashed templates as immutable', async () =>
     assert.ok(tag, 'the host sends the template validator');
     const validated = await fetch(origin + template, {headers: {'if-none-match': tag}});
     assert.equal(validated.status, 304);
+    assert.equal(validated.headers.get('x-content-type-options'), 'nosniff');
     assert.equal((await validated.arrayBuffer()).byteLength, 0);
     assert.equal((await fetch(origin + '/regions/preview.js')).status, 404);
     const document = await fetch(origin + '/index.html');
     assert.equal(document.status, 200);
     assert.equal(document.headers.get('cache-control'), 'no-cache');
+    assert.equal(document.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     await document.arrayBuffer();
     await checkRegionRepair(site, origin);
   } finally {
@@ -156,19 +158,19 @@ test('the static server command serves a pressed template as immutable JavaScrip
   const site = publish(fixture, 'renderer-command');
   const template = site.regions.templates.item;
   writeFileSync(join(site.out, 'regions', 'preview.js'), 'preview');
-  const child = Bun.spawn([process.execPath, 'web/serve/serve.mjs', site.out, '--port', '0', '--loopback'],
+  const child = Bun.spawn([process.execPath, 'web/serve/serve.mjs', site.out, '--port', '0'],
     {cwd: root, stdout: 'pipe', stderr: 'pipe'});
   const lines = child.stdout.getReader();
   const errors = new Response(child.stderr).text();
   let output = '', browser;
   try {
-    let origin;
-    while (!origin) {
+    while (!output.includes('(serving from ')) {
       const {done, value} = await lines.read();
       if (done) assert.fail('the static server exited before listening: ' + await errors);
       output += new TextDecoder().decode(value);
-      origin = output.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
     }
+    assert.match(output, /^http:\/\/127\.0\.0\.1:\d+\/\n  \(serving from /);
+    const [origin] = output.split('\n');
     browser = await suiteBrowser('chromium');
     const page = await browser.newPage();
     const document = await page.goto(origin);
