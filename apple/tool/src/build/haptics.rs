@@ -108,6 +108,8 @@ impl Patterns {
 // Both paths are bundle-relative. A symlink at any depth could import undeclared files.
 fn resource(app: &Path, name: &str) -> Result<Vec<u8>, String> {
     if !name.starts_with("haptics/")
+        || name.ends_with('/')
+        || name.ends_with("/.")
         || name.contains(['\\', ':'])
         || name.chars().any(char::is_control)
     {
@@ -463,7 +465,14 @@ mod tests {
         }
         let valid = || manifest("haptics/tap.ahap");
         refused(valid(), "haptics/tap.wav");
-        for bad in ["../tap.wav", "haptics/../tap.wav", "file:///tmp/tap.wav"] {
+        fs::write(dir.join("clip.wav"), b"audio").unwrap();
+        for bad in [
+            "../tap.wav",
+            "haptics/../tap.wav",
+            "file:///tmp/tap.wav",
+            "haptics/clip.wav/",
+            "haptics/clip.wav/.",
+        ] {
             fs::write(&file, MIXED.replace("haptics/tap.wav", bad)).unwrap();
             refused(valid(), bad);
         }
