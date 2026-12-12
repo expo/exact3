@@ -1,0 +1,16 @@
+component App
+  state count = 1
+  state loads = 0
+  state lastMsg = "none"
+  action onLoad
+    loads = loads + 1
+  action onMsg(payload: string)
+    lastMsg = payload
+  action bump
+    count = count + 1
+  view
+    column width="100%" height="100%" padding=16 gap=12
+      counter-box count=count load=onLoad message=onMsg width=260 height=120 testId="nv-counter"
+      button press=bump testId="bump-btn"
+        text "Bump"
+      text `Loads:${loads} Msg:${lastMsg}` testId="status"

@@ -254,9 +254,10 @@ fn android_piece_ceilings_are_independent() {
         // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
         // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
         // and bundled .mp4/.m4v verification (+38, LLP 1042) and bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019) grow android/tool;
+        // Android native-view confined staging, entry codegen, and DEX/.dynsym verification grow android/tool (+1370, LLP 1024);
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
         ("android", 2892, false),
-        ("android/tool", 3574, false),
+        ("android/tool", 4944, false),
         ("android/hello", 85, true),
         ("android/shell", 5208, false),
     ] {

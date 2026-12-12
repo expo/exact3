@@ -411,6 +411,7 @@ where
                 {
                     return Err(Verdict::AppRefused);
                 }
+                let is_nv = self.view.sites.native_views && self.is_native_view_node(target.node);
                 let allowed = matches!(
                     kind,
                     exact_scene::NativeEvent::Navigate
@@ -434,9 +435,17 @@ where
                         | exact_scene::NativeEvent::Contextmenu
                         | exact_scene::NativeEvent::ControlInput
                         | exact_scene::NativeEvent::ControlChange
-                ) || field_event(kind);
+                ) || (is_nv
+                    && matches!(
+                        kind,
+                        exact_scene::NativeEvent::Load
+                            | exact_scene::NativeEvent::Message
+                            | exact_scene::NativeEvent::Submit
+                    ))
+                    || field_event(kind);
                 if revision != target.revision
                     || generation != target.generation
+                    || (is_nv && self.receiver.refused.binary_search(&revision).is_ok())
                     || self.navigable(target).is_none()
                     || !allowed
                 {
@@ -450,6 +459,14 @@ where
                 input,
             }),
         }
+    }
+    #[cfg(exact_native)]
+    pub(super) fn is_native_view_node(&self, node: u32) -> bool {
+        self.view
+            .scene
+            .snapshot()
+            .item(node)
+            .is_some_and(|i| i.node.kind == exact_scene::Kind::NativeView as u32)
     }
     #[cfg(exact_native)]
     pub(super) fn field_observation(

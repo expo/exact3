@@ -80,6 +80,11 @@ impl Session {
         self.live_videos.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
+        #[cfg(all(exact_native, exact_native_views))]
+        {
+            self.live_native_views.clear();
+            self.live_native_view_flags.clear();
+        }
     }
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).

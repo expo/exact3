@@ -47,6 +47,10 @@ class ExactCanvasView(
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
     internal fun gestureTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
+    internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
+    internal fun setNativeViewTransformListener(listener: (() -> Unit)?) {
+        gestures.onTransformUpdated = listener
+    }
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity

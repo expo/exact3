@@ -17,6 +17,7 @@ const val KIND_FIELD = 4
 const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
+const val KIND_NATIVE_VIEW = 8
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -270,6 +271,7 @@ class SceneState {
     val nodes = HashMap<Int, SceneNode>(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
+    val nativeViewIds: HashSet<Int>? = if (ExactNativeViewHost.ENABLED) HashSet(4) else null
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
     val gestureNodeIds = HashSet<Int>(8)
@@ -287,6 +289,8 @@ class SceneState {
     var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
     var dialogClearHook: (() -> Unit)? = null
+    var nativeViewTailHook: ((ByteBuffer, Boolean) -> Unit)? = null
+    var nativeViewClearHook: ((Boolean) -> Unit)? = null
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -326,6 +330,7 @@ class SceneState {
         nodes.clear()
         imageNodesByUrl.clear()
         editableIds.clear()
+        if (ExactNativeViewHost.ENABLED) nativeViewIds?.clear()
         scrollableIds.clear()
         scrollAncestors.clear()
         gestureNodeIds.clear()
@@ -335,6 +340,7 @@ class SceneState {
         tier2.clear()
         videoClearHook?.invoke(hardReset)
         dialogClearHook?.invoke()
+        nativeViewClearHook?.invoke(hardReset)
     }
 
     fun applyDelta(bytes: ByteArray) {
@@ -364,6 +370,7 @@ class SceneState {
                 val old = nodes.remove(id)
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
+                if (ExactNativeViewHost.ENABLED) nativeViewIds?.remove(id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
@@ -543,6 +550,9 @@ class SceneState {
                 editableChanged = true
             } else if (editableIds.remove(id)) {
                 editableChanged = true
+            }
+            if (ExactNativeViewHost.ENABLED) {
+                if (node.kind == KIND_NATIVE_VIEW) nativeViewIds?.add(id) else nativeViewIds?.remove(id)
             }
             if (oldParent != node.parentId) parentsChanged = true
             if (node.isScrollable) {
@@ -809,6 +819,10 @@ class SceneState {
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
         dialogTailHook?.invoke(buf)
+        nativeViewTailHook?.invoke(buf, whole)
+        check(buf.remaining() == 0) {
+            "unconsumed delta tail bytes: ${buf.remaining()}"
+        }
     }
 
     private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {

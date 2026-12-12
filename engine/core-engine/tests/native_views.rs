@@ -174,3 +174,289 @@ fn native_view_projects_payload_updates_props_and_dispatches_events() {
         "undeclared custom module tag must be refused"
     );
 }
+
+#[test]
+fn captured_shown_inputs_admits_native_view_load_message_and_submit() {
+    use exact_engine_api::{ShownInput, ShownInputs};
+    let manifest =
+        r#"{"name":"MapApp","app":{"id":"dev.exact.map","name":"MapApp"},"modules":["map-view"]}"#;
+    let source = r#"component App
+  state log = ""
+  action onLoad
+    log = `${log}L;`
+  action onMsg(payload: string)
+    log = `${log}M:${payload};`
+  action onSubmit
+    log = `${log}S;`
+  view
+    column
+      map-view city="sf" load=onLoad message=onMsg submit=onSubmit width=240 height=160 testId="map"
+      text log testId="log"
+"#;
+    let plan = compile_app(manifest, source).expect("plan with submit/load/message compiles");
+    let admission = exact_core_link::admit(&plan).unwrap();
+    assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let identity = engine.shown_identity();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+
+    let Ok(Answered::Node(Some(map_node))) = engine.sync(Question::Find {
+        test_id: "map".into(),
+    }) else {
+        panic!("missing map node");
+    };
+
+    for (kind, value) in [
+        (NativeEvent::Load, ""),
+        (NativeEvent::Message, "hello"),
+        (NativeEvent::Submit, ""),
+    ] {
+        let rev = snapshot.header.revision;
+        let gen = snapshot.item(map_node).unwrap().node.generation;
+        let ev = Event::Native {
+            target: Target::new(rev, map_node, gen),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(
+            engine.post_shown(identity, rev, gen, ShownInput::from(ev)),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
+    }
+
+    let Ok(Answered::Node(Some(log_node))) = engine.sync(Question::Find {
+        test_id: "log".into(),
+    }) else {
+        panic!("missing log node");
+    };
+    let (_, log_text) = snapshot
+        .row::<exact_scene::Text>(log_node)
+        .expect("log text");
+    assert_eq!(log_text, "L;M:hello;S;");
+}
+
+#[test]
+fn seeded_native_submit_drops_text_input_targets_preserving_field_submit_policy() {
+    use exact_engine_api::{ShownInput, ShownInputs};
+    let manifest =
+        r#"{"name":"MapApp","app":{"id":"dev.exact.map","name":"MapApp"},"modules":["map-view"]}"#;
+    let source = r#"component App
+  state fieldText = ""
+  state log = ""
+  action onInput(v: string)
+    fieldText = v
+  action onFieldSubmit
+    log = `${log}FIELD_SUBMIT;`
+  action onViewSubmit
+    log = `${log}VIEW_SUBMIT;`
+  view
+    column
+      input value=fieldText input=onInput submit=onFieldSubmit aria-label="Search" testId="field"
+      map-view city="sf" submit=onViewSubmit width=240 height=160 testId="map"
+      text log testId="log"
+"#;
+    let plan = compile_app(manifest, source).expect("mixed input + native view plan compiles");
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    // Intentionally omit install_field_submit() so field submission is not enabled.
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let identity = engine.shown_identity();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+
+    let Ok(Answered::Node(Some(field_node))) = engine.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing field node");
+    };
+    let Ok(Answered::Node(Some(map_node))) = engine.sync(Question::Find {
+        test_id: "map".into(),
+    }) else {
+        panic!("missing map node");
+    };
+
+    // NativeEvent::Submit / Load / Message targeting a TextInput must be dropped on captured sessions
+    // (preserving Event::Submit field submission policy) and on uncaptured posts as well.
+    for kind in [NativeEvent::Submit, NativeEvent::Load, NativeEvent::Message] {
+        let rev = snapshot.header.revision;
+        let gen = snapshot.item(field_node).unwrap().node.generation;
+        let ev = Event::Native {
+            target: Target::new(rev, field_node, gen),
+            kind,
+            request: 0,
+            value: "spoof".into(),
+        };
+        assert_eq!(
+            engine.post_shown(identity, rev, gen, ShownInput::from(ev)),
+            Verdict::Queued
+        );
+        assert_eq!(
+            engine.run(),
+            Verdict::Dropped,
+            "captured NativeEvent::{kind:?} must not bypass field policy on TextInput"
+        );
+    }
+
+    // NativeEvent::Submit targeting the NativeView succeeds without firing the TextInput submit handler.
+    let rev = snapshot.header.revision;
+    let gen = snapshot.item(map_node).unwrap().node.generation;
+    let ev = Event::Native {
+        target: Target::new(rev, map_node, gen),
+        kind: NativeEvent::Submit,
+        request: 0,
+        value: String::new(),
+    };
+    assert_eq!(
+        engine.post_shown(identity, rev, gen, ShownInput::from(ev)),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+
+    // Uncaptured Event::Native { Submit | Load | Message } targeting a TextInput is also dropped.
+    let plan2 = compile_app(manifest, source).expect("second plan");
+    let host2 = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut uncaptured = CoreEngine::new(plan2, 2, host2).unwrap();
+    let mut snap2 = Snapshot::default();
+    uncaptured.open("/").unwrap();
+    apply_next(&mut uncaptured, &mut snap2);
+    let Ok(Answered::Node(Some(field2))) = uncaptured.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing field node in uncaptured engine");
+    };
+    for kind in [NativeEvent::Submit, NativeEvent::Load, NativeEvent::Message] {
+        let rev = snap2.header.revision;
+        let gen = snap2.item(field2).unwrap().node.generation;
+        assert_eq!(
+            uncaptured.post(Event::Native {
+                target: Target::new(rev, field2, gen),
+                kind,
+                request: 0,
+                value: "spoof".into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(
+            uncaptured.run(),
+            Verdict::Dropped,
+            "uncaptured NativeEvent::{kind:?} must be dropped on TextInput"
+        );
+    }
+
+    let Ok(Answered::Node(Some(log_node))) = engine.sync(Question::Find {
+        test_id: "log".into(),
+    }) else {
+        panic!("missing log node");
+    };
+    let (_, log_text) = snapshot
+        .row::<exact_scene::Text>(log_node)
+        .expect("log text");
+    assert_eq!(log_text, "VIEW_SUBMIT;");
+
+    // Refused revision callbacks are dropped even after whole recovery with unchanged generation.
+    let Ok(Answered::Node(Some(bump_node))) = engine.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing field node");
+    };
+    let _ = bump_node;
+    let rev_before = snapshot.header.revision;
+    let map_gen = snapshot.item(map_node).unwrap().node.generation;
+    assert_eq!(
+        engine.post_shown(
+            identity,
+            rev_before,
+            map_gen,
+            ShownInput::from(Event::Native {
+                target: Target::new(rev_before, map_node, map_gen),
+                kind: NativeEvent::Submit,
+                request: 0,
+                value: String::new(),
+            }),
+        ),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let refused_rev = engine.take_revision().unwrap().expect("refused revision");
+    let refused_num = refused_rev.header.revision;
+    assert_eq!(
+        engine.refuse(Acknowledgement {
+            session: refused_rev.header.session,
+            generation: refused_rev.header.generation,
+            revision: refused_num,
+        }),
+        Verdict::Accepted
+    );
+    apply_next(&mut engine, &mut snapshot);
+    assert_eq!(
+        snapshot.item(map_node).unwrap().node.generation,
+        map_gen,
+        "node generation unchanged across whole recovery"
+    );
+    engine.install_key_receiver();
+    engine.install_hover_receiver();
+    for kind in [
+        NativeEvent::Load,
+        NativeEvent::Message,
+        NativeEvent::Submit,
+        NativeEvent::Activate,
+        NativeEvent::Focus,
+        NativeEvent::Blur,
+        NativeEvent::Key,
+        NativeEvent::HoverEnter,
+        NativeEvent::HoverLeave,
+        NativeEvent::ControlChange,
+    ] {
+        assert_eq!(
+            engine.post_shown(
+                identity,
+                refused_num,
+                map_gen,
+                ShownInput::from(Event::Native {
+                    target: Target::new(refused_num, map_node, map_gen),
+                    kind,
+                    request: 0,
+                    value: "stale".into(),
+                }),
+            ),
+            Verdict::Queued
+        );
+        assert_eq!(
+            engine.run(),
+            Verdict::Dropped,
+            "captured NativeEvent::{kind:?} carrying a refused revision must be dropped"
+        );
+    }
+}

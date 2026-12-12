@@ -21,8 +21,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -63,7 +61,9 @@ class ExactActivity : Activity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
+    private var nativeViewHost: ExactNativeViewHost? = null
     private lateinit var dialogHost: ExactDialogHost
+    private lateinit var keptStore: KeptFileStore
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
@@ -208,12 +208,13 @@ class ExactActivity : Activity() {
             },
         )
 
+        keptStore = KeptFileStore(cacheDir)
         // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
         // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
         // Decode & dispatch on a background worker so `onCreate()` never blocks UI display on
         // asset I/O or `HttpEngine` initialization.
         val exlsFuture = CompletableFuture<ExlsReader.Manifest?>()
-        if (!executeKeptIo {
+        if (!keptStore.execute {
                 val manifest = try {
                     assets.open("launch.exls").use { input ->
                         ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
@@ -278,7 +279,7 @@ class ExactActivity : Activity() {
             }
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) readKeptFile() else null
+            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
             val h = if (sharedApp != 0L) {
                 try {
                     Native.createInApp(
@@ -373,6 +374,7 @@ class ExactActivity : Activity() {
                 syncNativeFields()
                 syncSceneImages()
                 if (::videoHost.isInitialized) videoHost.sync()
+                nativeViewHost?.sync()
             },
         )
         canvasView.isDarkMode = darkMode
@@ -414,6 +416,21 @@ class ExactActivity : Activity() {
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
         scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
         scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        if (ExactNativeViewHost.ENABLED) {
+            nativeViewHost = ExactNativeViewHost.install(
+                context = this,
+                packageName = packageName,
+                rootLayout = rootLayout,
+                scene = scene,
+                canvasView = canvasView,
+                onNativeEvent = { rev, node, gen, wireKind, payload ->
+                    dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
+                },
+                onHardResetSheets = {
+                    if (::dialogHost.isInitialized) dialogHost.resetNativeViews()
+                },
+            )
+        }
         dialogHost = ExactDialogHost(
             activity = this,
             scene = scene,
@@ -427,6 +444,11 @@ class ExactActivity : Activity() {
             onScrollReport = ::dispatchScrollReportOnOwner,
             onGestureCommit = ::dispatchGestureCommitOnOwner,
             onCreateSheetFieldHost = ::createFieldHost,
+            onCreateSheetNativeViewHost = if (ExactNativeViewHost.ENABLED) {
+                { card, cv -> nativeViewHost!!.createSheetHost(card, cv) }
+            } else {
+                null
+            },
             onSheetLocalScroll = { syncSceneImages() },
         )
         scene.dialogTailHook = { buf -> dialogHost.applyTail(buf) }
@@ -665,6 +687,7 @@ class ExactActivity : Activity() {
     override fun onPause() {
         deadlineWake.onPause()
         if (::videoHost.isInitialized) videoHost.onPause()
+        nativeViewHost?.onPause()
         worldHost.onPause()
         super.onPause()
     }
@@ -672,6 +695,7 @@ class ExactActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::videoHost.isInitialized) videoHost.onResume()
+        nativeViewHost?.onResume()
         worldHost.onResume()
         deadlineWake.onResume()
         syncAuthFenceAsync()
@@ -1019,7 +1043,7 @@ class ExactActivity : Activity() {
                 null
             }
             if (kept != null && kept.isNotEmpty()) {
-                writeKeptFileAsync(kept)
+                keptStore.writeAsync(windowSessionId, kept)
             }
         }
         if (intents != null) {
@@ -1098,7 +1122,7 @@ class ExactActivity : Activity() {
             val whole = if (delta.size >= 13) headerBuf.get().toInt() != 0 else true
             runOnUiThread {
                 if (activityDestroyed) return@runOnUiThread
-                val applied = try {
+                var applied = try {
                     scene.applyDelta(delta)
                     true
                 } catch (e: Throwable) {
@@ -1109,6 +1133,21 @@ class ExactActivity : Activity() {
                     }
                     consecutiveDecodeFailures++
                     false
+                }
+                if (applied && ExactNativeViewHost.ENABLED) {
+                    val err = checkNotNull(nativeViewHost).publishScene(
+                        rev = rev,
+                        whole = whole,
+                        onCanvasUpdated = { canvasView.onSceneUpdated() },
+                        onSyncDialogs = {
+                            if (::dialogHost.isInitialized) dialogHost.sync(darkMode)
+                        },
+                    )
+                    if (err != null) {
+                        if (whole || consecutiveDecodeFailures >= 1) throw err
+                        consecutiveDecodeFailures++
+                        applied = false
+                    }
                 }
                 if (applied) {
                     consecutiveDecodeFailures = 0
@@ -1123,14 +1162,16 @@ class ExactActivity : Activity() {
                     if (::videoHost.isInitialized) {
                         videoHost.sync()
                     }
-                    if (::dialogHost.isInitialized) {
+                    if (!ExactNativeViewHost.ENABLED && ::dialogHost.isInitialized) {
                         dialogHost.sync(darkMode)
                     }
                     if (!windowBgCleared && scene.roots.isNotEmpty()) {
                         windowBgCleared = true
                         window.setBackgroundDrawable(null)
                     }
-                    canvasView.onSceneUpdated()
+                    if (!ExactNativeViewHost.ENABLED) {
+                        canvasView.onSceneUpdated()
+                    }
                     flushDeferredUiCallbacksThrough(flightSeq)
                     if (!reportedFullyDrawn && settled && scene.roots.isNotEmpty()) {
                         reportedFullyDrawn = true
@@ -1150,6 +1191,7 @@ class ExactActivity : Activity() {
                             drainOwner(settledFlightSeq = flightSeq)
                         }
                     }
+                    nativeViewHost?.flushPendingEvents()
                 } else {
                     owner.post {
                         val cur = sessionHandle
@@ -1242,21 +1284,22 @@ class ExactActivity : Activity() {
         headers: List<Pair<String, String>>,
         body: ByteArray,
     ) {
+        val scheduleOwner: (() -> Unit) -> Unit = { task ->
+            owner.execute {
+                if (sessionHandle == 0L) {
+                    httpCoordinator.tracker.clear()
+                } else {
+                    task()
+                }
+            }
+        }
         val key = preloadKey(method, url, headers, body)
         val preloaded = preloads.remove(key)
         if (preloaded != null) {
             httpCoordinator.dispatchPreloaded(
                 id = id,
                 future = preloaded,
-                scheduleOwner = { task ->
-                    owner.execute {
-                        if (sessionHandle == 0L) {
-                            httpCoordinator.tracker.clear()
-                        } else {
-                            task()
-                        }
-                    }
-                },
+                scheduleOwner = scheduleOwner,
                 onAfterReply = { drainOwner() },
             )
             return
@@ -1274,15 +1317,7 @@ class ExactActivity : Activity() {
             body = body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
-            scheduleOwner = { task ->
-                owner.execute {
-                    if (sessionHandle == 0L) {
-                        httpCoordinator.tracker.clear()
-                    } else {
-                        task()
-                    }
-                }
-            },
+            scheduleOwner = scheduleOwner,
             onAfterReply = { drainOwner() },
         )
     }
@@ -1297,49 +1332,12 @@ class ExactActivity : Activity() {
         }
     }
 
-    private val keptWriteSeq = AtomicInteger(0)
-    private val keptIoLock = Any()
-    private val keptIo = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "exact-kept-io").apply { isDaemon = true }
-    }
-
-    private fun executeKeptIo(block: () -> Unit): Boolean {
-        synchronized(keptIoLock) {
-            if (activityDestroyed || keptIo.isShutdown) return false
-            return try {
-                keptIo.execute(block)
-                true
-            } catch (_: java.util.concurrent.RejectedExecutionException) {
-                false
-            }
-        }
-    }
-
-    private fun readKeptFile(): ByteArray? {
-        val file = java.io.File(cacheDir, "exact-kept.bin")
-        if (!file.isFile || file.length() <= 0L || file.length() > 512L * 1024L) return null
-        return try { file.readBytes() } catch (_: Throwable) { null }
-    }
-
-    private fun writeKeptFileAsync(bytes: ByteArray) {
-        val seq = keptWriteSeq.incrementAndGet()
-        val pid = android.os.Process.myPid()
-        val sid = windowSessionId
-        val target = java.io.File(cacheDir, "exact-kept.bin")
-        executeKeptIo {
-            val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
-            try {
-                tmp.writeBytes(bytes)
-                if (!tmp.renameTo(target) && (!target.delete() || !tmp.renameTo(target))) tmp.delete()
-            } catch (_: Throwable) { tmp.delete() }
-        }
-    }
-
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         deadlineWake.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
+        nativeViewHost?.onDestroy()
         if (::videoHost.isInitialized) videoHost.onDestroy()
         worldHost.onDestroy()
         foldBridge?.stop()
@@ -1352,15 +1350,13 @@ class ExactActivity : Activity() {
             (application as? ExactAppHost)?.unregisterActivity(windowSessionId)
         }
         activityDestroyed = true
+        if (::keptStore.isInitialized) keptStore.shutdown()
         canvasView.destroyGestures()
         owner.close {
             if (::httpCoordinator.isInitialized) httpCoordinator.tracker.clear()
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
-        }
-        synchronized(keptIoLock) {
-            keptIo.shutdown()
         }
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()

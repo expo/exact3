@@ -22,9 +22,11 @@ internal class ExactDialogHost(
     @Suppress("UNUSED_PARAMETER") onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     @Suppress("UNUSED_PARAMETER") onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?) -> ExactFieldHost,
+    @Suppress("UNUSED_PARAMETER") onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> ExactNativeViewHost)? = null,
     @Suppress("UNUSED_PARAMETER") onSheetLocalScroll: () -> Unit,
 ) {
     fun clear() {}
+    fun resetNativeViews() {}
     fun isDialogOpen(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
     fun sync(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}

@@ -1,0 +1,16 @@
+check = "sh -c 'tmp=$(mktemp -d \"${TMPDIR:-/tmp}/exact-nv-build.XXXXXX\") && trap \"rm -rf \\\"$tmp\\\"\" EXIT && ./android/hybrid/build.sh android/hybrid/tests/fixtures/native-views-demo --profile web --out \"$tmp/nv-demo.apk\"'"
+builds = "Builds the Android native-view fixture APK under the fat-LTO web profile with isolated app-module compilation, R8 shrinking, and exact-android-tool verify-hybrid --expect-native-views."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-android"
+paths = [
+    "android/hybrid/app/proguard-rules.pro",
+    "android/hybrid/app/src/main/java/exact/android",
+    "android/hybrid/build.sh",
+    "android/hybrid/src",
+    "android/hybrid/tests/fixtures/native-views-demo",
+    "android/tool/src",
+    "engine/core-link",
+]
+requires = ['''k="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"; [ -x "$k" ] || [ -x "$HOME/.local/kotlinc/bin/kotlinc" ] || exit 1; sdk=""; for r in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do [ -n "$r" ] && [ -d "$r/ndk" ] && [ -d "$r/platforms" ] && [ -d "$r/build-tools" ] && { sdk="$r"; break; }; done; [ -n "$sdk" ] || exit 1; rustup target list --installed 2>/dev/null | grep -qx aarch64-linux-android''']
+reason = "Verifies the end-to-end Android native-view build pipeline (isolated exact-native-api.jar compile, separate app-modules.jar, R8 keep rules, fat-LTO version-script export, and shipped .so .dynsym + DEX verification)."

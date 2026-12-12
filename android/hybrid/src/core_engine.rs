@@ -57,6 +57,22 @@ fn refuse_unlinked_dialogs(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_native --cfg exact_native_views`
+/// compile out `EXNV` native-view projection, so fail closed (P13) when a plan places native
+/// views. Product builds (`exact_core_product`) derive `--cfg exact_native_views` and verify
+/// `assets/app.plan` at build time (`exact-android-tool verify-hybrid`), keeping plain products
+/// at zero startup cost (`P9`).
+#[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
+fn refuse_unlinked_native_views(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_native_views(plan) {
+        return Err(
+            "plan uses node.NativeView, which requires --cfg exact_native --cfg exact_native_views on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
@@ -74,6 +90,8 @@ pub(crate) fn boot_with_plan(
     refuse_unlinked_video(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(&plan)?;
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
+    refuse_unlinked_native_views(&plan)?;
     let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
@@ -89,6 +107,11 @@ pub(crate) fn boot_with_plan(
     {
         engine.install_field_policy();
         engine.install_field_submit();
+    }
+    #[cfg(all(exact_native, exact_native_views))]
+    {
+        engine.install_key_receiver();
+        engine.install_hover_receiver();
     }
     Ok((engine, retained_plan))
 }
@@ -118,6 +141,8 @@ pub(crate) fn boot_in_app(
     refuse_unlinked_video(app.plan())?;
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     refuse_unlinked_dialogs(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
+    refuse_unlinked_native_views(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,
@@ -132,6 +157,11 @@ pub(crate) fn boot_in_app(
     {
         engine.install_field_policy();
         engine.install_field_submit();
+    }
+    #[cfg(all(exact_native, exact_native_views))]
+    {
+        engine.install_key_receiver();
+        engine.install_hover_receiver();
     }
     engine.set_rooted(rooted);
     engine.attach_app(app, is_primary, wake);

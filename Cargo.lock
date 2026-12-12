@@ -935,10 +935,13 @@ dependencies = [
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "exact-core-link",
  "exact-delivery",
  "exact-loader",
  "exact-module-schema",
  "exact-pkg-notifications",
+ "exact-plan",
  "libc",
  "ring",
  "serde",

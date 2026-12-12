@@ -80,6 +80,7 @@ internal class ExactDialogHost(
     private val onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     private val onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
     private val onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?) -> ExactFieldHost,
+    private val onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> ExactNativeViewHost)? = null,
     private val onSheetLocalScroll: () -> Unit,
 ) {
     internal data class AlertActionSpec(
@@ -112,6 +113,7 @@ internal class ExactDialogHost(
         val sheetCard: FrameLayout? = null,
         val sheetBackdrop: FrameLayout? = null,
         val sheetFieldHost: ExactFieldHost? = null,
+        val sheetNativeViewHost: ExactNativeViewHost? = null,
         val promptFieldFrame: FrameLayout? = null,
         val alertMessageView: TextView? = null,
         val alertAdapter: AlertActionAdapter? = null,
@@ -189,6 +191,13 @@ internal class ExactDialogHost(
     fun clear() {
         specs.clear()
         openOrder.clear()
+    }
+
+    /** Dismiss presented sheets and destroy their native views on publication refusal so recovery starts clean. */
+    fun resetNativeViews() {
+        for (id in presented.keys.toList()) {
+            dismissProgrammatically(id)
+        }
     }
 
     fun isDialogOpen(nodeId: Int): Boolean = specs[nodeId]?.open == true
@@ -271,7 +280,8 @@ internal class ExactDialogHost(
                 break
             }
             val promptField = isNativeAlert(spec.kind) && hasEditableDescendant(spec.node)
-            val keep = held.spec.generation == spec.generation &&
+            val keep = held.dialog.isShowing &&
+                held.spec.generation == spec.generation &&
                 held.isAlert == isNativeAlert(spec.kind) &&
                 (!held.isAlert || (!themeChanged && held.hasPromptField == promptField && sameAlertShape(held.spec, spec)))
             if (!keep) {
@@ -655,6 +665,7 @@ internal class ExactDialogHost(
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost
+        var sheetNativeViews: ExactNativeViewHost? = null
         sheetCanvas = ExactCanvasView(
             context = activity,
             scene = scene,
@@ -667,6 +678,7 @@ internal class ExactDialogHost(
             },
             onLocalScroll = {
                 sheetFields.sync(lastDarkMode)
+                sheetNativeViews?.sync()
                 onSheetLocalScroll()
             },
         ).apply {
@@ -674,6 +686,10 @@ internal class ExactDialogHost(
             renderRootOverride = spec.node
         }
         sheetFields = onCreateSheetFieldHost(card, sheetCanvas)
+        sheetNativeViews = onCreateSheetNativeViewHost?.invoke(card, sheetCanvas)
+        if (sheetNativeViews != null) {
+            sheetCanvas.setNativeViewTransformListener { sheetNativeViews.sync() }
+        }
 
         val backdrop = FrameLayout(activity).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -686,6 +702,7 @@ internal class ExactDialogHost(
             sheetCard = card,
             sheetBackdrop = backdrop,
             sheetFieldHost = sheetFields,
+            sheetNativeViewHost = sheetNativeViews,
         )
         backdrop.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -701,7 +718,7 @@ internal class ExactDialogHost(
                 )
             }
             if (presented[record.spec.node] === record) {
-                updateSheet(record, record.spec, lastDarkMode, density)
+                updateSheet(record, record.spec, lastDarkMode, density, failClosed = false)
             }
             insets
         }
@@ -747,15 +764,29 @@ internal class ExactDialogHost(
         }
         dialog.setOnDismissListener {
             detachBackHandler(record)
+            sheetNativeViews?.onDestroy()
             sheetFields.destroy()
             sheetCanvas.destroyGestures()
             if (presented[record.spec.node] === record) {
                 presented.remove(record.spec.node)
             }
         }
-        presented[spec.node] = record
-        updateSheet(record, spec, darkMode, density)
-        dialog.show()
+        try {
+            updateSheet(record, spec, darkMode, density)
+            dialog.show()
+            presented[spec.node] = record
+        } catch (t: Throwable) {
+            presented.remove(spec.node)
+            detachBackHandler(record)
+            sheetNativeViews?.onDestroy()
+            sheetFields.destroy()
+            sheetCanvas.destroyGestures()
+            try {
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
     }
 
     private fun updateSheet(
@@ -763,6 +794,7 @@ internal class ExactDialogHost(
         spec: DialogSpec,
         darkMode: Boolean,
         density: Float = activity.resources.displayMetrics.density,
+        failClosed: Boolean = true,
     ) {
         val backdrop = record.sheetBackdrop
         backdrop?.isClickable = spec.closedby == 2
@@ -823,15 +855,24 @@ internal class ExactDialogHost(
             cv.onSceneUpdated()
         }
         record.sheetFieldHost?.sync(darkMode)
+        record.sheetNativeViewHost?.sync(failClosed = failClosed)
     }
 
     private fun dismissProgrammatically(id: Int) {
         val held = presented.remove(id) ?: return
         held.programmaticDismiss = true
         detachBackHandler(held)
-        try {
-            if (held.dialog.isShowing) held.dialog.dismiss()
-        } catch (_: Throwable) {
+        // Synchronously destroy sheet native views before Dialog.dismiss() posts OnDismissListener,
+        // ensuring ExactNativeInstance.destroy() precedes ExactModule.destroy() and sheet recreation.
+        held.sheetNativeViewHost?.onDestroy()
+        if (held.dialog.isShowing) {
+            try {
+                held.dialog.dismiss()
+            } catch (_: Throwable) {
+            }
+        } else {
+            held.sheetFieldHost?.destroy()
+            held.sheetCanvas?.destroyGestures()
         }
     }
 

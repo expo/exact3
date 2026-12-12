@@ -12,6 +12,8 @@ mod hybrid_verify_tests;
 #[path = "../tests/fixtures/modules.rs"]
 mod modules_fixture;
 #[cfg(test)]
+mod native_views_tests;
+#[cfg(test)]
 mod sdk_tests;
 #[cfg(test)]
 mod tests;

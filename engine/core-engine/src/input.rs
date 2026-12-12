@@ -455,6 +455,9 @@ where
                 let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
+                if !self.is_native_view_node(target.node) {
+                    return Verdict::Dropped;
+                }
                 let event_kind = match *kind {
                     exact_scene::NativeEvent::Load => exact_plan::EventKind::Load,
                     exact_scene::NativeEvent::Message => exact_plan::EventKind::Message,

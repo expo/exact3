@@ -1,0 +1,8 @@
+{
+  "name": "NativeViewsFixture",
+  "app": {
+    "id": "dev.exact.nativeviewsfixture",
+    "name": "NativeViewsFixture"
+  },
+  "modules": ["counter-box"]
+}

@@ -23,6 +23,8 @@ use exact_scene::{ColourScope, ScopeScheme};
 use exact_scene::{Effect, FieldHints, Material};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
+#[cfg(all(exact_native, exact_native_views))]
+use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
@@ -41,6 +43,8 @@ mod jni_measure;
 #[cfg(exact_native)]
 mod material;
 mod measure;
+#[cfg(all(exact_native, exact_native_views))]
+pub mod native_views;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -48,6 +52,9 @@ pub mod tier2_text;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
 pub mod window;
+mod wire_util;
+
+use wire_util::{push_f32, push_str, push_u16, push_u32, push_u64, rgba_to_argb, scroll_extent};
 
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
@@ -66,6 +73,8 @@ pub const BODY_CEILING: usize = 1_048_576;
 
 const MASK_GEOM: u8 = 1 << 0;
 const KIND_VIDEO: u8 = 7;
+#[cfg(all(exact_native, exact_native_views))]
+const KIND_NATIVE_VIEW: u8 = 8;
 const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
 const MASK_CLIP: u8 = 1 << 3;
@@ -125,6 +134,10 @@ pub struct Session {
     pub(crate) live_videos: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) live_native_views: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -274,6 +287,10 @@ impl Session {
                 dialog_commands_enabled,
                 ..Default::default()
             },
+            #[cfg(all(exact_native, exact_native_views))]
+            live_native_views: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_native_views))]
+            live_native_view_flags: BTreeMap::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -755,6 +772,16 @@ impl Session {
             for &id in self.cover_roots.symmetric_difference(&covered) {
                 add_mask(id, MASK_GEOM);
             }
+            #[cfg(all(exact_native, exact_native_views))]
+            for id in crate::native_views::collect_native_view_flag_updates(
+                snapshot,
+                &covered,
+                Some(rev),
+                &self.live_native_views,
+                &self.live_native_view_flags,
+            ) {
+                add_mask(id, MASK_GEOM);
+            }
             #[cfg(all(exact_native, exact_dialogs))]
             for id in flipped_dialogs {
                 add_mask(id, MASK_GEOM);
@@ -1100,6 +1127,8 @@ impl Session {
                         k if k == Kind::Scroll as u32 => 5,
                         #[cfg(exact_canvas_images)]
                         k if k == Kind::Image as u32 => 6,
+                        #[cfg(all(exact_native, exact_native_views))]
+                        k if k == Kind::NativeView as u32 => KIND_NATIVE_VIEW,
                         _ => 0,
                     }
                 };
@@ -1407,65 +1436,28 @@ impl Session {
                 &mut self.dialogs,
             );
         }
+        #[cfg(all(exact_native, exact_native_views))]
+        {
+            crate::native_views::encode_native_views_tail(
+                &mut buf,
+                whole,
+                _rev,
+                &self.snapshot,
+                node_entries,
+                &mut self.live_native_views,
+            );
+            if whole || _rev.is_some() {
+                crate::native_views::record_native_view_path_flags(
+                    &self.snapshot,
+                    &self.cover_roots,
+                    &self.live_native_views,
+                    &mut self.live_native_view_flags,
+                );
+            }
+        }
 
         self.delta_buf = buf;
     }
-}
-
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
-    let mut mw = 0.0f32;
-    let mut mh = 0.0f32;
-    for &id in ids {
-        let Some(item) = snap.item(id) else {
-            continue;
-        };
-        let x = ox + item.node.x;
-        let y = oy + item.node.y;
-        mw = mw.max(x + item.node.width);
-        mh = mh.max(y + item.node.height);
-        if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
-            mw = mw.max(iw);
-            mh = mh.max(ih);
-        }
-    }
-    (mw, mh)
-}
-
-#[inline]
-fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
-}
-
-#[inline]
-fn push_u16(buf: &mut Vec<u8>, v: u16) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_f32(buf: &mut Vec<u8>, v: f32) {
-    buf.extend_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    push_u32(buf, bytes.len() as u32);
-    buf.extend_from_slice(bytes);
 }
 
 #[cfg(test)]

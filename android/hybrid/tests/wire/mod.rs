@@ -17,6 +17,7 @@ const ENTRIES_MAGIC: u32 = 0x454E_5452;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
+const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
 
 pub const PRESSABLE: u32 = 1 << 0;
 pub const EDITABLE: u32 = 1 << 1;
@@ -75,6 +76,8 @@ pub struct Mirror {
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub native_views: Option<exact_android::native_views::NativeViewTail>,
 }
 
 struct Reader<'a> {
@@ -274,10 +277,24 @@ impl Mirror {
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == DIALOG_TAIL_MAGIC
         {
-            let tail = exact_android::dialogs::decode_dialog_tail(&bytes[r.at..])
-                .expect("valid EXDG dialog tail");
+            let (tail, consumed) =
+                exact_android::dialogs::decode_dialog_tail_prefix(&bytes[r.at..])
+                    .expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
-            r.at = bytes.len();
+            r.at += consumed;
+        }
+        #[cfg(all(exact_native, exact_native_views))]
+        {
+            self.native_views = None;
+            if r.at + 4 <= bytes.len()
+                && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
+                    == NATIVE_VIEW_TAIL_MAGIC
+            {
+                let tail = exact_android::native_views::decode_native_views_tail(&bytes[r.at..])
+                    .expect("valid EXNV native-view tail");
+                self.native_views = Some(tail);
+                r.at = bytes.len();
+            }
         }
         assert_eq!(r.at, bytes.len(), "the delta is read to its end");
         Applied {

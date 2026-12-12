@@ -176,14 +176,8 @@ internal class CanvasAccessibility(
         val vb = minOf(b, ownB)
 
         // An editable node's element is its native EditText, never a second virtual one.
-        val expose = vr > vl && vb > vt && !node.isEditable && (
-            node.testId.isNotEmpty() ||
-                node.isPressable ||
-                node.isScrollable ||
-                node.isReorderHandle ||
-                node.kind == KIND_TEXT ||
-                isSemanticRole(node.role)
-            ) && !scene.coveredByLaterSibling(
+        // Likewise a mounted native view exposes its real Android View hierarchy.
+        val expose = vr > vl && vb > vt && isExposableNode(node) && !scene.coveredByLaterSibling(
                 node.id,
                 vl / density,
                 vt / density,
@@ -496,14 +490,15 @@ internal class CanvasAccessibility(
                     (node.maxScrollX > 0.5f && node.scrollX > 0.5f)
                 )
 
-        fun isExposableNode(node: SceneNode): Boolean = !node.isEditable && (
-            node.testId.isNotEmpty() ||
-                node.isPressable ||
-                node.isScrollable ||
-                node.isReorderHandle ||
-                node.kind == KIND_TEXT ||
-                isSemanticRole(node.role)
-            )
+        fun isExposableNode(node: SceneNode): Boolean =
+            !node.isEditable && node.kind != KIND_NATIVE_VIEW && (
+                node.testId.isNotEmpty() ||
+                    node.isPressable ||
+                    node.isScrollable ||
+                    node.isReorderHandle ||
+                    node.kind == KIND_TEXT ||
+                    isSemanticRole(node.role)
+                )
 
         /**
          * Explore-by-Touch hit test matching canvas paint order, scroll offsets (`scrollX`/`scrollY`),

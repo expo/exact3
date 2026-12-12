@@ -1,0 +1,15 @@
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_native_views' cargo test -p exact-android --test native_views jvm_native_view_host_suite_runs -- --ignored --nocapture"
+builds = "Compiles exact-android native-view tests and executes tests/jvm/NativeViewHostTest.kt via kotlinc and java against android.jar with exact_scene::NativeEvent ordinals."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-android"
+paths = [
+    "android/hybrid/app/src/main/java/exact/android/CanvasAccessibility.kt",
+    "android/hybrid/app/src/main/java/exact/android/Scene.kt",
+    "android/hybrid/app/src/main/java/exact/android/nativeviews",
+    "android/hybrid/tests/jvm/NativeViewHostTest.kt",
+    "android/hybrid/tests/native_views.rs",
+    "scene",
+]
+requires = ['''k="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"; [ -x "$k" ] || [ -x "$HOME/.local/kotlinc/bin/kotlinc" ] || exit 1; for r in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do [ -n "$r" ] || continue; for j in "$r"/platforms/android-*/android.jar; do [ -f "$j" ] && exit 0; done; done; exit 1''']
+reason = "Runs the Android native-view Kotlin JVM regression suite (EXNV strict decoding, RFC 8259 JSON props, ExactModuleContext re-entrant scheduling, sheet override geometry, growable paint-order traversal, and CanvasAccessibility exclusion) with wire ordinals derived from exact_scene."

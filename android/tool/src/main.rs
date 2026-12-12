@@ -1,74 +1,11 @@
 use exact_android_tool::{
-    build, build_game, generate_world_table, preflight, verify_hybrid_apk, HybridVerifyOptions,
-    Product, Result,
+    build, build_game, generate_world_table, parse_verify_hybrid_args, preflight,
+    stage_android_native_views, verify_hybrid_apk, Product, Result,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
-
-fn parse_verify_hybrid(rest: &[std::ffi::OsString]) -> Result<HybridVerifyOptions> {
-    let Some(apk) = rest.first() else {
-        return Err(format!("missing APK path for verify-hybrid; {USAGE}"));
-    };
-    let mut opts = HybridVerifyOptions {
-        apk: PathBuf::from(apk),
-        ..Default::default()
-    };
-    let mut i = 1;
-    while i < rest.len() {
-        let flag = rest[i].to_str().unwrap_or("");
-        match flag {
-            "--app-dir" => {
-                i += 1;
-                opts.app_dir = Some(PathBuf::from(
-                    rest.get(i).ok_or("missing path after --app-dir")?,
-                ));
-            }
-            "--package" => {
-                i += 1;
-                opts.package_override = Some(
-                    rest.get(i)
-                        .and_then(|s| s.to_str())
-                        .ok_or("missing package after --package")?
-                        .to_owned(),
-                );
-            }
-            "--expect-world" => {
-                i += 1;
-                let name = rest
-                    .get(i)
-                    .and_then(|s| s.to_str())
-                    .ok_or("missing world name after --expect-world")?
-                    .to_owned();
-                opts.world_override = Some(Some(name));
-            }
-            "--no-world" => {
-                opts.world_override = Some(None);
-            }
-            "--unstripped-android" => {
-                i += 1;
-                opts.unstripped_android = Some(PathBuf::from(
-                    rest.get(i)
-                        .ok_or("missing path after --unstripped-android")?,
-                ));
-            }
-            "--unstripped-surface" => {
-                i += 1;
-                opts.unstripped_surface = Some(PathBuf::from(
-                    rest.get(i)
-                        .ok_or("missing path after --unstripped-surface")?,
-                ));
-            }
-            "--allow-cleartext" => {
-                opts.allow_cleartext = true;
-            }
-            other => return Err(format!("unknown verify-hybrid flag {other:?}; {USAGE}")),
-        }
-        i += 1;
-    }
-    Ok(opts)
-}
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -121,8 +58,16 @@ fn run() -> Result<()> {
                 println!("exls_none=1");
             }
         }
+        [command, plan_file, app_dir, out_dir] if command == "stage-native-views" => {
+            let bytes = std::fs::read(plan_file)
+                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
+            let plan = exact_plan::Plan::decode(&bytes)
+                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
+            let count = stage_android_native_views(&plan, Path::new(app_dir), Path::new(out_dir))?;
+            println!("staged_native_views={count}");
+        }
         [command, rest @ ..] if command == "verify-hybrid" => {
-            let opts = parse_verify_hybrid(rest)?;
+            let opts = parse_verify_hybrid_args(rest, USAGE)?;
             let sizes = verify_hybrid_apk(&opts)?;
             println!("{} {sizes:?}", opts.apk.display());
         }

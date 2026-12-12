@@ -72,7 +72,8 @@ mkdir -p "$out_dir" "$root/target/android"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+nv_stage=""
+trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
 # Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
@@ -227,6 +228,9 @@ has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profil
 has_dialogs=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-dialogs "$stage/assets/app.plan")
+has_native_views=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-native-views "$stage/assets/app.plan")
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -262,39 +266,41 @@ fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
+if [ "$has_native_views" = "1" ]; then
+    rustflags="--cfg exact_native_views $rustflags"
+fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
     cargo_tier2_flags="--features tier2-text"
 fi
-jni_map_file="$root/target/android/jni.map"
-if [ "$has_dialogs" = "1" ]; then
+if [ "$has_dialogs" = "1" ] && [ "$has_native_views" = "1" ]; then
+    jni_map_file="$root/target/android/jni-dialogs-native-views.map"
+elif [ "$has_dialogs" = "1" ]; then
     jni_map_file="$root/target/android/jni-dialogs.map"
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-    Java_exact_android_DialogNative_*;
-  local:
-    *;
-};
-MAP
+elif [ "$has_native_views" = "1" ]; then
+    jni_map_file="$root/target/android/jni-native-views.map"
 else
-    cat > "$stage/jni.map" <<'MAP'
-{
-  global:
-    Java_exact_android_Native_*;
-  local:
-    *;
-};
-MAP
+    jni_map_file="$root/target/android/jni.map"
 fi
+{
+    printf '{\n  global:\n    Java_exact_android_Native_*;\n'
+    if [ "$has_dialogs" = "1" ]; then
+        printf '    Java_exact_android_DialogNative_*;\n'
+    fi
+    if [ "$has_native_views" = "1" ]; then
+        printf '    Java_exact_android_ExactNativeViewHost_nativeCapability;\n'
+    fi
+    printf '  local:\n    *;\n};\n'
+} > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
-    mv "$stage/jni.map" "$jni_map_file"
+    jni_map_tmp=$(mktemp "$root/target/android/.jni-map.XXXXXX")
+    cp "$stage/jni.map" "$jni_map_tmp"
+    mv "$jni_map_tmp" "$jni_map_file"
 fi
 rustflags="$rustflags -C link-arg=-Wl,--version-script=$jni_map_file"
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme has_dialogs=$has_dialogs has_native_views=$has_native_views)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -458,7 +464,7 @@ if [ -n "$world_game" ]; then
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..."
-kt_sources=""
+set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
     if [ -n "$world_game" ] && [ "$base" = "ExactWorldHostStub.kt" ]; then
@@ -488,59 +494,113 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
         continue
     fi
-    kt_sources="$kt_sources $f"
+    if [ "$has_native_views" = "1" ] && [ "$base" = "ExactNativeViewHostStub.kt" ]; then
+        continue
+    fi
+    set -- "$@" "$f"
 done
 if [ "$has_clock" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
 fi
 if [ "$has_video" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
 fi
 if [ "$has_dialogs" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt"
+fi
+if [ "$has_native_views" = "1" ]; then
+    for nvh in "$root"/android/hybrid/app/src/main/java/exact/android/nativeviews/*.kt; do
+        set -- "$@" "$nvh"
+    done
 fi
 if [ "$has_fonts" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
 fi
 if [ "$has_images" = "1" ]; then
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
-        kt_sources="$kt_sources $imf"
+        set -- "$@" "$imf"
     done
 fi
 if [ "$has_tier2" = "1" ]; then
     for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do
-        kt_sources="$kt_sources $tf"
+        set -- "$@" "$tf"
     done
 fi
 if [ -n "$world_game" ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
         "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java" \
         "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java"
-    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
+    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
 fi
 compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
 if [ -n "$kotlin_compiler_jar" ]; then
-    # shellcheck disable=SC2086
     java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
         -jvm-target 17 \
         -no-stdlib \
         -no-reflect \
         -classpath "$compile_cp" \
         -d "$stage/classes" \
-        $kt_sources
+        "$@"
 else
-    # shellcheck disable=SC2086
     "$kotlinc" \
         -jvm-target 17 \
         -no-reflect \
         -classpath "$compile_cp" \
         -d "$stage/classes" \
-        $kt_sources
+        "$@"
+fi
+
+if [ "$has_native_views" = "1" ]; then
+    nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
+    mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF" "$stage/app-module-classes"
+    for cls in \
+        ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+        ExactReply ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt; do
+        for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
+            [ -f "$cf" ] && cp "$cf" "$nv_stage/api/exact/android/"
+        done
+    done
+    for km in "$stage"/classes/META-INF/*.kotlin_module; do
+        [ -f "$km" ] && cp "$km" "$nv_stage/api/META-INF/"
+    done
+    (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
+    cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p exact-android-tool --bin exact-android-tool -- \
+        stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
+    app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
+    set --
+    for nvf in "$nv_stage"/src/*.kt; do
+        [ -f "$nvf" ] || continue
+        set -- "$@" "$nvf"
+    done
+    if [ -n "$kotlin_compiler_jar" ]; then
+        java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+            -module-name exact-app-modules \
+            -jvm-target 17 \
+            -no-stdlib \
+            -no-reflect \
+            -classpath "$app_module_cp" \
+            -d "$stage/app-module-classes" \
+            "$@"
+    else
+        "$kotlinc" \
+            -module-name exact-app-modules \
+            -jvm-target 17 \
+            -no-reflect \
+            -classpath "$app_module_cp" \
+            -d "$stage/app-module-classes" \
+            "$@"
+    fi
 fi
 
 echo "[4/6] Packaging DEX & APK..."
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
+set -- "$stage/app-classes.jar"
+if [ -d "$stage/app-module-classes" ]; then
+    (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
+    set -- "$@" "$stage/app-modules.jar"
+fi
 if [ -f "$r8_jar" ]; then
     java -cp "$r8_jar" com.android.tools.r8.R8 \
         --release \
@@ -548,7 +608,7 @@ if [ -f "$r8_jar" ]; then
         --lib "$android_jar" \
         --pg-conf "$root/android/hybrid/app/proguard-rules.pro" \
         --output "$stage/dex" \
-        "$stage/app-classes.jar" \
+        "$@" \
         "$kotlin_stdlib"
 else
     "$build_tools/d8" \
@@ -556,7 +616,7 @@ else
         --min-api "$api_level" \
         --lib "$android_jar" \
         --output "$stage/dex" \
-        "$stage/app-classes.jar" \
+        "$@" \
         "$kotlin_stdlib"
 fi
 
@@ -664,6 +724,11 @@ set -- \
     --unstripped-android "$stage/unstripped/libexact_android.so"
 if [ -n "$world_game" ]; then
     set -- "$@" --unstripped-surface "$stage/unstripped/libexact_surface.so"
+fi
+if [ "$has_native_views" = "1" ]; then
+    set -- "$@" --expect-native-views
+else
+    set -- "$@" --no-native-views
 fi
 if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext

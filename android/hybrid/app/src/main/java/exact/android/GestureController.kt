@@ -34,6 +34,7 @@ class GestureController(
     private val onCommit: (Int, Int, String) -> Unit,
     private val onAutoScroll: (SceneNode, Boolean) -> Unit = { _, _ -> },
 ) {
+    internal var onTransformUpdated: (() -> Unit)? = null
     class TransformState {
         var tx: Float = 0f
         var ty: Float = 0f
@@ -144,6 +145,7 @@ class GestureController(
                 if (active) anyActive = true
             }
             hostView.invalidate()
+            onTransformUpdated?.let { if (registeredSpecs.isNotEmpty() || reorderActive || hasReorderLists()) it() }
             if (anyActive) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
@@ -352,6 +354,7 @@ class GestureController(
         val nowS = nowSeconds()
         Native.gestureReorderRejectHold(h, nowS)
         if (sampleReorderNow(nowS)) ensureAnimating()
+        onTransformUpdated?.invoke()
         hostView.invalidate()
     }
 
@@ -706,6 +709,7 @@ class GestureController(
                     reorderDragging = true
                     sampleReorderNow(nowS)
                     ensureAnimating()
+                    onTransformUpdated?.invoke()
                     hostView.invalidate()
                     return TouchDecision.CLAIMED
                 }
@@ -735,6 +739,7 @@ class GestureController(
                 val vis = sampleReorderNow(nowS)
                 if (vis) ensureAnimating()
                 scheduleDeadline(nowS)
+                onTransformUpdated?.invoke()
                 hostView.invalidate()
                 return if (wasDragging) TouchDecision.CLAIMED else null
             }
@@ -916,6 +921,7 @@ class GestureController(
             tr.heightOverride = if (tmp6[5].isFinite() && tmp6[5] > 0.0) tmp6[5].toFloat() else Float.NaN
         }
         hostView.invalidate()
+        onTransformUpdated?.let { if (registeredSpecs.isNotEmpty() || reorderActive || hasReorderLists()) it() }
     }
 
     private fun drainCommits() {
