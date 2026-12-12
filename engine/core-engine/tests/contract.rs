@@ -373,6 +373,78 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 }
 
 #[test]
+fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
+    use exact_core_engine::CoreEngine;
+    use exact_engine_api::{Answered, Cause, Event, Question, ScrollMotion};
+
+    fn find(engine: &mut CoreEngine, id: &str) -> Option<u32> {
+        let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("expected a node lookup");
+        };
+        node
+    }
+
+    let source = include_str!("../../core-plan/tests/fixtures/window-padding.contract");
+    let plan = contract::compile(source).unwrap();
+    for origin in [true, false] {
+        let mut engine = if origin {
+            CoreEngine::new_origin(&plan, 1, host(VIEWPORT), false)
+        } else {
+            CoreEngine::new(&plan, 1, host(VIEWPORT))
+        }
+        .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let node = find(&mut engine, "list").unwrap();
+        assert!(find(&mut engine, "row-0").is_some());
+        assert_eq!(find(&mut engine, "row-79"), None);
+        for (motion, offset, mounted, absent) in [
+            (ScrollMotion::Offset(600.), 600., "row-15", "row-79"),
+            (ScrollMotion::End, 3000., "row-79", "row-15"),
+        ] {
+            assert_eq!(
+                engine.post(Event::Scroll {
+                    node,
+                    motion,
+                    position: None
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let row = &scene
+                .item(find(&mut engine, mounted).unwrap())
+                .unwrap()
+                .node;
+            assert_eq!((row.x, row.width, row.height), (0., VIEWPORT.width, 40.));
+            assert_eq!(find(&mut engine, absent), None);
+            let Cause::Event(Event::Scroll {
+                position: Some(pos),
+                ..
+            }) = engine.turns(0).last().unwrap().cause
+            else {
+                panic!("missing scroll position");
+            };
+            assert_eq!((pos.offset, pos.maximum), (offset, 3000.));
+            if offset == 600. {
+                let (lo, hi) = engine.scroll_quiet_interval(node).unwrap();
+                assert!(lo.is_finite() && lo < offset && offset < hi && hi.is_finite());
+            }
+        }
+    }
+
+    let mixed = source.replace(r#"padding-right="0%""#, r#"padding-right="1%""#);
+    let plan = contract::compile(&mixed).unwrap();
+    let mut eager = CoreEngine::new_origin(&plan, 1, host(VIEWPORT), false).unwrap();
+    eager.open("/").unwrap();
+    assert!(find(&mut eager, "row-79").is_some());
+}
+
+#[test]
 fn a_receipt_another_construction_issued_is_refused() {
     let plan = hello();
     let mut first = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();

@@ -155,6 +155,57 @@ fn scroll_contains_the_retained_keyed_rows() {
 }
 
 #[test]
+fn window_padding_accepts_only_literal_zero_percent_on_horizontal_edges() {
+    use exact_plan::BindingKind;
+    use exact_schema::StyleId;
+
+    let source = include_str!("fixtures/window-padding.contract");
+    let mut plan = compile(source);
+    exact_core_link::emit(&plan).unwrap();
+    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+
+    let edges = r#"padding-left="0%" padding-right="0%""#;
+    for seed in [
+        r#"padding-left="1%""#,
+        r#"padding-left="0%" padding-right="1%""#,
+        r#"padding-right="1px""#,
+        r#"padding-left=(rows.length > 0 ? "0%" : "1%")"#,
+        "padding-left=rows.length",
+        "padding-top=1",
+    ] {
+        let missing = gaps(&contract::compile(&source.replace(edges, seed)).unwrap());
+        assert_eq!(
+            missing.get("list.window-insets"),
+            Some(&1),
+            "{seed}: {missing:?}"
+        );
+    }
+    // Contract rejects percentages on the main axis and gaps before admission.
+    let left = plan
+        .bindings
+        .iter()
+        .position(|b| b.kind == BindingKind::Style && b.id == StyleId::PaddingLeft as u16)
+        .unwrap();
+    for style in [
+        StyleId::PaddingTop,
+        StyleId::PaddingBottom,
+        StyleId::RowGap,
+        StyleId::ColumnGap,
+    ] {
+        plan.bindings.to_mut()[left].id = style as u16;
+        assert_eq!(gaps(&plan).get("list.window-insets"), Some(&1), "{style:?}");
+    }
+    let row = source.replace(
+        r#"display="block""#,
+        r#"display="flex" flex-direction="row""#,
+    );
+    assert_eq!(
+        gaps(&contract::compile(&row).unwrap()).get("list.percentage-box"),
+        Some(&2)
+    );
+}
+
+#[test]
 fn when_publishes_just_the_selected_arm() {
     let p = compile(WHEN);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();

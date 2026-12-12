@@ -52,6 +52,8 @@ The list selection mounts an eager list as a scroll container. A collapsed eager
 
 An eager list in a horizontal flex row accepts `0%` for left and right padding. This value resolves to zero at every width, including during intrinsic sizing. Every alternative of a binding must pass the same check. In a 120 px border box, changing the two edges from `0%` to 4 px and 8 px and back gives row widths of 120, 108 and 120 px. Four 24 px rows in a 48 px port keep a 48 px scroll range throughout.
 
+A vertical virtual list keeps its window when the left or right padding is a literal `0%`. The inset is zero at every containing width. With 80 rows of 40 px in a 200 px port, `window_padding_keeps_only_the_rows_around_each_scroll_position` checks that row 79 is absent at offsets 0 and 600 px and present at the maximum offset of 3,000 px.
+
 The enclosing region and its mounted windows share a 64 MiB render budget. Candidate charges replace superseded charges, and the window that crosses the limit in document order supplies the region for the value-size trap. Window feedback records evaluator traps and their originating regions as action refusals and leaves the refused candidate’s geometry and rows private. A tablist reads candidate panel facts across its enclosing region and windows. A newly selected panel renders at its owning window or enclosing region in the same turn.
 
 The node and property matrix draws 13,810 compiled list cases per catalogue. The default catalogue has 2,268 exact cases and 7,504 within a unit. The native typography catalogue has 2,250 exact cases and 7,522 within a unit. Both refuse 4,038 and have zero differing list cases.
