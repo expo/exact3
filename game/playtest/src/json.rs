@@ -131,9 +131,10 @@ fn dispatch_obj<G: Game, A: PlaytestAdapter<G>>(
         "export_save" => {
             let bytes = session.save_bytes();
             Ok(format!(
-                "{{\"save_b64\":{},\"bytes\":{}}}",
+                "{{\"save_b64\":{},\"bytes\":{},\"world_hash\":\"{:#018x}\"}}",
                 quote(&crate::stdio::base64_encode(&bytes)),
-                bytes.len()
+                bytes.len(),
+                session.world_hash()
             ))
         }
         "export_capsule" => {

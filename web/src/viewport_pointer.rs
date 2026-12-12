@@ -6,7 +6,7 @@ use exact_plan::asm::Asm;
 use exact_plan::{
     ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, SlotsId, TypeKind, Value,
 };
-use exact_plan_analysis::viewport::Pointer;
+use exact_plan_analysis::{viewport::Pointer, viewport_reads::Reads};
 use std::collections::{BTreeMap, BTreeSet};
 
 const POINTERS: [Pointer; 3] = [Pointer::Fine, Pointer::Coarse, Pointer::None];
@@ -481,19 +481,10 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
     }
 }
 
-pub(crate) struct Subscriber {
-    pub install: String,
-    pub resize: bool,
-}
+pub(crate) fn subscriber(plan: &Plan, reads: &Reads) -> Option<String> {
+    use exact_plan_analysis::viewport_reads::Constant;
 
-pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
-    use exact_plan_analysis::viewport_reads::{Constant, Reads};
-
-    if !declared(plan) {
-        return None;
-    }
-    let reads = Reads::of(plan);
-    if !reads.reads("pointer") {
+    if !reads.reads("pointer") || !declared(plan) {
         return None;
     }
     let compared = reads.media_for("pointer");
@@ -518,10 +509,7 @@ pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
         .map(|value| format!("['{value}',matchMedia('(pointer: {value})')]"))
         .collect::<Vec<_>>()
         .join(",");
-    Some(Subscriber {
-        install: format!(
-            "const platformPointer=[{queries}];function platformPointerValue(){{return platformPointer.find(([,list])=>list.matches)?.[0]??'{fallback}'}}for(const [,list]of platformPointer)list.addEventListener('change',platformChanged);"
-        ),
-        resize: reads.reads("width") || reads.reads("height"),
-    })
+    Some(format!(
+        "const platformPointer=[{queries}];function platformPointerValue(){{return platformPointer.find(([,list])=>list.matches)?.[0]??'{fallback}'}}for(const [,list]of platformPointer)list.addEventListener('change',platformChanged);"
+    ))
 }

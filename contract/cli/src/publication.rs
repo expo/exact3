@@ -429,21 +429,17 @@ impl Transaction {
 
     fn clean(&self, stage: Slot, journal: &[Artifact], slots: Vec<Option<Slot>>) -> io::Result<()> {
         for (index, (artifact, slot)) in journal.iter().zip(slots).enumerate() {
-            match slot {
-                Some(slot) => {
-                    for name in ["old", "new", "install", "undo"] {
-                        missing_ok(slot.directory.unlink(name))?;
-                    }
-                    slot.remove()?;
+            if let Some(slot) = slot {
+                for name in ["old", "new", "install", "undo"] {
+                    missing_ok(slot.directory.unlink(name))?;
                 }
-                // An interruption between creating this transaction's slot and
-                // recording it leaves the slot empty. Removing an empty
-                // directory loses nothing; one with entries is left as found.
-                None if artifact.slot.is_some() => {
-                    let _ = parent_and_name(&self.slot(index, artifact))
-                        .and_then(|(parent, name)| parent.remove_dir(name));
+                slot.remove()?;
+            } else if artifact.slot.is_some() {
+                // A crash before recording ownership can leave an empty slot.
+                // Never unlink entries in an unrecorded directory.
+                if let Ok(Some(slot)) = Slot::open(&self.slot(index, artifact)) {
+                    let _ = slot.remove();
                 }
-                None => {}
             }
         }
         for index in 0..journal.len() {

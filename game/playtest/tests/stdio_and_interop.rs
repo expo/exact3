@@ -406,6 +406,9 @@ fn seeded_verify_held_save_classifies_continued_and_restarted_with_refusal_detai
     .unwrap();
     v1.step(4).unwrap();
     let held_save = v1.save_bytes();
+    let exported = handle_json_line(&mut v1, r#"{"op":"export_save"}"#);
+    assert!(exported.contains(&format!(r#""world_hash":"{:#018x}""#, v1.world_hash())));
+    assert!(exported.contains(&base64_encode(&held_save)));
 
     // Same identity -> Continued with identical world hash.
     let continued = v1

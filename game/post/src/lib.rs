@@ -118,6 +118,10 @@ pub trait Effect: Look + Data {
     const NAME: &'static str;
     /// Whether this effect reads scene depth.
     const DEPTH: bool = false;
+    /// Clear a lit scene to transparent black. With opaque solids and no sky
+    /// draw, resolved alpha is their sample coverage. Effects up to the one
+    /// that fills the background must preserve this premultiplied colour.
+    const SCENE_COVERAGE: bool = false;
     /// Whether this effect reads `exact_globals` or `post_depth` directly (validated with the full post module).
     const GLOBALS: bool = false;
     /// Whether this effect reads `exact_globals.time` and requests per-frame animation ticks when active.
@@ -145,6 +149,7 @@ impl ViewPost for ViewTick<'_> {
 struct Entry {
     steps: Option<Box<steps::RegisteredSteps>>,
     depth: bool,
+    coverage: bool,
     time: bool,
     id: u64,
     name: &'static str,
@@ -175,6 +180,7 @@ impl Entry {
         Self {
             steps,
             depth: E::DEPTH,
+            coverage: E::SCENE_COVERAGE,
             time: E::TIME,
             id: E::ID,
             name: E::NAME,
@@ -782,6 +788,7 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
                 false,
                 true,
                 has_hud,
+                false,
             )
         };
         if MULTI {

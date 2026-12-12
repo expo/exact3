@@ -16,7 +16,7 @@ export function policyOf(html, verifiedTemplates = false) {
   const inline = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
     .filter(([, attributes]) => !/\bsrc=/.test(attributes) && !/type="application\//.test(attributes))
     .map(([, , body]) => `'sha256-${createHash('sha256').update(body).digest('base64')}'`);
-  return `script-src 'self' ${inline.join(' ')}${verifiedTemplates ? ' blob:' : ''}; worker-src 'none'`;
+  return `script-src 'self' ${inline.join(' ')}${verifiedTemplates ? ' blob:' : ''}; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'`;
 }
 
 export function importMap(html) {

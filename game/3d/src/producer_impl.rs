@@ -181,7 +181,12 @@ impl $($generic)* Producer for Solids<$mode> {
             self.models = Some((models, hooks));
         }
         let initial = self.lights();
+        if let Some(bounce) = &mut self.bounce {
+            bounce.register(r, &mut self.light, &initial);
+        }
         if let Some((mut effects, hooks)) = self.effects.take() {
+            use crate::SurfacePattern::{TimberX, TimberY, TimberZ};
+            effects.timber = self.materials.iter().any(|(m, _)| matches!(m.pattern, TimberX | TimberY | TimberZ));
             (hooks.register)(&mut effects, r, &mut self.light, &initial);
             self.effects = Some((effects, hooks));
         }
@@ -342,6 +347,9 @@ impl $($generic)* Producer for Solids<$mode> {
         }
         if let Some((cloud_shadow, hooks)) = &mut self.cloud_shadow {
             (hooks.sync)(cloud_shadow, changes, out);
+        }
+        if let Some(bounce) = &mut self.bounce {
+            bounce.sync(changes, out);
         }
         let initial = self.lights();
         let light = *self.light.get_or_insert_with(|| out.payload(&initial));
