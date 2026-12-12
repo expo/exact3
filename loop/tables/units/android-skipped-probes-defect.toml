@@ -1,0 +1,18 @@
+check = "cargo test -p exact-android-tool --test defect_skipped_probes -- --nocapture"
+hourly_seconds = 2.0
+
+gate = false
+# defects-android runs this unit each hour.
+daily = true
+platform = "linux"
+
+package = "exact-android-tool"
+
+paths = [
+    "android/tool",
+    "android/hybrid",
+    "android/shell",
+    "android/session",
+]
+
+reason = "Audit Android probe unit schedules and libtest probe observation receipts so skipped, compiled-out, silenced, or disappeared Android probes cannot report success."

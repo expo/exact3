@@ -1,0 +1,16 @@
+check = "cargo run --offline --quiet -p exact-loop --bin exact-loop -- defects --platform android"
+hourly_seconds = 2.0
+
+gate = false
+platform = "linux"
+whole_tables = true
+cargo_inputs = true
+
+paths = [
+    "defects/defects.toml",
+    "defects/witnesses.jsonl",
+    "loop/tables/units",
+    "android",
+]
+
+reason = "Run the active Android defect seeds each hour and record every witness on the checked tree."

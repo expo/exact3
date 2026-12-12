@@ -500,10 +500,9 @@ awaited = "Add a probe census that refuses a missing or skipped Android observat
 id = "skipped-android-probes-android"
 class = "skipped-android-probes"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a probe census that refuses a missing or skipped Android observation on android."
+unit = "android-skipped-probes-defect"
+seed = "android-skipped-probe"
+expect = "Android probe skipped while check exited 0"
 
 [[defect]]
 id = "verifier-fail-open-and-dishonest-receipts-web-chrome"
