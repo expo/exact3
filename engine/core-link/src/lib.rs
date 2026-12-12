@@ -89,6 +89,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::DELIVERED
         | exact_core_plan::UNREAD_ROWS
         | exact_core_plan::GUARD_CALLS
+        | exact_core_plan::BOUND_OVERFLOW
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
@@ -873,6 +874,13 @@ fn emit_for(
     }
     if admission.used.contains_key("node.List") {
         property_mask |= exact_core_plan::LISTS;
+    }
+    if p.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_kernel_style::StyleId::OverflowX as u16
+            && exact_core_plan::literal_value(p, &b).is_none()
+    }) {
+        property_mask |= exact_core_plan::BOUND_OVERFLOW;
     }
     if windows {
         property_mask |= exact_core_plan::WINDOWS;

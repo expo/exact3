@@ -355,6 +355,82 @@ fn layout_depth_boundary_is_admitted_before_boot() {
 }
 
 #[test]
+fn bound_scroll_overflow_requires_a_clipped_horizontal_port() {
+    let source = r#"component App:
+  state automatic = true
+  state mode = "auto"
+  action toggle:
+    automatic = !automatic
+  view:
+    list listStyle="none" display="flex" flex-direction="row" width=100 height=40 overflow-x=(automatic ? "auto" : "scroll") overflow-y="hidden":
+      view width=240 height=20 flex-shrink=0
+"#;
+    for (from, to) in [
+        (r#""scroll""#, r#""visible""#),
+        (r#""scroll""#, r#""clip""#),
+        (r#""scroll""#, "mode"),
+        (r#"overflow-y="hidden""#, r#"overflow-y="visible""#),
+        (r#"flex-direction="row""#, r#"flex-direction="column""#),
+        (r#"display="flex""#, r#"display="block""#),
+        (r#"list listStyle="none""#, "view"),
+    ] {
+        let plan = compile(&source.replace(from, to));
+        let missing = admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{to}: {missing:?}"
+        );
+    }
+    // The compiler rejects overflow-x on a virtual list. Exercise the wire boundary too.
+    let mut window = compile(&source.replace("list ", "list virtualized=false "));
+    let enabled = window.slots[0].init;
+    window
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::Virtualized as u16
+        })
+        .unwrap()
+        .expr = enabled;
+    let missing = admit(&window).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+    for port in [r#"list listStyle="none""#, "scroll"] {
+        let plan = compile(&source.replace(r#"list listStyle="none""#, port));
+        let missing = admit(&plan).unwrap().missing;
+        assert!(missing.is_empty(), "{port}: {missing:?}");
+        exact_core_link::emit(&plan).unwrap();
+        let mut stripped = exact_core_link::DYNAMIC;
+        stripped.property_mask &= !exact_core_plan::BOUND_OVERFLOW;
+        let missing = stripped.admit(&plan).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+        let mut s = boot(
+            &plan,
+            1,
+            Default::default(),
+            exact_core_plan::StyleColumn::Web,
+        )
+        .unwrap();
+        let id = s.reader().node_at(0).unwrap().id;
+        assert_eq!(s.core().computed_style(id).unwrap().overflow, [3, 1]);
+        for x in [2, 3] {
+            s.action(exact_plan::ActionsId(0), &[]).unwrap();
+            assert_eq!(s.core().computed_style(id).unwrap().overflow, [x, 1]);
+        }
+    }
+}
+
+#[test]
 fn written_bit_belongs_to_the_winning_color_binding() {
     use exact_core::style_ir::StylePropId;
     let mut plan = compile("component App\n  view\n    text \"Color\" color=\"#224466\"\n");

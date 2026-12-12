@@ -175,7 +175,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("grid", 0, "layout.solver.grid");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");
-    pair!("clips", 0, "layout.clips-unlinked");
+    pair!("clips", exact_core_plan::CLIPPING, "layout.clips-unlinked");
     pair!("theme", 0, "theme.unlinked");
     pair!("regions", 0, "regions.unlinked");
     pair!("kept", 0, "regions.kept-unlinked");
@@ -186,6 +186,11 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("baked", 0, "style-literal.unlinked");
     pair!("bound-paint", 0, "paint.binding-unlinked");
     pair!("bound-box", 0, "style.binding-unlinked");
+    pair!(
+        "bound-overflow",
+        exact_core_plan::BOUND_OVERFLOW,
+        "style.value-unlinked"
+    );
     pair!("bound-value", 0, "style.value-unlinked");
     pair!("metric", 0, "style.metric-unlinked");
     pair!("edge-binding", 0, "style.border-binding-unlinked");

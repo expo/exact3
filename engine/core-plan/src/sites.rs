@@ -255,6 +255,35 @@ pub(super) fn axes(
     clips.map_or([false; 2], |unit| (unit.axes)(p, n))
 }
 
+// Scroll input takes the horizontal extent of a flex row. A literal hidden Y
+// keeps the published clip on both axes for either scrolling X keyword.
+pub(super) fn horizontal_port<const SELECT: u32>(p: &Plan, id: NodesId) -> bool {
+    use crate::vocab::StyleId;
+    let n = p.node(id);
+    match NodeType::from_wire(n.node_type) {
+        Some(NodeType::ScrollView) => {}
+        Some(NodeType::List) if SELECT & crate::LISTS != 0 && !crate::lists::enabled(p, id) => {}
+        _ => return false,
+    }
+    [
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "row"),
+        (StyleId::OverflowY, "hidden"),
+    ]
+    .into_iter()
+    .all(|(key, word)| {
+        let mut rows = n
+            .bindings
+            .iter()
+            .map(|id| p.binding(id))
+            .filter(|b| b.kind == BindingKind::Style && b.id == key as u16);
+        rows.next()
+            .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
+            .is_some_and(|id| p.str(StrId(id)) == word)
+            && rows.next().is_none()
+    })
+}
+
 /// Resolve the two authored axes with the kernel rule and the scroll node's default.
 pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
     use crate::vocab::{NodeType, Overflow, StyleId};
