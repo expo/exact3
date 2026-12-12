@@ -125,7 +125,6 @@ final class PatternPlayback {
     pending += 1
     let cues = generation.cues
     cues.async { [weak self, weak generation] in
-      guard generation != nil else { return }
       let played: Bool
       if let resource {
         do {
