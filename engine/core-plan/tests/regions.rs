@@ -33,6 +33,42 @@ fn compile(source: &str) -> Plan {
 }
 
 #[test]
+fn prefix_row_background_requires_a_closed_choice_and_selected_guard() {
+    use exact_core_link::DYNAMIC;
+    use exact_core_plan::{guard_calls, paint, Links, StyleColumn, StyleUnit, GUARD_CALLS};
+
+    const CLOSED: Links = Links {
+        styles: Some(&StyleUnit {
+            paint: Some(&const { paint::bound_with::<GUARD_CALLS>() }),
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let source = include_str!("fixtures/prefix-rows.contract");
+    let missing = |p: &Plan| {
+        CLOSED
+            .in_column(StyleColumn::Web)
+            .admit_linked::<true, { CLOSED.selection() }>(p)
+            .unwrap()
+            .missing
+    };
+    let plan = compile(source);
+    assert_eq!(missing(&plan), Default::default());
+    assert_eq!(guard_calls(&plan), GUARD_CALLS);
+    for seed in [
+        source.replace("startsWith", "endsWith"),
+        source.replace(r#""light-dark(#fff, #222)""#, "code"),
+    ] {
+        let plan = compile(&seed);
+        assert_eq!(guard_calls(&plan), 0);
+        let refused = missing(&plan);
+        for key in ["style-binding.computed", "regions.style-binding.computed"] {
+            assert_eq!(refused.get(key), Some(&1), "{refused:?}");
+        }
+    }
+}
+
+#[test]
 fn each_keeps_handles_and_disambiguates_repeated_keys() {
     let p = compile(EACH);
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
