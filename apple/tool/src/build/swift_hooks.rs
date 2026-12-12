@@ -279,6 +279,7 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     pub hrefs: bool,
     pub images: bool,
+    pub image_load: bool,
     pub video: bool,
     pub native_views: bool,
     pub select_control: bool,
@@ -1122,6 +1123,13 @@ impl SwiftHooks {
                  @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
             );
         }
+        if self.field || self.fold_env || self.native_views {
+            out.push_str(
+                "@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) { KeyboardHost.ensure(on: screen) }\n\
+                 @MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) { KeyboardHost.recordLayout(on: screen, base: base, minY: minY) }\n\
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
+            );
+        }
         if self.images && self.row_recycle {
             out.push_str(
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
@@ -1131,6 +1139,9 @@ impl SwiftHooks {
             out.push_str(
                 "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
+        }
+        if self.image_load {
+            out.push_str(super::images::IMAGE_LOAD_HOOKS);
         }
         if self.worker_engine {
             out.push_str(row_raster::WORKER_ENGINE_HOOKS);

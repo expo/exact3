@@ -545,8 +545,8 @@ fn prepare_inner(
                 inputs.insert(app_data::MODULE.into(), bytes);
                 None
             }
-            Some(app_data::Input::TypeScriptEsm(bytes, module)) => {
-                inputs.insert(app_data::MODULE.into(), bytes);
+            Some(app_data::Input::TypeScriptEsm(modules, module)) => {
+                inputs.extend(modules);
                 app_module = module;
                 None
             }
@@ -1170,7 +1170,7 @@ fn prepare_inner(
             layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
         }
         layout_css.push_str(html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref());
-        layout_css.push_str(html_css(&page.backdrop_style, HtmlCss::StyleElement).as_ref());
+        layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
         if page.destructive_ink {

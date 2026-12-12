@@ -156,6 +156,48 @@ fn seeded_titled_style_elements_are_refused() {
 }
 
 #[test]
+fn seeded_atomic_inline_spacing_only_allows_local_geometry() {
+    let page = r#"<div></div><canvas width="30" height="20"></canvas>
+        <div id="t" style="display:inline-grid;position:relative;grid-template:20px / 10px 40px"
+             data-expected-width="50">
+          <div style="grid-column:2" data-offset-x="10" data-expected-height="20"></div>
+        </div>"#;
+    let run = fixture(page, CHECK, crate::seeds::HARNESS);
+    assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
+    assert_eq!((run.reading.elements, run.reading.expectations), (2, 3));
+    assert!(run.html.unwrap().contains("</canvas>\n        <div"));
+    admit(
+        &page.replace(
+            r#"<canvas width="30" height="20"></canvas>"#,
+            r#"<div style="display:inline-flex;width:30px;height:20px"></div>"#,
+        ),
+        CHECK,
+    );
+    let changed = page.replace(r#"data-offset-x="10""#, r#"data-offset-x="11""#);
+    assert!(matches!(
+        fixture(&changed, CHECK, crate::seeds::HARNESS).outcome,
+        Outcome::Differs(diff) if diff.attribute == "data-offset-x" && diff.got == "10"
+    ));
+    for unsafe_page in [
+        page.replace("position:relative", "position:static"),
+        page.replace("data-expected-width", "data-offset-y"),
+        page.replace("data-expected-width", "data-expected-client-width"),
+        format!(r#"<body data-expected-height="20">{page}"#),
+        page.replace("</canvas>", "</canvas>X"),
+        page.replace("<div></div>", r#"<div style="float:left"></div>"#),
+        page.replace("<div></div>", r#"<div style="position:absolute"></div>"#),
+        format!("<style>#t::before {{ content:''; display:block }}</style>{page}"),
+    ] {
+        refuse(&unsafe_page, CHECK, "font");
+    }
+    refuse(
+        page,
+        r#"<script>document.getElementById('t').setAttribute('data-offset-x','0'); checkLayout('#t');</script>"#,
+        "font",
+    );
+}
+
+#[test]
 fn seeded_an_empty_inline_needs_a_verified_face() {
     let page = |family: &str| {
         format!(

@@ -17,6 +17,39 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 }
 
 #[test]
+fn migration_checklist_inspects_the_named_project_without_writing() {
+    let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
+    let (out, dir) = run(
+        "exact migrate port --from-exact2",
+        &[
+            ("port/views/welcome.contract", old),
+            ("port/broken.contract", b"component :\n"),
+            (
+                "port/current.contract",
+                b"component App:\n  view:\n    text \"Hi\"\n",
+            ),
+            ("port/node_modules/old.contract", old),
+            ("outside.contract", old),
+        ],
+    );
+    let steps = out.result["checklist"].as_array().unwrap();
+    let steps = steps
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
+    assert!(steps.contains("broken.contract:1:"), "{steps}");
+    for absent in ["current.contract", "outside.contract", "node_modules"] {
+        assert!(!steps.contains(absent), "{steps}");
+    }
+    assert_eq!(
+        std::fs::read(dir.0.join("port/views/welcome.contract")).unwrap(),
+        old
+    );
+}
+
+#[test]
 fn ios_flags_overflow_wrap_only_on_the_unsupported_node() {
     let app = b"component App:\n  view:\n    column:\n      input aria-label=\"Name\" value=\"\" overflow-wrap=\"anywhere\"\n      text \"Blocked\" overflow-wrap=\"anywhere\"\n";
     let (checked, _) = run("exact check ios", &[("app.contract", app)]);
