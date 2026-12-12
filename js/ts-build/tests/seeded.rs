@@ -9,7 +9,12 @@ use exact_js_ts_build::{
     admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, AdmitCounts,
     BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, FETCH_TOOLS_COMMAND, TOOLS_DIR_ENV,
 };
-use std::time::Instant;
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt;
+use std::{cell::RefCell, env, fs, path::Path, process::Output, time::Instant};
 
 fn simple_sourcemap(sources: &[&str], line_source_indices: &[Option<usize>]) -> String {
     let mut mappings = String::new();
@@ -412,14 +417,17 @@ fn seeded_public_env_refuses_reserved_bare_process_and_invalid_keys() {
     assert_eq!(serde_json::from_str::<String>(literal).unwrap(), value);
 }
 
+fn fixture_tools(dir: &Path) -> Tools {
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, name.repeat(4097)).unwrap();
+    }
+    Tools::resolve_in(dir).unwrap()
+}
+
 #[test]
 fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
-    #[cfg(unix)]
-    use std::os::unix::process::ExitStatusExt;
-    #[cfg(windows)]
-    use std::os::windows::process::ExitStatusExt;
-    use std::{cell::RefCell, fs, process::Output};
-
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.ts"),
@@ -427,15 +435,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
     )
     .unwrap();
     let tool_dir = tempfile::tempdir().unwrap();
-    for name in ["bin/esbuild", "lib/tsc"] {
-        let path = tool_dir
-            .path()
-            .join(name)
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fixture").unwrap();
-    }
-    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+    let tools = fixture_tools(tool_dir.path());
     let calls = RefCell::new(Vec::new());
     let runner = |command: &mut std::process::Command| {
         let args: Vec<_> = command
@@ -494,6 +494,9 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
         .contains("typeof process === \"undefined\""));
     let parsed: BundleManifest = serde_json::from_str(&built.manifest_json).unwrap();
     assert_eq!(parsed, built.manifest);
+    let digest = |name: &str| format!("{:x}", Sha256::digest(name.repeat(4097)));
+    assert_eq!(parsed.tools.bundler.sha256, digest("bin/esbuild"));
+    assert_eq!(parsed.tools.checker.unwrap().sha256, digest("lib/tsc"));
     let mut legacy: serde_json::Value = serde_json::from_str(&built.manifest_json).unwrap();
     legacy.as_object_mut().unwrap().remove("defined_env");
     let legacy: BundleManifest = serde_json::from_value(legacy).unwrap();
@@ -573,12 +576,6 @@ fn seeded_post_tree_shake_env_branch_admitted_while_bare_process_refused() {
 
 #[test]
 fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
-    #[cfg(unix)]
-    use std::os::unix::process::ExitStatusExt;
-    #[cfg(windows)]
-    use std::os::windows::process::ExitStatusExt;
-    use std::{cell::RefCell, fs, process::Output};
-
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.ts"),
@@ -598,15 +595,7 @@ fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
     .unwrap();
 
     let tool_dir = tempfile::tempdir().unwrap();
-    for name in ["bin/esbuild", "lib/tsc"] {
-        let path = tool_dir
-            .path()
-            .join(name)
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fixture").unwrap();
-    }
-    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+    let tools = fixture_tools(tool_dir.path());
     let seen_archive = RefCell::new(false);
     let runner = |command: &mut std::process::Command| {
         let args: Vec<_> = command
