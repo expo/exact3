@@ -131,6 +131,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·
   [CSS Font Loading 3 §3.4](https://www.w3.org/TR/css-font-loading-3/#font-face-set-ready)
 
+  A literal `.style.fontSize` assignment can resize verified Ahem text between
+  checks. The browser reading preserves inherited sizes and unitless line
+  heights so the same script resizes descendants. The layout transaction
+  updates each affected element's text style. It refuses changes that require
+  restyling anonymous boxes, generated content or measured leaves, or
+  recomputing other declarations fixed in the reading.
+
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document
   whitespace are suppressed.

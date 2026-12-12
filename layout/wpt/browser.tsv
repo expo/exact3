@@ -208,6 +208,8 @@ css/css-grid/alignment/grid-block-axis-alignment-auto-margins-001.html	pass	2	2
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-002.html	pass	2	2
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-003.html	pass	2	2
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-004.html	pass	2	2
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-005.html	pass	2	2
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-006.html	pass	2	2
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-007.html	pass	2	2
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-001.html	pass	4	1
 css/css-grid/alignment/grid-column-axis-alignment-positioned-items-002.html	pass	4	1
@@ -225,6 +227,8 @@ css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-001.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-002.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-003.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-004.html	pass	2	2
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-005.html	pass	2	2
+css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-006.html	pass	2	2
 css/css-grid/alignment/grid-inline-axis-alignment-auto-margins-007.html	pass	2	2
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html	pass	4	1
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html	pass	4	1

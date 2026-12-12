@@ -12,6 +12,67 @@ const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
 
 #[test]
+fn grid_auto_margins_follow_direct_and_inherited_font_size() {
+    let page = format!(
+        r#"{AHEM}<div id="grid" style="display:grid;position:relative;width:120px;height:80px;font:10px/1 Ahem">
+        <div id="item" style="margin:auto" data-offset-x="50" data-offset-y="35">XX</div></div>"#
+    );
+    for target in ["item", "grid"] {
+        let script = format!(
+            r#"<script>setup({{explicit_done:true}});
+            document.fonts.ready.then(() => {{
+                checkLayout('#grid', false);
+                {target}.style.fontSize = "20px";
+                item.setAttribute("data-offset-x", "40");
+                item.setAttribute("data-offset-y", "30");
+                checkLayout('#grid', true);
+            }});</script>"#
+        );
+        let run = fixture(&page, &script, crate::seeds::HARNESS);
+        assert!(
+            matches!(run.outcome, Outcome::Matched),
+            "{target}: {:?}",
+            run.outcome
+        );
+        assert_eq!((run.reading.calls, run.reading.expectations), (2, 4));
+        admit(&page.replace("10px/1", "10px"), &script);
+        let stale = fixture(&page, &script.replace("40", "50"), crate::seeds::HARNESS);
+        assert!(matches!(stale.outcome, Outcome::Differs(d)
+            if d.attribute == "data-offset-x" && d.got == "40"));
+    }
+}
+
+#[test]
+fn font_resize_requires_live_sizes_on_element_boxes() {
+    let script = r#"<script>document.fonts.ready.then(() => {
+        grid.style.fontSize = "20px";
+        checkLayout('#grid');
+    });</script>"#;
+    let empty = r#"<div id="grid" data-expected-height="0"></div>"#;
+    refuse(empty, script, "script dynamic font");
+    for contents in [
+        "XX",
+        r#"<canvas width="10" height="10"></canvas>"#,
+        r#"<div style="font-size:150%">XX</div>"#,
+        r#"<div style="width:calc(1em + 10%)">XX</div>"#,
+    ] {
+        let page = format!(
+            r#"{AHEM}<div id="grid" style="display:grid;width:120px;font:10px/1 Ahem"
+                data-expected-width="120">{contents}</div>"#
+        );
+        refuse(&page, script, "script dynamic font");
+    }
+    let fixed = format!(
+        r#"{AHEM}<div id="grid" style="font:10px/1 Ahem" data-expected-height="10">X</div>"#
+    );
+    refuse(
+        &fixed,
+        &script.replace("fontSize", "lineHeight"),
+        "script dynamic font",
+    );
+}
+
+#[test]
 fn seeded_repeated_checker_calls_are_bounded_before_they_are_stored() {
     let targets = r#"<div class="t" data-expected-height="0"></div>"#.repeat(1000);
     let calls = |n: usize| {
