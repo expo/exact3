@@ -727,6 +727,7 @@ fn emit_checked(
         return Ok(());
     }
     let range = provenance::range(map, site.0 as usize, app).map_err(unsupported)?;
+    let needs = |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone());
     if node.node_type == NodeType::Head {
         for (id, _) in node.props.iter() {
             if crate::head::field(id).is_none() {
@@ -755,8 +756,7 @@ fn emit_checked(
     let (tag, namespace) = if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
     } else {
-        nodes::element(kind, node.props)
-            .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?
+        nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
         true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
@@ -858,7 +858,7 @@ fn emit_checked(
         census.literal_window.map(|_| runner),
         if split_prefix { Some(&excluded) } else { None },
     )
-    .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?;
+    .map_err(needs)?;
     let (css, prefix_split) = if census.development {
         (format!("{prefix}{body_css}"), None)
     } else if split_prefix {
@@ -1117,9 +1117,7 @@ fn emit_checked(
                             (tag, namespace),
                             ids,
                         )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                        .map_err(needs)?;
                         attrs.push_str(&attr);
                     }
                     if needs_noopener && node.props.str(PropId::Rel).is_none() {
@@ -1143,9 +1141,7 @@ fn emit_checked(
                             (tag, namespace),
                             ids,
                         )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                        .map_err(needs)?;
                         attrs.push_str(&attr);
                     }
                 }
@@ -1172,9 +1168,7 @@ fn emit_checked(
                 _ => {
                     let attr =
                         props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids)
-                            .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                            .map_err(needs)?;
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
