@@ -1,0 +1,18 @@
+// `sheet-form`'s readouts (LLP 1123 C19): a floating form sheet has no bottom band; an edge-attached one has the home
+// indicator's.
+
+test "sheet-form states its expectations"
+  at "/safe-areas/sheet-form"
+  clock settle
+  expect tree has "sheet-form-content-root"
+
+test "sheet-form: its bottom band is the window's where it is attached, 0 where it floats" on ios
+  at "/safe-areas/sheet-form"
+  clock settle
+  tap "sheet-form-open"
+  clock settle
+  expect text "sheet-form-bottom-band-verdict" == "holds"
+  expect text "sheet-form-sheet-root-top-verdict" == "holds"
+  expect text "sheet-form-sheet-root-left-verdict" == "holds"
+  expect text "sheet-form-sheet-root-right-verdict" == "holds"
+  expect text "sheet-form-sheet-root-bottom-verdict" == "holds"

@@ -911,6 +911,11 @@ A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
+A read of `prefersReducedMotion: bool` follows the browser’s
+`(prefers-reduced-motion: reduce)` media query. Contract’s
+`when env.reducedMotion` reads the same preference. Changing it updates
+mounted consumers. A page with no read installs no preference listener.
+
 The baked posture and segment counts are `continuous`, 1 and 1. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
@@ -1034,7 +1039,14 @@ A bound length can choose between finite string alternatives and interpolate
 them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
-A bound length admits at most 16 distinct numeric stops, including its initial value.
+The publisher keeps up to 16 distinct numeric stops for a bound length.
+Offsets, box dimensions, flex basis, flex factors and scale can also read
+continuous numbers. Offsets and scale allow negative values. Sizes and flex
+factors must be nonnegative. Each number must be finite.
+
+Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
+and columns accept up to 16 tracks in `px` or `fr`. Write the units in the
+template and interpolate only the numbers.
 
 The page publishes its initial lengths in markup. In an accepted turn the
 shared style writer assigns the `style` attribute once per node with at least
@@ -1043,6 +1055,22 @@ changed declaration receives zero style assignments. Refused and dropped turns
 write zero. A frame, scroll, resize or browser inset change evaluates zero
 bound lengths and makes zero style assignments. On a turn that changes a
 binding input the retained evaluator can visit each length that reads it.
+
+## Repeating tiles
+
+An SVG `pattern` repeats a single drawing. Bind `x` and `y` to the pan offset
+and bind `width` and `height` to the tile spacing. With
+`patternUnits="userSpaceOnUse"`, these lengths use the SVG’s coordinate system.
+A ruler and its rows can share the same pattern by using the same `fill` URL.
+
+```text
+svg width="100%" height=48:
+  defs:
+    pattern id="ticks" x=origin width=spacing height=8 patternUnits="userSpaceOnUse":
+      rect width=1 height=8 fill="#ffffff"
+  rect width="100%" height=8 fill="url(#ticks)"
+  rect y=16 width="100%" height=8 fill="url(#ticks)"
+```
 
 ## Box shadows
 

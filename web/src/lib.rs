@@ -1165,7 +1165,11 @@ fn prepare_inner(
             !census.sites.is_empty(),
             census.paint.is_some(),
         );
+        for rule in census.control_paint.values() {
+            layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
+        }
         layout_css.push_str(html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref());
+        layout_css.push_str(html_css(&page.backdrop_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
         if page.destructive_ink {

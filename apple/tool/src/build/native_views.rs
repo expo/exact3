@@ -4,6 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Generated `Links.swift` hooks bridging `SessionView` call sites to `NativeViewHost.swift`.
+pub const NATIVE_VIEW_HOOKS: &str = "\
+@MainActor @inline(__always) func nativeViewType(_ view: SessionView) -> UIView.Type? { SceneNativeViewContainer.self }\n\
+@MainActor @inline(__always) func nativeViewFace(_ view: SessionView, _ id: UInt32) { view.syncNativeViewFace(id, moduleType: exactModule) }\n\
+@MainActor @inline(__always) func clipNativeViewCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipNativeViewCorners(id, layer) }\n\
+@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneNativeViewContainer }\n\
+@MainActor @inline(__always) func retireNativeView(_ view: SessionView, _ child: UIView) { view.retireNativeViewChild(child) }\n\
+@MainActor @inline(__always) func disposeNativeViews(_ view: SessionView) { view.disposeAllNativeViews() }\n\
+@MainActor @inline(__always) func resetRecycledNativeView(_ view: SessionView, _ child: UIView) { view.resetRecycledNativeViewChild(child) }\n";
+
 /// Return sorted canonical paths to `modules/apple/*.swift` confined inside `app_dir/modules/apple`.
 pub(crate) fn discover_swift_sources(app_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mod_dir = app_dir.join("modules/apple");

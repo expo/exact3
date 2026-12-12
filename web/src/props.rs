@@ -480,12 +480,32 @@ fn publisher_data_names_are_reserved() {
     assert_eq!(unreserved(&seeded), [ACTIVE_SITE_WORD]);
 }
 
+pub(crate) fn backdrop_rule(plan: &Plan, name: &str, value: &str) -> Result<(), String> {
+    let Some(&(_, _, property)) = contract_lower::dataset::BACKDROP
+        .iter()
+        .find(|&&(_, key, _)| name.strip_prefix("data-") == Some(key))
+    else {
+        return Ok(());
+    };
+    if !contract_lower::dataset::backdrop_value(property, value) {
+        return Err(format!("invalid ::backdrop {property}"));
+    }
+    plan.facts.backdrop_rules.borrow_mut().insert(format!(
+        "dialog[{name}=\"{value}\"]::backdrop{{{property}:{value}}}"
+    ));
+    Ok(())
+}
+
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
     if !contract_lower::dataset::is_word(word) {
         return Err(format!("{name} needs lowercase words separated by hyphens"));
     }
-    if reserved_data(word, DATA_MARKERS) {
+    if reserved_data(word, DATA_MARKERS)
+        && !contract_lower::dataset::BACKDROP
+            .iter()
+            .any(|&(_, key, _)| word == key)
+    {
         return Err(format!(
             "{name} is reserved by the web host; choose another data word"
         ));
@@ -621,6 +641,9 @@ fn attribute_with_plan(
             } else {
                 data_name(&word)?
             };
+            if let Some(plan) = plan {
+                backdrop_rule(plan, &name, &value)?;
+            }
             if value.contains('\0') {
                 return Err(format!("{name} needs text without NUL"));
             }

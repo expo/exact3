@@ -132,7 +132,7 @@ pub const STATE_PSEUDOS: &[&str] = &[
 ];
 
 /// Pseudo-element part names admitted in `style` and element blocks.
-pub const PART_PSEUDOS: &[&str] = &["placeholder"];
+pub const PART_PSEUDOS: &[&str] = &["placeholder", "backdrop"];
 
 /// Whether `word` is an admitted physical unit suffix (excluding `%`).
 pub fn is_known_unit(word: &str) -> bool {

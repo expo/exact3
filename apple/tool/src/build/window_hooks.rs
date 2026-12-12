@@ -304,3 +304,96 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 }}"#
     );
 }
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OwnerPolicy {
+    pub enabled: bool,
+    pub keep_height: bool,
+    pub routed: bool,
+}
+
+pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
+    let widget = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::InteractiveWidget as u16
+        })
+        .and_then(|b| crate::selection::literal_string(plan, b.expr));
+    OwnerPolicy {
+        enabled: widget.is_some()
+            || crate::selection::style_reads(plan, |s| {
+                s.contains("--exact-safe-area-inset-")
+                    || s.contains("--exact-keyboard-inset-bottom")
+            }),
+        routed: plan.router.is_some()
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_schema::PropId::NavigationBack as u16
+            }),
+        keep_height: matches!(widget, Some("overlays-content" | "resizes-visual")),
+    }
+}
+
+pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    let owner = hooks.owner.enabled;
+    if owner && hooks.window_host && hooks.owner.routed {
+        out.push_str("@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { true }\n");
+    }
+    if hooks.owner.keep_height {
+        out.push_str("@MainActor func keepsViewportHeight(_ view: SessionView) -> Bool { true }\n");
+    }
+    if owner && hooks.scroll {
+        out.push_str(r#"@MainActor func usesScrollTerms(_ view: SessionView) -> Bool { true }
+@MainActor func refreshScrollTerms(_ view: SessionView) { view.applyReportedInsets() }
+@MainActor func scrollTermsHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollTerms? {
+  guard let session = view.session else { return nil }
+  var terms = ExactScrollTerms()
+  return exact_session_scroll_terms(session, revision, node, &terms) ? terms : nil
+}
+"#);
+    }
+    if !hooks.window_host || !(hooks.modal_sheets || owner) {
+        return;
+    }
+    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {\n  guard let c = content as? SceneContent else { return }\n");
+    if hooks.modal_sheets {
+        out.push_str("  view.sceneContentDidLayout(c)\n");
+    }
+    if owner {
+        out.push_str("  view.scheduleOwnerReport(c)\n");
+    }
+    out.push_str("}\n");
+    if hooks.modal_sheets {
+        out.push_str("@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
+    }
+    let fit: Vec<_> = hooks
+        .route_detents
+        .iter()
+        .filter_map(|(route, words)| {
+            words
+                .iter()
+                .any(|word| word == "fit-content")
+                .then_some(*route)
+        })
+        .collect();
+    if !fit.is_empty() {
+        let _ = writeln!(
+            out,
+            r#"@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
+  guard !view.modals.navigation.isEmpty else {{ return }}
+  for id in geometry {{
+    guard let entry = view.entryByNode[id], entry.modal_group != 0,
+      ({fit:?} as [UInt32]).contains(entry.route),
+      let nav = view.modals.navigation[entry.modal_group],
+      !nav.isBeingDismissed else {{ continue }}
+    nav.sheetPresentationController?.invalidateDetents()
+  }}
+}}"#
+        );
+    }
+    if owner {
+        out.push_str("@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route != 0 }\n");
+    }
+}

@@ -152,6 +152,7 @@ pub(super) fn post_schedule<const LIT: bool>(
     linear: bool,
     depth: bool,
     has_hud: bool,
+    coverage: bool,
 ) -> Vec<ScheduledPass> {
     const READS: [&[&str]; 3] = [
         &["post.scene", "post.depth"],
@@ -178,7 +179,11 @@ pub(super) fn post_schedule<const LIT: bool>(
     } else {
         PassTarget::Color("post.scene", pixels)
     };
-    passes.push(ScheduledPass::color().named("post.scene").target(scene));
+    let mut colour = ScheduledPass::color().named("post.scene").target(scene);
+    if LIT && linear && coverage {
+        colour.clear_color = Some([0.; 4]);
+    }
+    passes.push(colour);
     for n in 0..count as usize {
         // Effect n reads what effect n - 1 wrote, and writes `post.a` or `post.b`
         // in turn; the last writes the view.
@@ -304,6 +309,7 @@ pub(super) const LIT: LitHooks = LitHooks {
             !(state.linear || producer_depth)
                 || state.active.iter().any(|a| entries[a.entry].depth),
             has_hud,
+            state.active.iter().any(|a| entries[a.entry].coverage),
         )
     },
 };

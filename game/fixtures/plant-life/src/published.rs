@@ -13,9 +13,10 @@
 //!   first row the player chose, with the total. Its scope walks the backpack when
 //!   it changes, and tells the host only the window.
 //! - `shown`: how the player chose to see the garden.
+//! - `style`: the visual look and whether the camera is close up.
 
 use crate::balance::{self, crop, CROPS, KINDS, MUTATIONS, ORDERS};
-use crate::drawn::{shown, Shown};
+use crate::drawn::{shown, view_style, Shown, ViewStyle};
 use crate::farm::{Farm, Plots, Shop};
 use crate::garden::{Bagged, Census, Weather};
 use crate::gardener::Gardener;
@@ -149,6 +150,7 @@ pub const SHOP: Publication<Vec<ShopRow>> = Publication::named("shop");
 pub const CATALOGUE: Publication<Catalogue> = Publication::named("catalogue");
 pub const BACKPACK: Publication<Backpack> = Publication::named("backpack");
 pub const SHOWING: Publication<Shown> = Publication::named("shown");
+pub const STYLE: Publication<ViewStyle> = Publication::named("style");
 
 fn wallet(farm: &Farm, size: u16, census: Census) -> Wallet {
     let order = balance::order(farm.orders);
@@ -371,12 +373,11 @@ pub fn backpack(read: &Read, present: &mut Present) {
 
 /// [`backpack`], its window ordered in `scratch`.
 pub fn backpack_in(read: &Read, present: &mut Present, scratch: &mut Scratch) {
-    const STYLE_PUB: Publication<crate::drawn::ViewStyle> = Publication::named("style");
     present.global(|out| {
         let chosen = shown(read);
-        let style = crate::drawn::view_style(read);
+        let style = view_style(read);
         out.look(Publish::new(SHOWING, &chosen));
-        out.look(Publish::new(STYLE_PUB, &style));
+        out.look(Publish::new(STYLE, &style));
         out.look(Publish::new(
             BACKPACK,
             &window_in(read, chosen.first, scratch),

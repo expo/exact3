@@ -1,6 +1,6 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{Expr, Step, TapForm, TestDecl};
+use contract_syntax::{Expr, LayoutOperand, Step, TapForm, TestDecl};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -268,6 +268,18 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"expect\":{status}"));
             }
         }
+        Step::Rotate { orientation, .. } => {
+            s.push_str("{\"op\":\"rotate\",\"orientation\":");
+            q(orientation, s);
+        }
+        Step::Fold { degrees, .. } => {
+            s.push_str(&format!("{{\"op\":\"fold\",\"degrees\":{degrees}"));
+        }
+        Step::AwaitKeyboard { overlap, .. } => {
+            s.push_str(&format!(
+                "{{\"op\":\"await-keyboard\",\"overlap\":{overlap}"
+            ));
+        }
         Step::Resize { width, height, .. } => {
             s.push_str(&format!(
                 "{{\"op\":\"resize\",\"width\":{width},\"height\":{height}"
@@ -347,6 +359,41 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"expect-focused\",\"target\":");
             q(target, s);
         }
+        Step::ExpectLayout {
+            target,
+            dimension,
+            comparison,
+            value,
+            tolerance,
+            ..
+        } => {
+            s.push_str("{\"op\":\"expect-layout\",\"target\":");
+            q(target, s);
+            s.push_str(&format!(
+                ",\"dimension\":\"{dimension}\",\"comparison\":\"{}\",\"value\":",
+                comparison_name(*comparison)
+            ));
+            match value {
+                LayoutOperand::Points(n) => s.push_str(&n.to_string()),
+                LayoutOperand::BoxMeasure {
+                    target,
+                    dimension,
+                    offset,
+                } => {
+                    s.push_str("{\"target\":");
+                    q(target, s);
+                    s.push_str(",\"dimension\":");
+                    q(dimension, s);
+                    if let Some(offset) = offset {
+                        s.push_str(&format!(",\"offset\":{offset}"));
+                    }
+                    s.push('}');
+                }
+            }
+            if let Some(tolerance) = tolerance {
+                s.push_str(&format!(",\"tolerance\":{tolerance}"));
+            }
+        }
         Step::ExpectText { target, value, .. } => {
             s.push_str("{\"op\":\"expect-text\",\"target\":");
             q(target, s);
@@ -413,15 +460,7 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"expect-state\",\"name\":");
             q(name, s);
             s.push_str(",\"comparison\":");
-            q(
-                match comparison {
-                    contract_syntax::StateComparison::Equal => "equal",
-                    contract_syntax::StateComparison::AtLeast => "at-least",
-                    contract_syntax::StateComparison::AtMost => "at-most",
-                    contract_syntax::StateComparison::In => "in",
-                },
-                s,
-            );
+            q(comparison_name(*comparison), s);
             s.push_str(",\"value\":");
             state_literal(value, s);
         }
@@ -648,6 +687,14 @@ fn property_value(v: &contract_syntax::PropertyValue, s: &mut String) {
     }
 }
 
+fn comparison_name(comparison: contract_syntax::StateComparison) -> &'static str {
+    match comparison {
+        contract_syntax::StateComparison::Equal => "equal",
+        contract_syntax::StateComparison::AtLeast => "at-least",
+        contract_syntax::StateComparison::AtMost => "at-most",
+        contract_syntax::StateComparison::In => "in",
+    }
+}
 fn state_literal(value: &Expr, s: &mut String) {
     match value {
         Expr::Number(n, _) => s.push_str(&format!("{n}")),

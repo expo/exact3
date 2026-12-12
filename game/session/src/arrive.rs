@@ -35,7 +35,8 @@ struct Arriving {
     written: bool,
 }
 
-fn supported_encodings(caps: Capabilities) -> EncodingSet {
+/// Encodings a host can select when projecting a model catalogue for this device.
+pub fn supported_encodings(caps: Capabilities) -> EncodingSet {
     let mut set = EncodingSet::RGBA8;
     if caps.contains(Capabilities::TEXTURE_COMPRESSION_ASTC) {
         set = set.with(Encoding::Astc4x4).with(Encoding::Astc8x8);
