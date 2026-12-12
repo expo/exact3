@@ -629,16 +629,7 @@ pub(crate) fn value(
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
         (Printer::Text, RowValue::BoxShadow(v)) => {
-            if v.shadows().len() > 1 {
-                return Err(
-                    "box-shadow: more than one shadow is not projected; use one outer shadow"
-                        .into(),
-                );
-            }
             for shadow in v.shadows() {
-                if shadow.inset {
-                    return Err("box-shadow: inset is not projected; use one outer shadow".into());
-                }
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
                     .iter()
                     .all(|n| n.is_finite())

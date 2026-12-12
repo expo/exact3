@@ -89,6 +89,15 @@ pub struct Beacon {
     pub lit: Option<Tick>,
 }
 
+impl Beacon {
+    /// Ground distance and whether a press here can light this beacon.
+    pub fn approach(&self, here: Vec3, at: Vec3) -> (f32, bool) {
+        let d = at - here;
+        let distance = math::sqrt(d.x * d.x + d.z * d.z);
+        (distance, self.lit.is_none() && distance <= REACH)
+    }
+}
+
 /// A crate, a landmark on the field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
 pub struct Crate;
@@ -338,10 +347,9 @@ fn light(w: &mut World, player: Entity, seeded: Seeded) {
     let mut nearest: Option<(f32, Entity)> = None;
     w.query::<(&Beacon, &Transform)>()
         .for_each_entity(|e, (beacon, place)| {
-            let d = place.0.translation - here;
-            let across = math::sqrt(d.x * d.x + d.z * d.z);
-            let near = across <= REACH || seeded == Seeded::LightsFromAnywhere;
-            if beacon.lit.is_none() && near && nearest.is_none_or(|(best, _)| across < best) {
+            let (across, reachable) = beacon.approach(here, place.0.translation);
+            let anywhere = seeded == Seeded::LightsFromAnywhere && beacon.lit.is_none();
+            if (reachable || anywhere) && nearest.is_none_or(|(best, _)| across < best) {
                 nearest = Some((across, e));
             }
         });

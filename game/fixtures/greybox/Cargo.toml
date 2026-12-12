@@ -53,9 +53,11 @@ serde_json = "1"
 exact-game-native = { workspace = true, optional = true }
 exact-game-native-sound = { path = "../../native/sound", optional = true }
 
-# Desktop parity tests drive a window even when the library is embedded.
+# Desktop examples and parity tests use the native hosts even when the library is embedded.
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dev-dependencies]
+winit = "0.30.13"
 exact-game-native.workspace = true
+exact-game-native-sound = { path = "../../native/sound" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 exact-apple-world.workspace = true
@@ -64,8 +66,25 @@ exact-apple-world.workspace = true
 exact-game-bake.workspace = true
 
 [dev-dependencies]
+exact-game-id-pass.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true
+exact-game-mesh-gen.workspace = true
+exact-game-playtest = { path = "../../playtest" }
 exact-game-replay = { workspace = true }
 exact-gpu-device = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(greybox_seed_glow_dropped)'] }
+
+[[example]]
+name = "playtest"
+test = true
+
+[[example]]
+name = "dusk"
+test = true
+
+[[example]]
+name = "baths"
+test = true

@@ -171,7 +171,10 @@ fn set(
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
-        let pair = pack_grid_placement(value.as_str()?)?;
+        let pair = match value {
+            Value::Number(n) => pack_grid_placement(&exact_num::Shortest(*n).to_string()),
+            _ => pack_grid_placement(value.as_str()?),
+        }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
     if matches!(id, K::Width | K::Height) {

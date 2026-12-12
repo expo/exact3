@@ -397,6 +397,12 @@ an `aria-hidden` subtree. Disabled and unrendered controls follow the
 browser's native focus rules. The browser also controls scrolling and the
 focus ring.
 
+`selectText(id)` uses the same mount and keyed row lookup as `focus(id)`.
+Call it from a focus action to select the current contents of an input or
+textarea once. A later click can position the caret. For decimal editing
+in browsers that limit selection on number inputs, use `type="text"` with
+`inputmode="decimal"` and parse the entered text in the app.
+
 `blur()` releases the current focus inside the mount, and `blur(id)`
 releases it if the active element has that id. Focus, blur and dialog
 commands run in source order in the accepted turn's task. Native focus and
@@ -1038,15 +1044,12 @@ write zero. A frame, scroll, resize or browser inset change evaluates zero
 bound lengths and makes zero style assignments. On a turn that changes a
 binding input the retained evaluator can visit each length that reads it.
 
-## One outer box shadow
+## Box shadows
 
-`apps/web-fixture/shadow` publishes one non-inset shadow. The style table routes
-both the snapshot and live binding through the same typed printer and the
-kernel's canonical CSS writer. The old `BoxShadow` not-yet disposition is
-removed. Numeric pixel offsets, nonnegative blur, signed spread, and fixed or
-`light-dark` colours are accepted; inset and multiple shadows are refused by
-name. Invalid lengths keep the runner's grammar refusal. Filter, backdrop and
-clip rows keep their named publication refusals.
+The snapshot and live binding use the kernel's CSS writer for up to eight
+shadows, including inset shadows. The first shadow paints on top. Each layer
+accepts pixel offsets, nonnegative blur, signed spread and a fixed or
+`light-dark` colour. Invalid lengths keep the runner's grammar refusal.
 
 A constant shadow ships CSS and no script in release. A state-bound shadow
 selects a transaction when its site is in the document's settled tree. A local
