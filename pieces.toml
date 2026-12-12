@@ -1143,6 +1143,7 @@ grow = [
   [9, "Reconcile a live sample against saved actions without pressing an action twice (LLP 1226.002 D3)."],
   [14, "Keep releases after a refused physical press on load (LLP 1226.002 D3)."],
   [2, "Resume controls from the supplied vector and reuse the session output buffer for each sample (LLP 1226.002 D3)."],
+  [11, "Collect saved and held inputs in one buffer and share release handling on disconnect and rebind (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

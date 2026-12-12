@@ -123,11 +123,19 @@ impl Devices {
     /// where the pointer was last read in its view. Only a current physical
     /// sample can press an action missing from the save.
     fn reconcile(&mut self, world: Vec<InputEvent>, at: Tick, physical: bool) {
-        let world = world.into_iter().filter(|e| e.at <= at);
-        let mut all: Vec<_> = world.map(|e| (false, e)).collect();
-        all.extend(self.hub.holding(at).into_iter().map(|e| (true, e)));
-        let actions = self.held.iter().filter_map(Held::action);
-        all.extend(actions.map(|n| (true, pressed(at, n))));
+        let hub = self.hub.holding(at);
+        let mut all = Vec::with_capacity(world.len() + hub.len());
+        for event in world {
+            if event.at <= at {
+                all.push((false, event));
+            }
+        }
+        for event in hub {
+            all.push((true, event));
+        }
+        for name in self.held.iter().filter_map(Held::action) {
+            all.push((true, pressed(at, name)));
+        }
         exact_game_core::data::shared_sort_by(&mut all, |a, b| stream(&a.1).0.cmp(&stream(&b.1).0));
         use Seed::{ReconcilePresses as Presses, ReconcileSkipsAxes as Axes};
         let [presses, axes] = [Presses, Axes].map(|seed| self.seeded(seed));
@@ -249,7 +257,9 @@ impl Devices {
             };
             if !unheld {
                 self.held.retain(|h| !h.same(&held));
-                self.held.extend(down.then_some(held));
+                if down {
+                    self.held.push(held);
+                }
             }
             return;
         };
@@ -293,10 +303,7 @@ impl Devices {
                 let kept = self.seeded(Seed::LeftPadHeld);
                 self.held.retain(|h| kept || h.pad() != Some(index));
                 let released = self.hub.leave(pad(index), at).map_err(hub_refused)?;
-                let forgets = self.seeded(Seed::LeaveForgets);
-                let from = self.out.len();
-                self.out.extend(released.into_iter().filter(|_| !forgets));
-                self.arbitrate(from);
+                self.release(released, Seed::LeaveForgets);
                 return Ok(());
             }
             Pad::Button(button, down) => RawEvent::GamepadButton { button, down },
@@ -306,6 +313,14 @@ impl Devices {
         Ok(())
     }
 
+    fn release(&mut self, released: Vec<InputEvent>, skip: Seed) {
+        if !self.seeded(skip) {
+            let from = self.out.len();
+            self.out.extend(released);
+            self.arbitrate(from);
+        }
+    }
+
     /// A loss of focus releases everything held, the host's controls' actions
     /// among it, each once; the pads stay joined.
     fn focus(&mut self, focused: bool, at: Tick) {
@@ -313,7 +328,6 @@ impl Devices {
             return;
         }
         let from = self.out.len();
-        let pressed: Vec<_> = self.held.iter().filter_map(Held::action).cloned().collect();
         let ids = self.held.iter().filter_map(|h| match h {
             Held::Pad(i, _) => Some(pad(*i)),
             _ => None,
@@ -321,7 +335,7 @@ impl Devices {
         for id in [KEYS, MOUSE].into_iter().chain(ids) {
             self.out.extend(self.hub.lost(id, at));
         }
-        for name in pressed {
+        for name in self.held.iter().filter_map(Held::action) {
             let released = K::Released(name.clone());
             if !self.out[from..]
                 .iter()
@@ -752,9 +766,7 @@ impl<V: crate::ViewStorage> Session<V> {
             }
             rules.digest = data::digest(rules.hub.bindings());
             rules.held[0] = Held::Bindings(rules.digest);
-            let (dropped, from) = (rules.seeded(Seed::RebindDropsReleases), rules.out.len());
-            rules.out.extend(released.into_iter().filter(|_| !dropped));
-            rules.arbitrate(from);
+            rules.release(released, Seed::RebindDropsReleases);
             let (hub, axes) = (&rules.hub, rules.seeded(Seed::RebindKeepsAxes));
             let axis = |held: &Held| axes && matches!(held, Held::PadAxis(..));
             rules.held.retain(|held| held.kept(hub) || axis(held));
