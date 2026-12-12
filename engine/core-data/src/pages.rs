@@ -337,6 +337,7 @@ impl Pages {
                 Delta::Keep
             }
             Ok(page) => {
+                let costs = self.projection.check(&page, request.index)?;
                 let params = [page.clone(), request.cursor.clone()];
                 let next = run(&self.next, plan, &mut Parameters(scope, &params))
                     .map_err(|t| t.asking(QuestionSite::Continuation))?;
@@ -353,7 +354,6 @@ impl Pages {
                     );
                     Delta::Keep
                 } else {
-                    let costs = self.projection.check(&page, request.index)?;
                     state.committed = Some(Continuation {
                         generation: request.generation,
                         next,

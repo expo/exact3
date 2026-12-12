@@ -154,3 +154,28 @@ fn ten_app_calls_append_without_reading_the_prefix() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn an_oversized_page_is_rejected_before_its_continuation_runs() {
+    let plan = feed();
+    let mut pages = Pages::new(&plan, &plan.resource_pages[0], exact_core_eval::lower, 0).unwrap();
+    pages.state.pending = Some(Request {
+        generation: 0,
+        index: 0,
+        cursor: Value::NONE,
+    });
+    // The shared tree counts as 2^24 - 1 nodes. The page fits on its own,
+    // but the enclosing chain costs one more node.
+    let mut tree = Value::list(vec![]);
+    for _ in 0..23 {
+        tree = Value::list(vec![tree.clone(), tree]);
+    }
+    let page = Value::list(vec![tree]);
+    let result = pages.answer(
+        &plan,
+        |_, _, _| panic!("ran the continuation on an oversized reply"),
+        &mut Constant,
+        Ok(page),
+    );
+    assert!(matches!(result, Err(Trap::ValueTooLarge { .. })));
+}
