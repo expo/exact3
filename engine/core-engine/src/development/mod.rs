@@ -1105,9 +1105,8 @@ where
         Ok(edit.changed_lines())
     }
 
-    /// Observe whether any visible host node in `visible` evaluates `FailedResource`/
-    /// `FailureResource` (for `resource`) or `FailedMutation`/`FailureMutation` (for `mutation`)
-    /// while that target is currently failed.
+    /// Observe whether a visible node reads the active resource or mutation failure.
+    /// For a paginated resource, the read must match the failed head or tail.
     pub fn failure_read(
         &self,
         visible: &[u32],

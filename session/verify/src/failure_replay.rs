@@ -60,8 +60,9 @@ impl Candidate {
     ) -> Result<Replayed, String> {
         let target = crate::failure_view::Target::of(ctx.plan, &self.work.target)
             .ok_or("the failure target is undeclared")?;
-        let witness = crate::failure_view::witness(ctx.plan, target)
-            .ok_or("declare a named failure view under the target's `failed` guard")?;
+        let witness = crate::failure_view::witness(ctx.plan, target).ok_or(
+            "declare a named failure view under the target's `failed` or `failedMore` guard",
+        )?;
         let base = replay(&self.path, false)?;
         if self.base != base.key {
             return Err("the session reached a different state before delivery".into());

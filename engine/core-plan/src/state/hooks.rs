@@ -277,37 +277,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .slots
             .get(data.cell(index, exact_core_eval::ResourcePart::Pending))
             .is_some_and(|s| s.value == Value::Bool(true));
-        let failed = state
-            .graph
-            .slots
-            .get(data.cell(index, exact_core_eval::ResourcePart::Failed))
-            .is_some_and(|s| s.value == Value::Bool(true));
         let current = state
             .graph
             .slots
             .get(data.cell(index, exact_core_eval::ResourcePart::Current))
             .is_some_and(|s| s.value == Value::Bool(true));
         let value = self.resource_value(index)?.clone();
-        let failure_message = if failed {
-            Some(
-                state
-                    .failure_cell(index)
-                    .and_then(|cell| state.graph.slots.get(cell))
-                    .and_then(|slot| match &slot.value {
-                        Value::Option(Some(inner)) => match inner.as_ref() {
-                            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .or_else(|| data.failure_message(index))
-                    .unwrap_or("failed")
-                    .to_owned(),
-            )
-        } else {
-            None
+        let failure_message = match self.failed_resource(index) {
+            Some((FailureTarget::Head(_), message)) => Some(message.to_owned()),
+            _ => None,
         };
-        Some((pending, failed, current, value, failure_message))
+        Some((
+            pending,
+            failure_message.is_some(),
+            current,
+            value,
+            failure_message,
+        ))
     }
 
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
@@ -355,44 +341,61 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// Return `(resource_name, failure_message)` for every resource currently in a failed state.
-    pub fn failed_resources(&self) -> Vec<(String, String)> {
-        if !DATA {
-            return Vec::new();
+    fn failed_resource(&self, index: usize) -> Option<(FailureTarget, &str)> {
+        use exact_core_eval::ResourcePart::{Failed, FailedMore, FailureMore};
+        if !DATA || index >= self.plan.resources.len() {
+            return None;
         }
-        let Some(state) = self.state.as_ref() else {
-            return Vec::new();
-        };
-        let Some(data) = state.data.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for (index, row) in self.plan.resources.iter().enumerate() {
-            let failed_cell = data.cell(index, exact_core_eval::ResourcePart::Failed);
-            let is_failed = state
+        let state = self.state.as_ref()?;
+        let data = state.data.as_ref()?;
+        let failed = |part| {
+            state
                 .graph
                 .slots
-                .get(failed_cell)
-                .is_some_and(|slot| slot.value == Value::Bool(true));
-            if !is_failed {
-                continue;
-            }
-            let message = state
+                .get(data.cell(index, part))
+                .is_some_and(|slot| slot.value == Value::Bool(true))
+        };
+        let message = |cell: usize| {
+            let Value::Option(Some(inner)) = &state.graph.slots.get(cell)?.value else {
+                return None;
+            };
+            let Value::Record(fields) = inner.as_ref() else {
+                return None;
+            };
+            fields.get(1)?.as_str()
+        };
+        if failed(Failed) {
+            let detail = state
                 .failure_cell(index)
-                .and_then(|cell| state.graph.slots.get(cell))
-                .and_then(|slot| match &slot.value {
-                    Value::Option(Some(inner)) => match inner.as_ref() {
-                        Value::Record(fields) => fields.get(1).and_then(Value::as_str),
-                        _ => None,
-                    },
-                    _ => None,
-                })
+                .and_then(message)
                 .or_else(|| data.failure_message(index))
-                .unwrap_or("failed")
-                .to_owned();
-            out.push((self.plan.str(row.name).to_owned(), message));
+                .unwrap_or("failed");
+            return Some((FailureTarget::Head(index), detail));
         }
-        out
+        if SELECT & crate::PAGINATED != 0
+            && self
+                .plan
+                .pagination(exact_plan::ResourcesId(index as u32))
+                .is_some()
+            && failed(FailedMore)
+        {
+            let detail = message(data.cell(index, FailureMore)).unwrap_or("failed");
+            return Some((FailureTarget::Tail(index), detail));
+        }
+        None
+    }
+
+    /// Return the declared name and active failure message, including a failed page tail.
+    pub fn failed_resources(&self) -> Vec<(String, String)> {
+        self.plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let (_, message) = self.failed_resource(index)?;
+                Some((self.plan.str(row.name).to_owned(), message.to_owned()))
+            })
+            .collect()
     }
 
     /// Return the authored plan node ID mounted at `slot`, whether static or inside a region.
@@ -651,8 +654,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(())
     }
 
-    /// Observe whether any visible mounted node evaluates `FailedResource`/`FailureResource`
-    /// (for `resource`) or `FailedMutation`/`FailureMutation` (for `mutation`) while failed.
+    /// A visible node must read the failure that is active for this target.
     pub fn failure_read_target(
         &self,
         slots: &[SlotId],
@@ -663,27 +665,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(false);
         };
         let p = &*self.plan;
-        let is_failed = if let Some(r) = resource {
-            DATA && state.data.as_ref().is_some_and(|data| {
-                let cell = data.cell(r, exact_core_eval::ResourcePart::Failed);
-                state
-                    .graph
-                    .slots
-                    .get(cell)
-                    .is_some_and(|s| s.value == Value::Bool(true))
-            })
-        } else if let Some(m) = mutation {
-            DATA && state
-                .graph
-                .slots
-                .get(state.mutation_start + m * 2 + 1)
-                .is_some_and(|s| matches!(s.value, Value::Option(Some(_))))
+        let target = if let Some(index) = resource {
+            self.failed_resource(index).map(|(target, _)| target)
         } else {
-            false
+            mutation
+                .filter(|&index| {
+                    DATA && index < p.mutations.len()
+                        && state
+                            .graph
+                            .slots
+                            .get(data::mutation_cell(state.mutation_start, index, true))
+                            .is_some_and(|s| matches!(s.value, Value::Option(Some(_))))
+                })
+                .map(FailureTarget::Mutation)
         };
-        if !is_failed {
+        let Some(target) = target else {
             return Ok(false);
-        }
+        };
         let changes = BTreeMap::new();
         for &slot in slots {
             let (node_id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
@@ -706,9 +704,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 {
                     continue;
                 }
-                if eval_reads_failure::<DATA>(
-                    p, state, &changes, ctx, &use_chain, b.expr, resource, mutation,
-                )? {
+                if eval_reads_failure::<DATA>(p, state, &changes, ctx, &use_chain, b.expr, target)?
+                {
                     return Ok(true);
                 }
             }
@@ -735,8 +732,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         ctx,
                         active_uses,
                         region.subject,
-                        resource,
-                        mutation,
+                        target,
                     )? {
                         return Ok(true);
                     }
@@ -1033,12 +1029,18 @@ pub struct CanonicalPlanOptions {
     pub quadratic_rescan_seed: bool,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum FailureTarget {
+    Head(usize),
+    Tail(usize),
+    Mutation(usize),
+}
+
 struct FailureObserver<'a, S: Scope> {
     plan: &'a Plan,
     inner: &'a mut S,
     use_chain: &'a [u32],
-    resource: Option<usize>,
-    mutation: Option<usize>,
+    target: FailureTarget,
     hit: bool,
     depth: u8,
     remaining: u32,
@@ -1120,29 +1122,24 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
         part: exact_core_eval::ResourcePart,
         pc: usize,
     ) -> Result<Value, Trap> {
-        if self.resource == Some(index as usize)
-            && matches!(part, exact_core_eval::ResourcePart::Failed)
-        {
-            self.hit = true;
-        }
+        use exact_core_eval::ResourcePart::{Failed, FailedMore, FailureMore};
+        self.hit |= match part {
+            Failed => self.target == FailureTarget::Head(index as usize),
+            FailedMore | FailureMore => self.target == FailureTarget::Tail(index as usize),
+            _ => false,
+        };
         self.inner.resource(index, part, pc)
     }
     fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        if self.resource == Some(index) {
-            self.hit = true;
-        }
+        self.hit |= self.target == FailureTarget::Head(index);
         self.inner.resource_failure(index, pc)
     }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
-        if failed && self.mutation == Some(index) {
-            self.hit = true;
-        }
+        self.hit |= failed && self.target == FailureTarget::Mutation(index);
         self.inner.mutation(index, failed, pc)
     }
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        if self.mutation == Some(index) {
-            self.hit = true;
-        }
+        self.hit |= self.target == FailureTarget::Mutation(index);
         self.inner.mutation_failure(index, pc)
     }
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
@@ -1165,7 +1162,6 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn eval_reads_failure<const DATA: bool>(
     plan: &Plan,
     state: &State,
@@ -1173,8 +1169,7 @@ fn eval_reads_failure<const DATA: bool>(
     ctx: Option<&Context<Value>>,
     use_chain: &[u32],
     code: exact_plan::Code,
-    resource: Option<usize>,
-    mutation: Option<usize>,
+    target: FailureTarget,
 ) -> Result<bool, String> {
     let Ok(steps) = exact_core_eval::lower(plan.code(code)) else {
         return Ok(false);
@@ -1187,8 +1182,7 @@ fn eval_reads_failure<const DATA: bool>(
         plan,
         inner: &mut image,
         use_chain,
-        resource,
-        mutation,
+        target,
         hit: false,
         depth: 0,
         remaining: 65_536,

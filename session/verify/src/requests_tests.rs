@@ -287,6 +287,28 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
 }
 
 #[test]
+fn a_tail_failure_guard_names_its_witness() {
+    let plan = contract::compile(
+        r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  view:
+    column:
+      if pendingMore(feed):
+        text "Loading" testId="waiting"
+      if failedMore(feed):
+        text "Try again" testId="tail"
+"#,
+    )
+    .unwrap();
+    let target = crate::failure_view::Target::of(&plan, "feed").unwrap();
+    assert_eq!(crate::failure_view::witness(&plan, target).as_deref(), Some("tail"));
+}
+
+#[test]
 fn a_shared_failure_view_reads_the_callers_guard_and_names_its_own_id() {
     let dir = replay::Dir(replay::fresh().unwrap());
     let app = dir.0.join("app.contract");

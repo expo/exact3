@@ -457,6 +457,7 @@ grow = [
     [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
     [211, "Add Step::Type, Step::ExpectRequest, Step::ExpectNoRequests, missing-testId wording, and shared zero-dep decimal-preserving JSON request matching across session/src/{request_json,test_driver}.rs and session/verify/src/authored.rs."],
     [47, "Surface Op::Open refusal detail in Step::At failures and launch an inline ibex3 carrier for app.ts modules in hostless test sessions (LLP 1208)."],
+    [-2, "Recognize the positive tail failure guard in a verification witness (LLP 1262)."],
     [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
 ]
 
@@ -647,6 +648,7 @@ grow = [
   [1376, "Link paginated demand, cancellation, failure state and append-only keyed updates (LLP 1262)."],
   [85, "Read projected page counts from the staged resource cell in root bindings and settled derives (LLP 1262)."],
   [5, "Distinguish signed zero in page identity when it changes a request argument (LLP 1262)."],
+  [-7, "Share active head and tail failure lookup between verification and reporting (LLP 1262)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
 ]
 

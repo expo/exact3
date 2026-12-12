@@ -156,6 +156,52 @@ fn page_counts_follow_the_selected_list_and_clear_with_the_query() {
 }
 
 #[test]
+fn a_visible_failure_read_must_match_the_failed_end_of_the_feed() {
+    let (feed, _) = FEED.split_once("  view:").unwrap();
+    let source = feed.to_owned()
+        + r#"  derive headError = match failure(feed) { case some(f) => f.message, case none => "" }
+  derive tailError = match failureMore(feed) { case some(f) => f.message, case none => "" }
+  view:
+    column:
+      text `${failed(feed)}` testId="head"
+      text headError testId="headError"
+      text `${failedMore(feed)}` testId="tail"
+      text tailError testId="tailError"
+"#;
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    let observed = |s: &Session| {
+        ["head", "headError", "tail", "tailError"].map(|id| {
+            s.failure_read_target(&[s.target(id).unwrap()], Some(0), None)
+                .unwrap()
+        })
+    };
+    let fail = |s: &mut Session, message| {
+        let [work] = s.take_calls().try_into().ok().expect("one page");
+        let failure = exact_core_data::Failure::new("offline", message, "");
+        let result = s
+            .deliver_answer_at(work.capability, Err(failure), None)
+            .unwrap();
+        assert!(result.answer_committed);
+        assert_eq!(
+            s.failed_resources(),
+            [("feed".to_owned(), message.to_owned())]
+        );
+    };
+    deliver(&mut s, 0..2, 1);
+    s.action(ActionsId(0), &[]).unwrap();
+    fail(&mut s, "tail failed");
+    assert_eq!(observed(&s), [false, false, true, true]);
+    let (_, failed, current, _, message) = s.resource_snapshot("feed").unwrap();
+    assert!(!failed && current && message.is_none());
+    s.action(ActionsId(1), &[]).unwrap();
+    assert!(s.failed_resources().is_empty());
+    assert_eq!(observed(&s), [false; 4]);
+    fail(&mut s, "refresh failed");
+    assert_eq!(observed(&s), [true, true, false, false]);
+}
+
+#[test]
 fn appending_a_page_preserves_indices_in_a_window_of_whole_pages() {
     let source = FEED.replace("for i in rows", "for page, i in feed");
     let p = contract::compile(&source).unwrap();

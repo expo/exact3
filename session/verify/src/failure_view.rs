@@ -20,14 +20,12 @@ impl Target {
             .map(|index| Self::Mutation(index as u64))
     }
 
-    fn reads(self, op: Opcode, index: u64) -> bool {
+    fn guards(self, op: Opcode, index: u64) -> bool {
         match self {
             Self::Resource(i) => {
-                i == index && matches!(op, Opcode::FailedResource | Opcode::FailureResource)
+                i == index && matches!(op, Opcode::FailedResource | Opcode::FailedMoreResource)
             }
-            Self::Mutation(i) => {
-                i == index && matches!(op, Opcode::FailedMutation | Opcode::FailureMutation)
-            }
+            Self::Mutation(i) => i == index && op == Opcode::FailedMutation,
         }
     }
 }
@@ -52,8 +50,7 @@ pub fn witness(plan: &Plan, target: Target) -> Option<String> {
         let mut reader = exact_plan::bytes::Reader::new(plan.code(code));
         let first = bytecode::decode(&mut reader).ok()?;
         let last = bytecode::decode(&mut reader).ok()?;
-        let exact = matches!(first.op, Opcode::FailedResource | Opcode::FailedMutation)
-            && target.reads(first.op, first.args[0])
+        let exact = target.guards(first.op, first.args[0])
             && last.op == Opcode::Return
             && reader.is_empty();
         exact.then_some(())
