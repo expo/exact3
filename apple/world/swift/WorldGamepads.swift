@@ -1,5 +1,6 @@
 import Foundation
 import GameController
+import QuartzCore
 
 @MainActor
 protocol WorldGamepadHost: AnyObject {
@@ -34,6 +35,7 @@ final class WorldGamepads {
   private var pads: [Pad] = []
   private var nextID: UInt32 = 0
   private var needsFocus = false
+  private var focusAt: TimeInterval = 0
   private var running = true
 
   fileprivate init(_ host: WorldGamepadHost, center: NotificationCenter) {
@@ -91,7 +93,11 @@ final class WorldGamepads {
   func sample() {
     guard let host, let handle = host.handle else { return }
     defer { withExtendedLifetime(host) {} }
-    if needsFocus { needsFocus = !exact_world_set_focus(handle, true) }
+    if needsFocus && exact_world_set_focus(handle, true) {
+      // The host sorts by time and ignores controls that precede focus.
+      focusAt = CACurrentMediaTime()
+      needsFocus = false
+    }
     if !needsFocus { submit(handle) }
     // A visible world can still tick after losing key-window focus. Keep
     // retrying departures there, and defer retries while the world sleeps.
@@ -123,16 +129,17 @@ final class WorldGamepads {
     }
     changes.sort { $0.edge.at < $1.edge.at }
     for (pad, edge) in changes {
+      let at = max(edge.at, focusAt)
       switch edge.kind {
       case .button(let index, let down):
-        guard exact_world_gamepad_button(handle, pad.id, index, down, edge.at) else { return }
+        guard exact_world_gamepad_button(handle, pad.id, index, down, at) else { return }
         pad.inbox.consume()
       case .left:
-        guard exact_world_gamepad_left(handle, pad.id, edge.at) else { return }
+        guard exact_world_gamepad_left(handle, pad.id, at) else { return }
         pads.removeAll { $0 === pad }
       }
     }
-    for pad in pads { pad.sendAxes(handle, now) }
+    for pad in pads { pad.sendAxes(handle, now, focusAt) }
   }
 
   private struct Edge {
@@ -245,7 +252,7 @@ final class WorldGamepads {
       edges = nil
     }
 
-    func sendAxes(_ handle: OpaquePointer, _ now: TimeInterval) {
+    func sendAxes(_ handle: OpaquePointer, _ now: TimeInterval, _ focusAt: TimeInterval) {
       let stamp = profile.lastEventTimestamp
       let activated = inbox.activated
       let at = sampled == nil ? activated : (stamp > 0 ? max(stamp, activated) : now)
@@ -257,7 +264,9 @@ final class WorldGamepads {
         profile.leftTrigger.value, profile.rightTrigger.value,
       ]
       for (i, value) in values.enumerated() where axes[i] != value {
-        guard exact_world_gamepad_axis(handle, id, UInt8(i), value, at) else { return }
+        guard exact_world_gamepad_axis(handle, id, UInt8(i), value, max(at, focusAt)) else {
+          return
+        }
         axes[i] = value
       }
       sampled = stamp

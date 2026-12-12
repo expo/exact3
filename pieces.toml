@@ -410,6 +410,7 @@ grow = [
   [15, "Merge pending Apple gamepad transitions before offering them to a partially full host queue (LLP 1226.002 D3)."],
   [15, "Recover button releases when an Apple client replaces a controller handler (LLP 1226.002 D3)."],
   [9, "Keep controller callbacks off the main actor when the device uses a private queue (LLP 1226.002 D3)."],
+  [9, "Order restored Apple controls after accepted focus (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

@@ -1,6 +1,7 @@
 // The framework's writable controller snapshots exercise the real profile mapping.
 import Foundation
 import GameController
+import QuartzCore
 
 private final class World: WorldGamepadHost {
   var enabled = false
@@ -10,6 +11,7 @@ private final class World: WorldGamepadHost {
   var slots = Int.max
   var refuseFocus = false
   var focused = false
+  var focusAt: TimeInterval = 0
   var buttons: [UInt32: Set<UInt8>] = [:]
   var axes: [UInt32: [UInt8: Float]] = [:]
   var departures: [UInt32] = []
@@ -34,6 +36,7 @@ private func world(_ handle: OpaquePointer) -> World {
   let w = world(handle)
   if w.refuseFocus { return false }
   w.focused = focused
+  if focused { w.focusAt = CACurrentMediaTime() }
   return true
 }
 
@@ -43,6 +46,7 @@ private func world(_ handle: OpaquePointer) -> World {
   let w = world(handle)
   w.calls += 1
   if w.full || w.slots == 0 { return false }
+  precondition(time >= w.focusAt)
   w.slots -= 1
   if button == 5 {
     w.taps.append(down)
@@ -62,6 +66,7 @@ private func world(_ handle: OpaquePointer) -> World {
   let w = world(handle)
   w.calls += 1
   if w.full { return false }
+  precondition(time >= w.focusAt)
   w.axes[pad, default: [:]][axis] = value
   return true
 }
@@ -71,6 +76,7 @@ private func world(_ handle: OpaquePointer) -> World {
 {
   let w = world(handle)
   if w.full { return false }
+  precondition(time >= w.focusAt)
   w.buttons[pad] = nil
   w.axes[pad] = nil
   w.departures.append(pad)
@@ -254,6 +260,7 @@ struct WorldGamepadsTests {
     precondition(first.calls == calls)
     first.focused = false
     first.refuseFocus = true
+    b.extendedGamepad!.leftThumbstick.xAxis.setValue(0.75)
     observer!.setActive(true) { [b] }
     precondition(first.calls == calls)
     let tapsBeforeRetry = outside.count
@@ -265,6 +272,7 @@ struct WorldGamepadsTests {
     first.refuseFocus = false
     observer!.sample()
     precondition(first.focused && first.buttons.values.contains([3]))
+    precondition(first.axes.values.contains { $0[0] == 0.75 })
     precondition(first.taps == [true, false, true, false])
     precondition(first.buttons.count == 1)
     let released = { [weak observer] in observer == nil }
