@@ -146,7 +146,7 @@ mod domain {
 
     type Step = (u64, Opcode, u64);
 
-    fn decode(code: &[u8]) -> Option<(Vec<Step>, u64)> {
+    pub(super) fn decode(code: &[u8]) -> Option<(Vec<Step>, u64)> {
         let mut r = exact_plan::bytes::Reader::new(code);
         let mut steps = Vec::new();
         while !r.is_empty() {
@@ -498,6 +498,54 @@ mod domain {
 }
 
 pub use domain::{display_toggles, optional_displays};
+
+/// Both literal arms of a slot test in the binding or its settled derive,
+/// with their string offsets. Admission prepares the arms with `guarded_values`.
+pub(crate) fn string_choice<'a>(
+    p: &'a exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+) -> Option<[(u32, &'a str); 2]> {
+    let (expr, ty) = match crate::direct(p.code(b.expr), Opcode::LoadDerive) {
+        // A component argument can replace the body of an at-read derive.
+        Some(id) => {
+            let row = p.derives.get(id as usize).filter(|row| !row.unsettled)?;
+            (row.body, Some(row.ty))
+        }
+        None => (b.expr, None),
+    };
+    let (steps, ret) = domain::decode(p.code(expr))?;
+    let [guard @ .., (_, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
+        steps.as_slice()
+    else {
+        return None;
+    };
+    // A branch inside the guard could bypass these arms with a component prop.
+    let (slot, kind) = match guard {
+        [(_, Opcode::LoadSlot, slot)] => (slot, exact_plan::TypeKind::Bool),
+        [(_, Opcode::LoadSlot, slot), (_, Opcode::Str, _), (_, Opcode::Eq | Opcode::Ne, _)]
+        | [(_, Opcode::Str, _), (_, Opcode::LoadSlot, slot), (_, Opcode::Eq | Opcode::Ne, _)] => {
+            (slot, exact_plan::TypeKind::String)
+        }
+        _ => return None,
+    };
+    let slot = p.slots.get(*slot as usize)?;
+    // Settled derives run before late initialization and outside component instances.
+    if ty.is_some() && (slot.late || slot.owner.is_some()) {
+        return None;
+    }
+    if target != no || *end != ret || p.type_(slot.ty).kind != kind {
+        return None;
+    }
+    let literal = |pc: u64, id: u64| {
+        let word = p.str(StrId(id as u32));
+        if ty.is_some_and(|ty| !exact_plan::Value::str(word).conforms(p, ty)) {
+            return None;
+        }
+        let offset = expr.offset.checked_add(u32::try_from(pc).ok()?)?;
+        Some((offset.checked_add(1)?, word))
+    };
+    Some([literal(*yes, *left)?, literal(*no, *right)?])
+}
 
 pub(crate) fn closed_values(
     p: &exact_plan::Plan,

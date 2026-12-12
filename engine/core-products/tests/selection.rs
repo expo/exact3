@@ -3,7 +3,7 @@
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
     Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, LISTS, MOUNTED_STYLE, PROPERTY_WORDS,
-    SCHEDULED, STATEFUL, STYLED, TABS,
+    ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
@@ -122,6 +122,25 @@ fn route_text_colour_tracks_the_selected_tab() {
 }
 
 #[test]
+fn grid_choices_only_need_the_mounted_table_in_the_keyed_forest() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/grid-choice-only.with.rs"));
+    const LITERAL: Links = include!(concat!(env!("OUT_DIR"), "/grid-lines.with.rs"));
+    const COLOUR: Links = include!(concat!(env!("OUT_DIR"), "/binding.with.rs"));
+    let guard = |links: Links| links.styles.and_then(|unit| unit.grid?.guard_in_scope);
+    assert!(guard(LITERAL).is_none());
+    assert!(guard(COLOUR).is_none());
+    assert!(guard(LINKS).is_some());
+    const REGION: Links = include!(concat!(env!("OUT_DIR"), "/grid-region.with.rs"));
+    const BETWEEN: Links = include!(concat!(env!("OUT_DIR"), "/grid-between.with.rs"));
+    assert_ne!(BETWEEN.selection() & MOUNTED_STYLE, 0);
+    assert_ne!(REGION.selection() & MOUNTED_STYLE, 0);
+    assert_eq!(
+        LINKS.selection() & (BOUND_STYLE | MOUNTED_STYLE),
+        BOUND_STYLE
+    );
+}
+
+#[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;
@@ -227,6 +246,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("state", STATEFUL, "evaluator.unlinked");
     pair!("styles", STYLED, "style.unlinked");
     pair!("binding", BOUND_STYLE, "style-binding.computed");
+    pair!("root-font", ROOT_FONT, "command.setRootFontSize");
     pair!("paint", MOUNTED_STYLE, "paint.unlinked");
     pair!("borders", BORDERS, "style.border-unlinked");
     pair!("words", PROPERTY_WORDS, "property-words.unlinked");
@@ -245,6 +265,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     assert_eq!(
         bits,
         u32::from(u8::MAX)
+            | ROOT_FONT
             | LISTS
             | TABS
             | exact_core_plan::VIEWPORT_MINIMA
@@ -253,6 +274,10 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
+    pair!("grid-choice-only", 0, "style.value-unlinked");
+    pair!("grid-region", 0, "evaluator.body-unlinked");
+    pair!("grid-between", 0, "evaluator.body-unlinked");
+    pair!("grid-columns", 0, "style.value-unlinked");
     pair!("grid-lines", 0, "style.value-unlinked");
     pair!("style-value", 0, "style.value-unlinked");
     pair!("body", 0, "evaluator.body-unlinked");

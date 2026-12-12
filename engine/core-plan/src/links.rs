@@ -409,6 +409,8 @@ pub const COMPONENTS: u32 = 1 << 20;
 pub const CONTROLS: u32 = 1 << 21;
 /// Opt-in host command draining (`setScheme`, `focus`, `blur`) so `apps/hello` pays `+0 B` (`LLP 1258.001` D3).
 pub const HOST_COMMANDS: u32 = 1 << 22;
+/// A session that can override the host's root font size.
+pub const ROOT_FONT: u32 = 1 << 30;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
 /// A native button inherits a direction and its only caption declares centre alignment.
@@ -451,6 +453,7 @@ const _: () = assert!(
         | DECODE_COMPONENTS
         | COMPONENTS
         | CONTROLS
+        | ROOT_FONT
         | HOST_COMMANDS
         | CENTERED_CAPTION
         | LITERAL_COLOURS)
@@ -477,6 +480,7 @@ const _: () = assert!(
                 | TIMERS
                 | DECODE_COMPONENTS
                 | COMPONENTS
+                | ROOT_FONT
                 | CONTROLS
                 | CENTERED_CAPTION
                 | HOST_COMMANDS
