@@ -800,11 +800,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     let without_insets =
                         styles.filter(|unit| rule.style().is_some() && unit.insets.is_none());
                     let mut inset = false;
+                    // Explicit lines and spans can leave holes in an automatic row.
+                    let placed = |id| rules.contains_key(&(BindingKind::Style, id as u16));
                     let grid_missing = SELECT & BOUND_STYLE != 0
                         && style == Some(exact_core::style_ir::StylePropId::GRID_COLUMNS)
-                        && styles
-                            .and_then(|unit| (unit.grid?.columns)(p, &b))
-                            .is_none();
+                        && (placed(crate::vocab::StyleId::GridColumn)
+                            || placed(crate::vocab::StyleId::GridRow)
+                            || styles
+                                .and_then(|unit| (unit.grid?.columns)(p, &b))
+                                .is_none());
                     let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             inset |= without_insets.is_some_and(|unit| {
@@ -1101,7 +1105,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 scan.walk(p.code(b.expr), |step| {
                     if step.op == Opcode::LoadSlot {
                         let owner = p.slot(SlotsId(step.operand as u32)).owner;
-                        if owner.is_some() && p.frame_cut(n.arm, owner).is_none() {
+                        if owner
+                            .is_some_and(|id| !style_selection::grid_guard_in_scope(p, n.arm, id))
+                        {
                             mapped("style-binding.computed".into(), 1);
                         }
                     }

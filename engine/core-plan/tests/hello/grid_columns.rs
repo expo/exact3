@@ -223,6 +223,76 @@ fn grid_column_choices_need_linked_literal_results() {
 }
 
 #[test]
+fn grid_column_choices_read_the_callers_frame_in_a_slot_fill() {
+    let plan = contract::compile_at_tier(
+        r#"component App:
+  view:
+    column:
+      for item in range(2) key=item:
+        Panel()
+        Panel()
+component Panel:
+  state wide = true
+  view:
+    Wrapper():
+      view display="grid" grid-template-columns=(wide ? "1fr" : "2fr")
+component Wrapper:
+  slot
+  view:
+    view:
+      children
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let mut wire = Plan::decode(&plan.encode()).unwrap();
+    let fill = wire
+        .component_use_frames
+        .iter()
+        .find_map(|row| row.slot_arm)
+        .unwrap();
+    assert_ne!(wire.slots[0].owner, Some(fill));
+    assert!(wire.slots[0].owner.is_some());
+    let original = admit(&wire).unwrap().missing;
+    assert!(original.is_empty(), "{original:?}");
+    super::boot(
+        &wire,
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    wire.slots[0].owner = Some(fill);
+    let changed = admit(&Plan::decode(&wire.encode()).unwrap())
+        .unwrap()
+        .missing;
+    assert_eq!(
+        changed.get("style-binding.computed"),
+        Some(&1),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn grid_column_choices_need_automatic_placement() {
+    for (placement, count) in [
+        (r#"grid-column="span 2""#, 4097),
+        (r#"grid-row="span 2""#, 1),
+    ] {
+        let children = format!("      view {placement} height=1\n").repeat(count);
+        let source = format!(
+            "component App:\n  state wide = true\n  view:\n    view display=\"grid\" grid-template-columns=(wide ? \"repeat(4, 1fr)\" : \"repeat(2, 1fr)\"):\n{children}"
+        );
+        let missing = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn grid_column_choices_bound_rows_by_the_fewest_columns() {
     let children = "      view height=1\n".repeat(exact_core::layout_seam::GRID_TRACK_LIMIT + 1);
     for (yes, no, refused) in [

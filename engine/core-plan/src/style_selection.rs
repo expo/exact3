@@ -35,6 +35,25 @@ fn grid_binding(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::GridTemplateColumns as u16
 }
 
+pub(super) fn grid_guard_in_scope(
+    p: &Plan,
+    mut arm: Option<exact_plan::ArmsId>,
+    owner: exact_plan::ArmsId,
+) -> bool {
+    for _ in 0..=exact_plan::MAX_SITE_DEPTH {
+        let Some(id) = arm else { return false };
+        // A slot fill renders in its caller's frame. Its carrier has no state.
+        if let Some(fill) = p.component_use_frames.iter().find(|f| f.slot_arm == arm) {
+            arm = p.component_use(fill.use_id).arm;
+        } else if id == owner {
+            return true;
+        } else {
+            arm = p.region(p.arm(id).region).arm;
+        }
+    }
+    false
+}
+
 /// The keyed forest publishes through the same mounted table as literal
 /// templates. Nodes outside it hold their own bound choices.
 pub fn grid_style_links(p: &Plan) -> (bool, bool) {
