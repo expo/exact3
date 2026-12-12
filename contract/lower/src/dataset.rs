@@ -288,8 +288,18 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
     None
 }
 
-/// Reserved dataset keys carry literal dialog paint without adding layout nodes.
-pub const BACKDROP: [(&str, &str, &str); 2] = [
+/// Reserved dataset keys carry literal part paint without adding layout nodes.
+pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
+    (
+        "::color-swatch border-width",
+        "exact-swatch-border",
+        "border-width",
+    ),
+    (
+        "::color-swatch border-radius",
+        "exact-swatch-radius",
+        "border-radius",
+    ),
     (
         "::backdrop background-color",
         "exact-backdrop-color",
@@ -303,11 +313,15 @@ pub const BACKDROP: [(&str, &str, &str); 2] = [
 ];
 
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
-pub fn backdrop_value(property: &str, value: &str) -> bool {
+pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         "background-color" => value.strip_prefix('#').is_some_and(|hex| {
             matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
         }),
+        "border-width" | "border-radius" => {
+            let pixels = value.strip_suffix("px").unwrap_or(value);
+            pixels.bytes().all(|b| b.is_ascii_digit()) && pixels.parse::<u16>().is_ok()
+        }
         "backdrop-filter" => value
             .strip_prefix("blur(")
             .and_then(|s| s.strip_suffix("px)"))
@@ -320,8 +334,8 @@ pub fn backdrop_value(property: &str, value: &str) -> bool {
     }
 }
 
-pub(crate) fn backdrop(name: &str) -> bool {
-    name.starts_with("::backdrop ")
+pub(crate) fn paint_part(name: &str) -> bool {
+    name.starts_with("::backdrop ") || name.starts_with("::color-swatch ")
 }
 
 impl Lowerer<'_> {
@@ -353,18 +367,35 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
-        for a in attrs.iter().filter(|a| backdrop(&a.name)) {
-            if tag == "dialog"
-                && BACKDROP.iter().any(|&(name, _, property)| {
-                    name == a.name
-                        && matches!(&a.value, Expr::Str(text, _) if backdrop_value(property, text))
+        for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            let swatch = a.name.starts_with("::color-swatch ");
+            let owner = if swatch {
+                tag == "input"
+                    && attrs.iter().any(|a| {
+                        a.name == "type" && matches!(&a.value, Expr::Str(s, _) if s == "color")
+                    })
+            } else {
+                tag == "dialog"
+            };
+            let literal = match &a.value {
+                Expr::Str(text, _) => Some(text.clone()),
+                Expr::Number(n, _) if swatch => Some(n.to_string()),
+                _ => None,
+            };
+            if owner
+                && PAINT_PARTS.iter().any(|&(name, _, property)| {
+                    name == a.name && literal.as_deref().is_some_and(|v| part_value(property, v))
                 })
             {
                 words.push(a);
             } else {
                 self.errors.push(LowerError {
                     id: "lower-attr-tag",
-                    message: "A dialog's `::backdrop` accepts literal `background-color` (#RRGGBB or #RRGGBBAA) and `backdrop-filter` (blur from 0px to 64px).".into(),
+                    message: if swatch {
+                        "Use literal border-width or border-radius in whole pixels on an input type=\"color\" ::color-swatch.".into()
+                    } else {
+                        "A dialog's `::backdrop` accepts literal `background-color` (#RRGGBB or #RRGGBBAA) and `backdrop-filter` (blur from 0px to 64px).".into()
+                    },
                     span: a.span,
                 });
             }
@@ -415,7 +446,7 @@ impl Lowerer<'_> {
                 keyed.insert("exact-gesture", a);
                 continue;
             }
-            if let Some(&(_, key, _)) = BACKDROP.iter().find(|&&(name, ..)| a.name == name) {
+            if let Some(&(_, key, _)) = PAINT_PARTS.iter().find(|&&(name, ..)| a.name == name) {
                 keyed.insert(key, a);
                 continue;
             }

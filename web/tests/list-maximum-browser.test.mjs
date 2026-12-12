@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { decodePng } from '../../tools/browser/png.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
@@ -117,6 +118,40 @@ async function visit(html, run, answer) {
 }
 
 const read = (page, id) => page.getByTestId(id).textContent();
+for (const engine of ['chromium', 'firefox']) {
+  test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
+    const html = publish(`color-well-${engine}`, `component App:
+  view:
+    column:
+      input type="color" value="#235dac" aria-label="Tint" width=26 height=26 appearance="none" padding=0 border-width=0:
+        ::color-swatch:
+          border-width=0
+          border-radius=0
+      input type="color" disabled=true aria-label="Locked"
+      button "Next"
+`, false);
+    const host = await suiteBrowser(engine);
+    const page = await host.newPage({ deviceScaleFactor: 1 });
+    try {
+      await page.setContent(html);
+      const field = page.getByLabel('Tint');
+      const { width, height, data } = decodePng(await field.screenshot());
+      expect([width, height]).toEqual([26, 26]);
+      for (const [x, y] of [[1, 1], [24, 1], [13, 13], [1, 24], [24, 24]]) {
+        const offset = (y * width + x) * 4;
+        expect(Array.from(data.subarray(offset, offset + 4))).toEqual([35, 93, 172, 255]);
+      }
+      await page.keyboard.press('Tab');
+      expect(await field.evaluate(n => n.type === 'color' && n.matches(':focus-visible'))).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await page.getByRole('button').evaluate(n => n === document.activeElement)).toBe(true);
+      expect(await page.getByLabel('Locked').isDisabled()).toBe(true);
+    } finally {
+      await page.context().close();
+      await host.close();
+    }
+  });
+}
 test('modal backdrop tint and blur stay behind the dialog across Escape and reopen', async () => {
   const source = `component App:
   action show:

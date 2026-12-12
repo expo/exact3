@@ -38,7 +38,7 @@ impl Parser<'_> {
                 "`{part}` has no generated box in Contract: write what it would show as a child (a `text`, an `image`), which every host lays out, draws and reads aloud"
             )),
             _ => Some(format!(
-                "`{part}` is unsupported. Use `::placeholder` on a text field or `::backdrop` on a dialog."
+                "`{part}` is unsupported. Use `::placeholder` on a text field, `::backdrop` on a dialog, or `::color-swatch` on a color input."
             )),
         };
         if let Some(message) = refusal {
