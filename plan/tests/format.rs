@@ -100,6 +100,36 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
 }
 
 #[test]
+fn design_edits_keep_the_live_programs_string_ids() {
+    let build = |words: [&str; 2], colour: &str, slices: &[&str]| {
+        let mut b = PlanBuilder::new(0, 0);
+        for word in words {
+            b.str(word);
+        }
+        let string = b.primitive(TypeKind::String);
+        let code = b.constant(&Value::str("#112233"));
+        b.derive("label", string, code);
+        b.theme_token("ink", "", colour, 0, slices);
+        b.finish().unwrap()
+    };
+    let a = build(["label", "#112233"], "#112233", &["#112233", "#112233"]);
+    let b = build(["#112233", "label"], "#224466", &["#224466", "#6688aa"]);
+    assert_ne!(a.code, b.code);
+    let mut live = a.clone();
+    for next in [&b, &a, &b] {
+        live = live.with_design(next).unwrap();
+        assert_eq!(live.code, a.code);
+        assert_eq!(live.structure(), next.structure());
+        assert_eq!(live.str(live.theme[0].value), next.str(next.theme[0].value));
+        for (old, new) in live.theme_slices.iter().zip(&next.theme_slices) {
+            assert_eq!(live.str(old.value), next.str(new.value));
+        }
+        assert!(live.strings.len() <= a.strings.len() + 3);
+    }
+    assert!(live.with_design(&sample()).is_none());
+}
+
+#[test]
 fn resource_context_defaults_to_zero_and_decoding_refuses_an_oversized_tail() {
     let plan = sample();
     assert_eq!(plan.resources[0].context, 0);

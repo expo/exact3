@@ -316,7 +316,14 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "    /// A dev loop compares structures to send value-only edits as batches."
     );
-    let _ = writeln!(w, "    pub fn structure(&self) -> Vec<u8> {{");
+    let _ = writeln!(
+        w,
+        "    pub fn structure(&self) -> Vec<u8> {{ self.structure_parts().0 }}"
+    );
+    let _ = writeln!(
+        w,
+        "    pub(super) fn structure_parts(&self) -> (Vec<u8>, Vec<bool>) {{"
+    );
     let _ = writeln!(
         w,
         "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
@@ -520,7 +527,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         let _ = writeln!(w, "        }}");
         let _ = writeln!(w, "        }}");
     }
-    let _ = writeln!(w, "        w.into_vec()");
+    let _ = writeln!(w, "        (w.into_vec(), values)");
     let _ = writeln!(w, "    }}");
 }
 

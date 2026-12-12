@@ -1275,6 +1275,42 @@ impl Plan {
         self.views.iter().find(|v| self.str(v.tag) == tag)
     }
 
+    /// Apply the values of a structurally equivalent design without renumbering
+    /// strings used by retained bytecode or by other tables.
+    pub fn with_design(&self, next: &Plan) -> Option<Plan> {
+        let (structure, values) = self.structure_parts();
+        if structure != next.structure() {
+            return None;
+        }
+        // A token may share a string with an instruction or another token.
+        // Only the slots omitted from the structure are free to overwrite.
+        let mut free = values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| v.then_some(i));
+        let mut live = self.clone();
+        let mut replace = |id: &mut StrId, source| {
+            let text = next.str(source);
+            if text.contains("(--") {
+                return;
+            }
+            if let Some(i) = free.next() {
+                live.strings.set(i, text);
+                *id = StrId(i as u32);
+            } else {
+                *id = StrId(live.strings.len() as u32);
+                live.strings.push(text);
+            }
+        };
+        for (row, new) in live.theme.iter_mut().zip(&next.theme) {
+            replace(&mut row.value, new.value);
+        }
+        for (row, new) in live.theme_slices.iter_mut().zip(&next.theme_slices) {
+            replace(&mut row.value, new.value);
+        }
+        Some(live)
+    }
+
     fn intern(&mut self, text: &str) -> StrId {
         let found = self.strings.iter().position(|s| s == text);
         match found {
