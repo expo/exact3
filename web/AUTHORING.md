@@ -77,7 +77,7 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header "Authorization" "Bearer {secret:name}"`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Durable local rows:** declare Contract `collection`s and write through closed `write` operations.
-- **TypeScript (`app.ts`):** export one named function per declared Contract source (`export function load(...)` / `export async function load(...)`) rather than a single `answer(...)` dispatcher. On static web, `app.ts` is currently specialized as a single import-free pure ES module (`<= 256 KiB`) for non-`each` resources; mutations, multi-file imports, `each` resource families, and network/storage globals are refused at build time, so HTTP mutations and authenticated requests belong in declared Contract `source` blocks.
+- **TypeScript (`app.ts`)** exports one named pure function per declared Contract source. Share helpers with named relative imports such as `import { label } from "./effects/label"`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. Use declared Contract sources for HTTP mutations and authenticated requests. The web TypeScript carrier supports non-`each` resources.
 
 ## When a page ships script
 
@@ -96,6 +96,8 @@ A page outside these conditions still builds and works, without the recorder: a 
 ## Elements and styles
 
 - For a static list, use `column role="list"` and give each row `role="listitem"`.
+- To fill a compact cell with a native color well, set the color input’s `appearance="none" padding=0 border-width=0`, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.
+- A native range input accepts `height` and `background-color` in `::slider-track`, `background-color` in `::slider-fill`, and `width` and `background-color` in `::slider-thumb`. The thumb is round. Its width sets the diameter. The fill follows the current value and bounds, including updates from another control.
 - For a field label, use adjacent `text` with an `id` and set `aria-labelledby` on the field.
 - Use `input type="text"` for a single line and `textarea` for multiple lines.
 - For a heading with a related link, place the `link` beside the heading.

@@ -16,6 +16,8 @@ use crate::{
 use exact_layout::*;
 use std::{collections::BTreeMap, rc::Rc};
 
+mod inline_spacing;
+
 #[derive(Clone, Copy)]
 struct FontStyle {
     ahem: bool,
@@ -48,6 +50,7 @@ impl Default for FontStyle {
 struct Resolved {
     css: String,
     reading: String,
+    unstyled: bool,
     font: FontStyle,
     display: Display,
     writing: Writing,
@@ -108,6 +111,7 @@ fn compute(
             styles.push(Resolved {
                 css: String::new(),
                 reading: String::new(),
+                unstyled: false,
                 font: parent.map_or(FontStyle::default(), |p| p.font),
                 display: Display::None,
                 writing: parent.map_or(Writing::default(), |p| p.writing),
@@ -719,6 +723,7 @@ fn compute(
         styles.push(Resolved {
             css,
             reading,
+            unstyled: rules.is_empty(),
             font,
             display,
             writing,
@@ -1318,6 +1323,8 @@ impl Build<'_, '_, '_> {
         let rendered_children = children
             .iter()
             .any(|child| matches!(child, Child::Element(_)));
+        let body_atomic_gaps =
+            node.name == "body" && !maintained_space && self.body_atomic_gaps(index, &children);
         for (child_index, child) in children.iter().enumerate() {
             match child {
                 Child::Element(id)
@@ -1337,23 +1344,7 @@ impl Build<'_, '_, '_> {
                 Child::Element(id) => self.node(*id, Some(key))?,
                 Child::Text(text) => {
                     let collapsible = css_whitespace(text) && !maintained_space;
-                    let body_atomic_gap = node.name == "body"
-                        && collapsible
-                        && children.iter().all(|c| match c {
-                            Child::Text(t) => css_whitespace(t),
-                            Child::Element(id) => {
-                                let cs = &self.styles[*id];
-                                cs.hidden
-                                    || cs.positioned
-                                    || cs.float != FloatSide::None
-                                    || self.doc.elements[*id].name == "br"
-                                    || (inline(cs.display)
-                                        && cs.display != Display::Inline
-                                        && (!self.subtree_has_text(*id)
-                                            || (cs.font.ready(self.doc) && atomic(cs.display))))
-                            }
-                        });
-                    if body_atomic_gap
+                    if (collapsible && body_atomic_gaps)
                         || (atomic(style.display) && css_whitespace(text))
                         || (collapsible
                             && style.display != Display::Inline

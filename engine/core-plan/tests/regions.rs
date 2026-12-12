@@ -531,6 +531,39 @@ fn rows_showing_one_large_string_are_bounded_together() {
 }
 
 #[test]
+fn zero_row_insets_require_exact_values_on_every_eager_branch() {
+    let source = r#"component App:
+  state on = true
+  view:
+    list listStyle="none" width=101 height=40:
+      for i in range(3) key=i:
+        view height=24 padding-top="0%"
+"#;
+    let missing = |candidate: &str| {
+        let plan = contract::compile(candidate).unwrap();
+        admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing
+    };
+    for candidate in [
+        source.replace(r#""0%""#, r#""1%""#),
+        source.replace(r#""0%""#, r#"(on ? "0%" : "1%")"#),
+        source.replace(r#""0%""#, r#""calc(1% + 2px)""#),
+        source.replace(r#""0%""#, "(on ? 0 : 4) + 1"),
+        source.replace("list listStyle", "list virtualized=true listStyle"),
+    ] {
+        let gaps = missing(&candidate);
+        assert_eq!(
+            gaps.get("list.row-percentage-inset"),
+            Some(&1),
+            "{candidate}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source.replace(r#""0%""#, r#"(on ? "0%" : "4px")"#));
+    exact_core_link::emit(&plan).unwrap();
+}
+
+#[test]
 fn a_nested_row_reads_a_derive_at_its_declared_depth() {
     use exact_plan::{Code, DerivesRow, Opcode, TypeKind, TypesId};
     let p = compile(

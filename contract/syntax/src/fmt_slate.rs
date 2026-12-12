@@ -741,17 +741,10 @@ fn strip_trailing_open_brace_unbalanced(s: &str) -> Option<&str> {
 fn is_attr_assignment_line(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0usize;
-    if s.starts_with("-webkit-")
-        || s.starts_with("-apple-")
-        || s.starts_with("-exact-")
-        || s.starts_with("--exact-")
-    {
-        while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_'))
-        {
-            i += 1;
-        }
-    } else if bytes
+    if s.starts_with('-') {
+        return crate::lex_raw::vendor_attr_dashes(s, 0).is_some();
+    }
+    if bytes
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
     {

@@ -604,6 +604,100 @@ component App
 }
 
 #[test]
+fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        !plain.contains("KeyboardHost"),
+        "P9: default Links.swift must not mention KeyboardHost"
+    );
+    assert!(!plain.contains("func prepareKeyboardHost("));
+    assert!(!plain.contains("func recordKeyboardLayout("));
+    assert!(!plain.contains("func observedKeyboardOverlap("));
+
+    for hooks in [
+        SwiftHooks {
+            field: true,
+            ..SwiftHooks::default()
+        },
+        SwiftHooks {
+            fold_env: true,
+            ..SwiftHooks::default()
+        },
+        SwiftHooks {
+            native_views: true,
+            ..SwiftHooks::default()
+        },
+    ] {
+        let mut wired = String::new();
+        hooks.emit(&mut wired);
+        assert!(wired.contains("func prepareKeyboardHost(_ screen: ScreenController)"));
+        assert!(wired.contains(
+            "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"
+        ));
+        assert!(wired.contains("func observedKeyboardOverlap(_ host: UIView) -> CGRect?"));
+    }
+}
+
+#[test]
+fn image_load_hooks_are_emitted_only_for_images_binding_load_handler() {
+    // P9: apps with images (or iframe load=) that do NOT bind load= on <image> stay at 0 B.
+    let plain_image = contract::compile(
+        "component App\n  view\n    column\n      image \"symbol:star\" aria-label=\"Star\"\n",
+    )
+    .unwrap();
+    assert!(!crate::build::plan_uses_image_load(&plain_image));
+
+    let iframe_load = contract::compile(
+        "component App\n  state ok = false\n  action loaded\n    ok = true\n  view\n    column\n      iframe src=\"/deck\" load=loaded\n      image \"symbol:star\" aria-label=\"Star\"\n",
+    )
+    .unwrap();
+    assert!(!crate::build::plan_uses_image_load(&iframe_load));
+
+    for app in ["hello", "caltrain"] {
+        let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
+            .unwrap();
+        assert!(
+            !crate::build::plan_uses_image_load(&plan),
+            "P9: apps/{app} must not select ImageLoad.swift"
+        );
+    }
+
+    let image_with_load = contract::compile(
+        "component App\n  state shown = false\n  action onLoaded\n    shown = true\n  view\n    column\n      image \"symbol:star\" load=onLoaded aria-label=\"Star\"\n      text (shown ? \"loaded\" : \"pending\")\n",
+    )
+    .unwrap();
+    assert!(crate::build::plan_uses_image_load(&image_with_load));
+
+    let mut plain_links = String::new();
+    SwiftHooks {
+        images: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut plain_links);
+    assert!(!plain_links.contains("ImageLoadHost"));
+    assert!(!plain_links.contains("notifyImageLoadedHook"));
+    assert!(!plain_links.contains("syncImageLoadSourceHook"));
+    assert!(!plain_links.contains("resetImageLoadHook"));
+    assert!(!plain_links.contains("resumeImageLoadHost"));
+    assert!(!plain_links.contains("closeImageLoadHost"));
+
+    let mut wired_links = String::new();
+    SwiftHooks {
+        images: true,
+        image_load: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired_links);
+    assert!(wired_links.contains("func syncImageLoadSourceHook("));
+    assert!(wired_links.contains("func notifyImageLoadedHook("));
+    assert!(wired_links.contains("func resetImageLoadHook("));
+    assert!(wired_links.contains("func resumeImageLoadHost("));
+    assert!(wired_links.contains("func closeImageLoadHost("));
+    assert!(wired_links.contains("ImageLoadHost.notifyLoaded("));
+}
+
+#[test]
 fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes() {
     let mut hooks = SwiftHooks {
         window_host: true,

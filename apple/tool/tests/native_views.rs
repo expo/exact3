@@ -249,3 +249,90 @@ final class DemoMapInstance: ExactNativeInstance {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a Core app and opens it on an owned iOS simulator"]
+fn standalone_native_view_reaches_contract_and_preserves_its_accessibility_subtree(
+) -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build, simulator::Simulator};
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::create_dir_all(app.join("modules/apple")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["city-panel"]}"#,
+    ).unwrap();
+    // No links, fields, test identifiers or accessibility roles to select extra input paths.
+    let source = app.join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  state city = "sf"
+  action receive(value: string):
+    city = value
+  view:
+    main:
+      city-panel city=city message=receive width=200 height=120
+"#,
+    )
+    .unwrap();
+    fs::write(app.join("modules/apple/Panel.swift"), r#"import UIKit
+let exactModule: ExactModule.Type = PanelModule.self
+final class PanelModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    ["city-panel": ExactNativeFactory(for: PanelModule.self) { _, _, events in Panel(events: events) }]
+  }
+}
+final class Panel: ExactNativeInstance {
+  let control = UIButton()
+  override var view: UIView { control }
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    DispatchQueue.main.async { [weak self] in self?.events.message("tokyo") }
+  }
+  override func setProps(_ props: [String: String]) throws {
+    guard props["city"] == "tokyo" else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let box = self?.control.superview else { return }
+      var ancestor = box.superview
+      while let parent = ancestor {
+        if let session = parent as? SessionView {
+          let visible = session.accessibleContent(nil).contains { ($0 as? UIView) === box }
+          let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+          let result = visible ? "visible" : "missing"
+          try? result.write(to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+          return
+        }
+        ancestor = parent.superview
+      }
+    }
+  }
+}
+"#).unwrap();
+    let name = format!("native-panel-{}", std::process::id());
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        &name,
+        &source,
+    )?;
+    let mut device = Simulator::named(&name)?;
+    let result = (|| -> exact_apple_tool::Result<_> {
+        device.install(&product)?;
+        let report = device.documents(&product)?.join("result");
+        device.start(&product, &[])?;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !report.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(fs::read_to_string(report).ok())
+    })();
+    device.delete()?;
+    assert_eq!(result?.as_deref(), Some("visible"));
+    Ok(())
+}
