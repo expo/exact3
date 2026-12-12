@@ -4,6 +4,30 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
+pub(super) fn region_program<const SELECT: u32>(
+    p: &Plan,
+    links: crate::Links,
+) -> Result<(crate::RegionLinks, Box<dyn core::any::Any>), String> {
+    let link = links
+        .selected_regions::<SELECT>(p)
+        .ok_or("link the declared region")?;
+    let columns = links.selected_columns::<SELECT>();
+    let template = if links.selects_list_shape::<SELECT>(p) {
+        Some(crate::regions::shape::<true, SELECT> as crate::regions::RegionTemplate)
+    } else if SELECT & links.property_mask & crate::IMAGES != 0 {
+        Some(crate::regions::shape::<false, SELECT> as crate::regions::RegionTemplate)
+    } else {
+        None
+    };
+    let program = (link.lower)(p, links.body, links.styles, columns, template)?;
+    let (link, program) = if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
+        crate::lists::cells::select(p, links.style_column.unwrap(), link, program)
+    } else {
+        (link, program)
+    };
+    Ok((link, program))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
     plan: &crate::PlanRef,
@@ -647,25 +671,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         session.styles.as_ref().and_then(|s| s.paint()),
     );
     let mut region = if let Some((parent, cut)) = marker {
-        let link = links
-            .selected_regions::<SELECT>(p)
-            .ok_or("link the declared region")?;
-        let columns = links.selected_columns::<SELECT>();
-        let template = if links.selects_list_shape::<SELECT>(p) {
-            Some(crate::regions::shape::<true, SELECT> as crate::regions::RegionTemplate)
-        } else if SELECT & links.property_mask & crate::IMAGES != 0 {
-            Some(crate::regions::shape::<false, SELECT> as crate::regions::RegionTemplate)
-        } else {
-            None
-        };
-        let program = (link.lower)(p, lower, links.styles, columns, template)?;
-        let (link, program) =
-            if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
-                crate::lists::cells::select(p, links.style_column.unwrap(), link, program)
-            } else {
-                (link, program)
-            };
-        let mut link = link;
+        let (mut link, program) = region_program::<SELECT>(p, links)?;
         let window_link = if const { SELECT & crate::WINDOWS != 0 } {
             crate::tabs::window_link(crate::lists::cells::authored(program.as_ref()))
         } else {

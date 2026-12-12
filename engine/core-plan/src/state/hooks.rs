@@ -528,7 +528,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Option<exact_core::style_ir::StyleOperand>,
         )> = Vec::new();
         let mut dynamic: Vec<(SlotId, Field, Option<Value>)> = Vec::new();
-        let mut style_updates: Vec<(usize, Vec<Step>)> = Vec::new();
+        let mut body_updates = Vec::new();
         for (slot, node_id, ctx) in &mounted_slots {
             let node = p.node(*node_id);
             for b_id in node.bindings.iter() {
@@ -587,21 +587,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
         }
-        if let Some(state) = self.state.as_ref() {
+        // Structure compares string contents. The retained programs refer to
+        // pool indices, which can move in an equivalent replacement.
+        let mut region_program = None;
+        let mut actions = None;
+        if let Some(state) = self.state.as_ref().filter(|_| self.plan.code != p.code) {
             for (idx, binding) in state.graph.bindings.iter().enumerate() {
-                let b_id = match binding.target {
-                    Destination::Property(_, field, id)
-                        if matches!(field, Field::Style(..) | Field::HostStyle(..)) =>
-                    {
-                        Some(id)
+                let expr = match binding.target {
+                    Destination::Property(_, _, id) | Destination::Style(_, _, _, _, id) => {
+                        p.binding(id).expr
                     }
-                    Destination::Style(_, _, _, _, id) => Some(id),
-                    _ => None,
+                    Destination::Derive(_, _, id) => p.derive(id).body,
+                    Destination::Resource(_) => continue,
                 };
-                if let Some(id) = b_id {
-                    let b = p.binding(id);
-                    style_updates.push((idx, lower(p.code(b.expr))?));
-                }
+                body_updates.push((idx, lower(p.code(expr))?));
+            }
+            actions = Some(
+                p.actions
+                    .iter()
+                    .map(|a| lower(p.code(a.body)))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+            if state.region.is_some() {
+                region_program = Some(mount::region_program::<SELECT>(p, links)?.1);
             }
         }
         let baked = next_styles
@@ -638,9 +646,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         if let Some(state) = self.state.as_mut() {
             state.theme = links.theme;
-            for (idx, body) in style_updates {
-                if let Some(binding) = state.graph.bindings.get_mut(idx) {
-                    binding.body = body;
+            for (idx, body) in body_updates {
+                state.graph.bindings[idx].body = body;
+            }
+            if let Some(actions) = actions {
+                state.actions = actions;
+            }
+            if let (Some(region), Some(program)) = (&mut state.region, region_program) {
+                if let Some(payload) = region.program.downcast_mut::<list::forest::Payload>() {
+                    payload.program = program;
+                } else {
+                    region.program = program;
                 }
             }
         }

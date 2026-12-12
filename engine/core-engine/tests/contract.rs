@@ -721,11 +721,73 @@ fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
     assert_eq!(engine.deadline().unwrap().at_ms, 40_970.);
 }
 
+#[cfg(feature = "development")]
+fn reindexed_grid(plan: &Plan) -> Vec<u8> {
+    let mut edited = plan.clone();
+    let id = |s| plan.strings.iter().position(|word| word == s).unwrap();
+    let (a, b) = (id("40px 120px"), id("100px 60px"));
+    edited.strings.set(a, &plan.strings[b]);
+    edited.strings.set(b, &plan.strings[a]);
+    let mut reader = exact_plan::bytes::Reader::new(&plan.code);
+    while !reader.is_empty() {
+        let start = reader.position() + 1;
+        let (op, args) = exact_core_eval::instruction(&mut reader).unwrap();
+        if op == exact_plan::Opcode::Str && [a, b].contains(&(args[0] as usize)) {
+            let other = if args[0] as usize == a { b } else { a };
+            edited.code.to_mut()[start..start + 4].copy_from_slice(&(other as u32).to_le_bytes());
+        }
+    }
+    assert_eq!(edited.structure(), plan.structure());
+    edited.encode()
+}
+
+#[test]
+#[cfg(feature = "development")]
+fn grid_column_choices_refresh_the_regional_program_after_reindexing() {
+    let plan = contract::compile(r#"component App:
+  state shown = true
+  state mode = "off"
+  action move:
+    mode = "40px 120px"
+  view:
+    view:
+      if shown:
+        view display="grid" width=160 grid-template-columns=(mode != "off" ? "40px 120px" : "100px 60px"):
+          view height=20
+          view height=20
+      button "Move" press=move
+      text mode
+"#).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    engine.replace_design_plan(&reindexed_grid(&plan)).unwrap();
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let node = root.children[1];
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Press { node }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let grid = scene.item(root.children[0]).unwrap();
+    assert_eq!(scene.item(grid.children[0]).unwrap().node.width, 40.);
+    assert_eq!(scene.row::<Text>(root.children[2]).unwrap().1, "40px 120px");
+}
+
 #[test]
 fn grid_column_choices_reflow_each_grid_on_a_press() {
     use exact_engine_api::Event;
     let source = include_str!("../../core-plan/tests/fixtures/grid-columns.contract");
     let plan = contract::compile(source).unwrap();
+    #[cfg(feature = "development")]
+    let replacement = reindexed_grid(&plan);
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
@@ -741,7 +803,7 @@ fn grid_column_choices_reflow_each_grid_on_a_press() {
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
         #[cfg(feature = "development")]
         {
-            engine.replace_design_plan(&plan.encode()).unwrap();
+            engine.replace_design_plan(&replacement).unwrap();
             let ack = received(&mut engine, &mut scene);
             assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
         }

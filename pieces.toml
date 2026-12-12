@@ -651,7 +651,7 @@ grow = [
   [12, "Retain computed safe-area styles on static descendants mounted between keyed regions (LLP 1245.000 S4)."],
   [139, "Apply per-route content bounds transactionally with split and modal sizing and measure local safe areas (LLP 1245.000 S3)."],
   [245, "Evaluate local inset expressions against mounted frames and query scroll clearance per revision (LLP 1245.000 S3)."],
-  [93, "Link both literal column templates of a grid choice and bound automatic rows by the fewest columns (LLP 1190 C7)."],
+  [112, "Link both grid templates, retain their bindings across token edits and bound automatic rows by the fewest columns (LLP 1190 C7)."],
 ]
 
 [[piece]]
