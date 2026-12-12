@@ -55,65 +55,13 @@ pub fn admit_ios_plan(
         }
     }
 
-    // UIKit (`Host::Uikit`) does not yet present native `Checkbox`/`Switch`/`Range` controls
-    // (`LLP 1258.001` D1, `scene/tables/scene.json`).
-    for node in plan.nodes.iter() {
-        if node.node_type == exact_schema::NodeType::Control as u8 {
-            let ty = node
-                .bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|b| {
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_schema::PropId::Type as u16
-                })
-                .last()
-                .and_then(|b| {
-                    let (bytes, _) = plan.read_code(plan.code(b.expr));
-                    let mut r = exact_plan::bytes::Reader::new(bytes);
-                    let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
-                    if op == exact_plan::Opcode::Str {
-                        r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
-                    } else {
-                        None
-                    }
-                });
-            if matches!(ty, Some("checkbox" | "range" | "radio")) || ty.is_none() {
-                let role = node
-                    .bindings
-                    .iter()
-                    .map(|id| plan.binding(id))
-                    .filter(|b| {
-                        b.kind == exact_plan::BindingKind::Prop
-                            && b.id == exact_schema::PropId::AccessibilityRole as u16
-                    })
-                    .last()
-                    .and_then(|b| {
-                        let (bytes, _) = plan.read_code(plan.code(b.expr));
-                        let mut r = exact_plan::bytes::Reader::new(bytes);
-                        let op = r.u8().ok().and_then(exact_plan::Opcode::from_wire)?;
-                        if op == exact_plan::Opcode::Str {
-                            r.u32().ok().map(|s| plan.str(exact_plan::StrId(s)))
-                        } else {
-                            None
-                        }
-                    });
-                let kind_name = if role == Some("switch") {
-                    "Switch"
-                } else {
-                    ty.unwrap_or("checkbox")
-                };
-                refusals.push(IosAdmissionRefusal {
-                    key: Some(format!("host.ios.unpresented-control.{kind_name}")),
-                    message: format!(
-                        "iOS (UIKit) does not yet present native `{kind_name}` form controls"
-                    ),
-                    guidance: Some(
-                        "use a styled pressable toggle/control or target `macos` / `web`".into(),
-                    ),
-                });
-                break;
-            }
+    for kind_name in ["Checkbox", "Radio"] {
+        if crate::selection::native(plan, kind_name) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(format!("host.ios.unpresented-control.{kind_name}")),
+                message: format!("UIKit cannot display a native {kind_name} control"),
+                guidance: Some("Use a styled pressable control instead.".into()),
+            });
         }
     }
 

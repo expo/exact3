@@ -716,7 +716,11 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// Multiple tab roots and authored hints select the native scene catalogue.
+pub fn form_controls(plan: &exact_plan::Plan) -> bool {
+    native(plan, "Switch") || native(plan, "Range")
+}
+
+/// Tab roots, form controls and authored hints select the native scene catalogue.
 pub fn native_hints(plan: &exact_plan::Plan) -> bool {
     plan.routes
         .iter()
@@ -724,6 +728,7 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         .nth(1)
         .is_some()
         || authored_native_hints(plan)
+        || form_controls(plan)
 }
 
 fn authored_native_hints(plan: &exact_plan::Plan) -> bool {

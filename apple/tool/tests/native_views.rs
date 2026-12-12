@@ -94,8 +94,8 @@ fn native_view_host_and_app_swift_module_typecheck_for_ios_simulator() {
 
 enum SceneTable: UInt32 { case cliprect = 1, nativeviewdata = 2 }
 enum SceneNativeEvent: UInt32 {
-  case activate = 0, focus = 4, blur = 5, key = 6, hoverEnter = 7, hoverLeave = 8,
-       controlChange = 20, load = 21, message = 22, submit = 23
+  case activate = 0, focus = 4, blur = 5, key = 6, hoverenter = 7, hoverleave = 8,
+       controlchange = 20, load = 21, message = 22, submit = 23
 }
 struct ExactSceneClipRect { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
 struct ExactSceneTarget { var revision: UInt64; var node: UInt32; var generation: UInt32 }

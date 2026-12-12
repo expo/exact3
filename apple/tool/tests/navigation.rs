@@ -357,9 +357,9 @@ fn automatic_route_insets_only_lay_out_readers() -> Result<()> {
         "apple-navigation",
     )?;
     let mut device = Simulator::named(&format!("navigation-insets-{}", std::process::id()))?;
-    let result = device.install(&product).and_then(|_| {
-        read_navigation(&mut device, &product, &["--automatic-route-insets", "yes"])
-    });
+    let result = device
+        .install(&product)
+        .and_then(|_| read_navigation(&mut device, &product, &["--automatic-route-insets", "yes"]));
     device.delete()?;
     let row = result?;
     assert_eq!(row["failures"], serde_json::json!([]), "{row}");
@@ -665,4 +665,37 @@ fn ignored_navigation_shards_cover_the_harness() {
         "cargo test -p exact-apple-tool --test navigation",
         &[],
     );
+}
+
+#[test]
+#[ignore = "drives a UIKit switch and slider in an owned simulator"]
+fn native_form_controls_dispatch_typed_values() -> Result<()> {
+    hourly::catalogue(true)?;
+    let source = root().join("target/navigation-controls");
+    fs::create_dir_all(&source).map_err(|e| e.to_string())?;
+    fs::copy(
+        root().join("apps/apple-navigation/app.json"),
+        source.join("app.json"),
+    )
+    .map_err(|e| e.to_string())?;
+    let path = source.join("app.contract");
+    fs::write(&path, include_str!("navigation/form_controls.contract"))
+        .map_err(|e| e.to_string())?;
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "navigation-controls",
+        &path,
+    )?;
+    let mut device = Simulator::named(&format!("navigation-controls-{}", std::process::id()))?;
+    let result = device
+        .install(&product)
+        .and_then(|_| read_navigation(&mut device, &product, &["--form-controls", "yes"]));
+    device.delete()?;
+    let row = result?;
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    Ok(())
 }

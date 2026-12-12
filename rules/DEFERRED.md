@@ -109,7 +109,9 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-09)
+## Recorded beta waivers (2026-12-04, amended 2026-12-11)
+
+- The project owner waived the beta scope limit on 2026-12-11 for an external iOS app migration on a separate branch. The waiver covers session services, controls and rendering for that app. [LLP 1258.001](../llp/1258.001-macos-controls-desktop-wiring-and-host-commands.rfc.md) describes UIKit switches and sliders.
 
 - **Minimal release fault capture and offline sidecar symbolication**
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one

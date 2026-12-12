@@ -182,17 +182,17 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 }
 
 #[test]
-fn appkit_host_inherits_uikit_and_presents_desktop_controls_while_uikit_refuses() {
+fn apple_hosts_share_switches_and_sliders() {
     assert!(!Kind::Checkbox.presented(Host::Uikit));
-    assert!(!Kind::Switch.presented(Host::Uikit));
-    assert!(!Kind::Range.presented(Host::Uikit));
+    assert!(Kind::Switch.presented(Host::Uikit));
+    assert!(Kind::Range.presented(Host::Uikit));
     assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(Kind::Switch.presented(Host::Appkit));
     assert!(Kind::Range.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
     assert!(Role::Checkbox.presented(Host::Appkit) && !Role::Checkbox.presented(Host::Uikit));
-    assert!(Role::Switch.presented(Host::Appkit) && !Role::Switch.presented(Host::Uikit));
-    assert!(Role::Slider.presented(Host::Appkit) && !Role::Slider.presented(Host::Uikit));
+    assert!(Role::Switch.presented(Host::Appkit) && Role::Switch.presented(Host::Uikit));
+    assert!(Role::Slider.presented(Host::Appkit) && Role::Slider.presented(Host::Uikit));
     assert!(Role::Menu.presented(Host::Appkit) && !Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && !Role::Menuitem.presented(Host::Uikit));
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).

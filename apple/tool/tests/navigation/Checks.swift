@@ -189,6 +189,35 @@ final class NavigationChecks {
         if let failure=h.failure{check(false,"native refusal: \(failure.text)");finish();return}
         if h.snapshot==nil || h.acknowledgement != nil || h.barsMoving(){ticks += 1;if ticks>140{check(false,"did not settle: \(h.failure?.text ?? "no failure")");finish();return};DispatchQueue.main.asyncAfter(deadline:.now()+0.05){self.next()};return}
         ticks=0
+        #if FORM_CONTROLS
+        if argument("--form-controls") != nil {
+            guard let toggle = button("Enabled") as? UISwitch,
+                  let slider = button("Level") as? UISlider else {
+                check(false, "missing native controls")
+                finish()
+                return
+            }
+            switch stage {
+            case 0:
+                check(!toggle.isOn && !slider.isEnabled, "initial state")
+                check(slider.minimumValue == 1 && slider.maximumValue == 10 && slider.value == 2, "bounds and value")
+                toggle.isOn = true
+                toggle.sendActions(for: .valueChanged)
+            case 1:
+                check(toggle.isOn && slider.isEnabled, "typed switch change")
+                slider.value = 6.7
+                slider.sendActions(for: .valueChanged)
+            default:
+                check(slider.value == 6.5, "snapped thumb")
+                check(h.views.values.contains { ($0 as? UILabel)?.text == "Values 6.5 and 6.5" }, "input and change")
+                finish()
+                return
+            }
+            stage += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+            return
+        }
+        #endif
         if argument("--automatic-route-insets") != nil {
             automaticRouteInsets(h)
             return

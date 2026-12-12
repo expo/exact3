@@ -804,6 +804,10 @@ extension SessionView {
       #if BUTTON
         if n.kind == SceneKind.button.rawValue { type = SceneButton.self }
       #endif
+      #if FORM_CONTROLS
+        if n.kind == SceneKind.switch.rawValue { type = UISwitch.self }
+        if n.kind == SceneKind.range.rawValue { type = SceneSlider.self }
+      #endif
       if n.kind == SceneKind.select.rawValue, let selectType = selectViewType(self) {
         type = selectType
       }
@@ -845,7 +849,12 @@ extension SessionView {
             view = type.init()
           #endif
         }
-        if n.flags & SceneFlag.pressable != 0 {
+        #if FORM_CONTROLS
+          let formControl = installFormControl(view)
+        #else
+          let formControl = false
+        #endif
+        if !formControl && n.flags & SceneFlag.pressable != 0 {
           (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
         }
         #if FIELD
@@ -877,6 +886,9 @@ extension SessionView {
     if let label = views[id] as? UILabel { applyLabel(label, id) }
     prepareButtonMaterialHook(self, id)
     controlFace(id)
+    #if FORM_CONTROLS
+      syncFormControl(id)
+    #endif
     selectFaceHook(self, id)
     vectorFace(id)
     hrefFace(id)

@@ -596,7 +596,14 @@
     },
     {
       "name": "slider",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "adjustable"
+        ],
+        "source": "UIKit UISlider"
+      },
       "appkit": "adjustable",
       "name_from": "author",
       "control": true
@@ -647,7 +654,14 @@
     },
     {
       "name": "switch",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "button"
+        ],
+        "source": "UIKit UISwitch"
+      },
       "appkit": "button",
       "name_from": "content",
       "control": true
@@ -1101,9 +1115,9 @@
         "android": "Nothing"
       },
       "presented": [
-        "appkit"
-      ],
-      "uikit_refusal": "Switch (`role=\"switch\"` control). Use a `button role=\"switch\"` or add UIKit Switch presentation."
+        "appkit",
+        "uikit"
+      ]
     },
     {
       "name": "Radio",
@@ -1161,9 +1175,9 @@
         "android": "Nothing"
       },
       "presented": [
-        "appkit"
-      ],
-      "uikit_refusal": "Range (`input type=\"range\"`). Add UIKit UISlider presentation or remove the range control."
+        "appkit",
+        "uikit"
+      ]
     },
     {
       "name": "File",

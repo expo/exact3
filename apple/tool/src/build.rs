@@ -509,6 +509,7 @@ fn build_at(
     let mut video = false;
     let mut native_views = false;
     let mut select_control = false;
+    let mut form_controls = false;
     let mut material = false;
     let mut box_shadow = false;
     let mut transform = false;
@@ -544,8 +545,10 @@ fn build_at(
     let mut ibex_carrier = false;
     let mut companion = false;
     let navigation_acceptance = simulator
-        && (matches!(app, "apple-navigation" | "navigation-inset-work")
-            || app.starts_with("navigation-late-scroll-"));
+        && (matches!(
+            app,
+            "apple-navigation" | "navigation-inset-work" | "navigation-controls"
+        ) || app.starts_with("navigation-late-scroll-"));
     let scene_admission_acceptance = simulator && app == "scene-admission";
     let nested_paging_fixture = simulator
         && matches!(
@@ -616,6 +619,11 @@ fn build_at(
         if native_views {
             sources.push(root().join("apple/native-views/NativeViewHost.swift"));
             sources.extend(app_native_sources);
+        }
+        form_controls = !canvas
+            && (resident.is_some() || dynamic_core || crate::selection::form_controls(&plan));
+        if form_controls {
+            sources.push(root().join("apple/swift/FormControls.swift"));
         }
         let uses_select = exact_core_link::plan_uses_select(&plan);
         select_control = !canvas && (resident.is_some() || dynamic_core || uses_select);
@@ -765,6 +773,7 @@ fn build_at(
             || field_keys
             || hover
             || gesture_commits
+            || form_controls
             || native_views
         {
             sources.push(root().join("apple/swift/NativeInput.swift"));
@@ -901,6 +910,7 @@ fn build_at(
             && !gestures
             && !video
             && !native_views
+            && !form_controls
             && !select_control
             && !material
             && !box_shadow
@@ -1400,6 +1410,7 @@ fn build_at(
             images,
             video,
             native_views,
+            form_controls,
             select_control,
             material,
             box_shadow,
