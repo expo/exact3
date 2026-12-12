@@ -646,6 +646,7 @@ grow = [
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [1376, "Link paginated demand, cancellation, failure state and append-only keyed updates (LLP 1262)."],
   [85, "Read projected page counts from the staged resource cell in root bindings and settled derives (LLP 1262)."],
+  [5, "Distinguish signed zero in page identity when it changes a request argument (LLP 1262)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
 ]
 

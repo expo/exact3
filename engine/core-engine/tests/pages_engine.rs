@@ -10,6 +10,18 @@ fn only_demand_advances_the_live_chain() {
 }
 
 #[test]
+fn a_signed_zero_input_can_change_the_request() {
+    let mut engine = boot(pages::SIGNED_ZERO);
+    let first = engine.take_work().pop().unwrap();
+    assert!(first.url.ends_with("/pos/first"));
+    present(&mut engine);
+    press(&mut engine, "flip");
+    assert_eq!(engine.take_cancelled(), [first.capability.ticket()]);
+    let next = engine.take_work().pop().unwrap();
+    assert!(next.url.ends_with("/neg/first"));
+}
+
+#[test]
 fn an_account_enabled_host_links_page_requests() {
     let plan = contract::compile(pages::APP).unwrap();
     let mut engine =

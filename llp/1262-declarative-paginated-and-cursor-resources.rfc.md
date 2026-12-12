@@ -81,7 +81,7 @@ Key rules (`P13`, `P17`, `P18`):
 
 Because the cursor variable may appear nested inside a record constructor (such as `CollectionVariables(..., after=cursor)`), query identity cannot be defined as "source args excluding one top-level arg."
 
-Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)`, `when`, and any reactive captures inside `next` (or refuses non-pure `next` captures in Slice 1). Lowering emits each distinct reactive read once, in first-use order across the request, gate and continuation. A derive contributes its value. The key has no parameters. The request reads the optional cursor as parameter 0. The continuation reads the page and the optional cursor as parameters 0 and 1. Both hosts compare the tuple by structural equality (`P11`).
+Instead, at compile time (`P18`), lowering extracts the **query-identity tuple** of every non-cursor reactive input read by `source(args...)`, `when`, and any reactive captures inside `next` (or refuses non-pure `next` captures in Slice 1). Lowering emits each distinct reactive read once, in first-use order across the request, gate and continuation. A derive contributes its value. The key has no parameters. The request reads the optional cursor as parameter 0. The continuation reads the page and the optional cursor as parameters 0 and 1. Both hosts compare the tuple structurally and distinguish positive and negative zero, since a request expression can distinguish them by division (`P11`). The cursor progress check uses ordinary Contract equality.
 
 Each paginated resource maintains a small **dual-generation state machine**:
 

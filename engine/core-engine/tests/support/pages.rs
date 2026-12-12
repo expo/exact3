@@ -64,6 +64,23 @@ component App:
       button "Widen" press=widen testId="widen"
 "#;
 
+pub const SIGNED_ZERO: &str = r#"
+source load(side: string, after: string) -> string:
+  url "https://requests.example/{side}/{after}"
+component App:
+  state x = 0
+  resource feed = load(1 / x < 0 ? "neg" : "pos", cursor ?? "first")
+    pages cursor: string
+    next page => some(page)
+    limit 3
+  action flip:
+    x = x * -1
+  view:
+    column:
+      text feed.length.toString() testId="state"
+      button "Flip" press=flip testId="flip"
+"#;
+
 struct FixedMeasure;
 impl StyledPlatform for FixedMeasure {
     fn measure(&self, _: &Measurement<'_>) -> Metrics {

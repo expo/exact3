@@ -225,7 +225,12 @@ impl Pages {
             None
         };
         // Record a closed gate on boot so reopening bypasses the HTTP cache.
-        let reset = current.generation == 0 || current.query != key;
+        let reset = current.generation == 0
+            || match (&current.query, &key) {
+                (Some(old), Some(new)) => !exact_core_eval::equivalent(old, new),
+                (None, None) => false,
+                _ => true,
+            };
         let mut state = if reset {
             State {
                 query: key,
