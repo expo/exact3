@@ -8,6 +8,7 @@
 // and a lock made fresh, whose other version `new` refuses before it leaves a game behind.
 import { afterAll, describe, setDefaultTimeout, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { stat, utimes } from 'node:fs/promises';
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BODIES, main as command, NAMES } from '../tool.mjs';
@@ -27,7 +28,7 @@ let made = 0;
 /** A scratch engine and a game on it, of this case alone. */
 function fresh(lock = copiedLock) {
   const at = join(root.dir, String(made++)), engine = scratchEngine(at);
-  return { at, engine, game: scaffold({ engine, dir: join(at, 'skiff'), lock }).dir };
+  return { at, engine, game: scaffold({ engine, dir: join(at, 'skiff'), lock, env: {} }).dir };
 }
 const edit = (file, from, to) => { const text = read(file); assert(text.includes(from), `${file} holds ${from}`); writeFileSync(file, text.replace(from, to)); };
 /** A crate the engine's lock names once and takes from a registry, with a version it does not name. */
@@ -240,6 +241,39 @@ describe('law 2: the engine line holds', () => {
     assert.doesNotThrow(() => holds(readGame(game), undefined, { home }));
     stating(join(game, '.cargo/config.toml'), 'not toml = = =\n');
     assert.throws(() => holds(readGame(game), undefined, { home }), /skiff\/\.cargo\/config\.toml is not read as TOML \(.*\), so what it changes in a build is not known; fix: write it as Cargo reads it, or remove it$/);
+  });
+
+  test('seeded: new and an engine move refuse conflicting Cargo settings before seeding the lock', async () => {
+    const { at, engine, game } = fresh(), parent = join(at, 'projects'), dir = join(parent, 'another');
+    const env = { RUSTC_WRAPPER: 'missing-wrapper' };
+    const lock = () => assert.fail('Cargo ran with a refused compiler wrapper');
+    assert.throws(() => scaffold({ engine, dir, env, lock }), /fix: unset RUSTC_WRAPPER$/);
+    assert(!existsSync(parent), 'new created a parent before checking Cargo');
+    const files = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'].map(name => join(game, name));
+    for (const file of files) await utimes(file, 1, 1);
+    await assert.rejects(main(['--dir', game, 'engine', 'a'.repeat(40)], { commands: BODIES, env, lock }), /fix: unset RUSTC_WRAPPER$/);
+    for (const file of files) assert.equal((await stat(file)).mtimeMs, 1000, `engine rewrote ${file}`);
+  });
+
+  test('seeded: one refusal names the conflicting variables and files with their fixes, never their values', () => {
+    const { at, game } = fresh(), home = join(at, 'cargo-home'), file = join(at, '.cargo/config.toml');
+    mkdirSync(dirname(file));
+    mkdirSync(home);
+    writeFileSync(file, '[build]\njobs = 2\ntarget = "other-target"\n');
+    writeFileSync(join(home, 'config.toml'), '[env]\nOPTION = "local-value"\n[build]\nrustc-wrapper = "local-path"\n');
+    const env = { RUSTC_WRAPPER: 'local-path', CARGO_BUILD_JOBS: '2', CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: 'local-command' };
+    assert.throws(() => holds(readGame(game), undefined, { env, home }), error => {
+      assert(error instanceof Refusal);
+      const [cause, fix] = error.message.split('; fix: ');
+      assert.match(cause, /CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER.*RUSTC_WRAPPER/);
+      assert.match(fix, /unset CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER RUSTC_WRAPPER/);
+      for (const key of [file, 'build.target', join(home, 'config.toml'), 'env', 'build.rustc-wrapper']) {
+        assert(cause.includes(key) && fix.includes(key), key);
+      }
+      assert.match(fix, /CARGO_HOME/);
+      assert.doesNotMatch(error.message, /local-|other-target|JOBS|build.jobs|\n/);
+      return true;
+    });
   });
 
   test('test and prove give Cargo the game\'s target directory and the flags they state, whatever the environment held, and prove runs three histories a leg', async () => {
