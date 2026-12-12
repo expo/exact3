@@ -1077,6 +1077,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    focus: captured_inputs::field_focus(&plan, resident.is_some(), canvas),
                     completion: crate::selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),

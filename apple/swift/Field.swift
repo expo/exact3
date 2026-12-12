@@ -114,7 +114,7 @@ extension SessionView {
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
 extension SessionView: UITextFieldDelegate {
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || (FIELD_CHANGE && CAPTURED_SHOWN)
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_POLICY || (FIELD_CHANGE && CAPTURED_SHOWN)
     func textFieldDidBeginEditing(_ field: UITextField) {
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
         beginFieldChange(field)
@@ -124,10 +124,12 @@ extension SessionView: UITextFieldDelegate {
       #endif
       #if CANVAS_FIELD_EVENTS
         fieldFocus(field, .focus)
+      #else
+        fieldFocusHook(self, field, began: true)
       #endif
     }
   #endif
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_INPUT || ACCEPTANCE
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_POLICY || FIELD_INPUT || ACCEPTANCE
     func textFieldDidEndEditing(_ field: UITextField) {
       #if FIELD_KEYS
         let id = UInt32(clamping: field.tag)
@@ -138,6 +140,8 @@ extension SessionView: UITextFieldDelegate {
       #endif
       #if CANVAS_FIELD_EVENTS
         fieldFocus(field, .blur)
+      #else
+        fieldFocusHook(self, field, began: false)
       #endif
     }
   #endif
@@ -355,6 +359,8 @@ extension SessionView: UITextFieldDelegate {
     #endif
     #if CANVAS_FIELD_EVENTS
       textInputFocus(input, SceneNativeEvent.focus)
+    #else
+      textInputFocusHook(self, input, began: true)
     #endif
   }
   func textInputDidEnd(_ input: TextInputView) {
@@ -366,6 +372,8 @@ extension SessionView: UITextFieldDelegate {
     #endif
     #if CANVAS_FIELD_EVENTS
       textInputFocus(input, SceneNativeEvent.blur)
+    #else
+      textInputFocusHook(self, input, began: false)
     #endif
   }
   func textInputDidChangeSelection(_ input: TextInputView) {
@@ -739,3 +747,8 @@ extension SessionView: UITextFieldDelegate {
     }
   #endif
 }
+
+@MainActor @inline(__always)
+private func fieldFocusHook<T: UIView>(_: T, _: UITextField, began _: Bool) {}
+@MainActor @inline(__always)
+private func textInputFocusHook<T: UIView>(_: T, _: TextInputView, began _: Bool) {}
