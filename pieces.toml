@@ -654,6 +654,7 @@ grow = [
   [245, "Evaluate local inset expressions against mounted frames and query scroll clearance per revision (LLP 1245.000 S3)."],
   [134, "Select the literal zero-minimum viewport proof for direct absolute children and check that their containing block stays fixed (LLP 1190)."],
   [3, "Share the window inset check between admission and eager fallback for literal zero-percent horizontal padding."],
+  [-5, "Share the window axis and start policy between admission and eager fallback."],
 ]
 
 [[piece]]

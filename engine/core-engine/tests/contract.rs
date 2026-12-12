@@ -645,6 +645,75 @@ fn a_named_style_follows_the_body_wherever_it_is_mounted() {
     }
 }
 
+#[test]
+fn window_start_matches_the_omitted_origin_on_open_and_scroll() {
+    use exact_core_engine::CoreEngine;
+    use exact_engine_api::{Answered, Cause, Event, Question, ScrollMotion};
+
+    fn find(engine: &mut CoreEngine, id: &str) -> Option<u32> {
+        let Answered::Node(node) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("expected a node lookup");
+        };
+        node
+    }
+
+    let explicit = include_str!("../../core-plan/tests/fixtures/window-start.contract");
+    let default = explicit.replace(r#"scroll-start="start""#, "");
+    for source in [explicit, &default] {
+        let p = contract::compile(source).unwrap();
+        for origin in [true, false] {
+            let mut engine = if origin {
+                CoreEngine::new_origin(&p, 1, host(VIEWPORT), false)
+            } else {
+                CoreEngine::new(&p, 1, host(VIEWPORT))
+            }
+            .unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let node = find(&mut engine, "list").unwrap();
+            assert!(find(&mut engine, "row-0").is_some());
+            assert_eq!(find(&mut engine, "row-79"), None);
+            for (motion, offset, present, absent) in [
+                (ScrollMotion::By(600.), 600., "row-15", "row-79"),
+                (ScrollMotion::End, 3000., "row-79", "row-0"),
+                (ScrollMotion::Start, 0., "row-0", "row-79"),
+            ] {
+                assert_eq!(
+                    engine.post(Event::Scroll {
+                        node,
+                        motion,
+                        position: None
+                    }),
+                    Verdict::Queued
+                );
+                assert_eq!(engine.run(), Verdict::Accepted);
+                let ack = received(&mut engine, &mut scene);
+                assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+                let Cause::Event(Event::Scroll {
+                    position: Some(pos),
+                    ..
+                }) = engine.turns(0).last().unwrap().cause
+                else {
+                    panic!("missing scroll position");
+                };
+                assert_eq!((pos.offset, pos.maximum), (offset, 3000.));
+                assert!(scene.item(find(&mut engine, present).unwrap()).is_some());
+                assert_eq!(find(&mut engine, absent), None);
+            }
+        }
+    }
+
+    let end = explicit.replace(r#"scroll-start="start""#, r#"scroll-start="end""#);
+    let p = contract::compile(&end).unwrap();
+    let mut eager = CoreEngine::new_origin(&p, 1, host(VIEWPORT), false).unwrap();
+    eager.open("/").unwrap();
+    assert!(find(&mut eager, "row-0").is_some());
+    assert!(find(&mut eager, "row-79").is_some());
+}
+
 /// A host that forgets the turns it read keeps the newest, the count unchanged, and later
 /// turns numbered on from it.
 #[test]
