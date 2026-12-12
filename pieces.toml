@@ -149,6 +149,7 @@ grow = [
   [10, "Deliver image errors without linking the playback runtime."],
   [21, "Share focus target resolution and committed command ordering with selectText."],
   [-9, "Use the shared CSS writer for ordered outer and inset box shadows."],
+  [10, "Validate live RGB backgrounds before emitting a declaration (LLP 1172.011)."],
 ]
 
 [[piece]]
