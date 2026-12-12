@@ -122,7 +122,7 @@ final class WorldGamepads {
     // A handoff can span two controllers. Take one snapshot without calling
     // GameController or the host while callbacks wait on the lock.
     var changes: [(pad: Pad, edge: Edge, at: TimeInterval)] = []
-    let transfers = clock.lock.withLock {
+    let waits = clock.lock.withLock {
       for pad in pads {
         let captured = pad.inbox.snapshot()
         for edge in captured { changes.append((pad, edge, edge.stamp.at)) }
@@ -131,9 +131,7 @@ final class WorldGamepads {
           changes.append((pad, .init(stamp: Stamp(at: at, order: .max), kind: .left), at))
         }
       }
-      return pads.flatMap {
-        $0.inbox.transfers.map { (at: $0.at, unseen: $0.unseen, observed: $0.observed) }
-      }
+      return pads.flatMap { $0.inbox.waits }
     }
     // A callback left on its former queue may predate another pad’s
     // profile time. Only callbacks ahead of it on that queue inherit
@@ -154,14 +152,7 @@ final class WorldGamepads {
       switch edge.kind {
       case .button(let index, let down):
         let bit = UInt32(1) << index
-        if pad.controller != nil,
-          transfers.contains(where: { move in
-            guard move.at < time else { return false }
-            if move.unseen & bit != 0 { return true }
-            guard let level = move.observed[index] else { return false }
-            return level.pending && level.at < time
-          })
-        {
+        if pad.controller != nil, waits.contains(where: { $0.blocks(index, at: time) }) {
           continue
         }
         if down != (pad.sent & bit != 0) {
@@ -394,6 +385,24 @@ final class WorldGamepads {
       var value: UInt32 = 0
       for (i, input) in inputs.enumerated() where input?.isPressed == true { value |= 1 << i }
       return value
+    }
+
+    // Copy the pending levels with the edges while holding the view’s lock.
+    struct Wait {
+      let deadline: TimeInterval
+      let unseen: UInt32
+      let observed: [UInt8: (at: TimeInterval, pending: Bool)]
+
+      func blocks(_ index: UInt8, at time: TimeInterval) -> Bool {
+        guard deadline < time else { return false }
+        if unseen & (1 << index) != 0 { return true }
+        guard let level = observed[index] else { return false }
+        return level.pending && level.at <= time
+      }
+    }
+
+    var waits: [Wait] {
+      transfers.map { Wait(deadline: $0.at, unseen: $0.unseen, observed: $0.observed) }
     }
 
     // A listener installed inside a prior notification sees the old queue

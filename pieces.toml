@@ -457,6 +457,7 @@ grow = [
   [14, "Count nested setters so each controller departure starts on the queue the last setter installed (LLP 1226.002 D3)."],
   [7, "Keep pending button changes seen by nested setters until their callbacks arrive (LLP 1226.002 D3)."],
   [10, "Resolve a sampled button change only from controller queues assigned by the time of the sample (LLP 1226.002 D3)."],
+  [9, "Snapshot each pending button change so a peer release at the first timestamp on the new queue waits for the press (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

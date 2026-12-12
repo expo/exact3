@@ -1209,7 +1209,7 @@ struct WorldGamepadsTests {
     let queues = [DispatchQueue(label: "first"), DispatchQueue(label: "second")]
     let pad = controller(on: queues[0])
     let clock = WorldGamepads.ButtonClock()
-    let inbox = WorldGamepads.Buttons(clock, [])
+    let inbox = WorldGamepads.Buttons(clock, [pad.extendedGamepad!.buttonA])
     let observation = clock.watch(pad, input: inbox)
     defer { observation.invalidate() }
     let source = WorldGamepads.Buttons.Source()
@@ -1221,15 +1221,31 @@ struct WorldGamepadsTests {
       if i > 0 { pad.handlerQueue = queue }
       queue.async { inbox.capture(0, down: i % 2 == 0, at: time, from: source, on: queue) }
     }
-    for queue in queues.reversed() {
-      resumeAndDrain(queue)
-    }
+    queues.reversed().forEach(resumeAndDrain)
     let changes = inbox.snapshot()
     precondition(changes.count == 4)
     for (i, edge) in changes.enumerated() {
       guard case .button(0, let down) = edge.kind else { preconditionFailure() }
       precondition(down == i.isMultiple(of: 2))
     }
+
+    // A press on the old queue must hold a peer release at the first
+    // timestamp shared by callbacks on the destination queue.
+    let shared = queues[0]
+    queues[1].suspend()
+    let press = pad.observe(\.handlerQueue, options: [.prior]) { controller, note in
+      if note.isPrior { controller.extendedGamepad!.buttonA.setValue(1) }
+    }
+    pad.handlerQueue = shared
+    press.invalidate()
+    let peer = shared.sync {
+      _ = clock.record(time, on: shared, input: inbox)
+      return clock.record(time, on: shared)
+    }
+    let wait = inbox.waits[0]
+    precondition(!wait.blocks(0, at: peer.at.nextDown))
+    precondition(wait.blocks(0, at: peer.at) && !wait.blocks(1, at: peer.at))
+    resumeAndDrain(queues[1])
   }
 
   @MainActor static func tiedTaps() {
