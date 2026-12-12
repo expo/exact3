@@ -608,8 +608,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       else { return }
       // When multi-column splits are active on this outlet, also adopt secondary column navs
       // into the active tab container so split panes render inside the tab controller.
+      var enteredFromOutside = false
       let adoptOne: (UINavigationController) -> Void = { controller in
         if controller.parent !== container {
+          enteredFromOutside =
+            enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
           controller.willMove(toParent: nil)
           controller.view.removeFromSuperview()
           controller.removeFromParent()
@@ -637,6 +640,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
         nav.view.frame = container.view.bounds
       }
       adoptedNav = nav
+      // Hide and show the tab bar after a navigation controller shown outside the tab controller
+      // moves into a tab. After such a move, an unfolded iPhone Duo shows no floating tab bar until
+      // the bar is hidden and shown or the size class changes.
+      if enteredFromOutside, #available(iOS 18.0, *), !tbc.isTabBarHidden {
+        tbc.setTabBarHidden(true, animated: false)
+        tbc.setTabBarHidden(false, animated: false)
+      }
     #else
       let _ = (outlet, tbc, session)
     #endif
