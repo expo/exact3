@@ -403,6 +403,7 @@ grow = [
   [444, "Check AHAP events, controls and bundle resources in the iOS builder and target admission (LLP 1226.002 D3.1)."],
   [4, "Pass the selected row pairing to the projected origin test session."],
   [34, "Drain committed haptic kinds from ordinary, captured and collection sessions (LLP 1226.002 D3.1)."],
+  [124, "Play bundled AHAP on a serial queue and retire stale engine callbacks (LLP 1226.002 D3.1)."],
 ]
 
 [[piece]]

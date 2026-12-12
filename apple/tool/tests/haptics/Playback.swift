@@ -1,0 +1,118 @@
+import CoreHaptics
+import Foundation
+
+private enum Fault: Error {
+  case start, play, stop
+}
+
+private final class Engine: PatternEngine {
+  var playsHapticsOnly = false
+  var isAutoShutdownEnabled = false
+  var stoppedHandler: CHHapticEngine.StoppedHandler = { _ in }
+  var resetHandler: CHHapticEngine.ResetHandler = {}
+  var beforeStart: () throws -> Void = {}
+  var stops = 0
+  var played: [Data] = []
+  var refusePlay = false
+
+  func start() throws {
+    precondition(!Thread.isMainThread && isAutoShutdownEnabled)
+    try beforeStart()
+  }
+
+  func playPattern(from data: Data) throws {
+    precondition(!Thread.isMainThread)
+    if refusePlay { throw Fault.play }
+    played.append(data)
+  }
+
+  func stop(completionHandler: (@Sendable (Error?) -> Void)?) {
+    precondition(!Thread.isMainThread)
+    stops += 1
+    completionHandler?(Fault.stop)
+  }
+}
+
+@main
+@MainActor
+private struct Playback {
+  static func expectFallback(_ owner: PatternPlayback, _ path: String = "missing.ahap") async {
+    await withCheckedContinuation { done in
+      owner.play(path) {
+        precondition(Thread.isMainThread)
+        done.resume()
+      }
+    }
+  }
+
+  static func main() async throws {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 10) { fatalError("Playback timed out") }
+    let cue = "haptics/pulse.ahap"
+    let url = Bundle.main.resourceURL!.appendingPathComponent(cue)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let data = Data(
+      #"{"Version":1,"Pattern":[{"Event":{"EventType":"HapticTransient","Time":0}}]}"#.utf8)
+    try data.write(to: url)
+    let unsupported = PatternPlayback(includesAudio: false) { nil }
+    unsupported.play(cue) { fatalError("retired fallback") }
+    unsupported.stop()
+    await expectFallback(unsupported, cue)
+
+    let stalled = Engine()
+    let release = DispatchSemaphore(value: 0)
+    let broken = Engine()
+    broken.beforeStart = { throw Fault.start }
+    let first = Engine()
+    let reset = Engine()
+    let resumed = Engine()
+    let recovered = Engine()
+    var engines = [stalled, broken, first, reset, resumed, recovered]
+    let owner = PatternPlayback(includesAudio: false) { engines.removeFirst() }
+    await withCheckedContinuation { started in
+      stalled.beforeStart = {
+        started.resume()
+        release.wait()
+      }
+      owner.play(cue) { fatalError("retired start") }
+    }
+    owner.stop()
+    release.signal()
+    await expectFallback(owner, cue)
+    precondition(stalled.played.isEmpty && stalled.stops == 1)
+    owner.play(cue) { fatalError("start retry failed") }
+    // A missing file fences all preceding requests and their main-actor callbacks.
+    await expectFallback(owner)
+    precondition(first.played == [data] && first.playsHapticsOnly)
+    try FileManager.default.removeItem(at: url)
+    first.resetHandler()
+    owner.play(cue) { fatalError("reset lost cached pattern") }
+    await expectFallback(owner)
+    precondition(reset.played == [data])
+    first.resetHandler()
+    owner.play(cue) { fatalError("stale reset replaced the live engine") }
+    await expectFallback(owner)
+    precondition(reset.played == [data, data])
+    reset.stoppedHandler(.audioSessionInterrupt)
+    owner.play(cue) { fatalError("restart failed") }
+    await expectFallback(owner)
+    precondition(resumed.played == [data])
+    resumed.refusePlay = true
+    await expectFallback(owner, cue)
+    owner.play(cue) { fatalError("play failure poisoned the next cue") }
+    await expectFallback(owner)
+    precondition(recovered.played == [data])
+    owner.stop()
+
+    try data.write(to: url)
+    let audio = Engine()
+    let other = PatternPlayback(includesAudio: true) { audio }
+    other.play(cue) { fatalError("audio refused") }
+    await expectFallback(other)
+    precondition(!audio.playsHapticsOnly && audio.played == [data])
+    var overflow = 0
+    for _ in 0..<33 { other.play(cue) { overflow += 1 } }
+    precondition(overflow == 1)
+    other.stop()
+  }
+}
