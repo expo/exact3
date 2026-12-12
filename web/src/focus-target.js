@@ -40,15 +40,9 @@ function rememberFocusRow(node,row){
 }
 
 function refreshFocusTree(root){
-  for(let node=root;node;){
-    refreshFocusTarget(node);
-    if(node.firstElementChild){
-      node=node.firstElementChild;
-    }else{
-      while(node!==root&&!node.nextElementSibling)node=node.parentElement;
-      node=node===root?null:node.nextElementSibling;
-    }
-  }
+  if(root.id)refreshFocusTarget(root);
+  if(!root.firstElementChild)return;
+  for(const node of root.querySelectorAll('[id]'))refreshFocusTarget(node);
 }
 
 function refreshFocusRecords(records){
@@ -78,7 +72,7 @@ function focusRowTargets(rows,key){
   }
 }
 
-function focusById(id,key){
+function focusById(id,key/*control.select-arg*/){
   refreshFocusRecords(focusObserver.takeRecords());
   const group=focusTargets.get(id);
   if(!group||!r.isConnected){/*control.focus-missing*/}
@@ -90,5 +84,5 @@ function focusById(id,key){
     if(parent.getAttribute('aria-hidden')==='true'){/*control.focus-hidden*/}
     if(parent===r)break;
   }
-  node.focus?.();
+  /*control.select-action*/node.focus?.();
 }

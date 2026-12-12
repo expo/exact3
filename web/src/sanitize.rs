@@ -12,59 +12,46 @@ pub use contract_types::url::{
 /// Escapes inline `<script>` data safely against `</script>`, `<script`, `<!--`, `-->`,
 /// and JavaScript line terminators (`\u{2028}`, `\u{2029}`).
 pub fn escape_inline_script(raw: &str) -> String {
-    let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => {
-                out.push_str("\\u003c");
-                i += 1;
-            }
-            b'-' if bytes.get(i..i + 3) == Some(b"-->") => {
-                out.push_str("--\\u003e");
-                i += 3;
-            }
-            _ => {
-                let ch = raw[i..].chars().next().unwrap();
-                match ch {
-                    '\u{2028}' => out.push_str("\\u2028"),
-                    '\u{2029}' => out.push_str("\\u2029"),
-                    _ => out.push(ch),
-                }
-                i += ch.len_utf8();
-            }
-        }
+    let mut start = 0;
+    for (i, ch) in raw.char_indices() {
+        let escaped = match ch {
+            '<' => "\\u003c",
+            '>' if raw[..i].ends_with("--") => "\\u003e",
+            '\u{2028}' => "\\u2028",
+            '\u{2029}' => "\\u2029",
+            _ => continue,
+        };
+        out.push_str(&raw[start..i]);
+        out.push_str(escaped);
+        start = i + ch.len_utf8();
     }
+    out.push_str(&raw[start..]);
     out
 }
 
 /// Escapes HTML raw-text terminators inside `<style>` (`</style`, `<!--`)
 /// without mutating valid CSS syntax such as child combinators (`div > p`).
 pub fn escape_inline_style(raw: &str) -> String {
-    let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            if bytes
-                .get(i..i + 7)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"</style"))
-            {
-                out.push_str("<\\2f style");
-                i += 7;
-                continue;
-            }
-            if bytes.get(i..i + 4) == Some(b"<!--") {
-                out.push_str("\\3c !--");
-                i += 4;
-                continue;
-            }
-        }
-        let ch = raw[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+    let mut start = 0;
+    for (i, _) in raw.match_indices('<') {
+        let tail = &raw[i..];
+        let (len, escaped) = if tail
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("</style"))
+        {
+            (7, "<\\2f style")
+        } else if tail.starts_with("<!--") {
+            (4, "\\3c !--")
+        } else {
+            continue;
+        };
+        out.push_str(&raw[start..i]);
+        out.push_str(escaped);
+        start = i + len;
     }
+    out.push_str(&raw[start..]);
     out
 }
 

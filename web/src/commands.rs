@@ -28,7 +28,9 @@ pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
     pub(crate) focus: bool,
+    select_text: bool,
     blur: bool,
+    prevent_default: bool,
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
@@ -55,6 +57,7 @@ pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
 
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
+    event: exact_plan::EventKind,
     node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
@@ -75,6 +78,7 @@ pub(crate) fn handler_body(
             scope.clone()
         };
         command_scope.command_site = Some(HandlerSite {
+            event: handler.event,
             node: node.0 as usize,
             body: plan.action(handler.action).body,
             captures_row: Rc::default(),
@@ -124,8 +128,10 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
-                    seen.focus |= name == "focus";
+                    seen.focus |= matches!(name, "focus" | "selectText");
+                    seen.select_text |= name == "selectText";
                     seen.blur |= name == "blur";
+                    seen.prevent_default |= name == "preventDefault";
                 }
             }
         }
@@ -184,6 +190,7 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
             let mut scope = scope.with_command_args(handler.args);
             let captures_row = Rc::new(Cell::new(false));
             scope.command_site = Some(HandlerSite {
+                event: handler.event,
                 node: site,
                 body,
                 captures_row: captures_row.clone(),
@@ -265,15 +272,22 @@ pub(crate) fn lower(
         ));
     }
     match (name, args) {
-        ("focus", [id]) => {
-            if let Ok(name) = serde_json::from_str::<String>(id) {
-                crate::focus::validate(plan, handler.map(|site| site.node), &name)?;
+        ("preventDefault", [])
+            if handler.is_some_and(|site| site.event == exact_plan::EventKind::Wheel) =>
+        {
+            return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
+        }
+        ("focus" | "selectText", [id]) => {
+            if let Ok(target) = serde_json::from_str::<String>(id) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
             }
-            return Ok(format!("browserCommands.push([focusById,{id},k]);"));
+            return Ok(format!("browserCommands.push([{name}ById,{id},k]);"));
         }
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
-        ("focus", _) => return Err("browser Command focus needs one element id".into()),
+        ("focus" | "selectText", _) => {
+            return Err(format!("browser Command {name} needs one element id"))
+        }
         ("blur", _) => return Err("browser Command blur takes at most one element id".into()),
         _ => {}
     }
@@ -317,7 +331,7 @@ pub(crate) fn lower(
 
 impl Selection {
     fn ordered(&self) -> bool {
-        self.focus || self.blur
+        self.focus || self.blur || self.prevent_default
     }
 }
 
@@ -449,7 +463,7 @@ pub(crate) fn wire(
         }
     }
     if selection.focus {
-        script.push_str(&crate::focus::runtime(development)?);
+        script.push_str(&crate::focus::runtime(development, selection.select_text)?);
     }
     if selection.blur {
         script.push_str(include_str!("blur-target.js"));

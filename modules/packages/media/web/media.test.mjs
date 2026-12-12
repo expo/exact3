@@ -285,6 +285,19 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     sB.destroy();
   });
 
+  test("destroy while reading the last recorded bytes rejects the stop", async () => {
+    const { env } = makeMediaEnv({ now: 0 }, { recorded: [boxes("moof")] });
+    class ClosingBlob extends Blob {
+      slice(...args) {
+        session.destroy();
+        return super.slice(...args);
+      }
+    }
+    const session = createAudioMediaSession({ ...env, Blob: ClosingBlob });
+    await session.startAudioRecording();
+    await expect(session.stopAudioRecording()).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
+  });
+
   test("final dataavailable chunk on stop enforces maxCaptureBytes per recorder", async () => {
     const clock = { now: 0 };
     const { env } = makeMediaEnv(clock);
@@ -334,9 +347,12 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     }
     const s1 = createAudioMediaSession({ ...env, MediaRecorder: HungStopRecorder });
     await s1.startAudioRecording();
-    const stopPromise = s1.stopAudioRecording();
+    const firstStop = s1.stopAudioRecording().then(() => null, (error) => error.code);
+    await s1.startAudioRecording();
+    const nextStop = s1.stopAudioRecording();
     s1.destroy();
-    await expect(stopPromise).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
+    await expect(nextStop).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
+    expect(await Promise.race([firstStop, Promise.resolve("still pending")])).toBe("SESSION_DESTROYED");
 
     // 2. Synchronous throw from recorder.stop() settles without hanging.
     class ThrowingStopRecorder {
