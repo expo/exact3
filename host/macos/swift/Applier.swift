@@ -48,6 +48,14 @@ extension SessionView {
         _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
       }
     }
+    var reorderedParents: [UInt32] = []
+    if !whole {
+      let children = revision.children
+      for row in revision.nodes where row.children_count > 1 {
+        let next = children.dropFirst(Int(row.children_offset)).prefix(Int(row.children_count))
+        if !snapshot.children(row.node).elementsEqual(next) { reorderedParents.append(row.node) }
+      }
+    }
     try snapshot.apply(revision)
     refreshShownAuthority(session!, snapshot)
 
@@ -211,14 +219,20 @@ extension SessionView {
     }
     lastApplyPlacementCount = placedCount
 
+    // Keyed siblings can trade places without changing their frames, superview or z-index.
+    for id in reorderedParents {
+      let parent =
+        views[id].map { macScrollDocumentContainer($0) ?? $0 } ?? placement(id, in: snapshot).0
+      dirtyParentViews[ObjectIdentifier(parent)] = parent
+      focusTopologyChanged = true
+    }
+
     // Preserve z-order / document sibling order: whole revisions reorder all parents; incremental
     // revisions reorder strictly `dirtyParentViews` (`LLP 1253.000` D1).
     if whole {
       lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: nil)
-    } else if !dirtyParentViews.isEmpty {
-      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)
     } else {
-      lastApplyReorderParentCount = 0
+      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)
     }
     if macosHasRouter {
       syncEntryVisibility(in: snapshot)
@@ -708,21 +722,14 @@ extension SessionView {
   ) -> Int {
     var byParent: [ObjectIdentifier: (NSView, [(UInt32, NSView)])] = [:]
     if let onlyParents {
-      for (key, parent) in onlyParents {
+      byParent = onlyParents.compactMapValues { parent in
         let ordered = orderedDirectChildren(of: parent, in: snapshot)
-        if !ordered.isEmpty {
-          byParent[key] = (parent, ordered)
-        }
+        return ordered.isEmpty ? nil : (parent, ordered)
       }
     } else {
       for id in snapshot.all {
         guard let view = views[id], let parent = view.superview else { continue }
-        let key = ObjectIdentifier(parent)
-        if byParent[key] == nil {
-          byParent[key] = (parent, [(id, view)])
-        } else {
-          byParent[key]?.1.append((id, view))
-        }
+        byParent[ObjectIdentifier(parent), default: (parent, [])].1.append((id, view))
       }
     }
     var reordered = 0
@@ -753,11 +760,7 @@ extension SessionView {
       }
       let existingBackdrop = parent.subviews.filter { isAppBackdropSubview($0) }
       let fullDesired = existingBackdrop + desired
-      if parent.subviews.count == fullDesired.count
-        && zip(parent.subviews, fullDesired).allSatisfy({ $0 === $1 })
-      {
-        continue
-      }
+      if parent.subviews.elementsEqual(fullDesired, by: ===) { continue }
       reordered += 1
       var rank: [ObjectIdentifier: Int] = [:]
       rank.reserveCapacity(fullDesired.count)
