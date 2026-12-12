@@ -37,7 +37,7 @@ fn conditional_scope(p: &Plan, n: &NodesRow) -> bool {
     {
         return false;
     }
-    // A component can have use sites with different inherited directions.
+    // A shared body can inherit a different font or direction at each use.
     let mut arm = n.arm;
     while let Some(a) = arm {
         let id = p.arm(a).region;

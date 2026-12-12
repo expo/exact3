@@ -449,6 +449,7 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
         return Ok(program);
     };
     let root = panels.binary_search(&span.parent.0).is_ok();
+    // A fixed panel in the interval waits for the same mount as a listed panel.
     let inside = |&n: &u32| crate::sites::in_region(p, p.node(NodesId(n)), Some(span));
     if !root && !panels.iter().any(inside) {
         return Ok(program);
