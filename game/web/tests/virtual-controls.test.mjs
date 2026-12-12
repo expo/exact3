@@ -7,7 +7,7 @@ import { optimizeWasm, ownCopy } from '../../scripts/optimizer.mjs';
 import { games, readPage } from '../pages.mjs';
 import { compile, gameWorker } from './lifecycle-cases.mjs';
 import { test } from 'bun:test';
-import { devicePage, pointer } from './device-harness.mjs';
+import { devicePage, element, pointer, route } from './device-harness.mjs';
 
 // Leave the left stick to the game's pointer reader. The other fingers
 // can turn the camera and hold buttons, even over the stick.
@@ -17,8 +17,8 @@ function touch({ startX, dx, dy }) {
   return { actions: [startX < 600 ? 'act' : 'jump'] };
 }
 
-function finger(page, phase, id, x, y = 120) {
-  page.canvas.dispatch(phase, { ...pointer(id, 1, [10 + x, 20 + y]), pointerType: 'touch' });
+function finger(page, phase, id, x, y = 120, timeStamp) {
+  page.canvas.dispatch(phase, { ...pointer(id, 1, [10 + x, 20 + y]), pointerType: 'touch', timeStamp });
 }
 
 async function contacts(mutate) {
@@ -41,6 +41,22 @@ async function contacts(mutate) {
 }
 
 test('a stick, look and buttons capture and end independently', () => contacts());
+
+test('mouse lock leaves mapped touches usable outside the canvas', async () => {
+  const page = await devicePage({ pointerLock: true, touch });
+  try {
+    page.canvas.dispatch('click', { pointerType: 'mouse' });
+    assert.equal(page.doc.pointerLockElement, page.canvas);
+    page.canvas.setPointerCapture = () => { throw new DOMException('mouse locked', 'InvalidStateError'); };
+    finger(page, 'pointerdown', 1, 550);
+    finger(page, 'pointerdown', 2, 320);
+    const outside = element('button');
+    for (const [phase, id] of [['pointermove', 2], ['pointercancel', 1], ['pointerup', 2], ['pointermove', 2]])
+      route(page.win, outside, phase, { ...pointer(id, 1, [420, 140]), pointerType: 'touch' });
+    assert.deepEqual(page.events().filter(e => e.name === 'Action').map(e => e[1]), [true, false]);
+    assert.deepEqual(page.events().filter(e => e.name === 'VirtualMotion').map(e => e[0]), [[90, 0]]);
+  } finally { await page.game.close(); }
+});
 
 for (const [name, from, to, reason] of [
   ['one owner', 'if (options.touch && virtualTouch', 'if (owner === null && options.touch && virtualTouch', /each finger owns/],
@@ -95,6 +111,15 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     const move = (id, x, y) => finger(page, 'pointermove', id, x, y);
     const idle = { buttons: [], stick: false, look: [0, 0] };
     const save = await game.save();
+    await game.clock('live');
+    const earlier = performance.now() - 25;
+    await game.press('act');
+    finger(page, 'pointerdown', 3, 520, 120, earlier);
+    await game.release('act');
+    finger(page, 'pointerup', 3, 520, 120, earlier + 5);
+    await game.clock('held');
+    assert.deepEqual(await held(), idle, 'a delayed final release cannot sort before the shared press');
+    await game.load(save);
     down(1, 70);
     move(1, 70, 24);
     down(2, 300);
