@@ -244,7 +244,7 @@ fn guide_tick(world: &mut World, input: &Input, args: &GuideArgs) {
 }
 ```
 
-What goes wrong: every profile checks accidental integer overflow and reports “attempt to add with overflow”. The tick interface supplies no host clock or random generator; make such a value stamped input, arguments, or saved state instead.
+What goes wrong: every profile checks accidental integer overflow and reports “attempt to add with overflow”. For a timer that follows elapsed play across capped ticks, see the [runnable level timer](session/examples/elapsed_level.rs). Run `cargo run --manifest-path game/Cargo.toml -p exact-game-session --example elapsed_level` from the repository root.
 
 ## 4. Input
 

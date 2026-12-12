@@ -1216,6 +1216,7 @@ interface = "game/session/src/lib.rs"
 ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
+  [164, "Run the elapsed-level timer through capped frames, suspension, restore and replay."],
 ]
 
 [[piece]]
