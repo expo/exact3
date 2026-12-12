@@ -241,10 +241,14 @@ impl Replay {
         if let Some(e) = &self.halted {
             return Err(e.clone());
         }
+        // A boundary hook can panic after the world advances its clock.
+        let mut attempted = self.sim.tick();
         if fault!(self, AllowPanic) {
-            return self.step_inner(target);
+            return self.step_inner(target, &mut attempted);
         }
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.step_inner(target))) {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.step_inner(target, &mut attempted)
+        })) {
             Ok(result) => {
                 if let Err(e) = &result {
                     if !fault!(self, ForgetFailure) {
@@ -254,7 +258,7 @@ impl Replay {
                 result
             }
             Err(_) => {
-                let e = refusal::callback_panicked(self.sim.tick().0);
+                let e = refusal::callback_panicked(attempted.0);
                 if !fault!(self, KeepPoison) {
                     self.sim = self.good.open();
                 }
@@ -263,13 +267,14 @@ impl Replay {
             }
         }
     }
-    fn step_inner(&mut self, target: Tick) -> Result<(), Error> {
+    fn step_inner(&mut self, target: Tick, attempted: &mut Tick) -> Result<(), Error> {
         self.bounds(target)?;
         if target < self.sim.tick() {
             return Err(refusal::before_playback());
         }
         while self.sim.tick() < target {
-            let r = self.capsule.record(self.sim.tick());
+            *attempted = self.sim.tick();
+            let r = self.capsule.record(*attempted);
             for f in &r.frames {
                 for e in f.events() {
                     self.sim.input(e.clone()).map_err(cause::call)?;

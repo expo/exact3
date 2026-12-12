@@ -6,11 +6,11 @@ use crate::json::handle_json_line;
 use crate::session::PlaytestSession;
 use crate::types::{PlaytestAdapter, PlaytestError, MAX_JSON_LINE_BYTES};
 use exact_game_core::{
-    first_difference, AdoptOutcome, Game, InputEvent, InputKind, Owner, Player, Section, Sim,
-    ViewId,
+    first_difference, AdoptOutcome, Difference, Game, InputEvent, InputKind, Owner, Player,
+    Section, Sim, Tick, ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
-use exact_game_replay::{Capsule, Recorder, Replay};
+use exact_game_replay::{first_divergence, Capsule, Frame, Recorder, Replay};
 use std::io::{self, BufRead, Write};
 
 /// `LLP 1183.009` reload classification for a held save opened by a candidate build.
@@ -38,8 +38,12 @@ impl ReloadOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapsuleReplayReport {
     pub matched: bool,
+    /// Boundary of the replay state whose hash follows.
     pub end_tick: u64,
     pub final_hash: u64,
+    /// Final hash of the reference run when comparing two recordings.
+    pub baseline_hash: Option<u64>,
+    /// First differing tick, or the start tick for a starting-save difference.
     pub first_divergence_tick: Option<u64>,
     pub detail: Option<String>,
 }
@@ -156,6 +160,32 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
+fn input_difference(a: &[Frame], b: &[Frame]) -> Option<String> {
+    fn events(frames: &[Frame], ordinal: u64) -> &[InputEvent] {
+        frames
+            .first()
+            .filter(|f| f.ordinal() == ordinal)
+            .map_or(&[], Frame::events)
+    }
+    let ordinal = a.iter().chain(b).map(Frame::ordinal).min()?;
+    let (a, b) = (events(a, ordinal), events(b, ordinal));
+    // Compare canonical events, including the sign of zero in an axis.
+    let index = a
+        .iter()
+        .zip(b)
+        .take_while(|(x, y)| exact_game_data::encode(*x) == exact_game_data::encode(*y))
+        .count();
+    let describe = |events: &[InputEvent]| match events.get(index) {
+        Some(e) => format!("player {} at tick {} {:?}", e.player.0, e.at.0, e.kind),
+        None => "absent".into(),
+    };
+    let values = Difference::at(Section::Input, describe(a), describe(b));
+    Some(format!(
+        "Input frame {ordinal}, event {index}. Baseline {} against candidate {}",
+        values.a, values.b
+    ))
+}
+
 impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     /// Exports the current session's recorded history (initial save + ordered inputs +
     /// periodic state hashes) as canonical `exact_game_replay::Capsule` bytes (`LLP 1226.003 D1`).
@@ -166,16 +196,12 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             PlaytestError::InitFailed(format!("recorder start failed: {:?}", e.refusal()))
         })?;
         let target_tick = self.sim.tick().0;
-        let mut next_input = 0usize;
+        let mut inputs = self.input_log.iter().peekable();
         for step in 0..target_tick {
-            while next_input < self.input_log.len() && self.input_log[next_input].enqueue.0 <= step
-            {
-                let mut ev = self.input_log[next_input].event.clone();
-                if ev.at.0 < sim.tick().0 {
-                    ev.at = sim.tick();
-                }
-                let _ = sim.input(ev);
-                next_input += 1;
+            while let Some(input) = inputs.next_if(|input| input.enqueue.0 <= step) {
+                sim.input(input.event.clone()).map_err(|e| {
+                    PlaytestError::InputRefused(format!("recording tick {step}: {e}"))
+                })?;
             }
             sim.step(1);
             recorder.observe(&sim).map_err(|e| {
@@ -191,8 +217,58 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     /// Replays a canonical `exact_game_replay::Capsule` under this build's identity.
     /// Refuses mismatched identities cleanly (`LLP 1183.009`, `LLP 1226.003 D1`).
     pub fn replay_capsule_bytes(&self, bytes: &[u8]) -> Result<CapsuleReplayReport, PlaytestError> {
+        self.run_capsule(&self.decode_capsule(bytes)?)
+    }
+
+    /// Replay each recording within the session step budget and compare the
+    /// first differing saves or input frames in baseline, candidate order.
+    /// Equal recorded chains alone cannot establish that either run reproduces.
+    pub fn compare_capsule_bytes(
+        &self,
+        baseline: &[u8],
+        candidate: &[u8],
+    ) -> Result<CapsuleReplayReport, PlaytestError> {
+        let verify = |bytes: &[u8], side: &str| {
+            let capsule = self.decode_capsule(bytes)?;
+            let ticks = capsule.end_tick().0 - capsule.header().start_tick.0;
+            if ticks > self.max_step_budget {
+                return Err(PlaytestError::BudgetExceeded {
+                    requested: ticks,
+                    limit: self.max_step_budget,
+                });
+            }
+            let report = self.run_capsule(&capsule)?;
+            if let Some(detail) = report.detail {
+                return Err(PlaytestError::InputRefused(format!(
+                    "{side} failed replay: {detail}"
+                )));
+            }
+            Ok((capsule, report))
+        };
+        let (baseline, reference) = verify(baseline, "baseline")?;
+        let (candidate, mut report) = verify(candidate, "candidate")?;
+        report.baseline_hash = Some(reference.final_hash);
+        if let Some(diff) = first_divergence::<G>(&baseline, &candidate, self.identity)
+            .map_err(|e| PlaytestError::InputRefused(format!("{} {e}", e.code())))?
+        {
+            report.matched = false;
+            report.first_divergence_tick = Some(diff.tick.0);
+            let state = diff.difference.map(|s| s.describe(&G::registration()));
+            let input = diff.frames.and_then(|(a, b)| input_difference(&a, &b));
+            // Leave room for JSON escaping when including both descriptions.
+            report.detail = Some(match (input, state) {
+                (Some(e), Some(s)) if e.len() + s.len() <= 1800 => format!("{e}. Saved {s}"),
+                (Some(e), _) => e,
+                (None, Some(s)) => s,
+                (None, None) => "Recorded prefixes differ".into(),
+            });
+        }
+        Ok(report)
+    }
+
+    fn decode_capsule(&self, bytes: &[u8]) -> Result<Capsule, PlaytestError> {
         let capsule = Capsule::decode(bytes).map_err(|e| {
-            PlaytestError::InputRefused(format!("invalid capsule: {:?}", e.refusal()))
+            PlaytestError::InputRefused(format!("invalid capsule: {} {e}", e.code()))
         })?;
         if capsule.header().identity != self.identity {
             return Err(PlaytestError::InputRefused(format!(
@@ -201,32 +277,49 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 self.identity
             )));
         }
-        let end_tick = capsule.end_tick();
-        let mut replay = Replay::open::<G>(&capsule, self.identity).map_err(|e| {
-            PlaytestError::InputRefused(format!("replay open refused: {:?}", e.refusal()))
-        })?;
-        match replay.step_to(end_tick) {
-            Ok(()) => {
-                let final_hash = replay.sim().hash();
-                Ok(CapsuleReplayReport {
-                    matched: true,
-                    end_tick: end_tick.0,
-                    final_hash,
-                    first_divergence_tick: None,
-                    detail: None,
-                })
-            }
-            Err(err) => {
-                let at = replay.sim().tick().0;
-                Ok(CapsuleReplayReport {
-                    matched: false,
-                    end_tick: at,
-                    final_hash: replay.sim().hash(),
-                    first_divergence_tick: Some(at),
-                    detail: Some(format!("{:?}", err.refusal())),
-                })
+        if capsule.crashed() {
+            return Err(PlaytestError::InputRefused(
+                "recording ends in a panic. Use Replay::step_pending to replay the unfinished tick"
+                    .into(),
+            ));
+        }
+        Ok(capsule)
+    }
+
+    fn run_capsule(&self, capsule: &Capsule) -> Result<CapsuleReplayReport, PlaytestError> {
+        let mut replay = Replay::open::<G>(capsule, self.identity)
+            .map_err(|e| PlaytestError::InputRefused(format!("{} {e}", e.code())))?;
+        // A hash refusal leaves the next boundary installed. A panic restores an
+        // earlier checkpoint. In both cases the attempted tick identifies the fault.
+        let mut failure = None;
+        for tick in capsule.header().start_tick.0..capsule.end_tick().0 {
+            if let Err(err) = replay.step_to(Tick(tick + 1)) {
+                let mut detail = format!("{} {err}", err.code());
+                let expected = capsule
+                    .records()
+                    .iter()
+                    .find(|r| r.tick.0 == tick)
+                    .filter(|_| replay.sim().tick() == Tick(tick + 1))
+                    .and_then(|r| r.hash.zip(r.emitted));
+                if let Some((hash, emitted)) = expected {
+                    detail.push_str(&format!(
+                        ". Recorded hash {hash:#018x}, emitted {emitted:#018x}. Replay emitted {:#018x}",
+                        replay.sim().emitted_digest()
+                    ));
+                }
+                failure = Some((tick, detail));
+                break;
             }
         }
+        let (first_divergence_tick, detail) = failure.unzip();
+        Ok(CapsuleReplayReport {
+            matched: first_divergence_tick.is_none(),
+            end_tick: replay.sim().tick().0,
+            final_hash: replay.sim().hash(),
+            baseline_hash: None,
+            first_divergence_tick,
+            detail,
+        })
     }
 
     /// Loads a held save into an isolated fork of this candidate build, classifies it per

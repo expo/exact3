@@ -47,18 +47,32 @@ pub struct Difference {
 }
 
 impl Difference {
-    fn at(section: Section, a: impl ToString, b: impl ToString) -> Difference {
-        let clip = |text: String| match text.char_indices().nth(1024) {
-            Some((end, _)) => format!("{}…", &text[..end]),
-            None => text,
+    /// Describe a pair of values in a section. Keep the first change visible
+    /// and leave room for field names and JSON escaping within 4 KiB (LLP 1183.001 A18).
+    pub fn at(section: Section, a: impl Into<String>, b: impl Into<String>) -> Difference {
+        const SIDE: usize = 768;
+        let (a, b) = (a.into(), b.into());
+        let start = if a.len().max(b.len()) > SIDE {
+            let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+            a.floor_char_boundary(common.saturating_sub(64))
+        } else {
+            0
         };
-        let (a, b) = (clip(a.to_string()), clip(b.to_string()));
+        let clip = |value: String| {
+            if start == 0 && value.len() <= SIDE {
+                return value;
+            }
+            let end = value.floor_char_boundary(start + SIDE);
+            let prefix = if start > 0 { "…" } else { "" };
+            let suffix = if end < value.len() { "…" } else { "" };
+            format!("{prefix}{}{suffix}", &value[start..end])
+        };
         Difference {
             section,
             entity: None,
             field: Vec::new(),
-            a,
-            b,
+            a: clip(a),
+            b: clip(b),
         }
     }
 
@@ -200,6 +214,25 @@ fn generation(bytes: &[u8], index: u32) -> Result<u32, DecodeError> {
     Ok(0)
 }
 
+// Held moves and contact anchors follow Pending's shaped fields when present.
+fn pointer_difference(
+    a: &Parsed<'_>,
+    b: &Parsed<'_>,
+) -> Result<Option<(String, String)>, DecodeError> {
+    fn first<T: PartialEq + std::fmt::Debug>(a: &[T], b: &[T]) -> Option<(String, String)> {
+        let index = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let value = |items: &[T]| {
+            items
+                .get(index)
+                .map_or_else(|| "absent".into(), |v| format!("{v:?}"))
+        };
+        (index < a.len().max(b.len())).then(|| (value(a), value(b)))
+    }
+    let (_, moves_a, anchors_a) = Pending::read(a.input, a.version)?;
+    let (_, moves_b, anchors_b) = Pending::read(b.input, b.version)?;
+    Ok(first(&moves_a, &moves_b).or_else(|| first(&anchors_a, &anchors_b)))
+}
+
 fn compare(
     a: &[u8],
     b: &[u8],
@@ -247,8 +280,11 @@ fn compare(
             return Ok(Some(Difference::at(section, "differs", "differs")));
         }
         let mut path = Vec::new();
-        let found =
+        let mut found =
             resource_difference(shape, &mut Reader::new(x), &mut Reader::new(y), &mut path)?;
+        if found.is_none() && section == Section::Input {
+            found = pointer_difference(&pa, &pb)?;
+        }
         let (x, y) = found.unwrap_or(("these bytes".into(), "other bytes".into()));
         Ok::<_, LoadError>(Some(Difference {
             field: path,
@@ -345,14 +381,24 @@ fn compare(
     if pa.digest != pb.digest {
         return differ(Section::Emitted, &pa.digest, &pb.digest);
     }
-    if pa.capabilities != pb.capabilities {
-        let unlike = pa
-            .capabilities
-            .iter()
-            .zip(&pb.capabilities)
-            .find(|(x, y)| x != y);
-        let name = unlike.map_or("", |(x, _)| x.0).to_string();
-        return differ(Section::Capability(name), &"one state", &"another state");
+    // Saves list capabilities by name and omit those with empty state.
+    let (a, b) = (&pa.capabilities, &pb.capabilities);
+    let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (left, right) = (a.get(i), b.get(i));
+    if let Some(name) = left.into_iter().chain(right).map(|c| c.0).min() {
+        let (a, b) = match (left, right) {
+            (Some((nx, x)), Some((ny, y))) if nx == ny => {
+                let index = x.iter().zip(*y).take_while(|(a, b)| a == b).count();
+                let byte = |bytes: &[u8]| match bytes.get(index) {
+                    Some(value) => format!("byte {index} = {value:#04x}"),
+                    None => format!("end at byte {index}"),
+                };
+                (byte(x), byte(y))
+            }
+            (Some(x), _) if x.0 == name => ("present".into(), "absent".into()),
+            _ => ("absent".into(), "present".into()),
+        };
+        return Ok(Some(Difference::at(Section::Capability(name.into()), a, b)));
     }
     Ok(None)
 }

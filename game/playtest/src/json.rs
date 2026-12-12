@@ -148,18 +148,27 @@ fn dispatch_obj<G: Game, A: PlaytestAdapter<G>>(
         "replay_capsule" => {
             let b64 = req(obj, "capsule_b64")?.as_str("capsule_b64")?;
             let bytes = crate::stdio::base64_decode(b64)?;
-            let report = session.replay_capsule_bytes(&bytes)?;
-            let div = match report.first_divergence_tick {
-                Some(t) => format!("\"{t}\""),
-                None => "null".to_string(),
+            let key = "baseline_capsule_b64";
+            let report = match obj.get(&key.to_string()) {
+                Some(value) => {
+                    let baseline = crate::stdio::base64_decode(value.as_str(key)?)?;
+                    session.compare_capsule_bytes(&baseline, &bytes)?
+                }
+                None => session.replay_capsule_bytes(&bytes)?,
             };
-            let detail = match &report.detail {
-                Some(d) => quote(d),
-                None => "null".to_string(),
-            };
+            let baseline = report
+                .baseline_hash
+                .map_or_else(String::new, |h| format!(",\"baseline_hash\":\"{h:#018x}\""));
+            let div = report
+                .first_divergence_tick
+                .map_or_else(|| "null".into(), |t| format!("\"{t}\""));
+            let detail = report
+                .detail
+                .as_deref()
+                .map_or_else(|| "null".into(), quote);
             Ok(format!(
-                "{{\"matched\":{},\"end_tick\":\"{}\",\"final_hash\":\"{:#018x}\",\"first_divergence_tick\":{},\"detail\":{}}}",
-                report.matched, report.end_tick, report.final_hash, div, detail
+                "{{\"matched\":{},\"end_tick\":\"{}\",\"final_hash\":\"{:#018x}\"{baseline},\"first_divergence_tick\":{div},\"detail\":{detail}}}",
+                report.matched, report.end_tick, report.final_hash
             ))
         }
         "verify_held_save" => {

@@ -2,15 +2,16 @@
 //! + same-identity `replay_capsule`, `LLP 1183.009`/`1183.008.000` `verify_held_save`,
 //!   and geometry-backed `exact-game-id-pass` `pick_pixel`.
 use exact_game_core::{
-    Data, Game, Identity, Input as SimInput, Owner, Present, Read, Registration, Settings, ViewId,
-    World,
+    Data, Game, Identity, Input as SimInput, Owner, Present, Read, Registration, Settings, Sim,
+    ViewId, World,
 };
 use exact_game_data::OrderedMap;
 use exact_game_id_pass::{IdDrawItem, IdScene, IdVertex, ProducerIdTable};
 use exact_game_playtest::{
-    base64_encode, handle_json_line, run_stdio_jsonl, FactValue, PlaytestAdapter, PlaytestSession,
-    ReloadOutcome,
+    base64_encode, handle_json_line, run_stdio_jsonl, FactValue, NoopAdapter, PlaytestAdapter,
+    PlaytestSession, ReloadOutcome,
 };
+use exact_game_replay::Recorder;
 use std::io::Cursor;
 
 #[derive(Clone, Copy, Default, Data)]
@@ -27,9 +28,9 @@ exact_game_core::components! {
     resources: [Counter],
 }
 
-struct CounterGame;
+struct CounterGame<const PANIC: bool = false>;
 
-impl Game for CounterGame {
+impl<const PANIC: bool> Game for CounterGame<PANIC> {
     type Args = CounterArgs;
 
     fn registration() -> Registration {
@@ -41,6 +42,7 @@ impl Game for CounterGame {
     }
 
     fn tick(w: &mut World, input: &SimInput, _: &Self::Args) {
+        assert!(!PANIC || w.tick().0 != 5, "seeded replay panic");
         let mut add = 1u32;
         if input.player(exact_game_core::Player(0)).pressed("boost") {
             add += 10;
@@ -200,6 +202,197 @@ fn run_stdio_jsonl_streams_capsule_replay_verify_held_save_and_pick_pixel() {
         mismatch_reply.contains("\"ok\":false") && mismatch_reply.contains("verify_held_save"),
         "{mismatch_reply}"
     );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn seeded_export_refuses_to_drop_an_unrecordable_input() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session
+        .message(exact_game_core::Player(0), "exact.dev/test", vec![])
+        .unwrap();
+    session.step(1).unwrap();
+    let before = session.save_bytes();
+    let reply = handle_json_line(&mut session, r#"{"op":"export_capsule"}"#);
+    assert!(
+        reply.contains("E0761"),
+        "export silently omitted a development command"
+    );
+    assert!(reply.contains(r#""may_have_applied":false"#));
+    assert_eq!(session.save_bytes(), before);
+}
+
+#[test]
+fn seeded_replay_reports_the_failed_tick_and_the_state_it_reached() {
+    let args = CounterArgs::default();
+    let mut sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    let mut recorder = Recorder::start(&sim, 1).unwrap();
+    for tick in 0..6 {
+        sim.step(1);
+        if tick == 3 {
+            // The recorded run writes a value that its input cannot reproduce.
+            sim.edit(|w| w.resource_mut::<Counter>().value = 99);
+        }
+        recorder.observe(&sim).unwrap();
+    }
+    let capsule = recorder.finish().unwrap();
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(args, 7, id_v1(), CounterAdapter).unwrap();
+    let bytes = capsule.encode();
+    let report = session.replay_capsule_bytes(&bytes).unwrap();
+    assert!(!report.matched);
+    assert_eq!(report.first_divergence_tick, Some(3));
+    assert_eq!(report.end_tick, 4);
+    assert_eq!(report.final_hash, session.step(4).unwrap().world_hash);
+    let detail = report.detail.unwrap();
+    assert!(detail.contains("tick 3"), "{detail}");
+    assert!(detail.contains(&format!("{:#018x}", capsule.records()[3].hash.unwrap())));
+    // Identical chains cannot turn an unreproducible pair into a match.
+    let error = session.compare_capsule_bytes(&bytes, &bytes).unwrap_err();
+    assert!(error.to_string().contains("baseline failed replay"));
+}
+
+#[test]
+fn seeded_replay_panic_does_not_compare_digests_across_checkpoints() {
+    let args = CounterArgs::default();
+    let mut sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    sim.step(3);
+    let start = sim.hash();
+    let mut recorder = Recorder::start(&sim, 3).unwrap();
+    for _ in 0..3 {
+        sim.step(1);
+        recorder.observe(&sim).unwrap();
+    }
+    let bytes = recorder.finish().unwrap().encode();
+    let session =
+        PlaytestSession::<CounterGame<true>, _>::new(args, 7, id_v1(), NoopAdapter).unwrap();
+    let report = session.replay_capsule_bytes(&bytes).unwrap();
+    assert_eq!(report.first_divergence_tick, Some(5));
+    assert_eq!((report.end_tick, report.final_hash), (3, start));
+    let detail = report.detail.unwrap();
+    assert!(
+        detail.contains("E0980") && !detail.contains("emitted"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn seeded_capsule_comparison_checks_each_span_and_rejects_an_unfinished_tick() {
+    let args = CounterArgs::default();
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(args, 7, id_v1(), CounterAdapter).unwrap();
+    session.step(2).unwrap();
+    let bytes = session.export_capsule_bytes().unwrap();
+    session.set_max_step_budget(1).unwrap();
+    let refused = session.compare_capsule_bytes(&bytes, &bytes).unwrap_err();
+    assert_eq!(refused.code(), "budget_exceeded");
+    // The single-run replay API still accepts a recording made across several steps.
+    assert!(session.replay_capsule_bytes(&bytes).unwrap().matched);
+    let sim = Sim::new::<CounterGame>(args, 7, id_v1()).unwrap();
+    let crash = Recorder::start(&sim, 1)
+        .unwrap()
+        .crashed()
+        .unwrap()
+        .encode();
+    let refused = session.compare_capsule_bytes(&crash, &crash).unwrap_err();
+    assert!(refused.to_string().contains("step_pending"));
+}
+
+#[test]
+fn seeded_saved_input_difference_keeps_the_changed_action_suffix() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session.save_checkpoint("start").unwrap();
+    let mut record = |side| {
+        session.restore_checkpoint("start").unwrap();
+        session
+            .press(
+                exact_game_core::Player(0),
+                format!("{}{side}", "x".repeat(1100)),
+            )
+            .unwrap();
+        session.step(1).unwrap();
+        session.export_capsule_bytes().unwrap()
+    };
+    let (baseline, candidate) = (record("left"), record("right"));
+    let report = session
+        .compare_capsule_bytes(&baseline, &candidate)
+        .unwrap();
+    assert_eq!(report.first_divergence_tick, Some(0));
+    let detail = report.detail.unwrap();
+    assert!(detail.len() <= 4096, "{} bytes", detail.len());
+    let (_, saved) = detail
+        .split_once(". Saved Input")
+        .expect("saved held actions");
+    assert!(
+        saved.contains("left") && saved.contains("right"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn seeded_capsule_comparison_explains_input_only_changes_and_refuses_bad_baselines() {
+    let mut session =
+        PlaytestSession::<CounterGame, _>::new(CounterArgs::default(), 7, id_v1(), CounterAdapter)
+            .unwrap();
+    session.save_checkpoint("start").unwrap();
+    let mut record = |action: &str, ticks| {
+        session.restore_checkpoint("start").unwrap();
+        for _ in 0..200 {
+            session
+                .release(exact_game_core::Player(0), "common")
+                .unwrap();
+        }
+        let padding = "雪".repeat(400);
+        session
+            .release(
+                exact_game_core::Player(0),
+                format!("{padding}{action}{padding}"),
+            )
+            .unwrap();
+        session.step(ticks).unwrap();
+        base64_encode(&session.export_capsule_bytes().unwrap())
+    };
+    let baseline = record("left", 2);
+    let candidate = record("right", 2);
+    let longer = record("right", 3);
+    let before = session.save_bytes();
+    let mut compare = |against: &str| {
+        handle_json_line(
+            &mut session,
+            &format!(
+                r#"{{"op":"replay_capsule","capsule_b64":"{candidate}","baseline_capsule_b64":"{against}"}}"#
+            ),
+        )
+    };
+    let same = compare(&candidate);
+    assert!(same.contains(r#""matched":true"#) && same.contains(r#""first_divergence_tick":null"#));
+    let changed = compare(&baseline);
+    assert!(changed.len() <= 4096, "{} bytes", changed.len());
+    assert!(changed.contains("event 200") && !changed.contains("common"));
+    assert!(
+        changed.contains(r#""first_divergence_tick":"0""#),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("left") && changed.contains("right"),
+        "{changed}"
+    );
+    for (bad, reason) in [
+        (&longer[..], "equal tick ranges"),
+        ("AAAA", "invalid capsule"),
+    ] {
+        let reply = compare(bad);
+        assert!(
+            reply.contains(r#""ok":false"#) && reply.contains(reason),
+            "{reply}"
+        );
+        assert!(reply.contains(r#""may_have_applied":false"#));
+    }
+    assert_eq!(session.save_bytes(), before);
 }
 
 #[test]

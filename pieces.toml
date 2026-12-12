@@ -1089,6 +1089,9 @@ grow = [
     [123, "Glass Hall lighting, held image comparisons and stable edges for the pool and window grid (LLP 1232.007 D3)."],
     [191, "Glass Hall surface separation, facial features and reflected daylight (LLP 1232.007 D3)."],
     [324, "Glass Hall live material editing, reference views and held visual comparisons (LLP 1232.007 D3)."],
+    [4, "Remember the attempted replay tick when a boundary hook panics after the clock advances (LLP 1183.008.000 W3)."],
+    [3, "Retain changed frames when the first differing save section is input (LLP 1226.003 D1)."],
+    [12, "Compare a tick's recorded frames in ordinal order with one comparison per shared ordinal (LLP 1183.008.000)."],
 ]
 
 [[piece]]
@@ -1101,6 +1104,9 @@ grow = [
   [83, "Resolve Cargo 1.100 fine-grained build/<pkg>/<hash>/{out,fingerprint} rlib and dependency paths in development_items_have_no_release_exports."],
   [15, "Propagate storage read refusals in autosave recovery without rolling back committed generations, and expose Sim::pages_copied in release."],
   [115, "Harden autosave baseline verification, missing-delta compaction refusal, checked span decoding, wire-size preallocation bounds, and latched BackgroundSaver write errors."],
+  [12, "Clip both saved values around the first change so a long common prefix cannot hide it (LLP 1183.001 A18)."],
+  [20, "Report the first differing held pointer move or press anchor in saved input (LLP 1183.001 A18)."],
+  [9, "Name a capability missing on either side and locate the first changed byte of saved capability state (LLP 1183.001 A18)."],
 ]
 
 [[piece]]
@@ -1280,6 +1286,13 @@ grow = [
     [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
     [48, "Account for mod/use submodule headers from splitting game/playtest/src/{session,json}.rs strictly below 1,100 lines (LLP 1233.000 D3.1)."],
     [1, "Include the world hash in each export_save reply for native frame verification (LLP 1226.003 D1)."],
+    [62, "Replay two playtest capsules and report the earliest differing state or input frames in Drift (LLP 1226.003 D1)."],
+    [47, "Show the first changed input event within 4 KiB and compare replay digests only at matching tick boundaries (LLP 1183.001 A18)."],
+    [-18, "Share the core's bounded value comparison between saved fields and input events (LLP 1183.001 A18)."],
+    [2, "Restore the recorded inputs of each playtest checkpoint across sibling branches (LLP 1183.027)."],
+    [-1, "Propagate recording refusals during capsule export without restamping inputs (LLP 1226.003 D1)."],
+    [1, "Show the changed event alongside a saved input difference when both fit (LLP 1226.003 D1)."],
+    [23, "Share immutable input history across playtest checkpoints and append new batches without copying recorded payloads (LLP 1183.027)."],
 ]
 
 [[piece]]

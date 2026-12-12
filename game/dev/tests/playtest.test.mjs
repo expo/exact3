@@ -171,6 +171,11 @@ describe('LLP 1226.003 playtest interop verbs and LLP 1183.009 O8/O10/O11/O16 st
     expect(buildRequest(['export-capsule'])).toEqual({ op: 'export_capsule' });
     expect(buildRequest(['export-save'])).toEqual({ op: 'export_save' });
     expect(buildRequest(['replay-capsule', 'AAAA'])).toEqual({ op: 'replay_capsule', capsule_b64: 'AAAA' });
+    expect(buildRequest(['replay-capsule', 'AAAA', 'BBBB'])).toEqual({
+      op: 'replay_capsule',
+      capsule_b64: 'AAAA',
+      baseline_capsule_b64: 'BBBB',
+    });
     expect(buildRequest(['verify-held-save', 'BBBB', '4'])).toEqual({
       op: 'verify_held_save',
       save_b64: 'BBBB',
