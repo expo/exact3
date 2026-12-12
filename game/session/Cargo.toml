@@ -21,3 +21,8 @@ exact-game-camera.workspace = true
 exact-game-post.workspace = true
 exact-game-drift.workspace = true
 exact-game-replay.workspace = true
+
+[[example]]
+name = "appkit_sessions"
+path = "examples/appkit/session.rs"
+crate-type = ["staticlib"]

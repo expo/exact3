@@ -868,7 +868,7 @@ What goes wrong: explicit advance under the live clock says “clock live; fix: 
 
 ## 15. A window
 
-The one thing to know is that the native host runs the same world as the page, and a held run draws the same frames every time.
+If AppKit owns the window and display link, see [Run two sessions in one AppKit window](session/examples/appkit/README.md). It switches between two seeded games, releases held keys on focus loss and resumes each game at its saved tick and phase.
 
 `exact_game_native::run` takes the game's `Options` (its start, made from the game's `Identity` and its arguments, with its seed and the producers that draw it; its `Bindings`; its view's size in points) and reads the command line. A save carries the identity, and a load of another game's save is refused. With no flags it opens a window. For a native pixel assertion and software-adapter setup, see [Check the delivered pixels](guide/SPATIAL.md#check-the-delivered-pixels). The window's thread only forwards events; a world thread owns the world and the device, ticks, draws and presents in turn, and rests, submitting nothing, while nothing changes. The window hands its keys (by their W3C names), buttons, pointer and focus to the session, which applies the game's `Bindings` as section 4 says; a pointer arrives in sixty-fourths of a point of the view.
 
