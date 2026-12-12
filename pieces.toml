@@ -456,6 +456,7 @@ grow = [
   [21, "Animate one visible push through UIKit and observe the transition before Back (LLP 1172.007 E7)."],
   [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
   [16, "Share standalone collection selection with the iOS source check."],
+  [4, "LLP 1263.002 D2. Reject partial-width keyboard notifications before computing shared bottom overlap."],
 ]
 
 [[piece]]
@@ -1800,6 +1801,7 @@ grow = [
   [9, "Include enclosing scroll containers in incremental placementSet in Applier.swift so dynamic child growth updates SceneScrollView document extent (LLP 1253.000)."],
   [2310, "Implement LLP 1258.000-1258.003 in host/macos: MacWorldView occlusion/focus-loss lifecycle and dev snapshot still layer, opt-in FormControls.swift (Select/Checkbox/Switch/Range), BoxShadow.swift multi-layer outer + inset presenter, Dialogs/Menus/Chrome/App/SessionView/Input/ControlServer popover/contextmenu/shortcut/ExactApp multi-window/host-command wiring, APFS CoW gen reload + pre-strip Swift+Rust dSYM + DMG packaging, pure admit_plan, and select.rs/links_desktop.rs splits."],
   [120, "Add opt-in NSView.displayLink(target:selector:) frame pacing with occlusion observation and background DispatchSourceTimer fallback in host/macos/swift/Wake.swift, SelectedPlan.frame_timers in select.rs/links.rs, and hostless P9 contract checks (LLP 1258.003 D3)."],
+  [122, "LLP 1252 D3. Sample the AppKit content view safe area for cover windows and keep plain sessions size-only."],
 ]
 
 [[piece]]

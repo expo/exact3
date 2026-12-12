@@ -50,7 +50,7 @@ final class SessionView: NSView {
   private var localEventMonitor: Any?
 
   private var rootTrackingArea: NSTrackingArea?
-  private var lastViewportSize: CGSize = .zero
+  private var viewport = AppViewport()
   private let planData: Data
   private let startURL: String
 
@@ -161,7 +161,6 @@ final class SessionView: NSView {
     let w = Float(max(1, bounds.width))
     let h = Float(max(1, bounds.height))
     let font = Float(NSFont.systemFontSize)
-    lastViewportSize = bounds.size
     let raw: UnsafeMutableRawPointer?
     if let appHandle {
       raw = createAppSessionInApp(
@@ -182,9 +181,16 @@ final class SessionView: NSView {
       presentRefusal(sessionError())
       return
     }
-    // Install live clock BEFORE `openAppSession` so boot-armed `mount` timers anchor to live
-    // host time instead of session clock 0 (avoiding immediate fire & host-second phase lock;
-    // `Wave 6g Bug #2`).
+    viewport.start(self, raw)
+    if viewport.opening {
+      resizeViewport(raw)
+    } else {
+      finishBoot(raw)
+    }
+  }
+
+  func finishBoot(_ raw: UnsafeMutableRawPointer) {
+    // Opening can arm mount timers. Anchor them to the live host clock.
     installAppClock(self, raw)
     attachAppTransport(self, raw)
     if appHandle == nil {
@@ -204,7 +210,7 @@ final class SessionView: NSView {
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
-    lastViewportSize = bounds.size
+    viewport.start(self, raw)
     installAppClock(self, raw)
     let urlBytes = Array(startURL.utf8)
     let opened = urlBytes.withUnsafeBufferPointer {
@@ -220,17 +226,17 @@ final class SessionView: NSView {
 
   override func layout() {
     super.layout()
-    if session == nil {
+    guard let session else {
       bootIfNeeded()
       return
     }
-    let size = bounds.size
-    guard size.width > 0, size.height > 0, size != lastViewportSize, let session else { return }
-    lastViewportSize = size
-    let font = Float(NSFont.systemFontSize)
-    if exact_session_resize(session, Float(size.width), Float(size.height), font) {
-      take()
-    }
+    resizeViewport(session)
+  }
+
+  private func resizeViewport(_ session: UnsafeMutableRawPointer) {
+    let result = viewport.resize(self, session)
+    if result < 0 { presentRefusal(sessionError()) }
+    if result > 0 { take() }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -276,6 +282,7 @@ final class SessionView: NSView {
     do {
       try apply(revision)
       _ = acknowledgeAppRevision(self, session, &ack)
+      viewport.applied(self, session, revision)
       acknowledgeAppHostCommands(self, session, &ack)
       drainAppWindowIntents(self)
       rearmAppClock(self)
