@@ -303,6 +303,22 @@ final class WorldGamepads {
       handlers[index]?.ownsHandler == true
     }
 
+    // GameController calls this block on the device's handler queue, which
+    // can be different from the main actor that installs it.
+    private nonisolated static func callback(
+      _ index: UInt8, _ profile: GCExtendedGamepad, _ listeners: [Listener],
+      _ previous: GCControllerButtonValueChangedHandler?
+    ) -> GCControllerButtonValueChangedHandler {
+      { [weak profile] button, value, down in
+        let stamp = profile?.lastEventTimestamp ?? 0
+        let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
+        for listener in listeners {
+          listener.inbox?.capture(index, down: down, at: at)
+        }
+        previous?(button, value, down)
+      }
+    }
+
     private func add(_ pad: Pad) {
       listeners.removeAll { $0.inbox == nil }
       listeners.append(Listener(inbox: pad.inbox))
@@ -310,15 +326,8 @@ final class WorldGamepads {
         guard let button = element else { continue }
         let old = handlers[index]
         let previous = old?.ownsHandler == true ? old?.previous : button.pressedChangedHandler
-        button.pressedChangedHandler = {
-          [listeners, weak profile = pad.profile] button, value, down in
-          let stamp = profile?.lastEventTimestamp ?? 0
-          let at = stamp > 0 ? stamp : ProcessInfo.processInfo.systemUptime
-          for listener in listeners {
-            listener.inbox?.capture(UInt8(index), down: down, at: at)
-          }
-          previous?(button, value, down)
-        }
+        button.pressedChangedHandler = Self.callback(
+          UInt8(index), pad.profile, listeners, previous)
         // Swift bridges the block to a new closure on read. Check the original
         // Objective-C block so teardown preserves any newer handler.
         let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)

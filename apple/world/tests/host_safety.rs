@@ -421,6 +421,7 @@ fn swift_controller_snapshots_follow_mount_and_view_lifetimes() {
         .args([
             "swiftc",
             "-parse-as-library",
+            "-enable-actor-data-race-checks",
             "-swift-version",
             "5",
             "swift/WorldGamepads.swift",
