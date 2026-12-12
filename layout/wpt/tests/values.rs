@@ -995,12 +995,14 @@ impl LineHeight {
         font_size(value, units).map(Self::Px)
     }
     pub fn css(self, size: f32) -> Result<String, String> {
-        let px = match self {
-            Self::Normal => return Ok("normal".into()),
-            Self::Factor(n) => n * size,
-            Self::Px(n) => n,
-        };
-        Ok(format!("{}px", bounded(px)?))
+        match self {
+            Self::Normal => Ok("normal".into()),
+            Self::Factor(n) => {
+                bounded(n * size)?;
+                Ok(n.to_string())
+            }
+            Self::Px(n) => Ok(format!("{}px", bounded(n)?)),
+        }
     }
 }
 
