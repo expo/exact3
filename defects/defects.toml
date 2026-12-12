@@ -231,10 +231,9 @@ awaited = "Add a unit that drives a covered target and refuses an input admitted
 id = "pointer-occlusion-bypass-android"
 class = "pointer-occlusion-bypass"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a unit that drives a covered target and refuses an input admitted through the cover on android."
+unit = "android-pointer-occlusion-defect"
+seed = "android-pointer-occlusion-bypass"
+expect = "pointer hit bypassed opaque cover and activated hidden target"
 
 [[defect]]
 id = "real-ime-composition-web-chrome"
