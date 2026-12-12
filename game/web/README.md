@@ -245,5 +245,9 @@ The [counter example](../fixtures/bridge/examples/schema.rs) uses both direction
 
 The generator derives the packet layout and nested limits from the Rust types.
 `Vec` defaults to 256 items and `String` to 4,096 UTF-8 bytes. `Seq` and `Str`
-keep their declared capacities. Names must be unique within each table.
+keep their declared capacities. Use an enum for the three states of
+`Option<Option<T>>`. A variant's `name` key identifies the variant, so give its
+fields other names. Names must be unique within each table. Names sent to the
+page must fit in a refusal packet (65,506 UTF-8 bytes) and have no leading
+byte order mark.
 Use `.render::<TheGame>(SEED)` to handle a refusal before printing.

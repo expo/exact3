@@ -67,11 +67,13 @@ impl<'a> Bridge<'a> {
             ("messagesOut", &self.messages_out),
         ] {
             check(table, rows.iter().map(|row| row.0))?;
-            let entries = rows
-                .iter()
-                .map(|(name, s)| format!("{name:?}:{}", shape_with_caps(s, Some((256, 4096)))))
-                .collect::<Vec<_>>()
-                .join(",");
+            let mut entries = Vec::with_capacity(rows.len());
+            for (name, payload) in rows {
+                check_payload(payload).map_err(|fix| format!("{table}: {name:?}; fix: {fix}"))?;
+                let value = shape_with_caps(payload, Some((256, 4096)));
+                entries.push(format!("{name:?}:{value}"));
+            }
+            let entries = entries.join(",");
             module.push_str(&format!("export const {table} = {{{entries}}};\n"));
         }
         Ok(format!(
@@ -96,6 +98,22 @@ impl<'a> Bridge<'a> {
 fn check<'a>(table: &str, names: impl Iterator<Item = &'a str>) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for name in names {
+        if matches!(table, "publications" | "messagesOut") {
+            // The host decodes names with TextDecoder, which consumes a leading BOM.
+            if name.starts_with('\u{feff}') {
+                return Err(format!(
+                    "{table}: {name:?}; fix: remove the leading byte order mark"
+                ));
+            }
+            // Leave room for the encoded <packet> refusal, even for an oversized value.
+            const MAX_NAME_BYTES: usize = 65_506;
+            if name.len() > MAX_NAME_BYTES {
+                return Err(format!(
+                    "{table}: name is {} bytes; fix: shorten it to {MAX_NAME_BYTES} UTF-8 bytes",
+                    name.len()
+                ));
+            }
+        }
         if name.trim().is_empty() || name.chars().any(char::is_control) || name == "__proto__" {
             return Err(format!("{table}: invalid {name:?}; fix: use a nonempty, printable name other than __proto__"));
         }
@@ -111,4 +129,23 @@ fn check<'a>(table: &str, names: impl Iterator<Item = &'a str>) -> Result<(), St
         }
     }
     Ok(())
+}
+
+fn check_payload(shape: &Shape) -> Result<(), &'static str> {
+    match shape {
+        Shape::Option(item) if matches!(**item, Shape::Option(_)) => {
+            Err("use an enum for nested options because both absent cases decode as null")
+        }
+        Shape::Array(item, _) | Shape::Seq(item, _) | Shape::Option(item) => check_payload(item),
+        Shape::Record(r) => r.fields.iter().try_for_each(|f| check_payload(&f.shape)),
+        Shape::Enum(e) => e.variants.iter().flat_map(|v| &v.fields).try_for_each(|f| {
+            if f.name == "name" {
+                return Err(
+                    "rename the variant field `name` because it holds the variant discriminator",
+                );
+            }
+            check_payload(&f.shape)
+        }),
+        _ => Ok(()),
+    }
 }

@@ -1171,6 +1171,7 @@ grow = [
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
     [20, "Generate and check the typed bridge in the native page schema, sharing the fixture formatter (LLP 1183.011 B8)."],
+    [34, "Reject bridge names and payloads that the page cannot decode unambiguously or report in a packet (LLP 1183.011 B8)."],
 ]
 
 [[piece]]

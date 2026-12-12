@@ -262,3 +262,39 @@ fn seeded_ambiguous_bridge_declarations_fail_before_output() {
         .unwrap_err();
     assert!(refused.contains("schema.seeded_clash"), "{refused}");
 }
+
+#[derive(Clone, Copy, Data)]
+enum Edit {
+    Rename { name: Str<12> },
+}
+
+#[derive(Clone, Copy, Data)]
+struct Edits {
+    history: [Option<Edit>; 2],
+}
+
+#[test]
+fn seeded_payloads_that_lose_information_in_javascript_are_refused() {
+    let edits = Publication::<Vec<Edits>>::named("edits");
+    let nested = Publication::<[Option<Option<u8>>; 2]>::named("values");
+    for (field, bridge) in [
+        ("edits", Bridge::new(&[]).publication(edits)),
+        ("edits", Bridge::new(&[]).message_out(edits)),
+        ("values", Bridge::new(&[]).message_in(nested)),
+    ] {
+        let err = bridge.render::<MultiMapGame>(7).unwrap_err();
+        assert!(err.contains(field) && err.contains("fix:"), "{err}");
+    }
+}
+
+#[test]
+fn seeded_byte_order_mark_cannot_alias_another_host_name() {
+    let renamed = Publication::<u8>::named("\u{feff}route");
+    for bridge in [
+        Bridge::new(&[]).publication(HUD).publication(renamed),
+        Bridge::new(&[]).message_out(renamed),
+    ] {
+        let err = bridge.render::<MultiMapGame>(7).unwrap_err();
+        assert!(err.contains("fix:"), "{err}");
+    }
+}
