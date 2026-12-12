@@ -344,12 +344,13 @@ mod domain {
             crate::code::Value::Str(s) => Value::str(p.str(s)),
             _ => return None,
         })?;
-        for action in p
+        'writers: for action in p
             .actions
             .iter()
             .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
         {
-            let mut r = exact_plan::bytes::Reader::new(p.code(action.body));
+            let code = p.code(action.body);
+            let mut r = exact_plan::bytes::Reader::new(code);
             let mut last = None;
             while !r.is_empty() {
                 let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
@@ -357,6 +358,16 @@ mod domain {
                     op,
                     Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map
                 ) {
+                    if const { SELECT & crate::DISPLAY_TOGGLE != 0 }
+                        && op == Opcode::JumpIfFalse
+                        && b.expr == expr
+                        && display_slot(b)
+                    {
+                        for value in display_toggle(p, slot, code)? {
+                            add(value)?;
+                        }
+                        continue 'writers;
+                    }
                     return None;
                 }
                 if op == Opcode::StoreSlot && args[0] == u64::from(slot.0) {
@@ -367,7 +378,70 @@ mod domain {
         }
         Some(())
     }
+
+    fn display_slot(b: &BindingsRow) -> bool {
+        b.kind == exact_plan::BindingKind::Style && b.id == crate::vocab::StyleId::Display as u16
+    }
+
+    /// Select the conditional store proof only where a display slot needs it.
+    pub fn display_toggles(p: &Plan) -> u32 {
+        if p.bindings.iter().any(|b| {
+            display_slot(&b)
+                && direct(p.code(b.expr), Opcode::LoadSlot).is_some()
+                && super::closed_values(p, &b, |_| Some(())).is_none()
+                && super::guarded_values::<{ crate::DISPLAY_TOGGLE }>(p, &b, |_| Some(())).is_some()
+        }) {
+            crate::DISPLAY_TOGGLE
+        } else {
+            0
+        }
+    }
+
+    fn display_toggle(p: &Plan, slot: SlotsId, code: &[u8]) -> Option<[Value; 2]> {
+        use Opcode::{Eq, Jump, JumpIfFalse, LoadSlot, StoreSlot, Str};
+        let row = p.slot(slot);
+        // Persisted or host-supplied state can start outside the authored choices.
+        if row.persist
+            || row.late
+            || p.surface == "terminal"
+            || p.locale == Some(slot)
+            || p.format == Some(slot)
+            || p.type_(row.ty).kind != exact_plan::TypeKind::String
+            || p.mutations.iter().any(|m| m.slot == slot)
+        {
+            return None;
+        }
+        // Region arms use a separate table of baked style alternatives.
+        if !p.regions.is_empty()
+            && p.nodes.iter().filter(|n| n.arm.is_some()).any(|n| {
+                n.bindings.iter().any(|id| {
+                    let b = p.binding(id);
+                    display_slot(&b) && direct(p.code(b.expr), LoadSlot) == Some(slot.0)
+                })
+            })
+        {
+            return None;
+        }
+        let (steps, _) = decode(code)?;
+        let [(_, LoadSlot, read), (_, Str, _), (_, Eq, _), (_, JumpIfFalse, other), ref arms @ ..] =
+            steps[..]
+        else {
+            return None;
+        };
+        let [(_, Str, yes), (_, Jump, join), (otherwise, Str, no), (store, StoreSlot, write)] =
+            *arms
+        else {
+            return None;
+        };
+        if read != u64::from(slot.0) || write != read || other != otherwise || join != store {
+            return None;
+        }
+        Some([literal(p, Str, yes)?, literal(p, Str, no)?])
+    }
 }
+
+pub use domain::display_toggles;
+
 pub(crate) fn closed_values(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
