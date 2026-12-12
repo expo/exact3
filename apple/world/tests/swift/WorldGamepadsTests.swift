@@ -20,6 +20,16 @@ private final class World: WorldGamepadHost {
   var taps: [Bool] = []
   var stamps: [TimeInterval] = []
   var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
+
+  func expectOnePerTick(
+    _ input: WorldGamepads, _ states: [[UInt32: Set<UInt8>]], line: UInt = #line
+  ) {
+    for expected in states {
+      slots = 1
+      input.sample()
+      precondition(buttons == expected, line: line)
+    }
+  }
 }
 
 private func world(_ handle: OpaquePointer) -> World {
@@ -207,12 +217,8 @@ struct WorldGamepadsTests {
     a.handlerQueue = queue
     // The earlier press must use the only slot. A release first would
     // let the action go up for one tick and turn a handoff into a jump.
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [0], 1: [0]])
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [], 1: [0]] && world.axes[1]?[0] == 0.5)
+    world.expectOnePerTick(input, [[0: [0], 1: [0]], [0: [], 1: [0]]])
+    precondition(world.axes[1]?[0] == 0.5)
 
     // Both callbacks run on one queue. A sample can see any prefix of
     // that queue, but never the later release alone.
@@ -226,9 +232,7 @@ struct WorldGamepadsTests {
       queue.sync {}
       input.sample()
       precondition(world.buttons == [0: [0], 1: [0]])
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == [0: [0], 1: []])
+      world.expectOnePerTick(input, [[0: [0], 1: []]])
       world.slots = 2
       b.extendedGamepad!.buttonA.setValue(1)
       south.setValue(0)
@@ -279,12 +283,8 @@ struct WorldGamepadsTests {
     // must get the next slot even though the controller never went idle.
     profile.rightShoulder.setValue(1)
     queue.sync {}
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: []])
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [5]] && world.taps.count == 65)
+    world.expectOnePerTick(input, [[0: []], [0: [5]]])
+    precondition(world.taps.count == 65)
   }
 
   @MainActor static func changeDuringSubmission() {
@@ -541,9 +541,7 @@ struct WorldGamepadsTests {
     shared.sync {}
     input.sample()
     precondition(world.buttons == [0: [0], 1: [0]])
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [], 1: [0]])
+    world.expectOnePerTick(input, [[0: [], 1: [0]]])
   }
 
   @MainActor static func delayedHandoff() {
@@ -570,13 +568,11 @@ struct WorldGamepadsTests {
     precondition(world.slots == 1)
     old.resume()
     old.sync {}
-    for expected: [UInt32: Set<UInt8>] in [
-      [0: [0], 1: [0]], [0: [], 1: [0]], [0: [0], 1: [0]], [0: [0], 1: []],
-    ] {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == expected)
-    }
+    world.expectOnePerTick(
+      input,
+      [
+        [0: [0], 1: [0]], [0: [], 1: [0]], [0: [0], 1: [0]], [0: [0], 1: []],
+      ])
   }
 
   @MainActor static func moveDuringInstallation(earlyRelease: Bool) {
@@ -668,13 +664,11 @@ struct WorldGamepadsTests {
     observation.invalidate()
     b.extendedGamepad!.buttonA.setValue(0)
     old.sync {}
-    for expected: [UInt32: Set<UInt8>] in [
-      [1: [0]], [0: [0], 1: [0]], [0: [], 1: [0]], [0: [], 1: []],
-    ] {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == expected)
-    }
+    world.expectOnePerTick(
+      input,
+      [
+        [1: [0]], [0: [0], 1: [0]], [0: [], 1: [0]], [0: [], 1: []],
+      ])
   }
 
   @MainActor static func handoffBeforeMarker(insideSetter: Bool, joinDuringMove: Bool) {
@@ -717,9 +711,7 @@ struct WorldGamepadsTests {
     observation.invalidate()
     if !insideSetter { sample() }
     shared.sync {}
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [0: [], 1: [0]])
+    world.expectOnePerTick(input, [[0: [], 1: [0]]])
   }
 
   enum Join { case queue, afterRelease, beforeRelease }
@@ -768,11 +760,7 @@ struct WorldGamepadsTests {
       beforeRelease
       ? [[0: [0], 1: [0]], [0: [0, 1], 1: [0]], [0: [1], 1: [0]]]
       : [[0: [0], 1: [0]], [0: [0], 1: []]]
-    for expected in states {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == expected)
-    }
+    world.expectOnePerTick(input, states)
     joined?.sample()
   }
 
@@ -808,11 +796,7 @@ struct WorldGamepadsTests {
     right.sync {}
     let states: [[UInt32: Set<UInt8>]] =
       swap ? [[1: [0]], [1: []]] : [[1: [0]], [0: [0], 1: [0]], [0: [0], 1: []]]
-    for expected in states {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == expected)
-    }
+    world.expectOnePerTick(input, states)
   }
 
   @MainActor static func overlappingTap(unchanged: Bool, delayed: Bool, slots: Int) {
@@ -969,13 +953,11 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [1: [0]])
     old.resume()
     old.sync {}
-    for expected: [UInt32: Set<UInt8>] in [
-      [0: [0], 1: [0]], [0: [0], 1: []], [0: [], 1: []],
-    ] {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == expected)
-    }
+    world.expectOnePerTick(
+      input,
+      [
+        [0: [0], 1: [0]], [0: [0], 1: []], [0: [], 1: []],
+      ])
   }
 
   @MainActor static func releaseBetweenMoves() {
@@ -1001,16 +983,10 @@ struct WorldGamepadsTests {
     a.extendedGamepad!.buttonA.setValue(0)
     active.sync {}
     // Only A’s release depends on the press waiting on the middle queue.
-    world.slots = 1
-    input.sample()
-    precondition(world.buttons == [1: []])
+    world.expectOnePerTick(input, [[1: []]])
     middle.resume()
     middle.sync {}
-    for held: Set<UInt8> in [[0], []] {
-      world.slots = 1
-      input.sample()
-      precondition(world.buttons == [0: held, 1: []])
-    }
+    world.expectOnePerTick(input, [[0: [0], 1: []], [0: [], 1: []]])
   }
 
   @MainActor static func idleOuterQueue(repress: Bool) {
