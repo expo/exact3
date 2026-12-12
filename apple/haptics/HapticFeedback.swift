@@ -1,7 +1,7 @@
 import ObjectiveC.runtime
 import UIKit
 
-@MainActor private let feedbackKey = UnsafeRawPointer(bitPattern: 0x6578_6863)!
+@MainActor private let feedbackKey = unsafeBitCast(HapticFeedback.self, to: UnsafeRawPointer.self)
 
 @MainActor
 func updateHapticWindow(_ view: SessionView) {
