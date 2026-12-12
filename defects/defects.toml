@@ -446,10 +446,9 @@ awaited = "Add an outside-process assistive-tree check and a seed that changes i
 id = "outside-process-assistive-tree-android"
 class = "outside-process-assistive-tree"
 platform = "android"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add an outside-process assistive-tree check and a seed that changes its observed result on android."
+unit = "android-assistive-tree-defect"
+seed = "android-outside-process-assistive-tree"
+expect = "covered control remained exposed in outside-process accessibility tree"
 
 [[defect]]
 id = "skipped-android-probes-web-chrome"
