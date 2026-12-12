@@ -348,11 +348,15 @@ admission! {
     // A product holds the row only where its plan has such a guard, and the dynamic
     // loader holds it.
     guards {
+        (Display, Trim),
+        (Display, IsEmpty),
         (Display, Top),
         (TextColor, First),
         (TextColor, Includes),
+        (TextColor, Top),
         (BackgroundColor, First),
         (BackgroundColor, Includes),
+        (BackgroundColor, StartsWith),
         (FontWeight, First),
         (BorderWidthTop, First),
         (BorderWidthRight, First),

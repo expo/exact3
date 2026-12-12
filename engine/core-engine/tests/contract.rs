@@ -233,78 +233,42 @@ fn host_bounded_input_drains_in_order_without_effects() {
 }
 
 #[test]
-fn viewport_zero_minima_distinguish_a_theme_entry_from_a_literal() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("app.forma"),
-        "forma viewport\n\ntheme\n  box.zero: length = 0px\n",
+fn display_empty_guards_reflow_search_and_results_independently() {
+    use exact_engine_api::Event;
+
+    let plan = contract::compile(
+        r#"component App:
+  state query = "   "
+  state items = ["one"]
+  action edit:
+    query = (query == "   " ? "train" : "   ")
+  action refill:
+    items = (items.isEmpty() ? ["one"] : [])
+  view:
+    column:
+      view height=24 display=(query.trim().isEmpty() ? "flex" : "none")
+      view height=40 display=(items.isEmpty() ? "flex" : "none")
+      button "Edit" press=edit
+      button "Refill" press=refill
+"#,
     )
     .unwrap();
-    let source = r#"component App:
-  view:
-    view width="100%" height="100%" min-width="box.zero":
-      view position="absolute" right=0 bottom=0 width=20 height=20
-"#;
-    let build = |src: &str| {
-        let plan = contract::compile_path_source(&dir.path().join("app.contract"), src).unwrap();
-        exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
-    };
-    build(&source.replace("box.zero", "0px")).unwrap();
-    let refusal = build(source).err().unwrap();
-    assert!(
-        refusal.contains("layout.positioned-viewport-geometry"),
-        "{refusal}"
-    );
-}
-
-#[test]
-fn viewport_zero_minima_refuse_a_margin_that_can_move_the_root() {
-    let source = r#"component App:
-  view:
-    view width="100%" height="100%" min-width=0 min-height=0:
-      view height=10 margin-top=8
-      view position="absolute" right=0 bottom=0 width=20 height=20
-"#;
-    let plan = contract::compile(source).unwrap();
-    let refusal = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
-        .err()
-        .unwrap();
-    assert!(
-        refusal.contains("layout.positioned-viewport-geometry"),
-        "{refusal}"
-    );
-}
-
-#[test]
-fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
-    let source = r#"component App:
-  view:
-    view width="100%" height="100%" min-width=0 min-height=0:
-      view position="absolute" right=0 bottom=0 width=20 height=20
-      text "Box"
-"#;
-    let plan = contract::compile(source).unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    let resized = Viewport {
-        width: 481.5,
-        height: 240.25,
-        ..VIEWPORT
-    };
-    for (step, size) in [VIEWPORT, resized, VIEWPORT].into_iter().enumerate() {
-        if step != 0 {
-            assert_eq!(engine.resize(size), Verdict::Accepted);
-        }
-        let (width, height) = (size.width, size.height);
-        let ack = received(&mut engine, &mut scene);
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, y| {
+        let ack = received(engine, &mut scene);
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
         let root = scene.item(scene.tables().roots[0]).unwrap();
-        assert_eq!((root.node.x, root.node.y), (0., 0.));
-        assert_eq!((root.node.width, root.node.height), (width, height));
-        let child = &scene.item(root.children[0]).unwrap().node;
-        assert_eq!((child.x, child.y), (width - 20., height - 20.));
-        assert_eq!((child.width, child.height), (20., 20.));
+        let edit = root.children[2];
+        assert_eq!(scene.item(edit).unwrap().node.y, y);
+        (edit, root.children[3])
+    };
+    let (edit, refill) = check(&mut engine, 24.);
+    for (node, y) in [(edit, 0.), (refill, 40.), (edit, 64.), (refill, 24.)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(check(&mut engine, y), (edit, refill));
     }
 }
 
@@ -389,6 +353,65 @@ fn a_receipt_another_construction_issued_is_refused() {
     assert_eq!(second.refuse(from_first), Verdict::StaleGeneration);
     assert_eq!(second.acknowledge(from_second), Verdict::Accepted);
     assert_eq!(first.acknowledge(from_first), Verdict::Accepted);
+}
+
+#[test]
+fn zero_list_padding_preserves_row_width_and_scroll_extent_in_a_flex_row() {
+    use exact_engine_api::{Cause, Event, ScrollMotion};
+    let plan = contract::compile(
+        r#"component App:
+  state padded = false
+  action toggle:
+    padded = !padded
+  view:
+    row:
+      list listStyle="none" width=120 height=48 box-sizing="border-box" padding-left=(padded ? "4px" : "0%") padding-right=(padded ? "8px" : "0%") overflow-y="auto":
+        for i in range(4) key=i:
+          view height=24
+      button "Toggle" press=toggle
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut exact_core_engine::CoreEngine, x, width| {
+        let ack = received(engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        let list = scene.item(root.children[0]).unwrap();
+        let toggle = scene.item(root.children[1]).unwrap();
+        assert_eq!((list.node.width, toggle.node.x), (120., 120.));
+        assert_eq!(list.children.len(), 4);
+        for &id in list.children.iter() {
+            let row = &scene.item(id).unwrap().node;
+            assert_eq!((row.x, row.width), (x, width));
+        }
+        let end = Event::Scroll {
+            node: list.node.node,
+            motion: ScrollMotion::End,
+            position: None,
+        };
+        assert_eq!(engine.post(end), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let Cause::Event(Event::Scroll {
+            position: Some(pos),
+            ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        assert_eq!((pos.offset, pos.maximum), (48., 48.));
+        toggle.node.node
+    };
+    check(&mut engine, 0., 120.);
+    assert_eq!(engine.resize(sample(237.)), Verdict::Accepted);
+    let node = check(&mut engine, 0., 120.);
+    for (x, width) in [(4., 108.), (0., 120.)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        check(&mut engine, x, width);
+    }
 }
 
 #[test]
@@ -743,5 +766,81 @@ fn native_button_sizing_follows_the_label_from_open() {
         } else {
             assert_eq!((before, after), (64., 64.));
         }
+    }
+}
+
+#[test]
+fn viewport_zero_minima_distinguish_a_theme_entry_from_a_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma viewport\n\ntheme\n  box.zero: length = 0px\n",
+    )
+    .unwrap();
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width="box.zero":
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let build = |src: &str| {
+        let plan = contract::compile_path_source(&dir.path().join("app.contract"), src).unwrap();
+        exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
+    };
+    build(&source.replace("box.zero", "0px")).unwrap();
+    let refusal = build(source).err().unwrap();
+    assert!(
+        refusal.contains("layout.positioned-viewport-geometry"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_margin_that_can_move_the_root() {
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 min-height=0:
+      view height=10 margin-top=8
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let plan = contract::compile(source).unwrap();
+    let refusal = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT))
+        .err()
+        .unwrap();
+    assert!(
+        refusal.contains("layout.positioned-viewport-geometry"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn viewport_zero_minima_keep_an_absolute_child_at_the_resized_corner() {
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 min-height=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+      text "Box"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let resized = Viewport {
+        width: 481.5,
+        height: 240.25,
+        ..VIEWPORT
+    };
+    for (step, size) in [VIEWPORT, resized, VIEWPORT].into_iter().enumerate() {
+        if step != 0 {
+            assert_eq!(engine.resize(size), Verdict::Accepted);
+        }
+        let (width, height) = (size.width, size.height);
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        assert_eq!((root.node.x, root.node.y), (0., 0.));
+        assert_eq!((root.node.width, root.node.height), (width, height));
+        let child = &scene.item(root.children[0]).unwrap().node;
+        assert_eq!((child.x, child.y), (width - 20., height - 20.));
+        assert_eq!((child.width, child.height), (20., 20.));
     }
 }
