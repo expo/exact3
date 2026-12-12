@@ -10,7 +10,11 @@ pub(super) fn write_check_code(
     let _ = writeln!(w, "    /// Walk one code range: every byte is an opcode with well-framed operands, every index operand resolves, and the range ends with `Return`.");
     let _ = writeln!(
         w,
-        "    pub fn check_code(&self, c: Code) -> Result<(), CodeError> {{"
+        "    pub fn check_code(&self, c: Code) -> Result<(), CodeError> {{ self.check_code_admitted::<{{ table_id::ALL_MASK }}>(c) }}"
+    );
+    let _ = writeln!(
+        w,
+        "    fn check_code_admitted<const ADMITTED: u128>(&self, c: Code) -> Result<(), CodeError> {{"
     );
     let _ = writeln!(
         w,
@@ -56,7 +60,8 @@ pub(super) fn write_check_code(
     for name in table_names {
         let _ = writeln!(w, "                    \"{name}\" => self.{name}.len(),");
     }
-    let _ = writeln!(w, "                    _ => 0 }}; if v as usize >= len {{ return Err(CodeError::BadIndex {{ pc, table, index: v }}); }} }}");
+    let _ = writeln!(w, "                    _ => 0 }}; if v as usize >= len {{ return Err(CodeError::BadIndex {{ pc, table, index: v }}); }}");
+    let _ = writeln!(w, "                    if op.requires_pages() && ((ADMITTED & table_id::PAGINATED_MASK) == 0 || self.pagination(ResourcesId(v)).is_none()) {{ return Err(CodeError::BadIndex {{ pc, table: \"resource_pages\", index: v }}); }} }}");
     let _ = writeln!(w, "            }} }}");
     let _ = writeln!(w, "            last = Some(op);");
     let _ = writeln!(w, "        }}");

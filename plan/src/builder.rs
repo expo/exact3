@@ -1304,6 +1304,25 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].each = each;
     }
 
+    /// Declare pagination in resource order. The identity expression has no
+    /// parameters and the continuation receives the page and optional cursor.
+    pub fn resource_pages(
+        &mut self,
+        resource: ResourcesId,
+        cursor_ty: TypesId,
+        query_key_expr: Code,
+        next_expr: Code,
+        max_pages: u32,
+    ) {
+        self.plan.resource_pages.push(ResourcePagesRow {
+            resource,
+            cursor_ty,
+            query_key_expr,
+            next_expr,
+            max_pages,
+        });
+    }
+
     /// Set the trailing request-context count, after installing arguments.
     /// @ref LLP 1027.005 D6 — zero by default; validated against `args.len`.
     pub fn set_resource_context(&mut self, id: ResourcesId, context: u16) {

@@ -78,6 +78,55 @@ fn a_plan_round_trips_and_its_bytes_are_canonical() {
 }
 
 #[test]
+fn paginated_resources_negotiate_and_validate_before_loading() {
+    use exact_plan::{asm::Arg, table_id};
+    let mut builder = PlanBuilder::new(0, 0);
+    let cursor = builder.primitive(TypeKind::String);
+    let page = builder.option(cursor);
+    let pages = builder.list_with_maximum(page, core::num::NonZeroU32::new(3));
+    let mut expr = Asm::new();
+    expr.load_param(0);
+    let param = builder.code(expr);
+    let resource = builder.resource("feed", "fetch", &[param], pages, None);
+    let key = builder.constant(&Value::list(vec![]));
+    let plain = builder.plan().clone();
+    assert_eq!(plain.populated_tables_mask() & table_id::PAGINATED_MASK, 0);
+    let base = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&plain.encode()).unwrap();
+    assert!(base.resource_pages.is_empty());
+    builder.resource_pages(resource, cursor, key, param, 3);
+    let mut more = Asm::new();
+    more.op(Opcode::MoreResource, &[Arg::Idx(resource.0)]);
+    let body = builder.code(more);
+    builder.action("next", &[], &[], body);
+    let plan = builder.finish().unwrap();
+    let bytes = plan.encode();
+    assert_eq!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::RESOURCE_PAGES,
+            table: "resource_pages",
+        })
+    );
+    let decoded =
+        Plan::decode_admitted::<{ table_id::BASE_MASK | table_id::PAGINATED_MASK }>(&bytes)
+            .unwrap();
+    assert_eq!(decoded, plan);
+    let refuse = |mutate: fn(&mut Plan)| {
+        let mut bad = plan.clone();
+        mutate(&mut bad);
+        assert!(Plan::decode(&bad.encode()).is_err(), "accepted {bad:?}");
+    };
+    refuse(|bad| bad.resource_pages[0].max_pages = 0);
+    refuse(|bad| bad.resource_pages[0].max_pages = 4);
+    refuse(|bad| bad.resource_pages[0].cursor_ty = bad.type_(bad.resources[0].ty).elem.unwrap());
+    refuse(|bad| bad.resource_pages[0].query_key_expr.len = 0);
+    refuse(|bad| bad.resource_pages[0].next_expr.len = u32::MAX);
+    refuse(|bad| bad.resource_pages.push(bad.resource_pages[0].clone()));
+    refuse(|bad| bad.resources[0].keep = true);
+    refuse(|bad| bad.resource_pages.clear());
+}
+
+#[test]
 fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order() {
     let plan = |words: [&str; 2], literal: &str| {
         let mut b = PlanBuilder::new(0, 0);

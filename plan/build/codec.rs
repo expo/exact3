@@ -13,6 +13,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut base_mask: u128 = 0;
     let mut comp_mask: u128 = 0;
     let mut frames_mask: u128 = 0;
+    let mut paginated_mask: u128 = 0;
     let mut core_mask: u128 = 0;
     let mut opt_mask: u128 = 0;
     let _ = writeln!(
@@ -52,6 +53,8 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             frames_mask |= bit;
         } else if t.component_extension {
             comp_mask |= bit;
+        } else if t.paginated_extension {
+            paginated_mask |= bit;
         } else {
             base_mask |= bit;
         }
@@ -61,10 +64,14 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             core_mask |= bit;
         }
     }
-    let all_mask = base_mask | comp_mask | frames_mask;
+    let all_mask = base_mask | comp_mask | frames_mask | paginated_mask;
     let _ = writeln!(
         w,
-        "    /// Mask admitting every non-component table (including `list_maxima`).\n    pub const BASE_MASK: u128 = {base_mask:#034x};"
+        "    /// Mask admitting core tables and `list_maxima`.\n    pub const BASE_MASK: u128 = {base_mask:#034x};"
+    );
+    let _ = writeln!(
+        w,
+        "    /// Mask admitting paginated resource tables (LLP 1262).\n    pub const PAGINATED_MASK: u128 = {paginated_mask:#034x};"
     );
     let _ = writeln!(
         w,
@@ -849,7 +856,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
                 Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),
-                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
+                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code_admitted::<ADMITTED>(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
                 Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 _ => String::new(),
@@ -867,6 +874,10 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         );
     }
     let _ = writeln!(w, "        self.validate_base_semantics()?;");
+    let _ = writeln!(
+        w,
+        "        if (ADMITTED & table_id::PAGINATED_MASK) != 0 {{ self.validate_resource_pages()?; }}"
+    );
     let _ = writeln!(
         w,
         "        if (ADMITTED & (table_id::COMPONENT_MASK | table_id::FRAMES_MASK)) != 0 {{ self.validate_components()?; }}"
