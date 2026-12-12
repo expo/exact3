@@ -1,0 +1,292 @@
+//! Check AHAP structure at build time. Core Haptics applies the device's parameter
+//! defaults and clamping to the original bytes at playback.
+use serde::Deserialize;
+
+#[derive(Debug, Default)]
+pub(super) struct Validation {
+    pub(super) audio: bool,
+    pub(super) waveforms: Vec<String>,
+}
+
+// Serde also accepts positional arrays for ordinary structs. AHAP requires dictionaries.
+#[derive(Deserialize)]
+struct Dictionary<T> {
+    #[serde(flatten)]
+    data: T,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Ahap {
+    version: f64,
+    pattern: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all_fields = "PascalCase", deny_unknown_fields)]
+enum Entry {
+    Event(Dictionary<Event>),
+    Parameter {
+        #[serde(flatten)]
+        control: Control,
+        parameter_value: f32,
+    },
+    ParameterCurve {
+        #[serde(flatten)]
+        control: Control,
+        #[serde(rename = "ParameterCurveControlPoints")]
+        points: Vec<Dictionary<Point>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct Event {
+    event_type: String,
+    time: f64,
+    event_duration: Option<f64>,
+    #[serde(default)]
+    event_parameters: Vec<Dictionary<EventParameter>>,
+    event_waveform_path: Option<String>,
+    event_waveform_loop_enabled: Option<bool>,
+    event_waveform_use_volume_envelope: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct EventParameter {
+    #[serde(rename = "ParameterID")]
+    id: String,
+    #[serde(rename = "ParameterValue")]
+    value: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Point {
+    time: f64,
+    parameter_value: f32,
+}
+
+#[derive(Deserialize)]
+struct Control {
+    #[serde(rename = "Time")]
+    time: f64,
+    #[serde(rename = "ParameterID")]
+    id: String,
+}
+
+pub(super) fn validate(bytes: &[u8]) -> Result<Validation, String> {
+    let Dictionary { data: ahap }: Dictionary<Ahap> =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid AHAP JSON: {e}"))?;
+    if ahap.version != 1.0 {
+        return Err("use AHAP Version 1.0".into());
+    }
+    if !ahap
+        .pattern
+        .iter()
+        .any(|entry| matches!(entry, Entry::Event(_)))
+    {
+        return Err("add at least one Event to Pattern".into());
+    }
+    let mut result = Validation::default();
+    for (i, entry) in ahap.pattern.into_iter().enumerate() {
+        let check = match entry {
+            Entry::Event(event) => event.data.validate(&mut result),
+            Entry::Parameter {
+                control,
+                parameter_value,
+            } => control.validate(0.0, parameter_value),
+            Entry::ParameterCurve { control, points } => {
+                if points.is_empty()
+                    || points
+                        .windows(2)
+                        .any(|pair| pair[0].data.time > pair[1].data.time)
+                {
+                    Err("supply ParameterCurveControlPoints in increasing Time order".into())
+                } else {
+                    points
+                        .into_iter()
+                        .try_for_each(|p| control.validate(p.data.time, p.data.parameter_value))
+                }
+            }
+        };
+        check.map_err(|error| format!("Pattern[{i}]: {error}"))?;
+    }
+    Ok(result)
+}
+
+impl Control {
+    fn validate(&self, relative_time: f64, value: f32) -> Result<(), String> {
+        if !matches!(
+            self.id.as_str(),
+            "HapticIntensityControl"
+                | "HapticSharpnessControl"
+                | "HapticAttackTimeControl"
+                | "HapticDecayTimeControl"
+                | "HapticReleaseTimeControl"
+                | "AudioVolumeControl"
+                | "AudioPanControl"
+                | "AudioPitchControl"
+                | "AudioBrightnessControl"
+                | "AudioAttackTimeControl"
+                | "AudioDecayTimeControl"
+                | "AudioReleaseTimeControl"
+        ) {
+            return Err(format!("unknown dynamic ParameterID {:?}", self.id));
+        }
+        if self.time < 0.0 || relative_time < 0.0 || !(self.time + relative_time).is_finite() {
+            return Err(format!("{} needs nonnegative Time", self.id));
+        }
+        if !value.is_finite() {
+            return Err(format!("{} needs a finite ParameterValue", self.id));
+        }
+        Ok(())
+    }
+}
+
+impl Event {
+    fn validate(self, result: &mut Validation) -> Result<(), String> {
+        let kind = self.event_type.as_str();
+        let duration = self.event_duration.unwrap_or(0.0);
+        if self.time < 0.0 || duration < 0.0 || !(self.time + duration).is_finite() {
+            return Err("use nonnegative Time and EventDuration in seconds".into());
+        }
+        let audio = match kind {
+            "HapticContinuous" if duration == 0.0 || duration > 30.0 => {
+                return Err(
+                    "set HapticContinuous EventDuration above 0 and at most 30 seconds".into(),
+                );
+            }
+            "AudioContinuous" if duration == 0.0 => {
+                return Err("set a positive AudioContinuous EventDuration".into());
+            }
+            "HapticTransient" | "HapticContinuous" => false,
+            "AudioContinuous" | "AudioCustom" => true,
+            _ => return Err(format!("unknown EventType {kind:?}, use HapticTransient, HapticContinuous, AudioContinuous or AudioCustom")),
+        };
+        if kind == "AudioCustom" {
+            let path = self
+                .event_waveform_path
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("set EventWaveformPath for AudioCustom")?;
+            if self.event_waveform_loop_enabled == Some(true) && duration == 0.0 {
+                return Err("set a positive EventDuration for looping AudioCustom".into());
+            }
+            result.waveforms.push(path);
+        } else if self.event_waveform_path.is_some()
+            || self.event_waveform_loop_enabled.is_some()
+            || self.event_waveform_use_volume_envelope.is_some()
+        {
+            return Err("use EventWaveform fields only with AudioCustom".into());
+        }
+        for parameter in self.event_parameters {
+            let EventParameter { id, value } = parameter.data;
+            let valid = match id.as_str() {
+                "HapticIntensity" | "HapticSharpness" => !audio,
+                "AudioVolume" | "AudioPan" | "AudioPitch" | "AudioBrightness" => audio,
+                "AttackTime" | "DecayTime" | "ReleaseTime" => true,
+                "Sustained" if value != 0.0 && value != 1.0 => {
+                    return Err("set Sustained to 0 or 1".into());
+                }
+                "Sustained" => true,
+                _ => false,
+            };
+            if !valid || !value.is_finite() {
+                return Err(format!("invalid {kind} event parameter {id} = {value}"));
+            }
+        }
+        result.audio |= audio;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ahap_overlapping_events_and_automation() {
+        let pattern = json!({"Version": 1.0, "Metadata": {}, "Pattern": [
+            {"Event": {"EventType":"HapticTransient", "Time": 0.3}},
+            {"Event": {"EventType":"HapticContinuous", "Time": 0, "EventDuration": 30,
+                "EventParameters":[{"ParameterID":"HapticSharpness","ParameterValue":0.6}]}},
+            {"Parameter":{"Time":0.1, "ParameterID":"HapticSharpnessControl", "ParameterValue":-0.2}},
+            {"ParameterCurve":{"Time":0.2, "ParameterID":"HapticIntensityControl",
+                "ParameterCurveControlPoints":[{"Time":0,"ParameterValue":1},{"Time":1,"ParameterValue":0}]}}
+        ]});
+        let check = |p: &serde_json::Value| validate(p.to_string().as_bytes()).unwrap();
+        assert!(!check(&pattern).audio);
+        let mut mixed = pattern;
+        mixed["Pattern"][0] =
+            json!({"Event":{"EventType":"AudioContinuous","Time":0,"EventDuration":0.2}});
+        assert!(check(&mixed).audio);
+        mixed["Pattern"][0] = json!({"Event":{"EventType":"AudioCustom","Time":0,
+            "EventWaveformPath":"audio/chime.wav","EventWaveformUseVolumeEnvelope":false,
+            "EventWaveformLoopEnabled":false,"EventParameters":[{"ParameterID":"AudioPan","ParameterValue":-1}]}});
+        let result = check(&mixed);
+        assert!(result.audio);
+        assert_eq!(result.waveforms, ["audio/chime.wav"]);
+    }
+
+    #[test]
+    fn seeded_ahap_invalid_patterns() {
+        for (entry, field) in [
+            (json!({"Event":{"Time":0,"EventType":"Tap"}}), "Tap"),
+            (
+                json!({"Event":{"Time":-1,"EventType":"HapticTransient"}}),
+                "Time",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"HapticContinuous","EventDuration":31}}),
+                "EventDuration",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"AudioContinuous"}}),
+                "EventDuration",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"AudioCustom"}}),
+                "EventWaveformPath",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"loop.wav",
+                    "EventWaveformLoopEnabled":true}}),
+                "EventDuration",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"HapticContinuous","EventDuration":1,
+                    "EventParameters":[{"ParameterID":"Sustained","ParameterValue":0.5}]}}),
+                "Sustained",
+            ),
+            (
+                json!({"Event":{"Time":0,"EventType":"HapticTransient","EventParameters":[
+                {"ParameterID":"AudioVolume","ParameterValue":1}]}}),
+                "AudioVolume",
+            ),
+            (
+                json!({"Parameter":{"Time":0,"ParameterID":"HapticIntensity","ParameterValue":1}}),
+                "HapticIntensity",
+            ),
+            (
+                json!({"ParameterCurve":{"Time":0,"ParameterID":"AudioVolumeControl",
+                "ParameterCurveControlPoints":[{"Time":1,"ParameterValue":0},{"Time":0,"ParameterValue":1}]}}),
+                "Time",
+            ),
+        ] {
+            let p = json!({"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"HapticTransient"}},entry]});
+            let error = validate(p.to_string().as_bytes()).unwrap_err();
+            assert!(error.contains(field), "{field} missing from {error}");
+        }
+        for bad in [
+            "{",
+            r#"{"Version":1,"Pattern":[]}"#,
+            r#"{"Version":2,"Pattern":[{"Event":{"Time":0,"EventType":"HapticTransient"}}]}"#,
+            r#"[1,[{"Event":{"Time":0,"EventType":"HapticTransient"}}]]"#,
+            r#"{"Version":1,"Pattern":[{"Event":["HapticTransient",0,null,[],null,null,null]}]}"#,
+            r#"{"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"a","EventWaveformPath":"b"}}]}"#,
+        ] {
+            assert!(validate(bad.as_bytes()).is_err(), "accepted {bad}");
+        }
+    }
+}

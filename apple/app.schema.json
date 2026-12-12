@@ -7,6 +7,14 @@
       "type": "object",
       "x-ios-impact": "native-binary",
       "properties": {
+        "haptics": {
+          "type": "object",
+          "description": "Map a haptic cue such as success or impact-light to an Apple Haptic and Audio Pattern file under haptics/. Paths are relative to the app root.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "launchLink": {
           "type": "boolean",
           "default": true,

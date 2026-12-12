@@ -123,9 +123,11 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod ahap;
 mod auth;
 mod canvas;
 mod delivery;
+pub(crate) mod haptics;
 pub(crate) mod native_views;
 mod sdui;
 mod world;
@@ -270,6 +272,8 @@ fn build_at(
     let manifest = contract::Manifest::read(app_dir)?;
     let launch_link = launch_link(&manifest.json)?;
     let app_worlds = worlds(&manifest.json)?;
+    let haptics = haptics::Patterns::read(app_dir, &manifest.json)
+        .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
     let Options {
         simulator,
         development,
@@ -1283,6 +1287,7 @@ fn build_at(
             app_dir,
             images || canvas || video || !app_fonts.is_empty(),
         )?;
+        haptics.stage(&bundle)?;
         let stacks_file = bundle.join("font-stacks.json");
         if stacks_file.exists() {
             let _ = fs::remove_file(&stacks_file);

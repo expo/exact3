@@ -17,6 +17,15 @@ pub fn admit_ios_plan(
     app_dir: &Path,
     is_origin: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
+    if let Err(message) = contract::Manifest::read(app_dir)
+        .and_then(|manifest| crate::build::haptics::Patterns::read(app_dir, &manifest.json))
+    {
+        return Err(vec![IosAdmissionRefusal {
+            key: Some("apple.haptics".into()),
+            message,
+            guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
+        }]);
+    }
     if is_origin {
         return Ok(());
     }
