@@ -6,7 +6,7 @@ css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495
 css/css-flexbox	235	82	0	153	0	0	7a8115182c31d2d32ec394b812357ae4a06e23fc686a3864b3235dd890fcf8da
 css/css-grid	574	187	0	387	0	0	f02ba323e98495d53754f99d100a310c7b88cfdab1f6b21056786dcdf7694cd5
 css/css-position	4	0	0	4	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-sizing	100	14	0	86	0	0	d4c118bc8311c196d77bdb5c9c4a13a2904b2981e4056189971e665aa93d7156
+css/css-sizing	100	21	0	79	0	0	9826bd41ed0f0fac8771d9b75111fe0fa5d0f817306039569f1fa622a271c134
 css/css-values	10	0	0	10	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
@@ -354,3 +354,10 @@ css/css-sizing/stretch/indefinite-1.html
 css/css-sizing/stretch/indefinite-5.html
 css/css-sizing/stretch/indefinite-6.html
 css/css-sizing/stretch/replaced-stretch-height-001.html
+css/css-sizing/svg-intrinsic-size-001.html
+css/css-sizing/svg-intrinsic-size-002.html
+css/css-sizing/svg-intrinsic-size-003.html
+css/css-sizing/svg-intrinsic-size-004.html
+css/css-sizing/svg-intrinsic-size-009.html
+css/css-sizing/svg-intrinsic-size-010.html
+css/css-sizing/svg-intrinsic-size-011.html

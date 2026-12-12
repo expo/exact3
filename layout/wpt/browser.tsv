@@ -347,3 +347,10 @@ css/css-sizing/stretch/indefinite-1.html	pass	2	1
 css/css-sizing/stretch/indefinite-5.html	pass	2	1
 css/css-sizing/stretch/indefinite-6.html	pass	2	1
 css/css-sizing/stretch/replaced-stretch-height-001.html	pass	1	1
+css/css-sizing/svg-intrinsic-size-001.html	pass	5	1
+css/css-sizing/svg-intrinsic-size-002.html	pass	5	1
+css/css-sizing/svg-intrinsic-size-003.html	pass	5	1
+css/css-sizing/svg-intrinsic-size-004.html	pass	5	1
+css/css-sizing/svg-intrinsic-size-009.html	pass	12	1
+css/css-sizing/svg-intrinsic-size-010.html	pass	12	1
+css/css-sizing/svg-intrinsic-size-011.html	pass	4	1

@@ -78,9 +78,14 @@ refuse lost matches by name, and the ordinary replay names new matches.
   relative sizes and margins. Preformatted blocks preserve whitespace and have
   1 em block margins. The default family on `pre` and `code` is monospace.
   The browser profile uses 16 px proportional and 13 px fixed defaults.
-  Monospace text and line-box metrics are refused. Lists with markers and
-  replaced elements are outside admission.
+  Monospace text, monospace line-box metrics and lists with markers are refused.
   [HTML §15.3.3–15.3.7](https://html.spec.whatwg.org/multipage/rendering.html#flow-content)
+- **Replaced elements.** [The dimension reader](tests/replaced.rs) supplies
+  natural sizes and ratios for supported `img`, `canvas` and `svg` elements.
+  Two positive absolute SVG dimensions supply the ratio ahead of `viewBox`.
+  A `viewBox` alone supplies a ratio with no natural dimensions. The layout
+  solver resolves the used size from the available space and CSS constraints.
+  [SVG 2 §8.12](https://www.w3.org/TR/SVG2/coords.html#IntrinsicSizing)
 - **Attributes.** `id class style title data-*`, `dir=ltr|rtl`, and empty or English
   `lang` are admitted globally. `dir` supplies direction and bidi isolation.
   `html` allows the HTML namespace declaration, `a` allows `href`, and `body` allows
@@ -123,17 +128,26 @@ refuse lost matches by name, and the ordinary replay names new matches.
   discovered outside these forms can enter the census and receive a refusal.
   [HTML §13.2.7](https://html.spec.whatwg.org/multipage/parsing.html#the-end)
 - **Fonts.** Only the pinned regular Ahem face supplies glyphs or line metrics.
-  Text and line-box struts require the Ahem sheet and a checker called after
+  Measured text and line-box struts require the Ahem sheet and a checker called after
   `document.fonts.ready`. Once ready, `ch` uses the pinned face’s zero advance
   (1 em) and `ex` its x-height (0.8 em). A font-size declaration reads its
   parent’s metrics. The other allowed family names may appear where no face
-  metrics are needed; an in-flow inline box, even an empty one, needs them.
+  metrics are needed. A non-replaced in-flow inline box needs them even when empty.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·
   [CSS Font Loading 3 §3.4](https://www.w3.org/TR/css-font-loading-3/#font-face-set-ready)
 
   Anonymous flex and grid items group contiguous text across comments and elements that generate no box. A box,
   including an out-of-flow box, separates runs. Runs made entirely of document
   whitespace are suppressed.
+
+  Direct body text may form anonymous blocks between normal-flow containers
+  of replaced elements. With an unstyled root and body, these lines can shift
+  the containers vertically while leaving their client widths and the replaced
+  elements' local client sizes unchanged. Only those measurements qualify.
+  The converter refuses floats, positioning, generated boxes, style mutations
+  and containers with automatic scrollbars in this case. Both browser documents
+  retain the text and must pass the viewport checks.
+  [CSS 2 §§9.2.1.1 and 9.4.1](https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level)
 - **Forced breaks.** Unstyled `br` between nonempty Ahem text runs emits the
   text engine's forced-break item. The parent is a left-to-right block or
   inline-block with normal white space and only alternating text and breaks

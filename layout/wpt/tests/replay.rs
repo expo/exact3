@@ -153,6 +153,17 @@ mod seeds {
             same("control", control.clone(), "pass"),
             same("one-call", page("", "", pair, "checkLayout('.t')"), "pass"),
             same(
+                "anonymous-line-overflow",
+                simple(
+                    "",
+                    &format!(
+                        r#"{}<div><svg id="t" width="20" height="10" data-expected-client-width="20"></svg></div>"#,
+                        "W".repeat(200)
+                    ),
+                ),
+                "fails",
+            ),
+            same(
                 "two-calls",
                 page(
                     "",

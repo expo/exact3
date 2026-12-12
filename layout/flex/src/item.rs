@@ -386,7 +386,22 @@ impl Item {
             space.ignore_own_bounds[0] = space.ignore_own_bounds[0]
                 || s.min_size[0].is_intrinsic_keyword()
                 || s.max_size[0].is_intrinsic_keyword();
-            QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+            // A ratio-only replaced item needs the available main size to
+            // resolve its content basis (CSS Flexbox 1 §9.2, step 3E).
+            if let Some(width) = c.inner[0].filter(|_| {
+                c.main == 0
+                    && c.definite[0]
+                    && self.base.is_none()
+                    && s.leaf_sizing.is_replaced()
+                    && !s.min_size[0].is_intrinsic_keyword()
+                    && !s.max_size[0].is_intrinsic_keyword()
+            }) {
+                let offer = unit(i64::from(width.raw()) - self.margin_sum(c, 0));
+                space.available[0] = Available::Definite(offer.max(ZERO));
+                QuestionKind::Measure(space)
+            } else {
+                QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+            }
         } else {
             space.ignore_own_size[1] = true;
             QuestionKind::Measure(space)

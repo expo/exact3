@@ -86,6 +86,102 @@ fn seeded_every_selected_target_supplies_an_expectation() {
 }
 
 #[test]
+fn seeded_replaced_client_sizes_between_anonymous_blocks() {
+    let page = r#"Before<div style="width:240px" data-expected-client-width="240"><svg id="t" viewBox="0 0 4 1" data-expected-client-width="240" data-expected-client-height="60"></svg></div>After"#;
+    admit(page, CHECK);
+    for changed in [
+        page.replace("id=\"t\"", "id=\"t\" data-offset-y=\"8\""),
+        page.replace("div style", "div data-expected-client-height=\"60\" style"),
+        page.replace("width:240px", "float:left;width:240px"),
+        page.replace("width:240px", "display:inline-block;width:240px"),
+        page.replace("width:240px", "position:relative;width:240px"),
+        page.replace("width:240px", "height:70px;overflow:auto;width:240px"),
+        page.replace("<svg", "Text<svg"),
+        format!("<body style='width:340px'>{page}"),
+        format!("<body data-expected-client-height='60'>{page}"),
+    ] {
+        refuse(&changed, CHECK, "font");
+    }
+}
+
+#[test]
+fn seeded_svg_dimensions_precede_viewbox_ratio() {
+    for style in ["width:max-content", "height:auto"] {
+        admit(
+            &format!(
+                r#"<div style="width:max-content"><svg id="t" width="60" height="30" viewBox="0 0 4 1" style="display:block;{style}" data-expected-client-width="60" data-expected-client-height="30"></svg></div>"#
+            ),
+            CHECK,
+        );
+    }
+    admit(
+        r#"<div><svg id="t" height="30" viewBox="0 0 4 1" style="display:block;width:max-content" data-expected-client-width="120" data-expected-client-height="30"></svg></div>"#,
+        CHECK,
+    );
+}
+
+#[test]
+fn seeded_svg_flex_base_uses_the_inner_offer() {
+    for (style, width, height) in [
+        ("flex:none", 224, 59),
+        ("flex:0 1 auto", 144, 39),
+        ("flex:0 1 auto;overflow:visible", 224, 59),
+    ] {
+        admit(
+            &format!(
+                r#"<div style="width:240px;display:flex;align-items:flex-start"><svg id="t" viewBox="0 0 4 1" style="margin:5px;border:3px solid;padding:2px;{style}" data-expected-client-width="{width}" data-expected-client-height="{height}"></svg><div style="flex:none;width:80px"></div></div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn seeded_inline_replaced_offer_excludes_margins() {
+    admit(
+        r#"<div style="width:240px;line-height:0"><svg id="t" viewBox="0 0 4 1" style="margin:5px;border:3px solid;padding:2px" data-expected-client-width="224" data-expected-client-height="59"></svg></div>"#,
+        CHECK,
+    );
+}
+
+#[test]
+fn seeded_ratio_only_svg_contribution_and_used_size() {
+    for keyword in ["min-content", "max-content", "fit-content"] {
+        let page = |style: &str, width: i32| {
+            format!(
+                r#"<div style="width:240px;line-height:0"><svg id="t" viewBox="0 0 4 1" style="{style}" data-expected-client-width="{width}" data-expected-client-height="{}"></svg></div>"#,
+                width / 4
+            )
+        };
+        admit(&page(&format!("width:{keyword}"), 240), CHECK);
+        admit(&page(&format!("height:{keyword}"), 240), CHECK);
+        admit(
+            &page(&format!("height:80px;max-height:{keyword}"), 240),
+            CHECK,
+        );
+        admit(
+            &page(
+                &format!("height:20px;min-height:{keyword};max-width:100px"),
+                100,
+            ),
+            CHECK,
+        );
+        admit(
+            &page(&format!("width:400px;max-width:{keyword}"), 400),
+            CHECK,
+        );
+        admit(
+            &page(&format!("width:400px;height:30px;max-width:{keyword}"), 120),
+            CHECK,
+        );
+    }
+    admit(
+        r#"<div style="width:max-content;line-height:0"><svg id="t" viewBox="0 0 4 1" data-expected-client-width="0" data-expected-client-height="0"></svg></div>"#,
+        CHECK,
+    );
+}
+
+#[test]
 fn seeded_titled_style_elements_are_refused() {
     refuse(
         r#"<style title="first">#t{width:20px}</style><style title="second">#t{width:40px}</style><div id="t" data-expected-width="20"></div>"#,
