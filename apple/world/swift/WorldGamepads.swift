@@ -198,18 +198,36 @@ final class WorldGamepads {
   }
 
   struct ButtonLevels {
-    private var awaiting: UInt32 = 0
+    private(set) var awaiting: UInt32 = 0
+    private var unordered: UInt32 = 0
     private(set) var held: UInt32 = 0
 
-    mutating func listen(_ index: UInt8) { awaiting |= 1 << index }
+    mutating func listen(_ index: UInt8) {
+      awaiting |= 1 << index
+      unordered &= ~(1 << index)
+    }
 
-    mutating func update(_ index: UInt8, down: Bool, initial: Bool = false) -> Bool {
+    mutating func beginSample() -> Self {
+      awaiting = unordered
+      return self
+    }
+
+    mutating func update(
+      _ index: UInt8, down: Bool, initial: Bool = false, callback: Bool = false
+    ) -> Bool {
       let bit = UInt32(1) << index
       // Even a release that agrees with the old level supersedes a
       // simultaneous read of the level from before the release.
       if initial && awaiting & bit == 0 { return false }
       awaiting &= ~bit
-      guard down != (held & bit != 0) else { return false }
+      // Press callbacks alternate. A repeated level can mean that a release
+      // overtook its press across queues. Check subsequent changes against
+      // the live button until a sample corrects the imbalance.
+      guard down != (held & bit != 0) else {
+        if callback { unordered |= bit }
+        return false
+      }
+      if !callback { unordered &= ~bit }
       held ^= bit
       return true
     }
@@ -244,7 +262,8 @@ final class WorldGamepads {
     ) {
       clock.lock.withLock {
         if let source, sources[index] !== source { return }
-        guard accepting, at >= activated, buttons.update(index, down: down, initial: initial)
+        guard accepting, at >= activated,
+          buttons.update(index, down: down, initial: initial, callback: source != nil && !initial)
         else { return }
         let stamp = clock.record(max(at, last), on: queue)
         last = stamp.at
@@ -270,7 +289,7 @@ final class WorldGamepads {
       }
     }
 
-    var levels: UInt32 { clock.lock.withLock { buttons.held } }
+    func beginSample() -> ButtonLevels { clock.lock.withLock { buttons.beginSample() } }
 
     func consume() {
       clock.lock.withLock {
@@ -310,13 +329,16 @@ final class WorldGamepads {
     }
 
     func readButtons(_ now: TimeInterval) {
-      let previous = inbox.levels
+      let previous = inbox.beginSample()
       for (i, input) in buttons.enumerated() {
         guard let input else { continue }
         let down = input.isPressed
-        // A callback may be delayed. Poll only after a client takes over.
-        if down == (previous & (1 << i) != 0) || edges?.owns(i) == true { continue }
-        inbox.capture(UInt8(i), down: down, at: now)
+        let bit = UInt32(1) << i
+        if previous.awaiting & bit != 0 {
+          inbox.capture(UInt8(i), down: down, at: now, initial: true)
+        } else if down != (previous.held & bit != 0) && edges?.owns(i) != true {
+          inbox.capture(UInt8(i), down: down, at: now)
+        }
       }
     }
 

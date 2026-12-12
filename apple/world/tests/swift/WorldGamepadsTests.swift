@@ -303,7 +303,7 @@ struct WorldGamepadsTests {
     var levels = WorldGamepads.ButtonLevels()
     levels.listen(0)
     levels.listen(1)
-    precondition(!levels.update(0, down: false))
+    precondition(!levels.update(0, down: false, callback: true))
     precondition(!levels.update(0, down: true, initial: true))
     precondition(levels.update(1, down: true, initial: true) && levels.held == 2)
     levels.listen(0)
@@ -334,7 +334,30 @@ struct WorldGamepadsTests {
     precondition(first.buttons == [0: [0]] && second.buttons == [0: [0]])
   }
 
+  @MainActor static func overtakenTap(restoreQueue: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let new = DispatchQueue(label: "new")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    old.suspend()
+    button.setValue(1)
+    pad.handlerQueue = new
+    button.setValue(0)
+    new.sync {}
+    input.sample()
+    if restoreQueue { pad.handlerQueue = old }
+    old.resume()
+    old.sync {}
+    input.sample()
+    precondition(world.taps == [true, false] && world.buttons == [0: []])
+  }
+
   @MainActor static func main() {
+    overtakenTap(restoreQueue: false)
+    overtakenTap(restoreQueue: true)
     delayedTakeover()
     changeDuringSubmission()
     overflow()
