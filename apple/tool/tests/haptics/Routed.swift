@@ -13,7 +13,7 @@ struct UIApplication {
   var delegate: AnyObject? { Self.current.get() }
 }
 
-final class ScreenController {}
+@MainActor final class ScreenController {}
 final class SessionView: NSObject {
   func syncWindowAuthFence() {}
 }
@@ -114,9 +114,11 @@ private struct Routed {
   static func checkCarriers(_ delegate: AppDelegate) async {
     #if CARRIER
       guard let host = DeliveryHost.attached(to: delegate) else { return }
-      let windows = [
-        WindowDelivery.current()!.makeCarrier()!, WindowDelivery.current()!.makeCarrier()!,
-      ]
+      let windows = [ScreenController(), ScreenController()].compactMap {
+        $0.prepareIbexCarrier() as? IbexCarrierHost
+      }
+      precondition(windows.count == 2 && windows[0] !== windows[1])
+      precondition(windows.allSatisfy { $0.bytecode == Data([1]) })
       for expected in [Data([2]), nil] {
         host.onDemoted?(Data())
         await withCheckedContinuation { continuation in
@@ -125,7 +127,9 @@ private struct Routed {
         precondition(windows.allSatisfy { $0.bytecode == expected })
         host.recovered["hello.plan"] = Data([9])
       }
-      precondition(WindowDelivery.current()!.makeCarrier() == nil)
+      precondition(ScreenController().prepareIbexCarrier() == nil)
+    #else
+      precondition(ScreenController().prepareIbexCarrier() == nil)
     #endif
   }
 }

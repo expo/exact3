@@ -10,7 +10,7 @@ fn routed_haptic_update_selects_one_release_for_every_window() {
     let source = temp.path().join("Launch.swift");
     let header = temp.path().join("App.h");
     let bin = temp.path().join("Launch");
-    // The one-byte plans carry the cue kind. Expose it through the opaque app handle.
+    // Each release is represented by its cue byte. The app handle exposes the selected byte.
     std::fs::write(
         &header,
         r#"#include <stdint.h>
@@ -37,11 +37,12 @@ static inline void exact_app_destroy(void *app) {}
         emit_app_hooks(&mut hooks, true, ibex_carrier);
         assert!(links.contains(&hooks));
         assert!(!links.contains("DeliveryHost.transfer(from: screen"));
-        assert_eq!(
-            links.contains("WindowDelivery.current()?.makeCarrier()"),
-            ibex_carrier
-        );
-        std::fs::write(&source, format!("{fixture}\n{hooks}")).unwrap();
+        let prepare = links
+            .lines()
+            .find(|line| line.contains("func prepareIbexCarrier("))
+            .unwrap();
+        let screen = format!("extension ScreenController {{\n{prepare}\n}}");
+        std::fs::write(&source, format!("{fixture}\n{hooks}\n{screen}")).unwrap();
         let mut build = Command::new("xcrun");
         build.args(["swiftc", "-parse-as-library", "-warnings-as-errors"]);
         build.arg("-import-objc-header").arg(&header);
