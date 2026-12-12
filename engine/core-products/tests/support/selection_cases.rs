@@ -69,6 +69,12 @@ component App:
     ("style-value", "component App\n  view\n    view background-color=\"blue\"\n", "blue", "red"),
     ("body", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a.toUpperCase()\n", "toUpperCase", "toLowerCase"),
     (
+        "display-prefix-suffix",
+        include_str!("../../../core-plan/tests/fixtures/display-prefix-suffix.contract"),
+        "startsWith",
+        "endsWith",
+    ),
+    (
         "display-includes",
         r#"component App:
   state filter = "friends"
