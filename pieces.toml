@@ -642,6 +642,7 @@ grow = [
   [1260, "Add explicit native_button_sizing LayoutKind::Button caption policy, multi-layer/inset EXSH Table::BoxShadow & Table::FormControl/Shortcut/ContextMenu projection, ControlKind-typed control dispatch, SELECT-gated HOST_COMMANDS (setScheme/focus/blur), grid-column/grid-row & 6 SVG paint admissions, fixed AccentColor role overrides, listStyle=inset-grouped Web metric resolution, Lean virtual_frame math, and file-cap splits across engine/core-{layout,plan,link,engine} (LLP 1258.001, LLP 1258.003)."],
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
+  [62, "Evaluate page status reads in baked plans and static style snapshots (LLP 1262)."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
 ]

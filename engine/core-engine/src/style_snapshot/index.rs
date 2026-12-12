@@ -290,6 +290,11 @@ fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [
             | Opcode::FailedResource
             | Opcode::FailureResource
             | Opcode::CurrentResource
+            | Opcode::HasMoreResource
+            | Opcode::CappedResource
+            | Opcode::PendingMoreResource
+            | Opcode::FailedMoreResource
+            | Opcode::FailureMoreResource
             | Opcode::PendingMutation
             | Opcode::FailedMutation
             | Opcode::FailureMutation

@@ -216,6 +216,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => out.push(Ref::Resource(x)),
                 _ => {}
             }
@@ -244,6 +249,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => self.resources.get(x).copied().unwrap_or(false),
                 _ => false,
             }
@@ -292,7 +302,12 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                     }
                     statement = false;
                 }
-                Opcode::Send | Opcode::Command | Opcode::Refresh | Opcode::Pop => statement = false,
+                Opcode::Send
+                | Opcode::Command
+                | Opcode::Refresh
+                | Opcode::MoreResource
+                | Opcode::RetryResource
+                | Opcode::Pop => statement = false,
                 _ => statement |= dated.load(i),
             }
         }

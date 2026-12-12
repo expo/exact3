@@ -334,6 +334,11 @@ impl Scope for BakeScope<'_> {
     fn resource(&mut self, index: u32, part: ResourcePart, _pc: usize) -> Result<Value, Trap> {
         let i = index as usize;
         match part {
+            ResourcePart::FailureMore => Ok(Value::NONE),
+            ResourcePart::HasMore
+            | ResourcePart::PendingMore
+            | ResourcePart::FailedMore
+            | ResourcePart::Capped => Ok(Value::Bool(false)),
             ResourcePart::Value => Ok(self
                 .state
                 .resources
@@ -1133,6 +1138,11 @@ fn resource_reads_store_dep(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if reads_store.get(r).copied().unwrap_or(false) {
@@ -1168,6 +1178,11 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::CurrentResource
+                | Opcode::HasMoreResource
+                | Opcode::CappedResource
+                | Opcode::PendingMoreResource
+                | Opcode::FailedMoreResource
+                | Opcode::FailureMoreResource
                 | Opcode::FailureResource => {
                     let r = inst.args[0] as usize;
                     if r < settled.len() && !settled[r] {
@@ -1191,6 +1206,31 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
 mod tests {
     use super::*;
     use exact_kernel_style::PropId;
+
+    #[test]
+    fn page_demand_ends_the_clock_dependent_statement() {
+        let source = r#"type Time = { epochAtZero: number, seed: number, utcOffset: number }
+component App:
+  state count = 0
+  resource time = exactTime() as shape Time
+  resource feed = read(time.seed, cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  resource label = formatCount(count) as shape string
+  action advance:
+    if hasMore(feed):
+      more feed
+    count = 1
+  view:
+    text label
+"#;
+        for command in ["more feed", "retry feed"] {
+            let plan = crate::compile(&source.replace("more feed", command)).unwrap();
+            assert_eq!(resources_reading_clock(&plan, &[]), [false, true, false]);
+        }
+    }
 
     struct NoData;
     impl DataSource for NoData {

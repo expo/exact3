@@ -54,10 +54,12 @@ fn baking_leaves_page_zero_for_launch() {
   view:
     text feed.length.toString()
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
-    let feed = plan.resource(plan.resource_pages[0].resource);
-    assert_eq!(feed.initial.len, 0);
-    assert_eq!(feed.initial_args.len, 0);
+    for input in [source, FEED] {
+        let plan = contract::bake(contract::compile(input).unwrap(), ()).unwrap();
+        let feed = plan.resource(plan.resource_pages[0].resource);
+        assert_eq!(feed.initial.len, 0);
+        assert_eq!(feed.initial_args.len, 0);
+    }
 }
 
 #[test]
