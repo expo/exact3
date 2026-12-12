@@ -288,12 +288,13 @@ impl Selected {
     pub(super) fn select_haptic_commands(
         &mut self,
         plan: &exact_plan::Plan,
-        worker: bool,
-        resident: bool,
+        hooks: &swift_hooks::SwiftHooks,
     ) -> bool {
-        let needed =
-            exact_core_plan::haptic_commands_required(plan) || self.is_dynamic_core() || resident;
-        self.worker_haptics = worker && needed;
+        let needed = exact_core_plan::haptic_commands_required(plan)
+            || self.is_dynamic_core()
+            || hooks.resident
+            || hooks.delivery != swift_hooks::DeliveryHooks::None;
+        self.worker_haptics = hooks.worker_engine && needed;
         needed
     }
 

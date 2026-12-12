@@ -251,7 +251,11 @@ mod tests {
 
     #[test]
     fn worker_haptic_mailbox_follows_the_selected_actions() {
-        use super::super::{core_product, BuildAction, Options};
+        use super::super::{
+            core_product,
+            swift_hooks::{DeliveryHooks, SwiftHooks},
+            BuildAction, Options,
+        };
         let out = tempfile::tempdir().unwrap();
         let options = Options {
             simulator: true,
@@ -262,15 +266,18 @@ mod tests {
             core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
         let active = contract::compile(PLAY).unwrap();
         let silent = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-        for (plan, worker, commands) in [
-            (&active, true, true),
-            (&silent, true, false),
-            (&active, false, true),
+        for (plan, worker, delivery, commands) in [
+            (&active, true, DeliveryHooks::None, true),
+            (&silent, true, DeliveryHooks::None, false),
+            (&silent, true, DeliveryHooks::View, true),
+            (&active, false, DeliveryHooks::None, true),
         ] {
-            assert_eq!(
-                product.select_haptic_commands(plan, worker, false),
-                commands
-            );
+            let hooks = SwiftHooks {
+                worker_engine: worker,
+                delivery,
+                ..Default::default()
+            };
+            assert_eq!(product.select_haptic_commands(plan, &hooks), commands);
             for piece in ["shown", "inputs"] {
                 let (_, args) =
                     core_product::command(out.path(), options, ("rust", piece), &product).unwrap();
@@ -279,6 +286,15 @@ mod tests {
                     commands && worker
                 );
             }
+        }
+        let mut ordinary = core_product::Selected::of(&BuildAction::Link);
+        let delivery = SwiftHooks {
+            delivery: DeliveryHooks::View,
+            ..Default::default()
+        };
+        assert!(!ordinary.select_haptic_commands(&silent, &SwiftHooks::default()));
+        for plan in [&silent, &active] {
+            assert!(ordinary.select_haptic_commands(plan, &delivery));
         }
     }
 

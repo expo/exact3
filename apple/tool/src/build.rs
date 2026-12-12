@@ -919,7 +919,6 @@ fn build_at(
             && !scene_admission
             && dialogs.is_none()
             && selected_inputs.is_some();
-        let haptic_commands = own.select_haptic_commands(&plan, worker_engine, resident.is_some());
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
@@ -1256,6 +1255,7 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         haptics.link(
             haptic_commands.then_some(prefix),
