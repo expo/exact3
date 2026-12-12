@@ -645,6 +645,7 @@ grow = [
   [21, "Re-admit timers.frame and completion.timers.frame in engine/core-plan and test every(frame) + after(100) boundary parity against Lean (LLP 1258.003 D3)."],
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
+  [2, "Preserve or clear a staged landing when a refresh or reset settles with it (LLP 1262)."],
   [1376, "Link paginated demand, cancellation, failure state and append-only keyed updates (LLP 1262)."],
   [85, "Read projected page counts from the staged resource cell in root bindings and settled derives (LLP 1262)."],
   [5, "Distinguish signed zero in page identity when it changes a request argument (LLP 1262)."],

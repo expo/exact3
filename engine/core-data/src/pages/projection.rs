@@ -52,6 +52,7 @@ impl View {
 
 /// A draft carries the new cumulative extent. Neither a refused turn nor an
 /// unanswered request changes the extent used to validate the next page.
+#[derive(Clone)]
 pub struct Costs {
     size: ValueSize,
     lengths: Items,
@@ -217,7 +218,7 @@ pub(crate) fn read(
 
 /// Only a page chain remembers prefix charges. An item-local key has the
 /// same cost in every occurrence of its region in this generation.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct KeyCharges(RefCell<BTreeMap<u32, usize>>);
 
 impl KeyCharges {

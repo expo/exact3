@@ -62,6 +62,7 @@ struct Request {
 
 /// Only the new page travels with a settlement. No committed page is copied
 /// unless a reader actually requests the aggregate.
+#[derive(Clone)]
 enum Delta {
     Keep,
     Clear,
@@ -240,10 +241,12 @@ impl Pages {
         } else {
             current.clone()
         };
-        let delta = if reset && !self.chunks.is_empty() {
+        // A simultaneous reply is already visible to this turn's readers.
+        // A reset must clear it, and a refresh must retain it.
+        let delta = if reset && (!self.chunks.is_empty() || current.committed.is_some()) {
             Delta::Clear
         } else {
-            Delta::Keep
+            prior.map_or(Delta::Keep, |change| change.delta.clone())
         };
         let retry = matches!(demand, Demand::Retry | Demand::MoreOrRetry)
             && (state.head_failure.is_some() || state.tail_failure.is_some());

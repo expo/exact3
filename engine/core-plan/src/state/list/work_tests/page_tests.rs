@@ -153,6 +153,45 @@ fn page_counts_follow_the_selected_list_and_clear_with_the_query() {
     assert!(s.target("row-0").is_none());
     s.action(ActionsId(2), &[]).unwrap();
     assert_eq!(count(&s), "0 0 3");
+
+    // The gate closure and the first answer settle in the same turn.
+    let mut s = boot_feed(&p);
+    s.set_slots_direct(&[(exact_plan::SlotsId(0), Value::Bool(false))]);
+    deliver(&mut s, 0..1, 1);
+    assert_eq!(s.list(s.target("list").unwrap()).unwrap().len(), 0);
+    assert_eq!(count(&s), "0 0 3");
+}
+
+#[test]
+fn a_refresh_due_on_the_first_answer_keeps_that_page_visible() {
+    let source = FEED
+        .replace(
+            "  derive rows",
+            "  mutation saved as shape number refreshes feed\n  derive rows",
+        )
+        .replace(
+            "  view:",
+            "  action save:\n    send saved = write()\n  view:",
+        );
+    let p = contract::compile(&source).unwrap();
+    let mut s = boot_feed(&p);
+    let page = s.take_calls().pop().unwrap();
+    s.action(ActionsId(2), &[]).unwrap();
+    let send = s.take_calls().pop().unwrap();
+    // Defer the failed mutation's refresh until the feed reply settles.
+    s.core.limits().outcome_records = s.core.outcomes().len() + 1;
+    assert!(s
+        .settle_reply(send.capability, Ok(Value::Number(1.)), |_, _| Err(
+            CoreFault::InvalidPlan
+        ))
+        .is_err());
+    s.core.limits().outcome_records = usize::MAX;
+    let value = Value::record(vec![numbers(0..2), Value::NONE]);
+    s.settle_work(page.capability, Some(value)).unwrap();
+    assert_eq!(s.take_calls().len(), 1);
+    assert_eq!(count(&s), "2");
+    assert_eq!(s.list(s.target("list").unwrap()).unwrap().len(), 2);
+    assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(0..2)));
 }
 
 #[test]
