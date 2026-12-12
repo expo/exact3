@@ -115,7 +115,7 @@ pub const DYNAMIC: Links = Links {
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(exact_core_plan::NAMED_STYLES),
         metric: Some(style::metric),
-        baked: Some(exact_core_plan::baked::prepare_guarded),
+        baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
         paint: Some(&BOUND_PAINT),
         parse: style::parse,
         bind: Some(exact_core_plan::bind_painted_style),
@@ -167,7 +167,7 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(exact_core_plan::NAMED_STYLES),
         metric: Some(style::metric_literal_colours),
-        baked: Some(exact_core_plan::baked::prepare_guarded),
+        baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
         paint: Some(&BOUND_PAINT),
         parse: style::parse_literal_colours,
         bind: Some(exact_core_plan::bind_painted_style),
@@ -222,7 +222,7 @@ pub const fn dynamic(column: StyleColumn) -> Links {
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
             metric: Some(style::metric),
-            baked: Some(exact_core_plan::baked::prepare_guarded),
+            baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
             paint: Some(&BOUND_PAINT),
             parse: parse_in::<COLUMN>,
             bind: Some(exact_core_plan::bind_painted_style),
@@ -258,7 +258,7 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
             metric: Some(style::metric),
-            baked: Some(exact_core_plan::baked::prepare_guarded),
+            baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
             paint: Some(&IMAGE_PAINT),
             parse: parse_in::<COLUMN>,
             bind: Some(exact_core_plan::bind_painted_style),
@@ -296,7 +296,7 @@ const TERMINAL_STYLES: StyleUnit = StyleUnit {
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core_plan::NAMED_STYLES),
     metric: Some(style::metric),
-    baked: Some(exact_core_plan::baked::prepare_guarded),
+    baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&BOUND_PAINT),
     parse: parse_in::<5>,
     bind: Some(exact_core_plan::bind_painted_style),
@@ -1337,11 +1337,19 @@ fn style_entries(
         }
         out.push_str("        _ => None, } })");
     }
-    out.push_str(match (baked, guarded) {
-        (true, true) => ", baked: Some(exact_core_plan::baked::prepare_guarded)",
-        (true, false) => ", baked: Some(exact_core_plan::baked::prepare)",
-        (false, _) => ", baked: None",
-    });
+    if !baked {
+        out.push_str(", baked: None");
+    } else if selected_display {
+        write!(
+            out,
+            ", baked: Some(exact_core_plan::baked::prepare_with::<{choices}>)"
+        )
+        .unwrap();
+    } else if guarded {
+        out.push_str(", baked: Some(exact_core_plan::baked::prepare_guarded)");
+    } else {
+        out.push_str(", baked: Some(exact_core_plan::baked::prepare)");
+    }
     let paint_guards = if guarded && bound_paint {
         exact_core_plan::GUARD_CALLS
     } else {

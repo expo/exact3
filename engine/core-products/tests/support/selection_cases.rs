@@ -65,18 +65,23 @@ component App:
         r#"component App:
   state shown = true
   state wide = false
+  state panel = "flex"
+  action flip:
+    panel = (panel == "flex" ? "none" : "flex")
   action toggle:
     wide = !wide
   view:
     view:
       if shown:
         view height=2
+      view display=panel height=24
       view:
         view display="grid" width=100 grid-template-columns=(wide ? "1fr 1fr" : "1fr"):
           view height=4
           view height=4
       if shown:
         view height=2
+      button "Flip" press=flip testId="flip"
       button "Move" press=toggle testId="apply"
 "#,
         "!wide",
