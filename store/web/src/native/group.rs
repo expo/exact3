@@ -151,44 +151,42 @@ impl Group {
 }
 
 // At a unit boundary only the start of a frame can begin with a tag.
-fn part(at: &mut usize, count: usize, first: bool) -> (usize, usize) {
-    let pad = if !first && at.is_multiple_of(UNIT) {
-        8
-    } else {
-        0
-    };
+fn part(at: &mut usize, count: usize, start: usize) -> (usize, usize) {
+    let pad = 8 * usize::from(*at != start && at.is_multiple_of(UNIT));
     *at += pad;
     let size = count.min(UNIT - *at % UNIT);
     *at += size;
     (pad, size)
 }
-fn frame(ids: &Ids, tag: &[u8; 8], origin: u64, logical: u64, data: &[u8], at: u64) -> Vec<u8> {
-    let mut header = tag.to_vec();
-    header.extend(ids.store.to_le_bytes());
-    header.extend(ids.file.to_le_bytes());
-    header.extend(ids.session.to_le_bytes());
-    header.extend(origin.to_le_bytes());
-    header.extend(logical.to_le_bytes());
-    header.extend((data.len() as u32).to_le_bytes());
-    header.extend(crc32(&[&header, data]).to_le_bytes());
-    let mut out = Vec::with_capacity(header.len() + data.len());
-    let mut pos = at as usize;
-    for mut bytes in [&header[..], data] {
-        while !bytes.is_empty() {
-            let (pad, size) = part(&mut pos, bytes.len(), out.is_empty());
-            out.resize(out.len() + pad, 0);
-            out.extend(&bytes[..size]);
-            bytes = &bytes[size..];
-        }
-    }
-    out
-}
 
 impl Group {
+    fn frame(&self, out: &mut Vec<u8>, tag: &[u8; 8], logical: u64, data: &[u8]) {
+        let mut header = [0; FRAME];
+        header[..8].copy_from_slice(tag);
+        header[8..24].copy_from_slice(&self.ids.store.to_le_bytes());
+        header[24..32].copy_from_slice(&self.ids.file.to_le_bytes());
+        header[32..40].copy_from_slice(&self.ids.session.to_le_bytes());
+        header[40..48].copy_from_slice(&self.start.to_le_bytes());
+        header[48..56].copy_from_slice(&logical.to_le_bytes());
+        header[56..60].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        let sum = crc32(&[&header[..60], data]);
+        header[60..].copy_from_slice(&sum.to_le_bytes());
+        let start = self.end as usize + out.len();
+        let mut pos = start;
+        for mut bytes in [&header[..], data] {
+            while !bytes.is_empty() {
+                let (pad, size) = part(&mut pos, bytes.len(), start);
+                out.resize(out.len() + pad, 0);
+                out.extend_from_slice(&bytes[..size]);
+                bytes = &bytes[size..];
+            }
+        }
+    }
     pub fn append(&mut self, logical: u64, data: &[u8]) -> (u64, Vec<u8>) {
         let at = self.end;
         let tag = if self.start == at { FIRST } else { MORE };
-        let bytes = frame(&self.ids, tag, self.start, logical, data, at);
+        let mut bytes = Vec::with_capacity(crate::log::framed_length(at, FRAME + data.len()));
+        self.frame(&mut bytes, tag, logical, data);
         self.charge(bytes.len(), Some(&bytes));
         (at, bytes)
     }
@@ -215,19 +213,12 @@ impl Group {
         data.resize(HOST, 0);
         data[8..16].copy_from_slice(&primary.to_le_bytes());
         data[BEFORE..BEFORE + 8].copy_from_slice(&(primary - self.start).to_le_bytes());
-        let one = frame(&self.ids, tag, self.start, HOST_OFFSET, &data, primary);
+        let pad = (primary - at) as usize;
+        let mut bytes = Vec::with_capacity(pad + 2 * UNIT);
+        bytes.resize(pad, 0);
+        self.frame(&mut bytes, tag, HOST_OFFSET, &data);
         data[COPY] = 1;
-        let copy = frame(
-            &self.ids,
-            tag,
-            self.start,
-            HOST_OFFSET,
-            &data,
-            primary + UNIT as u64,
-        );
-        let mut bytes = vec![0; (primary - at) as usize];
-        bytes.extend(&one);
-        bytes.extend(&copy);
+        self.frame(&mut bytes, tag, HOST_OFFSET, &data);
         self.charge(bytes.len(), None);
         (at, bytes, primary)
     }
@@ -270,10 +261,10 @@ impl Group {
             return None;
         }
         let at = self.end;
-        let one = frame(&self.ids, FLOOR, at, logical, &[], at);
-        let mut bytes = one.clone();
+        let mut bytes = Vec::with_capacity(UNIT + FRAME);
+        self.frame(&mut bytes, FLOOR, logical, &[]);
         bytes.resize(UNIT, 0);
-        bytes.extend(one);
+        bytes.extend_from_within(..FRAME);
         self.start = at + 2 * UNIT as u64;
         self.end = self.start;
         (self.owes, self.since) = (false, false);
@@ -401,7 +392,7 @@ fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
     let mut take = |mut out: &mut [u8]| {
         while !out.is_empty() {
             let old = pos;
-            let (pad, size) = part(&mut pos, out.len(), old == start);
+            let (pad, size) = part(&mut pos, out.len(), start);
             if b.get(old..old + pad)?.iter().any(|&x| x != 0) {
                 return None;
             }

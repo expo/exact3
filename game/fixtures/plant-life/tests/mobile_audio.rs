@@ -52,6 +52,15 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
             .expect("frame");
     }
 
+    fn post(world: &mut exact_game_hosted::HostedWorld, frame: u64, text: &str) {
+        world
+            .admit(Input::Post {
+                at: HostTime(frame * PERIOD_NS),
+                text,
+            })
+            .expect(text);
+    }
+
     let mut frame = Frame {
         commands: Vec::new(),
         bytes: Vec::new(),
@@ -59,19 +68,9 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
 
     // Boot frame + plant ("act") + water ("water") on the starting garden plot.
     step(&mut world, &mut frame, 0);
-    world
-        .admit(Input::Post {
-            at: HostTime(PERIOD_NS),
-            text: "act",
-        })
-        .expect("post act");
+    post(&mut world, 1, "act");
     step(&mut world, &mut frame, 1);
-    world
-        .admit(Input::Post {
-            at: HostTime(2 * PERIOD_NS),
-            text: "water",
-        })
-        .expect("post water");
+    post(&mut world, 2, "water");
     for i in 2..8u64 {
         step(&mut world, &mut frame, i);
     }
@@ -118,12 +117,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     audio.configure(44_100).expect("reconfigure 44.1 kHz");
     assert_eq!(audio.active_sample_rate(), 44_100);
 
-    world
-        .admit(Input::Post {
-            at: HostTime(9 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill");
+    post(&mut world, 9, "refill");
     for i in 8..14u64 {
         step(&mut world, &mut frame, i);
     }
@@ -147,12 +141,9 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     audio
         .configure(44_100)
         .expect("same-rate reconnect 44.1 kHz");
-    world
-        .admit(Input::Post {
-            at: HostTime(15 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill after reconnect");
+    // The can is full. Ripen the carrot and pick it for a fresh one-shot.
+    post(&mut world, 14, "away 30");
+    post(&mut world, 15, "act");
     for i in 14..20u64 {
         step(&mut world, &mut frame, i);
     }
@@ -182,12 +173,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
             0
         );
     }
-    world
-        .admit(Input::Post {
-            at: HostTime(61 * PERIOD_NS),
-            text: "refill",
-        })
-        .expect("post refill after ring overflow");
+    post(&mut world, 61, "sell_all");
     for i in 60..66u64 {
         step(&mut world, &mut frame, i);
     }
