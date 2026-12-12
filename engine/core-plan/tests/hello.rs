@@ -637,6 +637,29 @@ fn grid_column_choices_require_every_template() {
 }
 
 #[test]
+fn grid_column_choices_require_a_boolean_guard() {
+    use exact_plan::Opcode;
+    let mut plan = compile(include_str!("fixtures/grid-columns.contract"));
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            exact_core_plan::grid_templates::<true>(&plan, b).count() == 2
+                && plan.code(b.expr)[0] == Opcode::LoadSlot as u8
+        })
+        .unwrap();
+    let start = binding.expr.offset as usize;
+    plan.code.to_mut()[start] = Opcode::LoadDerive as u8;
+    let wire = Plan::decode(&plan.encode()).unwrap();
+    let missing = admit(&wire).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn grid_column_choices_check_the_derive_type() {
     let plan = compile(include_str!("fixtures/grid-columns.contract"));
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
@@ -671,7 +694,6 @@ component Tracks(columns: string, custom: bool, wide: bool):
       text (custom ? columns : (wide ? "1fr" : "2fr"))
 "#,
     );
-    // The caller supplies 3fr even though the prop body repeats a known result.
     let grid = plan
         .bindings
         .iter()
@@ -683,8 +705,14 @@ component Tracks(columns: string, custom: bool, wide: bool):
         .find(|b| b.kind == BindingKind::Prop)
         .unwrap()
         .expr;
-    assert!(plan.derives[0].unsettled);
-    plan.derives[0].body = plan.bindings.get(grid).unwrap().expr;
+    // Make the prop body repeat a known template even though the caller supplies 3fr.
+    let columns = plan
+        .derives
+        .iter()
+        .position(|row| plan.str(row.name).ends_with("::columns"))
+        .unwrap();
+    assert!(plan.derives[columns].unsettled);
+    plan.derives[columns].body = plan.bindings.get(grid).unwrap().expr;
     plan.bindings.to_mut()[grid].expr = nested;
     let wire = Plan::decode(&plan.encode()).unwrap();
     let missing = admit(&wire).unwrap().missing;

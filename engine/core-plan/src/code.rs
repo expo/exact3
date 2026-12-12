@@ -369,8 +369,8 @@ mod domain {
     }
 }
 
-/// Admission checks the guard and prepares every value with `guarded_values`.
-/// The driver also needs the two result offsets, excluding strings in the guard.
+/// Both literal arms of a slot test in the binding or its settled derive,
+/// with their string offsets. Admission prepares the arms with `guarded_values`.
 pub(crate) fn string_choice<'a>(
     p: &'a exact_plan::Plan,
     b: &exact_plan::BindingsRow,
@@ -384,20 +384,20 @@ pub(crate) fn string_choice<'a>(
         None => (b.expr, None),
     };
     let (steps, ret) = domain::decode(p.code(expr))?;
-    let [guard @ .., (decision, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
+    let [guard @ .., (_, Opcode::JumpIfFalse, target), (yes, Opcode::Str, left), (_, Opcode::Jump, end), (no, Opcode::Str, right)] =
         steps.as_slice()
     else {
         return None;
     };
-    // An outer arm could bypass this decision with a caller-supplied value.
-    let bypass = guard.iter().any(|&(_, op, arg)| match op {
-        Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter => {
-            arg > *decision
+    // A branch inside the guard could bypass these arms with a component prop.
+    let (slot, kind) = match guard {
+        [(_, Opcode::LoadSlot, slot)] => (slot, exact_plan::TypeKind::Bool),
+        [(_, Opcode::LoadSlot, slot), (_, Opcode::Str, _), (_, Opcode::Eq | Opcode::Ne, _)] => {
+            (slot, exact_plan::TypeKind::String)
         }
-        Opcode::Return => true,
-        _ => false,
-    });
-    if guard.is_empty() || bypass || target != no || *end != ret {
+        _ => return None,
+    };
+    if target != no || *end != ret || p.type_(p.slots.get(*slot as usize)?.ty).kind != kind {
         return None;
     }
     let literal = |pc: u64, id: u64| {
