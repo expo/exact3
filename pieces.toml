@@ -146,6 +146,7 @@ grow = [
   [1027, "Implement pay-for-use Web <video>/<audio> playback and gallery transition controller (web/src/media.{rs,js}, UrlSink::MediaSrc, media events, asset hashing) and Web app-owned native views & modules (modules/web/index.js bundling, NativeProps lowering, mountView/unmountView, load/message events) at +0 B on apps/hello (LLP 1042, LLP 1024)."],
   [23, "Deliver element-local wheel records and apply a wheel action's cancellation during native dispatch after its turn commits."],
   [8, "Keep the focused element local when specializing the cold patch cursor."],
+  [10, "Deliver image errors without linking the playback runtime."],
 ]
 
 [[piece]]
@@ -405,6 +406,7 @@ grow = [
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
   [5, "Call a launch-observation foreground hook from the only sceneWillEnterForeground, with an empty Links.swift stub when launch marks are off, so launch-mark builds compile."],
   [-25, "Use the standard control table for rendered world gamepads (LLP 1226.002 D3)."],
+  [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
 ]
 
 [[piece]]
