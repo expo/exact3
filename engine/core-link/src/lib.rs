@@ -35,7 +35,8 @@ pub use tier2::{
     Tier2Promotion,
 };
 
-const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | exact_core_plan::DISPLAY_TOGGLE;
+const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
+const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | DISPLAY_CHOICES;
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
@@ -877,7 +878,7 @@ fn emit_for(
         "None"
     };
     let edges: Vec<_> = edges.into_iter().collect();
-    let mut property_mask = choices & exact_core_plan::DISPLAY_TOGGLE;
+    let mut property_mask = choices & DISPLAY_CHOICES;
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;
     }
@@ -925,7 +926,9 @@ fn emit_for(
 }
 
 fn style_choices(p: &Plan) -> u32 {
-    exact_core_plan::guard_calls(p) | exact_core_plan::display_toggles(p)
+    exact_core_plan::guard_calls(p)
+        | exact_core_plan::display_toggles(p)
+        | exact_core_plan::optional_displays(p)
 }
 
 /// The styles reached by the plan's computed bindings, lowered before product link.
@@ -1287,8 +1290,8 @@ fn style_entries(
     } else {
         "bind_style"
     };
-    let toggle = choices & exact_core_plan::DISPLAY_TOGGLE != 0;
-    if painted_edges.is_empty() && !toggle {
+    let selected_display = choices & DISPLAY_CHOICES != 0;
+    if painted_edges.is_empty() && !selected_display {
         if computed {
             write!(out, "Some(exact_core_plan::{bind})").unwrap();
         } else {
@@ -1309,7 +1312,7 @@ fn style_entries(
         if !fields.is_empty() {
             write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse), ").unwrap();
         }
-        if toggle {
+        if selected_display {
             let display = exact_kernel_style::StyleId::Display as u16;
             write!(
                 out,

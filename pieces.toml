@@ -158,6 +158,8 @@ grow = [
   [65, "Project literal press, hover, focus and placeholder paint in CSS (LLP 1172.011)."],
   [33, "Emit validated dialog backdrop rules and print typed backdrop filters (LLP 1172.011)."],
   [55, "Present a complete bounded RGBA frame from a selected Wasm drawer (LLP 1172.011)."],
+  [2, "Publish checked background images and select the development CSS name where used."],
+  [71, "Publish SVG pattern geometry as checked length attributes during first paint and live updates."],
   [123, "Link and validate local TypeScript modules for browser app sources (LLP 1172.011)."],
 ]
 
@@ -658,6 +660,7 @@ grow = [
   [-5, "Share the window axis and start policy between admission and eager fallback."],
   [15, "Read a settled numeric literal derive for a virtual list row estimate and share literal decoding across window options (LLP 1190)."],
   [104, "Prove the literal display choices of a conditional slot assignment and select the proof in products that use it (LLP 1190)."],
+  [65, "Admit two literal display keywords selected by an optional root slot and link the match only in products that use it (LLP 1190)."],
 ]
 
 [[piece]]

@@ -904,6 +904,18 @@ fn emit_checked(
     } else {
         String::new()
     } + if pressable { " type=\"button\"" } else { "" };
+    if tag == "pattern" {
+        for id in node
+            .style
+            .mask
+            .iter()
+            .filter(|&id| styles::pattern_length(id))
+        {
+            let value =
+                styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
+            attrs.push_str(&format!(" {}=\"{}\"", styles::css_name(id), escape(&value)));
+        }
+    }
     if *live && crate::mode::has_pin(plan, site) && crate::mode::folded(plan, site).is_none() {
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));

@@ -433,7 +433,9 @@ pub fn bind_painted_style(
             x.kind == exact_plan::BindingKind::Prop && x.id == crate::vocab::PropId::Dataset as u16
         });
     let tracked = (is_border || is_gesture_height).then_some((b.id, is_gesture_height));
-    if let Some(table) = alternatives::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE }>(p, b, parse)
+    if let Some(table) = alternatives::<
+        { crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY },
+    >(p, b, parse)
     {
         return Some(match tracked {
             Some((id, height)) => Box::new(BorderBinding(id, height, table)),
@@ -633,7 +635,7 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
     guarded_forms::<0>(p, b, parse)
 }
 
-/// [`forms`], where a guard may make the calls `SELECT` holds [`crate::GUARD_CALLS`] for.
+/// [`forms`] with the selected guard calls and display option matches.
 pub fn guarded_forms<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
@@ -658,9 +660,12 @@ pub fn guarded_forms<const SELECT: u32>(
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
 pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
     let mut forms = alloc::collections::BTreeSet::new();
-    each_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE }>(p, |word| {
-        forms.insert(word.to_owned());
-    })?;
+    each_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
+        p,
+        |word| {
+            forms.insert(word.to_owned());
+        },
+    )?;
     Some(forms)
 }
 
@@ -716,7 +721,9 @@ fn guarded_display(
     node: &exact_plan::NodesRow,
     word: &mut impl FnMut(&str),
 ) -> Option<()> {
-    node_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE }>(p, node, word)
+    node_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
+        p, node, word,
+    )
 }
 
 fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
