@@ -476,7 +476,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
             stderr: Vec::new(),
         })
     };
-    let req = BuildRequest {
+    let mut req = BuildRequest {
         app_dir: app.path(),
         entry_file: "app.ts",
         contract_dts: "export interface TypeScriptSources { mode(): string }",
@@ -512,15 +512,8 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
             skip_typecheck: true,
         },
     ] {
-        let built = build_with_output(
-            &tools,
-            &BuildRequest {
-                mode,
-                ..req.clone()
-            },
-            &runner,
-        )
-        .unwrap();
+        req.mode = mode;
+        let built = build_with_output(&tools, &req, &runner).unwrap();
         assert_eq!(built.manifest.defined_env, ["NODE_ENV"]);
     }
     let calls = calls.into_inner();
@@ -534,6 +527,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
         vec![development],
         vec![development],
     ]) {
+        assert!(args.iter().any(|arg| arg == "--sources-content=false"));
         assert_eq!(
             args.iter()
                 .filter(|arg| arg.starts_with("--define:"))
