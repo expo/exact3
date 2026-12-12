@@ -19,7 +19,6 @@ use std::{env, fmt, fs};
 pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
-pub const FETCH_TOOLS_COMMAND: &str = "exact toolchain install ts-tools";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
@@ -45,14 +44,7 @@ impl Tools {
                     .or_else(|| var("USERPROFILE"))
                     .map(|h| PathBuf::from(h).join(".cache").join(&rel))
             })
-            .ok_or_else(|| {
-                BuildError::new(
-                    "contract-ts-tools-missing",
-                    format!(
-                        "neither `{TOOLS_DIR_ENV}` nor `HOME` is set; run `{FETCH_TOOLS_COMMAND}`"
-                    ),
-                )
-            })?;
+            .ok_or_else(|| missing_tools("no cache directory"))?;
         Self::resolve_in(&dir)
     }
 
@@ -61,20 +53,22 @@ impl Tools {
             let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
             path.canonicalize().ok().filter(|path| path.is_file())
         };
-        match (
-            executable("bin/esbuild"),
-            executable("lib/tsc").or_else(|| executable("bin/tsc")),
-        ) {
-            (Some(bundler), Some(checker)) => Ok(Self { bundler, checker }),
-            (bundler, _) => {
-                let name = if bundler.is_none() { "esbuild" } else { "tsc" };
-                Err(BuildError::new("contract-ts-tools-missing", format!(
-                    "TypeScript native tool `{name}` unavailable under {}; run `{FETCH_TOOLS_COMMAND}` or set `{TOOLS_DIR_ENV}`",
-                    dir.display()
-                )))
-            }
-        }
+        let missing =
+            |name: &str| missing_tools(&format!("missing {name} under {}", dir.display()));
+        Ok(Self {
+            bundler: executable("bin/esbuild").ok_or_else(|| missing("bin/esbuild"))?,
+            checker: executable("lib/tsc")
+                .or_else(|| executable("bin/tsc"))
+                .ok_or_else(|| missing("lib/tsc or bin/tsc"))?,
+        })
     }
+}
+
+fn missing_tools(reason: &str) -> BuildError {
+    BuildError::new(
+        "contract-ts-tools-missing",
+        format!("{reason}; set `{TOOLS_DIR_ENV}` to the TypeScript tools directory"),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,10 +300,12 @@ fn bundle(
             .arg(format!("./{}", req.entry_file))
             .args([
                 "--bundle",
+                "--minify-syntax",
                 "--format=esm",
                 "--platform=neutral",
                 "--main-fields=module,main",
                 "--sourcemap=external",
+                "--sources-content=false",
                 "--metafile=meta.json",
                 "--tsconfig-raw={}",
             ])
@@ -443,18 +439,17 @@ fn tool_digest(
     let raw = String::from_utf8_lossy(&out.stdout);
     let version = raw.trim().trim_start_matches("Version ");
     if !out.status.success() || version.is_empty() {
-        return Err(BuildError::new(
-            "contract-ts-tools-missing",
-            format!(
-                "cannot identify `{name}` at {}; run `{FETCH_TOOLS_COMMAND}`",
-                binary.display()
-            ),
-        ));
+        return Err(missing_tools(&format!(
+            "cannot identify `{name}` at {}",
+            binary.display()
+        )));
     }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut fs::File::open(binary)?, &mut hash)?;
     Ok(ToolDigest {
         name: name.into(),
         version: version.into(),
-        sha256: sha256_hex(&fs::read(binary)?),
+        sha256: format!("{:x}", hash.finalize()),
     })
 }
 

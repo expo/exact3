@@ -16,6 +16,7 @@ paths = [
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
   "web/tests/static_data_pages.rs",
+  "web/serve/static-publication.mjs",
   "web/tests/routes",
   "apps",
   "contract/reference/docs/recipes/corner-overlay.md",

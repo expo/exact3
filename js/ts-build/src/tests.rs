@@ -375,76 +375,54 @@ fn seeded_snapshot_confines_package_json_entries_within_package_dir() {
     );
 }
 
+/// Checker errors outside the snapshot must never take an app source location.
 #[test]
-fn seeded_check_types_refuses_parent_dir_escape_in_list_files() {
+fn seeded_checker_paths_stay_inside_the_snapshot() {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
-    use std::process::Output;
 
     let app = tempfile::tempdir().unwrap();
-    fs::write(
-        app.path().join("app.ts"),
-        "export function ok(): number { return 1; }\n",
-    )
-    .unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    let outside_dts = outside.path().join("outside.d.ts");
-    fs::write(&outside_dts, "declare const leaked: number;\n").unwrap();
-
-    let tool_dir = tempfile::tempdir().unwrap();
-    for name in ["bin/esbuild", "lib/tsc"] {
-        let path = tool_dir
-            .path()
-            .join(name)
-            .with_extension(env::consts::EXE_EXTENSION);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fixture").unwrap();
-    }
-    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
-
+    let stage = app.path().canonicalize().unwrap().join("snapshot");
+    fs::create_dir_all(stage.join("node_modules/pkg")).unwrap();
+    let helper = "node_modules/pkg/index.ts";
+    fs::write(stage.join(helper), "é").unwrap();
+    let outside = app.path().join("outside.ts");
+    fs::write(&outside, "é").unwrap();
     let req = BuildRequest {
         app_dir: app.path(),
         entry_file: "app.ts",
-        contract_dts: "export interface TypeScriptSources { ok(): number }",
-        expected_sources: &["ok".into()],
+        contract_dts: "",
+        expected_sources: &[],
         dep_root: None,
         grants: Default::default(),
         mode: BuildMode::Release,
     };
-
-    let runner = |command: &mut Command| {
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_str().unwrap().to_owned())
-            .collect();
-        if args.iter().any(|arg| arg == "--listFiles") {
-            let stage = command.get_current_dir().unwrap();
-            // Emit a lexical stage prefix path that traverses out via `..` components.
-            let escaped = format!(
-                "{}/sub/../../{}",
-                stage.display(),
-                outside_dts.file_name().unwrap().to_str().unwrap()
-            );
-            return Ok(Output {
-                status: std::process::ExitStatus::from_raw(0),
-                stdout: format!("{escaped}\n").into_bytes(),
+    let check = |status, line: &str| {
+        let runner = |_: &mut Command| {
+            Ok(ProcessOutput {
+                status: std::process::ExitStatus::from_raw(status),
+                stdout: line.as_bytes().to_vec(),
                 stderr: Vec::new(),
-            });
-        }
-        Ok(Output {
-            status: std::process::ExitStatus::from_raw(0),
-            stdout: b"1.0.0\n".to_vec(),
-            stderr: Vec::new(),
-        })
+            })
+        };
+        check::types(Path::new("tsc"), &stage, &req, "", &runner).unwrap_err()
     };
-
-    let err = build_with_output(&tools, &req, &runner)
-        .expect_err("tsc --listFiles parent-dir escape must be refused");
+    let escape = format!("{}/../outside.ts", stage.display());
+    let err = check(0, &escape);
     assert_eq!(err.code(), "contract-ts-typecheck");
-    assert!(
-        err.message.contains("outside the staged sources"),
-        "unexpected error: {err}"
-    );
+    assert!(err.message.contains("outside the staged sources"));
+
+    let failure = |path: &str| check(1, &format!("{path}(1,2): error TS1234: problem"));
+    for path in [escape.as_str(), outside.to_str().unwrap()] {
+        let err = failure(path);
+        assert!(err.message.contains("TS1234: problem"));
+        assert!(err.location.is_none());
+    }
+    let helper_error = failure(helper).location.unwrap();
+    assert_eq!(helper_error.file, app.path().join(helper));
+    assert_eq!(helper_error.col, 3);
+    let generated = failure("__exact_check.ts").location.unwrap();
+    assert_eq!(generated.file, app.path().join("app.ts"));
 }
