@@ -112,6 +112,7 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+pub use admission::check_source;
 pub use diagnostic::usage;
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -560,7 +561,7 @@ fn prepare_inner(
     #[cfg(test)]
     census.observe_routes(&mut plan);
     readers.check_baked(&plan, map, &app)?;
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &entry);
+    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
