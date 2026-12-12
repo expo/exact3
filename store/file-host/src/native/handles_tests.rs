@@ -14,7 +14,7 @@ use exact_store_api::{Bound, Operation, Range};
 /// directory or reads a list page, so the handle's whole ceiling is one above this.
 const BETWEEN_CALLS: u64 = CAP as u64 + 4;
 
-fn volume(h: &Handle) -> &Rc<RefCell<Volume>> {
+pub(super) fn volume(h: &Handle) -> &Rc<RefCell<Volume>> {
     let Disk::Two(v) = &h.disk else {
         unreachable!("a native handle")
     };

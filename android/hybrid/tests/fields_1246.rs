@@ -112,6 +112,8 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
     // FIELDREADONLY/isEnabled, single-fire Enter, and UI-thread secure capture.
     for needle in [
         "InputConnectionWrapper",
+        "if (edit.isFocused)",
+        "hideSoftInputFromWindow(edit.windowToken, 0)",
         "override fun finishComposingText()",
         "BaseInputConnection.getComposingSpanStart",
         "binding.suppressWatch = true",

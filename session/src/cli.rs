@@ -106,70 +106,53 @@ pub fn authored_test(request: &Request) -> Outcome {
         }
     };
     let mode = crate::test_driver::CompileMode::Development;
-    let tests = text
-        .and_then(|text| match root {
-            // Refused once, before any test starts a session.
-            Some(root) => (mode.engine(&app))
-                .and_then(|engine| crate::test_driver::standalone(&root, &engine))
-                .and_then(|_| crate::test_driver::parse(&app, &text, mode)),
-            None => crate::test_driver::parse(&app, &text, mode),
-        })
-        .and_then(|tests| {
-            if tests.is_empty() {
-                Err("declare at least one test".into())
-            } else {
-                Ok(tests)
-            }
-        });
+    let tests = text.and_then(|text| {
+        if let Some(root) = root {
+            crate::test_driver::standalone(&root, &mode.engine(&app)?)?;
+        }
+        crate::test_driver::parse(&app, &text, mode)
+    });
     let tests = match tests {
+        Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
         Ok(tests) => tests,
         Err(why) => return refused(why),
     };
-    let mut rows = Vec::new();
+    let suite = (tests.len() > 1).then(crate::startup::SuitePlan::new);
+    let mut rows = Vec::with_capacity(tests.len());
+    let mut failed = 0;
     let mut findings = Vec::new();
-    for test in tests {
-        let result = crate::test_driver::run(
-            &app,
-            crate::built_carrier(),
-            &test,
-            mode,
-            |client, result| {
-                let Answer::Record(record) = client
-                    .call(Op::Record(Range::Since(None)))
-                    .map_err(|refusal| refusal.message)?
-                else {
-                    return Err("the session did not return the test record".into());
-                };
-                let inputs: Vec<_> = record
-                    .into_iter()
-                    .map(|turn| turn.input.to_string())
-                    .collect();
-                Ok((result, inputs, client.checkpoint()))
-            },
-        );
-        let (failures, hits, carrier_asks, inputs, checkpoint, said) = match result {
-            Ok(((result, inputs, checkpoint), said)) => {
-                let hits: Vec<_> = result
-                    .hits
-                    .into_iter()
-                    .map(|hit| json!({"ticket": hit.work.capability.ticket, "reply": hit.reply}))
-                    .collect();
-                let failures = result
-                    .failures
-                    .into_iter()
-                    .chain(result.assertions)
-                    .collect::<Vec<_>>();
-                (
-                    failures,
-                    hits,
-                    result.carrier_asks,
-                    inputs,
-                    Some(checkpoint),
-                    said,
-                )
-            }
-            Err(why) => (vec![why], vec![], 0, vec![], None, vec![]),
+    let read = |client: &mut Client, result| {
+        let Answer::Record(record) = client
+            .call(Op::Record(Range::Since(None)))
+            .map_err(|r| r.message)?
+        else {
+            return Err("the session did not return the test record".into());
         };
+        let inputs: Vec<_> = record
+            .into_iter()
+            .map(|turn| turn.input.to_string())
+            .collect();
+        Ok((result, inputs, client.checkpoint()))
+    };
+    let carrier = crate::built_carrier();
+    for test in tests {
+        let result =
+            crate::test_driver::run_case(&app, carrier.clone(), &test, mode, suite.as_ref(), read);
+        let (mut result, inputs, checkpoint, said) = match result {
+            Ok(((result, inputs, checkpoint), said)) => (result, inputs, Some(checkpoint), said),
+            Err(why) => {
+                let mut refused = crate::test_driver::TestResult::default();
+                refused.failures.push(why);
+                (refused, vec![], None, vec![])
+            }
+        };
+        let hits: Vec<_> = result
+            .hits
+            .into_iter()
+            .map(|hit| json!({"ticket": hit.work.capability.ticket, "reply": hit.reply}))
+            .collect();
+        result.failures.append(&mut result.assertions);
+        failed += usize::from(!result.failures.is_empty());
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
         for sentence in &said {
@@ -177,25 +160,21 @@ pub fn authored_test(request: &Request) -> Outcome {
             finding.severity = exact_diag::Severity::Warning;
             findings.push(finding);
         }
-        for why in &failures {
+        for why in &result.failures {
             findings.push(explained(
                 ids::VERIFY_FALSE,
                 format!("{}: {why}", test.name),
             ));
         }
         let mut row = json!({
-            "name": test.name, "failures": failures, "injected": hits,
-            "carrier_asks": carrier_asks, "inputs": inputs, "checkpoint": checkpoint,
+            "name": test.name, "failures": result.failures, "injected": hits,
+            "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": checkpoint,
         });
         if !said.is_empty() {
             row["closed"] = json!(said);
         }
         rows.push(row);
     }
-    let failed = rows
-        .iter()
-        .filter(|row| row["failures"].as_array().is_some_and(|f| !f.is_empty()))
-        .count();
     let mut result = Outcome::new(
         json!({ "tests": rows }),
         format!("{} tests, {failed} failed", rows.len()),

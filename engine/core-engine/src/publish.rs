@@ -161,19 +161,13 @@ where
         let based = allowed && self.view.last.is_some();
         let (change, structural, stacking) =
             self.view.pending_projection::<EDITS>(core, &numbers, based);
-        // Fast direct structural delta path for `exact_native` (`LLP 1250.003` D1):
-        // when no native navigation bar/dialog overlays or live IME composition text modify
-        // side tables, publish `built.native_change()` directly against the acknowledged base
-        // and install in place — avoiding BOTH `last.clone()` AND `projection.tables.clone()`
-        // AND O(N_scene) `Producer::make` `placed()` BTreeMap rebuilds!
-        let direct_native_fast = based
-            && structural
+        let direct = based
             && self.view.scene.based()
             && !self.view.sites.navigation
             && !self.view.sites.dialogs
-            && !self.receiver.has_composing()
+            && !self.receiver.needs_text_comparison()
             && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
-        if direct_native_fast {
+        if direct && structural {
             if let (Some(change), Some(last), Some(fresh_stacking)) =
                 (change, self.view.last.as_ref(), stacking)
             {
@@ -249,11 +243,7 @@ where
                     #[cfg(not(exact_core_no_std))]
                     self.bind_dialog_revision(next.as_ref());
                     self.view.numbers = numbers;
-                    let revision = next.as_ref().map(|r| r.header.revision);
-                    let session = self.session.as_mut().expect("a booted session");
-                    session
-                        .taken(&mut self.view.status, revision)
-                        .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+                    self.freeze_native(next.as_ref())?;
                     if ROUTES {
                         self.view.covered.forget();
                     }
@@ -263,12 +253,7 @@ where
             // Fall through to full re-classification if `structure()` returned `None`.
             return self.walk_native(false);
         }
-        if allowed
-            && !structural
-            && !self.view.sites.navigation
-            && !self.view.sites.dialogs
-            && self.view.last.as_ref().is_some_and(|l| l.nav.is_none())
-        {
+        if direct {
             if let (Some(change), Some(last)) = (change.as_ref(), &self.view.last) {
                 let mut staged_numbers = self.view.numbers.clone();
                 if let Some(mut staged) = self.view.sites.update_in_place(
@@ -298,11 +283,7 @@ where
                         },
                     )?;
                     self.view.numbers = staged_numbers;
-                    let revision = next.as_ref().map(|r| r.header.revision);
-                    let session = self.session.as_mut().expect("a booted session");
-                    session
-                        .taken(&mut self.view.status, revision)
-                        .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+                    self.freeze_native(next.as_ref())?;
                     return Ok(next);
                 }
             }
@@ -454,16 +435,21 @@ where
         }
         self.view.numbers = numbers;
         self.view.last = Some(projection);
-        let revision = next.as_ref().map(|r| r.header.revision);
-        let session = self.session.as_mut().expect("a booted session");
-        session
-            .taken(&mut self.view.status, revision)
-            .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        self.freeze_native(next.as_ref())?;
         if ROUTES {
             self.view.covered.forget();
         }
         self.receiver.retire(retired);
         Ok(next)
+    }
+
+    #[cfg(exact_native)]
+    fn freeze_native(&mut self, next: Option<&Revision>) -> Result<(), String> {
+        self.session
+            .as_mut()
+            .expect("a booted session")
+            .taken(&mut self.view.status, next.map(|r| r.header.revision))
+            .map_err(|e| format!("freeze published core epoch: {e:?}"))
     }
 
     /// A revision built from the pending delta's rows: from the rows it updates when it only

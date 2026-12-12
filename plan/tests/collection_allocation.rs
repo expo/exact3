@@ -24,7 +24,7 @@ unsafe impl GlobalAlloc for ProbeAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = WATCH.try_with(|watch| {
             let (size, count) = watch.get();
-            if layout.size() == size {
+            if size == usize::MAX || layout.size() == size {
                 watch.set((size, count + 1));
             }
         });
@@ -34,6 +34,17 @@ unsafe impl GlobalAlloc for ProbeAllocator {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
+}
+
+#[test]
+fn straight_line_code_needs_no_jump_storage() {
+    let mut b = PlanBuilder::new(1, 1);
+    let code = b.constant(&Value::Number(1.0));
+    let plan = b.finish().unwrap();
+    WATCH.with(|watch| watch.set((usize::MAX, 0)));
+    let result = plan.check_code(code);
+    let (_, allocations) = WATCH.with(|watch| watch.replace((0, 0)));
+    assert_eq!((result, allocations), (Ok(()), 0));
 }
 
 #[test]

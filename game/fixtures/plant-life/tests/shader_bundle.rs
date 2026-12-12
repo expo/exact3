@@ -129,8 +129,7 @@ fn plant_life_vulkan_bundle_bakes_verifies_and_refuses_seeded_mutations() {
 #[test]
 fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() {
     use exact_game_asset::model_picture::Encoding;
-    use exact_game_asset::AssetBundle;
-    use exact_game_asset_bake::model_picture::build_dual_family_bundle;
+    use exact_game_asset_bake::model_picture::bake_dual_family;
     use exact_game_bake::{bake_asset_spec, capture_shaders_with_assets, AssetBakeSpec};
     use exact_game_plant_life::contract_hud::{
         contract_producers_with_assets, hosted_with_assets_for, select_asset_family,
@@ -167,9 +166,8 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     );
     let _ = std::fs::remove_dir_all(&assets_dir);
     let prepared = prepared.expect("bake plant-life assets");
-    let bundle = build_dual_family_bundle(&prepared.baked).expect("dual-family asset bundle");
-    let wire = bundle.encode().expect("encode EXASBND1");
-    let decoded = AssetBundle::decode(&wire).expect("decode EXASBND1");
+    let (decoded, wire) = bake_dual_family(&prepared.baked).expect("dual-family asset bundle");
+    assert_eq!(decoded.encode().expect("encode EXASBND1"), wire);
 
     let rgba_metrics = decoded
         .family_metrics(Encoding::Rgba8)
