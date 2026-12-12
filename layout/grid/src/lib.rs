@@ -395,17 +395,19 @@ impl GridFrame {
             measure,
             calc,
         )?;
-        // CSS Grid 2 §11.5. A percentage inline size that depends on
-        // the intrinsic track it would grow uses fallback alignment.
-        if !measure && child.writing.mode.is_vertical() && child.size[0].reads_basis(calc) {
+        // CSS Grid 2 §11.5 excludes items whose size depends on the
+        // intrinsic track their baseline group would grow.
+        if !measure && child.writing.mode.is_vertical() && depends_on_inline_track(child, calc) {
             let axis = usize::from(!parent.writing.mode.is_vertical());
             let tracks = self.axes[axis].as_ref().unwrap();
             if tracks.contribution_need(&self.range(item, axis)) != sizing::ContributionNeed::None {
-                geometry.align[axis] = match geometry.align[axis] {
+                let fallback = match geometry.align[axis] {
                     AlignSelf::Baseline => AlignSelf::Start,
                     AlignSelf::LastBaseline => AlignSelf::End,
-                    other => other,
+                    _ => return Ok(geometry),
                 };
+                geometry.align[axis] = fallback;
+                geometry.safe[axis] = true;
             }
         }
         Ok(geometry)
@@ -753,7 +755,7 @@ impl GridFrame {
                 // Orthogonal items answer an intrinsic inline question, so
                 // their clamped border box supplies the horizontal baseline.
                 let contribution = if orthogonal {
-                    (!parent.writing.mode.is_vertical() && !style.size[0].reads_basis(calc))
+                    (!parent.writing.mode.is_vertical() && !depends_on_inline_track(style, calc))
                         .then_some((max_content, max_content))
                 } else {
                     measured_baseline.map(|(size, lines)| {

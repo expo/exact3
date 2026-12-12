@@ -322,6 +322,12 @@ impl BoxGeometry {
     }
 }
 
+pub(crate) fn depends_on_inline_track(style: &BoxStyle, calc: &CalcTable) -> bool {
+    style.size[0].reads_basis(calc)
+        || style.min_size[0].reads_basis(calc)
+        || style.max_size[0].reads_basis(calc)
+}
+
 pub(crate) fn item_alignment(
     parent: &BoxStyle,
     child: &BoxStyle,

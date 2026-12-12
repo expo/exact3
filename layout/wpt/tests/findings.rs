@@ -680,6 +680,10 @@ fn seeded_grid_horizontal_baseline_sizes_auto_rows_and_excludes_cycles() {
         ("auto", "last", "last", 80, 20, 0),
         ("50%", "first", "first", 60, 0, 0),
         ("50%", "last", "last", 60, 0, 30),
+        ("200%", "last", "last", 60, 0, 0),
+        ("0;min-height:100%", "first", "first", 60, 0, 0),
+        ("100px;max-height:100%", "first", "first", 100, 0, 0),
+        ("50%;direction:rtl", "last", "last", 60, 0, 30),
         ("60px", "first", "last", 60, 0, 0),
     ] {
         let page = format!(
