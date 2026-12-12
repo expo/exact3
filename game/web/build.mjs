@@ -203,21 +203,15 @@ function withoutFlag(source, flag, tag) {
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'ExportNamedDeclaration' && node.declaration?.declarations?.some(d => d.id.name === flag)) { edits.push([node.start, node.end, `export const ${flag} = false;`]); return; }
-    if (node.type === 'IfStatement') {
+    if (node.type === 'IfStatement' || node.type === 'ConditionalExpression') {
       const v = value(node.test);
       if (v === false) { edits.push([node.start, node.end, node.alternate ? source.slice(node.alternate.start, node.alternate.end) : '']); return; }
-      if (v === true) { edits.push([node.start, node.end, source.slice(node.consequent.start, node.consequent.end)]); return; }
-    }
-    if (node.type === 'ConditionalExpression') {
-      const v = value(node.test);
-      if (v === false) { edits.push([node.start, node.end, source.slice(node.alternate.start, node.alternate.end)]); return; }
       if (v === true) { edits.push([node.start, node.end, source.slice(node.consequent.start, node.consequent.end)]); return; }
     }
     if (node.type === 'LogicalExpression') {
       const a = value(node.left), b = value(node.right);
       if (node.operator === '&&' && (a === false || b === false)) { edits.push([node.start, node.end, 'false']); return; }
-      if (node.operator === '&&' && a === true) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
-      if (node.operator === '||' && a === false) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
+      if ((node.operator === '&&' && a === true) || (node.operator === '||' && a === false)) { edits.push([node.start, node.end, source.slice(node.right.start, node.right.end)]); return; }
       if (node.operator === '||' && b === false) { edits.push([node.start, node.end, source.slice(node.left.start, node.left.end)]); return; }
     }
     for (const child of Object.values(node)) if (Array.isArray(child)) child.forEach(walk); else if (child && typeof child === 'object') walk(child);
@@ -355,9 +349,15 @@ export function assertDeliveryPreserved(hostCode, workerCode, messages, hostExpo
     const fields = [...new Set(rows.flatMap(m => Object.keys(messages[m])))];
     const used = m => new RegExp(`${!host && ['input', 'device'].includes(m) ? '\\bcase\\s*' : ''}['"\`]${m}['"\`]`).test(body);
     const miss = [...rows.filter(m => !(host && m === 'reply') && !used(m)), ...fields.filter(f => !use(body, f))];
-    // The worker also invokes a Wasm export named input, and unrelated GPU records have kind fields.
-    const kind = host ? /\(['"`]input['"`],\{kind:/ : /\bcase\s*['"`]input['"`]:(?:(?!\bcase\b).)*?\bkind:[\w$]+\.kind\b/s;
-    if (rows.includes('input') && !kind.test(body)) miss.push('input.kind');
+    // Physical events, bridge actions and typed sends can share a message name. Check each call separately.
+    const physical = devices ? /\(['"`]device['"`],\{event:(?:[\w$]+|\{\.\.\.[\w$]+,world:[\w$]+\}),at:Number\.isFinite/ : /\(['"`]input['"`],\{kind:[\w$]+,at:/;
+    if (host && !physical.test(body)) miss.push(devices ? 'device.event/at' : 'input.kind/at');
+    const action = devices ? /\(['"`]device['"`],\{event:\{(?:world:[\w$]+,)?name:['"`]Action['"`]/ : /\(['"`]input['"`],\{kind:\{name:[\w$]+\?['"`]Pressed['"`]/;
+    if (host && bridge && !action.test(body)) miss.push(devices ? 'action device.event' : 'action input.kind');
+    if (host && bridge && !/\(['"`]input['"`],\{kind:\{name:['"`]Message['"`]/.test(body)) miss.push('send input.kind');
+    if (!host && !/\bcase\s*['"`]input['"`]:(?:(?!\bcase\b).)*?\bkind:[\w$]+\.kind\b/s.test(body)) miss.push('input.kind');
+    const pointer = host ? /['"`]pointerWanted['"`][^;]*?\.value,[\w$]+\.world\b/ : /['"`]pointerWanted['"`],\{value:[\w$]+,world:/;
+    if (messages.pointerWanted && !pointer.test(body)) miss.push('pointerWanted.value/world');
     assert.deepEqual(miss, [], `${file} lost message names or fields after minification: ${miss.join(', ')}`);
   }
 }

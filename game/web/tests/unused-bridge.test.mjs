@@ -57,7 +57,7 @@ for (const capabilities of [[], ['bridge'], ['devices'], ['devices', 'pointerLoc
 
     // Leave the protocol table, the Wasm input call and the GPU's unrelated kind fields intact.
     const refuse = async (id, from, to, reason) => {
-      const changed = sources[id].replaceAll(from, to);
+      const changed = sources[id].replace(from, to);
       assert.notEqual(changed, sources[id]);
       const broken = await bundle(id, changed);
       assert.throws(() => id === './host.mjs' ? check(broken, worker) : check(host, broken), reason);
@@ -65,30 +65,46 @@ for (const capabilities of [[], ['bridge'], ['devices'], ['devices', 'pointerLoc
     await refuse('./worker.mjs', "case 'input':", "case 'other':", /worker\.mjs lost .*input/);
     await refuse('./worker.mjs', 'kind: data.kind', 'kind: data.other', /worker\.mjs lost .*kind/);
     await refuse('./host.mjs', 'data.result', 'data.other', /host\.mjs lost .*result/);
-    if (!devices || bridge) {
-      await refuse('./host.mjs', "request('input',", "request('other',", /host\.mjs lost .*input/);
-      await refuse('./host.mjs', "request('input', { kind", "request('input', { other", /host\.mjs lost .*kind/);
-    }
     if (devices) {
       await refuse('./worker.mjs', 'data.event', 'data.other', /worker\.mjs lost .*event/);
       await refuse('./worker.mjs', "case 'device':", "case 'other':", /worker\.mjs lost .*device/);
-      await refuse('./host.mjs', "request('device',", "request('other',", /host\.mjs lost .*device/);
+      await refuse('./host.mjs', "device = (event, e) => request('device'", "device = (event, e) => request('other'", /host\.mjs lost .*device/);
       await refuse('./host.mjs', '{ rows }', '{ other: rows }', /host\.mjs lost .*rows/);
-      if (!bridge) await refuse('./host.mjs', 'at: Number.isFinite', 'other: Number.isFinite', /host\.mjs lost .*\bat\b/);
+      await refuse('./host.mjs', 'at: Number.isFinite', 'other: Number.isFinite', /host\.mjs lost .*\bat\b/);
+    } else {
+      await refuse('./host.mjs', "request('input', { kind,", "request('other', { kind,", /host\.mjs lost .*input/);
+      await refuse('./host.mjs', "request('input', { kind,", "request('input', { other: kind,", /host\.mjs lost .*kind/);
     }
-    if (pointerLock) await refuse('./host.mjs', "'pointerWanted'", "'other'", /host\.mjs lost .*pointerWanted/);
+    if (pointerLock) {
+      await refuse('./host.mjs', "'pointerWanted'", "'other'", /host\.mjs lost .*pointerWanted/);
+      await refuse('./host.mjs', 'want(data.value, data.world)', 'want(data.value, data.other)', /host\.mjs lost .*pointerWanted.*world/);
+      await refuse('./worker.mjs', '{value, world}', '{value, other: world}', /worker\.mjs lost .*pointerWanted.*world/);
+    }
     if (bridge) {
-      // Bind the bundled entry to the harness's canvas and worker doubles.
-      const mutate = () => 'const OffscreenCanvas = Object;\n' + host.replace(/export\{([\w$]+) as open\};/, 'const open = $1;');
-      const page = await devicePage({ devices, bridge, pointerLock, mutate });
+      await refuse('./host.mjs', "request('input', { kind: { name: 'Message'", "request('other', { kind: { name: 'Message'", /host\.mjs lost .*input/);
+      await refuse('./host.mjs', "kind: { name: 'Message'", "other: { name: 'Message'", /host\.mjs lost .*kind/);
+      const route = devices ? "request('device'" : "request('input'";
+      await refuse('./host.mjs', 'Promise.resolve() : ' + route, "Promise.resolve() : request('other'", /host\.mjs lost .*(device|input)/);
+    }
+
+    // Bind the bundled entry to the harness's canvas and worker doubles.
+    const mutate = () => 'const OffscreenCanvas = Object;\n' + host.replace(/export\{([\w$]+) as open\};/, 'const open = $1;');
+    const page = await devicePage({ devices, bridge, pointerLock, mutate });
+    const sent = () => page.sent.map(m => [m.type, (m.event ?? m.kind).name]);
+    try {
+      page.clear();
+      page.canvas.dispatch('keydown', { code: 'KeyD' });
+      page.canvas.dispatch('keyup', { code: 'KeyD' });
+      const keys = [['input', 'Pressed'], ['input', 'Released']];
+      assert.deepEqual(sent(), devices ? [['device', 'Key'], ['device', 'Key']] : keys);
+      if (!bridge) return;
       page.clear();
       await page.game.press('act');
       await page.game.release('act');
       await page.game.send('topic', 1);
-      const actions = devices ? [['device', 'Action'], ['device', 'Action']] : [['input', 'Pressed'], ['input', 'Released']];
-      assert.deepEqual(page.sent.map(m => [m.type, (m.event ?? m.kind).name]), [...actions, ['input', 'Message']]);
-      await page.game.close();
-    }
+      const actions = devices ? [['device', 'Action'], ['device', 'Action']] : keys;
+      assert.deepEqual(sent(), [...actions, ['input', 'Message']]);
+    } finally { await page.game.close(); }
   });
 }
 
