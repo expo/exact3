@@ -35,6 +35,8 @@ pub use tier2::{
     Tier2Promotion,
 };
 
+const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | exact_core_plan::OPTIONAL_DISPLAY;
+
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
@@ -88,7 +90,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::WINDOWS
         | exact_core_plan::DELIVERED
         | exact_core_plan::UNREAD_ROWS
-        | exact_core_plan::GUARD_CALLS
+        | STYLE_CHOICES
         | exact_core_plan::NATIVE_BAR
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
@@ -394,7 +396,7 @@ pub fn boot_at_with_facts(
 /// Each solver is linked where a display form names it: a literal's keyword, or a
 /// closed alternative of a computed binding. An open domain names them all.
 pub fn layout_link(p: &Plan) -> &'static str {
-    let (flex, grid) = exact_core_plan::solvers::<{ exact_core_plan::GUARD_CALLS }>(p);
+    let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     driver(p, flex, grid, buttons, false)
 }
@@ -684,7 +686,7 @@ fn emit_for(
     out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
     // A product's bodies are its admission of instructions: it names no opcode.
     out.push_str("    opcodes: |_| true,\n");
-    let (flex, grid) = exact_core_plan::solvers::<{ exact_core_plan::GUARD_CALLS }>(p);
+    let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     let layout = if terminal_surface {
         "Some(exact_core_layout::driver_terminal)"
@@ -713,10 +715,10 @@ fn emit_for(
     // The rows of the admission table with no unit that the plan declares: the product
     // selects those, in its table and in each link that walks a node's style bindings.
     let unread = exact_core_plan::unread_rows(p);
-    // The table's `guards` block, where a guard of the plan makes a call it names.
+    let choices = style_choices(p);
     let uses_images = with_images && admission.used.contains_key("node.Image");
     let rows = unread
-        | exact_core_plan::guard_calls(p)
+        | (choices & exact_core_plan::GUARD_CALLS)
         | if uses_images {
             exact_core_plan::IMAGES
         } else {
@@ -772,8 +774,15 @@ fn emit_for(
         Some(with) => format!("Some(exact_core_plan::{with}::<{rows}>())"),
     };
     let mut edges = BTreeSet::new();
-    let styles = style_entries(p, &mut edges, unread, terminal_surface, literal_colours)
-        .unwrap_or_else(|| "None".into());
+    let styles = style_entries(
+        p,
+        &mut edges,
+        unread,
+        choices,
+        terminal_surface,
+        literal_colours,
+    )
+    .unwrap_or_else(|| "None".into());
     let uses_data = exact_core_plan::uses_data(p, &admission.used);
     let mut data = "None".to_owned();
     if uses_data {
@@ -867,7 +876,7 @@ fn emit_for(
         "None"
     };
     let edges: Vec<_> = edges.into_iter().collect();
-    let mut property_mask = 0;
+    let mut property_mask = choices & exact_core_plan::OPTIONAL_DISPLAY;
     if exact_core_plan::needs_property_words(p) {
         property_mask |= exact_core_plan::PROPERTY_WORDS;
     }
@@ -908,12 +917,17 @@ fn emit_for(
     Ok((out, uses_data))
 }
 
+fn style_choices(p: &Plan) -> u32 {
+    exact_core_plan::guard_calls(p) | exact_core_plan::optional_displays(p)
+}
+
 /// The styles reached by the plan's computed bindings, lowered before product link.
 pub fn linked_styles(p: &Plan) -> Option<String> {
     style_entries(
         p,
         &mut BTreeSet::new(),
         exact_core_plan::unread_rows(p),
+        style_choices(p),
         false,
         false,
     )
@@ -923,6 +937,7 @@ fn style_entries(
     p: &Plan,
     painted_edges: &mut BTreeSet<u16>,
     unread: u32,
+    choices: u32,
     terminal_surface: bool,
     literal_colours: bool,
 ) -> Option<String> {
@@ -967,7 +982,7 @@ fn style_entries(
     let mut named = false;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
-    let guarded = exact_core_plan::guard_calls(p) != 0;
+    let guarded = choices & exact_core_plan::GUARD_CALLS != 0;
     for b in p.bindings.iter() {
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
@@ -1158,7 +1173,7 @@ fn style_entries(
                 continue;
             }
         }
-        let forms = exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>;
+        let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
         let Some(forms) = forms(p, &b, parse_fn) else {
             if exact_core_plan::literal_value(p, &b).is_none() {
                 if paint
@@ -1265,7 +1280,8 @@ fn style_entries(
     } else {
         "bind_style"
     };
-    if painted_edges.is_empty() {
+    let optional = choices & exact_core_plan::OPTIONAL_DISPLAY != 0;
+    if painted_edges.is_empty() && !optional {
         if computed {
             write!(out, "Some(exact_core_plan::{bind})").unwrap();
         } else {
@@ -1282,7 +1298,19 @@ fn style_entries(
         } else {
             "bind_border"
         };
-        write!(out, "Some(|p,b,parse| match b.id {{ {fields} => exact_core_plan::{edge}(p,b,parse), _ => exact_core_plan::{bind}(p,b,parse) }})").unwrap();
+        out.push_str("Some(|p,b,parse| match b.id { ");
+        if !fields.is_empty() {
+            write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse), ").unwrap();
+        }
+        if optional {
+            let display = exact_kernel_style::StyleId::Display as u16;
+            write!(
+                out,
+                "{display} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), "
+            )
+            .unwrap();
+        }
+        write!(out, "_ => exact_core_plan::{bind}(p,b,parse) }})").unwrap();
     }
     if metrics.is_empty() {
         out.push_str(", metric: None");

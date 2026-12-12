@@ -158,6 +158,62 @@ mod domain {
         (op == Opcode::Return).then_some((steps, ret))
     }
 
+    fn display(b: &BindingsRow) -> bool {
+        b.kind == exact_plan::BindingKind::Style && b.id == crate::vocab::StyleId::Display as u16
+    }
+
+    // The some arm discards the bound payload. The none arm pops the option
+    // that JumpIfNone inspected. Both leave just their literal at Return.
+    fn optional_display(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
+        use Opcode::{BindLocal, DropLocal, Jump, JumpIfNone, LoadSlot, Pop, Str, Unwrap};
+        let [(_, LoadSlot, slot), (_, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), ref arms @ ..] =
+            *steps
+        else {
+            return None;
+        };
+        let [(_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
+            *arms
+        else {
+            return None;
+        };
+        let row = p.slot(SlotsId(slot as u32));
+        let ty = p.type_(row.ty);
+        if other != none
+            || end != ret
+            || row.owner.is_some()
+            || row.late
+            || ty.kind != exact_plan::TypeKind::Option
+            || ty.elem.is_none()
+        {
+            return None;
+        }
+        // Region arms use a separate table of baked alternatives.
+        if !p.regions.is_empty()
+            && p.nodes
+                .iter()
+                .filter(|n| n.arm.is_some())
+                .any(|n| n.bindings.iter().any(|id| p.binding(id) == *b))
+        {
+            return None;
+        }
+        let pair = [literal(p, Str, yes)?, literal(p, Str, no)?];
+        (pair[0] != pair[1]).then_some(pair)
+    }
+
+    /// Select the option match only for a product whose display binding uses it.
+    pub fn optional_displays(p: &Plan) -> u32 {
+        if p.bindings.iter().any(|b| {
+            display(&b)
+                && decode(p.code(b.expr))
+                    .and_then(|(steps, ret)| optional_display(p, &b, &steps, ret))
+                    .is_some()
+        }) {
+            crate::OPTIONAL_DISPLAY
+        } else {
+            0
+        }
+    }
+
     fn branch<const SELECT: u32>(
         p: &Plan,
         row: &BindingsRow,
@@ -328,6 +384,11 @@ mod domain {
         }
         let Some(slot) = direct(p.code(expr), Opcode::LoadSlot).map(SlotsId) else {
             let (steps, ret) = decode(p.code(expr))?;
+            if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
+                if let Some(pair) = optional_display(p, b, &steps, ret) {
+                    return pair.into_iter().try_for_each(add);
+                }
+            }
             let mut values = Vec::new();
             branch::<SELECT>(p, b, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
             if values.len() < 2 && !allow_identical_arms {
@@ -368,6 +429,9 @@ mod domain {
         Some(())
     }
 }
+
+pub use domain::optional_displays;
+
 pub(crate) fn closed_values(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
@@ -376,8 +440,7 @@ pub(crate) fn closed_values(
     domain::values::<0>(p, b, false, add)
 }
 
-/// [`closed_values`], where a guard may also make a call the admission table's `guards`
-/// block names when `SELECT` holds [`crate::GUARD_CALLS`].
+/// [`closed_values`] with the selected guard calls and display option matches.
 pub(crate) fn guarded_values<const SELECT: u32>(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,

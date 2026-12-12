@@ -17,15 +17,15 @@ pub use catalog::CATALOGUE;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 mod code;
-pub use code::closed_words;
+pub use code::{closed_words, optional_displays};
 mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_style, display_forms, flex_columns, forms, guard_calls, guarded_forms, literal_value,
-    open_style_supported, parse_scalar_open, solvers, BoundStyle, Declaration, GridLink, StyleLink,
-    StyleUnit, SCALAR_STYLES,
+    bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
+    guarded_forms, literal_value, open_style_supported, parse_scalar_open, solvers, BoundStyle,
+    Declaration, GridLink, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -72,8 +72,9 @@ pub use links::{
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
-    MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS,
+    ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS,
+    UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -87,9 +88,9 @@ pub struct Links {
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
-    /// table with no unit, has a guard that calls, sets a native bar, or declares a tab: the
-    /// bits [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`], [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`],
-    /// [`NATIVE_BAR`] and [`TABS`].
+    /// table with no unit, makes a call in a guard, matches an option for display, sets a
+    /// native bar, or declares a tab. The bits are [`PROPERTY_WORDS`], [`LISTS`], [`WINDOWS`],
+    /// [`DELIVERED`], [`UNREAD_ROWS`], [`GUARD_CALLS`], [`OPTIONAL_DISPLAY`], [`NATIVE_BAR`] and [`TABS`].
     pub property_mask: u32,
     pub body: BodyLink,
     /// The opcode names admission accepts: the evaluator's own table where admission is
@@ -176,6 +177,7 @@ impl Links {
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
+                    | OPTIONAL_DISPLAY
                     | NATIVE_BAR
                     | PAINT_ORDER
                     | TABS

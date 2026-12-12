@@ -420,6 +420,8 @@ pub const UNREAD_ROWS: u32 = support::UNREAD_ROWS;
 /// its plan has such a guard ([`crate::guard_calls`]), and the dynamic loader's hold it; an entry
 /// compiled without it refuses the guard and holds nothing that reads one.
 pub const GUARD_CALLS: u32 = 1 << 15;
+/// A display binding matches an optional slot to choose between literal keywords.
+pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
@@ -431,6 +433,7 @@ pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
     (UNREAD_ROWS
         | GUARD_CALLS
+        | OPTIONAL_DISPLAY
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
@@ -454,6 +457,7 @@ const _: () = assert!(
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
             & (GUARD_CALLS
+                | OPTIONAL_DISPLAY
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER
