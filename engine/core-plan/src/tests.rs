@@ -17,6 +17,7 @@ pub(crate) const DYNAMIC: Links = Links {
         | UNREAD_ROWS
         | GUARD_CALLS
         | NATIVE_BAR
+        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | TIMERS,

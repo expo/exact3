@@ -93,6 +93,7 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
         | exact_core_plan::TIMERS
+        | exact_core_plan::CENTERED_CAPTION
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::COMPONENTS
@@ -873,6 +874,9 @@ fn emit_for(
     }
     if admission.used.contains_key("node.List") {
         property_mask |= exact_core_plan::LISTS;
+    }
+    if admission.used.contains_key("layout.button-text-direction") {
+        property_mask |= exact_core_plan::CENTERED_CAPTION;
     }
     if windows {
         property_mask |= exact_core_plan::WINDOWS;

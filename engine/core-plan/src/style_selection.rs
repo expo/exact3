@@ -47,6 +47,43 @@ pub fn grid_literals(p: &Plan) -> impl Iterator<Item = (u32, &str)> {
     p.bindings.iter().filter_map(|b| grid_literal(p, &b))
 }
 
+pub(super) fn centered_caption<'a>(
+    p: &Plan,
+    button: usize,
+    text: usize,
+    literal: impl Fn(exact_plan::BindingsId) -> Option<&'a crate::translate::Binding>,
+) -> bool {
+    use crate::translate::Binding;
+    use crate::vocab::{NodeType, StyleId};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    use exact_plan::NodesId;
+
+    let button = NodesId(button as u32);
+    let text = NodesId(text as u32);
+    let caption = p.node(text);
+    let inserts = |parent| parent == Some(button) || parent == Some(text);
+    if caption.parent != Some(button)
+        || caption.node_type != NodeType::Text as u8
+        || p.regions.iter().any(|r| inserts(r.parent))
+        || p.component_uses.iter().any(|u| inserts(u.parent))
+        || p.component_slots.iter().any(|s| inserts(s.parent))
+    {
+        return false;
+    }
+    let mut aligned = false;
+    for id in caption.bindings.iter() {
+        let b = p.binding(id);
+        if b.kind == BindingKind::Style && b.id == StyleId::TextAlign as u16 {
+            aligned = b.written
+                && matches!(
+                    literal(id),
+                    Some(Binding::Style(P::TEXT_ALIGN, V::Keyword(2)))
+                );
+        }
+    }
+    aligned
+}
+
 pub(super) fn solver_gaps(
     plan: &Plan,
     styles: Option<&crate::StyleUnit>,

@@ -657,6 +657,55 @@ fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_contro
 }
 
 #[test]
+fn centered_caption_requires_an_explicit_stable_alignment() {
+    let source = r#"component App:
+  state on = true
+  view:
+    view direction="rtl":
+      button:
+        text "Save" text-align="center"
+"#;
+    let aligned = r#" text-align="center""#;
+    for candidate in [
+        source.replace(aligned, ""),
+        source.replace(aligned, r#" text-align="start""#),
+        source.replace(aligned, r#" text-align=(on ? "center" : "start")"#),
+        format!("{source}        text \"Later\"\n"),
+        format!("{source}        if on:\n          text \"Later\"\n"),
+    ] {
+        let gaps = admit(&compile(&candidate)).unwrap().missing;
+        assert_eq!(
+            gaps.get("layout.button-text-direction"),
+            Some(&1),
+            "{candidate}: {gaps:?}"
+        );
+    }
+    let plan = compile(source);
+    let mut implied = plan.clone();
+    let alignment = implied
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_schema::StyleId::TextAlign as u16
+                && b.written
+        })
+        .unwrap();
+    alignment.written = false;
+    assert_eq!(
+        admit(&implied)
+            .unwrap()
+            .missing
+            .get("layout.button-text-direction"),
+        Some(&1)
+    );
+    let admission = admit(&plan).unwrap();
+    assert_eq!(admission.missing, Default::default());
+    assert_eq!(admission.used.get("layout.button-text-direction"), Some(&1));
+}
+
+#[test]
 fn computed_direction_above_control_still_refuses_control_inheritance() {
     let source = r##"component App:
   state rtl = false

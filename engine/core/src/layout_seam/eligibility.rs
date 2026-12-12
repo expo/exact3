@@ -141,25 +141,25 @@ impl BoxStyle {
     }
 }
 
-/// The buttons whose caption the core would align wrongly. The host centres a
-/// button's caption unless the button declares its own direction or alignment; the
-/// core resolves a direction the button inherits to its start.
+/// Report the button and its first text child when inherited direction could
+/// resolve the caption to start instead of the host's default centre.
 pub fn caption_gaps(
     boxes: &[BoxStyle],
     layout_parent: impl Fn(usize) -> Option<usize>,
-    mut gap: impl FnMut(usize),
+    mut gap: impl FnMut(usize, usize),
 ) {
     for (id, b) in boxes.iter().enumerate() {
         if !b.captioned || b.directed || b.aligned {
             continue;
         }
-        let holds_text = (0..boxes.len()).any(|t| boxes[t].text && layout_parent(t) == Some(id));
         let mut at = layout_parent(id);
         for _ in 0..=super::MAX_LAYOUT_DEPTH {
             let Some(j) = at else { break };
             if boxes[j].directed {
-                if holds_text {
-                    gap(id);
+                if let Some(text) =
+                    (0..boxes.len()).find(|&t| boxes[t].text && layout_parent(t) == Some(id))
+                {
+                    gap(id, text);
                 }
                 break;
             }

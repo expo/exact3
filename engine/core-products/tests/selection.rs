@@ -170,6 +170,11 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("lists", LISTS, "node.List");
     pair!("routes", TABS, "routes.unlinked");
     assert_eq!(bits, u32::from(u8::MAX) | LISTS | TABS);
+    pair!(
+        "caption",
+        exact_core_plan::CENTERED_CAPTION,
+        "layout.button-text-direction"
+    );
     pair!("button-frame", 0, "layout.button-frame-unlinked");
     pair!("flex", 0, "layout.solver.flex");
     pair!("grid", 0, "layout.solver.grid");
