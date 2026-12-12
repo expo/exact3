@@ -125,3 +125,29 @@ component App:
             .contains("for `rows` does not decode"));
     }
 }
+
+#[test]
+fn state_waits_name_the_resource_behind_a_page_status() {
+    let bytes = contract::compile(
+        r#"component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  derive available = hasMore(feed)
+  derive full = capped(feed)
+  derive loading = pendingMore(feed)
+  derive error = failedMore(feed)
+  derive detail = failureMore(feed)
+  view:
+    text feed.length.toString()
+"#,
+    )
+    .unwrap()
+    .encode();
+    for name in ["available", "full", "loading", "error", "detail"] {
+        let reason = paths(&bytes, &[name.into()]).unwrap_err();
+        assert!(reason.contains("`feed` is a resource"), "{name}: {reason}");
+    }
+}

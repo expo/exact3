@@ -479,6 +479,7 @@ grow = [
     [20, "Select the failure witness for the request that was live at release (LLP 1262)."],
     [-2, "Recognize the positive tail failure guard in a verification witness (LLP 1262)."],
     [124, "Block Op::EditHostToken in Handles::blocked during in-flight StartOpen and add near-match testId and missing-body expect request hints in session/src/test_driver.rs."],
+    [5, "Name the page resource when a state wait reads its tail status (LLP 1262)."],
 ]
 
 [[piece]]
@@ -874,6 +875,7 @@ ceiling = 800
 grow = [
   [1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
   [1350, "Relocate zero-kernel viewport and viewport_reads static analysis modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+  [5, "Mark row reads of independent page status as opaque (LLP 1262)."],
 ]
 
 [[piece]]

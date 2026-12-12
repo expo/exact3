@@ -158,13 +158,36 @@ fn admission_checks_page_inputs_and_the_derives_they_read() {
             "  resource feed",
             "  derive sample = 1\n  derive label = sample + 1\n  resource feed",
         )
-        .replace("read(Query(", "read(0, label, Query(");
+        .replace("read(Query(", "read(0, label, Query(")
+        .replace(
+            "    text rows",
+            "    column:\n      if visible:\n        text rows",
+        );
     let plan = contract::compile(&source).unwrap();
     let sample = plan
         .derives
         .iter()
         .position(|r| plan.str(r.name) == "sample")
         .unwrap();
+    let owner = Some(exact_plan::ArmsId(0));
+    for derive in [false, true] {
+        let mut bad = plan.clone();
+        if derive {
+            bad.derives[sample].unsettled = true;
+            bad.derives[sample].owner = owner;
+        } else {
+            bad.slots[0].owner = owner;
+        }
+        assert_eq!(
+            Plan::decode(&bad.encode()).err(),
+            Some(PlanError::BadReference {
+                table: "resource_pages",
+                row: 0,
+                field: "args",
+            }),
+            "row-owned derive: {derive}"
+        );
+    }
     let arg = plan.resources[0].args.start as usize;
     let mut builder = PlanBuilder::from_plan(plan);
     let invalid: &[fn(&mut Asm) -> &mut Asm] = &[
