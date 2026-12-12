@@ -33,9 +33,74 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
     delivered
 }
 
+type Respond = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+pub type Service =
+    unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut c_void, Respond) -> bool;
+
+#[derive(Clone, Copy)]
+struct BundledService(Service);
+
+impl exact_js_ibex::TurnHost for BundledService {
+    fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
+        unsafe extern "C" fn respond(context: *mut c_void, bytes: *const u8, len: usize) {
+            let reply = &mut *context.cast::<Option<String>>();
+            if len == 0 {
+                *reply = Some(String::new());
+            } else if !bytes.is_null() {
+                *reply = std::str::from_utf8(slice::from_raw_parts(bytes, len))
+                    .ok()
+                    .map(str::to_owned);
+            }
+        }
+        let mut reply: Option<String> = None;
+        // Swift copies its reply before returning and never retains the stack slot.
+        let accepted = unsafe {
+            (self.0)(
+                op.as_ptr(),
+                op.len(),
+                text.as_ptr(),
+                text.len(),
+                std::ptr::addr_of_mut!(reply).cast(),
+                respond,
+            )
+        };
+        let value =
+            reply.ok_or("The app service did not return UTF-8. Check its reply encoder.")?;
+        if accepted {
+            Ok(value)
+        } else {
+            Err(value)
+        }
+    }
+}
+
+/// # Safety
+/// Install once on an exclusive bundled carrier. The callback enforces app grants, lives
+/// for the carrier lifetime and calls respond synchronously with a valid UTF-8 buffer.
+/// Neither the buffers nor the context may escape the callback.
+#[no_mangle]
+pub unsafe extern "C" fn exact_ibex_carrier_bind_service(
+    raw: *mut c_void,
+    service: Service,
+) -> bool {
+    let Some(holder) = raw.cast::<AppleIbexCarrier>().as_mut() else {
+        return false;
+    };
+    if holder.service.is_some() {
+        return false;
+    }
+    let Some(carrier) = holder.carrier.take() else {
+        return false;
+    };
+    holder.carrier = Some(carrier.with_turn_host());
+    holder.service = Some(BundledService(service));
+    true
+}
+
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
 pub struct AppleIbexCarrier {
     carrier: Option<IbexAppCarrier>,
+    service: Option<BundledService>,
     reply: Vec<u8>,
     error: String,
 }
@@ -50,6 +115,7 @@ impl AppleIbexCarrier {
         let carrier = IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, config)?;
         Ok(Self {
             carrier: Some(carrier),
+            service: None,
             reply: Vec::new(),
             error: String::new(),
         })
@@ -58,7 +124,19 @@ impl AppleIbexCarrier {
     /// Execute one app call and return its [`Reply`].
     pub fn call(&mut self, source: &str, args_bytes: &[u8]) -> Reply {
         match self.carrier.as_mut() {
-            Some(carrier) => carrier.call_reply(source, args_bytes),
+            Some(carrier) => match self.service {
+                None => carrier.call_reply(source, args_bytes),
+                Some(service) => Reply::Called(
+                    carrier
+                        .invoke_bytes_with_host(
+                            source,
+                            args_bytes,
+                            std::rc::Rc::new(std::cell::RefCell::new(service)),
+                        )
+                        .map(|(bytes, _)| bytes)
+                        .map_err(|fault| fault.to_call_failure(source)),
+                ),
+            },
             None => Reply::Called(Err(exact_engine_api::CallFailure {
                 kind: exact_engine_api::CallFailureKind::Unavailable,
                 message: self.error.clone(),
@@ -90,6 +168,7 @@ pub unsafe extern "C" fn exact_ibex_carrier_create(
     };
     Box::into_raw(Box::new(result.unwrap_or_else(|error| AppleIbexCarrier {
         carrier: None,
+        service: None,
         reply: Vec::new(),
         error,
     })))

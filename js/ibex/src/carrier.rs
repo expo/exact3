@@ -109,6 +109,31 @@ impl IbexAppCarrier {
         self.sources.keys().map(String::as_str)
     }
 
+    /// Enable the turn-host slot before loading a realm. Ordinary calls leave the slot empty.
+    pub fn with_turn_host(mut self) -> Self {
+        self.engine = self.engine.with_turn_host();
+        self
+    }
+
+    /// Bind synchronous services for one typed call. The host enforces its operation grants.
+    pub fn invoke_bytes_with_host(
+        &mut self,
+        source_name: &str,
+        args_bytes: &[u8],
+        host: std::rc::Rc<std::cell::RefCell<dyn crate::TurnHost>>,
+    ) -> Result<(Vec<u8>, bool), RuntimeFault> {
+        let binding = self
+            .engine
+            .turn_host
+            .as_ref()
+            .ok_or_else(|| RuntimeFault::BadArguments {
+                detail: "Create the app carrier with with_turn_host() before supplying services."
+                    .into(),
+            })?;
+        let _bound = binding.bind(host);
+        self.invoke_bytes(source_name, args_bytes)
+    }
+
     /// Execute one app source call from canonical encoded `exact_plan::Value::List` bytes.
     /// Returns `(reply_bytes, replaced_retired_runtime)`.
     pub fn invoke_bytes(

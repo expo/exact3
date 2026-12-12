@@ -233,6 +233,10 @@ public final class ExactNativeFactory {
 /// Base class for an app's Swift module in `modules/apple/*.swift` (`let exactModule: ExactModule.Type = ...`).
 @MainActor
 open class ExactModule {
+  /// Only the bundled app bytecode may invoke this handler. Validate each operation and its
+  /// arguments here. The carrier runs it synchronously, so it cannot wait on the main queue.
+  nonisolated open class var bundledService: ((String, Data) throws -> Data)? { nil }
+
   public let context: ExactModuleContext
 
   public required init(context: ExactModuleContext) {

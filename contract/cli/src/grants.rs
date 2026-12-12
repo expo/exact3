@@ -158,6 +158,15 @@ fn read_literals(path: &Path) -> Option<Vec<literals::Lit>> {
 
 /// Kept secret names declared as literal data-module grants.
 pub fn kept_names(root: &Path) -> Vec<String> {
+    secret_names(root, false)
+}
+
+/// Only unconditional, ordinary secrets can be read through bundled app services.
+pub fn bundled_secret_names(root: &Path) -> Vec<String> {
+    secret_names(root, true)
+}
+
+fn secret_names(root: &Path, bundled: bool) -> Vec<String> {
     let entry = root.join("app.ts");
     let (entry, typescript) = if entry.is_file() {
         (entry, true)
@@ -177,8 +186,27 @@ pub fn kept_names(root: &Path) -> Vec<String> {
     let Some(text) = literals::decode_grant(&literal.text, typescript) else {
         return Vec::new();
     };
+    let text = if bundled && typescript {
+        // The TypeScript compiler consumes these capabilities separately from I/O grants.
+        text.lines()
+            .map(str::trim)
+            .filter(|line| {
+                !matches!(*line, "clock" | "crypto.random" | "timers")
+                    && !line.starts_with("development net.fetch ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        text
+    };
     exact_data_seam::grants::parse(&text)
-        .map(|grants| grants.secrets().map(str::to_owned).collect())
+        .map(|grants| {
+            grants
+                .secrets()
+                .filter(|key| !bundled || !grants.presence().any(|(name, _)| name == *key))
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 

@@ -109,6 +109,7 @@ pub(super) fn compile_and_link(
         development,
         reference,
     } = ctx.options;
+    let secrets = sources.iter().any(|p| p.ends_with("BundledSecrets.swift"));
     let bridge = if reference {
         "#include \"Clock.h\"\n"
     } else {
@@ -240,6 +241,8 @@ pub(super) fn compile_and_link(
             ),
             (ctx.heading, "HEADING"),
             (ctx.button, "BUTTON"),
+            (secrets, "BUNDLED_SECRETS"),
+            (ctx.native_views && ctx.ibex_carrier, "BUNDLED_SERVICES"),
             (ctx.form_controls, "FORM_CONTROLS"),
             (ctx.select_control, "SELECT_CONTROL"),
             (ctx.field, "FIELD"),
@@ -374,7 +377,7 @@ pub(super) fn compile_and_link(
         run_swift(&args, ctx.swift_cache_root)?;
         return Ok(None);
     }
-    link_and_finalize(ctx, piece, args, action)
+    link_and_finalize(ctx, piece, args, action, secrets)
 }
 
 fn select_piece(ctx: &SwiftLinkInputs<'_>) -> &'static str {
@@ -411,6 +414,7 @@ fn link_and_finalize(
     piece: &str,
     mut args: Vec<String>,
     action: BuildAction<'_>,
+    secrets: bool,
 ) -> Result<Option<Product>> {
     let Options {
         simulator,
@@ -505,6 +509,9 @@ fn link_and_finalize(
         args.extend(strings(&["-framework", "CoreText"]));
     }
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
+    if simulator && secrets && ctx.origin.is_none_or(|origin| origin.account.is_none()) {
+        account_origin::entitle(&mut args, ctx.bundle, ctx.identifier)?;
+    }
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
     world::link_if_selected(

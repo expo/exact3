@@ -1260,6 +1260,13 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
+        if ibex_carrier {
+            let names = contract::bundled_secret_names(app_dir);
+            if !names.is_empty() {
+                sources.push(root().join("apple/swift/BundledSecrets.swift"));
+                registry += &format!("let bundledSecretNames: Set<String> = {names:?}\n");
+            }
+        }
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport =
             transport && resident.is_none() && (dynamic_core || !plan.fetches.is_empty());

@@ -6,6 +6,14 @@
 **Governs:** `js/ibex/`, `js/ibex-compile/`
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P14, P15, P16), LLP 1172.005 (E8, E14, E17, E19, E20), LLP 1172.017, LLP 1172.026, LLP 1177.010, LLP 1177.023, LLP 1189, LLP 1189.000, LLP 1189.002, LLP 1189.004, LLP 1192, LLP 1196, LLP 1198, LLP 1198.000, LLP 1198.001, LLP 1203, LLP 1203.002, LLP 1206, LLP 1207
 
+## Bundled iOS services
+
+An iOS app can bind synchronous services to its bundled Ibex bytecode. The carrier checks the declared export and argument types, lends the handler to one call and releases it even if the guest throws. The handler copies the response before returning. It cannot wait for the main queue because the screen may be waiting for the call.
+
+The build selects Keychain support from unconditional `secret.keep` names in a literal TypeScript grant declaration. A presence policy excludes the name. The handler restricts access to generic passwords under the current bundle identifier. It distinguishes missing items from access errors. The simulator links the app’s own access group when this service is selected.
+
+A native module may supply other operations through `bundledService`. It must check the operation and arguments. A downloaded or reloaded bytecode pair receives no bundled services. Asynchronous requests need a separate completion path.
+
 ## Properties
 
 | Id | Statement | Check | Status |

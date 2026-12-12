@@ -55,7 +55,38 @@ public final class IbexCarrierHost: @unchecked Sendable {
     guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
       let ibc = try? Data(contentsOf: url)
     else { return nil }
-    return IbexCarrierHost(plan: plan, ibc: ibc)
+    let carrier = IbexCarrierHost(plan: plan, ibc: ibc)
+    #if BUNDLED_SERVICES || BUNDLED_SECRETS
+      if hasBundledService {
+        guard let handle = carrier.raw,
+          exact_ibex_carrier_bind_service(
+            handle,
+            { op, opCount, input, count, context, respond in
+              guard let op, let input, let respond
+              else { return false }
+              let name = String(
+                decoding: UnsafeBufferPointer(start: op, count: opCount), as: UTF8.self)
+              let bytes: Data
+              let accepted: Bool
+              do {
+                bytes = try bundledRequest(name, Data(bytes: input, count: count))
+                accepted = true
+              } catch {
+                bytes = Data(error.localizedDescription.utf8)
+                accepted = false
+              }
+              bytes.withUnsafeBytes {
+                respond(context, $0.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+              }
+              return accepted
+            })
+        else {
+          carrier.close()
+          return nil
+        }
+      }
+    #endif
+    return carrier
   }
 
   /// Replaces the underlying native carrier handle with a freshly verified `(plan, ibc)` pair
@@ -144,3 +175,28 @@ public final class IbexCarrierHost: @unchecked Sendable {
       ])
   }
 }
+
+#if BUNDLED_SERVICES || BUNDLED_SECRETS
+  private var hasBundledService: Bool {
+    #if BUNDLED_SECRETS
+      return true
+    #else
+      return exactModule.bundledService != nil
+    #endif
+  }
+
+  private func bundledRequest(_ name: String, _ data: Data) throws -> Data {
+    #if BUNDLED_SECRETS
+      if name.hasPrefix("secret.") { return try BundledSecrets.request(name, data) }
+    #endif
+    #if BUNDLED_SERVICES
+      if let service = exactModule.bundledService { return try service(name, data) }
+    #endif
+    throw NSError(
+      domain: "ExactIbexCarrier", code: 3,
+      userInfo: [
+        NSLocalizedDescriptionKey:
+          "The app has no handler for this operation. Check its bundled service declarations."
+      ])
+  }
+#endif

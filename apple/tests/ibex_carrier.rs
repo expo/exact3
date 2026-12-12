@@ -477,3 +477,67 @@ export function formatCount(count: number): { label: string } {
         exact_apple_session::exact_session_free(raw);
     }
 }
+
+#[test]
+fn bundled_service_stays_on_its_carrier_and_releases_replies() {
+    use exact_apple_session::ibex_carrier::exact_ibex_carrier_bind_service;
+    use std::ffi::c_void;
+    unsafe extern "C" fn service(
+        op: *const u8,
+        len: usize,
+        data: *const u8,
+        size: usize,
+        context: *mut c_void,
+        respond: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    ) -> bool {
+        let ok = std::slice::from_raw_parts(op, len) == b"echo";
+        let bytes = std::slice::from_raw_parts(data, size).to_vec();
+        respond(context, bytes.as_ptr(), bytes.len());
+        ok
+    }
+    let plan = contract::compile(CONTRACT).unwrap().encode();
+    let ibc = compile_module(
+        "app.ts",
+        r#"
+        export function countChars(text: string): number {
+            return __exact_turn_host(text, "test").length;
+        }
+    "#,
+    )
+    .unwrap();
+    unsafe {
+        let create = || {
+            exact_ibex_carrier_create(
+                plan.as_ptr(),
+                plan.len(),
+                ibc.bytes.as_ptr(),
+                ibc.bytes.len(),
+            )
+        };
+        let local = create();
+        let other = create();
+        let run = |handle, name: &str| {
+            let args = Value::list(vec![Value::str(name)]).to_bytes();
+            let mut ptr = std::ptr::null();
+            let mut len = 0;
+            exact_ibex_carrier_call(
+                handle,
+                b"countChars".as_ptr(),
+                10,
+                args.as_ptr(),
+                args.len(),
+                &mut ptr,
+                &mut len,
+            )
+            .then(|| Value::from_bytes(std::slice::from_raw_parts(ptr, len)).unwrap())
+        };
+        assert!(exact_ibex_carrier_bind_service(local, service));
+        assert!(!exact_ibex_carrier_bind_service(local, service));
+        assert_eq!(run(local, "echo"), Some(Value::Number(4.0)));
+        assert_eq!(run(other, "echo"), None);
+        assert_eq!(run(local, "denied"), None);
+        assert_eq!(run(local, "echo"), Some(Value::Number(4.0)));
+        exact_ibex_carrier_free(local);
+        exact_ibex_carrier_free(other);
+    }
+}

@@ -568,3 +568,17 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         "expected app.ibc refusal, got: {err}"
     );
 }
+
+#[test]
+fn bundled_services_only_read_unconditional_secrets() {
+    let data = tempfile::tempdir().unwrap();
+    let path = data.path().join("app.ts");
+    fs::write(&path, "export const grants = `timers\nclock\ncrypto.random\ndevelopment net.fetch http://127.0.0.1:4310\nsecret.keep account.key\nsecret.keep private.key user-presence`;").unwrap();
+    assert_eq!(contract::bundled_secret_names(data.path()), ["account.key"]);
+    fs::write(
+        &path,
+        "export const grants = 'secret.keep account.' + suffix;",
+    )
+    .unwrap();
+    assert!(contract::bundled_secret_names(data.path()).is_empty());
+}
