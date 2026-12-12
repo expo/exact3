@@ -82,6 +82,28 @@ fn received(engine: &mut impl Engine, scene: &mut Snapshot) -> Acknowledgement {
     receipt(revision.header)
 }
 
+#[test]
+fn plain_text_with_selection_and_outline_disabled_keeps_its_scene() {
+    let render = |style: &str| {
+        let source =
+            format!("component App:\n  view:\n    text \"Hello\" testId=\"hello\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        received(&mut engine, &mut scene);
+        assert_eq!(
+            scene.row::<Text>(scene.tables().roots[0]).unwrap().1,
+            "Hello"
+        );
+        scene
+    };
+    let bare = render("");
+    for style in ["outline-style=\"none\"", "user-select=\"none\""] {
+        assert_eq!(render(style).tables(), bare.tables(), "{style}");
+    }
+}
+
 fn receipt(h: exact_scene::Header) -> Acknowledgement {
     Acknowledgement::new(h.session, h.revision, h.generation)
 }

@@ -312,8 +312,8 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
+    grid_literal, grid_literals, measures_typography, needs_paint_order, plain_text_style,
+    style_operand, unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -1087,6 +1087,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
             let b = p.binding(id);
+            if const { SELECT & support::PLAIN_TEXT_NONE != 0 }
+                && bindings[id.0 as usize].1.is_some()
+                && plain_text_style(p, &n, &b) == Some(false)
+            {
+                mapped(format!("value.{}", bindings[id.0 as usize].0), 1);
+            }
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
                 bindings[id.0 as usize].2
             {

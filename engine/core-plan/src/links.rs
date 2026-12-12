@@ -479,6 +479,7 @@ const _: () = assert!(
                 | COMPONENTS
                 | CONTROLS
                 | CENTERED_CAPTION
-                | HOST_COMMANDS)
+                | HOST_COMMANDS
+                | LITERAL_COLOURS)
             == 0
 );
