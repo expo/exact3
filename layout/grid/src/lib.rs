@@ -637,14 +637,12 @@ impl GridFrame {
         } else {
             Some(self.axes[0].as_ref().unwrap().area(self.range(item, 0)).1)
         };
-        let margin = logical_sides(
+        let margin = logical_edges(
             parent.writing,
-            sides(
-                resolve_lengths(style.margin, [inline_basis; 4], ctx.tree.calc_table())?
-                    .map(Option::unwrap_or_default),
-            ),
-        );
-        let margins = margin[axis][0] + margin[axis][1];
+            resolve_lengths(style.margin, [inline_basis; 4], ctx.tree.calc_table())?
+                .map(Option::unwrap_or_default),
+        )[axis];
+        let margins = margin[0] + margin[1];
         let (min_content, mut max_content, measured_baseline) = match answer {
             FrameAnswer::Intrinsic(sizes) => (sizes.min_content, sizes.max_content, None),
             FrameAnswer::Layout(id) => {
@@ -747,7 +745,7 @@ impl GridFrame {
                         lines.for_alignment(last).unwrap_or(size)
                     };
                     let distance = if last { size - offset } else { offset };
-                    distance + margin[axis][usize::from(end)]
+                    distance + margin[usize::from(end)]
                 });
                 baseline = Some((end, distances));
             }
@@ -756,25 +754,21 @@ impl GridFrame {
             style.overflow[child_axis],
             Overflow::Visible | Overflow::Clip
         );
-        let minimum = if let Some(size) = specified.or(min_size) {
-            outer_size(size).min(max_bound)
-        } else if content_minimum {
+        let explicit_minimum = clamp(min_bound);
+        let minimum = if specified.is_none() && min_size.is_none() && content_minimum {
             min_content
         } else {
-            edges
+            explicit_minimum
         };
         let contribution = Contribution {
             baseline,
+            specified_size: specified.is_some(),
             cap_automatic_minimum: content_minimum
                 && specified.is_none()
                 && style.min_size[child_axis] == LengthValue::Auto,
             minimum: minimum + margins,
             authored_minimum: authored_min.map_or(edges, outer_size) + margins,
-            explicit_minimum: specified
-                .or(min_size)
-                .map_or(edges, outer_size)
-                .min(max_bound)
-                + margins,
+            explicit_minimum: explicit_minimum + margins,
             min_content: min_content + margins,
             max_content: max_content + margins,
             ..Default::default()
@@ -828,7 +822,12 @@ impl GridFrame {
         };
         let to_width = !style.writing.mode.is_vertical();
         let inline = ratio.transfer(block - ratio_edges[1], to_width) + ratio_edges[0];
-        let margins = area.margin[0].map(Option::unwrap_or_default);
+        // Percent margins depend on the column being sized (CSS Sizing 3 §5.2.1).
+        let parent = self.geometry.as_ref().unwrap().writing;
+        let margins = logical_edges(
+            parent,
+            resolve_lengths(style.margin, [None; 4], calc)?.map(Option::unwrap_or_default),
+        )[0];
         let minimum =
             clamp_stretch(style, 0, inline, basis[0], basis[0], calc)? + margins[0] + margins[1];
         let contributions = &mut self.inline_contributions[slot].1;
@@ -846,7 +845,6 @@ impl GridFrame {
         }
         contribution.max_content = contribution.min_content;
         if contribution.baseline.is_some() {
-            let parent = self.geometry.as_ref().unwrap().writing;
             let size = contribution.min_content - margins[0] - margins[1];
             contribution.baseline =
                 area.baseline(parent, 0, size, Baselines::default())

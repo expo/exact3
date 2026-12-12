@@ -873,3 +873,57 @@ fn baseline_shims_preserve_each_intrinsic_contribution() {
         }
     }
 }
+
+#[test]
+fn baseline_shims_preserve_authored_and_scroll_minima() {
+    for (grid, second) in [
+        (
+            "grid-template-columns:100px 100px;grid-template-rows:1fr 0px;align-items:first baseline",
+            "grid-row:2",
+        ),
+        (
+            "writing-mode:vertical-lr;grid-auto-flow:column;grid-template-rows:100px 100px;
+            grid-template-columns:1fr 0px;justify-items:first baseline",
+            "grid-column:2;justify-self:start",
+        ),
+    ] {
+        for (rule, expected) in [
+            ("min-height:0", 10),
+            ("min-height:25px", 25),
+            ("overflow:hidden", 10),
+            ("height:20px;min-height:0", 60),
+            ("", 60),
+        ] {
+            let page = format!(
+                r#"{AHEM}<div id="t" style="position:relative;display:grid;height:10px;font:20px/1 Ahem;{grid}">
+                <div style="writing-mode:horizontal-tb;min-height:0;line-height:100px">X</div>
+                <div style="writing-mode:horizontal-tb;{rule}">X</div>
+                <div style="{second}" data-offset-y="{expected}"></div></div>"#
+            );
+            admit(&page, READY);
+        }
+    }
+}
+
+#[test]
+fn specified_grid_minimum_limits_a_baseline_item_in_a_flexible_row() {
+    let page = r#"<div id="t" style="display:grid;position:relative;height:100px;
+        grid-template-rows:1fr 1fr;align-items:baseline">
+        <div style="height:10px;min-height:80px"></div>
+        <div data-offset-y="80"></div></div>"#;
+    admit(page, CHECK);
+}
+
+#[test]
+fn ratio_column_baselines_resolve_percentage_margins_only_at_placement() {
+    for (margin, column) in [("30%", 160), ("48px", 178)] {
+        let page = format!(
+            r#"<div id="t" style="position:relative;display:grid;writing-mode:vertical-lr;
+            height:300px;grid-template-rows:100px 100px;grid-template-columns:max-content 1fr;justify-items:baseline">
+            <div style="width:100px;aspect-ratio:1/1;margin-top:{margin}"></div>
+            <div style="grid-row:2;grid-column:1;height:160px"></div>
+            <div style="grid-column:2;justify-self:start" data-offset-y="{column}"></div></div>"#
+        );
+        admit(&page, CHECK);
+    }
+}

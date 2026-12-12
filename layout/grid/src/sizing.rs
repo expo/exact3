@@ -559,9 +559,11 @@ impl AxisSizing {
                     let (end, [min_distance, max_distance]) = item.baseline.take().unwrap();
                     let shared = self.baseline_groups[track][usize::from(end)];
                     let shim = shared - min_distance;
-                    item.minimum = item.minimum + shim;
-                    item.authored_minimum = item.authored_minimum + shim;
-                    item.explicit_minimum = item.explicit_minimum + shim;
+                    if item.specified_size || item.cap_automatic_minimum {
+                        item.minimum = item.minimum + shim;
+                        item.authored_minimum = item.authored_minimum + shim;
+                        item.explicit_minimum = item.explicit_minimum + shim;
+                    }
                     item.min_content = item.min_content + shim;
                     item.max_content = item.max_content + (shared - max_distance);
                     self.contribution(track..track + 1, item);
