@@ -8,7 +8,11 @@ final class HapticFeedback: NSObject {
   private let patterns = LinkedHapticPatterns()
   private lazy var selection = UISelectionFeedbackGenerator()
   private lazy var notification = UINotificationFeedbackGenerator()
-  private var impacts: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
+  private lazy var light = UIImpactFeedbackGenerator(style: .light)
+  private lazy var medium = UIImpactFeedbackGenerator(style: .medium)
+  private lazy var heavy = UIImpactFeedbackGenerator(style: .heavy)
+  private lazy var soft = UIImpactFeedbackGenerator(style: .soft)
+  private lazy var rigid = UIImpactFeedbackGenerator(style: .rigid)
 
   func play(_ cue: HapticCue, in view: UIView, intensity: CGFloat? = nil) {
     guard let window = view.window else { return }
@@ -40,23 +44,22 @@ final class HapticFeedback: NSObject {
   }
 
   private func feedback(_ cue: HapticCue, intensity: CGFloat?) {
-    let style: UIImpactFeedbackGenerator.FeedbackStyle
+    let generator: UIImpactFeedbackGenerator
     switch cue {
     case .selection: return selection.selectionChanged()
     case .success: return notification.notificationOccurred(.success)
     case .warning: return notification.notificationOccurred(.warning)
     case .error: return notification.notificationOccurred(.error)
-    case .impactLight: style = .light
-    case .impact, .impactMedium: style = .medium
-    case .impactHeavy: style = .heavy
-    case .impactSoft: style = .soft
-    case .impactRigid: style = .rigid
+    case .impactLight: generator = light
+    case .impact, .impactMedium: generator = medium
+    case .impactHeavy: generator = heavy
+    case .impactSoft: generator = soft
+    case .impactRigid: generator = rigid
     }
-    if impacts[style] == nil { impacts[style] = UIImpactFeedbackGenerator(style: style) }
     if let intensity {
-      impacts[style]?.impactOccurred(intensity: intensity)
+      generator.impactOccurred(intensity: intensity)
     } else {
-      impacts[style]?.impactOccurred()
+      generator.impactOccurred()
     }
   }
 }
