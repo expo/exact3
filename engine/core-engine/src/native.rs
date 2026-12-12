@@ -456,7 +456,7 @@ impl Dialogs {
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
-            .is_some_and(|s| s == "alertdialog");
+            .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role));
         let has_popover = props
             .carried()
             .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
@@ -567,22 +567,22 @@ impl Dialogs {
             "popover commands are not presented by UIKit; use a dialog with show-modal or close";
         if !popovers_presented {
             for root in self.roots.values() {
-                if root.popover && root.kind == 3 {
+                if exact_core_plan::native_tables::uikit_refuses_popover_root(
+                    root.popover,
+                    root.kind != 3,
+                ) {
                     return Err(POPOVER_ERR.into());
                 }
             }
         }
         let popover_close_of = |props: &Properties| -> Option<u32> {
             let columns = props.carried()?;
-            if columns.get(PropId::Commandfor as u16).is_some() {
-                return None;
-            }
-            let Value::Str(action) = columns.get(PropId::Popovertargetaction as u16)? else {
-                return None;
-            };
-            if !action.with_str(|s| s.eq_ignore_ascii_case("hide")) {
-                return None;
-            }
+            let has_commandfor = columns.get(PropId::Commandfor as u16).is_some();
+            let action_is_hide = matches!(
+                columns.get(PropId::Popovertargetaction as u16),
+                Some(Value::Str(action))
+                    if action.with_str(exact_core_plan::native_tables::is_popover_hide_action)
+            );
             let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
                 return None;
             };
@@ -591,10 +591,16 @@ impl Dialogs {
                     .get(id)
                     .and_then(|nodes| nodes.first().copied())
             })?;
-            self.roots
+            let target_ok = self
+                .roots
                 .get(&target)
-                .is_some_and(|r| r.popover && (popovers_presented || r.kind != 3))
-                .then_some(target)
+                .is_some_and(|r| r.popover && (popovers_presented || r.kind != 3));
+            exact_core_plan::native_tables::uikit_admits_popover_close(
+                has_commandfor,
+                action_is_hide,
+                target_ok,
+            )
+            .then_some(target)
         };
         let popover_target_cmd = |props: &Properties| -> Option<(u32, &'static str)> {
             let columns = props.carried()?;
@@ -642,7 +648,7 @@ impl Dialogs {
             if !popovers_presented {
                 if let Some(columns) = props.carried() {
                     if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
-                        if cmd.with_str(|s| s.to_ascii_lowercase().ends_with("-popover")) {
+                        if cmd.with_str(exact_core_plan::native_tables::is_popover_command) {
                             return Err(POPOVER_ERR.into());
                         }
                     }
@@ -669,7 +675,9 @@ impl Dialogs {
             } else if let Some((cmd, id)) = command_of(props) {
                 let command = match cmd {
                     Some(text) => text.with_str(|s| {
-                        if !popovers_presented && s.to_ascii_lowercase().ends_with("-popover") {
+                        if !popovers_presented
+                            && exact_core_plan::native_tables::is_popover_command(s)
+                        {
                             Err(POPOVER_ERR.into())
                         } else {
                             exact_scene::native_command(s)

@@ -415,6 +415,31 @@ pub fn closed_words(
     })
 }
 
+/// Visits the known strings and returns whether every possible value is a string.
+///
+/// Unlike [`closed_words`], `none`, booleans, and numbers fail closed (`false`).
+pub fn closed_string_words(
+    p: &exact_plan::Plan,
+    b: &exact_plan::BindingsRow,
+    mut word: impl FnMut(&str),
+) -> bool {
+    if let Ok(value) = Scan::default().literal(p.code(b.expr)) {
+        return match value {
+            Value::Str(id) => {
+                word(p.str(id));
+                true
+            }
+            Value::Number(_) | Value::Bool(_) => false,
+        };
+    }
+    domain::values::<0>(p, b, true, |value| {
+        value.as_str().map(|s| {
+            word(s);
+        })
+    })
+    .is_some()
+}
+
 /// A numeric value coerces to text in a string column and cannot name a native keyword.
 pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
     p: &exact_plan::Plan,

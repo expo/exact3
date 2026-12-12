@@ -2,6 +2,37 @@
 use exact_plan::BindingKind;
 use exact_plan::Plan;
 
+/// Single source of truth for UIKit popover presentation semantics (`P11`), shared
+/// between `engine/core-engine` (`Dialogs::entry`/`publish`) and `apple/tool` (`admit_ios_plan`).
+#[inline]
+pub fn is_alertdialog_role(role: &str) -> bool {
+    role == "alertdialog"
+}
+
+#[inline]
+pub fn is_popover_command(cmd: &str) -> bool {
+    cmd.to_ascii_lowercase().ends_with("-popover")
+}
+
+#[inline]
+pub fn is_popover_hide_action(action: &str) -> bool {
+    action.eq_ignore_ascii_case("hide")
+}
+
+#[inline]
+pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
+    has_popover && !is_alertdialog
+}
+
+#[inline]
+pub fn uikit_admits_popover_close(
+    has_commandfor: bool,
+    action_is_hide: bool,
+    target_is_alertdialog_popover: bool,
+) -> bool {
+    !has_commandfor && action_is_hide && target_is_alertdialog_popover
+}
+
 #[cfg(exact_native)]
 const FIELD: u8 = 1;
 #[cfg(exact_native)]
@@ -204,8 +235,7 @@ mod rows {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
                     Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
                         let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                            (cfg!(exact_host_appkit)
-                                || !s.to_ascii_lowercase().ends_with("-popover"))
+                            (cfg!(exact_host_appkit) || !super::is_popover_command(s))
                                 && exact_scene::native_command(s).is_ok()
                         });
                         if !ok {
