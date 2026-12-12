@@ -273,11 +273,15 @@ struct WorldGamepadsTests {
     shoulder.setValue(1)
     until { second.taps.count == 5 }
     precondition(first.taps == [true, false, true, false])
-    var replacement = false
-    shoulder.pressedChangedHandler = { _, _, _ in replacement = true }
-    center.post(name: .GCControllerDidDisconnect, object: b)
+    var replacement: [Bool] = []
+    shoulder.pressedChangedHandler = { _, _, down in replacement.append(down) }
     shoulder.setValue(0)
-    until { replacement }
+    until { replacement == [false] }
+    other.sample()
+    precondition(second.taps.suffix(2) == [true, false])
+    center.post(name: .GCControllerDidDisconnect, object: b)
+    shoulder.setValue(1)
+    until { replacement == [false, true] }
     precondition(second.buttons.count == 1 && second.buttons.values.contains([2]))
 
     // The mount must receive captured taps ahead of an actual disconnect.
@@ -291,6 +295,6 @@ struct WorldGamepadsTests {
     center.post(name: .GCControllerDidDisconnect, object: pad)
     second.full = false
     until { second.departures.count == 3 }
-    precondition(second.taps == [true, false, true, false, true, true, false])
+    precondition(second.taps == [true, false, true, false, true, false, true, false])
   }
 }

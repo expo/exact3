@@ -113,7 +113,7 @@ final class WorldGamepads {
     let now = ProcessInfo.processInfo.systemUptime
     var changes: [(pad: Pad, edge: Edge)] = []
     for pad in pads {
-      if pad.controller != nil && pad.inbox.needsLevels() { pad.readButtons(now) }
+      if pad.controller != nil { pad.readButtons(now) }
       let captured = pad.inbox.snapshot
       for edge in captured { changes.append((pad, edge)) }
       if pad.controller == nil {
@@ -177,11 +177,12 @@ final class WorldGamepads {
       }
     }
 
-    func needsLevels() -> Bool {
+    // After overflow, resample once the queued transitions have drained.
+    func previousLevels() -> UInt32? {
       lock.withLock {
-        guard overflow && pending.isEmpty else { return false }
+        guard overflow && pending.isEmpty else { return held }
         overflow = false
-        return true
+        return nil
       }
     }
 
@@ -215,12 +216,22 @@ final class WorldGamepads {
         pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right, pad.buttonHome,
       ]
       edges = ButtonEdges.listen(self)
-      readButtons(inbox.activated)
+      readButtons(inbox.activated, initial: true)
     }
 
-    func readButtons(_ at: TimeInterval) {
+    func readButtons(_ now: TimeInterval, initial: Bool = false) {
+      let previous = initial ? nil : inbox.previousLevels()
+      let stamp = profile.lastEventTimestamp
+      if previous != nil && stamp != 0 && stamp == sampled { return }
       for (i, input) in buttons.enumerated() {
-        inbox.capture(UInt8(i), down: input?.isPressed == true, at: at)
+        guard let input else { continue }
+        let down = input.isPressed
+        if let previous {
+          // The callback may be delayed. Poll a changed level only if another
+          // client has replaced the callback, including while a button is down.
+          if down == (previous & (1 << i) != 0) || edges?.owns(i) == true { continue }
+        }
+        inbox.capture(UInt8(i), down: down, at: now)
       }
     }
 
@@ -286,6 +297,10 @@ final class WorldGamepads {
       link.source = source
       objc_setAssociatedObject(pad.profile, key, link, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       return source
+    }
+
+    func owns(_ index: Int) -> Bool {
+      handlers[index]?.ownsHandler == true
     }
 
     private func add(_ pad: Pad) {
