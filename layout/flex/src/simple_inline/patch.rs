@@ -658,6 +658,7 @@ fn patch_column_flex(
             || cs.writing != Writing::default()
             || cs.columns.is_some()
             || cs.aspect_ratio.is_some()
+            || cs.size[0].is_stretch()
             || cs.flex_basis != LengthValue::Auto
             || !(cs.min_size[1] == LengthValue::Auto || cs.min_size[1].is_zero_px())
             || cs.max_size[1] != LengthValue::Auto
@@ -1008,7 +1009,8 @@ fn patch_row_wrap_flex(
     for j in line_start..line_end {
         let jp = list.get(j)?;
         let jst = tree.style(kids[j]);
-        if jst.margin.iter().any(|mg| *mg == LengthValue::Auto)
+        if jst.size[1].is_stretch()
+            || jst.margin.iter().any(|mg| *mg == LengthValue::Auto)
             || !matches!(
                 jst.align_self,
                 AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch | AlignSelf::FlexStart

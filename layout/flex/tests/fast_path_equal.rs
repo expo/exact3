@@ -313,6 +313,42 @@ fn equal(candidate: &CanonicalTree, reference: &CanonicalTree) -> bool {
     candidate == reference
 }
 #[test]
+fn indefinite_cross_stretch_needs_the_line_before_placement() {
+    let child = BoxStyle {
+        size: [
+            LengthValue::Auto,
+            LengthValue::Keyword(SizeKeyword::Stretch),
+        ],
+        align_self: AlignSelf::FlexStart,
+        ..item(20.)
+    };
+    let tall = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Px(30.)],
+        ..item(20.)
+    };
+    let items = [child, tall];
+    let build = || flat(container(), &items);
+    let (tree, root) = build();
+    let space = ConstraintSpace::default();
+    let exit = diagnose_fast_path_exit(&tree, root, &space)
+        .unwrap()
+        .unwrap();
+    assert_eq!((exit.node.index, exit.property), (1, "height"));
+    let reference = run(tree, root, space, general_flex_factory, 1).0;
+    let first = reference.fragments[reference.root.0 as usize]
+        .children
+        .iter()
+        .next()
+        .unwrap()
+        .fragment;
+    assert_eq!(reference.fragments[first.0 as usize].size.height, px(30.));
+    for budget in [1, u32::MAX] {
+        let (tree, root) = build();
+        assert_eq!(run(tree, root, space, flex_factory, budget).0, reference);
+    }
+}
+
+#[test]
 fn equality_refuses_dropped_maximum_and_indefinite_stretch() {
     let grow = BoxStyle {
         flex_grow: 1.,

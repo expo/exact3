@@ -52,6 +52,33 @@ fn freeze_and_redistribute() {
 }
 
 #[test]
+fn preferred_cross_stretch_uses_each_flex_line() {
+    let stretch = LengthValue::Keyword(SizeKeyword::Stretch);
+    for (height, second) in [(LengthValue::Auto, 12.), (LengthValue::Px(100.), 94.)] {
+        let parent = BoxStyle {
+            size: [LengthValue::Px(100.), height],
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::FlexStart,
+            align_content: AlignContent::Start,
+            ..container()
+        };
+        let child = BoxStyle {
+            size: [LengthValue::Auto, stretch],
+            margin: [LengthValue::Px(3.); 4],
+            min_size: [LengthValue::Px(0.), LengthValue::Px(12.)],
+            ..item(65.)
+        };
+        let tall = BoxStyle {
+            size: [LengthValue::Auto, LengthValue::Px(150.)],
+            ..item(15.)
+        };
+        let result = children(&solve(parent, &[child.clone(), tall, child]));
+        assert_eq!(result[0].1.height, px(144.));
+        assert_eq!(result[2].1.height, px(second));
+    }
+}
+
+#[test]
 fn wrapping_columns_use_the_minimum_when_the_maximum_is_smaller() {
     for direction in [FlexDirection::Column, FlexDirection::ColumnReverse] {
         let parent = BoxStyle {

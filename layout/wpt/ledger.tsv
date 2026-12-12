@@ -6,7 +6,7 @@ css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495
 css/css-flexbox	235	82	0	153	0	0	7a8115182c31d2d32ec394b812357ae4a06e23fc686a3864b3235dd890fcf8da
 css/css-grid	574	187	0	387	0	0	f02ba323e98495d53754f99d100a310c7b88cfdab1f6b21056786dcdf7694cd5
 css/css-position	4	0	0	4	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-sizing	100	14	0	86	0	0	d4c118bc8311c196d77bdb5c9c4a13a2904b2981e4056189971e665aa93d7156
+css/css-sizing	100	19	0	81	0	0	a4ff75f504f66dfd343db983f52f53a59d61f37e69cc8dd8d4116168927dc576
 css/css-values	10	0	0	10	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
@@ -349,6 +349,11 @@ css/css-sizing/stretch/content-contribution-001.html
 css/css-sizing/stretch/flex-item-height-001.html
 css/css-sizing/stretch/flex-item-height-002.html
 css/css-sizing/stretch/flex-item-height-003.html
+css/css-sizing/stretch/flex-line-001.html
+css/css-sizing/stretch/flex-line-002.html
+css/css-sizing/stretch/flex-line-003.html
+css/css-sizing/stretch/flex-line-004.html
+css/css-sizing/stretch/flex-line-005.html
 css/css-sizing/stretch/grid-item-height-001.html
 css/css-sizing/stretch/indefinite-1.html
 css/css-sizing/stretch/indefinite-5.html
