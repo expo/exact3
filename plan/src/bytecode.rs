@@ -188,54 +188,69 @@ pub fn page_query_key(
     let mut seen = BTreeSet::new();
     let mut checked = BTreeSet::new();
     for (field, code, params) in args.chain(gate).chain([("next_expr", next, 2)]) {
-        let mut derives = Vec::new();
-        for step in instructions(plan.code(code)) {
-            let step = step.map_err(|_| field)?;
-            let index = step.args[0] as u32;
-            match step.op {
-                LoadParam if index >= params => return Err(field),
-                Call if index == Stdlib::SharedFiles as u32
-                    || index == Stdlib::PerformanceNow as u32 =>
-                {
-                    return Err(field)
-                }
-                LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
-                | Refresh | MoreResource | RetryResource => {
-                    return Err(field);
-                }
-                LoadSlot | LoadDerive | LoadResource | CurrentResource | PendingResource
-                | FailedResource | FailureResource | PendingMutation | FailedMutation
-                | FailureMutation | HasMoreResource | CappedResource | PendingMoreResource
-                | FailedMoreResource | FailureMoreResource => {
-                    if seen.insert((step.op as u8, index)) {
-                        if step.op == LoadDerive {
-                            derives.push(index);
-                        }
-                        key.op(step.op, &[Arg::Idx(index)]);
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Each derive contributes its value once, but the clock restriction
-        // also applies to any derive it reads.
-        while let Option::Some(index) = derives.pop() {
-            if !checked.insert(index) {
-                continue;
-            }
-            let body = plan.derives.get(index as usize).ok_or(field)?.body;
+        // Derives have no page parameters. Only their values enter the key.
+        let mut bodies = vec![(code, true)];
+        while let Option::Some((body, direct)) = bodies.pop() {
             for step in instructions(plan.code(body)) {
                 let step = step.map_err(|_| field)?;
+                let index = step.args[0] as u32;
                 match step.op {
-                    Call if step.args[0] == Stdlib::PerformanceNow as u64 => return Err(field),
-                    LoadDerive => derives.push(step.args[0] as u32),
-                    _ => {}
+                    LoadParam if !direct || index >= params => return Err(field),
+                    Call => {
+                        let call = Stdlib::from_wire(index as u8).ok_or(field)?;
+                        if !page_call_allowed(call, direct) {
+                            return Err(field);
+                        }
+                        continue;
+                    }
+                    LoadItem | LoadIndex | LoadBound | NativeProps | StoreSlot | Send | Command
+                    | Refresh | MoreResource | RetryResource => return Err(field),
+                    LoadSlot => {
+                        if plan.slots.get(index as usize).ok_or(field)?.owner.is_some() {
+                            return Err(field);
+                        }
+                    }
+                    LoadDerive => {
+                        if checked.insert(index) {
+                            let derive = plan.derives.get(index as usize).ok_or(field)?;
+                            if derive.owner.is_some() {
+                                return Err(field);
+                            }
+                            bodies.push((derive.body, false));
+                        }
+                    }
+                    LoadResource | CurrentResource | PendingResource | FailedResource
+                    | FailureResource | PendingMutation | FailedMutation | FailureMutation
+                    | HasMoreResource | CappedResource | PendingMoreResource
+                    | FailedMoreResource | FailureMoreResource => {}
+                    _ => continue,
+                }
+                if direct && seen.insert((step.op as u8, index)) {
+                    key.op(step.op, &[Arg::Idx(index)]);
                 }
             }
         }
     }
     key.list(seen.len() as u32);
     Ok(key)
+}
+
+fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
+    use Stdlib::*;
+    match function {
+        // A derive exposes the current shared files as a reactive value.
+        SharedFiles => !direct,
+        PerformanceNow | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
+        | QuerySelectorAll => false,
+        // These callbacks have their own opcodes with inline bodies.
+        Map | Filter => false,
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
+        | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T
+        | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length | IsEmpty | ToString
+        | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At
+        | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | Open
+        | Push | Replace | Back | Select | Go | Reset | FormatDay | Sin | Cos | Fragment => true,
+    }
 }
 
 /// Whether `function` charges list steps on the evaluation's iteration budget
