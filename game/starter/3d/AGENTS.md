@@ -16,10 +16,10 @@ Run each from this directory. Each forwards to the engine's tool.
 | `./game ship` | `test`, `prove`, then the delivery pages, held to their tier and to `page-records.json`; prints the directory to publish. |
 | `./game dev` | The loop that reloads a running game. Until it is built, its refusal names the command that builds and serves the page once. |
 | `./game guide` | Prints the engine's guide, as it is at this game's engine. Read it before writing. |
-| `./game engine --at <path>` | Points this game at an engine checkout (the `engine` link, which is never committed). |
+| `./game engine --at <path>` | Links a checkout of the recorded commit. The `engine` link stays uncommitted. |
 | `./game engine <commit>` | Moves the game to another engine commit, and keeps the move only where `test` and `prove` pass. |
 
-`cargo run` opens the window; `./game inspect` renders deterministic offscreen screenshots and objective lighting/contrast diagnostics into `target/inspect/` so you can visually verify composition, exposure, and motion after every visual edit.
+Bare `cargo run` can reuse stale code after an engine switch. On a verified checkout, use `pin=$(git -C engine rev-parse HEAD) && cargo run --locked --target-dir "target/manual-$pin"` to open the window. `./game inspect` renders deterministic offscreen screenshots and objective lighting/contrast diagnostics into `target/inspect/` so you can visually verify composition, exposure, and motion after every visual edit.
 
 ## The engine
 
