@@ -180,19 +180,13 @@ fn a_leaf_frame_edit_does_not_read_its_ancestor_chain() {
         actual[i] = work.parent_reads;
         seeded[i] = apply_edit(&base, &delta, ApplySeed::WalkUnchangedParents).1.parent_reads;
     }
-    // Listing the root and leaf takes one probe each, plus one comparison for the leaf edge.
-    assert_growth(actual, 3).unwrap();
-    let refusal = assert_growth(seeded, 3).unwrap_err();
+    assert_growth(actual, 0).unwrap();
+    let refusal = assert_growth(seeded, 0).unwrap_err();
     assert!(refusal.contains("exceed bound"));
     println!("ancestor walk refused: {refusal}");
 }
 
-/// Appending a leaf to the deepest node of a chain walks the new leaf's ancestors to the root:
-/// `depth + 6` parent reads today. A node with no children is on no cycle, so the bound it
-/// should meet is four reads at every depth (the root, the deepest node, the leaf, and one
-/// comparison for the deepest node's edge).
 #[test]
-#[ignore = "states the present cost of appending a leaf against the bound it should meet"]
 fn appending_a_leaf_does_not_read_its_ancestor_chain() {
     let mut appended = [0; 3];
     for (i, depth) in SIZES.into_iter().enumerate() {
@@ -234,6 +228,7 @@ fn sheet_boundary_survives_the_first_and_last_inert_flag() {
         let delta = encode(header(revision, 0), &[1], &[&root], &Sides::default(), vec![]).unwrap();
         let (after, work) = apply_edit(&live, &delta, ApplySeed::None);
         assert_eq!(work.entry_reads, 0);
+        assert_eq!(work.parent_reads, 0);
         assert_eq!(after.reading_order(), expected);
         assert!(!after.inert(2));
         live = after;

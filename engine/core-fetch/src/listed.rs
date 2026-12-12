@@ -40,6 +40,7 @@ pub fn listed(
         return Some(value);
     };
     let held_val = held?;
+    let mut remap = None;
     let resource_val = Value::Number(resource);
     if asked && !shared {
         if let (Value::List(items), Value::List(kept)) = (&value, held_val) {
@@ -47,76 +48,58 @@ pub fn listed(
                 let mut runs: Vec<(usize, usize, usize)> = Vec::new();
                 let mut run_places: Vec<Value> = Vec::new();
                 let mut skipped: Vec<usize> = Vec::new();
-                let mut push_run = |old_i: usize, new_i: usize| {
-                    if let Some(last) = runs.last_mut() {
-                        if last.0 + last.2 == old_i && last.1 + last.2 == new_i {
-                            last.2 += 1;
-                            return;
-                        }
+                // A matching first row after the new prefix lets the same walk check the rest.
+                let added = items.len().saturating_sub(kept.len());
+                let prepend =
+                    added > 1 && !kept.is_empty() && select::identical(&items[added], &kept[0]);
+                let mut old = 0;
+                for (new, item) in items.iter().enumerate() {
+                    if prepend && new < added {
+                        run_places.push(Value::Number(new as f64));
+                        continue;
                     }
-                    runs.push((old_i, new_i, 1));
-                };
-                let (mut old, mut new) = (0usize, 0usize);
-                while new < items.len() {
-                    if old < kept.len() && select::identical(&items[new], &kept[old]) {
-                        push_run(old, new);
+                    let matches =
+                        |i: usize| kept.get(i).is_some_and(|k| select::identical(item, k));
+                    let source = if matches(old) {
                         old += 1;
-                        new += 1;
-                    } else if old + 1 < kept.len() && select::identical(&items[new], &kept[old + 1])
-                    {
+                        old - 1
+                    } else if matches(old + 1) {
                         if skipped.len() < 16 {
                             skipped.push(old);
                         }
-                        push_run(old + 1, new);
                         old += 2;
-                        new += 1;
-                    } else if old < kept.len()
-                        && new + 1 < items.len()
-                        && select::identical(&items[new + 1], &kept[old])
-                    {
-                        if let Some(pos) = skipped
-                            .iter()
-                            .position(|&s| select::identical(&items[new], &kept[s]))
-                        {
-                            let s = skipped.swap_remove(pos);
-                            push_run(s, new);
-                        } else {
-                            run_places.push(Value::Number(new as f64));
-                        }
-                        new += 1;
-                    } else if let Some(pos) = skipped
-                        .iter()
-                        .position(|&s| select::identical(&items[new], &kept[s]))
-                    {
-                        let s = skipped.swap_remove(pos);
-                        push_run(s, new);
-                        new += 1;
+                        old - 1
+                    } else if let Some(pos) = skipped.iter().position(|&s| matches(s)) {
+                        skipped.swap_remove(pos)
                     } else {
                         run_places.push(Value::Number(new as f64));
-                        if old < kept.len() {
+                        if old < kept.len()
+                            && (new + 1 == items.len()
+                                || !select::identical(&items[new + 1], &kept[old]))
+                        {
                             if skipped.len() < 16 {
                                 skipped.push(old);
                             }
                             old += 1;
                         }
-                        new += 1;
+                        continue;
+                    };
+                    if let Some(last) = runs.last_mut() {
+                        if last.0 + last.2 == source && last.1 + last.2 == new {
+                            last.2 += 1;
+                            continue;
+                        }
                     }
+                    runs.push((source, new, 1));
                 }
                 let in_place = items.len() == kept.len() && runs.iter().all(|&(o, n, _)| o == n);
                 if !in_place {
-                    let mut flat = Vec::with_capacity(runs.len() * 3);
-                    for (o, n, l) in runs {
-                        flat.push(Value::Number(o as f64));
-                        flat.push(Value::Number(n as f64));
-                        flat.push(Value::Number(l as f64));
-                    }
-                    return Some(Value::record(vec![
-                        value,
-                        Value::list(run_places),
-                        held_val.clone(),
-                        resource_val,
-                        Value::list(flat),
-                    ]));
+                    let flat = runs
+                        .into_iter()
+                        .flat_map(|(o, n, l)| [o, n, l])
+                        .map(|i| Value::Number(i as f64));
+                    places = run_places;
+                    remap = Some(Value::list(flat.collect()));
                 }
             }
         }
@@ -125,12 +108,10 @@ pub fn listed(
         true => Value::list(places),
         false => Value::Unit,
     };
-    Some(Value::record(vec![
-        value,
-        places,
-        held_val.clone(),
-        resource_val,
-    ]))
+    let mut landing = Vec::with_capacity(4 + usize::from(remap.is_some()));
+    landing.extend([value, places, held_val.clone(), resource_val]);
+    landing.extend(remap);
+    Some(Value::record(landing))
 }
 
 /// [`conforms`], answering whether `held` is `v`, and telling `places` each place of a list

@@ -57,7 +57,7 @@ pub fn dimension_into(out: &mut String, dimension: &Dimension) {
 }
 
 /// Append an authored relative length (`rem`, `em`, viewport unit, text style,
-/// or when `hairline` is `Some`, ramp, capped text style, and hairline).
+/// capped text style, or when `hairline` is `Some`, ramp and hairline).
 /// Returns `false` when `unit` is not emitted in the caller's mode.
 pub fn relative_into(out: &mut String, unit: Unit, value: f32, hairline: Option<&str>) -> bool {
     match unit {
@@ -73,7 +73,8 @@ pub fn relative_into(out: &mut String, unit: Unit, value: f32, hairline: Option<
             number_into(out, value);
             out.push_str(unit.name());
         }
-        Unit::TextStyle(_) => {
+        Unit::Ramp(_) if hairline.is_none() => return false,
+        Unit::TextStyle(_) | Unit::Ramp(_) => {
             let medium = relative::MEDIUM;
             number_into(
                 out,
@@ -81,22 +82,13 @@ pub fn relative_into(out: &mut String, unit: Unit, value: f32, hairline: Option<
             );
             out.push_str("rem");
         }
-        Unit::Ramp(_) if hairline.is_some() => {
-            let medium = relative::MEDIUM;
-            number_into(
-                out,
-                value * unit.basis(medium, medium, 1.0, &Env::default()) / medium,
-            );
-            out.push_str("rem");
-        }
-        Unit::TextStyleAtMost(_) if hairline.is_some() => out.push_str(&unit.capped_css(value)),
+        Unit::TextStyleAtMost(_) => out.push_str(&unit.capped_css(value)),
         Unit::Hairline => {
             let Some(hairline) = hairline else {
                 return false;
             };
             out.push_str(hairline);
         }
-        Unit::Ramp(_) | Unit::TextStyleAtMost(_) => return false,
     }
     true
 }
@@ -149,6 +141,10 @@ mod tests {
         let mut rel = String::new();
         assert!(relative_into(&mut rel, Unit::Rem, 1.5, None));
         assert_eq!(rel, "1.5rem");
+        rel.clear();
+        let (cap, size) = relative::parse("min(-exact-body, 19px)").unwrap();
+        assert!(relative_into(&mut rel, cap, size, None));
+        assert_eq!(rel, "min(1rem, 19px)");
         assert!(!relative_into(&mut rel, Unit::Hairline, 1.0, None));
         rel.clear();
         assert!(relative_into(

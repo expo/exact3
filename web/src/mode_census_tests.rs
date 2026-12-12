@@ -176,7 +176,6 @@ fn mode_binding_shape_census() {
 #[test]
 fn mode_sheet_and_viewport_use_the_same_patch_loop() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mode-viewport");
-    let mut failures = vec![];
     for development in [false, true] {
         let (compiled, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
         let runner = crate::projection::boot(compiled, "/").unwrap();
@@ -186,21 +185,18 @@ fn mode_sheet_and_viewport_use_the_same_patch_loop() {
         let page =
             crate::projection::project(&runner, &map, &app, &[], &mut census, true, false).unwrap();
         assert!(!census.mode_css.is_empty() && page.viewport_reads.is_some());
-        if !census.refusals.is_empty() {
-            failures.push((development, census.refusals));
-        } else {
-            assert!(page.html.contains("if(n!==modeSheet)"));
-            assert_eq!(page.html.contains("$work.domScans++"), development);
-            if let Some(out) = std::env::var_os("EXACT_MODE_PINS_OUT") {
-                let dir = PathBuf::from(out).join(format!("mode-viewport-{development}"));
-                std::fs::create_dir_all(&dir).unwrap();
-                let css = census.mode_css.values().cloned().collect::<String>();
-                std::fs::write(dir.join("index.html"), format!(
-                    r#"<!doctype html><section id="guest-app"><style data-exact-mode-sheet>@scope (#guest-app){{{css}}}</style>{}</section>"#,
-                    page.html
-                )).unwrap();
-            }
+        assert_eq!(!page.elements.is_empty(), development);
+        assert!(census.refusals.is_empty(), "{:?}", census.refusals);
+        assert!(page.html.contains("if(n!==modeSheet)"));
+        assert_eq!(page.html.contains("$work.domScans++"), development);
+        if let Some(out) = std::env::var_os("EXACT_MODE_PINS_OUT") {
+            let dir = PathBuf::from(out).join(format!("mode-viewport-{development}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let css = census.mode_css.values().cloned().collect::<String>();
+            std::fs::write(dir.join("index.html"), format!(
+                r#"<!doctype html><section id="guest-app"><style data-exact-mode-sheet>@scope (#guest-app){{{css}}}</style>{}</section>"#,
+                page.html
+            )).unwrap();
         }
     }
-    assert!(failures.is_empty(), "{failures:?}");
 }

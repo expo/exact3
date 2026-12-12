@@ -6,6 +6,7 @@
 use super::clean_tests::{count, take};
 use super::cuts_tests::Base;
 use super::explore_tests::{all_rows, materialize, writer, Defect, Image, Rows, Tree};
+use super::handles_tests::volume;
 use super::*;
 use exact_store_api::Operation;
 use exact_store_faults::NativeOp;
@@ -69,6 +70,12 @@ fn a_synced_group_serves_reads_before_the_next_session_writes() {
         assert_eq!((c.made, c.unlinks, c.directories), (0, 0, 0), "{c:?}");
         assert_eq!((c.barriers, c.writes), (1, 2), "{c:?}");
         assert_eq!(h.get(&[1]).unwrap(), Some(vec![1; bytes]));
+        let capacity = volume(&h).borrow().live_seg().unwrap().image.capacity();
+        println!("{bytes} bytes held {capacity}");
+        assert!(
+            capacity <= bytes + 2 * UNIT,
+            "{bytes} bytes held {capacity}"
+        );
         if bytes == 50 {
             host.close(h).unwrap();
             let c = count(&take(&host));
@@ -99,18 +106,13 @@ fn the_closing_floor_covers_a_freeze_after_the_root() {
     let mut h = host.create(root.path(), 11, 1).unwrap();
     h.commit(&put(1, 8192), Durability::Strict).unwrap();
     for _ in 0..8 {
-        let Disk::Two(v) = &h.disk else {
-            unreachable!()
-        };
-        if v.borrow().engine_logs()[0] != 0 {
+        if volume(&h).borrow().engine_logs()[0] != 0 {
             break;
         }
         h.maintain().unwrap();
     }
     h.commit(&put(2, 50), Durability::Strict).unwrap();
-    let Disk::Two(v) = &h.disk else {
-        unreachable!()
-    };
+    let v = volume(&h);
     assert_ne!(v.borrow().root.logs, v.borrow().engine_logs());
     drop(h);
     take(&host);
@@ -1023,10 +1025,7 @@ fn the_successor_resumes_only_with_room_for_both_floor_units() {
     for spare in [1, 2, 5, 6] {
         let host = NativeDirectory::new(7, Default::default());
         let (root, h) = two_strict(&host);
-        let Disk::Two(v) = &h.disk else {
-            unreachable!()
-        };
-        let end = v.borrow().ends().unwrap()[1];
+        let end = volume(&h).borrow().ends().unwrap()[1];
         drop(h);
         let path = live(root.path(), &host);
         OpenOptions::new()
@@ -1068,10 +1067,7 @@ fn the_first_cover_without_a_new_frame_places_the_reserved_floor() {
     let (root, h) = two_strict(&host);
     drop(h);
     let (mut h, epoch) = host.open_next(root.path()).unwrap();
-    let Disk::Two(volume) = &h.disk else {
-        unreachable!()
-    };
-    let mut v = volume.borrow_mut();
+    let mut v = volume(&h).borrow_mut();
     let segment = v.live_number();
     let previous = v.ends().unwrap()[1];
     let path = v.files[&v.live_file()].path.clone();
