@@ -7,7 +7,7 @@ use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
     admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, AdmitCounts,
-    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, FETCH_TOOLS_COMMAND, TOOLS_DIR_ENV,
+    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
 };
 use std::time::Instant;
 
@@ -247,20 +247,25 @@ fn seeded_authored_strings_cannot_spoof_origin_or_intl() {
 }
 
 #[test]
-fn seeded_tools_missing_refusal_names_fetch_command() {
+fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err.code(), "contract-ts-tools-missing");
     let msg = err.to_string();
     assert!(msg.contains(TOOLS_DIR_ENV), "{msg}");
-    assert!(msg.contains(FETCH_TOOLS_COMMAND), "{msg}");
+    assert!(msg.contains("bin/esbuild"), "{msg}");
+    assert!(!msg.contains("toolchain install"), "{msg}");
 
     // Seed with only bundler present (checker still missing) -> must still refuse.
     std::fs::create_dir_all(dir.path().join("bin")).unwrap();
-    std::fs::write(dir.path().join("bin").join("esbuild"), b"").unwrap();
+    let bundler = dir
+        .path()
+        .join("bin/esbuild")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::write(bundler, b"").unwrap();
     let err2 = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err2.code(), "contract-ts-tools-missing");
-    assert!(err2.to_string().contains("tsc"), "{err2}");
+    assert!(err2.to_string().contains("lib/tsc or bin/tsc"), "{err2}");
 }
 
 fn assert_admit_cost_law(

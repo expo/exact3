@@ -78,7 +78,7 @@ pub(super) fn build(
     let driver = driver().ok_or_else(|| {
         error(
             "contract-ts-tools-missing",
-            "TypeScript native driver unavailable; run `exact toolchain install ts-tools` or set `EXACT_TS_TOOLS_DIR`".into(),
+            "TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory containing bin/exact-ts-build".into(),
             module.to_str(),
         )
     })?;
