@@ -344,6 +344,48 @@ fn cover_with_native_bar_awaits_single_safe_area_inset() -> Result<()> {
     deleted
 }
 
+#[test]
+#[ignore = "measures automatic scroll insets and authored padding on UIKit"]
+fn automatic_route_insets_only_lay_out_readers() -> Result<()> {
+    hourly::catalogue(true)?;
+    let product = build::build_app(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-navigation",
+    )?;
+    let mut device = Simulator::named(&format!("navigation-insets-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|_| {
+        read_navigation(&mut device, &product, &["--automatic-route-insets", "yes"])
+    });
+    device.delete()?;
+    let row = result?;
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    let sequence = row["geometry"].as_array().ok_or("missing inset sequence")?;
+    let [initial, route, window, padded, changed] = sequence.as_slice() else {
+        return Err(format!("expected five inset readings: {row}").into());
+    };
+    for state in sequence {
+        assert_eq!(state["automatic"], true);
+        assert_eq!(state["cover"], true);
+    }
+    let value = |state: &serde_json::Value, key: &str| state[key].as_f64().unwrap();
+    assert!(value(initial, "native") > 0.);
+    assert_eq!(value(route, "native") - value(initial, "native"), 11.);
+    assert_eq!(value(window, "reported") - value(route, "reported"), 13.);
+    for state in [route, window] {
+        for key in ["layouts", "revision", "marker", "ordered"] {
+            assert_eq!(state[key], initial[key], "{key}: {row}");
+        }
+    }
+    assert_eq!(value(changed, "reported") - value(padded, "reported"), 17.);
+    assert_eq!(value(changed, "marker") - value(padded, "marker"), 17.);
+    assert!(value(changed, "layouts") > value(padded, "layouts"));
+    Ok(())
+}
+
 #[path = "navigation/inset_work.rs"]
 mod inset_work;
 

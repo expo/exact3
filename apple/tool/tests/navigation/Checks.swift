@@ -189,6 +189,10 @@ final class NavigationChecks {
         if let failure=h.failure{check(false,"native refusal: \(failure.text)");finish();return}
         if h.snapshot==nil || h.acknowledgement != nil || h.barsMoving(){ticks += 1;if ticks>140{check(false,"did not settle: \(h.failure?.text ?? "no failure")");finish();return};DispatchQueue.main.asyncAfter(deadline:.now()+0.05){self.next()};return}
         ticks=0
+        if argument("--automatic-route-insets") != nil {
+            automaticRouteInsets(h)
+            return
+        }
         if argument("--scroll-inset-work") != nil {
             insetWork(h)
             return
@@ -235,6 +239,44 @@ final class NavigationChecks {
         default:finish();return
         }
         stage += 1;DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.next()}
+    }
+    private func automaticRouteInsets(_ host: SessionView) {
+        guard let window = host.window, let session = host.session,
+              let route = host.navigation.values.first?.topViewController,
+              let scroll = route.contentScrollView(for: .top),
+              let marker = button("Change chrome"),
+              let owner = window.rootViewController else {
+            check(false, "missing automatic route inset fixture")
+            finish()
+            return
+        }
+        window.layoutIfNeeded()
+        if stage > 0 {
+            var row: [String: Any] = [
+                "automatic": scroll.contentInsetAdjustmentBehavior == .automatic,
+                "cover": host.viewportCover,
+                "native": scroll.adjustedContentInset.top,
+                "reported": host.viewportInsets.top,
+                "marker": marker.convert(marker.bounds, to: scroll).minY,
+                "layouts": exact_session_viewport_layout_pass(session),
+                "revision": host.snapshot?.header.revision ?? 0,
+            ]
+            #if DEVELOPMENT
+            row["ordered"] = host.revisionWork["ordered", default: []].count
+            #endif
+            geometry.append(row)
+        }
+        switch stage {
+        case 0: press("Toggle cover")
+        case 1: route.additionalSafeAreaInsets.top += 11
+        case 2: owner.additionalSafeAreaInsets.top += 13
+        case 3: press("Pad safe area")
+        case 4: owner.additionalSafeAreaInsets.top += 17
+        default: finish(); return
+        }
+        stage += 1
+        window.layoutIfNeeded()
+        DispatchQueue.main.async { self.next() }
     }
     private func insetLimit(_ host: SessionView) {
         if stage >= 2 {

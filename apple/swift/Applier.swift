@@ -432,7 +432,15 @@ final class SessionView: UIView {
       #if ROUTED_PAINT
         if changed { navigationAncestors.removeAll() }
       #endif
-      if !navigation.isEmpty { layoutEntries() }
+      if !navigation.isEmpty {
+        #if VIEWPORT
+          // Covered routes use the full bounds. UIKit adjusts their scroll insets, and
+          // reportViewport still updates any layout that reads the changed edges.
+          layoutEntries(containersOnly: !changed && bounds.size == viewport && viewportCover)
+        #else
+          layoutEntries()
+        #endif
+      }
     #endif
     #if RESIDENT
       // The listener sized the first scene.

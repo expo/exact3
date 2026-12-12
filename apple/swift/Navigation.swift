@@ -525,7 +525,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       return controller
     }
   #endif
-  func layoutEntries() {
+  func layoutEntries(containersOnly: Bool = false) {
     #if DEVELOPMENT && OBSERVATION
       let countCoverWork = argument("--viewport-cover-work") != nil
       #if VIEWPORT
@@ -550,6 +550,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         layoutSplitColumns(outlet)
         continue
       }
+      // Native tab and split containers above can resize independently of the session
+      if containersOnly { continue }
       let placed =
         snapshot?.entries.contains(where: { $0.node == outlet }) == true ? nil : placement(outlet)
       var frame = bounds
@@ -652,6 +654,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       #endif
       nav.view.layoutIfNeeded()
     }
+    if containersOnly { return }
     #if NATIVE_HINTS
       if tabbedDelta && orderParents.isEmpty { return }
     #endif
