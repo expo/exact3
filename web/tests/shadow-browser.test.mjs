@@ -68,8 +68,11 @@ function compare(actual, expected) {
 }
 const click = e => e(`document.querySelector('[data-testid=shadow]').click()`);
 function wrongBlur(source) {
-  const initial = 'box-shadow:0px 2px 4px 0px light-dark(#555555ff, #aaaaaaff);text-align';
-  return once(source, initial, initial.replace('4px', '9px'));
+  // Mutate the initial button, independently of which other styles the release keeps.
+  const button = source.match(/<button\b[^>]*>/)?.[0];
+  if (!button) throw Error('shadow hook needs a button');
+  const initial = 'box-shadow:0px 2px 4px 0px light-dark(#555555ff, #aaaaaaff);';
+  return once(source, button, once(button, initial, initial.replace('4px', '9px')));
 }
 for (const mode of ['release','development']) for (const scheme of ['light','dark']) {
   test(`${mode} ${scheme}: typed shadow, cold, live and rebuilt`, async () => {
@@ -160,6 +163,24 @@ for (const mode of ['release','development']) {
         compare(await value(e),expected(1,'dark'));
       }, {path});
     }
+  });
+}
+
+for (const mode of ['release', 'development']) {
+  test(`${mode}: ordered shadows switch to inset without moving the button`, async () => {
+    await page('live-layers', mode, 'light', async e => {
+      const measure = () => e(`(() => {
+        const button = document.querySelector('[data-testid=shadow]');
+        const {x,y,width,height} = button.getBoundingClientRect();
+        return {shadow:getComputedStyle(button).boxShadow, box:[x,y,width,height]};
+      })()`);
+      const before = await measure();
+      expect(before.shadow).toMatch(/^rgb\(255, 255, 255\) 0px 0px 0px 1px, rgba\(0, 0, 0, 0\.53[0-9]*\) 0px 4px 18px 0px$/);
+      await click(e);
+      const after = await measure();
+      expect(after.box).toEqual(before.box);
+      expect(after.shadow).toBe('rgb(255, 255, 255) 0px 0px 0px 1px inset');
+    });
   });
 }
 

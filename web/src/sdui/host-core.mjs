@@ -286,7 +286,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
       continue;
     }
     const r = ir(n);
-    let el;
+    let el, slot;
     if (r) {
       const k = `${r.cid}:${r.slot}`;
       if (!(el = pl.get(k))) {
@@ -295,17 +295,16 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
         is[r.cid](el, r.slot);
       }
       nx.set(k, el);
-      el.querySelector(ISL)?.replaceChildren();
-    }
-    if (!el) {
+      slot = el.querySelector(ISL);
+      slot?.replaceChildren();
+    } else {
       el = mkEl(doc, n, ps);
       for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, fmtS(a.expr.v));
       if (n.action?.kind === 2 && oa) el.addEventListener("click", () => { verifyServerAction(n.action, op); oa(n.action.name, n.action.digest, el); });
     }
-    els[i] = el;
+    els[i] = slot || el;
     nm.set(i, { el, kind: n.kind });
-    const p = els[n.parent];
-    (p?.querySelector?.(ISL) || p || fg).appendChild(el);
+    (els[n.parent] || fg).appendChild(el);
   }
   rt._x3islands = nx;
   rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm };

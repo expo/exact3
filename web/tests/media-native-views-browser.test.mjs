@@ -125,8 +125,9 @@ const log = (globalThis.__nativeLog = []);
 export function create(tag, el, propsJson, emit) {
   const props = JSON.parse(propsJson);
   log.push(['create', tag, props]);
-  el.textContent = props.city + '@' + props.level;
-  const handle = { el, emit, destroyed: false };
+  const label = el.appendChild(document.createElement('span'));
+  label.textContent = props.city + '@' + props.level;
+  const handle = { label, emit, destroyed: false };
   globalThis.__lastHandle = handle;
   emit(7, null); // load
   el.onclick = () => emit(8, 'pin:' + el.textContent); // message
@@ -135,7 +136,7 @@ export function create(tag, el, propsJson, emit) {
 export function setProps(handle, propsJson) {
   const props = JSON.parse(propsJson);
   log.push(['setProps', props]);
-  handle.el.textContent = props.city + '@' + props.level;
+  handle.label.textContent = props.city + '@' + props.level;
 }
 export function destroy(handle) {
   handle.destroyed = true;

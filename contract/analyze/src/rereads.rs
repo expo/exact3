@@ -232,22 +232,26 @@ impl<'a> Walk<'a> {
         match e {
             Expr::Ident(n, at) if !bound.contains(&n.as_str()) => {
                 if let Some(d) = self.derives.get(n.as_str()).copied() {
-                    if !self.dependencies[n.as_str()]
-                        .iter()
-                        .any(|n| written.contains_key(n))
-                    {
-                        return;
-                    }
                     #[cfg(test)]
                     if self.fault == Fault::DeriveChain && !path.is_empty() {
                         return;
                     }
                     let at = site.or(Some(*at));
-                    if self
-                        .derived
-                        .iter()
-                        .any(|(n, f, s, g)| *n == d.name && *f == field && *s == at && g == guard)
-                    {
+                    let slots = &self.dependencies[n.as_str()];
+                    let writes = || slots.iter().filter_map(|n| written.get(n)).flatten();
+                    if writes().next().is_none() {
+                        return;
+                    }
+                    // Nested guards can only exclude more writes. Reuse a read
+                    // when all writes to its dependencies are equally possible.
+                    let same = |g: &Guard| {
+                        g == guard
+                            || writes()
+                                .all(|w| exclusive(&w.guard, g) == exclusive(&w.guard, guard))
+                    };
+                    if self.derived.iter().any(|(name, f, s, g)| {
+                        *name == d.name && *f == field && *s == at && same(g)
+                    }) {
                         return;
                     }
                     self.derived.push((&d.name, field, at, guard.clone()));
@@ -446,52 +450,49 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
     (origins, uses)
 }
 
-/// A conservative admission scan: expressions before the first
-/// assignment need no diagnostic state. Calls are already expanded by syntax.
-fn later_read(stmts: &[Stmt], assigned: &mut bool) -> bool {
-    let mut found = false;
-    for s in stmts {
+/// A later read can name a written slot or reach it through a derive.
+/// Count shadowed names, the current target and sibling arms conservatively.
+fn later_read<'a>(
+    stmts: &'a [Stmt],
+    written: &mut BTreeSet<&'a str>,
+    derives: &BTreeMap<&str, &contract_syntax::Binding>,
+) -> bool {
+    stmts.iter().any(|s| {
+        let prior = !written.is_empty();
+        if let Stmt::Assign { target, .. } = s {
+            written.insert(target);
+        }
+        let relevant = |e: &Expr| match e {
+            Expr::Ident(n, _) => written.contains(n.as_str()) || derives.contains_key(n.as_str()),
+            _ => false,
+        };
+        let reads = |e: &Expr| prior && e.walk().any(relevant);
         match s {
-            Stmt::Assign { .. } => {
-                found |= *assigned;
-                *assigned = true;
-            }
-            Stmt::Let { .. } => found |= *assigned,
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                found |= *assigned && !args.is_empty();
-            }
+            Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => reads(expr),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(reads),
             Stmt::If {
-                then, otherwise, ..
+                cond,
+                then,
+                otherwise,
+                ..
             } => {
-                found |= *assigned;
-                let mut other = *assigned;
-                found |= later_read(then, assigned);
-                found |= later_read(otherwise, &mut other);
-                *assigned |= other;
+                reads(cond)
+                    || later_read(then, written, derives)
+                    || later_read(otherwise, written, derives)
             }
             Stmt::Match { some, none, .. } => {
-                found |= *assigned;
-                let mut other = *assigned;
-                found |= later_read(&some.1, assigned);
-                found |= later_read(none, &mut other);
-                *assigned |= other;
+                prior || later_read(&some.1, written, derives) || later_read(none, written, derives)
             }
             Stmt::MatchArms { arms, .. } => {
-                found |= *assigned;
-                let base = *assigned;
-                let mut any_assigned = base;
-                for arm in arms {
-                    let mut arm_assigned = base;
-                    found |= later_read(&arm.body, &mut arm_assigned);
-                    any_assigned |= arm_assigned;
-                }
-                *assigned = any_assigned;
+                prior
+                    || arms
+                        .iter()
+                        .any(|arm| later_read(&arm.body, written, derives))
             }
-            Stmt::Call { body, .. } => found |= later_read(body, assigned),
-            Stmt::Refresh { .. } => {}
+            Stmt::Call { body, .. } => later_read(body, written, derives),
+            Stmt::Refresh { .. } => false,
         }
-    }
-    found
+    })
 }
 
 /// Conservative slot closures only prune impossible reads. The precise walk
@@ -546,31 +547,23 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 }
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
-    let mut out = check_component_rereads(
-        file,
-        &expanded.root,
-        #[cfg(test)]
-        fault,
-    );
-    // When closed-interface components stayed unexpanded during frontend checking (`LLP 1243.002`
-    // Wave 4), check each unexpanded component's own local actions directly too.
+    let mut out = Vec::new();
+    let mut check = |c: &Component| {
+        check_component_rereads(
+            file,
+            c,
+            &mut out,
+            #[cfg(test)]
+            fault,
+        )
+    };
+    check(&expanded.root);
+    // Check local actions in retained components too (LLP 1243.002 Wave 4).
     if !expanded.unexpanded.is_empty() {
         let (called, _) = contract_syntax::inline::calls::expand_file(file);
         for c in called.components.iter().skip(1) {
             if expanded.unexpanded.contains(&c.name) && !c.actions.is_empty() {
-                for e in check_component_rereads(
-                    file,
-                    c,
-                    #[cfg(test)]
-                    fault,
-                ) {
-                    if !out
-                        .iter()
-                        .any(|x| x.span == e.span && x.related == e.related)
-                    {
-                        out.push(e);
-                    }
-                }
+                check(c);
             }
         }
     }
@@ -580,15 +573,17 @@ fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Ve
 fn check_component_rereads(
     file: &File,
     c: &Component,
+    out: &mut Vec<AnalyzeError>,
     #[cfg(test)] fault: Fault,
-) -> Vec<AnalyzeError> {
+) {
+    let derives = c.derives.iter().map(|d| (d.name.as_str(), d)).collect();
     let candidates: Vec<_> = c
         .actions
         .iter()
-        .filter(|a| later_read(&a.body, &mut false))
+        .filter(|a| later_read(&a.body, &mut BTreeSet::new(), &derives))
         .collect();
     if candidates.is_empty() {
-        return Vec::new();
+        return;
     }
     let slots: BTreeSet<&str> = c
         .states
@@ -596,10 +591,8 @@ fn check_component_rereads(
         .map(|s| s.name.as_str())
         .chain(c.mutations.iter().map(|m| m.name.as_str()))
         .collect();
-    let derives = c.derives.iter().map(|d| (d.name.as_str(), d)).collect();
     let dependencies = dependencies(&derives, &slots);
     let (origins, uses) = provenance(file);
-    let mut out: Vec<AnalyzeError> = Vec::new();
     for a in candidates {
         let mut walk = Walk {
             derives: &derives,
@@ -630,7 +623,6 @@ fn check_component_rereads(
             }
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -658,17 +650,18 @@ mod tests {
         ] {
             let src = std::fs::read_to_string(root.join(fixture)).unwrap();
             let file = contract_syntax::parse(&src).unwrap();
+            if fault == Fault::Exclusive {
+                // Repeating the first arm still reads only k. The next arm reads n.
+                let body = &file.components[0].actions[0].body;
+                let mut written = BTreeSet::from(["n"]);
+                let derives = BTreeMap::new();
+                assert!(!later_read(&body[..1], &mut written, &derives));
+                assert!(later_read(&body[1..], &mut written, &derives));
+            }
             let expanded = contract_syntax::expand(&file).unwrap();
-            assert_eq!(
-                !check_with(&file, &expanded, Fault::None).is_empty(),
-                stale,
-                "{fixture}"
-            );
-            assert_ne!(
-                !check_with(&file, &expanded, fault).is_empty(),
-                stale,
-                "seed survived: {fixture}"
-            );
+            let refuses = |fault| !check_with(&file, &expanded, fault).is_empty();
+            assert_eq!(refuses(Fault::None), stale, "{fixture}");
+            assert_ne!(refuses(fault), stale, "seed survived: {fixture}");
         }
     }
 }

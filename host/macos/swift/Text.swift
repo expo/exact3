@@ -196,53 +196,29 @@ func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
     return input.replacingOccurrences(of: "\r\n", with: "\n")
       .replacingOccurrences(of: "\r", with: "\n")
   }
-  if macWhitespaceIsPreLine(whitespace) {
-    return collapsePreLineWhitespace(input)
-  }
-  return collapseWhitespace(input)
+  return collapseWhitespace(input, preservingLines: macWhitespaceIsPreLine(whitespace))
 }
 
-func collapseWhitespace(_ input: String) -> String {
-  var out = String()
-  out.reserveCapacity(input.count)
-  var lastSpace = true
-  for ch in input {
-    if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" || ch == "\u{0C}" {
-      if !lastSpace {
-        out.append(" ")
-        lastSpace = true
-      }
+func collapseWhitespace(_ input: String, preservingLines: Bool = false) -> String {
+  // CRLF is one Swift Character. Match CSS whitespace bytes without splitting UTF-8 scalars.
+  var out: [UInt8] = []
+  out.reserveCapacity(input.utf8.count)
+  var pendingSpace = false
+  var afterCR = false
+  for byte in input.utf8 {
+    if preservingLines && (byte == 10 || byte == 13) {
+      if byte != 10 || !afterCR { out.append(10) }
+      pendingSpace = false
+    } else if byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13 {
+      pendingSpace = true
     } else {
-      out.append(ch)
-      lastSpace = false
+      if pendingSpace, let last = out.last, last != 10 { out.append(32) }
+      pendingSpace = false
+      out.append(byte)
     }
+    afterCR = byte == 13
   }
-  if out.last == " " { out.removeLast() }
-  return out
-}
-
-func collapsePreLineWhitespace(_ input: String) -> String {
-  let normalized = input.replacingOccurrences(of: "\r\n", with: "\n")
-    .replacingOccurrences(of: "\r", with: "\n")
-  let segments = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-  return segments.map { segment -> String in
-    var out = String()
-    out.reserveCapacity(segment.count)
-    var lastSpace = true
-    for ch in segment {
-      if ch == " " || ch == "\t" || ch == "\u{0C}" {
-        if !lastSpace {
-          out.append(" ")
-          lastSpace = true
-        }
-      } else {
-        out.append(ch)
-        lastSpace = false
-      }
-    }
-    if out.last == " " { out.removeLast() }
-    return out
-  }.joined(separator: "\n")
+  return String(decoding: out, as: UTF8.self)
 }
 
 private func clampBaselineMac(_ value: CGFloat, height: Float) -> Float {

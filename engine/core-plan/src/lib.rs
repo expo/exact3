@@ -54,7 +54,8 @@ pub use sites::{button_box, needs_clips, Site};
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, types_compatible, ActionError,
-    Admitted, CarryReport, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    Admitted, CarryReport, OwnerBlock, Session, TabGuardVerdict, TerminalCarry, WindowFeedback,
+    MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 
@@ -73,7 +74,8 @@ pub use links::{
     CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS,
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED,
-    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
+    VIEWPORT_MINIMA, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::{family as theme_family, fixed_literal as theme_fixed_literal, FULL_THEME};
@@ -178,6 +180,7 @@ impl Links {
                     | GUARD_CALLS
                     | NATIVE_BAR
                     | PAINT_ORDER
+                    | VIEWPORT_MINIMA
                     | TABS
                     | DECODE_COMPONENTS
                     | COMPONENTS))
@@ -282,11 +285,11 @@ mod support;
 mod tags;
 mod terminal;
 mod translate;
-use rows::{Rows, Sources};
+use rows::Sources;
 pub use translate::mount_order;
 
 use exact_core::layout_seam::Constraints;
-use exact_plan::{BindingKind, Opcode, Plan, SlotsId};
+use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib};
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
@@ -307,7 +310,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 
 pub use style_selection::{
     grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
-    unread_rows, unread_style,
+    unread_rows, unread_style, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
@@ -346,19 +349,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     let viewport = links.data.and_then(|data| data.viewport);
     let terminal_surface = links.data.and_then(|data| data.terminal_surface);
     let host_facts = links.data.and_then(|data| data.host_facts);
-    let mut rows = Rows {
-        admission: &mut a,
-        lookup: &lookup,
-        opcodes: links.opcodes,
-        work: DATA,
-        viewport: DATA && viewport.is_some(),
-        terminal_surface: DATA && terminal_surface.is_some(),
-        host_facts: DATA && host_facts.is_some(),
-        accounts: DATA && links.data.is_some_and(|d| d.accounts),
-        routed: p.router.is_some(),
-        hostless: links.property_mask & CONTROLS != 0,
-    };
-    let mut mapped = |key: String, n| rows.count(key, n);
+    // Support depends on the key and links, so check it once after the census.
+    let mut mapped = |key, n| a.count(key, n, true);
     if (!DATA || links.data.is_none()) && needs_data(p) {
         mapped("resources.unlinked".into(), 1);
     }
@@ -473,11 +465,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     } else {
         Default::default()
     };
+    // Wire ordinals index the generated tables. Format one key per distinct
+    // instruction and call while charging every reference to shared bodies.
+    let mut opcodes = [0; Opcode::ALL.len()];
+    let mut calls = [0; Stdlib::ALL.len()];
     p.each_code(&mut |body| {
         scan.walk(p.code(body), |i| {
-            mapped(format!("opcode.{:?}", i.op), 1);
+            opcodes[i.op as usize] += 1;
             if let Some(f) = i.function {
-                mapped(format!("stdlib.{}", f.name()), 1);
+                calls[f as usize] += 1;
             }
             if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
@@ -526,6 +522,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
         });
     });
+    for (op, n) in Opcode::ALL.into_iter().zip(opcodes) {
+        if n != 0 {
+            mapped(format!("opcode.{op:?}"), n);
+        }
+    }
+    for (f, n) in Stdlib::ALL.into_iter().zip(calls) {
+        if n != 0 {
+            mapped(format!("stdlib.{}", f.name()), n);
+        }
+    }
     if p.surface == "terminal" {
         if links.style_column != Some(StyleColumn::Terminal) {
             mapped("surface.non-gui".into(), 1);
@@ -631,6 +637,21 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped(reason.into(), 1);
         }
     }
+    // Only the kind and ordinal select a lowering. Values and ownership
+    // still need checking at each use, including implied declarations.
+    let mut rules = alloc::collections::BTreeMap::new();
+    for b in p.bindings.iter() {
+        let (_, _, count) = rules.entry((b.kind, b.id)).or_insert_with(|| {
+            let key = binding_name(&b);
+            let rule =
+                lookup(&key).or_else(|| columns::column(&b, links.selected_columns::<SELECT>()));
+            (key, rule, 0)
+        });
+        *count += 1;
+    }
+    for (key, _, n) in rules.values() {
+        mapped(key.clone(), *n);
+    }
     let mut bindings = Vec::with_capacity(p.bindings.len());
     let mut need_typography = styles.and_then(|unit| unit.typography).is_none();
     let mut need_stacking = SELECT & links.property_mask & PAINT_ORDER == 0;
@@ -650,12 +671,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         {
             native_required |= native_tables::binding(&b);
         }
-        let key = binding_name(&b);
-        mapped(key.clone(), 1);
+        let (key, rule, _) = &rules[&(b.kind, b.id)];
         if b.kind == BindingKind::Style && !b.written {
             mapped("style-binding.implied".into(), 1);
         }
-        let rule = lookup(&key).or_else(|| columns::column(&b, links.selected_columns::<SELECT>()));
+        let rule = *rule;
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let unread = matches!(rule, Some(Lower::Metadata));
@@ -684,7 +704,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         code::Value::Str(id) => Some(p.str(id)),
                         _ => None,
                     };
-                    use exact_core::style_ir::StyleValue::NamedFont;
                     use translate::Binding::Linked;
                     if matches!(
                         rule,
@@ -697,7 +716,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     {
                         // The token takes its colour or family from the missing theme.
                     } else if styles.and_then(|s| s.named).is_none()
-                        && (matches!(constant, Some(Linked(_, NamedFont(_))))
+                        && (matches!(constant, Some(Linked(_, v)) if v.named_font().is_some())
                             || constant.is_none()
                                 && matches!(
                                     rule,
@@ -1107,9 +1126,14 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let n = p.node(exact_plan::NodesId(i as u32));
         exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
     };
-    style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
-        mapped(key.into(), 1)
-    });
+    let zero_minima = style_selection::positioned_gaps::<SELECT>(
+        p,
+        links,
+        &boxes,
+        &children,
+        layout_parent,
+        |key| mapped(key.into(), 1),
+    );
     if missing_stacking {
         mapped(style_selection::paint_order_key::<SELECT>(links).into(), 1);
     }
@@ -1134,6 +1158,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             && links.property_mask & LITERAL_COLOURS == 0,
         |key| mapped(key.into(), 1),
     );
+    for (key, &n) in &a.used {
+        if !links.supports::<DATA>(key, &lookup, p.router.is_some()) {
+            a.missing.insert(key.clone(), n);
+        }
+    }
+    // Only unproved children count as missing. The generator also needs the proved uses.
+    if zero_minima != 0 {
+        a.count(POSITIONED_VIEWPORT_GEOMETRY.into(), zero_minima, true);
+    }
     if let Some(columns) = links.selected_columns::<SELECT>() {
         (columns.admit)(p, &mut a);
     }

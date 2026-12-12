@@ -129,6 +129,19 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
 
   func sameTurn(_ prefix: String) async throws -> [String: Any] {
     let start = CACurrentMediaTime()
+    // Keep the lookahead slots occupied. Only a promotion can start the queued request.
+    let queue = ImageLoader()
+    queue.activeNetworkFetches = queue.maxConcurrentLookaheadFetches
+    let path = prefix + "/promoted"
+    let flight = ImageLoader.Flight()
+    flight.trackedPriority = .lookahead
+    let queued = URL(string: path + "/0")!
+    queue.flights[queued] = flight
+    queue.enqueueNetworkFetch(queued, flight, revalidating: nil)
+    let pending = queue.load(queued, pixels: .zero, fit: 2, priority: .lookahead) { _ in }
+    queue.updatePriority(queued, pending, to: .visible)
+    try withExtendedLifetime(queue) { try awaitRequests(path, count: 1) }
+
     let direct = prefix + "/direct"
     let url = URL(string: direct + "/0")!
     let pixels = CGSize(width: 40, height: 20)

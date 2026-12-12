@@ -600,7 +600,7 @@ describe('covered collection membership', () => {
       'for(let i=0;i<a.length;i++){if(comparingMembers&&a===resources[0].value)payloadReads++;if(!cacheEqual(a[i],b[i]))return false;}');
   }
 
-  async function equalReplyReadings(seed = s => s, fixture = 'member-equal') {
+  async function equalReplyReadings(fixture, seed = s => s) {
     const readings = [];
     for (const mode of modes) for (const size of sizes) {
       readings.push(await page(mode, size, async evaluate => {
@@ -627,20 +627,22 @@ describe('covered collection membership', () => {
     return readings;
   }
 
-  test('ten covered counter turns read zero elements after an equal reply', async () => {
-    const readings = await equalReplyReadings();
-    console.info('COVERED_EQUAL_REPLY=' + JSON.stringify(readings));
-    expect(readings.map(({ turns }) => turns.map(({ reads }) => reads))).toEqual(
-      modes.flatMap(() => sizes.map(() => Array(10).fill(0))));
-  }, 30000);
+  for (const [fixture, label] of [['member-equal', 'COVERED'], ['member-shared-equal', 'SHARED']]) {
+    test(fixture + ' reads zero payload elements on ten turns after an equal reply', async () => {
+      const readings = await equalReplyReadings(fixture);
+      console.info(label + '_EQUAL_REPLY=' + JSON.stringify(readings));
+      expect(readings.map(({ turns }) => turns.map(({ reads }) => reads))).toEqual(
+        modes.flatMap(() => sizes.map(() => Array(10).fill(0))));
+    }, 30000);
 
-  test('retaining the old equal payload fails the bound on every counter turn', async () => {
-    const equal = '{cacheMembership(old,inputs);return old;}';
-    const readings = await equalReplyReadings(source => once(source, equal, 'return old;'));
-    console.info('COVERED_EQUAL_REPLY_SEED=' + JSON.stringify(readings));
-    expect(readings.map(({ size, turns }) => turns.filter(({ reads }) => reads >= size).length))
-      .toEqual([10, 10, 10, 10]);
-  }, 30000);
+    test(fixture + ' rereads the entire payload on every turn when keeping the old reference', async () => {
+      const equal = '{cacheMembership(old,inputs);return old;}';
+      const readings = await equalReplyReadings(fixture, source => once(source, equal, 'return old;'));
+      console.info(label + '_EQUAL_REPLY_SEED=' + JSON.stringify(readings));
+      expect(readings.map(({ size, turns }) => turns.filter(({ reads }) => reads >= size).length))
+        .toEqual([10, 10, 10, 10]);
+    }, 30000);
+  }
 
   function countGateReads(source) {
     const region = 'function region(id,key,visible,version,compute,members,site){';
@@ -1129,20 +1131,6 @@ describe('covered collection membership', () => {
     }, 30000);
   }
 
-  test('a shared collection reads zero payload elements on ten turns after an equal reply', async () => {
-    const readings = await equalReplyReadings(s => s, 'member-shared-equal');
-    console.info('SHARED_EQUAL_REPLY=' + JSON.stringify(readings));
-    expect(readings.map(({ turns }) => turns.map(({ reads }) => reads))).toEqual(
-      modes.flatMap(() => sizes.map(() => Array(10).fill(0))));
-  }, 30000);
-
-  test('holding the old equal payload makes the shared collection reread it', async () => {
-    const equal = '{cacheMembership(old,inputs);return old;}';
-    const readings = await equalReplyReadings(source => once(source, equal, 'return old;'), 'member-shared-equal');
-    expect(readings.map(({ size, turns }) => turns.filter(({ reads }) => reads >= size).length))
-      .toEqual([10, 10, 10, 10]);
-  }, 30000);
-
   async function coveredReplies(evaluate, aborted) {
     const held = delayed = { requested: Promise.withResolvers(), reply: Promise.withResolvers() };
     await evaluate("globalThis.first=get('row-0');click('home');click('reload')");
@@ -1418,8 +1406,8 @@ describe('covered collection membership', () => {
       }, 30000);
     }
 
-    test(mode + ' reconciles filters, keys, guards and real resource replies on uncover', async () => {
-      const live = await page(mode, 8, async evaluate => {
+    test.each([8, 128])(mode + ' reconciles filters, keys, guards and real resource replies on uncover, %i rows', async size => {
+      const live = await page(mode, size, async evaluate => {
         await evaluate(`globalThis.firstRow=get('row-0');globalThis.secondRow=get('row-1');click('search');click('remove');click('home');`);
         expect(await evaluate(`[!!get('row-0'),get('row-1')===secondRow,firstRow.isConnected]`)).toEqual([false, true, false]);
         await evaluate(`firstRow.click();click('search');click('restore');click('home');`);
@@ -1430,10 +1418,15 @@ describe('covered collection membership', () => {
         expect(await evaluate(`!!get('row-0')`)).toBe(false);
         await evaluate(`click('search');click('guard');click('home');`);
         expect(await evaluate(`!!get('row-0')`)).toBe(true);
-        rows = rows.slice(1);
+        rows = rows.slice(1, 8);
+        await evaluate(`globalThis.prefixChecks=0;
+          const starts=String.prototype.startsWith;
+          String.prototype.startsWith=function(...args){prefixChecks++;return starts.apply(this,args)};`);
         await evaluate(`firstRow=get('row-0');click('search');click('reload');`);
         await fixtureReady({ evaluate }, 'covered resource reply', `get('loaded')?.textContent==='7'`);
         expect(requests).toBe(2);
+        expect(await evaluate('prefixChecks')).toBeLessThan(size * 64);
+        await evaluate('String.prototype.startsWith=starts');
         expect(await evaluate(`[firstRow.isConnected,!!firstRow.closest('[inert]')]`)).toEqual([true, true]);
         await evaluate(`click('home');firstRow.click();`);
         expect(await evaluate(`[location.pathname,!!get('row-0'),firstRow.isConnected,get('presses').textContent,get('row-1')===secondRow]`))

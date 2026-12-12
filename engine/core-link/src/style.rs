@@ -171,7 +171,10 @@ fn set(
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
-        let pair = pack_grid_placement(value.as_str()?)?;
+        let pair = match value {
+            Value::Number(n) => pack_grid_placement(&exact_num::Shortest(*n).to_string()),
+            _ => pack_grid_placement(value.as_str()?),
+        }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
     if matches!(id, K::Width | K::Height) {
@@ -306,7 +309,8 @@ fn set(
             || text.contains("-exact-platform-color(")
             || (box_property.is_some()
                 && lower.contains("-exact-")
-                && !lower.contains("env(-exact-"))
+                && !lower.contains("env(-exact-")
+                && !lower.contains("var(--exact-safe-area-inset-"))
             || (!fixed_family_token
                 && exact_kernel_style::style::theme::names(text.trim())
                 && exact_kernel_style::style::roles::role(text).is_none())
@@ -428,6 +432,9 @@ fn set(
             Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
             Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some((Unit::TextStyle(i), 1.)) => StyleValue::NamedFont(u16::from(i)),
+            Some((Unit::TextStyleAtMost(i), cap)) => {
+                StyleValue::CappedFont(u16::from(i), cap.to_bits())
+            }
             Some(_) => return None,
             None => {
                 let units = f64::from(patch.font_size) * 64.;
@@ -491,6 +498,7 @@ pub(super) fn metric_with_roles(
             | StyleValue::Keyword(_)
             | StyleValue::Factor(_)
             | StyleValue::NamedFont(_)
+            | StyleValue::CappedFont(..)
             | StyleValue::Color(_)
             | StyleValue::ColorPair(_)
             | StyleValue::ColorRole(_)),

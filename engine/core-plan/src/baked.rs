@@ -94,8 +94,9 @@ pub(crate) fn mount_operands(
     };
     let dynamic = if stateful {
         let mut map = BTreeMap::new();
+        let span = links.regions.and_then(|r| (r.interval)(p));
         for node in p.nodes.iter() {
-            if node.arm.is_none() {
+            if !crate::regions::in_forest(p, span, node) {
                 continue;
             }
             for b in node
@@ -266,6 +267,7 @@ fn prepare_with<const SELECT: u32>(
     links: Links,
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
     let mut table = Values::default();
+    let span = links.regions.and_then(|r| (r.interval)(p));
     for node in p.nodes.iter() {
         for b in node
             .bindings
@@ -317,7 +319,9 @@ fn prepare_with<const SELECT: u32>(
                         }
                     }
                 }
-            } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
+            } else if crate::literal_value(p, &b).is_none()
+                && crate::regions::in_forest(p, span, node)
+            {
                 let unit = links.styles?;
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {

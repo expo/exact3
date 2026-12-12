@@ -91,7 +91,9 @@ import UIKit
       #endif
     }
     func resetRecycledAccess(_ id: UInt32, _ view: UIView) {
-      accessObjects.removeValue(forKey: id)
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
+        containerAccess.remove(ObjectIdentifier(element))
+      }
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
       containerAccess.remove(ObjectIdentifier(view))
@@ -233,6 +235,7 @@ import UIKit
             container.accessibilityViewIsModal = access.modal
             if container.accessibilityViewIsModal { modal = container }
             let kids = modalScoped(children())
+            containerAccess.insert(ObjectIdentifier(container))
             #if TEST_IDENTIFIERS
               setContainerElements(container, kids, forAutomation: forAutomation)
             #else
@@ -292,7 +295,11 @@ import UIKit
       let safeFrame =
         frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
           && frame.size.height.isFinite ? frame : .zero
-      let held = accessObjects[id].flatMap { $0.0 == n.generation ? $0.1 : nil }
+      let held = accessObjects[id].flatMap {
+        if $0.0 == n.generation { return $0.1 }
+        containerAccess.remove(ObjectIdentifier($0.1))
+        return nil
+      }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
       element.accessibilityContainer = parent
@@ -504,6 +511,7 @@ import UIKit
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
+      containerAccess.removeAll()
       openModal = nil
     }
   }

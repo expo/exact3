@@ -48,6 +48,9 @@ fn independent_turns(plan: &Plan) -> bool {
                     || !plan.mutations.is_empty())
                     && !crate::active::admits_text_plan(plan))
         || crate::commands::enabled(plan)
+        || plan
+            .view_handlers()
+            .any(|h| crate::events::key_record(plan, &h))
         || crate::drawing::Drawings::any_surface(plan)
         || crate::active::events::hover(plan)
         || crate::admission::clock::enabled(plan)
@@ -567,6 +570,9 @@ fn nested(
         } = style_parts;
         live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
         let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        if census.control_paint.contains_key(&id) {
+            attrs.push(format!("'data-exact-control':'{id}'"));
+        }
         let layout = census
             .layout_defaults
             .mark(tag, heading.is_some(), pressable, declared);
@@ -697,6 +703,13 @@ fn nested(
                 _ => false,
             };
             let event = match crate::active::events::admit_for(h.event, in_window) {
+                Ok(mut event)
+                    if node.node_type == NodeType::Image as u8
+                        && h.event == exact_plan::EventKind::Error =>
+                {
+                    event.carried = crate::active::events::Carried::ImageError;
+                    event
+                }
                 Ok(event) => {
                     if node.node_type == NodeType::Control as u8 {
                         crate::active::events::on_control(
@@ -778,8 +791,13 @@ fn nested(
                     if control_result {
                         crate::control::admission::writer();
                     }
+                    let stop = if crate::commands::handles_key(plan, &h) {
+                        ""
+                    } else {
+                        "e.stopPropagation();"
+                    };
                     format!(
-                        "e=>{{e.stopPropagation();{}{turn}}}",
+                        "e=>{{{stop}{}{turn}}}",
                         if control_result
                             || matches!(
                                 h.event,
@@ -1318,12 +1336,10 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 
 pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Checked<()> {
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
-        crate::routes::script(plan, page, census)?;
-        return Ok(());
+        return crate::routes::script(plan, page, census);
     }
     if census.development || transactional(plan) {
-        crate::mutation::script(plan, page, census, census.development, None)?;
-        return Ok(());
+        return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {
         return Err("resource routes or mutations".into());
@@ -1435,7 +1451,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             )
             .replace(
                 "reply.message||'',",
-                "reply.message?resources[entry.resource].source+': '+reply.message:'',",
+                "reply.message?resource.source+': '+reply.message:'',",
             );
     }
     if turned {
