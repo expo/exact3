@@ -701,7 +701,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         code::Value::Str(id) => Some(p.str(id)),
                         _ => None,
                     };
-                    use exact_core::style_ir::StyleValue::NamedFont;
                     use translate::Binding::Linked;
                     if matches!(
                         rule,
@@ -714,7 +713,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     {
                         // The token takes its colour or family from the missing theme.
                     } else if styles.and_then(|s| s.named).is_none()
-                        && (matches!(constant, Some(Linked(_, NamedFont(_))))
+                        && (matches!(constant, Some(Linked(_, v)) if v.named_font().is_some())
                             || constant.is_none()
                                 && matches!(
                                     rule,
