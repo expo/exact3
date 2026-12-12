@@ -118,9 +118,14 @@ final class TextMeasurementResources {
       let values =
         attributes[style]
         ?? {
-          let built = lineAttributes(
+          var built = lineAttributes(
             font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
             rtl ? .rightToLeft : .leftToRight)
+          // UIKit's boundingRect reduces each line fragment's height by up to the positive
+          // baselineOffset (clamped to |font.descender|), whereas UILabel lays out full
+          // lineHeight boxes. Measurement computes the baseline separately, so zeroing
+          // baselineOffset keeps wrapped line counts aligned with rendered TypographyLabel.
+          if height != nil { built[.baselineOffset] = 0 }
           if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
           attributes[style] = built
           return built

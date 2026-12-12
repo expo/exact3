@@ -431,6 +431,9 @@ grow = [
   [59, "Expose mounted route allocations through the navigation C ABI (LLP 1245.000 S3)."],
   [262, "Report controller allocations and apply keyboard and scroll clearance on selected plans (LLP 1245.000 S3)."],
   [5, "Refresh cover insets without a scene and deduct clearance below the session (LLP 1245.000 S3)."],
+  [5, "Zero baselineOffset on measurement-only attributes in apple/swift/TextMeasureTypography.swift so NSAttributedString.boundingRect matches UILabel wrapped line counts under explicit line-height."],
+  [129, "Add opt-in Apple KeyboardHost (apple/swift/KeyboardHost.swift) wired via Links.swift hooks and P9 symbol isolation so ScreenController and FoldHost resize on UIKit keyboard show, height change, and dismiss without adding bytes to apps without inputs (P1, P9, P11, P12)."],
+  [211, "Add opt-in Apple <image load=...> host delivery (apple/swift/ImageLoad.swift), Links.swift hooks, one-per-turn flush with acknowledgement resume, stale-source/generation fencing, and P9 symbol gate with 0 B delta when unused."],
   [20, "Refresh fit detents after content geometry changes and select keyboard readers (LLP 1245.000 S3)."],
   [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
 ]
