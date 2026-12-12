@@ -639,6 +639,7 @@ grow = [
   [38, "Exclude changing containing blocks and descendant margins that can move the viewport root (LLP 1190)."],
   [-12, "Count the viewport box predicate under engine/core, which owns the layout seam."],
   [1, "Keep computed descendant positions outside the static viewport proof (LLP 1190)."],
+  [19, "Check literal root geometry before theme resolution or a cleared declaration can change the frame (LLP 1190)."],
 ]
 
 [[piece]]

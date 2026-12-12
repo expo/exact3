@@ -220,7 +220,7 @@ pub fn paint_gaps(
 }
 
 /// The declarations the viewport geometry test reads of a root.
-fn viewport_edge(p: P) -> bool {
+pub fn viewport_edge(p: P) -> bool {
     matches!(p, P::WIDTH | P::HEIGHT | P::PADDING | P::BORDER)
         || p.margin_side().is_some()
         || p.padding_side().is_some()

@@ -281,6 +281,7 @@ fn viewport_zero_minima_require_a_full_static_root() {
         "min-width=0 min-height=0",
         r#"display="block" min-height="0px""#,
         r#"position="static" min-width=0"#,
+        r#"min-height=0 padding-left=0 margin-bottom="0px" border-top-width=0"#,
     ] {
         let gaps = missing(&format!("{full} {limits}"));
         assert!(gaps.is_empty(), "{limits}: {gaps:?}");
@@ -357,10 +358,12 @@ fn viewport_zero_minima_refuse_a_surface_or_a_themed_viewport_size() {
     surface.surface("canvas", &[]);
     let mut themed = compile(source);
     let size = themed.strings.iter().position(|s| s == "100%").unwrap();
-    themed.strings.set(size, "box.full");
+    themed.strings.set(size, "box.full%");
     let mut themed = PlanBuilder::from_plan(themed);
-    themed.theme_token("box.full", "", "100%", 1, &[]);
-    for builder in [surface, themed] {
+    themed.theme_token("box.full%", "", "100%", 1, &[]);
+    let mut shadowed = PlanBuilder::from_plan(compile(source));
+    shadowed.theme_token("100%", "", "100%", 1, &[]);
+    for builder in [surface, themed, shadowed] {
         let plan = builder.finish().unwrap();
         let gaps = admit(&plan).unwrap().missing;
         assert_eq!(
@@ -369,6 +372,38 @@ fn viewport_zero_minima_refuse_a_surface_or_a_themed_viewport_size() {
             "{gaps:?}"
         );
     }
+}
+
+#[test]
+fn viewport_zero_minima_refuse_a_cleared_border_width() {
+    use exact_kernel_style::StyleId;
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0 border-top-style="solid" border-top-width=0 border-right-width=0:
+      view position="absolute" right=0 bottom=0 width=20 height=20
+"#;
+    let control = compile(source);
+    assert!(admit(&control).unwrap().missing.is_empty());
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(control);
+    let unset = builder.constant(&exact_plan::Value::str("unset"));
+    let mut plan = builder.finish().unwrap();
+    let later = plan
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Style && b.id == StyleId::BorderWidthRight as u16
+        })
+        .unwrap();
+    later.id = StyleId::BorderWidthTop as u16;
+    later.expr = unset;
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let gaps = admit(&plan).unwrap().missing;
+    assert_eq!(
+        gaps.get("layout.positioned-viewport-geometry"),
+        Some(&1),
+        "{gaps:?}"
+    );
 }
 
 #[test]

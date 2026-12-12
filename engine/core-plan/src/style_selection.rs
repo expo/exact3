@@ -194,6 +194,8 @@ pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geome
 
 fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
     use crate::vocab::{NodeType, PropId, StyleId};
+    use exact_core::layout_seam::eligibility::viewport_edge;
+    use exact_core::style_ir::{literal, StylePropId as P};
     let root = p.node(id);
     root.parent.is_none()
         && root.arm.is_none()
@@ -208,19 +210,36 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
                     Some(PropId::SemanticTag | PropId::Popover)
                 );
             }
-            // BoxStyle stores resolved values, including lengths named by theme entries.
-            match StyleId::from_bit(u32::from(b.id)) {
-                Some(StyleId::Display) => {
-                    crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("block"))
+            let Some(prop) = StyleId::from_bit(u32::from(b.id)).and_then(style_operand) else {
+                return true;
+            };
+            if !viewport_edge(prop)
+                && prop.limit().is_none()
+                && !matches!(prop, P::DISPLAY | P::POSITION)
+            {
+                return true;
+            }
+            // The resolved box loses theme names and skips clears that remove earlier rules at mount.
+            let Some(value) = crate::literal_value(p, &b) else {
+                return false;
+            };
+            let word = value.as_str();
+            if word.is_some_and(|s| p.theme.iter().any(|t| p.str(t.name) == s)) {
+                return false;
+            }
+            match prop {
+                P::DISPLAY => word == Some("block"),
+                P::POSITION => word == Some("static"),
+                P::WIDTH | P::HEIGHT => {
+                    word.and_then(|s| s.strip_suffix('%'))
+                        .and_then(literal::basis_points)
+                        == Some(10_000)
                 }
-                Some(StyleId::PositionType) => {
-                    crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("static"))
-                }
-                Some(StyleId::MinWidth | StyleId::MinHeight) => crate::literal_value(p, &b)
-                    .is_some_and(|v| v.as_number() == Some(0.) || v.as_str() == Some("0px")),
-                Some(StyleId::Width | StyleId::Height) => crate::literal_value(p, &b)
-                    .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
-                _ => true,
+                P::MAX_WIDTH | P::MAX_HEIGHT => false,
+                _ if prop.border_style_side().is_some() => word.is_some_and(|s| {
+                    literal::value_in(prop, literal::Literal::Str(s), None).is_some()
+                }),
+                _ => value.as_number() == Some(0.) || word == Some("0px"),
             }
         })
 }
