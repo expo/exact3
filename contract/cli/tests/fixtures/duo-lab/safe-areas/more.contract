@@ -1,0 +1,34 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, frameHeight, kindInset, kindNumber, said from "./readouts.contract"
+
+// `more` (LLP 1123 C11, C41): with six tabs an iPhone's tab bar shows four, and UIKit's More holds the last two, this
+// tab among them. Its routes are then pushed on More's navigation controller, which they observe as `navigation`
+// (D9, "The native chain"); the tab bar controller is `tab`. Each probe below is as tall or as wide as a raw inset it
+// reads by kind in CSS, and the chain reports the same inset, so the two readings must agree.
+component MoreScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("more-root") as shape OwnerChain
+  resource navigationTop = exactGeometry("more-navigation-top") as shape BoxGeometry
+  resource navigationBottom = exactGeometry("more-navigation-bottom") as shape BoxGeometry
+  resource tabTop = exactGeometry("more-tab-top") as shape BoxGeometry
+  resource tabBottom = exactGeometry("more-tab-bottom") as shape BoxGeometry
+  view
+    column navigationKey=routeKey id="more-root" class=Route testId="more-root"
+      header testId="more-header"
+        text "More" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId="more-scroll"
+        column padding=16 gap=8 position="relative"
+          text "Where the tab bar shows four tabs and More, this route is pushed on More's navigation controller, which it reads as its navigation target; the tab bar controller is its tab target. Each inset read in CSS by kind agrees with the chain's."
+          Reading(id="more-navigation-entry", label="Navigation is chain entry", value=kindNumber(chain, "navigation"))
+          Reading(id="more-tab-entry", label="Tab is chain entry", value=kindNumber(chain, "tab"))
+          ContentRoot(id="more-root", name="more")
+          Expect(id="more-navigation-top-read", says="var(--exact-navigation-safe-area-inset-top) is the navigation controller's top inset", got=frameHeight(navigationTop), want=kindInset(chain, "navigation", "top"))
+          Expect(id="more-navigation-bottom-read", says="var(--exact-navigation-safe-area-inset-bottom) is its bottom inset", got=frameHeight(navigationBottom), want=kindInset(chain, "navigation", "bottom"))
+          Expect(id="more-tab-top-read", says="var(--exact-tab-safe-area-inset-top) is the tab bar controller's top inset", got=frameHeight(tabTop), want=kindInset(chain, "tab", "top"))
+          Expect(id="more-tab-bottom-read", says="var(--exact-tab-safe-area-inset-bottom) is its bottom inset", got=frameHeight(tabBottom), want=kindInset(chain, "tab", "bottom"))
+          // The probes: laid out, out of sight, each sized by one raw inset
+          column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
+            column id="more-navigation-top" position="absolute" width=1 height="var(--exact-navigation-safe-area-inset-top)" testId="more-navigation-top"
+            column id="more-navigation-bottom" position="absolute" width=1 height="var(--exact-navigation-safe-area-inset-bottom)" testId="more-navigation-bottom"
+            column id="more-tab-top" position="absolute" width=1 height="var(--exact-tab-safe-area-inset-top)" testId="more-tab-top"
+            column id="more-tab-bottom" position="absolute" width=1 height="var(--exact-tab-safe-area-inset-bottom)" testId="more-tab-bottom"
