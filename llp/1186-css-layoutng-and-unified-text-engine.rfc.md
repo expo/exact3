@@ -298,9 +298,12 @@ gives a measured block its own formatting context and makes a measured inline
 box atomic. A font-relative block’s content size is a stated
 number of ems of its own font whatever its host reports, and its automatic inline
 size fills a block container (a determinate progress: 10 by 1). A replaced element
-with a ratio and no natural size fills a definite inline offer; its inline
-contributions are zero, except that a percentage inline size that cannot resolve
-keeps the default object width at max-content. A natural ratio relates the
+with a ratio and no natural size fills a definite inline offer after margins,
+borders and padding. Inline layout and flex rows preserve the full percentage
+basis when passing that offer. A definite block size instead supplies the inline
+size through the ratio. With neither input, the inline contributions are zero,
+except that an unresolved percentage inline size keeps the default object width
+at max-content. A natural ratio relates the
 content box even under border-box sizing. A parent using
 the computed style can read a natural ratio there when its representation
 preserves both the value and the box it relates. An inline replaced element

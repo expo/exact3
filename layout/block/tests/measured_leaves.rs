@@ -32,6 +32,51 @@ fn child_of(job: &LayoutJob, id: FragmentId, node: NodeKey) -> (LayoutPoint, Lay
     (item.offset, job.arena().get(item.fragment).size)
 }
 
+#[test]
+fn ratio_only_leaf_uses_the_offer_or_transfers_a_definite_height() {
+    let auto = LengthValue::Auto;
+    let intrinsic = LengthValue::Keyword(SizeKeyword::MaxContent);
+    for (display, size, margin, width, height) in [
+        (Display::Block, [intrinsic, auto], 0., 240, 60),
+        (Display::Block, [auto, intrinsic], 0., 240, 60),
+        (
+            Display::Block,
+            [intrinsic, LengthValue::Px(30.)],
+            0.,
+            120,
+            30,
+        ),
+        (Display::Flex, [auto, auto], 10., 220, 55),
+    ] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle { display, ..block() });
+        let leaf = tree.insert(
+            Some(root),
+            BoxStyle {
+                size,
+                margin: [LengthValue::Px(margin); 4],
+                flex_shrink: 0.,
+                leaf_sizing: LeafSizing::Replaced {
+                    ratio_from_host: true,
+                },
+                ..block()
+            },
+        );
+        let mut metrics = LeafMetrics::fixed([px(300), px(150)]);
+        metrics.has_natural_size = false;
+        metrics.ratio = Some(4.);
+        tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(Rc::new(metrics)))
+            .unwrap();
+        let (job, id) = layout(tree, root, 240);
+        let (_, size) = child_of(&job, id, leaf);
+        assert_eq!(
+            (size.width, size.height),
+            (px(width), px(height)),
+            "{display:?}"
+        );
+    }
+}
+
 /// A replaced box keeps its natural size between opposing insets; a
 /// non-replaced box stretches between them (CSS Position 3 §5.1, §5.2).
 #[test]

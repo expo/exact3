@@ -1046,79 +1046,53 @@ fn answer_complex(
         };
         Ok((to - ratio_edges[1 - axis]).max(ZERO))
     };
-    // Resolve intrinsic sizing keywords (`min-content`, `max-content`, `fit-content`) on
-    // replaced/complex leaves (CSS Sizing 3 §5): natural content size (or transferred from
-    // a definite cross axis) fills in the keyword min/max/preferred bounds.
     if style.leaf_sizing.is_replaced() {
-        // We need the raw content size without keyword-induced sizing suppression;
-        // evaluate min/max keywords first, then re-clamp `known` against updated bounds,
-        // and only THEN transfer definite cross sizes through aspect-ratio!
-        let nat = [answer.contributions[0], answer.contributions[1]];
-        let avail_content = [
-            available_inline,
-            match space.available[1] {
-                Available::Definite(v) => Some((v - edges[1]).max(ZERO)),
+        // Resolve the block bounds before transferring a definite block size
+        // to the inline keywords (CSS Sizing 3 §5.1).
+        let ratio_only = has_ratio && !answer.has_natural_size;
+        for axis in [1, 0] {
+            if !style.size[axis].is_intrinsic_keyword()
+                && !style.min_size[axis].is_intrinsic_keyword()
+                && !style.max_size[axis].is_intrinsic_keyword()
+            {
+                continue;
+            }
+            let available = match space.available[axis] {
+                Available::Definite(v) => Some((v - edges[axis]).max(ZERO)),
                 _ => None,
-            },
-        ];
-        // First pass: resolve block-axis min/max keywords from natural block size so
-        // `known[1]` gets clamped before transferring to inline axis.
-        if !space.ignore_own_bounds[1] {
-            if let Some(kw) = style.min_size[1].intrinsic_keyword() {
-                if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
-                    min[1] = min[1].max(v);
+            };
+            let fixed = |v| MinMaxSizes {
+                min_content: v,
+                max_content: v,
+            };
+            let sizes = match (axis, known[1]) {
+                (0, Some(block)) if has_ratio => fixed(transfer(1, block)?),
+                // A ratio alone contributes zero during intrinsic measurement.
+                // Leave the inline size automatic until layout has an offer.
+                (0, None) if ratio_only => continue,
+                (1, _) if ratio_only => {
+                    let inline = known[0].or(available_inline).unwrap_or(ZERO);
+                    fixed(transfer(0, clamp_bounds(0, min, max, inline))?)
+                }
+                _ => answer.contributions[axis],
+            };
+            let keyword =
+                |value: LengthValue| value.intrinsic_keyword()?.evaluate(sizes, available);
+            if !space.ignore_own_bounds[axis] {
+                if let Some(v) = keyword(style.min_size[axis]) {
+                    min[axis] = min[axis].max(v);
+                }
+                if let Some(v) = keyword(style.max_size[axis]) {
+                    max[axis] = max[axis].min(v);
                 }
             }
-            if let Some(kw) = style.max_size[1].intrinsic_keyword() {
-                if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
-                    max[1] = max[1].min(v);
+            if space.fixed[axis].is_none() {
+                // A ratio-only block size follows the used inline size. Keep
+                // that direction of transfer to avoid rounding twice.
+                if !space.ignore_own_size[axis] && !(axis == 1 && ratio_only) {
+                    known[axis] = known[axis].or_else(|| keyword(style.size[axis]));
                 }
-            }
-        }
-        if space.fixed[1].is_none() {
-            if let Some(v) = known[1] {
-                known[1] = Some(clamp_bounds(1, min, max, v));
-            } else if !space.ignore_own_size[1] {
-                if let Some(kw) = style.size[1].intrinsic_keyword() {
-                    if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
-                        known[1] = Some(clamp_bounds(1, min, max, v));
-                    }
-                }
-            }
-        }
-        // Second pass: compute inline intrinsic contribution (transferred from definite block
-        // if ratio present) and resolve inline-axis min/max/preferred keywords.
-        let mut nat0 = nat[0];
-        if has_ratio {
-            if let Some(h) = known[1] {
-                let w = transfer(1, h)?;
-                nat0 = MinMaxSizes {
-                    min_content: w,
-                    max_content: w,
-                };
-            }
-        }
-        if !space.ignore_own_bounds[0] {
-            if let Some(kw) = style.min_size[0].intrinsic_keyword() {
-                if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
-                    min[0] = min[0].max(v);
-                }
-            }
-            if let Some(kw) = style.max_size[0].intrinsic_keyword() {
-                if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
-                    max[0] = max[0].min(v);
-                }
-            }
-        }
-        if space.fixed[0].is_none() {
-            if let Some(v) = known[0] {
-                known[0] = Some(clamp_bounds(0, min, max, v));
-            } else if !space.ignore_own_size[0] {
-                if let Some(kw) = style.size[0].intrinsic_keyword() {
-                    if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
-                        known[0] = Some(clamp_bounds(0, min, max, v));
-                    }
-                }
+                known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));
             }
         }
     }
