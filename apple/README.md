@@ -91,8 +91,10 @@ from the app directory to check the bindings, pattern structure and paths. Test 
 timing and feel on a supported iPhone.
 
 Bindings require a per-app native build whose embedded plan has a haptic action, gesture
-or game world. A delivered plan can use the bundled bindings. If the embedded app has no
-cue source, omit the bindings. Haptic actions added later use UIKit.
+or game world. A compatible delivered plan can reuse those bindings. If the embedded app
+has no cue source, omit the bindings. An update that adds a haptic action uses UIKit
+when the installed host accepts the plan. A statically linked Core build may need a new
+binary if the action uses code the embedded plan did not link.
 
 From the repository root, build Plant Life with
 `cargo run -p exact-apple-tool -- build device core --app plant-life`. Use `simulator` in

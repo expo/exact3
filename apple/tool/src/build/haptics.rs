@@ -201,7 +201,9 @@ mod tests {
     use serde_json::json;
 
     const PLAY: &str = r#"component App:
+  state count = 0
   action play:
+    count = count + 1
     haptic("success")
   view:
     button "Play" press=play
@@ -279,7 +281,7 @@ mod tests {
         let mut product =
             core_product::Selected::of(&BuildAction::LinkOwn(core_product::Own::Core));
         let active = contract::compile(PLAY).unwrap();
-        let silent = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+        let silent = contract::compile(&PLAY.replace("    haptic(\"success\")\n", "")).unwrap();
         for (plan, worker, delivery, commands) in [
             (&active, true, DeliveryHooks::None, true),
             (&silent, true, DeliveryHooks::None, false),
@@ -307,8 +309,20 @@ mod tests {
             ..Default::default()
         };
         assert!(!ordinary.select_haptic_commands(&silent, &SwiftHooks::default()));
-        for plan in [&silent, &active] {
+        for (plan, expected) in [
+            (&silent, vec![]),
+            (&active, vec![vec![exact_plan::Value::str("success")]]),
+        ] {
             assert!(ordinary.select_haptic_commands(plan, &delivery));
+            let mut session = exact_core_link::boot(
+                plan,
+                1,
+                Default::default(),
+                exact_core_plan::StyleColumn::Ios,
+            )
+            .unwrap();
+            session.action(exact_plan::ActionsId(0), &[]).unwrap();
+            assert_eq!(session.drain_named_commands("haptic"), expected);
         }
     }
 
