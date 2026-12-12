@@ -2,20 +2,20 @@
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
 use exact_op::Verdict;
+use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, PipeReader, PipeWriter, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc, RwLock,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const RELOAD_SCRIPT: &str = r#"<script>(function(){var v=null;setInterval(function(){fetch("/__exact_dev/version",{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){if(v===null){v=t}else if(v!==t){location.reload()}}).catch(function(){})},400)})();</script>"#;
 const MAX_CONNECTIONS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADER_LINE: usize = 8 * 1024;
@@ -23,10 +23,13 @@ const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct RouteRow {
+    #[serde(alias = "url")]
     pub pattern: String,
-    pub document: String,
+    pub document: Option<String>,
+    #[serde(default)]
+    param_map: String,
     pub status: Option<u16>,
     pub redirect: Option<String>,
 }
@@ -35,8 +38,8 @@ pub struct RouteRow {
 struct ActiveState {
     revision: String,
     dir: Option<PathBuf>,
-    routes: Vec<RouteRow>,
-    error_html: Option<String>,
+    routes: Arc<[RouteRow]>,
+    error_html: Option<Arc<str>>,
 }
 
 pub struct BuildOutcome {
@@ -53,10 +56,9 @@ pub struct DevServer {
     port: u16,
     generation: u64,
     retained: Vec<PathBuf>,
-    session: contract::CompileSession,
+    session: exact_static_web::DevSession,
     state: Arc<RwLock<ActiveState>>,
-    stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<(PipeWriter, JoinHandle<()>)>,
 }
 
 impl DevServer {
@@ -73,6 +75,7 @@ impl DevServer {
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
+        let (stop, wake) = std::io::pipe().map_err(|e| format!("create shutdown pipe: {e}"))?;
 
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -87,13 +90,11 @@ impl DevServer {
         let state = Arc::new(RwLock::new(ActiveState {
             revision: format!("{run_id}-0"),
             dir: None,
-            routes: Vec::new(),
+            routes: Arc::default(),
             error_html: None,
         }));
-        let stop = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
-        let worker_stop = Arc::clone(&stop);
-        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, worker_stop));
+        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, stop));
 
         Ok(Self {
             app,
@@ -102,10 +103,9 @@ impl DevServer {
             port,
             generation: 0,
             retained: Vec::new(),
-            session: contract::CompileSession::new(),
+            session: Default::default(),
             state,
-            stop,
-            worker: Some(worker),
+            worker: Some((wake, worker)),
         })
     }
 
@@ -127,7 +127,7 @@ impl DevServer {
         let gen = self.generation;
         let revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let envelope = exact_static_web::build_in_session(
+        let envelope = exact_static_web::build_dev(
             &exact_static_web::Build {
                 app: self.app.clone(),
                 out: out.clone(),
@@ -135,7 +135,6 @@ impl DevServer {
                 fragment: None,
             },
             &mut self.session,
-            exact_static_web::Measure::RawOnly,
         );
         if envelope.verdict == Verdict::Pass {
             let routes = read_routes(&out);
@@ -148,7 +147,7 @@ impl DevServer {
                 *guard = ActiveState {
                     revision: revision.clone(),
                     dir: Some(out.clone()),
-                    routes,
+                    routes: routes.into(),
                     error_html: None,
                 };
             }
@@ -174,7 +173,7 @@ impl DevServer {
             let error_html = render_error_page(&text);
             if let Ok(mut guard) = self.state.write() {
                 guard.revision = revision.clone();
-                guard.error_html = Some(error_html);
+                guard.error_html = Some(error_html.into());
             }
             BuildOutcome {
                 passed: false,
@@ -186,9 +185,9 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
-        if let Some(worker) = self.worker.take() {
+        if let Some((wake, worker)) = self.worker.take() {
+            // Closing the pipe wakes poll even when no new sockets can be opened.
+            drop(wake);
             let _ = worker.join();
         }
     }
@@ -264,35 +263,16 @@ fn read_routes(dir: &Path) -> Vec<RouteRow> {
     match value {
         serde_json::Value::Array(items) => items
             .into_iter()
-            .filter_map(|item| {
-                let pattern = item
-                    .get("pattern")
-                    .or_else(|| item.get("url"))
-                    .and_then(|v| v.as_str())?
-                    .to_string();
-                let document = item.get("document")?.as_str()?.to_string();
-                let status = item
-                    .get("status")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|n| u16::try_from(n).ok());
-                let redirect = item
-                    .get("redirect")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string);
-                Some(RouteRow {
-                    pattern,
-                    document,
-                    status,
-                    redirect,
-                })
-            })
+            .filter_map(|item| serde_json::from_value::<RouteRow>(item).ok())
+            .filter(|row| row.document.is_some() || row.redirect.is_some())
             .collect(),
         serde_json::Value::Object(map) => map
             .into_iter()
             .filter_map(|(pattern, doc)| {
                 Some(RouteRow {
                     pattern,
-                    document: doc.as_str()?.to_string(),
+                    document: Some(doc.as_str()?.to_string()),
+                    param_map: String::new(),
                     status: None,
                     redirect: None,
                 })
@@ -311,36 +291,26 @@ impl Drop for ConnectionGuard {
 }
 
 fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
-    let mut current = active.load(Ordering::Acquire);
-    loop {
-        if current >= MAX_CONNECTIONS {
-            return None;
-        }
-        match active.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return Some(ConnectionGuard(Arc::clone(active))),
-            Err(next) => current = next,
-        }
-    }
+    active
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_CONNECTIONS).then_some(n + 1)
+        })
+        .ok()?;
+    Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(
-    listener: TcpListener,
-    port: u16,
-    state: Arc<RwLock<ActiveState>>,
-    stop: Arc<AtomicBool>,
-) {
+fn serve_loop(listener: TcpListener, port: u16, state: Arc<RwLock<ActiveState>>, stop: PipeReader) {
     let active = Arc::new(AtomicUsize::new(0));
-    while !stop.load(Ordering::SeqCst) {
+    let mut fds = [
+        PollFd::new(&listener, PollFlags::IN),
+        PollFd::new(&stop, PollFlags::IN),
+    ];
+    while rustix::io::retry_on_intr(|| poll(&mut fds, None)).is_ok() {
+        if !fds[1].revents().is_empty() {
+            break;
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
                 let _ = stream.set_nonblocking(false);
                 let Some(guard) = try_acquire_slot(&active) else {
                     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -358,18 +328,10 @@ fn serve_loop(
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    let snapshot = state.read().ok().map(|s| s.clone());
-                    if let Some(snapshot) = snapshot {
-                        handle_connection(stream, port, &snapshot);
-                    }
+                    handle_connection(stream, port, &state);
                 });
             }
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(20));
-            }
+            Err(_) => thread::sleep(Duration::from_millis(20)),
         }
     }
 }
@@ -553,7 +515,7 @@ fn parse_request(
     Ok((method.to_string(), target.to_string()))
 }
 
-fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
+fn handle_connection(mut stream: TcpStream, port: u16, state: &RwLock<ActiveState>) {
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -584,6 +546,9 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
         );
         return;
     }
+    let Ok(state) = state.read().map(|s| s.clone()) else {
+        return;
+    };
     let path = raw_target.split('?').next().unwrap_or("/");
     if path == "/__exact_dev/version" {
         write_response(
@@ -598,7 +563,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
         return;
     }
     if let Some(ref error_html) = state.error_html {
-        let body = inject_reload(error_html.as_bytes());
+        let body = inject_reload(error_html.as_bytes(), &state.revision);
         write_response(
             &mut stream,
             500,
@@ -623,7 +588,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
         return;
     };
 
-    match resolve_request(dir, &state.routes, path) {
+    match resolve_request(dir, &state.routes, &raw_target) {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 write_response(
@@ -653,7 +618,7 @@ fn handle_connection(mut stream: TcpStream, port: u16, state: &ActiveState) {
             body,
         } => {
             let payload = if content_type.starts_with("text/html") {
-                inject_reload(&body)
+                inject_reload(&body, &state.revision)
             } else {
                 body
             };
@@ -682,59 +647,63 @@ enum Resolved {
     },
 }
 
-fn resolve_request(dir: &Path, routes: &[RouteRow], raw_path: &str) -> Resolved {
-    // 1. Check routes.json exact redirects & patterns first for canonical handling.
-    if let Some(row) = match_route(routes, raw_path) {
-        if let Some(ref target) = row.redirect {
-            return Resolved::Redirect {
-                status: row.status.unwrap_or(308),
-                location: target.clone(),
-            };
-        }
-        if let Some((file, body)) = read_confined_file(dir, &row.document) {
-            return Resolved::File {
-                status: row.status.unwrap_or(200),
-                content_type: content_type_for(&file),
-                body,
-            };
-        }
-    }
-
-    // 2. Direct static asset under `dir`.
-    let trimmed = raw_path.trim_start_matches('/');
-    let rel = if trimmed.is_empty() {
-        "index.html".to_string()
-    } else {
-        trimmed.to_string()
+fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolved {
+    let raw_path = raw_target.split('?').next().unwrap_or("/");
+    let file = |name: &str, status| {
+        read_confined_file(dir, name).map(|(path, body)| Resolved::File {
+            status,
+            content_type: content_type_for(&path),
+            body,
+        })
     };
-    if let Some((file, body)) = read_confined_file(dir, &rel) {
-        return Resolved::File {
-            status: 200,
-            content_type: content_type_for(&file),
-            body,
-        };
+    if let Some(row) = match_route(routes, raw_path) {
+        if let Some(target) = &row.redirect {
+            if let Some(location) = row.location(raw_target, target) {
+                return Resolved::Redirect {
+                    status: row.status.unwrap_or(308),
+                    location,
+                };
+            }
+        } else if let Some(response) = row
+            .document
+            .as_ref()
+            .and_then(|doc| file(doc, row.status.unwrap_or(200)))
+        {
+            return response;
+        }
     }
-    let nested_rel = format!("{}/index.html", rel.trim_end_matches('/'));
-    if let Some((_, body)) = read_confined_file(dir, &nested_rel) {
-        return Resolved::File {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            body,
-        };
-    }
-
-    // 3. Dedicated 404.html when present, else plain 404.
-    if let Some((_, body)) = read_confined_file(dir, "404.html") {
-        return Resolved::File {
+    let path = raw_path.trim_start_matches('/');
+    let rel = if path.is_empty() { "index.html" } else { path };
+    file(rel, 200)
+        .or_else(|| file(&format!("{}/index.html", rel.trim_end_matches('/')), 200))
+        .or_else(|| file("404.html", 404))
+        .unwrap_or_else(|| Resolved::File {
             status: 404,
             content_type: "text/html; charset=utf-8",
-            body,
+            body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
+        })
+}
+
+impl RouteRow {
+    fn location(&self, raw: &str, target: &str) -> Option<String> {
+        // Escaped literal aliases name a document and already have a final URL.
+        if self.document.is_some() {
+            return Some(target.to_owned());
+        }
+        let map: Vec<_> = self
+            .param_map
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .collect();
+        let rule = exact_location::Redirect {
+            from_pattern: &self.pattern,
+            to_route: target,
+            param_map: &map,
+            status: self.status.unwrap_or(308),
         };
-    }
-    Resolved::File {
-        status: 404,
-        content_type: "text/html; charset=utf-8",
-        body: b"<!doctype html><html><body><h1>404 Not Found</h1></body></html>".to_vec(),
+        let (url, status) =
+            exact_location::RedirectTable::rewrite(&[rule], raw, |_| Ok(target)).ok()?;
+        status.map(|_| url)
     }
 }
 
@@ -743,26 +712,15 @@ pub fn match_route<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRo
     if let Some(exact) = routes.iter().find(|r| r.pattern == path) {
         return Some(exact);
     }
-    let req_parts: Vec<&str> = path
-        .trim_matches('/')
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .collect();
+    fn parts(path: &str) -> impl Iterator<Item = &str> {
+        path.split('/').filter(|s| !s.is_empty())
+    }
     routes.iter().find(|row| {
-        if !row.pattern.contains(':') {
-            return false;
-        }
-        let pat_parts: Vec<&str> = row
-            .pattern
-            .trim_matches('/')
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .collect();
-        pat_parts.len() == req_parts.len()
-            && pat_parts
-                .iter()
-                .zip(&req_parts)
-                .all(|(p, r)| p.starts_with(':') || p == r)
+        let mut request = parts(path);
+        row.pattern.contains(':')
+            && parts(&row.pattern)
+                .all(|p| request.next().is_some_and(|r| p.starts_with(':') || p == r))
+            && request.next().is_none()
     })
 }
 
@@ -826,19 +784,17 @@ fn read_confined_file(base: &Path, relative: &str) -> Option<(PathBuf, Vec<u8>)>
     Some((path, bytes))
 }
 
-fn inject_reload(html_bytes: &[u8]) -> Vec<u8> {
+fn inject_reload(html_bytes: &[u8], revision: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(html_bytes);
-    if let Some(at) = text.rfind("</body>") {
-        let mut out = String::with_capacity(text.len() + RELOAD_SCRIPT.len());
-        out.push_str(&text[..at]);
-        out.push_str(RELOAD_SCRIPT);
-        out.push_str(&text[at..]);
-        out.into_bytes()
-    } else {
-        let mut out = text.into_owned();
-        out.push_str(RELOAD_SCRIPT);
-        out.into_bytes()
-    }
+    let (before, after) = text.split_at(text.rfind("</body>").unwrap_or(text.len()));
+    // A rebuild can finish between serving the page and its first poll.
+    format!(
+        "{before}<script>setInterval(async()=>{{try{{\
+         const r=await fetch('/__exact_dev/version',{{cache:'no-store'}});\
+         if(r.ok && await r.text() !== '{revision}') location.reload()\
+         }}catch{{}}}},400)</script>{after}"
+    )
+    .into_bytes()
 }
 
 fn render_error_page(diagnostics: &str) -> String {
@@ -872,6 +828,9 @@ fn content_type_for(path: &Path) -> &'static str {
 fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        301 => "Moved Permanently",
+        302 => "Found",
+        307 => "Temporary Redirect",
         308 => "Permanent Redirect",
         400 => "Bad Request",
         403 => "Forbidden",

@@ -508,3 +508,75 @@ test('inspect --report emits no_on_screen_looks warning and refuses mismatched p
     err => err instanceof Refusal && /no valid --hash/.test(err.message),
   );
 });
+
+test('inspect locates sparse RGB changes even when the percentage rounds to zero', () => {
+  const w = 100, h = 70;
+  const baseline = new Uint8Array(w * h * 4);
+  const frame = baseline.slice();
+  frame[3] = 255; // Alpha alone is invisible in the presented RGB.
+  frame[0] = 1; // Below the two-level noise floor.
+  const compare = () => analyzeImage(frame, w, h, { prevRgba: baseline, hadInput: true });
+  assert.equal(analyzeImage(frame, w, h).changed_pixels, null);
+  assert.equal(compare().changed_pixels, 0);
+  assert.equal(compare().changed_bounds, null);
+  frame[4 * (w * 3 + 9) + 2] = 2;
+  frame[4 * (w * h - 1)] = 255;
+  const changed = compare();
+  assert.equal(changed.changed_pct, 0);
+  assert.equal(changed.changed_pixels, 2);
+  assert.deepEqual(changed.changed_bounds, [9, 3, w, h]);
+  assert(!changed.warnings.includes('input_had_no_effect'));
+});
+
+test('inspect selects an example explicitly and rejects an ambiguous target', () => {
+  const args = parseInspectArgs(['--example', 'dusk'], root.dir);
+  assert.equal(args.example, 'dusk');
+  assert.throws(() => parseInspectArgs(['--bin', 'greybox', '--example', 'dusk'], root.dir), Refusal);
+});
+
+test('inspect renders playtest saves without advancing and refuses a different world', async () => {
+  const dir = join(root.dir, 'recorded');
+  mkdirSync(dir, { recursive: true });
+  const game = { dir, name: 'field', own: false };
+  const file = join(dir, 'steps.jsonl');
+  const hash = '0123456789abcdef';
+  const data = { world_hash: '0x' + hash, save_b64: 'AQID', bytes: 3 };
+  const reply = data => JSON.stringify({ ok: true, tick: '86', data });
+  writeFileSync(file, [reply({ accepted: true }), reply(data), reply(data)].join('\n'));
+  const args = ['--example', 'dusk', '--playtest', file];
+  const paths = [];
+  let rendered = hash;
+  const run = () => inspect(game, args, {
+    print: () => {},
+    buildBin: async (_game, name, _env, target) => {
+      assert.deepEqual([target, name], ['--example', 'dusk']);
+      return '/fake/dusk';
+    },
+    runShot: async (_exe, args) => {
+      const value = key => args[args.indexOf(key) + 1];
+      assert.equal(value('--ticks'), '0');
+      paths.push(value('--load'));
+      assert.deepEqual([...readFileSync(value('--load'))], [1, 2, 3]);
+      writeFileSync(value('--screenshot'), encodePng(makeRichRgba(16, 12), 16, 12));
+      writeFileSync(value('--report'), makeHeldJson({ tick: 86, hash: rendered }));
+      return { hash: rendered };
+    },
+  });
+  const result = await run();
+  assert.deepEqual(result.shots.map(s => s.ticks), [86, 86]);
+  assert.notEqual(result.shots[0].png, result.shots[1].png);
+  for (const shot of result.shots) {
+    assert.deepEqual(shot.render_workload, workload);
+    assert(!('save' in shot) && !('expected' in shot));
+  }
+  assert(!JSON.stringify(result).includes(data.save_b64));
+  rendered = '1111222233334444'; // A self-consistent native report for the wrong world.
+  await assert.rejects(run(), err => err instanceof Refusal && /world hash/.test(err.message));
+  assert(!existsSync(result.reportPath));
+  assert(paths.every(path => !existsSync(path)));
+  assert.throws(() => parseInspectArgs([...args, '--ticks', '10'], dir), Refusal);
+  for (const bad of [{}, { ...data, bytes: 4 }, { ...data, world_hash: null }, { ...data, save_b64: 'AQID?' }]) {
+    writeFileSync(file, reply(bad));
+    assert.throws(() => parseInspectArgs(args, dir), Refusal);
+  }
+});

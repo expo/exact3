@@ -125,7 +125,111 @@ function settled(page, id, value) {
   return fixtureReady(page, id, `document.querySelector('[data-testid=${id}]')?.textContent===${JSON.stringify(value)}`);
 }
 
+test('keyed swatches accept only six hexadecimal digits after the hash', async () => {
+  const { result, out } = build('swatches', `type Item = { color: string }
+component App:
+  resource points = load() as shape Item[] else empty()
+  state chosen = "#112233"
+  action edit(value: string):
+    chosen = value
+  view:
+    column:
+      input aria-label="Color" value=chosen input=edit
+      for item, i in points key=i:
+        view background-color=(i == 0 ? chosen : item.color) testId="swatch":
+          text "Node"
+`, false, { 'app.ts': 'export function load() { return [{color:"#112233"}, {color:"#13aAbB"}]; }' });
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const rows = page.getByTestId('swatch');
+    await rows.nth(1).waitFor();
+    const colors = () => rows.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor));
+    const field = page.getByRole('textbox');
+    for (let red = 0; red < 20; red++) {
+      await field.fill('#' + red.toString(16).padStart(2, '0') + 'aBcD');
+      expect(await colors()).toEqual([`rgb(${red}, 171, 205)`, 'rgb(19, 170, 187)']);
+    }
+    for (const invalid of ['#abc', '#000000;opacity:0', 'url(/image)', '#12345g']) {
+      await field.fill(invalid);
+      expect(await colors()).toEqual(['rgb(19, 171, 205)', 'rgb(19, 170, 187)']);
+      expect(await rows.first().getAttribute('style')).not.toContain(invalid);
+    }
+    await field.fill('#FFFFFF');
+    expect(await colors()).toEqual(['rgb(255, 255, 255)', 'rgb(19, 170, 187)']);
+  }, path => path.endsWith('.mjs') ? new Response(Bun.file(join(out, path))) : undefined);
+});
+
 const rowsOnly = readFileSync(new URL('./fixtures/list-maximum-reply.contract', import.meta.url), 'utf8');
+
+test('scroll commands see newly mounted cards and leave visible cards in place', async () => {
+  const html = publish('reveal', `component App:
+  state count = 3
+  action reveal:
+    count = 6
+    scrollIntoView("card-4", block="nearest")
+  view:
+    column:
+      button "Reveal" press=reveal
+      scroll height=80 testId="list":
+        for item, i in range(count) key=i:
+          view id=\`card-\${i}\` height=40 min-height=40:
+            text "Card"
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const button = page.getByRole('button');
+    const list = page.getByTestId('list');
+    await button.click();
+    expect(await list.evaluate(n => n.scrollTop)).toBe(120);
+    await list.evaluate(n => { n.scrollTop = 140; });
+    await button.click();
+    expect(await list.evaluate(n => [n.scrollTop, window.scrollY])).toEqual([140, 0]);
+  });
+});
+
+test('scroll offsets apply after resizing and preserve user movement on unchanged axes', async () => {
+  const html = publish('offsets', `component App:
+  state x = 12
+  state y = 21
+  state wide = false
+  state edits = 0
+  state observed = 0
+  action moved(left: number, top: number):
+    observed = left
+  action zoom:
+    wide = true
+    x = 300
+  action edit:
+    edits = edits + 1
+  action reset:
+    y = 0
+  view:
+    column:
+      button "Zoom" press=zoom
+      button "Edit" press=edit
+      button "Reset" press=reset
+      text edits.toString()
+      text observed.toString() testId="observed"
+      scroll width=100 height=80 scrollLeft=x scrollTop=y scroll=moved testId="track":
+        view width=(wide ? 360 : 160) height=240 min-height=240
+`, false);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const track = page.getByTestId('track');
+    const offsets = () => track.evaluate(n => [n.scrollLeft, n.scrollTop]);
+    expect(await offsets()).toEqual([12, 21]);
+    await track.evaluate(n => { n.scrollTop = 50; });
+    await page.getByText('Zoom').click();
+    expect(await offsets()).toEqual([260, 50]);
+    await track.evaluate(n => { n.scrollLeft = 67; });
+    await settled(page, 'observed', '67');
+    await page.getByText('Edit').click();
+    expect(await offsets()).toEqual([67, 50]);
+    await page.getByText('Reset').click();
+    expect(await offsets()).toEqual([67, 0]);
+  });
+});
 
 function replaceOne(html, anchor, replacement) {
   expect(html.split(anchor)).toHaveLength(2);

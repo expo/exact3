@@ -150,25 +150,21 @@ impl<'a> Lines<'a> {
         allow_empty: bool,
     ) -> Result<RoleKeys, TrustError> {
         let threshold = self.u8_field(threshold_key)?;
-        let count = self.u64_field(keys_key)? as usize;
-        if count > MAX_ROLE_KEYS {
+        let count = self.u64_field(keys_key)?;
+        if count > MAX_ROLE_KEYS as u64 {
             return Err(malformed(self.role, "key count exceeds MAX_ROLE_KEYS"));
         }
-        if !allow_empty && (count == 0 || threshold == 0 || usize::from(threshold) > count) {
+        let min = if allow_empty && count == 0 { 0 } else { 1 };
+        if !(min..=count).contains(&u64::from(threshold)) {
             return Err(TrustError::InvalidPolicy {
-                detail: "invalid role threshold or empty key set",
+                detail: if allow_empty {
+                    "inconsistent optional role threshold"
+                } else {
+                    "invalid role threshold or empty key set"
+                },
             });
         }
-        if allow_empty
-            && ((count == 0 && threshold != 0)
-                || (count > 0 && (threshold == 0 || usize::from(threshold) > count)))
-        {
-            return Err(TrustError::InvalidPolicy {
-                detail: "inconsistent optional role threshold",
-            });
-        }
-        let mut keys = Vec::with_capacity(count);
-        let mut prev_id: Option<String> = None;
+        let mut keys = Vec::<PublicKeyEntry>::with_capacity(count as usize);
         for _ in 0..count {
             let line = self
                 .iter
@@ -183,15 +179,12 @@ impl<'a> Lines<'a> {
             if kid != derived {
                 return Err(malformed(self.role, "key_id does not match sha256(pubkey)"));
             }
-            if let Some(prev) = &prev_id {
-                if kid <= prev.as_str() {
-                    return Err(malformed(
-                        self.role,
-                        "keys must be strictly sorted and unique",
-                    ));
-                }
+            if keys.last().is_some_and(|prev| prev.key_id >= derived) {
+                return Err(malformed(
+                    self.role,
+                    "keys must be strictly sorted and unique",
+                ));
             }
-            prev_id = Some(derived.clone());
             keys.push(PublicKeyEntry {
                 key_id: derived,
                 public_key,

@@ -18,7 +18,8 @@ pub enum FeedbackChannel {
 
 /// One recorded gameplay event occurrence and the channels that answered it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EventCoverage {
+pub struct EventCoverage<Cause = ()> {
+    pub cause: Cause,
     pub event: String,
     pub tick: Tick,
     pub answered_by: Vec<FeedbackChannel>,
@@ -26,17 +27,28 @@ pub struct EventCoverage {
 
 /// Missing feedback for a gameplay event under a required policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnansweredEvent {
+pub struct UnansweredEvent<Cause = ()> {
+    pub cause: Cause,
     pub event: String,
     pub tick: Tick,
     pub missing: Vec<FeedbackChannel>,
 }
 
-/// Accumulates gameplay events and response observations across a scenario run.
-#[derive(Clone, Debug, Default)]
-pub struct FeedbackCoverage {
-    events: Vec<(Tick, String)>,
-    responses: Vec<(Tick, FeedbackChannel)>,
+/// Use a distinct cause per occurrence, such as (emitter, tick, ordinal).
+/// The unkeyed form checks only timing, for recordings without causal data.
+#[derive(Clone, Debug)]
+pub struct FeedbackCoverage<Cause = ()> {
+    events: Vec<(Cause, Tick, String)>,
+    responses: BTreeMap<Cause, Vec<(Tick, FeedbackChannel)>>,
+}
+
+impl<Cause> Default for FeedbackCoverage<Cause> {
+    fn default() -> Self {
+        Self {
+            events: Vec::new(),
+            responses: BTreeMap::new(),
+        }
+    }
 }
 
 impl FeedbackCoverage {
@@ -44,29 +56,41 @@ impl FeedbackCoverage {
         Self::default()
     }
 
-    /// Records a gameplay event emitted at `tick`.
     pub fn record_event(&mut self, tick: Tick, event: impl Into<String>) {
-        self.events.push((tick, event.into()));
+        self.record_event_for((), tick, event);
     }
 
-    /// Records an observed feedback response on `channel` at `tick`.
     pub fn record_response(&mut self, tick: Tick, channel: FeedbackChannel) {
-        self.responses.push((tick, channel));
+        self.record_response_for((), tick, channel);
+    }
+}
+
+impl<Cause: Ord + Clone> FeedbackCoverage<Cause> {
+    pub fn record_event_for(&mut self, cause: Cause, tick: Tick, event: impl Into<String>) {
+        self.events.push((cause, tick, event.into()));
+    }
+
+    pub fn record_response_for(&mut self, cause: Cause, tick: Tick, channel: FeedbackChannel) {
+        self.responses
+            .entry(cause)
+            .or_default()
+            .push((tick, channel));
     }
 
     /// Builds the event-by-channel coverage list using `window_ticks` lookahead.
-    pub fn report(&self, window_ticks: u64) -> Vec<EventCoverage> {
+    pub fn report(&self, window_ticks: u64) -> Vec<EventCoverage<Cause>> {
         let mut out = Vec::with_capacity(self.events.len());
-        for (tick, event) in &self.events {
+        for (cause, tick, event) in &self.events {
             let end = Tick(tick.0.saturating_add(window_ticks));
             let mut answered = Vec::new();
-            for (r_tick, ch) in &self.responses {
+            for (r_tick, ch) in self.responses.get(cause).into_iter().flatten() {
                 if *r_tick >= *tick && *r_tick <= end && !answered.contains(ch) {
                     answered.push(*ch);
                 }
             }
             answered.sort();
             out.push(EventCoverage {
+                cause: cause.clone(),
                 event: event.clone(),
                 tick: *tick,
                 answered_by: answered,
@@ -82,7 +106,7 @@ impl FeedbackCoverage {
         &self,
         window_ticks: u64,
         policy: &BTreeMap<String, Vec<FeedbackChannel>>,
-    ) -> Result<Vec<EventCoverage>, Vec<UnansweredEvent>> {
+    ) -> Result<Vec<EventCoverage<Cause>>, Vec<UnansweredEvent<Cause>>> {
         let report = self.report(window_ticks);
         let default_req = policy.get("*");
         let mut gaps = Vec::new();
@@ -96,6 +120,7 @@ impl FeedbackCoverage {
                     .collect();
                 if !missing.is_empty() {
                     gaps.push(UnansweredEvent {
+                        cause: item.cause.clone(),
                         event: item.event.clone(),
                         tick: item.tick,
                         missing,
@@ -114,6 +139,27 @@ impl FeedbackCoverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_other_source_cannot_answer_an_overlapping_event() {
+        use FeedbackChannel::{AudioCue, LookDelta};
+        let mut coverage = FeedbackCoverage::default();
+        coverage.record_event_for(1, Tick(9), "step");
+        coverage.record_event_for(2, Tick(10), "light");
+        coverage.record_response_for(1, Tick(10), AudioCue);
+        coverage.record_response_for(2, Tick(12), LookDelta);
+        coverage.record_response_for(2, Tick(9), AudioCue);
+        coverage.record_response_for(2, Tick(13), AudioCue);
+        let report = coverage.report(2);
+        assert_eq!(report[0].answered_by, [AudioCue]);
+        assert_eq!(report[1].answered_by, [LookDelta]);
+        let required = BTreeMap::from([("*".into(), vec![AudioCue])]);
+        let missing = coverage.check(2, &required).unwrap_err();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].cause, 2);
+        coverage.record_response_for(2, Tick(12), AudioCue);
+        coverage.check(2, &required).unwrap();
+    }
 
     #[test]
     fn catches_seeded_silent_gameplay_event() {

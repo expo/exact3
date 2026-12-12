@@ -670,7 +670,9 @@ extension SessionView {
       if let view = views[id] { retireTextArea(self, id, view) }
     #endif
     #if ACCESSIBILITY
-      accessObjects.removeValue(forKey: id)
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
+        containerAccess.remove(ObjectIdentifier(element))
+      }
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
     #endif
@@ -750,8 +752,10 @@ extension SessionView {
       let tier = n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
       let tier = snapshot.tier(n)
+    #elseif ALERTS
+      let tier = n.tier { $0 == .dialog && dialogues.row(id) != nil }
     #else
-      let tier = n.tier  // The core packer refuses every table that raises a tier.
+      let tier = n.tier
     #endif
     let shownTier = tier
     switch shownTier {
