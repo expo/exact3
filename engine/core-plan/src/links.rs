@@ -435,7 +435,7 @@ pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// A relative percentage inset uses a block root's computed height.
-pub const OFFSET_BASES: u32 = 1 << 26;
+pub const OFFSET_BASES: u32 = 1 << 30;
 /// Absolute children of a full viewport root with zero minimum dimensions.
 pub const VIEWPORT_MINIMA: u32 = 1 << 29;
 const _: () = assert!(
@@ -483,6 +483,7 @@ const _: () = assert!(
                 | COMPONENTS
                 | CONTROLS
                 | CENTERED_CAPTION
-                | HOST_COMMANDS)
+                | HOST_COMMANDS
+                | LITERAL_COLOURS)
             == 0
 );

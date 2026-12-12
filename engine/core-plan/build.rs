@@ -24,7 +24,7 @@ mod vocab {
 }
 
 macro_rules! admission {
-    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_readers { $(($bit:literal, [$($reader:ident),*]),)* } scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* } native_tables { $($shown:ident,)* } scene_nodes { $($node:ident => $kind:ident,)* } constructs { $(($key:literal, $lower:expr),)* } unread { $($unread:ident,)* } guards { $(($guarded:ident, $call:ident),)* } lists { $(($list:literal, $list_rule:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
+    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_readers { $(($bit:literal, [$($reader:ident),*]),)* } scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* } native_tables { $($shown:ident,)* } scene_nodes { $($node:ident => $kind:ident,)* } constructs { $(($key:literal, $lower:expr),)* } unread { $($unread:ident,)* } plain_text_none { $($none:ident,)* } guards { $(($guarded:ident, $call:ident),)* } lists { $(($list:literal, $list_rule:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
         fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             // A property with no row of its own is carried as a column of the schema's
@@ -98,7 +98,7 @@ macro_rules! admission {
                 writeln!(out, "({id}, {kind}),").unwrap();
             }
             out.push_str("];\n");
-            unread(&mut out, &[$(StyleId::$unread),*]);
+            unread(&mut out, &[$(StyleId::$unread),*], &[$(StyleId::$none),*]);
             out.push_str("pub(crate) const GUARD_CALLS: &[(u16, exact_plan::Stdlib)] = &[\n");
             $(writeln!(out, "({}, exact_plan::Stdlib::{}),", StyleId::$guarded as u16, stringify!($call)).unwrap();)*
             out.push_str("];\n");
@@ -283,21 +283,24 @@ fn main() {
     fs::write(output.join("catalog.rs"), out).unwrap();
 }
 
-/// The first selection bit of a row with no unit, above the bits of a product's entry
-/// (`exact_core_plan::LISTS` is the highest of those).
-const UNREAD_BIT: u32 = 512;
-
 /// The style rows with no unit. Each has a selection bit and a function of its own that
 /// knows its key, so that a product whose links do not select the row holds none of it
 /// and a link map names the row a product does hold. The whole table is the generator's
 /// and the dynamic loader's.
-fn unread(out: &mut String, rows: &[StyleId]) {
+fn unread(out: &mut String, web: &[StyleId], text: &[StyleId]) {
+    // Web-only styles keep bits 9 and 10. Bits 11 through 25 select other links.
+    let rows = [web, text].concat();
     let bit = |at: usize| {
-        UNREAD_BIT
-            .checked_shl(at as u32)
-            .filter(|bit| *bit != 0)
-            .expect("a selection bit for each row with no unit")
+        let shift = if at < web.len() {
+            9 + at
+        } else {
+            26 + at - web.len()
+        };
+        1u32.checked_shl(shift as u32)
+            .expect("a bit per unread row")
     };
+    let text_mask = (web.len()..rows.len()).fold(0, |mask, at| mask | bit(at));
+    writeln!(out, "pub(crate) const PLAIN_TEXT_NONE: u32 = {text_mask};").unwrap();
     let all = (0..rows.len()).fold(0, |all, at| all | bit(at));
     writeln!(out, "pub(crate) const UNREAD_ROWS: u32 = {all};").unwrap();
     out.push_str("pub(crate) const UNREAD: &[(&str, u16, u32)] = &[\n");
@@ -312,7 +315,7 @@ fn unread(out: &mut String, rows: &[StyleId]) {
         .unwrap();
     }
     out.push_str("];\npub(crate) mod unread {\n");
-    for id in rows {
+    for id in &rows {
         let name = id.name();
         writeln!(
             out,
