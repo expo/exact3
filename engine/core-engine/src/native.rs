@@ -828,11 +828,9 @@ pub(super) fn field(
     Ok(())
 }
 
-fn extract_json_string(raw: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let after_key = raw.split_once(&needle)?.1;
-    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
-    let rest = after_colon.strip_prefix('"')?;
+fn gesture_spec(dataset: &str) -> Option<String> {
+    // NativeProps emits compact JSON and escapes quotes inside dataset values.
+    let (_, rest) = dataset.split_once("\"exact-gesture\":\"")?;
     let mut out = String::new();
     let mut chars = rest.chars();
     while let Some(c) = chars.next() {
@@ -869,10 +867,7 @@ pub(super) fn record_gesture(
     let Ok(raw) = raw.try_string() else {
         return;
     };
-    if !raw.contains("\"exact-gesture\"") {
-        return;
-    }
-    let Some(spec) = extract_json_string(&raw, "exact-gesture") else {
+    let Some(spec) = gesture_spec(&raw) else {
         return;
     };
     let mut mask = 0u32;

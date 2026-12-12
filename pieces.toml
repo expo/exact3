@@ -653,6 +653,7 @@ grow = [
   [22, "Select haptic commands and deliver their indices in action order (LLP 1226.002 D3.1)."],
   [-7, "Preserve committed haptics when a dialog handles cancellation (LLP 1226.002 D3.1)."],
   [12, "Coalesce host output with revisions and transport work in one worker wake (LLP 1250.001 D3)."],
+  [-6, "Read the gesture dataset key and its separator in a single pass (LLP 1215.002 D2)."],
 ]
 
 [[piece]]

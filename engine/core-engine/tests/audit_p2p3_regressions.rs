@@ -662,6 +662,42 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn native_gestures_are_published_from_dataset_keys_even_after_matching_values() {
+    let plan = contract::compile(
+        r#"component App
+  state show = true
+  view
+    column
+      column testId="literal" data-a="exact-gesture" gesture="detents(translate, 0, 300)"
+        text "First"
+      column testId="computed" data-a=(show ? "exact-gesture" : "none") gesture="detents(translate, 0, 200)"
+        text "Second"
+      column testId="plain" data-a="\"exact-gesture\":\"detents(translate, 0, 100)\""
+        text "Third"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    let specs = ["literal", "computed", "plain"].map(|id| {
+        snap.row::<exact_scene::Gesture>(find_node(&mut engine, id))
+            .map(|(_, text)| text.as_str())
+    });
+    assert_eq!(
+        specs,
+        [
+            Some("detents(translate, 0, 300)"),
+            Some("detents(translate, 0, 200)"),
+            None
+        ]
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
 fn native_request_close_preserves_prior_commands_and_cancel_haptics() {
     let dlg_src = r#"component App
   state closedCount = 0
