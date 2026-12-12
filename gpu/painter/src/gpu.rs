@@ -185,7 +185,7 @@ impl Replay {
         height: u32,
         list: &PaintList,
     ) -> Self {
-        Self::build(canvas, view, width, height, list, None)
+        Self::build::<false>(canvas, view, width, height, list, None)
     }
 
     /// Prepare `list` with a host/game-provided glyph rasterizer for `PainterCommand::GlyphRuns`.
@@ -197,10 +197,24 @@ impl Replay {
         list: &PaintList,
         rasterizer: &mut dyn GlyphRasterizer,
     ) -> Self {
-        Self::build(canvas, view, width, height, list, Some(rasterizer))
+        Self::build::<false>(canvas, view, width, height, list, Some(rasterizer))
     }
 
-    fn build(
+    /// Prepare an unclipped list of source-over fills and strokes, glyph runs
+    /// and blur rectangles. The first encode step refuses any other command
+    /// before writing to the frame.
+    pub fn new_overlay(
+        canvas: Handle<Texture>,
+        view: Handle<TextureView>,
+        width: u32,
+        height: u32,
+        list: &PaintList,
+        rasterizer: &mut dyn GlyphRasterizer,
+    ) -> Self {
+        Self::build::<true>(canvas, view, width, height, list, Some(rasterizer))
+    }
+
+    fn build<const OVERLAY: bool>(
         canvas: Handle<Texture>,
         view: Handle<TextureView>,
         width: u32,
@@ -225,16 +239,22 @@ impl Replay {
             std::collections::HashMap::<GlyphKey, Option<Arc<GlyphBitmap>>>::new();
 
         for cmd in &list.0 {
-            let scissor = match &clips.current {
+            let clip = if OVERLAY {
+                &ClipState::Unclipped
+            } else {
+                &clips.current
+            };
+            let scissor = match clip {
                 ClipState::ScissorRect(r) => r.clone(),
                 _ => full_scissor.clone(),
             };
+            let apply_clip = |shape| if OVERLAY { shape } else { clips.apply(shape) };
             let (shape, ink, op) = match cmd {
-                PainterCommand::Save => {
+                PainterCommand::Save if !OVERLAY => {
                     clips.save();
                     continue;
                 }
-                PainterCommand::Restore => {
+                PainterCommand::Restore if !OVERLAY => {
                     clips.restore();
                     continue;
                 }
@@ -243,7 +263,7 @@ impl Replay {
                     rule,
                     ink,
                     op,
-                } => (
+                } if !OVERLAY => (
                     rasterize(path, *rule, Transform::identity(), width, height),
                     ink.clone(),
                     *op,
@@ -252,7 +272,7 @@ impl Replay {
                     path,
                     rule,
                     transform,
-                } => {
+                } if !OVERLAY => {
                     clips.clip(path, *rule, *transform);
                     continue;
                 }
@@ -261,7 +281,7 @@ impl Replay {
                     rule,
                     ink,
                     sigma,
-                } => {
+                } if !OVERLAY => {
                     match blur_samples(path, *sigma, width, height) {
                         Some(n) if n <= blur_left => blur_left -= n,
                         _ => {
@@ -282,7 +302,7 @@ impl Replay {
                     color,
                     alpha,
                     op,
-                } => {
+                } if !OVERLAY || *op == CompositeOp::SourceOver => {
                     if path.verbs().is_empty() {
                         continue;
                     }
@@ -299,7 +319,7 @@ impl Replay {
                     color,
                     alpha,
                     op,
-                } => {
+                } if !OVERLAY || *op == CompositeOp::SourceOver => {
                     if path.verbs().is_empty() {
                         continue;
                     }
@@ -334,7 +354,7 @@ impl Replay {
                     let (prepared, decos) =
                         prepare_doc(*origin, doc, *default_color, rast, &mut raster_cache);
                     if !prepared.is_empty() {
-                        if let ClipState::Mask(clip_mask) = &clips.current {
+                        if let ClipState::Mask(clip_mask) = clip {
                             for g in &prepared {
                                 match clip_glyph_to_mask(g, clip_mask, width, height) {
                                     Some(ClippedGlyph::Alpha { mask, color }) => {
@@ -386,7 +406,7 @@ impl Replay {
                     }
                     // Emit underline and line-through solid rects via the existing solid path.
                     for deco in decos {
-                        let mask = clips.apply(rasterize(
+                        let mask = apply_clip(rasterize(
                             &Path::rect(deco.x, deco.y, deco.w, deco.h),
                             FillRule::NonZero,
                             Transform::identity(),
@@ -423,7 +443,7 @@ impl Replay {
                         refused = Some("BlurRect sigma must be finite and non-negative".into());
                         break;
                     }
-                    let clip_mask = match &clips.current {
+                    let clip_mask = match clip {
                         ClipState::Mask(mask) => Some(mask.as_ref()),
                         _ => None,
                     };
@@ -457,9 +477,25 @@ impl Replay {
                     }
                     continue;
                 }
+                PainterCommand::Save
+                | PainterCommand::Restore
+                | PainterCommand::Draw { .. }
+                | PainterCommand::Clip { .. }
+                | PainterCommand::Blurred { .. }
+                | PainterCommand::Fill { .. }
+                | PainterCommand::Stroke { .. } => {
+                    refused = Some(
+                        "Overlays accept source-over fills and strokes, glyphs and blur rectangles. \
+                         Use Replay::new_with_rasterizer for other commands".into(),
+                    );
+                    break;
+                }
             };
 
-            let fractional = matches!(clips.current, ClipState::Mask(_));
+            // The overlay match above admits only source-over. Specialize the
+            // shared blend planner so the other operators can be discarded.
+            let op = if OVERLAY { CompositeOp::SourceOver } else { op };
+            let fractional = matches!(clip, ClipState::Mask(_));
             if (op.reads_destination() && !ink.transparent())
                 || (op.unbounded() && op != CompositeOp::Copy && fractional)
             {
@@ -504,7 +540,7 @@ impl Replay {
             if op == CompositeOp::Copy {
                 push(clips.extent(), Ink::Solid([1.; 4]), erase);
             }
-            let shape = clips.apply(shape);
+            let shape = apply_clip(shape);
             if op.unbounded() && op != CompositeOp::Copy {
                 // Where the clip admits and the shape does not, the source is
                 // transparent, so the destination is erased by the clip.

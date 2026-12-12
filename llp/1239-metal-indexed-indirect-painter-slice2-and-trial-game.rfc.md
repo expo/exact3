@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Implemented, 2026-12-09
 **Systems:** `gpu/metal/`, `gpu/painter/`, `gpu/vulkan/src/profile.rs`, `game/hosted/`, `game/android/src/{product,vulkan}.rs`, `android/shell/src/{android,post}.rs`, `apple/world/src/host.rs`, `android/tool/src/{world_table,hybrid_verify,tests}.rs`, `android/hybrid/build.sh`, `game/fixtures/vector-swarm/`, `apps/vector-swarm/`, `rules/DEFERRED.md`, `pieces.toml`, `llp/0000-exact3.explainer.md`
-**Governs:** `gpu/metal/shim/clamp_indirect.metal`, `gpu/metal/src/indirect.rs`, `gpu/metal/tests/indexed_indirect.rs`, `gpu/painter/src/encode.rs`, `gpu/painter/src/glyph.rs`, `gpu/painter/src/glyph.wgsl`, `gpu/painter/src/gpu_blur.rs`, `gpu/painter/src/blur.wgsl`, `gpu/painter/tests/glyph_and_blur.rs`, `game/fixtures/vector-swarm/`, `apps/vector-swarm/`
+**Governs:** `gpu/metal/shim/clamp_indirect.metal`, `gpu/metal/src/indirect.rs`, `gpu/metal/tests/indexed_indirect.rs`, `gpu/painter/src/encode.rs`, `gpu/painter/src/gpu.rs`, `gpu/painter/src/glyph.rs`, `gpu/painter/src/glyph.wgsl`, `gpu/painter/src/gpu_blur.rs`, `gpu/painter/src/blur.wgsl`, `gpu/painter/tests/glyph_and_blur.rs`, `game/fixtures/vector-swarm/`, `apps/vector-swarm/`
 **Related:** LLP 0000, LLP 1177.010, LLP 1187, LLP 1187.002, LLP 1207, LLP 1221.000, LLP 1225.000, LLP 1232.002, LLP 1233.000, LLP 1236.000
 
 ## Properties
@@ -38,6 +38,7 @@ Per `rules/DEFERRED.md` (owner waiver recorded 2026-12-09) and `LLP 1207` D9, th
 - Add fail-closed `decode_exgl` / `encode_exgl_v3`, host-pluggable `GlyphRasterizer`, `GlyphAtlasCache` (dual `256×256 R8Unorm` 64 KiB + `256×256 Rgba8Unorm` 256 KiB shelf-packing atlases with 1px gutters and in-flight submission eviction safety), `PainterCommand::GlyphRuns`, and `GLYPH_WGSL` reusing the 36-byte vertex layout (`gpu/painter/src/glyph.rs`).
 - Add `PainterCommand::BlurRect` and `BLUR_WGSL` using dedicated `128×128` ping-pong render targets plus compact seam-halo textures (`BLUR_ROW_HALO`, `BLUR_COL_HALO`) for seam-free multi-tile two-pass separable Gaussian blur across arbitrary regions (`gpu/painter/src/gpu_blur.rs`).
 - Keep `PAINTER_WGSL` and `DESTINATION_WGSL` byte-for-byte unchanged, gate all `*_WGSL` strings under `#[cfg(not(exact_baked_shaders))]`, support `Painter::with_target_format(Format::Rgba8Unorm | Format::Bgra8Unorm)`, and provide `encode_step` / `observe_embedded_replies` / `reset_for_generation` so `game/` worlds can drive `Painter` without owning `&mut impl Device`.
+- `Replay::new_overlay` specializes the same replay planner for source-over fills and strokes, glyph runs and blur rectangles. These lists need no masked glyphs, path shadows or destination copies. The first encode step refuses other commands before writing to the frame. The painter test compares the commands and upload bytes of a mixed overlay with `Replay::new_with_rasterizer`.
 - Hold real `MetalMemory <= 12 MiB` (`PAINTER_MEMORY_CAP_BYTES`) with all subsystems and two active flight slots.
 
 ### D3. `FrameOverlay` seam and Vector Swarm in-tree trial game (`game/fixtures/vector-swarm`, `apps/vector-swarm`)
