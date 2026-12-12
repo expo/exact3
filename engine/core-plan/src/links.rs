@@ -411,6 +411,8 @@ pub const CONTROLS: u32 = 1 << 21;
 pub const HOST_COMMANDS: u32 = 1 << 22;
 /// Admission flag signalling a literal-colour target (`--cfg exact_no_scene_colours`, `LLP 1252` D2.2).
 pub const LITERAL_COLOURS: u32 = 1 << 23;
+/// A native button inherits a direction and its only caption declares centre alignment.
+pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -420,6 +422,10 @@ pub const UNREAD_ROWS: u32 = support::UNREAD_ROWS;
 /// its plan has such a guard ([`crate::guard_calls`]), and the dynamic loader's hold it; an entry
 /// compiled without it refuses the guard and holds nothing that reads one.
 pub const GUARD_CALLS: u32 = 1 << 15;
+/// A display slot takes its values from a conditional store in an action.
+pub const DISPLAY_TOGGLE: u32 = 1 << 24;
+/// A display binding matches an optional slot to choose between literal keywords.
+pub const OPTIONAL_DISPLAY: u32 = 1 << 25;
 /// The bit of a plan that sets a navigation key, bar mode or bar scroller, from which a
 /// native host draws a bar. An entry compiled without it never asks what a bar covers.
 pub const NATIVE_BAR: u32 = 1 << 14;
@@ -430,13 +436,18 @@ pub const TABS: u32 = 1 << 13;
 pub const PAINT_ORDER: u32 = 1 << 12;
 /// A relative percentage inset uses a block root's computed height.
 pub const OFFSET_BASES: u32 = 1 << 26;
+/// Absolute children of a full viewport root with zero minimum dimensions.
+pub const VIEWPORT_MINIMA: u32 = 1 << 29;
 const _: () = assert!(
     (UNREAD_ROWS
         | GUARD_CALLS
+        | DISPLAY_TOGGLE
+        | OPTIONAL_DISPLAY
         | NATIVE_BAR
         | TABS
         | PAINT_ORDER
         | OFFSET_BASES
+        | VIEWPORT_MINIMA
         | WINDOWS
         | IMAGES
         | TIMERS
@@ -444,6 +455,7 @@ const _: () = assert!(
         | COMPONENTS
         | CONTROLS
         | HOST_COMMANDS
+        | CENTERED_CAPTION
         | LITERAL_COLOURS)
         & (CARRIED
             | SCHEDULED
@@ -457,16 +469,20 @@ const _: () = assert!(
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
             & (GUARD_CALLS
+                | DISPLAY_TOGGLE
+                | OPTIONAL_DISPLAY
                 | NATIVE_BAR
                 | TABS
                 | PAINT_ORDER
                 | OFFSET_BASES
+                | VIEWPORT_MINIMA
                 | WINDOWS
                 | IMAGES
                 | TIMERS
                 | DECODE_COMPONENTS
                 | COMPONENTS
                 | CONTROLS
+                | CENTERED_CAPTION
                 | HOST_COMMANDS)
             == 0
 );

@@ -247,6 +247,9 @@ impl LayoutDriver for TerminalLayoutDriver {
     fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
         self.0.set_env(env)
     }
+    fn set_owner(&mut self, id: SlotId, owner: Option<exact_core::layout_seam::OwnerBlock>) {
+        self.0.set_owner(id, owner);
+    }
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         self.0.set_covered(id, covered)
     }

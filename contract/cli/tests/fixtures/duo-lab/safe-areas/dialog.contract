@@ -1,0 +1,36 @@
+use Expect, Reading, ContentRoot, Route, BoxGeometry, OwnerChain, safe, relationInset, relationSaid from "./readouts.contract"
+
+// `dialog` (LLP 1123 C24b, D7 "The top layer"): a `dialog` or `popover` drawn in the document is no owner: it is a
+// top-layer box that measures the document root's band, the session view's, projected into its own geometry. A dialog
+// centred clear of every band reads 0; a banner along the top edge reads its overlap there.
+component DialogScreen
+  props
+    routeKey: string
+  resource centred = exactGeometry(`dialog-centred-${routeKey}`) as shape BoxGeometry
+  resource banner = exactGeometry("dialog-banner") as shape BoxGeometry
+  resource chain = exactNativeChain("dialog-banner") as shape OwnerChain
+  view
+    column navigationKey=routeKey id="dialog-root" class=Route testId="dialog-root"
+      header testId="dialog-header"
+        text "Top layer" role="heading" aria-level=2
+      scroll flex=1 min-height=0 testId="dialog-scroll"
+        column padding=16 gap=8
+          text "Open the centred dialog, then the banner. Both are drawn in the document's top layer and measure the session's band where they lie."
+          button command="show-modal" commandfor=`dialog-centred-${routeKey}` buttonStyle="tinted" align-self="flex-start" testId="dialog-open-centred"
+            text "Open the centred dialog"
+          button popovertarget="dialog-banner" buttonStyle="tinted" align-self="flex-start" testId="dialog-open-banner"
+            text "Show the banner"
+          Reading(id="dialog-session", label="Session's insets", value=relationSaid(chain, "session"))
+          ContentRoot(id="dialog-root", name="dialog")
+      dialog id=`dialog-centred-${routeKey}` background-color="-exact-secondary-background" border-radius=16 padding=20 width="17.5rem" testId="dialog-centred"
+        column gap=8
+          text "A centred dialog lies clear of every band."
+          Expect(id="dialog-centred-top", says="It observes no safe area at the top", got=safe(centred, "top"), want=some(0))
+          Expect(id="dialog-centred-bottom", says="nor at the bottom", got=safe(centred, "bottom"), want=some(0))
+          button command="close" commandfor=`dialog-centred-${routeKey}` buttonStyle="bordered" align-self="flex-start" testId="dialog-centred-close"
+            text "Close"
+      column id="dialog-banner" popover="manual" position="fixed" top=0 left=0 right=0 padding=16 background-color="-exact-secondary-background" testId="dialog-banner"
+        text "A banner along the top edge reads the session's band where it overlaps it."
+        Expect(id="dialog-banner-top", says="It observes the session's top inset", got=safe(banner, "top"), want=relationInset(chain, "session", "top"))
+        button popovertarget="dialog-banner" popovertargetaction="hide" buttonStyle="bordered" align-self="flex-start" testId="dialog-banner-close"
+          text "Hide"

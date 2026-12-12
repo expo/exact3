@@ -35,7 +35,17 @@ pub(crate) fn wire_cold_patch(
     let dead_before_place = format!(
         "if(old.size){{if(rows.length===1){{const rk=rows[0].key;for(const [k,node]of old)if(k!==rk){{old.delete(k);{remove_body}}}}}else{{const keep=new Set();for(const row of rows)keep.add(row.key);for(const [k,node]of old)if(!keep.has(k)){{old.delete(k);{remove_body}}}}}}}cursor=parent.firstElementChild;"
     );
-    let mut out = dom;
+    // The cold preamble replaces the cursor declaration. Keep the focused
+    // element local to this patch so placement can still skip its subtree.
+    let mut out = if dom.contains(crate::viewport_list::STABLE_CURSOR) {
+        events::replace_once(
+            &dom,
+            crate::viewport_list::STABLE_CURSOR,
+            "let cursor=parent.firstElementChild;let focus;",
+        )?
+    } else {
+        dom
+    };
 
     // 1. Add `coldPatch` flag, fast positional cold-adoption preamble, and empty-parent check
     // (skipping `new Map()` and `new Set()` whenever `!coldKids && !parent.firstElementChild`).
