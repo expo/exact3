@@ -382,6 +382,36 @@ fn written_bit_belongs_to_the_winning_color_binding() {
 }
 
 #[test]
+fn display_length_guard_requires_closed_supported_alternatives() {
+    let page = |fallback: &str| {
+        compile(&format!(
+            r#"component App:
+  state query = "a"
+  state mode = "none"
+  action setMode(value: string):
+    mode = value
+  view:
+    view display=(query.length > 0 ? "flex" : {fallback})
+"#
+        ))
+    };
+    let plan = page("\"none\"");
+    assert_eq!(admit(&plan).unwrap().missing, Default::default());
+    assert_eq!(
+        exact_core_plan::guard_calls(&plan),
+        exact_core_plan::GUARD_CALLS
+    );
+    for alternative in ["mode", "\"grid\""] {
+        let missing = admit(&page(alternative)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{alternative}"
+        );
+    }
+}
+
+#[test]
 fn a_dynamic_duplicate_style_requires_ordered_winners() {
     let mut p =
         compile("component App\n  state ink = \"#102030\"\n  view\n    text \"value\" color=ink\n");

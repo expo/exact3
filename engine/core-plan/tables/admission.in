@@ -348,6 +348,7 @@ admission! {
     // loader holds it.
     guards {
         (Display, Top),
+        (Display, Length),
         (TextColor, First),
         (TextColor, Includes),
         (BackgroundColor, First),
