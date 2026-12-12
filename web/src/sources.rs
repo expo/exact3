@@ -1110,6 +1110,14 @@ pub(crate) fn viewport_admit(
         }
         for field in plan.type_(row.ty).fields.iter() {
             let name = plan.str(plan.field(field).name);
+            if name == "accessibilityTextSize"
+                && plan.type_(plan.field(field).ty).kind != TypeKind::Bool
+            {
+                return Err((
+                    row.name,
+                    "declare viewport.accessibilityTextSize as bool".into(),
+                ));
+            }
             if !viewport_field(name) {
                 return Err((
                     row.name,
@@ -1130,7 +1138,9 @@ pub(crate) fn viewport_placeholder(row: &exact_plan::ResourcesRow) -> bool {
 }
 
 pub(crate) fn viewport_field(name: &str) -> bool {
-    viewport_size(name).is_some() || name == "pointer" || topology::Field::named(name).is_some()
+    viewport_size(name).is_some()
+        || matches!(name, "pointer" | "accessibilityTextSize")
+        || topology::Field::named(name).is_some()
 }
 fn viewport_size(name: &str) -> Option<&'static str> {
     match name {
