@@ -16,6 +16,6 @@ export default {
     nightly: ['Args', 'Emit', 'Entity', 'Number', 'Pose', 'Quat', 'Shape', 'Sprite', 'Text', 'Vec2', 'Vec3', 'Vignette', 'WorldPose'],
     stable: ['Args', 'Emit', 'Entity', 'None', 'Number', 'Pose', 'Quat', 'Round', 'Shape', 'Sprite', 'Text', 'Vec2', 'Vec3', 'Vignette', 'WorldPose'],
   },
-  // On stable the spatial index's sorts and float formatting are still linked; each only falls.
+  // Stable links slice sorts from the prebuilt standard library. Float formatting is capped separately.
   allowances: { stable: { sort: 21_884, float: 20_694 } },
 };
