@@ -669,13 +669,15 @@ async function commandWork(siblings, selection, seed = html => html) {
     if (command === 'blur') await key(p, 'Escape', 'Escape', 27);
     else await pointer(p, point, 'mouse');
     return p.evaluate(`({
+      initialVisits:globalThis.initialVisits,
       turns:commandMount.turnWork.turns, lookups, queries, native:focusCalls.length, ...focusWork,
       retained, ms:performance.now()-started
     })`);
   }, {seed:html => {
     if (command === 'focus') {
       const refresh = 'function refreshFocusTarget(node){';
-      html = replaceOnce(html, refresh, refresh + 'if(globalThis.focusWork)focusWork.refreshes++;');
+      html = replaceOnce(html, refresh, refresh +
+        'if(globalThis.focusWork)focusWork.refreshes++;else globalThis.initialVisits=(globalThis.initialVisits||0)+1;');
       for (const lookup of ['const row=rows.get(key);', 'const parent=rows.get(JSON.stringify(path));']) {
         html = replaceOnce(html, lookup, 'focusWork.rowLookups++;' + lookup);
       }
@@ -702,6 +704,7 @@ test('development focus and blur have bounded mount work at both retained sizes'
     const result = await commandWork(siblings, selection);
     expect(result.retained).toBe(siblings);
     expect(commandFailures(result, selection), JSON.stringify(result)).toEqual([]);
+    if (selection === 'input') expect(result.initialVisits).toBe(1);
     console.info('FOCUS_WORK=' + JSON.stringify({selection, ...result}));
   }
 });
