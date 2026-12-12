@@ -49,7 +49,9 @@ private final class PatternWorker: @unchecked Sendable {
       // Mark only this driver, synchronously, without waiting for the worker.
       let retired = OSAllocatedUnfairLock(initialState: false)
       next.resetHandler = { retired.withLock { $0 = true } }
-      next.stoppedHandler = { _ in retired.withLock { $0 = true } }
+      next.stoppedHandler = { reason in
+        if reason != .idleTimeout { retired.withLock { $0 = true } }
+      }
       try next.start()
       engine = (next, retired)
     }

@@ -106,6 +106,10 @@ private struct Playback {
     owner.play(cue) { fatalError("stale reset replaced the live engine") }
     await expectFallback(owner)
     precondition(reset.played == [data, data])
+    reset.stoppedHandler(.idleTimeout)
+    owner.play(cue) { fatalError("idle resume failed") }
+    await expectFallback(owner)
+    precondition(reset.played == [data, data, data])
     reset.stoppedHandler(.audioSessionInterrupt)
     owner.play(cue) { fatalError("restart failed") }
     await expectFallback(owner)
