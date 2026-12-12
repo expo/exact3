@@ -59,6 +59,10 @@ pub(super) fn range_for_refusal_key(
     key: &str,
 ) -> Option<(String, Range)> {
     let sources: BTreeMap<&Path, &str> = ctx.map.compiled_sources().collect();
+    if let Some(site) = key.strip_prefix("host.ios.node.") {
+        let (index, name) = site.split_once(".style.")?;
+        return style_at(ctx, &sources, index.parse().ok()?, style_id_by_key(name)?);
+    }
     first_range_for_key(ctx, &sources, key)
 }
 
@@ -124,27 +128,30 @@ fn find_style_site(
     sources: &BTreeMap<&Path, &str>,
     target: StyleId,
 ) -> Option<(String, Range)> {
-    for (idx, node) in ctx.plan.nodes.iter().enumerate() {
+    ctx.plan.nodes.iter().enumerate().find_map(|(idx, node)| {
         let has = node
             .bindings
             .iter()
             .map(|id| ctx.plan.binding(id))
             .any(|b| b.kind == BindingKind::Style && b.id == target as u16);
         if !has {
-            continue;
+            return None;
         }
-        if let Some(written) = ctx.map.written_style(idx, target) {
-            if let Some((file, _)) = ctx.map.node(idx) {
-                if let Some(found) = span_to_range(ctx.cwd, sources, file, written.span) {
-                    return Some(found);
-                }
-            }
-        }
-        if let Some((file, (start, _))) = ctx.map.node(idx) {
-            return span_to_range(ctx.cwd, sources, file, start);
-        }
-    }
-    None
+        style_at(ctx, sources, idx, target)
+    })
+}
+
+fn style_at(
+    ctx: &AdmissionContext<'_>,
+    sources: &BTreeMap<&Path, &str>,
+    idx: usize,
+    target: StyleId,
+) -> Option<(String, Range)> {
+    let (file, (start, _)) = ctx.map.node(idx)?;
+    ctx.map
+        .written_style(idx, target)
+        .and_then(|written| span_to_range(ctx.cwd, sources, file, written.span))
+        .or_else(|| span_to_range(ctx.cwd, sources, file, start))
 }
 
 fn find_computed_style_site(

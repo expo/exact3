@@ -17,6 +17,15 @@ fn run(line: &str, files: &[(&str, &[u8])]) -> (Envelope, Scratch) {
 }
 
 #[test]
+fn ios_flags_overflow_wrap_only_on_the_unsupported_node() {
+    let app = b"component App:\n  view:\n    column:\n      input aria-label=\"Name\" value=\"\" overflow-wrap=\"anywhere\"\n      text \"Blocked\" overflow-wrap=\"anywhere\"\n";
+    let (checked, _) = run("exact check ios", &[("app.contract", app)]);
+    assert_eq!(checked.verdict, Verdict::Findings);
+    assert_eq!(checked.findings.len(), 1);
+    assert_eq!(checked.findings[0].range.as_ref().unwrap().line, 5);
+}
+
+#[test]
 fn verbs_and_help_bytes_are_within_their_budget() {
     let verbs = OPERATIONS.len();
     let bytes = exact_cli::help::total_bytes();
