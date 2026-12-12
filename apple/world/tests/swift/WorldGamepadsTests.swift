@@ -305,6 +305,27 @@ struct WorldGamepadsTests {
     precondition(world.buttons == [0: []])
   }
 
+  @MainActor static func moveAfterTakeover() {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "before")
+    let moved = DispatchQueue(label: "after")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    button.setValue(1)
+    let world = World()
+    let input = connect(world, NotificationCenter(), [pad])
+    button.pressedChangedHandler = nil
+    for down in [false, true, false] {
+      button.setValue(down ? 1 : 0)
+      pad.handlerQueue = down ? old : moved
+      old.sync {}
+      moved.sync {}
+      input.sample()
+      precondition(world.taps.last == down)
+    }
+    precondition(world.taps == [true, false, true, false])
+  }
+
   @MainActor static func delayedTakeover() {
     let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
@@ -547,6 +568,7 @@ struct WorldGamepadsTests {
     handoffAfterRepress()
     overtakenTap(restoreQueue: false)
     overtakenTap(restoreQueue: true)
+    moveAfterTakeover()
     delayedTakeover()
     changeDuringSubmission()
     overflow()

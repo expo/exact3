@@ -245,7 +245,8 @@ final class WorldGamepads {
     private var latest: [UInt8: Stamp] = [:]
     private var delivered: [UInt8: (stamp: Stamp, down: Bool)] = [:]
     private var late: UInt32 = 0
-    private var levels: UInt32 = 0
+    private var captured: UInt32 = 0
+    private var expected: UInt32 = 0
     private var checkpoint: TimeInterval = 0
     fileprivate var transfers: [(at: TimeInterval, mask: UInt32)] = []
     let inputs: [GCControllerButtonInput?]
@@ -263,10 +264,10 @@ final class WorldGamepads {
 
     func moved(at end: TimeInterval, levels actual: UInt32) {
       guard accepting else { return }
-      if levels != actual {
-        transfers.append((end, levels ^ actual))
+      if expected != actual {
+        transfers.append((end, expected ^ actual))
       }
-      levels = actual
+      expected = actual
       checkpoint = end
     }
 
@@ -298,8 +299,9 @@ final class WorldGamepads {
         }
         if latest[index].map({ stamp > $0 }) ?? true {
           latest[index] = stamp
+          if down { captured |= bit } else { captured &= ~bit }
           if stamp.at > checkpoint {
-            if down { levels |= bit } else { levels &= ~bit }
+            expected = (expected & ~bit) | (captured & bit)
           }
         }
         enqueue(index, down, stamp)
@@ -326,7 +328,8 @@ final class WorldGamepads {
       }
     }
 
-    var held: UInt32 { clock.lock.withLock { levels } }
+    // Observing a queue change does not deliver a missing handler’s edge.
+    var held: UInt32 { clock.lock.withLock { captured } }
 
     // Delivery can finish while older callbacks arrive. Decide which
     // callbacks are late only after the host has accepted the newer level.
