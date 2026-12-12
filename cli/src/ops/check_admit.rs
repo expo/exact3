@@ -75,9 +75,14 @@ fn first_range_for_key(
         .strip_prefix("style.")
         .or_else(|| key.strip_prefix("value.style."))
     {
-        if let Some(style_id) = style_id_by_key(style_name) {
-            return find_style_site(ctx, sources, style_id);
-        }
+        let style = style_id_by_key(style_name)?;
+        return ctx.plan.nodes.iter().enumerate().find_map(|(idx, node)| {
+            node.bindings
+                .iter()
+                .map(|id| ctx.plan.binding(id))
+                .find(|b| b.kind == BindingKind::Style && b.id == style as u16)?;
+            style_at(ctx, sources, idx, style)
+        });
     }
     if let Some(event_name) = key.strip_prefix("handlers.event.") {
         return find_handler_site(ctx, sources, event_name);
@@ -121,24 +126,6 @@ fn span_to_range(
     let (start, end) = contract::edits::span_byte_range(text, span)?;
     let display = super::rel_display(cwd, &file.to_string_lossy());
     Some((display.clone(), Range::in_text(&display, text, start, end)))
-}
-
-fn find_style_site(
-    ctx: &AdmissionContext<'_>,
-    sources: &BTreeMap<&Path, &str>,
-    target: StyleId,
-) -> Option<(String, Range)> {
-    ctx.plan.nodes.iter().enumerate().find_map(|(idx, node)| {
-        let has = node
-            .bindings
-            .iter()
-            .map(|id| ctx.plan.binding(id))
-            .any(|b| b.kind == BindingKind::Style && b.id == target as u16);
-        if !has {
-            return None;
-        }
-        style_at(ctx, sources, idx, target)
-    })
 }
 
 fn style_at(
