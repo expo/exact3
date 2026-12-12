@@ -11,11 +11,12 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("words", "component App\n  view\n    text \"A\" testId=\"a\" role=\"status\"\n", " role=\"status\"", ""),
     ("lists", "component App\n  view\n    list listStyle=\"none\" height=64 testId=\"port\"\n      text \"A\" role=\"status\"\n", "list listStyle=\"none\"", "scroll appearance=\"none\""),
     ("button-frame", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    view\n      button \"Go\" press=go\n      button press=go appearance=\"none\"\n        text \"go\"\n", "      button press=go appearance=\"none\"\n        text \"go\"\n", ""),
+    // Keep literal order so only the display expression changes its bytecode.
     (
         "optional-display",
         include_str!("../../../core-plan/tests/fixtures/optional-display.contract"),
         r#"(match fixed { case some(h) => "flex", case none => "none" })"#,
-        r#"(fixed == none ? "none" : "flex")"#,
+        r#"(fixed != none ? "flex" : "none")"#,
     ),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),

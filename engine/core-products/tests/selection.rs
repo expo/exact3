@@ -81,6 +81,20 @@ fn optional_display_selects_only_the_option_match() {
         Some(&1),
         "{missing:?}"
     );
+    let foreign = Links {
+        body: WITHOUT.body,
+        ..WITH
+    };
+    let missing = foreign
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(
+        missing.get("evaluator.body-unlinked"),
+        Some(&1),
+        "{missing:?}"
+    );
 
     let mut product = CoreEngine::<
         { WITH.data.is_some() },
