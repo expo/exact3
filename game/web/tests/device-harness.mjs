@@ -46,7 +46,7 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
  * A device page's host (or with `devices` false a keys page's), built as `game/web/pages.mjs` builds one, with `mutate` applied to its source (a seed). The worker
  * boundary checks that posted messages can be cloned. Cases can connect the compiled worker or use a reply double.
  */
-export async function devicePage({ touch, virtual = false, actions = ['act'], startText = '{}', pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true } = {}) {
+export async function devicePage({ touch, virtual = false, now, actions = ['act'], startText = '{}', pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
   pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, touch: virtual, startText } : { name: 'keys', startText: '{}' });
   const win = target(), doc = target({ hidden: false, querySelector: () => null }), sent = [];
@@ -67,6 +67,7 @@ export async function devicePage({ touch, virtual = false, actions = ['act'], st
   }
   const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance, actions,
     record: (type, data) => ({ type, ...data }), console: { error() {} }, ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target() };
+  if (now) env.performance = { timeOrigin: performance.timeOrigin, now };
   const open = compile(mutate(built['./host.mjs']), env, 'open');
   const game = await open(canvas, { held, onError() {}, ...(touch ? {touch} : {}), ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
   await turns();

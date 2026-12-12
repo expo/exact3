@@ -69,7 +69,7 @@ const TOUCH_PAGE = `  const virtualTouch = (event, phase) => {
       if (!previous) {
         canvas.focus();
         if (!document.pointerLockElement) canvas.setPointerCapture(id);
-        device({name:'Focus', 0:true}, event);
+        device({name:'Focus', 0:true, touch:true}, event);
       }
       next = new Set(names);
       contacts.set(id, {startX, startY, x, y, held: next});
@@ -164,24 +164,36 @@ const forwardControl = (name, code, down) => {
   put(new TextEncoder().encode(code));
   invoke(name === 'Key' ? 'devices_key' : 'devices_action', +down);
 };`;
+const TOUCH_WORKER = `
+const touched = new Set(), actionTimes = new Map();
+let focusAt = -Infinity, latest = -Infinity;
+// Focus loss follows all admitted input. A delayed sample cannot cross that
+// boundary or release an action before its other holders have let go.
+const orderedTime = (event, time) => {
+  if (event.world !== world) return time;
+  let at = Math.max(time, focusAt);
+  if (event.name === 'Action') {
+    const name = event[0];
+    at = Math.max(at, actionTimes.get(name) ?? at);
+    actionTimes.set(name, at);
+  }
+  latest = Math.max(at, latest);
+  if (event.name === 'Focus' && !event.touch) return focusAt = event[0] ? at : latest;
+  return at;
+};`;
 const DEVICE_CASES = game => `case 'device': {
-      const event = data.event, name = event.name, at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;
+      const event = data.event, name = event.name${game.touch ? `;
+      if (event.touch && event.world !== world) return;
+      const at = Number.isFinite(data.at) && !held ? orderedTime(event, data.at + originDelta) : NaN;` : ', at = Number.isFinite(data.at) && !held ? data.at + originDelta : NaN;'}
       if (Object.hasOwn(physical, name)) {
         ${game.deviceSeed ? "if (name === 'Key') return;" : ''}
-        ${game.pointerLock ? 'if (event.touch && event.world !== world) return;' : ''}
+        ${game.pointerLock && !game.touch ? 'if (event.touch && event.world !== world) return;' : ''}
         ${game.touch ? `const source = event.touch ? (name === 'Action' && touched) : physical[name];
         if (source) {
           if (event[1]) source.add(event[0]); else source.delete(event[0]);
-          if (name === 'Action' && (event.touch ? physical.Action : touched).has(event[0])) return;
         }
-        // A delayed touch can supply the release of a newer page press. Keep
-        // each merged action's edges in order through the Wasm timestamp sort.
-        let ordered = at;
-        if (name === 'Action' && Number.isFinite(at)) {
-          ordered = Math.max(at, actionTimes.get(event[0]) ?? at);
-          actionTimes.set(event[0], ordered);
-        }
-        wasm.stamp?.(pointer, ordered);` : `wasm.stamp?.(pointer, at);
+        if (name === 'Action' && (event.touch ? physical.Action : touched).has(event[0])) return;
+        wasm.stamp?.(pointer, at);` : `wasm.stamp?.(pointer, at);
         if (!event.touch) { if (event[1]) physical[name].add(event[0]); else physical[name].delete(event[0]); }`}
         forwardControl(name, event[0], event[1]);
       } else if (name === 'Focus') {
@@ -212,13 +224,13 @@ export function deviceSeams(sources, game) {
   if (game.devices) {
     const bridgeRestore = "if (BRIDGE && ['load', 'restore', 'rewind'].includes(name)) reconcile();";
     own.push(
-      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.touch ? '\nconst touched = new Set(), actionTimes = new Map();' : '') + '\nlet chain = Promise.resolve();'],
+      ['./worker.mjs', 'let chain = Promise.resolve();', PHYSICAL + (game.touch ? TOUCH_WORKER : '') + '\nlet chain = Promise.resolve();'],
       ['./worker.mjs', bridgeRestore, `const epoch = world === undefined ? world : wasm.devices_epoch(pointer);
   const replaced = epoch !== world;
   world = epoch;
   ${bridgeRestore}
   if (replaced) {
-    ${game.touch ? 'touched.clear(); actionTimes.clear();\n    ' : ''}// The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
+    ${game.touch ? 'touched.clear(); actionTimes.clear(); focusAt = latest = -Infinity;\n    ' : ''}// The replacement has happened: a press the new world refuses is dropped, and the call that replaced the world does not fail for it.
     for (const [name, held] of Object.entries(physical)) for (const code of held) try { forwardControl(name, code, true); } catch (error) { if (wasm.panicked(pointer)) throw error; }
     ${game.pointerLock ? 'pointerWanted(true);' : ''}
   }`],
