@@ -636,11 +636,7 @@ grow = [
   [8, "Populate dirty readers on subject_changed turns in core-plan/src/state/rows.rs and forward drained HOST_COMMANDS through CoreEngine::drain_terminal_commands."],
   [109, "Add LayoutKind::NativeView, node.NativeView admission, plan_uses_native_views, Table::NativeViewData projection, and NativeEvent::{Load,Message,Submit} dispatch across engine/core-{layout,plan,link,engine} (LLP 1024)."],
   [3, "Parse numeric grid lines with the kernel’s CSS number spelling and placement grammar (LLP 1258.003)."],
-  [74, "Check zero minimum dimensions on a full viewport root only in products whose absolute children need that proof (LLP 1190)."],
-  [38, "Exclude changing containing blocks and descendant margins that can move the viewport root (LLP 1190)."],
-  [-12, "Count the viewport box predicate under engine/core, which owns the layout seam."],
-  [1, "Keep computed descendant positions outside the static viewport proof (LLP 1190)."],
-  [19, "Check literal root geometry before theme resolution or a cleared declaration can change the frame (LLP 1190)."],
+  [134, "Select the literal zero-minimum viewport proof for direct absolute children and check that their containing block stays fixed (LLP 1190)."],
 ]
 
 [[piece]]

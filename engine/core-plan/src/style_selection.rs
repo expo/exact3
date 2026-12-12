@@ -192,6 +192,15 @@ fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::No
 
 pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
 
+fn viewport_literal(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
+    let value = crate::literal_value(p, b)?;
+    value
+        .as_str()
+        .and_then(|s| crate::theme::any_token(p, s))
+        .is_none()
+        .then_some(value)
+}
+
 fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
     use crate::vocab::{NodeType, PropId, StyleId};
     use exact_core::layout_seam::eligibility::viewport_edge;
@@ -220,13 +229,10 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
                 return true;
             }
             // The resolved box loses theme names and skips clears that remove earlier rules at mount.
-            let Some(value) = crate::literal_value(p, &b) else {
+            let Some(value) = viewport_literal(p, &b) else {
                 return false;
             };
             let word = value.as_str();
-            if word.is_some_and(|s| p.theme.iter().any(|t| p.str(t.name) == s)) {
-                return false;
-            }
             match prop {
                 P::DISPLAY => word == Some("block"),
                 P::POSITION => word == Some("static"),
@@ -246,6 +252,7 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
 
 fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxStyle]) -> Vec<bool> {
     use crate::vocab::{PropId, StyleId};
+    use exact_core::style_ir::{literal, StylePropId as P};
     // A descendant's block margin can collapse through its ancestors and move the
     // root. A region or component can supply different descendants on each mount.
     let mut fixed = vec![true; boxes.len()];
@@ -259,8 +266,16 @@ fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxSt
                     BindingKind::Prop => b.id == PropId::SemanticTag as u16,
                     BindingKind::Style => match StyleId::from_bit(u32::from(b.id)) {
                         Some(StyleId::MarginTop | StyleId::MarginBottom) => true,
-                        // A computed position can introduce an absolute child that paint_gaps cannot see.
-                        Some(StyleId::PositionType) => crate::literal_value(p, &b).is_none(),
+                        // A clear can remove a positioned ancestor that paint_gaps still sees.
+                        Some(StyleId::PositionType) => viewport_literal(p, &b)
+                            .and_then(|v| {
+                                literal::value_in(
+                                    P::POSITION,
+                                    literal::Literal::Str(v.as_str()?),
+                                    None,
+                                )
+                            })
+                            .is_none(),
                         _ => false,
                     },
                 }

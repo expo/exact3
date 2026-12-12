@@ -407,6 +407,36 @@ fn viewport_zero_minima_refuse_a_cleared_border_width() {
 }
 
 #[test]
+fn viewport_zero_minima_need_fixed_descendant_positions() {
+    use exact_kernel_style::{PropId, StyleId};
+    let source = r#"component App:
+  view:
+    view width="100%" height="100%" min-width=0:
+      view position="absolute" right=0 width=20 height=20
+      view position="relative" testId="unset" width=100 height=100:
+        view position="absolute" right=0 width=20 height=20
+"#;
+    let mut plan = compile(source);
+    let key = "layout.positioned-viewport-geometry";
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    assert_eq!(layout(&plan)[3].x, (100 - 20) * 64);
+    let mut themed = exact_plan::builder::PlanBuilder::from_plan(plan.clone());
+    themed.theme_token("relative", "", "relative", 0, &[]);
+    let later = plan
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::TestId as u16)
+        .unwrap();
+    later.kind = exact_plan::BindingKind::Style;
+    later.id = StyleId::PositionType as u16;
+    let cleared = Plan::decode(&plan.encode()).unwrap();
+    let themed = themed.finish().unwrap();
+    let gaps = |p: &Plan| admit(p).unwrap().missing.get(key).copied();
+    assert_eq!((gaps(&cleared), gaps(&themed)), (Some(1), Some(1)));
+}
+
+#[test]
 fn viewport_zero_minima_require_a_document_root_with_a_fixed_origin() {
     let key = "layout.positioned-viewport-geometry";
     let gaps = |s: &str| admit(&compile(s)).unwrap().missing.get(key).copied();
