@@ -6289,7 +6289,7 @@
    "inherited": false
   },
   "backdrop_filter=<absent>": {
-   "generated": "",
+   "generated": "position:relative;display:flex;",
    "same": true,
    "absent": true,
    "inherited": false
