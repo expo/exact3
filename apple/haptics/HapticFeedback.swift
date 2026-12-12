@@ -43,8 +43,8 @@ final class HapticFeedback: NSObject {
   func play(_ cue: HapticCue, in view: UIView, intensity: CGFloat? = nil) {
     guard let window = Self.window(for: view), let owner = window.windowScene else { return }
     if owner !== scene {
-      guard owner.activationState == .foregroundActive else { return }
       if scene != nil { stop() }
+      guard owner.activationState == .foregroundActive else { return }
       scene = owner
       NotificationCenter.default.addObserver(
         self, selector: #selector(deactivate), name: UIScene.willDeactivateNotification,
