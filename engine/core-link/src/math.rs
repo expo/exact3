@@ -152,6 +152,7 @@ fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
         }
         Node::Env(EnvTerm::Segment(var, x, y)) => push(ops, Op::Segment(*var as u8, *x, *y)),
         Node::Env(EnvTerm::Local(edge)) => push(ops, Op::LocalInset(*edge as u8)),
+        Node::Env(EnvTerm::KeyboardBottom) => push(ops, Op::KeyboardBottom),
         Node::Env(EnvTerm::TitleBar(_)) => None,
         Node::Negate(inner) => {
             let child = lower_node(inner, ops)?;
@@ -319,19 +320,7 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
         Dimension::Viewport(unit, n) => push(ops, Op::Viewport(lower_viewport_unit(*unit), *n)),
         Dimension::Compare(comp) => match comp.node() {
             Some(node) => lower_node(node, ops),
-            None => {
-                let (dimension, keyboard) = comp.owner_expression()?;
-                let start = ops.len();
-                let root = lower_dimension(&dimension, ops)?;
-                if let Some(edge) = keyboard {
-                    for op in &mut ops[start..] {
-                        if *op == Op::LocalInset(edge as u8) {
-                            *op = Op::KeyboardBottom;
-                        }
-                    }
-                }
-                Some(root)
-            }
+            None => lower_node(&comp.owner_expression()?, ops),
         },
     }
 }
