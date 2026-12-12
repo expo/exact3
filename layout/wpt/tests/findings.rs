@@ -12,6 +12,127 @@ const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
 
 #[test]
+fn seeded_flex_width_updates_inside_an_unchanged_parent() {
+    let page = r#"<div id="t" style="display:flex;width:max-content" data-expected-width="30">
+        <div id="child" style="width:10px" data-expected-width="25"></div>
+        <div style="width:5px"></div></div>"#;
+    let script = r#"<script>
+        child.style.width = "15px";
+        child.offsetWidth;
+        child.style.width = "25px";
+        checkLayout('#t');
+    </script>"#;
+    admit(page, script);
+}
+
+#[test]
+fn seeded_flex_intrinsic_widths_follow_grouped_size_changes() {
+    let page = r#"<style>.box { display:flex; width:300px }</style>
+        <div class="box" data-expected-width="60"><div style="width:60px"></div></div>
+        <div class="box" data-expected-width="90"><div style="width:90px"></div></div>"#;
+    let script = r#"<script>
+        document.body.offsetHeight;
+        for (const box of document.querySelectorAll(".box"))
+            box.style.width = "max-content";
+        checkLayout(".box");
+    </script>"#;
+    admit(page, script);
+    for invalid in [
+        script.replace("box.style", "other.style"),
+        script.replace("document.body", "missing"),
+        script.replace(".box", "[style]"),
+        script.replace("width =", "padding ="),
+        script.replace("max-content", "invalid"),
+        script.replace("box", "document"),
+        script.replace("box", "while"),
+        script.replace("checkLayout", "box.style.height = '1px'; checkLayout"),
+        script.replace("checkLayout", "for (;;) {} checkLayout"),
+        script.replace("checkLayout(\".box\")", "checkLayout(\".other\")"),
+    ] {
+        refuse(page, &invalid, "script");
+    }
+    refuse(
+        &format!("<style>[style] {{ height:10px }}</style>{page}"),
+        script,
+        "script",
+    );
+    refuse(
+        &page.replace("class=", r#"style="width:5px!important" class="#),
+        script,
+        "script",
+    );
+}
+
+#[test]
+fn seeded_flex_line_sizes_follow_each_forced_layout_in_a_group() {
+    let page = r#"<div class="box" style="display:flex;width:max-content" data-expected-width="30">
+        <div style="width:10px"></div><div style="width:5px"></div></div>"#;
+    let script = r#"<script>
+        for (const box of document.querySelectorAll(".box")) {
+            box.offsetWidth;
+            box.firstElementChild.style.width = "15px";
+            box.offsetWidth;
+            box.firstElementChild.style.width = "25px";
+        }
+        checkLayout(".box");
+    </script>"#;
+    admit(page, script);
+    refuse(r#"<div class="box"></div>"#, script, "script");
+    refuse(
+        page,
+        &script.replace("box.offsetWidth;", "box.remove();"),
+        "script",
+    );
+}
+
+#[test]
+fn seeded_flex_size_loop_keeps_document_order_and_bounds_work() {
+    use crate::{
+        document::Document,
+        mutations::{ElementRef, ScriptAction},
+        seeds::{fixture_files, HARNESS},
+    };
+    let item = |id| format!(r#"<div class="box"> <div id="{id}"></div></div>"#);
+    let page = item("b") + &item("a");
+    let script = r#"<script>
+        for (const box of document.querySelectorAll(".box")) {
+            box.offsetWidth;
+            box.firstElementChild.style.height = "101px";
+            box.offsetWidth;
+            box.firstElementChild.style.height = "100px";
+        }
+        checkLayout(".box");
+    </script>"#;
+    let html = scraper::Html::parse_document(&format!("<!doctype html>{HARNESS}{page}{script}"));
+    let doc = Document::parse(&html, "seed.html", &fixture_files()).unwrap();
+    let (check, changes) = doc.actions.split_last().unwrap();
+    assert!(matches!(check, ScriptAction::Check { done: true, .. }));
+    assert_eq!(changes.len(), 8);
+    for (pair, (id, size)) in changes.chunks_exact(2).zip([
+        ("b", "101px"),
+        ("b", "100px"),
+        ("a", "101px"),
+        ("a", "100px"),
+    ]) {
+        let [ScriptAction::ForceLayout, ScriptAction::SetStyle {
+            target: ElementRef::Index(idx),
+            prop,
+            value,
+        }] = pair
+        else {
+            panic!("each size change follows a layout read")
+        };
+        assert_eq!(doc.elements[*idx].attrs["id"], id);
+        assert_eq!((prop.as_str(), value.as_str()), ("height", size));
+    }
+    refuse(
+        &r#"<div class="box"><div></div></div>"#.repeat(64),
+        script,
+        "script",
+    );
+}
+
+#[test]
 fn grid_auto_margins_follow_direct_and_inherited_font_size() {
     let page = format!(
         r#"{AHEM}<div id="grid" style="display:grid;position:relative;width:120px;height:80px;font:10px/1 Ahem">

@@ -126,6 +126,18 @@ refuse lost matches by name, and the ordinary replay names new matches.
   arrow. Exactly the last call completes the harness. Linked scripts, imports and handlers
   discovered outside these forms can enter the census and receive a refusal.
   [HTML §13.2.7](https://html.spec.whatwg.org/multipage/parsing.html#the-end)
+
+  To recheck intrinsic flex sizes, a script may iterate one literal class
+  with `for (const item of document.querySelectorAll(".class"))` and finish
+  with `checkLayout` on that class. The loop may read `offsetWidth` or
+  `offsetHeight` and set the width or height of each match or its first
+  element child to `max-content` or a nonnegative integer pixel length.
+  Replay visits the matches in document order and flushes pending edits
+  at each layout read. The optional leading body read, expanded loop and
+  final check share a 256-action limit. Selectors that read the style
+  attribute and inline priorities on edited elements exclude this form.
+  [CSS Flexbox §9.9](https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes) ·
+  [DOM §4.2.6](https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall)
 - **Fonts.** Only the pinned regular Ahem face supplies glyphs or line metrics.
   Text and line-box struts require the Ahem sheet and a checker called after
   `document.fonts.ready`. Once ready, `ch` uses the pinned face’s zero advance

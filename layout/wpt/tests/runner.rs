@@ -1,9 +1,5 @@
-//! Incremental style-mutation execution via real `LayoutJob::txn_set_style`.
-//!
-//! Executes WPT documents with `support/style-change.js` or straight-line
-//! `.style.<prop> = "..."` mutations by re-resolving CSS declarations and
-//! committing genuine incremental `LayoutJob` transactions (`begin_txn` ->
-//! `txn_set_style` -> `commit_txn` -> `start`/`step`).
+//! Replay literal style writes in a persistent layout job. Offset reads and
+//! checker calls flush pending edits through transactional revalidation.
 
 use crate::{
     ahem::Font,
@@ -71,6 +67,7 @@ pub fn evaluate_scripted(
 
     let resolve_target = |t: &ElementRef| -> Result<usize, String> {
         match t {
+            ElementRef::Index(index) => Ok(*index),
             ElementRef::Body => doc
                 .elements
                 .iter()
@@ -212,9 +209,6 @@ pub fn evaluate_scripted(
         while !laid.job.commit_txn(&mut Budget::new(4096)) {}
         match reval_res {
             Ok(_) => {
-                // `txn_revalidate_roots` may have resolved a patched isolated boundary without
-                // changing the root fragment; when we need the fresh root + any patched descendants,
-                // start/step gives us the up-to-date root if accepted_root exists or use accepted_root.
                 laid.root = laid.job.accepted_root().unwrap_or(laid.root);
                 Ok(Ok(()))
             }
