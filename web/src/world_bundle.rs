@@ -6,6 +6,13 @@ use std::{collections::BTreeMap, path::Path};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
+pub(super) struct Selected {
+    pub(super) site: usize,
+    pub(super) options: String,
+    pub(super) scale: Option<exact_plan::Code>,
+    pub(super) url: String,
+}
+
 pub(super) fn select(
     plan: &Plan,
     name: &str,
@@ -14,7 +21,7 @@ pub(super) fn select(
     inputs: &mut Files,
     assets: &mut Files,
     static_only: bool,
-) -> Result<Option<(usize, String, String)>, String> {
+) -> Result<Option<Selected>, String> {
     let mut sites = plan.nodes.iter().enumerate().filter_map(|(site, node)| {
         let surface = plan.surface(node.surface?);
         (plan.str(surface.name) == name).then_some((site, surface))
@@ -29,26 +36,36 @@ pub(super) fn select(
         return Err("a bundled surface name needs one canvas outside a repeated region".into());
     }
     let dir = row["dir"].as_str().ok_or("declare a bundle directory")?;
-    Ok(Some((
+    let (options, scale) = options(plan, surface)?;
+    Ok(Some(Selected {
         site,
-        options(plan, surface)?,
-        publish(app, dir, inputs, assets)?,
-    )))
+        options,
+        scale,
+        url: publish(app, dir, inputs, assets)?,
+    }))
 }
 
-fn options(plan: &Plan, surface: &SurfacesRow) -> Result<String, String> {
+fn options(
+    plan: &Plan,
+    surface: &SurfacesRow,
+) -> Result<(String, Option<exact_plan::Code>), String> {
     if surface.args.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     if surface.mode != SurfaceArgsMode::Named {
         return Err("a bundled world takes named literal options".into());
     }
     let mut options = serde_json::Map::new();
+    let mut scale = None;
     for id in surface.args.iter() {
         let arg = plan.surface_arg(id);
         let name = plan.str(arg.name);
         let why = || format!("world option {name} needs a literal number, boolean or string");
         if !exact_plan::is_literal(plan, plan.code(arg.expr)) {
+            if name == "renderScale" {
+                scale = Some(arg.expr);
+                continue;
+            }
             return Err(why());
         }
         let value = crate::bindings::constant_value(plan, arg.expr).ok_or_else(why)?;
@@ -59,7 +76,7 @@ fn options(plan: &Plan, surface: &SurfacesRow) -> Result<String, String> {
         };
         options.insert(name.to_owned(), value);
     }
-    Ok(serde_json::Value::Object(options).to_string())
+    Ok((serde_json::Value::Object(options).to_string(), scale))
 }
 
 pub(super) fn publish(
