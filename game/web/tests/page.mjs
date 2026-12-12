@@ -1,37 +1,58 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { NIGHTLY, selectGame, serve } from '../build.mjs';
-import { Steps, limits } from './steps.mjs';
+import { Steps } from './steps.mjs';
 import { Owner } from '../../scripts/check-owner.mjs';
-import { ownedDirectory, ownedServer, runCommand, reportCleanup } from '../../scripts/check-resources.mjs';
+import { ownedDirectory, ownedServer, reportCleanup } from '../../scripts/check-resources.mjs';
 
 /** The page builds a browser check runs, by profile. */
 const BUILDS = { development: ['--development'], nightly: ['--toolchain', NIGHTLY], stable: ['--toolchain', 'stable'] };
 /** A profile's build of a page with its check, and the seed, if any, on every profile. */
 export const pageBuild = (name, profile, seed) => [process.execPath, 'game/web/build.mjs', '--game', name, ...BUILDS[profile], '--check', ...(seed ? ['--seed', seed] : [])];
 
+export const releases = ['nightly', 'stable'];
+
+/** Run the requested game's releases or return the options for the host acceptance suite. */
+export async function checkRequestedGame(seeds) {
+  const { values: { game, toolchain, seed = '', record } } = parseArgs({ options: {
+    game: { type: 'string' }, toolchain: { type: 'string' }, seed: { type: 'string' }, record: { type: 'boolean' },
+  } });
+  if (game === undefined) {
+    assert(toolchain === undefined, 'pass --game <directory> with --toolchain');
+    assert(!seed || seeds.includes(seed), 'unknown seeded failure');
+    return { seed, record };
+  }
+  assert(!record && !seed, 'a release check takes no --record or --seed');
+  await checkPage(game, {
+    profiles: releases,
+    toolchain,
+    check: async (browser, origin) => heldDraw(await browser.newPage(), origin),
+    summary: digests => ({ digests }),
+  });
+}
+
 /**
  * A game's browser check, driven from its description: each profile (`--toolchain development`,
- * `nightly` or `stable`; all three by default) is built with `--check` into a directory of its
+ * `nightly` or `stable`; all selected profiles by default) is built with `--check` into a directory of its
  * own (with `--seed <name>`, seeded), served, and handed to `check(browser, origin, profile)`
  * in a browser of its own; `agree(results)` then holds the profiles to one another. It prints
  * one verdict, with `summary(results)`, and exits nonzero on any failure.
  */
-export async function checkPage(name, { check, build = pageBuild, agree = () => {}, summary = () => ({}) }) {
+export async function checkPage(name, { check, profiles = Object.keys(BUILDS), toolchain, build = pageBuild, agree = () => {}, summary = () => ({}) }) {
   const { chromium: choose } = await import('../../../tools/browser/launch.mjs');
   const argv = process.argv, option = flag => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : '');
-  const owner = new Owner(), seed = option('--seed'), only = option('--toolchain'), steps = new Steps('', owner), started = performance.now();
+  const owner = new Owner(), seed = option('--seed'), only = toolchain ?? option('--toolchain'), steps = new Steps('', owner), started = performance.now();
   const result = await owner.run(async () => {
-    assert(!only || Object.hasOwn(BUILDS, only), `unknown profile ${only}; fix: pass --toolchain ${Object.keys(BUILDS).join(', --toolchain ')}`);
+    assert(!only || profiles.includes(only), `unknown profile ${only}; fix: pass --toolchain ${profiles.join(', --toolchain ')}`);
     const game = await selectGame(['--game', name]);
-    const directory = await ownedDirectory(owner, resolve(game.dist, 'run-')).ready;
+    const directory = await ownedDirectory(owner, game.own ? undefined : resolve(game.dist, 'run-')).ready;
     const selected = choose({ needs: ['gpu'] });
     assert(!selected.unavailable, selected.unavailable);
     const server = await ownedServer(owner, () => serve(0, directory)).ready;
     const origin = `http://127.0.0.1:${server.port}`, results = {};
-    for (const profile of only ? [only] : Object.keys(BUILDS)) {
-      const args = build(name, profile, seed);
-      await steps.step(args.join(' '), 'command to exit successfully', limits.build, () => runCommand(owner, args, { GAME_WEB_DIST: directory }));
+    for (const profile of only ? [only] : profiles) {
+      await steps.build(build(name, profile, seed), directory);
       const browser = await steps.launch(selected.executable, profile);
       results[profile] = await steps.group(`${profile}.check`, () => check(browser, origin, profile, directory, owner));
       await steps.close(profile);
@@ -41,6 +62,29 @@ export async function checkPage(name, { check, build = pageBuild, agree = () => 
   });
   reportCleanup(result);
   process.exit(result.status);
+}
+
+/** Open the delivery on a bare canvas. The worker draws at startup and again at the same tick on request. */
+export async function heldDraw(page, origin) {
+  await page.route(`${origin}/`, route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><canvas width="640" height="360"></canvas>',
+  }));
+  await page.goto(`${origin}/`);
+  const digest = await page.evaluate(async () => {
+    const { open } = await import('./host.mjs');
+    const failure = Promise.withResolvers();
+    async function draw() {
+      const game = await open(document.querySelector('canvas'), {
+        held: true, onError: reason => failure.reject(Error(String(reason))),
+      });
+      const picture = await game.draw(1);
+      await game.close();
+      return picture?.digest;
+    }
+    return Promise.race([failure.promise, draw()]);
+  });
+  assert.match(digest ?? '', /^[0-9a-f]{64}$/, 'held draw returned no frame digest');
+  return digest;
 }
 
 /** The RGBA of a region of a page's canvas as the browser shows it, from a screenshot of the element: what was presented, not what was encoded. */

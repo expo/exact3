@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { startEarly } from '../build.mjs';
+import { heldDraw } from './page.mjs';
 
 // A page's start as its HTML and its host make it (`startEarly` in build.mjs, `open` in host.mjs), on a delivery's
 // host and worker under other HTML: where the early worker comes from and which one `open` takes, what a policy
@@ -119,6 +120,16 @@ export async function startChecks(browser, origin, dir, seed = '') {
     await until(tab, ['/worker.mjs'], 'the head starts the worker as the page is parsed');
     await tab.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
     await until(tab, [], 'a worker no open took ends as the page is hidden');
+  });
+  for (const [name, draw, reason] of [
+    ['no-frame', 'return undefined', /no frame digest/],
+    ['reported-error', "onError('draw refused'); return { digest: '0'.repeat(64) }", /draw refused/],
+  ]) await check(name, async tab => {
+    await tab.route(`${origin}/host.mjs`, route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export function open(_, { onError }) { return { draw() { ${draw} }, close() {} }; }`,
+    }));
+    await assert.rejects(heldDraw(tab, origin), reason);
   });
   return results;
 }

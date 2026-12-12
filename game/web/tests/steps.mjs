@@ -1,5 +1,5 @@
 import { Owner } from '../../scripts/check-owner.mjs';
-import { connectedBrowser } from '../../scripts/check-resources.mjs';
+import { connectedBrowser, runCommand } from '../../scripts/check-resources.mjs';
 export { signingCopyOf } from '../../scripts/check-resources.mjs';
 import { chromiumSandboxArgs } from '../../../tools/browser/launch.mjs';
 
@@ -25,6 +25,10 @@ export class Steps {
       clearTimeout(timer);
       console.error(JSON.stringify({ step: name, elapsedMs: Math.round(performance.now() - start), state: 'end' }));
     }
+  }
+  build(args, directory) {
+    return this.step(args.join(' '), 'command to exit successfully', limits.build,
+      () => runCommand(this.owner, args, { GAME_WEB_DIST: directory }));
   }
   group(name, run) {
     const seeded = this.seed === 'never-settles';
