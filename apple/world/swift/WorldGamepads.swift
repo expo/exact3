@@ -422,17 +422,18 @@ final class WorldGamepads {
         }
         button.pressedChangedHandler = Self.callback(
           UInt8(index), pad.profile, source, listeners, previous)
+        // Save the Objective-C block before reading the level. The Swift
+        // getter bridges it to a new closure, and a client can take over
+        // while the level read is in progress.
+        let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)
+        handlers[index] = Handler(
+          source: source, button: button, previous: previous,
+          installed: button.value(forKey: key) as AnyObject?)
         let down = button.isPressed
         let now = ProcessInfo.processInfo.systemUptime
         for listener in joining {
           listener.inbox?.capture(UInt8(index), down: down, at: now, from: source, initial: true)
         }
-        // Swift bridges the block to a new closure on read. Check the original
-        // Objective-C block so teardown preserves any newer handler.
-        let key = #keyPath(GCControllerButtonInput.pressedChangedHandler)
-        handlers[index] = Handler(
-          source: source, button: button, previous: previous,
-          installed: button.value(forKey: key) as AnyObject?)
       }
     }
 
