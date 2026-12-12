@@ -193,40 +193,33 @@ fn changed_label(position: &str) {
 
 #[test]
 fn scroll_reports_do_not_read_the_retained_children() {
-    for count in [8, 64] {
+    // An absolutely positioned box entirely before the left edge cannot extend
+    // vertical overflow. A horizontal port and a box without bounds still need
+    // their children's frames.
+    for (style, children, maximum) in [
+        ("", "        view height=10\n".repeat(8), 40.),
+        (
+            "position=\"relative\"",
+            "        view height=10\n".repeat(64)
+                + "        view position=\"absolute\" left=-50 top=900 width=20 height=10\n",
+            600.,
+        ),
+        (
+            "display=\"flex\" flex-direction=\"row\"",
+            "        view width=400 height=20 flex-shrink=0\n".into(),
+            200.,
+        ),
+        (
+            "overflow-y=\"visible\"",
+            "        view height=100\n".into(),
+            60.,
+        ),
+    ] {
         let source = format!(
-            "component App\n  view\n    view\n      scroll testId=\"port\" height=40\n{}",
-            "        view height=10\n".repeat(count)
+            "component App\n  view\n    view\n      scroll testId=\"port\" width=200 height=40 {style}\n{children}"
         );
-        let mut plan = contract::compile(&source).unwrap();
-        let mut bindings = Vec::new();
-        for node in plan.nodes.to_mut() {
-            let start = bindings.len() as u32;
-            bindings.extend(
-                node.bindings
-                    .iter()
-                    .map(|id| plan.bindings.get(id.0 as usize).unwrap())
-                    .filter(|b| {
-                        b.kind == exact_plan::BindingKind::Prop
-                            || b.id == exact_schema::StyleId::Height as u16
-                    }),
-            );
-            node.bindings = exact_plan::BindingsRange {
-                start,
-                len: bindings.len() as u32 - start,
-            };
-        }
-        *plan.bindings.to_mut() = bindings;
-        let mut host = CoreEngine::new(
-            &plan,
-            7,
-            test_host(Viewport {
-                width: 320.,
-                height: 640.,
-                font: 16.,
-            }),
-        )
-        .unwrap();
+        let plan = contract::compile(&source).unwrap();
+        let mut host = crate::failure_tests::Host::new(&plan).engine;
         host.open("/").unwrap();
         let rev = host.take_revision().unwrap().unwrap();
         assert_eq!(
@@ -265,10 +258,10 @@ fn scroll_reports_do_not_read_the_retained_children() {
             else {
                 panic!("missing position")
             };
-            assert_eq!(pos.maximum, (count * 10 - 40) as f64);
+            assert_eq!(pos.maximum, maximum, "{style}");
             assert_eq!(pos.offset, pos.maximum);
             println!(
-                "{count} children, scroll seed {seed}: {reads} reader rows in {:?}",
+                "{style}, scroll seed {seed}: {reads} reader rows in {:?}",
                 start.elapsed()
             );
             assert_eq!(reads <= 1, !seed, "at most the target row");
@@ -540,26 +533,25 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
 fn publication_visits_only_the_compositions_held() {
     use crate::failure_tests::{Host, Op};
     use exact_scene::{Observed, Phase};
+    fn value(h: &Host, node: u32) -> Option<&str> {
+        h.scene.row::<exact_scene::Text>(node).map(|r| r.1.as_str())
+    }
     for n in [8, 64] {
         let mut source = "component App\n  state count = 0\n  action change\n    count = count + 1\n  view\n    column\n      button \"Edit\" press=change testId=\"go\"\n      text count.toString()\n".to_owned();
         for i in 0..n {
             source.push_str(&format!(
-                "      input aria-label=\"Field {i}\" submit=change testId=\"f{i}\"\n"
+                "      input value=(count == {i} ? \"\" : count.toString()) aria-label=\"Field {i}\" submit=change testId=\"f{i}\"\n"
             ));
         }
         let plan = contract::compile(&source).unwrap();
-        for active in [0, 1, 2] {
+        for active in 0..=3 {
             for seed in [false, true] {
                 let mut h = Host::new(&plan);
                 h.apply(&Op::Open("/"));
                 h.apply(&Op::Present);
                 let identity = h.engine.shown_identity();
-                for i in 0..active {
-                    let Ok(Answered::Node(Some(node))) = h.engine.sync(Question::Find {
-                        test_id: format!("f{i}"),
-                    }) else {
-                        panic!("missing field {i}")
-                    };
+                let compose = |h: &mut Host, i: u32, phase: Phase| {
+                    let node = h.node(&format!("f{i}"));
                     let header = h.scene.header;
                     let gen = h.scene.item(node).unwrap().node.generation;
                     let obs = Observation::new(
@@ -568,9 +560,9 @@ fn publication_visits_only_the_compositions_held() {
                         header.generation,
                         node,
                         gen,
-                        i as u32,
+                        i,
                         Observed::Composition as u32,
-                        Phase::Began as u32,
+                        phase as u32,
                     );
                     assert_eq!(
                         h.engine.post_shown(
@@ -582,6 +574,10 @@ fn publication_visits_only_the_compositions_held() {
                         Verdict::Queued
                     );
                     assert_eq!(h.engine.run(), Verdict::Accepted);
+                    node
+                };
+                for i in 0..active {
+                    compose(&mut h, i, Phase::Began);
                 }
                 if seed {
                     h.engine.tests.seed = Seed::RevisitComposition;
@@ -603,12 +599,18 @@ fn publication_visits_only_the_compositions_held() {
                 );
                 assert!(h.engine.take_revision().unwrap().is_none());
                 let visits = h.engine.receiver.held_visits - before;
+                assert_eq!(h.engine.turns(0).last().unwrap().writes[0].value, "1");
                 println!(
                     "{n} fields, {active} composing, seed={seed}, {visits} visits in {:?}",
                     start.elapsed()
                 );
-                assert_eq!(visits == active, !seed || active == 0);
-                assert_eq!(h.engine.turns(0).last().unwrap().writes[0].value, "1");
+                assert_eq!(visits == active as usize, !seed || active == 0);
+                for i in 0..active {
+                    let node = compose(&mut h, i, Phase::Cancelled);
+                    assert_eq!(value(&h, node), (i != 0).then_some("0"));
+                    h.apply(&Op::Present);
+                    assert_eq!(value(&h, node), (i != 1).then_some("1"));
+                }
             }
         }
     }

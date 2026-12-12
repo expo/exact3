@@ -698,16 +698,31 @@ fn dynamic_archive(
     (catalogue, piece): (&str, &str),
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
-    let dir = out
-        .join(DYNAMIC_DIRECTORY)
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "the dev-device archive output path is not UTF-8")?;
-    let mut args = dynamic_recipe(&dir, catalogue::target(options.simulator), catalogue, piece);
-    let cargo = catalogue::device_cargo(&root(), Path::new(&dir), &mut args)?;
+    let dir = out.join(DYNAMIC_DIRECTORY);
+    let target = catalogue::target(options.simulator);
+    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece);
+    let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+}
+
+fn core_directory(out: &Path, tier2: bool) -> PathBuf {
+    out.join(if tier2 { DIRECTORY_TIER2 } else { DIRECTORY })
+}
+
+fn archive_path(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| "the core product's output path is not UTF-8".into())
+}
+
+fn core_links(out: &Path, source: &str) -> Result<String> {
+    let path = out.join("core-links.rs");
+    // Cargo tracks this include! by timestamp. Keep an unchanged archive fresh.
+    if fs::read(&path).as_deref().ok() != Some(source.as_bytes()) {
+        fs::write(&path, source).map_err(|e| e.to_string())?;
+    }
+    Ok(archive_path(&path)?.to_owned())
 }
 
 pub(super) fn command(
@@ -717,26 +732,14 @@ pub(super) fn command(
     product: &Selected,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
-    let text = |path: PathBuf| {
-        path.into_os_string()
-            .into_string()
-            .map_err(|_| "the core product's output path is not UTF-8")
-    };
-    let generated = match &product.links {
-        Some(links) => {
-            let generated = out.join("core-links.rs");
-            fs::write(&generated, links).map_err(|e| e.to_string())?;
-            Some(text(generated)?)
-        }
-        None => None,
-    };
-    let directory = out.join(if product.is_tier2() {
-        DIRECTORY_TIER2
-    } else {
-        DIRECTORY
-    });
+    let directory = core_directory(out, product.is_tier2());
+    let generated = product
+        .links
+        .as_ref()
+        .map(|s| core_links(out, s))
+        .transpose()?;
     let mut args = recipe_with_options(
-        &text(directory.clone())?,
+        archive_path(&directory)?,
         catalogue::target(options.simulator),
         options.development,
         catalogue,
@@ -844,12 +847,7 @@ pub fn build_target_dynamic_core_archive(
     let (_, library) = admit(true, catalogue, piece)?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let directory = out.join(DYNAMIC_DIRECTORY);
-    let dir_str = directory
-        .clone()
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "the dynamic macOS archive output path is not UTF-8")?;
-    let mut args = dynamic_recipe(&dir_str, target, catalogue, piece);
+    let mut args = dynamic_recipe(archive_path(&directory)?, target, catalogue, piece);
     let appkit = if target.ends_with("-darwin") {
         ",'--cfg','exact_host_appkit'"
     } else {
@@ -882,23 +880,9 @@ pub fn build_target_core_archive(
 ) -> Result<PathBuf> {
     let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let generated = out.join("core-links.rs");
-    fs::write(&generated, links_source).map_err(|e| e.to_string())?;
-    let generated_str = generated
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "the core product's links path is not UTF-8")?;
-    let directory = out.join(if plan.tier2 {
-        DIRECTORY_TIER2
-    } else {
-        DIRECTORY
-    });
-    let dir_str = directory
-        .clone()
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "the core product's output path is not UTF-8")?;
-    let mut args = core_archive_recipe(&dir_str, plan, Some(&generated_str))?;
+    let generated = core_links(out, links_source)?;
+    let directory = core_directory(out, plan.tier2);
+    let mut args = core_archive_recipe(archive_path(&directory)?, plan, Some(&generated))?;
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(deploy) = &plan.deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
