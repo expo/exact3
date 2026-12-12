@@ -54,7 +54,6 @@ pub(crate) struct Rows {
     /// The occurrences whose nested regions read each cell.
     inner: readers::Readers,
     subject: BTreeSet<usize>,
-    key_bytes: Option<usize>,
     bytes: usize,
     /// Some body of the plan reads an occurrence's index.
     positions: bool,
@@ -83,7 +82,7 @@ pub(crate) struct Patch {
     runs: Option<runs::RunPatch>,
     /// Each occurrence rendered again, or removed, by identity.
     kept: Vec<(String, Option<Kept>)>,
-    subject: Option<(BTreeSet<usize>, Option<usize>)>,
+    subject: Option<BTreeSet<usize>>,
     bytes: usize,
     replaced: Vec<String>,
     dropped: Vec<SlotId>,
@@ -495,9 +494,7 @@ impl Program<'_> {
         positions: bool,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
         let (region, path, context) = at;
-        let (items, subject) = reading(scope, |scope| {
-            (self.links.occurrences)(self.program, p, region, scope, &Fresh)
-        })?;
+        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
         let mut rows = Rows {
             region,
             path: path.into(),
@@ -508,7 +505,6 @@ impl Program<'_> {
             at: Default::default(),
             readers: Default::default(),
             subject,
-            key_bytes: items.key_bytes,
             bytes: 0,
             positions,
             duplicates: false,
@@ -619,7 +615,7 @@ impl Rows {
     /// Every cell the rows read, nested regions included, as `patch` leaves them.
     fn cells(&self, patch: Option<&Patch>, into: &mut BTreeSet<usize>) {
         let subject = patch.and_then(|p| p.subject.as_ref());
-        into.extend(subject.map_or(&self.subject, |(reads, _)| reads));
+        into.extend(subject.unwrap_or(&self.subject));
         let staged = patch.map(|p| &p.staged);
         let readers = staged.and_then(|s| s.readers.as_ref());
         let inner = staged.and_then(|s| s.inner.as_ref());
@@ -905,9 +901,9 @@ impl Rows {
             }
             let kept = Recurring(self, Default::default());
             let (items, subject) = reading(scope, |scope| {
-                program.occurrences(p, self.region, scope, &kept, self.key_bytes)
+                program.occurrences(p, self.region, scope, &kept)
             })?;
-            patch.subject = Some((subject, items.key_bytes));
+            patch.subject = Some(subject);
             turn.table_work().count(|c| {
                 c.keys_compared += items.keyed.len() as u64;
                 c.rows_visited += kept.1.take();

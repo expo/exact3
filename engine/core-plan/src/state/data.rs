@@ -39,15 +39,25 @@ pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
     readers.into_iter().collect()
 }
 
+impl State {
+    // Failure readers occupy the last resource cells before the mutation rows.
+    pub(super) fn failure_cell(&self, index: usize) -> Option<usize> {
+        let readers = self.data.as_ref()?.failure_readers();
+        let offset = readers.binary_search(&index).ok()?;
+        Some(self.mutation_start - readers.len() + offset)
+    }
+}
+
 pub(super) fn sources<const SELECT: u32>(
     state: &mut State,
     core: &mut CoreSession,
+    pages: usize,
     mutations: usize,
 ) -> Result<(), String> {
     if let Some(data) = &state.data {
-        for index in 0..data.resources() {
+        for stand_in in data.resources().stand_ins() {
             for value in [
-                data.stand_in(index).clone(),
+                stand_in.clone(),
                 Value::Bool(false),
                 Value::Bool(false),
                 Value::Bool(false),
@@ -58,23 +68,20 @@ pub(super) fn sources<const SELECT: u32>(
                     .map_err(|e| format!("{e:?}"))?;
             }
         }
-        let pages = if SELECT & crate::PAGINATED != 0 {
-            data.page_count()
-        } else {
-            0
-        };
-        for _ in 0..pages {
-            for value in [
-                Value::Bool(false),
-                Value::Bool(false),
-                Value::Bool(false),
-                Value::Bool(false),
-                Value::NONE,
-            ] {
-                state
-                    .graph
-                    .source(core, value)
-                    .map_err(|e| format!("{e:?}"))?;
+        if SELECT & crate::PAGINATED != 0 {
+            for _ in 0..pages {
+                for value in [
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::NONE,
+                ] {
+                    state
+                        .graph
+                        .source(core, value)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
             }
         }
         for _ in data.failure_readers() {
@@ -184,7 +191,7 @@ pub(super) fn boot_question<const SELECT: u32>(
                 state.graph.slots[start + offset].value = value;
             }
         }
-        if let Some(index) = data.failure_cell(resource) {
+        if let Some(index) = state.failure_cell(resource) {
             state.graph.slots[index].value =
                 exact_core_data::Failure::option(data.cause(resource, &question));
         }
@@ -268,7 +275,7 @@ pub(super) fn stage_question<const SELECT: u32>(
             )?;
         }
     }
-    if let Some(index) = data.failure_cell(resource) {
+    if let Some(index) = state.failure_cell(resource) {
         candidate.stage(
             &state.graph,
             turn,
@@ -343,7 +350,7 @@ pub(super) fn stage_reply(
         answer.is_err(),
         current,
     )?;
-    if let Some(index) = state.data.as_ref().and_then(|d| d.failure_cell(resource)) {
+    if let Some(index) = state.failure_cell(resource) {
         candidate.stage(
             &state.graph,
             turn,

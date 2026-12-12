@@ -55,3 +55,25 @@ fn a_member_request_selects_its_reconciler() {
         .missing
         .contains_key("resources.members-unlinked"));
 }
+
+#[test]
+fn ordinary_fetched_windows_omit_the_page_implementation() {
+    let plan = contract::compile(
+        r#"source feed() -> number[]:
+  url "https://requests.example/feed"
+component App:
+  resource rows = feed() else empty()
+  view:
+    list virtualized=true estimated-item-height=24 height=96 width=120:
+      for i in rows key=i:
+        view height=24
+"#,
+    )
+    .unwrap();
+    let mask = super::generated_mask(&plan);
+    assert_ne!(mask & exact_core_plan::WINDOWS, 0);
+    assert_eq!(mask & exact_core_plan::PAGINATED, 0);
+    assert!(!exact_core_link::emit(&plan)
+        .unwrap()
+        .contains(".with_pages()"));
+}

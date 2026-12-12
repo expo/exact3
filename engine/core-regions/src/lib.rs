@@ -439,7 +439,7 @@ impl Region {
         let (Value::List(items), Some(key)) = (subject, &self.key) else {
             return Err(mismatch);
         };
-        if let Some(old_len) = kept.unique_len() {
+        if let Some(old_len) = kept.unique_len(false) {
             if old_len > 0
                 && items.len() != old_len
                 && template::delivered::own_item_only(p.code(p.regions[region as usize].key))
@@ -452,7 +452,7 @@ impl Region {
             }
         }
         let mut keyed = Vec::new();
-        let key_bytes = self.keys_from_items(
+        self.keys_from_items(
             &items,
             key,
             p,
@@ -476,7 +476,6 @@ impl Region {
         )?;
         Ok(template::Occurrences {
             len: items.len(),
-            key_bytes: Some(key_bytes),
             keyed,
             runs: None,
         })
@@ -543,7 +542,6 @@ impl Region {
         Ok(Some(template::Occurrences {
             len: old_len + delta,
             keyed,
-            key_bytes: Some(budget.0),
             runs: (delta > 0).then(|| vec![(0, 0, old_len)]),
         }))
     }
@@ -652,7 +650,6 @@ impl Region {
                         budget.charge(kept_bytes, key)?;
                         return Ok(Some(template::Occurrences {
                             len: new_len,
-                            key_bytes: Some(budget.0),
                             keyed,
                             runs: Some(vec![(0, delta, old_len)]),
                         }));
@@ -675,7 +672,6 @@ impl Region {
                 if all_stand {
                     return Ok(Some(template::Occurrences {
                         len: new_len,
-                        key_bytes: Some(budget.0),
                         keyed: Vec::new(),
                         runs: Some(vec![(0, 0, new_len)]),
                     }));
@@ -697,7 +693,6 @@ impl Region {
                 if all_stand {
                     return Ok(Some(template::Occurrences {
                         len: new_len,
-                        key_bytes: Some(budget.0),
                         keyed: Vec::new(),
                         runs: Some(vec![(delta, 0, new_len)]),
                     }));
@@ -718,7 +713,7 @@ impl Region {
         kept: &dyn template::Kept,
         charge: &mut dyn FnMut(usize) -> Result<(), Trap>,
         mut each: impl FnMut(usize, String, Value, &Value, usize, bool) -> Result<(), Trap>,
-    ) -> Result<usize, Trap> {
+    ) -> Result<(), Trap> {
         // The typed keys of the items before the first that differs from the kept order,
         // each the identity kept at its index.
         let mut repeats: Option<BTreeMap<String, usize>> = None;
@@ -760,7 +755,7 @@ impl Region {
             };
             each(index, identity, raw, value, bytes, own)?;
         }
-        Ok(budget.0)
+        Ok(())
     }
 }
 

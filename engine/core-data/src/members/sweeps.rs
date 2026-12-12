@@ -23,7 +23,11 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
     ) -> Option<(usize, Row)> {
         let offset = cell.checked_sub(self.local_slots)?;
         let scalar_end = self.resources.len() * 4;
-        let pages_end = scalar_end + self.page_count() * PAGE_CELLS;
+        let pages_end = if PAGINATED {
+            scalar_end + plan.resource_pages.len() * PAGE_CELLS
+        } else {
+            scalar_end
+        };
         let index = if offset < scalar_end {
             offset / 4
         } else if offset < pages_end {

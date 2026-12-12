@@ -284,7 +284,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let value = self.resource_value(index)?.clone();
         let failure_message = if failed {
             Some(
-                data.failure_cell(index)
+                state
+                    .failure_cell(index)
                     .and_then(|cell| state.graph.slots.get(cell))
                     .and_then(|slot| match &slot.value {
                         Value::Option(Some(inner)) => match inner.as_ref() {
@@ -370,7 +371,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if !is_failed {
                 continue;
             }
-            let message = data
+            let message = state
                 .failure_cell(index)
                 .and_then(|cell| state.graph.slots.get(cell))
                 .and_then(|slot| match &slot.value {

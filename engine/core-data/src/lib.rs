@@ -39,7 +39,7 @@ pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
-pub use book::{Book, MutationEffects};
+pub use book::{Book, MutationEffects, ResourceRows};
 pub use exact_core_eval::Demand;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
@@ -517,7 +517,6 @@ struct Data<
     host_facts: Option<Box<host_facts::Samples>>,
     polls: Option<Box<polls::Samples>>,
     local_slots: usize,
-    page_count: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
     next: u64,
@@ -1206,7 +1205,6 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINA
         polls: poll_samples,
         resources,
         local_slots: plan.slots.len(),
-        page_count,
         failure_readers,
         mutation_by_slot: if SENDS {
             plan.mutations

@@ -62,7 +62,6 @@ pub(crate) struct List {
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
     subject: BTreeSet<usize>,
-    key_bytes: Option<usize>,
     body_reads: BTreeSet<usize>,
     measured_reads: MeasuredReads,
     bytes: usize,
@@ -430,7 +429,7 @@ impl exact_core_regions::template::Kept for Standing<'_> {
         self.visit();
         &self.0.row(index).identity
     }
-    fn unique_len(&self) -> Option<usize> {
+    fn unique_len(&self, _: bool) -> Option<usize> {
         (!self.0.duplicates).then_some(self.0.len())
     }
     fn identity_index(&self, id: &str) -> Option<usize> {
@@ -553,7 +552,6 @@ impl List {
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
             subject: Default::default(),
-            key_bytes: Some(0),
             body_reads: Default::default(),
             measured_reads: Default::default(),
             bytes: 0,
@@ -828,11 +826,10 @@ impl List {
             let kept = Standing(self, &index, Default::default());
             let found =
                 exact_core_regions::template::window_subject(&self.site.context, scope, |scope| {
-                    program.occurrences(p, self.site.region, scope, &kept, self.key_bytes)
+                    program.occurrences(p, self.site.region, scope, &kept)
                 })?;
             (found, kept.2.get())
         };
-        self.key_bytes = found.key_bytes;
         if let Some(reads) = scope.reads() {
             self.subject = reads.clone();
             if let Some(earlier) = earlier {

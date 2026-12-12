@@ -26,7 +26,6 @@ pub(super) type Link = fn(
     u32,
     &mut dyn Scope,
     &dyn Kept,
-    usize,
 ) -> Result<Option<Occurrences>, Trap>;
 
 pub(super) fn appended(
@@ -35,22 +34,37 @@ pub(super) fn appended(
     region: u32,
     scope: &mut dyn Scope,
     kept: &dyn Kept,
-    bytes: usize,
 ) -> Result<Option<Occurrences>, Trap> {
-    let Some(((book, questions), len)) = program.member_questions.zip(kept.append_len()) else {
+    let Some((book, questions)) = program.member_questions else {
         return Ok(None);
     };
-    let Some((cell, suffix)) = book.page_suffix(p, region, questions, len) else {
+    let len = kept.unique_len(true);
+    let Some(landing) = projection::landing(book, p, region, questions, len) else {
         return Ok(None);
     };
-    let forest = crate::tabs::forest(crate::lists::cells::authored(program.program))?;
-    let found = forest.appended(region, p, scope, kept, len, bytes, suffix)?;
-    if found.is_some() {
-        if let Some(reads) = scope.reads() {
-            reads.insert(cell);
+    if !exact_core_regions::template::delivered::own(p.code(p.regions[region as usize].key)) {
+        return Ok(None);
+    }
+    if let Some(((suffix, bytes), len)) = landing.append.zip(len) {
+        let forest = crate::tabs::forest(crate::lists::cells::authored(program.program))?;
+        if let Some(found) = forest.appended(region, p, scope, kept, len, bytes, suffix)? {
+            if let Some(reads) = scope.reads() {
+                reads.insert(landing.cell);
+            }
+            let total = found
+                .keyed
+                .iter()
+                .fold(bytes, |sum, (_, key)| sum + key.bytes);
+            landing.keys.record(region, total);
+            return Ok(Some(found));
         }
     }
-    Ok(found)
+    // A new head or a remounted subject establishes its own complete key charge.
+    let fresh = exact_core_regions::template::Fresh;
+    let found = (program.links.occurrences)(program.program, p, region, scope, &fresh)?;
+    let total = found.keyed.iter().map(|(_, key)| key.bytes).sum();
+    landing.keys.record(region, total);
+    Ok(Some(found))
 }
 
 impl rows::Program<'_> {
@@ -60,10 +74,9 @@ impl rows::Program<'_> {
         region: u32,
         scope: &mut dyn Scope,
         kept: &dyn Kept,
-        key_bytes: Option<usize>,
     ) -> Result<Occurrences, Trap> {
-        if let Some((append, bytes)) = self.page_append.zip(key_bytes) {
-            if let Some(items) = append(self, p, region, scope, kept, bytes)? {
+        if let Some(append) = self.page_append {
+            if let Some(items) = append(self, p, region, scope, kept)? {
                 return Ok(items);
             }
         }

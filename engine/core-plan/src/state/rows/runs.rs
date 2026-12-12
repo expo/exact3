@@ -191,14 +191,9 @@ impl exact_core_regions::template::Kept for Recurring<'_> {
         self.visit();
         &self.0.kept[index].identity
     }
-    fn unique_len(&self) -> Option<usize> {
-        if self.0.positions {
-            return None;
-        }
-        self.append_len()
-    }
-    fn append_len(&self) -> Option<usize> {
-        (!self.0.duplicates && self.0.width == Some(1)).then_some(self.0.kept.len())
+    fn unique_len(&self, appending: bool) -> Option<usize> {
+        (!self.0.duplicates && self.0.width == Some(1) && (appending || !self.0.positions))
+            .then_some(self.0.kept.len())
     }
     fn identity_index(&self, id: &str) -> Option<usize> {
         self.0.at.get(id).copied()

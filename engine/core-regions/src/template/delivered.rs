@@ -181,7 +181,7 @@ impl Forest {
         match &landing[..] {
             [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
                 let row = &p.regions[region as usize];
-                let old_len = kept.unique_len()?;
+                let old_len = kept.unique_len(false)?;
                 if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
                     return None;
                 }
@@ -245,7 +245,6 @@ impl Forest {
                     ));
                 }
                 Some(Occurrences {
-                    key_bytes: None,
                     len: items.len(),
                     keyed,
                     runs: Some(runs),
@@ -287,7 +286,6 @@ impl Forest {
                 }
                 let len = items.len();
                 Some(Occurrences {
-                    key_bytes: None,
                     len,
                     keyed,
                     runs: None,

@@ -1136,9 +1136,7 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         }
         let cell = self
             .state
-            .data
-            .as_ref()
-            .and_then(|d| d.failure_cell(index))
+            .failure_cell(index)
             .ok_or(Trap::Malformed { pc })?;
         self.state
             .graph

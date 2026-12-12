@@ -159,20 +159,34 @@ fn appending_a_page_charges_the_retained_keys_before_new_keys() {
         deliver(&mut s, 0..1, 1);
         s.action(ActionsId(0), &[]).unwrap();
         // Seed a prefix occupying all but one numeric key, or one byte less.
-        let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
-        let list = list_mut(region.rows.as_mut().unwrap().1.as_mut());
-        list.key_bytes = Some(MAX_STRING - left);
+        let region = s.list(id).unwrap().site.region;
+        let keys = |s: &Session| {
+            let book = s.state.as_ref().unwrap().data.as_ref().unwrap();
+            book.page_projections(0)
+                .unwrap()
+                .keys()
+                .unwrap()
+                .get(region)
+        };
+        assert_eq!(keys(&s), Some(24));
+        let book = s.state.as_ref().unwrap().data.as_ref().unwrap();
+        book.page_projections(0)
+            .unwrap()
+            .keys()
+            .unwrap()
+            .record(region, MAX_STRING - left);
         let work = s.take_calls().pop().unwrap();
         let page = Value::record(vec![numbers(1..2), Value::NONE]);
         let result = s.settle_work(work.capability, Some(page));
         if left == 24 {
             result.unwrap();
-            assert_eq!(s.list(id).unwrap().key_bytes, Some(MAX_STRING));
+            assert_eq!(keys(&s), Some(MAX_STRING));
         } else {
             assert!(
                 matches!(result, Err(ActionError::Trap(Trap::Reader {cause, ..}))
                 if matches!(*cause, Trap::ValueTooLarge { .. }))
             );
+            assert_eq!(keys(&s), Some(MAX_STRING - left));
             assert_eq!(s.list(id).unwrap().len(), 1);
             assert_eq!(s.derive(exact_plan::DerivesId(0)), Some(&numbers(0..1)));
         }

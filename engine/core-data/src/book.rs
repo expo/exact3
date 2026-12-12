@@ -12,6 +12,59 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
+type Project =
+    fn(&dyn Book, usize, usize, usize, Option<&BTreeMap<usize, Question>>) -> Option<Value>;
+
+/// A borrowed view keeps optional page operations out of the book's vtable.
+/// Only a paginated product supplies a projection reader.
+pub struct ResourceRows<'a> {
+    rows: &'a [Resource],
+    slots: usize,
+    project: Option<Project>,
+}
+
+impl<'a> ResourceRows<'a> {
+    pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
+        self.rows.iter().map(|row| &row.placeholder)
+    }
+}
+
+impl dyn Book {
+    pub fn stand_in(&self, index: usize) -> &Value {
+        &self.resources().rows[index].placeholder
+    }
+
+    pub fn page_answer(
+        &self,
+        index: usize,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        answer: Answer,
+    ) -> Result<Question, Trap> {
+        self.resources()
+            .rows
+            .get(index)
+            .and_then(Resource::pages)
+            .ok_or(Trap::Malformed { pc: 0 })?
+            .answer(plan, run, scope, answer)
+    }
+
+    pub fn page_projections(&self, index: usize) -> Option<&projection::Cache> {
+        Some(&self.resources().rows.get(index)?.pages()?.projection)
+    }
+
+    pub fn projected(
+        &self,
+        cell: usize,
+        derive: usize,
+        questions: Option<&BTreeMap<usize, Question>>,
+    ) -> Option<Value> {
+        let rows = self.resources();
+        (rows.project?)(self, rows.slots, cell, derive, questions)
+    }
+}
+
 /// The implementation is named only by a selected source link. Prepared
 /// work crosses back into the same book after the core seals the turn.
 pub trait Book: Any {
@@ -19,30 +72,7 @@ pub trait Book: Any {
     fn retained_work(&self) -> String;
     #[cfg(debug_assertions)]
     fn member_work(&self, family: usize) -> Option<(usize, usize)>;
-    fn resources(&self) -> usize;
-    fn page_count(&self) -> usize;
-    fn page_answer(
-        &self,
-        index: usize,
-        plan: &Plan,
-        run: Run,
-        scope: &mut dyn Scope,
-        answer: Answer,
-    ) -> Result<Question, Trap>;
-    fn page_projections(&self, resource: usize) -> Option<&projection::Cache>;
-    fn projected(
-        &self,
-        cell: usize,
-        derive: usize,
-        questions: Option<&BTreeMap<usize, Question>>,
-    ) -> Option<Value>;
-    fn page_suffix<'a>(
-        &self,
-        plan: &Plan,
-        region: u32,
-        questions: &'a BTreeMap<usize, Question>,
-        kept: usize,
-    ) -> Option<(usize, &'a [Value])>;
+    fn resources(&self) -> ResourceRows<'_>;
     fn sampled_rows(&self) -> &[usize];
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]>;
     fn replace_viewport_sample(&mut self, sample: viewport::Sample) -> Option<viewport::Sample>;
@@ -75,14 +105,12 @@ pub trait Book: Any {
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
     fn waiting(&self, index: usize) -> usize;
-    fn stand_in(&self, index: usize) -> &Value;
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
     fn cell(&self, index: usize, part: ResourcePart) -> usize;
     fn is_current(&self, index: usize) -> bool;
     fn question_current(&self, index: usize, question: &Question) -> bool;
     fn failure_readers(&self) -> &[usize];
-    fn failure_cell(&self, index: usize) -> Option<usize>;
     #[cfg(not(exact_core_no_std))]
     fn failure_message(&self, index: usize) -> Option<&str>;
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure>;
@@ -225,60 +253,16 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
             0
         }
     }
-    fn resources(&self) -> usize {
-        self.resources.len()
-    }
-    fn page_count(&self) -> usize {
-        if PAGINATED {
-            self.page_count
-        } else {
-            0
+    fn resources(&self) -> ResourceRows<'_> {
+        ResourceRows {
+            rows: &self.resources,
+            slots: self.local_slots,
+            project: if PAGINATED {
+                Some(projection::read)
+            } else {
+                None
+            },
         }
-    }
-    fn page_answer(
-        &self,
-        index: usize,
-        plan: &Plan,
-        run: Run,
-        scope: &mut dyn Scope,
-        answer: Answer,
-    ) -> Result<Question, Trap> {
-        if !PAGINATED {
-            return Err(Trap::Malformed { pc: 0 });
-        }
-        self.resources[index]
-            .pages()
-            .ok_or(Trap::Malformed { pc: 0 })?
-            .answer(plan, run, scope, answer)
-    }
-    fn page_projections(&self, resource: usize) -> Option<&projection::Cache> {
-        if !PAGINATED {
-            return None;
-        }
-        Some(&self.resources.get(resource)?.pages()?.projection)
-    }
-    fn projected(
-        &self,
-        cell: usize,
-        derive: usize,
-        questions: Option<&BTreeMap<usize, Question>>,
-    ) -> Option<Value> {
-        if !PAGINATED {
-            return None;
-        }
-        projection::read(self, self.local_slots, cell, derive, questions)
-    }
-    fn page_suffix<'a>(
-        &self,
-        plan: &Plan,
-        region: u32,
-        questions: &'a BTreeMap<usize, Question>,
-        kept: usize,
-    ) -> Option<(usize, &'a [Value])> {
-        if !PAGINATED {
-            return None;
-        }
-        projection::suffix(self, plan, region, questions, kept)
     }
 
     fn sampled_rows(&self) -> &[usize] {
@@ -341,10 +325,6 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
         }
     }
 
-    fn stand_in(&self, index: usize) -> &Value {
-        &self.resources[index].placeholder
-    }
-
     fn binding(&self, index: usize) -> usize {
         self.resources[index].binding
     }
@@ -355,11 +335,6 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
 
     fn failure_readers(&self) -> &[usize] {
         &self.failure_readers
-    }
-
-    fn failure_cell(&self, index: usize) -> Option<usize> {
-        let offset = self.failure_readers.binary_search(&index).ok()?;
-        Some(self.local_slots + self.resources.len() * 4 + self.page_count() * PAGE_CELLS + offset)
     }
 
     #[cfg(not(exact_core_no_std))]

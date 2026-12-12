@@ -70,14 +70,10 @@ pub trait Kept {
     fn stands(&self, index: usize, item: &Value) -> Option<usize>;
     /// The identity kept at `index`, which an earlier answer named.
     fn at(&self, index: usize) -> &str;
-    /// The kept count when every kept occurrence has a distinct identity, width is one and
-    /// no body reads an occurrence's index, allowing run-based structural matching.
-    fn unique_len(&self) -> Option<usize> {
+    /// Distinct kept rows suitable for structural matching. An append
+    /// preserves every position, including for bodies that read the index.
+    fn unique_len(&self, _appending: bool) -> Option<usize> {
         None
-    }
-    /// Appending keeps earlier indices valid even for position-dependent bodies.
-    fn append_len(&self) -> Option<usize> {
-        self.unique_len()
     }
     /// The old index of `identity` among the kept occurrences, if present.
     fn identity_index(&self, _: &str) -> Option<usize> {
@@ -103,8 +99,6 @@ impl Kept for Fresh {
 /// is `Some`, each `(old_start, new_start, count)` names a contiguous run of surviving
 /// occurrences whose keys depend only on their items.
 pub struct Occurrences {
-    /// The full key charge when the render saw every key or a checked prefix.
-    pub key_bytes: Option<usize>,
     pub len: usize,
     pub keyed: Vec<(usize, Keyed)>,
     pub runs: Option<Vec<(usize, usize, usize)>>,

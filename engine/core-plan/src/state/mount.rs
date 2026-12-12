@@ -224,10 +224,13 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     } else {
         Vec::new()
     };
+    let pages = if DATA && SELECT & crate::PAGINATED != 0 {
+        p.resource_pages.len()
+    } else {
+        0
+    };
     let resource_slots = if DATA {
-        p.resources.len() * 4
-            + p.resource_pages.len() * exact_core_data::PAGE_CELLS
-            + failure_readers.len()
+        p.resources.len() * 4 + pages * exact_core_data::PAGE_CELLS + failure_readers.len()
     } else {
         0
     };
@@ -410,7 +413,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .map_err(|e| format!("{e:?}"))?;
     }
     if DATA {
-        data::sources::<SELECT>(&mut state, core, mutations)?;
+        data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
     let mut questions = BTreeMap::new();
     let eval_root_derive = |index: usize,

@@ -55,6 +55,7 @@ impl View {
 pub struct Costs {
     size: ValueSize,
     lengths: Vec<usize>,
+    keys: KeyCharges,
 }
 
 pub struct Cache {
@@ -112,7 +113,11 @@ impl Cache {
                 return Err(Trap::ValueTooLarge { pc: flat.pc });
             }
         }
-        Ok(Costs { size, lengths })
+        Ok(Costs {
+            size,
+            lengths,
+            keys: KeyCharges::default(),
+        })
     }
 
     pub(crate) fn invalidate(&mut self, reset: bool) {
@@ -140,6 +145,10 @@ impl Cache {
     #[cfg(debug_assertions)]
     pub fn full_reads(&self, derive: usize) -> Option<usize> {
         Some(self.views.get(&derive)?.reads.get())
+    }
+
+    pub fn keys(&self) -> Option<&KeyCharges> {
+        Some(&self.costs.as_ref()?.keys)
     }
 
     pub fn committed(&self, derive: usize, pages: &Value) -> Option<&Value> {
@@ -186,39 +195,74 @@ pub(crate) fn read(
     cache.committed(derive, pages).cloned()
 }
 
-pub(crate) fn suffix<'a>(
+/// Only a page chain remembers prefix charges. An item-local key has the
+/// same cost in every occurrence of its region in this generation.
+#[derive(Default)]
+pub struct KeyCharges(RefCell<BTreeMap<u32, usize>>);
+
+impl KeyCharges {
+    pub fn get(&self, region: u32) -> Option<usize> {
+        self.0.borrow().get(&region).copied()
+    }
+
+    pub fn record(&self, region: u32, bytes: usize) {
+        self.0.borrow_mut().insert(region, bytes);
+    }
+}
+
+pub struct Landing<'a> {
+    pub cell: usize,
+    pub keys: &'a KeyCharges,
+    pub append: Option<(&'a [Value], usize)>,
+}
+
+pub fn landing<'a>(
     book: &dyn Book,
     p: &Plan,
     region: u32,
     questions: &'a BTreeMap<usize, Question>,
-    kept: usize,
-) -> Option<(usize, &'a [Value])> {
+    kept: Option<usize>,
+) -> Option<Landing<'a>> {
     let body = p.code(p.regions.get(region as usize)?.subject);
     let mut code = instructions(body);
     let first = code.next()?.ok()?;
     let direct = code.next()?.ok()?.op == Opcode::Return && code.next().is_none();
-    if direct && first.op == Opcode::LoadResource {
-        let resource = first.args[0] as usize;
-        let (previous, page) = questions.get(&resource)?.appended_page()?;
-        return (previous == kept).then(|| {
-            (
-                book.cell(resource, ResourcePart::Value),
-                core::slice::from_ref(page),
-            )
-        });
-    }
-    let flat = if direct && first.op == Opcode::LoadDerive {
-        page_derive(p, first.args[0] as usize)?
+    let (resource, field) = if direct && first.op == Opcode::LoadResource {
+        (first.args[0] as usize, None)
     } else {
-        page_projection(p, body)?
+        let flat = if direct && first.op == Opcode::LoadDerive {
+            page_derive(p, first.args[0] as usize)?
+        } else {
+            page_projection(p, body)?
+        };
+        (flat.resource, Some(flat.field))
     };
-    let (previous, page) = questions.get(&flat.resource)?.appended_page()?;
-    let costs = book.page_projections(flat.resource)?.costs.as_ref()?;
-    let items = chunk(page, flat.field)?;
-    // A newly mounted list has no retained prefix. A direct expression past
-    // the VM's budget takes the ordinary path to report its authored trap.
-    if kept != costs.lengths[flat.field] || !within_steps(previous + 1, kept + items.len()) {
+    let change = questions.get(&resource)?.page_change()?;
+    let super::Delta::Put { index, page, costs } = &change.delta else {
         return None;
-    }
-    Some((book.cell(flat.resource, ResourcePart::Value), items))
+    };
+    let append = kept.and_then(|len| {
+        if *index == 0 {
+            return None;
+        }
+        let prefix = book.page_projections(resource)?.costs.as_ref()?;
+        let items = if let Some(field) = field {
+            let chunk = chunk(page, field)?;
+            if len != prefix.lengths[field] || !within_steps(*index + 1, len + chunk.len()) {
+                return None;
+            }
+            chunk
+        } else {
+            if len != *index {
+                return None;
+            }
+            core::slice::from_ref(page)
+        };
+        Some((items, prefix.keys.get(region)?))
+    });
+    Some(Landing {
+        cell: book.cell(resource, ResourcePart::Value),
+        keys: &costs.keys,
+        append,
+    })
 }
