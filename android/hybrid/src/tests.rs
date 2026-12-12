@@ -1,4 +1,12 @@
 use super::*;
+#[cfg(all(exact_native, exact_scene_admission))]
+use crate::delta::{
+    MASK_CHILDREN, MASK_CLIP, MASK_GEOM, MASK_META_STR, MASK_PAINT, MASK_SCROLL, MASK_TEXT_STR,
+    MASK_TEXT_STYLE,
+};
+use exact_scene::flag;
+#[cfg(all(exact_native, exact_scene_admission))]
+use exact_scene::Material;
 
 fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
     let item = snap.item(id)?;
