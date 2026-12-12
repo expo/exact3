@@ -1207,6 +1207,31 @@ mod tests {
     use super::*;
     use exact_kernel_style::PropId;
 
+    #[test]
+    fn page_demand_ends_the_clock_dependent_statement() {
+        let source = r#"type Time = { epochAtZero: number, seed: number, utcOffset: number }
+component App:
+  state count = 0
+  resource time = exactTime() as shape Time
+  resource feed = read(time.seed, cursor)
+    pages cursor: string
+    next page => some(page)
+    limit 3
+    as shape string
+  resource label = formatCount(count) as shape string
+  action advance:
+    if hasMore(feed):
+      more feed
+    count = 1
+  view:
+    text label
+"#;
+        for command in ["more feed", "retry feed"] {
+            let plan = crate::compile(&source.replace("more feed", command)).unwrap();
+            assert_eq!(resources_reading_clock(&plan, &[]), [false, true, false]);
+        }
+    }
+
     struct NoData;
     impl DataSource for NoData {
         fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {

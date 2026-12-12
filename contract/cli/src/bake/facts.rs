@@ -302,7 +302,12 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
                     }
                     statement = false;
                 }
-                Opcode::Send | Opcode::Command | Opcode::Refresh | Opcode::Pop => statement = false,
+                Opcode::Send
+                | Opcode::Command
+                | Opcode::Refresh
+                | Opcode::MoreResource
+                | Opcode::RetryResource
+                | Opcode::Pop => statement = false,
                 _ => statement |= dated.load(i),
             }
         }
