@@ -65,7 +65,7 @@ pub struct SsrEvalOutcome {
 }
 
 /// One lexical frame active while evaluating bindings/selections for a mounted node.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) enum DevFrame {
     When {
         region: u32,
@@ -112,7 +112,7 @@ impl EvalState {
         &self,
         plan: &Plan,
         code: Code,
-        frames: &[DevFrame],
+        frames: &[Rc<DevFrame>],
     ) -> Result<Value, String> {
         let same_plan = std::ptr::eq(plan, self.index.plan.as_ref());
         if same_plan {
@@ -138,7 +138,12 @@ impl EvalState {
         run(&steps, plan, &mut scope).map_err(|e| format!("{e:?}"))
     }
 
-    fn eval_pk_find(&self, plan: &Plan, pk: &index::PkFind, frames: &[DevFrame]) -> Option<Value> {
+    fn eval_pk_find(
+        &self,
+        plan: &Plan,
+        pk: &index::PkFind,
+        frames: &[Rc<DevFrame>],
+    ) -> Option<Value> {
         let mut extra_derives = HashMap::new();
         let mut scope = DevScope {
             plan,
@@ -158,7 +163,7 @@ impl EvalState {
         &self,
         plan: &Plan,
         code: Code,
-        frames: &[DevFrame],
+        frames: &[Rc<DevFrame>],
     ) -> Result<SsrEvalOutcome, String> {
         let steps: Rc<[Step]> = if std::ptr::eq(plan, self.index.plan.as_ref()) {
             self.index.steps(code)?
@@ -185,14 +190,18 @@ impl EvalState {
 struct DevScope<'a> {
     plan: &'a Plan,
     state: &'a EvalState,
-    frames: &'a [DevFrame],
+    frames: &'a [Rc<DevFrame>],
     extra_derives: &'a mut HashMap<u32, Rc<[Step]>>,
     tracked_reads: Option<&'a mut Vec<(Opcode, u64)>>,
 }
 
 impl DevScope<'_> {
+    fn frames(&self) -> impl Iterator<Item = &DevFrame> {
+        self.frames.iter().rev().map(Rc::as_ref)
+    }
+
     fn row_or_bound_frames(&self) -> impl Iterator<Item = &DevFrame> {
-        self.frames.iter().rev().filter(|f| {
+        self.frames().filter(|f| {
             matches!(
                 f,
                 DevFrame::Row { .. } | DevFrame::Bound { .. } | DevFrame::When { .. }
@@ -201,35 +210,23 @@ impl DevScope<'_> {
     }
 
     fn component_arg(&self, derive_id: u32) -> Option<&exact_plan::Code> {
-        for frame in self.frames.iter().rev() {
-            if let DevFrame::ComponentUse { args, .. } = frame {
-                if let Some(code) = args.get(&derive_id) {
-                    return Some(code);
-                }
-            }
-        }
-        None
+        self.frames().find_map(|frame| match frame {
+            DevFrame::ComponentUse { args, .. } => args.get(&derive_id),
+            _ => None,
+        })
     }
 
     fn component_arg_val(&self, derive_id: u32) -> Option<&Value> {
-        for frame in self.frames.iter().rev() {
-            if let DevFrame::ComponentUse { values, .. } = frame {
-                if let Some(v) = values.get(&derive_id) {
-                    return Some(v);
-                }
-            }
-        }
-        None
+        self.frames().find_map(|frame| match frame {
+            DevFrame::ComponentUse { values, .. } => values.get(&derive_id),
+            _ => None,
+        })
     }
     fn component_slot_val(&self, slot_id: u32) -> Option<&Value> {
-        for frame in self.frames.iter().rev() {
-            if let DevFrame::ComponentUse { slots, .. } = frame {
-                if let Some(v) = slots.get(&slot_id) {
-                    return Some(v);
-                }
-            }
-        }
-        None
+        self.frames().find_map(|frame| match frame {
+            DevFrame::ComponentUse { slots, .. } => slots.get(&slot_id),
+            _ => None,
+        })
     }
 }
 
@@ -464,7 +461,7 @@ impl Scope for DevScope<'_> {
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
-        for f in self.frames.iter().rev() {
+        for f in self.frames() {
             match f {
                 DevFrame::ComponentUse { carrier_region, .. } => {
                     if region == Some(*carrier_region) {
@@ -527,7 +524,7 @@ pub struct DevStyleSnapshot {
     tree: StyleTree,
     core_to_kernel: HashMap<Node, ViewId>,
     kernel_to_core: HashMap<ViewId, Node>,
-    sites: HashMap<ViewId, (NodesId, Vec<DevFrame>)>,
+    sites: HashMap<ViewId, (NodesId, Vec<Rc<DevFrame>>)>,
     tokens: HashMap<(ViewId, StyleId), (Vec<String>, String)>,
     tuples: HashMap<ViewId, u32>,
     collections: HashMap<ViewId, SsrCollection>,
@@ -537,10 +534,10 @@ pub struct DevStyleSnapshot {
     eval: EvalState,
 }
 
-fn frames_to_steps(frames: &[DevFrame]) -> Vec<SsrInstanceStep> {
+fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
     frames
         .iter()
-        .filter_map(|f| match f {
+        .filter_map(|f| match f.as_ref() {
             DevFrame::When { region, arm } => Some(SsrInstanceStep::Arm {
                 region: RegionsId(*region),
                 arm: Some(*arm),
@@ -1087,8 +1084,14 @@ where
             let Some(shown) = tree.node(view) else {
                 continue;
             };
-            if let Some((site, _)) = builder.sites.get(&view) {
-                let keys = builder.row_keys.get(&view).cloned().unwrap_or_default();
+            if let Some((site, frames)) = builder.sites.get(&view) {
+                let keys = frames
+                    .iter()
+                    .filter_map(|frame| match frame.as_ref() {
+                        DevFrame::Row { key, .. } => Some(key.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 snap_entries.entry((site.0, keys)).or_default().push(view);
             }
             rstack.extend(shown.children().into_iter().rev());
@@ -1271,4 +1274,25 @@ pub fn project_static_snapshot(
     slot_overrides: &[(&str, Value)],
 ) -> Result<DevStyleSnapshot, String> {
     project_static_snapshot_at(plan, "/", None, slot_overrides)
+}
+
+#[test]
+fn views_in_one_row_share_a_frame() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for item in ["a", "b"] key=item:
+        column testId=item:
+          text item
+"#,
+    )
+    .unwrap();
+    let snapshot = project_static_snapshot(&plan, &[]).unwrap();
+    let frame = |view| -> &DevFrame { snapshot.sites[&view].1.last().unwrap() };
+    let a = snapshot.find_views_by_test_id("a")[0];
+    let b = snapshot.find_views_by_test_id("b")[0];
+    let child = snapshot.view_node(a).unwrap().children()[0];
+    assert!(std::ptr::eq(frame(a), frame(child)));
+    assert!(!std::ptr::eq(frame(a), frame(b)));
 }

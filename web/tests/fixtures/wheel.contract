@@ -1,0 +1,17 @@
+component App:
+  state zoom = 1
+  state origin = 0
+  state sample = ""
+  action move(e: WheelEvent):
+    sample = `${e.offsetX} ${e.offsetY} ${e.deltaX} ${e.deltaY} ${e.deltaMode} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey}`
+    if e.ctrlKey || e.metaKey:
+      preventDefault()
+      origin = e.offsetX - (e.offsetX - origin) * 2
+      zoom = zoom * (e.deltaY == 0 ? 1 / e.deltaY : 2)
+  view:
+    column:
+      column testId="track" wheel=move width=240 height=100 padding=12:
+        text "Timeline" testId="label"
+      text sample testId="sample"
+      text `${origin} ${zoom}` testId="zoom"
+      box height=1600

@@ -421,20 +421,20 @@ fn seeded_surrogate_and_rtl_cluster_order_hazards_are_caught() {
 
 #[test]
 fn decode_packed_run_rejects_unbounded_counts_and_truncated_buffers_without_allocating() {
-    // 8-byte buffer claiming face_count = u32::MAX.
-    assert!(exact_text_android::decode_packed_run(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]).is_none());
+    for malformed in [
+        &[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF][..],
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF],
+        &[0, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0xFF, b'a'],
+    ] {
+        assert!(decode_packed_run(malformed).is_none());
+    }
 
-    // 12-byte buffer with 0 faces and glyph_count = u32::MAX.
-    assert!(exact_text_android::decode_packed_run(&[
-        0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
-    ])
-    .is_none());
-
-    // Valid face header whose declared UTF-8 length exceeds remaining bytes.
-    assert!(
-        exact_text_android::decode_packed_run(&[0, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0xFF, b'a'])
-            .is_none()
-    );
+    // A complete wire buffer can still declare more faces than a glyph can name.
+    for count in [65_536u32, 65_537] {
+        let mut faces = vec![0; 12 + count as usize * 2];
+        faces[4..8].copy_from_slice(&count.to_le_bytes());
+        assert_eq!(decode_packed_run(&faces).is_some(), count == 65_536);
+    }
 
     // Minimal valid packed run: total_advance = 12.0, 1 face "f", 1 glyph.
     let mut valid = Vec::new();

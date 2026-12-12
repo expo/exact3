@@ -3,6 +3,7 @@ import UIKit
 #if SCROLL && VIEWPORT
   struct ViewportScrollInsets {
     var cover = false
+    var applied: [UInt32: UIEdgeInsets] = [:]
     // A nil route names scrolls directly in the window's viewport.
     var routes: [UInt32: UInt32?] = [:]
     var scrolls: [UInt32?: Set<UInt32>] = [:]
@@ -18,6 +19,7 @@ import UIKit
     mutating func remove(_ id: UInt32) {
       if let route = routes.removeValue(forKey: id) { unlink(id, from: route) }
       mounted.removeValue(forKey: id)
+      applied.removeValue(forKey: id)
     }
     private mutating func unlink(_ id: UInt32, from route: UInt32?) {
       scrolls[route]?.remove(id)
@@ -46,7 +48,66 @@ import UIKit
       #endif
       return false
     }
+    // Apply the change in our contribution, retaining the scroll view's own
+    // content and indicator insets. Keep a scrolled reader on the same row.
+    func applyReportedInsets() {
+      guard let revision = snapshot?.header.revision, revision != 0 else { return }
+      // The keyboard guide is measured in the host. An auto-fit session may
+      // already end above the host bottom before Core clears the port.
+      let hostGap = Float(max(0, (superview?.bounds.maxY ?? frame.maxY) - frame.maxY))
+      for id in scrollInsets.routes.keys {
+        guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView),
+          let terms = scrollTermsHook(self, revision, id)
+        else { continue }
+        let overlap = terms.overlap
+        let bottom = max(overlap.bottom, terms.keyboard.bottom - hostGap - terms.reach.bottom)
+        let next = UIEdgeInsets(
+          top: CGFloat(overlap.top), left: CGFloat(overlap.left),
+          bottom: CGFloat(bottom), right: CGFloat(overlap.right))
+        let old = scrollInsets.applied[id] ?? .zero
+        guard
+          old != next || scroll.contentInsetAdjustmentBehavior != .never
+            || scrollInsets.applied[id] == nil
+        else { continue }
+        let offset = scroll.contentOffset
+        let before = scroll.adjustedContentInset
+        let atTop = offset.y <= -before.top + 0.5
+        let atBottom =
+          !atTop
+          && offset.y >= scroll.contentSize.height + before.bottom - scroll.bounds.height - 0.5
+        func adjusted(_ insets: UIEdgeInsets) -> UIEdgeInsets {
+          UIEdgeInsets(
+            top: insets.top + next.top - old.top, left: insets.left + next.left - old.left,
+            bottom: insets.bottom + next.bottom - old.bottom,
+            right: insets.right + next.right - old.right)
+        }
+        if scroll.contentInsetAdjustmentBehavior != .never {
+          scroll.contentInsetAdjustmentBehavior = .never
+        }
+        scroll.automaticallyAdjustsScrollIndicatorInsets = false
+        if next != old {
+          scroll.contentInset = adjusted(scroll.contentInset)
+          scroll.verticalScrollIndicatorInsets = adjusted(scroll.verticalScrollIndicatorInsets)
+          scroll.horizontalScrollIndicatorInsets = adjusted(scroll.horizontalScrollIndicatorInsets)
+        }
+        let after = scroll.adjustedContentInset
+        var restored = offset
+        if atTop { restored.y = -after.top }
+        if atBottom {
+          restored.y = max(
+            -after.top, scroll.contentSize.height + after.bottom - scroll.bounds.height)
+        }
+        if offset.x <= -before.left + 0.5 { restored.x = -after.left }
+        if restored != scroll.contentOffset { scroll.contentOffset = restored }
+        scrollInsets.applied[id] = next
+      }
+      scrollInsets.mounted.removeAll(keepingCapacity: true)
+    }
     func applyScrollInsets(cover: Bool, barChanges: [UInt32]) {
+      if usesScrollTerms(self) {
+        applyReportedInsets()
+        return
+      }
       var affected = Set(scrollInsets.mounted.keys)
       if cover != scrollInsets.cover {
         for (route, ids) in scrollInsets.scrolls where !hasScrollInsetBar(route) {
@@ -173,6 +234,7 @@ extension SessionView {
     self.font = font
     viewportInsets = insets
     if publish && result > 0 { take() }
+    if publish { refreshScrollTerms(self) }
     return nil
   }
 
@@ -189,6 +251,7 @@ extension SessionView {
     let result = sendViewportSample(self, session, size, font, sample)
     guard result >= 0 else { return sessionError() }
     if publish && result > 0 { take() }
+    if publish { refreshScrollTerms(self) }
     return nil
   }
 }
@@ -211,3 +274,9 @@ private func sendViewportSample<T: UIView>(
 ) -> Int32 {
   exact_session_resize_with_insets(session, Float(size.width), Float(size.height), font, insets)
 }
+
+@inline(__always) func refreshScrollTerms<T: UIView>(_: T) {}
+@inline(__always) private func usesScrollTerms<T: UIView>(_: T) -> Bool { false }
+@inline(__always) private func scrollTermsHook<T: UIView>(
+  _: T, _: UInt64, _: UInt32
+) -> ExactScrollTerms? { nil }

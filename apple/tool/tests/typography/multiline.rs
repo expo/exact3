@@ -8,6 +8,7 @@
 //! multiline paragraphs, tall line heights, and tight line heights, paired with a W1 negative
 //! control seed that restores positive `baselineOffset` during measurement.
 
+use exact_apple_tool::simulator::{simctl, Simulator};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,98 +20,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback_iphone: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                    _guard: guard,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-        _guard: guard,
-    })
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
@@ -383,6 +292,7 @@ struct MultilineLineHeightMain {
 "#;
 
 #[test]
+#[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
 fn multiline_line_height_measurement_matches_rendered_label() {
     let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
     let tmt_src =
@@ -407,23 +317,16 @@ fn multiline_line_height_measurement_matches_rendered_label() {
         &bin,
     );
 
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime; verified compilation only");
-        return;
-    };
-    let res = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
-        .output()
-        .expect("simctl spawn");
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    let stderr = String::from_utf8_lossy(&res.stderr);
+    let sim = Simulator::fresh_named("multiline-height").expect("owned simulator");
+    let run = |path: &Path| simctl(&["spawn", &sim.id, path.to_str().unwrap()]);
+    let stdout = run(&bin).expect("multiline measurement and label geometry agree");
     assert!(
-        res.status.success() && stdout.contains("MULTILINE_LINE_HEIGHT_MEASURE_PASSED"),
-        "multiline line-height measurement test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("MULTILINE_LINE_HEIGHT_MEASURE_PASSED"),
+        "missing pass marker in {stdout}"
     );
 
     // W1 seed: restoring positive baselineOffset in measurement attributes must fail.
-    let seed_anchor = "if height != nil { built[.baselineOffset] = 0 }";
+    let seed_anchor = "if useBounds, height != nil { built[.baselineOffset] = 0 }";
     let seeded_tmt = tmt_src.replacen(seed_anchor, "", 1);
     assert_ne!(
         seeded_tmt, tmt_src,
@@ -442,12 +345,11 @@ fn multiline_line_height_measurement_matches_rendered_label() {
         ],
         &seeded_bin,
     );
-    let seeded_res = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, seeded_bin.to_str().unwrap()])
-        .output()
-        .expect("simctl spawn seeded");
+    let failure = run(&seeded_bin)
+        .expect_err("the old measurement must miscount lines")
+        .to_string();
     assert!(
-        !seeded_res.status.success(),
-        "W1 seeded TextMeasureTypography keeping baselineOffset during measurement must fail"
+        failure.contains("exit status: 2") && failure.contains("FAIL: height mismatch"),
+        "unexpected failure with the old measurement: {failure}"
     );
 }

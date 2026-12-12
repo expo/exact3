@@ -1,0 +1,36 @@
+use Box, Chain, Unsettled, Readout, frameOf, ownerRaw, safeOf, near, topOf, pt from "./facts.contract"
+
+// The `feedback` screen (LLP 1123 C44, D6, D9): readers that read what they change. D9's worked example settles: a
+// strip that takes the top band pads by its own top, which its padding does not move, and a box inside it pads by
+// its own top, which is 0 once the strip has cleared the band. The unsettled one has no fixed point: a chip that grows
+// by ten times its own top is too wide for the strip's first line while it reads the band, wraps to the second line
+// below the band, reads 0, fits again, and so on. The solve stops it at its round bound, `exactSafeAreaUnsettled()`
+// lists it, and a development build logs `safe-area-feedback` once with its dependency chain.
+
+component FeedbackScreen
+  props
+    routeKey: string
+  resource chain = exactNativeChain("sa-feedback-strip") as shape Chain
+  resource strip = exactGeometry("sa-feedback-strip") as shape Box
+  resource inner = exactGeometry("sa-feedback-inner") as shape Box
+  resource unsettled = exactSafeAreaUnsettled() as shape Unsettled
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  view
+    column navigationKey=routeKey navigationScroll="sa-feedback-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-feedback"
+      header
+        text "Feedback" role="heading" aria-level=1
+      // The strip stands on the route's top, where it takes the band; inside the list the list's inset would take it
+      // exact-accept lower-list-beside-fixed
+      column id="sa-feedback-strip" position="relative" -exact-safe-area-ignore="container top" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-secondary-background" testId="sa-feedback-strip"
+        column id="sa-feedback-inner" padding-top="var(--exact-safe-area-inset-top)" padding-left=16 testId="sa-feedback-inner"
+          text "Settled: this text stands below the bar"
+        // The chip flips between the lines; the strip's first line is taller than any band
+        row flex-wrap="wrap" align-items="flex-start" position="absolute" top=0 left=0 right=0 height=232 pointer-events="none" aria-hidden=true
+          column width="50%" height=220
+          // A reader with no fixed point, as this screen shows
+          column id="sa-feedback-flip" width="calc(40% + var(--exact-safe-area-inset-top) * 200)" max-width="100%" height=12 background-color="-exact-system-orange" testId="sa-feedback-flip"
+      scroll id="sa-feedback-scroll" flex=1 min-height=0 testId="sa-feedback-scroll"
+        column padding=16 gap=4
+          Readout(label="The strip and the box inside it observe, at their tops", value=`${pt(topOf(safeOf(strip)))} ${pt(topOf(safeOf(inner)))}`, expected=(native ? `${pt(topOf(raw))} and 0, settled` : "unavailable on the web"), ok=(native ? near(topOf(safeOf(strip)), topOf(raw)) and near(topOf(safeOf(inner)), 0) : true), testId="sa-feedback-settled")
+          Readout(label="exactSafeAreaUnsettled()", value=(unsettled.available ? `${unsettled.count}: ${unsettled.ids.join(", ")}` : "unavailable"), expected=(native ? "1: sa-feedback-flip" : "unavailable on the web"), ok=(native ? unsettled.count == 1 and unsettled.ids.join(",") == "sa-feedback-flip" : true), testId="sa-feedback-unsettled")

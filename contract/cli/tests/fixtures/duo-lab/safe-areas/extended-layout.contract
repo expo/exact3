@@ -1,0 +1,53 @@
+use Box, Chain, Rect, Readout, frameOf, ownerRaw, insetsSaid, near, topOf, pt from "./facts.contract"
+
+// The `extended-layout` screen (LLP 1123 C38, D4): which edges a route's view lies under its bars, UIKit's
+// `edgesForExtendedLayout` (`navigationExtendedLayout`), and whether it lies under opaque bars
+// (`navigationExtendsUnderOpaqueBars`). Under `all`, the default, the route's view runs under the navigation bar and the
+// tab bar and its safe area holds them; under `none` it runs between them and its safe area holds neither. Its content
+// root follows, so the text keeps the same place in the window either way. The bars here are translucent, so the
+// opaque setting moves nothing. The web has neither setting (D17).
+// Keep the bars above and below this example. On iOS 27.1 a vertical tab bar leaves only 34 points
+// of content when the controller stops extending under the bottom bar.
+
+fn entryFrame(c: Chain): option<Rect> = match c.entries { case some(list) => match list.at(0) { case some(e) => e.frame, case none => none }, case none => none }
+fn frameTop(o: option<Rect>): number = match o { case some(r) => r.y, case none => -1 }
+fn frameBottom(o: option<Rect>): number = match o { case some(r) => r.y + r.height, case none => -1 }
+
+component ExtendedLayoutScreen
+  props
+    routeKey: string
+  state edges = "all"
+  state opaque = false
+  // Where the text stood before the last choice, which the next layout should keep
+  state before = -1
+  action choose(value: string)
+    before = textTop
+    edges = value
+  action toggleOpaque
+    before = textTop
+    opaque = not opaque
+  resource chain = exactNativeChain("sa-extended-text") as shape Chain
+  resource text = exactGeometry("sa-extended-text", "window") as shape Box
+  derive raw = ownerRaw(chain)
+  derive native = match raw { case some(r) => true, case none => false }
+  derive view = entryFrame(chain)
+  derive textTop = match text.frame { case some(f) => f.y, case none => -1 }
+  view
+    column navigationKey=routeKey navigationVerticalBar="disabled" navigationExtendedLayout=edges navigationExtendsUnderOpaqueBars=(opaque ? "true" : "false") navigationScroll="sa-extended-scroll" position="absolute" inset=0 display="flex" flex-direction="column" testId="screen-sa-extended-layout"
+      header
+        text "Extended Layout" role="heading" aria-level=1
+      scroll id="sa-extended-scroll" flex=1 min-height=0 testId="sa-extended-scroll"
+        column padding=16 gap=4
+          row gap=8 flex-wrap="wrap"
+            button press=choose("all") buttonStyle=(edges == "all" ? "filled" : "bordered") aria-pressed=(edges == "all") testId="sa-extended-all"
+              text "All"
+            button press=choose("none") buttonStyle=(edges == "none" ? "filled" : "bordered") aria-pressed=(edges == "none") testId="sa-extended-none"
+              text "None"
+            button press=choose("top") buttonStyle=(edges == "top" ? "filled" : "bordered") aria-pressed=(edges == "top") testId="sa-extended-top"
+              text "Top"
+            button press=toggleOpaque buttonStyle=(opaque ? "filled" : "bordered") aria-pressed=opaque testId="sa-extended-opaque"
+              text "Under opaque bars"
+          text "The text below keeps its place in the window as the route's view moves between the bars." id="sa-extended-text" testId="sa-extended-text"
+          Readout(label="The route's view in the window: top and bottom", value=`${pt(frameTop(view))} ${pt(frameBottom(view))}`, expected=(native ? (edges == "none" ? "its top at the navigation bar's bottom" : "its top at the window's, under the bar") : "unavailable on the web"), ok=(native ? (edges == "none" ? frameTop(view) > 0 : near(frameTop(view), 0)) : true), testId="sa-extended-view")
+          Readout(label="UIKit's safe area for the route's view", value=insetsSaid(raw), expected=(native ? (edges == "none" ? "0 on the top, the view starting below the bar" : "the bar's or status bar's depth on the top") : ""), ok=(native ? (edges == "none" ? near(topOf(raw), 0) : topOf(raw) > 0) : true), testId="sa-extended-raw")
+          Readout(label="This text's top in the window", value=pt(textTop), expected=(before < 0 ? "" : `${pt(before)}, where it stood before the last choice`), ok=(before < 0 or near(textTop, before)), testId="sa-extended-text")

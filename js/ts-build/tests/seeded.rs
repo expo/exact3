@@ -7,9 +7,14 @@ use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
     admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, AdmitCounts,
-    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, FETCH_TOOLS_COMMAND, TOOLS_DIR_ENV,
+    BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
 };
-use std::time::Instant;
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt;
+use std::{cell::RefCell, env, fs, path::Path, process::Output, time::Instant};
 
 fn simple_sourcemap(sources: &[&str], line_source_indices: &[Option<usize>]) -> String {
     let mut mappings = String::new();
@@ -106,7 +111,9 @@ fn seeded_unmapped_code_between_dependency_lines_stays_strict() {
 #[test]
 fn seeded_malformed_source_map_refuses() {
     let valid = simple_sourcemap(&["app.ts"], &[Some(0)]);
-    for bad in ["!", "g", "A,", "AA", "ACAA", "AAAA;;!"] {
+    let line = "AA+/////HA"; // source line u32::MAX, zero-based
+    let col = "AAAggggggI"; // source column 2^32, zero-based
+    for bad in ["!", "g", "A,", "AA", "ACAA", "AAAA;;!", line, col] {
         let map = valid.replace("AAAA", bad);
         let err = admit_bundle_with_origins(
             "export const a = 1;\n",
@@ -247,20 +254,25 @@ fn seeded_authored_strings_cannot_spoof_origin_or_intl() {
 }
 
 #[test]
-fn seeded_tools_missing_refusal_names_fetch_command() {
+fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err.code(), "contract-ts-tools-missing");
     let msg = err.to_string();
     assert!(msg.contains(TOOLS_DIR_ENV), "{msg}");
-    assert!(msg.contains(FETCH_TOOLS_COMMAND), "{msg}");
+    assert!(msg.contains("bin/esbuild"), "{msg}");
+    assert!(!msg.contains("toolchain install"), "{msg}");
 
     // Seed with only bundler present (checker still missing) -> must still refuse.
     std::fs::create_dir_all(dir.path().join("bin")).unwrap();
-    std::fs::write(dir.path().join("bin").join("esbuild"), b"").unwrap();
+    let bundler = dir
+        .path()
+        .join("bin/esbuild")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::write(bundler, b"").unwrap();
     let err2 = Tools::resolve_in(dir.path()).unwrap_err();
     assert_eq!(err2.code(), "contract-ts-tools-missing");
-    assert!(err2.to_string().contains("tsc"), "{err2}");
+    assert!(err2.to_string().contains("lib/tsc or bin/tsc"), "{err2}");
 }
 
 fn assert_admit_cost_law(
@@ -412,14 +424,17 @@ fn seeded_public_env_refuses_reserved_bare_process_and_invalid_keys() {
     assert_eq!(serde_json::from_str::<String>(literal).unwrap(), value);
 }
 
+fn fixture_tools(dir: &Path) -> Tools {
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, name.repeat(4097)).unwrap();
+    }
+    Tools::resolve_in(dir).unwrap()
+}
+
 #[test]
 fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
-    #[cfg(unix)]
-    use std::os::unix::process::ExitStatusExt;
-    #[cfg(windows)]
-    use std::os::windows::process::ExitStatusExt;
-    use std::{cell::RefCell, fs, process::Output};
-
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.ts"),
@@ -427,15 +442,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
     )
     .unwrap();
     let tool_dir = tempfile::tempdir().unwrap();
-    for name in ["bin/esbuild", "lib/tsc"] {
-        let path = tool_dir
-            .path()
-            .join(name)
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fixture").unwrap();
-    }
-    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+    let tools = fixture_tools(tool_dir.path());
     let calls = RefCell::new(Vec::new());
     let runner = |command: &mut std::process::Command| {
         let args: Vec<_> = command
@@ -476,7 +483,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
             stderr: Vec::new(),
         })
     };
-    let req = BuildRequest {
+    let mut req = BuildRequest {
         app_dir: app.path(),
         entry_file: "app.ts",
         contract_dts: "export interface TypeScriptSources { mode(): string }",
@@ -494,6 +501,9 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
         .contains("typeof process === \"undefined\""));
     let parsed: BundleManifest = serde_json::from_str(&built.manifest_json).unwrap();
     assert_eq!(parsed, built.manifest);
+    let digest = |name: &str| format!("{:x}", Sha256::digest(name.repeat(4097)));
+    assert_eq!(parsed.tools.bundler.sha256, digest("bin/esbuild"));
+    assert_eq!(parsed.tools.checker.unwrap().sha256, digest("lib/tsc"));
     let mut legacy: serde_json::Value = serde_json::from_str(&built.manifest_json).unwrap();
     legacy.as_object_mut().unwrap().remove("defined_env");
     let legacy: BundleManifest = serde_json::from_value(legacy).unwrap();
@@ -512,15 +522,8 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
             skip_typecheck: true,
         },
     ] {
-        let built = build_with_output(
-            &tools,
-            &BuildRequest {
-                mode,
-                ..req.clone()
-            },
-            &runner,
-        )
-        .unwrap();
+        req.mode = mode;
+        let built = build_with_output(&tools, &req, &runner).unwrap();
         assert_eq!(built.manifest.defined_env, ["NODE_ENV"]);
     }
     let calls = calls.into_inner();
@@ -534,6 +537,7 @@ fn seeded_build_passes_define_args_and_preserves_typeof_process_undefined() {
         vec![development],
         vec![development],
     ]) {
+        assert!(args.iter().any(|arg| arg == "--sources-content=false"));
         assert_eq!(
             args.iter()
                 .filter(|arg| arg.starts_with("--define:"))
@@ -573,12 +577,6 @@ fn seeded_post_tree_shake_env_branch_admitted_while_bare_process_refused() {
 
 #[test]
 fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
-    #[cfg(unix)]
-    use std::os::unix::process::ExitStatusExt;
-    #[cfg(windows)]
-    use std::os::windows::process::ExitStatusExt;
-    use std::{cell::RefCell, fs, process::Output};
-
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.ts"),
@@ -598,15 +596,7 @@ fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
     .unwrap();
 
     let tool_dir = tempfile::tempdir().unwrap();
-    for name in ["bin/esbuild", "lib/tsc"] {
-        let path = tool_dir
-            .path()
-            .join(name)
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fixture").unwrap();
-    }
-    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+    let tools = fixture_tools(tool_dir.path());
     let seen_archive = RefCell::new(false);
     let runner = |command: &mut std::process::Command| {
         let args: Vec<_> = command

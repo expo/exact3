@@ -1,3 +1,4 @@
+import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -348,6 +349,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
+  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
     for (const kind of kinds) {
@@ -400,6 +403,13 @@ for (const mode of modes) {
     }
     expect(accepted).toBe(16);
   }, 120000);
+
+  test(`${mode} input rewrites carry the caret past visible changes only`, async () => {
+    const source = editorSource('input', true).replace('abcXYZdef', 'a\\u{d}\\nbcXYZdef');
+    await page(mode, source, async p => {
+      expect(rewriteFailures(await rewrite(p))).toEqual([]);
+    });
+  });
 
   test(`${mode} textarea rewrites preserve selection and defer writes during composition`, async () => {
     const rewritten = await page(mode, editorSource('textarea', true), async p => {
@@ -473,6 +483,37 @@ for (const mode of modes) {
 }
 
 for (const mode of modes) {
+  test(`${mode} keeps the focused editor across the 48-node cold patch threshold`, async () => {
+    for (const labels of [44, 45]) {
+      const source = `component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      if draft != "":
+        text draft testId="echo"
+      input id="entry" value=draft input=edit aria-label="Name"
+` + '      text "x"\n'.repeat(labels);
+      const product = await publish(mode, source);
+      expect(product.html.includes('let coldPatch=false')).toBe(mode === 'release' && labels === 45);
+      await page(mode, product, async p => {
+        await press(p, '#entry');
+        for (const [name, code, number, value] of [
+          ['a', 'KeyA', 65, 'a'], ['b', 'KeyB', 66, 'ab'],
+          ['Backspace', 'Backspace', 8, 'a'], ['Backspace', 'Backspace', 8, ''],
+        ]) {
+          await key(p, name, code, number);
+          expect(await p.evaluate(`(() => {
+            const field = document.getElementById('entry');
+            return [document.activeElement === field, field.value, field.selectionStart,
+              field.selectionEnd, document.querySelector('[data-testid=echo]')?.textContent ?? null];
+          })()`)).toEqual([true, value, value.length, value.length, value || null]);
+        }
+      });
+    }
+  }, 20000);
+
   test(`${mode} cold textarea is a native editor with its complete initial value`, async () => {
     const value = '\nfirst\n<&</textarea>\nlast';
     const source = app + column + `      textarea id="entry" aria-label="Draft" value=${JSON.stringify(value)}\n` +
@@ -662,13 +703,15 @@ async function commandWork(siblings, selection, seed = html => html) {
     if (command === 'blur') await key(p, 'Escape', 'Escape', 27);
     else await pointer(p, point, 'mouse');
     return p.evaluate(`({
+      initialVisits:globalThis.initialVisits,
       turns:commandMount.turnWork.turns, lookups, queries, native:focusCalls.length, ...focusWork,
       retained, ms:performance.now()-started
     })`);
   }, {seed:html => {
     if (command === 'focus') {
       const refresh = 'function refreshFocusTarget(node){';
-      html = replaceOnce(html, refresh, refresh + 'if(globalThis.focusWork)focusWork.refreshes++;');
+      html = replaceOnce(html, refresh, refresh +
+        'if(globalThis.focusWork)focusWork.refreshes++;else globalThis.initialVisits=(globalThis.initialVisits||0)+1;');
       for (const lookup of ['const row=rows.get(key);', 'const parent=rows.get(JSON.stringify(path));']) {
         html = replaceOnce(html, lookup, 'focusWork.rowLookups++;' + lookup);
       }
@@ -695,6 +738,7 @@ test('development focus and blur have bounded mount work at both retained sizes'
     const result = await commandWork(siblings, selection);
     expect(result.retained).toBe(siblings);
     expect(commandFailures(result, selection), JSON.stringify(result)).toEqual([]);
+    if (selection === 'input') expect(result.initialVisits).toBe(1);
     console.info('FOCUS_WORK=' + JSON.stringify({selection, ...result}));
   }
 });
