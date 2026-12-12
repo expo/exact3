@@ -75,6 +75,8 @@ macro_rules! admission {
             if metadata || !native { $(writeln!(out, "(\"node.{}\", Node(LayoutKind::{})),", NodeType::$node.name(), stringify!($kind)).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
             out.push_str("];\n");
+            writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
+                HIDDEN_TEXT_STYLE as u16, HIDDEN_TEXT_STYLE.name()).unwrap();
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
             if native {
                 $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*

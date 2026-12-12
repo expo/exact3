@@ -33,6 +33,7 @@ component App:
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),
+    ("hidden-text", "component App\n  view\n    text \"A\" font-size=16 visibility=\"hidden\"\n", " visibility=\"hidden\"", ""),
     ("binding", "component App\n  state a = 40\n  action resize\n    a = 50\n  view\n    button \"Size\" press=resize testId=\"apply\" width=a\n", "width=a", "width=40"),
     (
         "display-toggle",

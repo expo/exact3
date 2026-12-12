@@ -457,6 +457,7 @@ grow = [
   [4, "Exclude split collapse and late push completions from navigation changes (LLP 1172.007 E7)."],
   [16, "Share standalone collection selection with the iOS source check."],
   [4, "LLP 1263.002 D2. Reject partial-width keyboard notifications before computing shared bottom overlap."],
+  [1, "Use the CoreEngine hidden label rule for UIKit build selection."],
 ]
 
 [[piece]]
@@ -699,6 +700,7 @@ grow = [
   [2, "Admit zero-percent vertical padding and margins in eager list rows (LLP 1190)."],
   [217, "Select setRootFontSize for plans that use it and commit the app's preference with layout and inherited scene fonts."],
   [-11, "Lower keyboard overlap directly and remove the local edge rewrite in the Core linker."],
+  [95, "Measure hidden text leaves and exclude them from paint, input and accessibility."],
 ]
 
 [[piece]]

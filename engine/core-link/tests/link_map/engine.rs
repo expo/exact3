@@ -37,6 +37,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         ("adapter_named", None, false, true),
     ] {
         let map = product_in("exact-core-products", name, &[]);
+        assert_eq!(map.family(&["exact_core_plan", "visibility"]), 0, "{name}");
         let failed = styled.map_or(vec![], |styled| mismatches(&map, styled));
         assert!(failed.is_empty(), "{name}: {failed:?}");
         assert_eq!(

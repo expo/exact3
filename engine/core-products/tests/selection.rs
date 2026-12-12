@@ -2,8 +2,8 @@
 //! admission when omitted.
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
-    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, LISTS, MOUNTED_STYLE, PROPERTY_WORDS,
-    ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
+    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, HIDDEN_TEXT, LISTS, MOUNTED_STYLE,
+    PROPERTY_WORDS, ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
@@ -262,9 +262,11 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         exact_core_plan::CENTERED_CAPTION,
         "layout.button-text-direction"
     );
+    pair!("hidden-text", HIDDEN_TEXT, "style.visibility");
     assert_eq!(
         bits,
         u32::from(u8::MAX)
+            | HIDDEN_TEXT
             | ROOT_FONT
             | LISTS
             | TABS

@@ -63,6 +63,9 @@ fn a_host_presents_hello_and_can_refuse_its_frozen_revision() {
     assert_eq!(scene.row::<Text>(node).unwrap().1, "Hello world");
 }
 
+#[path = "contract/visibility.rs"]
+mod visibility;
+
 /// Twelve characters of 3 million points, a size inside the range of a font size: one
 /// line where the offer holds them, and twelve lines, 36 million points and past the
 /// solvers' range, where it holds one.
