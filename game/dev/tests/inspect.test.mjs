@@ -224,6 +224,9 @@ test('parseInspectArgs resolves defaults, scripts, explicit shots, and refuses m
     ['--input', 'missing.script'],
     ['--shot', 'bad/name:10'],
     ['--shot', 'onlyname'],
+    ['--report', '--shot', 'hero:1', '--shot', 'hero:45'],
+    ['--report', '--shot', 'hero:1', '--shot', 'Hero:45'],
+    ['--ticks', '1,01'],
   ]) {
     assert.throws(() => parseInspectArgs(bad, dir), err => err instanceof Refusal && /; fix: \S/.test(err.message), bad.join(' '));
   }
@@ -341,24 +344,32 @@ test('inspect --report fuses real held::json output on the same invocation and r
   const seenArgs = [];
   let staleExistedDuringRun = true;
   let printed;
-  const result = await inspect(game, ['--shot', 'hero:1', '--report', '--json', '--out', outDir], {
+  const workloads = [workload, { ...workload, draws: 3, direct_vertices: 6, indirect_draws: 0 }];
+  const images = [0, 32].map(shift => encodePng(makeRichRgba(16, 12, shift), 16, 12, { stored: true }));
+  const result = await inspect(game, ['--shot', 'hero:1', '--shot', 'moved:45', '--report', '--json', '--out', outDir], {
     buildBin: async () => '/fake/report-game',
     runShot: async (_exe, args) => {
+      const i = seenArgs.length;
       seenArgs.push(args);
-      staleExistedDuringRun = existsSync(finalReportPath);
+      if (!i) staleExistedDuringRun = existsSync(finalReportPath);
       const outPng = args[args.indexOf('--screenshot') + 1];
       const outJson = args[args.indexOf('--report') + 1];
-      assert.notEqual(outJson, finalReportPath, 'native invocation must write to a fresh run-unique temp path');
-      writeFileSync(outPng, encodePng(makeRichRgba(16, 12), 16, 12, { stored: true }));
-      writeFileSync(outJson, makeHeldJson({ tick: 1, hash: '0123456789abcdef', pixels: [16, 12] }));
+      assert.notEqual(outJson, join(outDir, ['hero', 'moved'][i] + '.report.json'));
+      writeFileSync(outPng, images[i]);
+      writeFileSync(outJson, makeHeldJson({ tick: [1, 45][i], render_workload: workloads[i] }));
       return { hash: '0123456789abcdef' };
     },
     print: line => { printed = line; },
   });
 
   assert.equal(staleExistedDuringRun, false, 'preexisting stale report must be removed before native run');
-  assert.equal(seenArgs.length, 1, 'screenshot and report must share one held native invocation');
-  assert(seenArgs[0].includes('--screenshot') && seenArgs[0].includes('--report') && seenArgs[0].includes('--hash'));
+  assert.equal(seenArgs.length, 2, 'one held invocation per shot');
+  for (const [i, args] of seenArgs.entries()) {
+    assert(args.includes('--screenshot') && args.includes('--report') && args.includes('--hash'));
+    const shot = result.shots[i];
+    assert.deepEqual(new Uint8Array(readFileSync(shot.png)), images[i]);
+    assert.deepEqual(JSON.parse(readFileSync(shot.look_report.path, 'utf8')).render_workload, workloads[i]);
+  }
   assert(existsSync(finalReportPath), 'verified report must be atomically promoted to <shot>.report.json');
   const shot = result.shots[0];
   assert.deepEqual(shot.metrics.warnings, []);
@@ -375,8 +386,9 @@ test('inspect --report fuses real held::json output on the same invocation and r
     producers: { solids: 1, sprites: 1 },
   });
   assert.match(formatReport(result, dir), /looks=1\/2/);
-  assert.deepEqual(JSON.parse(printed).shots[0].render_workload, workload);
-  assert.deepEqual(JSON.parse(readFileSync(result.reportPath, 'utf8')).shots[0].render_workload, workload);
+  for (const text of [printed, readFileSync(result.reportPath, 'utf8')]) {
+    assert.deepEqual(JSON.parse(text).shots.map(s => s.render_workload), workloads);
+  }
   assert.match(formatReport(result, dir), /render passes=3 draws=7 direct indices=90 nonindexed vertices=12 indirect draws=2 \(inputs unknown\)/);
 });
 

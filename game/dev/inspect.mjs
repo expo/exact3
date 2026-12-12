@@ -264,6 +264,14 @@ export function parseInspectArgs(argv, gameDir) {
     }
   }
 
+  const names = new Set();
+  for (const { name } of shots) {
+    const key = name.toLowerCase();
+    if (names.has(key)) {
+      throw new Refusal(`shot ${name} would overwrite another shot`, 'use distinct shot names even when ignoring case, or list each tick once');
+    }
+    names.add(key);
+  }
   return { shots, size, scale, out: out ?? join(gameDir, 'target', 'inspect'), bin, json, report };
 }
 
