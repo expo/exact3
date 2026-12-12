@@ -197,6 +197,14 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Absolute SVG dimensions determine the natural ratio before the viewBox
+/// (SVG 2 §8.12). A degenerate pair cannot supply a ratio.
+fn svg_ratio(size: Option<[f32; 2]>, view_box: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    size.filter(|&[w, h]| w > 0. && h > 0.)
+        .map(|[w, h]| (f64::from(w), f64::from(h)))
+        .or(view_box)
+}
+
 /// Extract natural size/ratio from an SVG document (root `<svg ...>` tag).
 fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "svg encoding".to_owned())?;
@@ -233,10 +241,7 @@ fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>
         (Some((w, false)), Some((h, false))) => Some([w, h]),
         _ => None,
     };
-    let ratio = vb.or_else(|| {
-        size.and_then(|[w, h]| (w > 0. && h > 0.).then_some((f64::from(w), f64::from(h))))
-    });
-    Ok((size, ratio))
+    Ok((size, svg_ratio(size, vb)))
 }
 
 fn resolve_img_data(
@@ -429,9 +434,7 @@ pub fn resolve_replaced(
             // - An SVG with no viewBox and no px dimensions has default object size 300x150 and no intrinsic ratio.
             let (size, has_natural_size, ratio) = match (attr_w, attr_h, vb) {
                 (Some((w, false)), Some((h, false)), _) => {
-                    let r =
-                        vb.or_else(|| (w > 0. && h > 0.).then_some((f64::from(w), f64::from(h))));
-                    ([w, h], true, r)
+                    ([w, h], true, svg_ratio(Some([w, h]), vb))
                 }
                 (Some((w, false)), None, Some((vw, vh))) => {
                     ([w, (f64::from(w) * vh / vw) as f32], true, Some((vw, vh)))

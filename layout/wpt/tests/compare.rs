@@ -60,6 +60,18 @@ pub struct Checks {
     by_element: Vec<(usize, Vec<Assertion>)>,
 }
 
+/// A vertical translation of a body child can change its snapped client
+/// height. Descendants snap both axes relative to their own parent.
+pub fn only_local_client_sizes(doc: &Document<'_>, body: usize) -> bool {
+    doc.elements.iter().enumerate().all(|(i, node)| {
+        ATTRIBUTES.iter().all(|&(name, metric)| {
+            !node.attrs.contains_key(name)
+                || (i > body && matches!(metric, Metric::Client(0)))
+                || (i > body && node.parent != Some(body) && matches!(metric, Metric::Client(1)))
+        })
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Difference {
     pub element: String,

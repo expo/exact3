@@ -16,6 +16,8 @@ use crate::{
 use exact_layout::*;
 use std::{collections::BTreeMap, rc::Rc};
 
+mod replaced_flow;
+
 #[derive(Clone, Copy)]
 struct FontStyle {
     ahem: bool,
@@ -48,6 +50,7 @@ impl Default for FontStyle {
 struct Resolved {
     css: String,
     reading: String,
+    unstyled: bool,
     font: FontStyle,
     display: Display,
     writing: Writing,
@@ -110,6 +113,7 @@ fn compute(
             styles.push(Resolved {
                 css: String::new(),
                 reading: String::new(),
+                unstyled: false,
                 font: parent.map_or(FontStyle::default(), |p| p.font),
                 display: Display::None,
                 writing: parent.map_or(Writing::default(), |p| p.writing),
@@ -717,6 +721,7 @@ fn compute(
         styles.push(Resolved {
             css,
             reading,
+            unstyled: rules.is_empty(),
             font,
             display,
             writing,
@@ -1313,6 +1318,12 @@ impl Build<'_, '_, '_> {
         let rendered_children = children
             .iter()
             .any(|child| matches!(child, Child::Element(_)));
+        let independent_lines = !verified_font
+            && node.name == "body"
+            && children
+                .iter()
+                .any(|child| matches!(child, Child::Text(t) if !css_whitespace(t)))
+            && self.independent_replaced_sizes(index);
         for (child_index, child) in children.iter().enumerate() {
             match child {
                 Child::Element(id)
@@ -1348,7 +1359,8 @@ impl Build<'_, '_, '_> {
                                             || (cs.font.ready(self.doc) && atomic(cs.display))))
                             }
                         });
-                    if body_atomic_gap
+                    if independent_lines
+                        || body_atomic_gap
                         || (atomic(style.display) && css_whitespace(text))
                         || (collapsible
                             && style.display != Display::Inline
