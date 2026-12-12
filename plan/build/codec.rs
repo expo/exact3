@@ -388,13 +388,16 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
                 }
             }
         }
-        // Validation frames each body separately. A body starting inside an
-        // operand can read a string that the pooled scan did not see.
-        self.each_code(&mut |c| {
-            if c.len != 0 && starts.get(c.offset as usize) != Some(&true) {
-                whole = false;
-            }
-        });
+        // Table-only comparisons omit the code pool but retain body offsets.
+        if !self.code.is_empty() {
+            // A separately validated body can start inside an operand and
+            // read a string that the pooled scan did not see.
+            self.each_code(&mut |c| {
+                if c.len != 0 && starts.get(c.offset as usize) != Some(&true) {
+                    whole = false;
+                }
+            });
+        }
 "#,
     );
     let _ = writeln!(
