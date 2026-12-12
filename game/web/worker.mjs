@@ -88,6 +88,7 @@ const reconcile = BRIDGE && (() => {
   invoke('bridge_holding'); const world = decode(output(), { seq: input }), saved = new Set();
   if (inputCount) postMessage(record('inputTaken', { through: inputThrough.id })); inputCount = inputBytes = 0; inputThrough.at = 0n;
   for (const event of world) { const kind = event.kind; if (event.player === 0) { if (kind.name === 'Pressed') saved.add(kind[0]); if (kind.name === 'Released') saved.delete(kind[0]); } if (kind.name === 'Message') { inputCount++; inputBytes += kind[0].payload.length; inputThrough.at = event.at > inputThrough.at ? event.at : inputThrough.at; } }
+  if (GAMEPAD) return;
   for (const name of new Set([...saved, ...levels])) if (saved.has(name) !== levels.has(name)) { put(encode({ at: wasm.next_tick(pointer), player: 0, kind: { name: levels.has(name) ? 'Pressed' : 'Released', 0: name } }, input)); invoke('input'); }
 });
 let lastNow, pacedNow = 0, locked;

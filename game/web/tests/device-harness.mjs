@@ -46,11 +46,13 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
  * A device page's host (or with `devices` false a keys page's), built as `game/web/pages.mjs` builds one, with `mutate` applied to its source (a seed). The worker
  * boundary checks that posted messages can be cloned. Cases can connect the compiled worker or use a reply double.
  */
-export async function devicePage({ pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true } = {}) {
+export async function devicePage({ pointerLock = false, wheel = true, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, browser = {} } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
-  pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, startText: '{}' } : { name: 'keys', startText: '{}' });
-  const win = target(), doc = target({ hidden: false, querySelector: () => null }), sent = [];
+  pageSeams(built, devices ? { name: 'devices', devices, pointerLock, wheel, gamepad, startText: '{}' } : { name: 'keys', startText: '{}' });
+  const win = target(browser), doc = target({ hidden: false, querySelector: () => null }), sent = [], errors = [];
   const canvas = element('canvas');
+  doc.activeElement = canvas;
+  doc.hasFocus = () => !!doc.activeElement;
   Object.assign(canvas, { focus() {}, setPointerCapture() {}, dataset: {}, getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 600 }), transferControlToOffscreen: () => ({}) });
   let pauses = 0, grants = 0, worker, reason;
   canvas.requestPointerLock = () => { grants++; doc.pointerLockElement = canvas; doc.dispatch('pointerlockchange'); };
@@ -65,13 +67,13 @@ export async function devicePage({ pointerLock = false, wheel = true, bridge = f
     }
     terminate() { this.terminated = true; }
   }
-  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance, actions: ['act'],
+  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance: browser.performance ?? performance, actions: ['act'],
     record: (type, data) => ({ type, ...data }), console: { error() {} }, ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target() };
   const open = compile(mutate(built['./host.mjs']), env, 'open');
-  const game = await open(canvas, { held, onError() {}, ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
+  const game = await open(canvas, { held, onError: error => errors.push(error), ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
   await turns();
   const events = () => sent.filter(m => m.type === 'device').map(({event:{world: _, ...event}}) => event);
-  return { game, canvas, win, doc, worker, reason: () => reason, sent, events, pauses: () => pauses, grants: () => grants, clear: () => { sent.length = 0; } };
+  return { game, canvas, win, doc, worker, reason: () => reason, sent, errors, events, pauses: () => pauses, grants: () => grants, clear: () => { sent.length = 0; } };
 }
 
 // A pointer's event: `button` is the one that changed (none for a move, which a chord's change still is), `buttons` what it holds.

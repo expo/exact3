@@ -86,7 +86,6 @@ impl HostedWorld {
         #[cfg(all(debug_assertions, feature = "dev-observer"))]
         self.dev.restored(queue.occupancy().entries);
         self.queue = queue;
-        self.joined_pads.clear();
         self.pending_haptics.clear();
         self.focused = focused;
         self.least_origin = origin;

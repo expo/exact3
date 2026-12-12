@@ -853,7 +853,7 @@ describe('delivery JavaScript bundling and minification', () => {
       'package.json',
       'game/web/build.mjs', 'game/web/bun-pin.mjs', 'game/web/bundler-pin.mjs', 'game/web/store.mjs', 'game/web/plain.mjs',
       'game/web/build-ledger.mjs', 'game/web/development-scan.mjs',
-      'game/web/pages.mjs', 'game/web/device-seams.mjs',
+      'game/web/pages.mjs', 'game/web/device-seams.mjs', 'game/web/gamepad.mjs',
       'game/dev/place.mjs',
       'game/web/head.mjs',
       'game/post/tests/linked.mjs',

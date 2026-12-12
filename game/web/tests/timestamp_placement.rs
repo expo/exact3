@@ -293,17 +293,24 @@ fn recoverable_refusal_requeues_remaining_queued_device_events_in_live_and_flush
         "KeyL release after refusal was dropped, leaving key stuck held"
     );
 
-    // 2. flush_queued path (via advance): non-finite motion followed by Focus(false) must preserve Focus(false).
+    // A refused flush leaves focus loss and the subsequent page press queued in order.
     s.stamp(105.0);
     assert_eq!(devices::motion(&mut s, [f64::INFINITY, 0.0]), 0);
     s.stamp(106.0);
     assert_eq!(devices::focus(&mut s, false), 0);
+    s.stamp(107.0);
+    s.bytes = b"post".to_vec();
+    assert_eq!(devices::action(&mut s, true), 0);
     assert_eq!(
         s.advance(1),
         1,
         "flush_queued must refuse non-finite motion"
     );
+    let post = exact_game_session::Held::Action("post".into());
+    assert!(!s.shared().held().contains(&post));
     assert_eq!(s.advance(1), 0, "remaining Focus(false) must flush cleanly");
+    assert!(s.shared().held().contains(&post));
+    assert_eq!(log_of(&s).last().unwrap().1, "post");
     // Because Focus(false) released held KeyL, pressing KeyL again emits a new "late" edge.
     s.bytes = b"KeyL".to_vec();
     assert_eq!(devices::key(&mut s, true), 0);

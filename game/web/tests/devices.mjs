@@ -6,6 +6,7 @@
 // The session's methods that read them are named here because a method's path is
 // its type's, not its module's.
 import assert from 'node:assert/strict';
+import { PAD_EXPORTS } from '../device-seams.mjs';
 
 // A rule reads the path a function is defined at, which opens its demangled name. A
 // library function instantiated for a type or a closure of the rules (a drop of an
@@ -16,7 +17,7 @@ export const DEVICE_RULES = [
   /^<?exact_game_session::devices::/,
   // A value of theirs that a page drops is theirs too.
   /^core::ptr::drop_(?:glue|in_place)::<exact_game_(?:input|session::devices)::/,
-  /^<exact_game_session::Session(?:<.*>)?>::(?:devices(?:_with_wheel)?|device(?:_epoch|_bindings)?|rebind(?:_with|_seeded_refusal)?|held|resume|binding_visits|rules(?:_ref)?|stamp|admit|pointer|wants_pointer|wheel_(?:pixels|scaled)|travel|control|ray|settings_bindings)(?:::|$)/,
+  /^<exact_game_session::Session(?:<.*>)?>::(?:devices(?:_with_wheel)?|device(?:_epoch|_bindings)?|rebind(?:_with|_seeded_refusal)?|held|host_pad|resume(?:_controls|_physical)?|binding_visits|rules(?:_ref)?|stamp|admit(?:_controls)?|pointer|wants_pointer|wheel_(?:pixels|scaled)|travel|control|ray|settings_bindings)(?:::|$)/,
 ];
 
 /** Refuses a page whose wasm links any of the device rules. */
@@ -56,4 +57,6 @@ export function assertDeviceExports(game, exports) {
   const found = DEVICE_EXPORTS.filter(name => exports.includes(name));
   if (game.devices) assert.deepEqual(found, DEVICE_EXPORTS, `${game.name} plays by its bindings and its wasm exports ${found.length ? found.join(', ') : 'none'} of ${DEVICE_EXPORTS.join(', ')}; fix: add exact_game_web::export_devices!(<the game's bindings>) beside exact_game_web::export!`);
   else assert.deepEqual(found, [], `${game.name} exports ${found.join(', ')} and its description does not say it plays by its bindings; fix: write devices: true in its page.mjs, or remove exact_game_web::export_devices!`);
+  const pads = PAD_EXPORTS.filter(name => exports.includes(name));
+  assert.deepEqual(pads, game.gamepad ? PAD_EXPORTS : [], `${game.name} must pair gamepad: true with exact_game_web::export_gamepad!()`);
 }

@@ -433,6 +433,7 @@ grow = [
   [210, "Add macOS debug_info/snapshot_capture archive flags, exact_world_set_focus and --cfg exact_world_snapshot FFI + audit exports, product-gated Host::Appkit snapshot & host-command C ABI exports, multi-layer/inset BoxShadowHost decoding, and pure admit_ios_plan helper (LLP 1258.000-1258.003)."],
   [545, "Add opt-in Apple app-owned native view host (apple/native-views/NativeViewHost.swift, apple/tool/src/build/native_views.rs), Links.swift hooks, modules/apple/*.swift discovery/admission, Table::NativeViewData snapshot text lookup, and P9 zero-symbol verification (LLP 1024), reconciling #415 Apple TextStyle/Typography lines."],
   [5, "Call a launch-observation foreground hook from the only sceneWillEnterForeground, with an empty Links.swift stub when launch marks are off, so launch-mark builds compile."],
+  [-25, "Use the standard control table for rendered world gamepads (LLP 1226.002 D3)."],
   [10, "Hide and show the UIKit tab bar after a navigation stack that no tab slot held moves into a tab, which an unfolded iPhone Duo needs to show the bar."],
   [6, "Track synthesized UIAccessibilityElement containers in containerAccess so reused elements clear stale accessibilityElements and automationElements, update accessibility probe stubs, and align Simulator::boot first-boot bootstatus deadline to 240s."],
   [24, "Embed Simulator Keychain entitlements when linking app-owned Swift native views without an origin.account product."],
@@ -1149,6 +1150,8 @@ grow = [
     [123, "Glass Hall lighting, held image comparisons and stable edges for the pool and window grid (LLP 1232.007 D3)."],
     [191, "Glass Hall surface separation, facial features and reflected daylight (LLP 1232.007 D3)."],
     [324, "Glass Hall live material editing, reference views and held visual comparisons (LLP 1232.007 D3)."],
+    [3, "Enable the four optional page exports and polling for Grey box (LLP 1226.002 D3)."],
+    [4, "Emit the gamepad snapshot descriptor from its Rust record in the Grey box page schema (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1221,6 +1224,12 @@ ceiling = 5164
 grow = [
   [6, "Clear stale resume and probe_fork state on Session::load and forward self.capabilities in adopt_staged."],
   [164, "Run the elapsed-level timer through capped frames, suspension, restore and replay."],
+  [9, "Share the conversion from standard stick directions to game axes across three hosts (LLP 1226.002 D3)."],
+  [13, "Use session connections for host samples that arrive without a join (LLP 1226.002 D3)."],
+  [9, "Reconcile a live sample against saved actions without pressing an action twice (LLP 1226.002 D3)."],
+  [14, "Keep releases after a refused physical press on load (LLP 1226.002 D3)."],
+  [2, "Resume controls from the supplied vector and reuse the session output buffer for each sample (LLP 1226.002 D3)."],
+  [11, "Collect saved and held inputs in one buffer and share release handling on disconnect and rebind (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1256,6 +1265,17 @@ grow = [
     [21, "Support page-controlled backing-store render scale (maxPixelRatio, renderScale, and serialized live handle.renderScale committing only after worker ack) in game/web/host.mjs, update build.mjs ceilings and resize seed, and add W1 seeded tests."],
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
+    [-14, "Read gamepad controls from the shared table and refuse invalid samples (LLP 1226.002 D3)."],
+    [-2, "Share host gamepad admission and retain pending releases on refused loads (LLP 1226.002 D3)."],
+    [-4, "Embed the controller poller and restore physical levels only on opted-in pages (LLP 1226.002 D3)."],
+    [15, "Resume connected controllers and their button masks together before restoring stick levels (LLP 1226.002 D3)."],
+    [-8, "Share input decoding and resume keys, buttons and page actions together with gamepads (LLP 1226.002 D3)."],
+    [1, "Import the generated gamepad shape only on opted-in pages (LLP 1226.002 D3)."],
+    [-1, "Reconcile standard controllers by occupied browser slot (LLP 1226.002 D3)."],
+    [1, "Order controller samples and delayed releases on the live page clock (LLP 1226.002 D3)."],
+    [-3, "Share the timestamp-ordered input iterator and clear pending input only after a successful load (LLP 1226.002 D3)."],
+    [-7, "Queue each device operation with its captured controls without storing a second function pointer (LLP 1226.002 D3)."],
+    [5, "Append keys and actions to the same held-control buffer as mouse and gamepad buttons (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1269,6 +1289,7 @@ grow = [
     [16, "LLP 1227 D1: opt-in HostedWorld audio_output handle and lifecycle pause-bit propagation"],
     [65, "LLP 1239 D3: opt-in FrameOverlay hook and continuous-frame demand on HostedWorld for compute/indirect/painter composition"],
     [15, "LLP 1244 D1: forward optional session-owned OsTextBridge from HostedWorld into FrameOverlay."],
+    [-36, "Remove the second set of gamepad connections from the native host (LLP 1226.002 D3)."],
 ]
 
 [[piece]]
@@ -1327,6 +1348,7 @@ grow = [
   [37, "LLP 1232.001 D2: replace hardcoded Vulkan capability constant with select_capabilities(supported) runtime negotiation in game/android."],
   [2, "LLP 1239 D1: admit optional Capabilities::INDIRECT_FIRST_INSTANCE in game/android/src/vulkan.rs select_capabilities."],
   [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
+  [-30, "Decode gamepad indices into typed controls at the Android input boundary (LLP 1226.002 D3)."],
 ]
 
 [[piece]]

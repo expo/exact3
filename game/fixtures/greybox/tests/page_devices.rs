@@ -69,6 +69,167 @@ fn the_pages_keys_reach_the_world_as_the_windows_do() {
     assert_eq!(page_hash, window.hash().unwrap());
 }
 
+#[test]
+fn standard_pad_up_and_east_reach_the_beacon_like_w_and_e() {
+    let mut keyboard = page();
+    assert_eq!(walk(&mut keyboard, "KeyE"), Some(90));
+    let mut pad = page();
+    assert_eq!(devices::pad_join(&mut pad, 3), 0);
+    assert_eq!(devices::pad_axis(&mut pad, 3, 1, -1.0), 0);
+    run(&mut pad, 90);
+    assert_eq!(devices::pad_axis(&mut pad, 3, 1, 0.0), 0);
+    assert_eq!(devices::pad_button(&mut pad, 3, 1, true), 0);
+    run(&mut pad, 1);
+    assert_eq!(devices::pad_leave(&mut pad, 3), 0);
+    run(&mut pad, 1);
+    assert_eq!(lit(&mut pad), Some(90));
+    assert_eq!(
+        pad.shared().hash().unwrap(),
+        keyboard.shared().hash().unwrap()
+    );
+}
+
+fn resume(game: &mut exact_game_web::Session, using_key: bool) -> u32 {
+    let keys = if using_key {
+        vec![String::from("KeyE")]
+    } else {
+        vec![]
+    };
+    let mask = if using_key { 0 } else { 1 << 1 };
+    game.bytes = data::encode(&devices::Physical {
+        keys,
+        pads: vec![[3, mask]],
+        ..Default::default()
+    });
+    devices::pad_resume(game)
+}
+
+#[test]
+fn a_live_east_button_or_e_absent_from_the_save_still_lights_the_beacon() {
+    let mut game = page();
+    assert_eq!(key(&mut game, "KeyW", true), 0);
+    run(&mut game, 90);
+    assert_eq!(key(&mut game, "KeyW", false), 0);
+    assert_eq!(game.save(), 0);
+    let save = game.output.clone();
+    for using_key in [false, true] {
+        game.bytes = save.clone();
+        assert_eq!(game.load(), 0);
+        assert_eq!(resume(&mut game, using_key), 0, "{}", game.message);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), Some(90));
+    }
+}
+
+#[test]
+fn a_held_east_button_or_a_switch_to_e_does_not_light_the_beacon_again_on_load() {
+    let mut game = page();
+    assert_eq!(devices::pad_join(&mut game, 3), 0);
+    assert_eq!(devices::pad_button(&mut game, 3, 1, true), 0);
+    assert_eq!(devices::pad_axis(&mut game, 3, 1, -1.0), 0);
+    run(&mut game, 90);
+    assert_eq!(devices::pad_axis(&mut game, 3, 1, 0.0), 0);
+    assert_eq!(game.save(), 0);
+    let save = game.output.clone();
+    run(&mut game, 1);
+    assert_eq!(lit(&mut game), None);
+    let uninterrupted = game.shared().hash().unwrap();
+    for using_key in [false, true] {
+        game.bytes = save.clone();
+        assert_eq!(game.load(), 0);
+        assert_eq!(resume(&mut game, using_key), 0, "{}", game.message);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), None);
+        assert_eq!(game.shared().hash().unwrap(), uninterrupted);
+        if using_key {
+            assert_eq!(key(&mut game, "KeyE", false), 0);
+        } else {
+            assert_eq!(devices::pad_button(&mut game, 3, 1, false), 0);
+        }
+        assert_eq!(devices::pad_button(&mut game, 3, 1, true), 0);
+        run(&mut game, 1);
+        assert_eq!(lit(&mut game), Some(91));
+    }
+}
+
+#[test]
+fn a_refused_east_press_on_load_still_releases_every_saved_action() {
+    let mut game = settled();
+    for i in 0..exact_game_core::PlayerInput::MAX_ACTIONS {
+        control(&mut game, &format!("z{i}"), true);
+    }
+    run(&mut game, 1);
+    assert_eq!(game.save(), 0);
+    game.bytes = game.output.clone();
+    assert_eq!(game.load(), 0);
+    assert_eq!(resume(&mut game, false), 1);
+    assert!(game.message.contains("act"), "{}", game.message);
+    run(&mut game, 1);
+    assert!(game.shared().read(|sim| sim.holding().is_empty()).unwrap());
+    assert_eq!(game.shared().held().len(), 2, "bindings and pad only");
+}
+
+#[test]
+fn loading_between_a_pad_change_and_its_frame_keeps_the_physical_pad_usable() {
+    let mut game = page();
+    assert_eq!(game.save(), 0);
+    let initial = game.output.clone();
+    game.stamp(1.0);
+    assert_eq!(devices::pad_join(&mut game, 7), 0);
+    game.bytes = initial.clone();
+    assert_eq!(game.load(), 0);
+    // The worker reapplies the held stick before the first loaded tick.
+    assert_eq!(
+        devices::pad_axis(&mut game, 7, 1, -1.0),
+        0,
+        "{}",
+        game.message
+    );
+    run(&mut game, 90);
+    assert_eq!(devices::pad_button(&mut game, 7, 1, true), 0);
+    run(&mut game, 1);
+    assert_eq!(lit(&mut game), Some(90));
+    game.stamp(2.0);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    game.bytes = initial;
+    assert_eq!(game.load(), 0);
+    assert_eq!(devices::pad_join(&mut game, 7), 0, "{}", game.message);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    assert_eq!(game.shared().held().len(), 1, "only the bindings");
+}
+
+#[test]
+fn a_refused_load_does_not_swallow_a_pending_pad_release() {
+    let mut game = page();
+    assert_eq!(devices::pad_join(&mut game, 7), 0);
+    assert_eq!(devices::pad_button(&mut game, 7, 0, true), 0);
+    run(&mut game, 1);
+    game.stamp(1.0);
+    assert_eq!(devices::pad_leave(&mut game, 7), 0);
+    game.bytes.clear();
+    assert_ne!(game.load(), 0);
+    run(&mut game, 1);
+    assert_eq!(game.shared().held().len(), 1, "only the bindings");
+}
+
+#[test]
+fn invalid_standard_controls_cannot_alias_a_button_or_trigger() {
+    let mut game = page();
+    assert_eq!(devices::pad_join(&mut game, 0), 0);
+    for code in [
+        devices::pad_button(&mut game, 0, 17, true),
+        devices::pad_axis(&mut game, 0, 6, 1.0),
+        devices::pad_axis(&mut game, 0, 0, f32::NAN),
+    ] {
+        assert_ne!(code, 0);
+    }
+    assert_eq!(
+        game.shared().held().len(),
+        2,
+        "only the bindings and connection"
+    );
+}
+
 /// Rows that bind act to F alone, and the walk and jump as they were.
 const REBOUND: &str =
     "act KeyF\njump Space\nmove KeyW KeyS KeyA KeyD\nmove ArrowUp ArrowDown ArrowLeft ArrowRight\nlook KeyI KeyK KeyJ KeyL\nlook PointerMotion";
