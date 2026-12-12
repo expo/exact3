@@ -67,6 +67,46 @@ fn each_keeps_handles_and_disambiguates_repeated_keys() {
     assert_eq!(repeated.get(0), order.get(0));
     assert_ne!(repeated.get(0), repeated.get(1));
 }
+
+#[test]
+fn zero_list_padding_checks_every_eager_alternative() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state on = true
+  view:
+    row:
+      list listStyle="none" width=120 height=48 {attrs}:
+        for i in range(4) key=i:
+          view height=24
+"#
+        )
+    };
+    for attrs in [
+        r#"padding-left="1%""#,
+        r#"padding-left="calc(-1% + 2px)""#,
+        r#"padding-right=(on ? "0%" : "1%")"#,
+        "padding-left=(on ? 0 : 4) + 1",
+        r#"virtualized=true padding-left="0%""#,
+        r#"flex-basis="10%""#,
+        r#"border-top-left-radius="10%""#,
+    ] {
+        let plan = contract::compile(&source(attrs)).unwrap();
+        let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing;
+        assert_eq!(
+            gaps.get("list.percentage-box"),
+            Some(&1),
+            "{attrs}: {gaps:?}"
+        );
+    }
+    let plan = compile(&source(
+        r#"padding-left=(on ? "0%" : "4px") padding-right="0%""#,
+    ));
+    exact_core_link::emit(&plan).unwrap();
+}
+
 #[test]
 fn scroll_contains_the_retained_keyed_rows() {
     let p = compile(&EACH.replace("    view\n", "    scroll height=100\n"));

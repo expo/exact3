@@ -388,6 +388,7 @@ pub(super) fn launch_hooks(
         };
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
         let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
+        out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
         out += if origin_observation {
             "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n"
         } else {

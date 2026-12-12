@@ -189,6 +189,14 @@ pub(super) fn finite_lower(
                 u
             };
             visit(&unfolded, dimension, path, cx, map)
+        } else if cx.scope.swatch {
+            *cx.traps = true;
+            let name =
+                crate::projection::styles::css_name(exact_kernel_style::StyleId::BackgroundColor);
+            Ok(format!(
+                "((v)=>{{if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';'}})({})",
+                value.js
+            ))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }
