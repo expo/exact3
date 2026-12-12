@@ -1,6 +1,68 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { webPublisher } from './support/browser.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+
+test('an image-only page renders one error for a missing image after a live mount', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-images-'));
+  const site = join(app, 'site');
+  let server, page, browser;
+  try {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    writeFileSync(join(app, 'app.ts'), 'export function load() { return "Show" }');
+    writeFileSync(join(app, 'app.contract'), `component App:
+  resource label = load() as shape string
+  state shown = false
+  state errors = ""
+  action show:
+    shown = true
+  action failed(message: string):
+    errors = errors + message + ";"
+  view:
+    column:
+      button press=show:
+        text label
+      if shown:
+        image "/ok.svg" alt="Present" error=failed
+        image "/missing.png" alt="Missing" error=failed
+      text errors testId="errors"
+`);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
+    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === '/ok.svg') return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+          { headers: { 'content-type': 'image/svg+xml' } });
+        if (path === '/') return new Response(Bun.file(join(site, 'index.html')));
+        if (path.startsWith('/assets/')) return new Response(Bun.file(join(site, path)));
+        return new Response(null, { status: 404 });
+      },
+    });
+    browser = await suiteBrowser();
+    page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.evaluate(() => {
+      window.results = [];
+      for (const type of ['load', 'error']) document.addEventListener(type, e => {
+        if (e.target instanceof HTMLImageElement) window.results.push([e.target.alt, type]);
+      }, true);
+    });
+    await page.getByRole('button', { name: 'Show' }).click();
+    await page.waitForFunction(() => window.results.length >= 2);
+    expect(await page.evaluate(() => window.results.sort())).toEqual([['Missing', 'error'], ['Present', 'load']]);
+    expect(await page.getByTestId('errors').textContent()).toBe('error;');
+    expect(readFileSync(join(site, 'index.html'), 'utf8')).not.toContain('mediaErrorCode');
+  } finally {
+    await page?.context().close();
+    await browser?.close();
+    server?.stop(true);
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 30000);
 
 const publications = process.env.EXACT_APP_DATA_PRODUCT;
 for (const mode of ['release', 'development']) {

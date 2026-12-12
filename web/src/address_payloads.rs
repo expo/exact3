@@ -185,6 +185,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Checked
                 | Carried::Number
                 | Carried::Key
+                | Carried::Wheel
                 | Carried::Hover
                 | Carried::Intersection
                 | Carried::Location
@@ -196,6 +197,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::ReorderDrop
                 | Carried::MediaTime
                 | Carried::MediaDuration
+                | Carried::ImageError
                 | Carried::MediaError
                 | Carried::MediaFullscreen
                 | Carried::Message => {}

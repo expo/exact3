@@ -747,3 +747,17 @@ fn worlds_with_gestures_preserve_world_cfg_and_canvas_link_guard() {
         "non-canvas build must not carry exact_snapshot_admits_canvas"
     );
 }
+
+#[test]
+fn unchanged_core_links_keep_cargos_input_timestamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let generate = |source| core_links(dir.path(), source).unwrap();
+    let path = generate("first");
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    file.set_modified(stamp).unwrap();
+    generate("first");
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp);
+    generate("other");
+    assert_eq!(fs::read_to_string(path).unwrap(), "other");
+}

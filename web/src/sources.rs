@@ -1,6 +1,7 @@
 //! Source row kinds and their wire forms. Expressions already lower lists and
 //! records; decoding adds JSON shape validation and declared-field projection.
 use super::{quote, transactional, Checked};
+use crate::active::events::replace_once;
 use crate::plan::Plan;
 use exact_plan::{TypeKind, TypesId};
 
@@ -225,7 +226,7 @@ fn spent(
         format!("if(!retry){{scan(true);schedule();{clock}release();}}verdict='Accepted';")
     };
     if recovery {
-        runtime = crate::active::events::replace_once(
+        runtime = replace_once(
             &runtime,
             "function turn(body){",
             "function turn(body,retry){",
@@ -256,12 +257,7 @@ fn spent(
             },
         ),
     ] {
-        if runtime.matches(from).count() != 1 {
-            return Err(format!(
-                "source runtime hook must match exactly once: {from}"
-            ));
-        }
-        runtime = runtime.replace(from, to);
+        runtime = replace_once(&runtime, from, to)?;
     }
     // The failed mark is the starting state for the recovery turn.
     runtime.push_str(if reuse { APPLY_FAILURE } else { MARK_FAILURE });
@@ -332,6 +328,22 @@ fn spent(
 
 pub(crate) const GATES_END: &str = "/*resource.gates.end*/";
 
+fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
+    let once = |hook: &str| {
+        let mut found = runtime.match_indices(hook);
+        match (found.next(), found.next()) {
+            (Some((at, _)), None) => Ok(at),
+            _ => Err(format!("source hook must match exactly once: {hook}")),
+        }
+    };
+    let (start, end) = (once(from)?, once(to)?);
+    if start >= end {
+        return Err(format!("expected {from} before {to}"));
+    }
+    runtime.replace_range(start..end, body);
+    Ok(())
+}
+
 pub(crate) fn wire(
     plan: &Plan,
     mut runtime: String,
@@ -341,21 +353,24 @@ pub(crate) fn wire(
 ) -> Checked<String> {
     if keyed(plan) {
         let head = "function gates(){";
-        for hook in [head, GATES_END] {
-            if runtime.matches(hook).count() != 1 {
-                return Err(format!(
-                    "keyed resource hook must match exactly once: {hook}"
-                ));
-            }
+        if plan.mutations.is_empty() {
+            // A resource owns at most one pending request. Check its slot directly.
+            replace_section(&mut runtime, "function send(", head, "")?;
+            runtime = replace_once(
+                &runtime,
+                "const wanted=[...resources.map(r=>r.active).filter(Boolean),...mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)];",
+                "const wanted=resources.map(r=>r.active).filter(Boolean);",
+            )?;
+            runtime = replace_once(
+                &runtime,
+                "!wanted.includes(entry)",
+                "resources[entry.resource]?.active!==entry",
+            )?;
         }
-        let start = runtime.find(head).unwrap();
-        let end = runtime.find(GATES_END).unwrap();
-        if start >= end {
-            return Err("Keep the end of the resource gates after their declaration".into());
-        }
-        runtime.replace_range(start..end, include_str!("sources-keyed.js"));
+        let gates = include_str!("sources-keyed.js");
+        replace_section(&mut runtime, head, GATES_END, gates)?;
     }
-    runtime = crate::active::events::replace_once(&runtime, GATES_END, "")?;
+    runtime = replace_once(&runtime, GATES_END, "")?;
     runtime = platform_wire(plan, runtime)?;
     runtime = crate::mutation::guard_gates(plan, runtime, keyed(plan))?;
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
@@ -364,14 +379,11 @@ pub(crate) fn wire(
         // status 200 (GraphQL specification, "Response Format"); the first error is the
         // failure, as the runner reads it.
         let decode = "try{return {value:row.decode(";
-        if runtime.matches(decode).count() != 1 {
-            return Err("source GraphQL reply hook must match exactly once".into());
-        }
         let envelope = format!(
             "if([{}].includes(source)&&Array.isArray(parsed?.errors)&&parsed.errors.length){{const first=parsed.errors[0],code=first?.extensions?.code;return {{failure:['error',source+': '+(typeof first?.message==='string'?first.message:'the GraphQL operation failed'),typeof code==='string'?code:'']}};}}",
             operations.join(",")
         );
-        runtime = runtime.replace(decode, &format!("{envelope}{decode}"));
+        runtime = replace_once(&runtime, decode, &format!("{envelope}{decode}"))?;
     }
     if development {
         runtime = wire_unhandled_failure_log(plan, runtime)?;
@@ -379,27 +391,9 @@ pub(crate) fn wire(
     if !extended(plan) {
         return spent(plan, runtime, true, instances, late);
     }
-    runtime = spent(
-        plan,
-        runtime,
-        request_helpers(plan) || keyed(plan),
-        instances,
-        late,
-    )?;
-    for anchor in ["function scalar(", "function snapshot("] {
-        if runtime.matches(anchor).count() != 1 {
-            return Err(format!(
-                "source runtime hook must match exactly once: {anchor}"
-            ));
-        }
-    }
-    let start = runtime
-        .find("function scalar(")
-        .ok_or("source scalar validator hook absent")?;
-    let end = runtime
-        .find("function snapshot(")
-        .ok_or("source snapshot hook absent")?;
-    runtime.replace_range(start..end, "");
+    let reuse = request_helpers(plan) || keyed(plan);
+    runtime = spent(plan, runtime, reuse, instances, late)?;
+    replace_section(&mut runtime, "function scalar(", "function snapshot(", "")?;
     if plan.fetches.iter().any(|f| !plan.str(f.pointer).is_empty()) {
         let pointers = plan
             .fetches
@@ -409,10 +403,7 @@ pub(crate) fn wire(
             .join(",");
         runtime = format!("const sourcePointers=[{pointers}];{runtime}");
         let from = "row.decode(parsed)";
-        if runtime.matches(from).count() != 1 {
-            return Err("source pointer reply hook must match exactly once".into());
-        }
-        runtime=runtime.replace(from,"row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))");
+        runtime=replace_once(&runtime,from,"row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))")?;
     }
     Ok(runtime)
 }
@@ -1119,6 +1110,14 @@ pub(crate) fn viewport_admit(
         }
         for field in plan.type_(row.ty).fields.iter() {
             let name = plan.str(plan.field(field).name);
+            if name == "accessibilityTextSize"
+                && plan.type_(plan.field(field).ty).kind != TypeKind::Bool
+            {
+                return Err((
+                    row.name,
+                    "declare viewport.accessibilityTextSize as bool".into(),
+                ));
+            }
             if !viewport_field(name) {
                 return Err((
                     row.name,
@@ -1139,7 +1138,9 @@ pub(crate) fn viewport_placeholder(row: &exact_plan::ResourcesRow) -> bool {
 }
 
 pub(crate) fn viewport_field(name: &str) -> bool {
-    viewport_size(name).is_some() || name == "pointer" || topology::Field::named(name).is_some()
+    viewport_size(name).is_some()
+        || matches!(name, "pointer" | "accessibilityTextSize")
+        || topology::Field::named(name).is_some()
 }
 fn viewport_size(name: &str) -> Option<&'static str> {
     match name {
