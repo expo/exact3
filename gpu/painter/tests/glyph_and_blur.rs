@@ -325,6 +325,72 @@ fn glyph_scene() -> PaintList {
     list
 }
 
+#[test]
+fn overlay_replay_matches_the_full_frame_and_refuses_unsupported_commands() {
+    let mut list = glyph_scene();
+    list.blur_rect(4, 6, 160, 80, 5.0, Some(rgba(12, 20, 46, 150)));
+    list.0.push(PainterCommand::Stroke {
+        path: Path::round_rect(4., 6., 160., 80., [10.; 4]),
+        style: StrokeStyle::default(),
+        transform: Transform::identity(),
+        color: rgba(65, 225, 255, 220),
+        alpha: 1.0,
+        op: CompositeOp::SourceOver,
+    });
+    let encode = |list: &PaintList, overlay: bool| {
+        let prepare = if overlay {
+            Replay::new_overlay
+        } else {
+            Replay::new_with_rasterizer
+        };
+        let mut replay = prepare(
+            Handle::new(1, 1),
+            Handle::new(1, 1),
+            180,
+            96,
+            list,
+            &mut SyntheticRasterizer,
+        );
+        let mut painter = Painter::new(ShaderKey([1; 32]), 32, SubmissionId(100))
+            .with_glyph_shader(ShaderKey([2; 32]))
+            .with_blur_shader(ShaderKey([3; 32]));
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let result = painter.encode_step(1, &mut replay, &mut frame);
+        (result, frame)
+    };
+    let expected = encode(&list, false);
+    assert_eq!(
+        expected.0,
+        Ok((Progress::Submitted, Some(SubmissionId(100))))
+    );
+    assert_eq!(encode(&list, true), expected);
+
+    let refuses = |list: &PaintList| {
+        let (result, frame) = encode(list, true);
+        assert!(result.unwrap_err().contains("new_with_rasterizer"));
+        assert!(frame.commands.is_empty() && frame.bytes.is_empty());
+    };
+    for i in [0, list.0.len() - 1] {
+        let mut seeded = list.clone();
+        match &mut seeded.0[i] {
+            PainterCommand::Fill { op, .. } | PainterCommand::Stroke { op, .. } => {
+                *op = CompositeOp::Copy;
+            }
+            _ => panic!("expected a fill or stroke"),
+        }
+        refuses(&seeded);
+    }
+    list.clip(
+        Path::rect(0.5, 0.5, 48., 48.),
+        FillRule::NonZero,
+        Transform::identity(),
+    );
+    refuses(&list);
+}
+
 fn render_glyph_scene_on(d: &mut impl Device, format: Format) -> Vec<u8> {
     let list = glyph_scene();
     run(d, SubmissionId(1), &canvas_fmt(1, 96, 48, format));

@@ -149,6 +149,71 @@ fn count_bright_pixels(rgba: &[u8], w: u32, h: u32, y0: u32, y1: u32) -> usize {
 }
 
 #[test]
+fn busy_painter_defers_banner_work_but_keeps_the_swarm_and_telemetry_live() {
+    use exact_game_vector_swarm::{SwarmOverlay, VectorSwarm, IDENTITY, SEED};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Lines(AtomicUsize);
+    impl exact_game_host::OsTextBridge for Lines {
+        fn shape_line(&self, _: &str, _: f32, _: bool) -> Option<Vec<u8>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        fn rasterize_glyph(&self, _: u32, _: u16, _: f32) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    let sim = exact_game_core::Sim::new::<VectorSwarm>(Args::default(), SEED, IDENTITY).unwrap();
+    let lines = Arc::new(Lines(AtomicUsize::new(0)));
+    let telemetry = std::rc::Rc::new(std::cell::Cell::default());
+    let mut overlay = SwarmOverlay::new(Capabilities::INDIRECT_FIRST_INSTANCE, telemetry.clone());
+    let format = Format::Rgba8Unorm;
+    overlay.init_wgsl(format, 1);
+    overlay.set_host_os_text_bridge("Test", lines.clone());
+    let draw = |overlay: &mut SwarmOverlay| {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        overlay
+            .encode_frame(&sim, Handle::new(1, 1), [320, 480], 1, format, &mut frame)
+            .unwrap();
+        assert!(frame
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::DrawIndexedIndirect(..))));
+        frame.commands.iter().find_map(|c| match c {
+            Command::ReadTexture { into, .. } => Some(*into),
+            _ => None,
+        })
+    };
+    let id = draw(&mut overlay).expect("painter creation");
+    let charge = telemetry.get().painter_charged_kib;
+    assert!(charge > 0);
+    assert_eq!(lines.0.load(Ordering::Relaxed), 2);
+    assert_eq!(draw(&mut overlay), None);
+    assert_eq!(lines.0.load(Ordering::Relaxed), 2);
+    let busy = telemetry.get();
+    assert_eq!(busy.frames_encoded, 2);
+    assert_eq!(busy.painter_charged_kib, charge);
+    assert!(busy.painter_ready && busy.indirect_active);
+    overlay.observe_replies(&[exact_gpu_device::Reply {
+        submission: SubmissionId(1),
+        generation: 1,
+        body: ReplyBody::Readback {
+            id,
+            width: 1,
+            height: 1,
+            format: Format::R8Unorm,
+            bytes: vec![0],
+        },
+    }]);
+    assert!(draw(&mut overlay).is_some());
+    assert_eq!(lines.0.load(Ordering::Relaxed), 4);
+}
+
+#[test]
 fn seeded_vector_swarm_falls_back_cleanly_without_indirect_capability() {
     let captured =
         exact_game_bake::capture_shaders(&spec(), TargetKind::MetalMacOs).expect("capture");
