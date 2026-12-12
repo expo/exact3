@@ -260,3 +260,35 @@ test. The other two index entries are `web-owners` (V6) and `mac-window` (C47).
    an unsupported simulator and can skip software keyboard checks. Mark
    missing runs as pending. Keep severe failures open under LLP 1245 D4–D5
    until the regression test passes and its negative control fails.
+
+## Landmarks acceptance case
+
+Use the Landmarks template at `51e32047c05ce77a530ec71136fa15f784523e82`
+with the reference engine at `7fdeb616b6670b0822ca693bec2df2beaed8c82e`.
+Keep the 31 general cases and both open Duo cases intact. Run each on
+its declared platforms. The open Duo tests need platform touches.
+
+1. Migrate a copy of `landmarks/app/app.contract`. Check that the window
+   and map declarations remain on their original elements. Syntax
+   migration succeeds. Lowering still refuses the six uses of the five
+   capture names. Moving the local reads to the moving children changes
+   their meaning.
+2. The alternative in LLP 1245.000 S3 uses a document environment length
+   in the hero and a padded overlay with a positioned inner box for the
+   badges. This clears the six name errors in a trial build. The iOS build
+   still refuses safe-area ignore and extend, keyboard geometry events,
+   search placement, the inspector, drag and drop, and `escapeHtml`.
+   Keep those behaviors in the app while resolving the diagnostics.
+3. With the build runnable, compare the compact map, hero pull, search,
+   detail transition, favorites, editing and inspector on a phone and
+   closed Duo. Open the Duo to 180 degrees and replay both cases in
+   `duo/open.test.contract`. Check the single Back action and the restored
+   40-point search gap. Compare keyboard and sheet transitions as well as
+   settled frames.
+
+The Core map case isolates the window term using a fixed 200-point
+base. It does not exercise container units or the pull gesture. The
+UIKit test uses a nested controller, a grouped list and an injected
+84-point side band. It counts invalidations added by the writer after
+UIKit settles each top change. It leaves total work during a live
+navigation transition and full app parity open.
