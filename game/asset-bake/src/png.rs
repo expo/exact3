@@ -206,14 +206,22 @@ fn pixels(
     let size = (stride + 1) * h.height as usize;
     let mut raw = zlib(idat, size, seeds).map_err(|e| format!("cannot be read: {e}"))?;
     let bpp = (bits as usize).div_ceil(8);
-    let mut prior = vec![0u8; stride];
+    let blank = vec![0u8; stride];
+    let mut prior = blank.as_slice();
+    let direct = h.colour == 6 && h.depth == 8;
     let mut rgba = Vec::new();
-    rgba.try_reserve_exact(h.width as usize * h.height as usize * 4)
-        .map_err(|_| "does not fit in memory".to_string())?;
+    if !direct {
+        rgba.try_reserve_exact(h.width as usize * h.height as usize * 4)
+            .map_err(|_| "does not fit in memory".to_string())?;
+    }
     let max = (1u32 << h.depth) - 1;
     for row in raw.chunks_exact_mut(stride + 1) {
         let (filter, line) = row.split_first_mut().expect("a row of one byte at least");
-        unfilter(*filter, line, &prior, bpp)?;
+        unfilter(*filter, line, prior, bpp)?;
+        prior = line;
+        if direct {
+            continue;
+        }
         for x in 0..h.width as usize {
             let sample = |c: usize| -> u32 {
                 let i = x * h.channels() as usize + c;
@@ -250,7 +258,16 @@ fn pixels(
             };
             rgba.extend_from_slice(&pixel);
         }
-        prior.copy_from_slice(line);
+    }
+    if direct {
+        // RGBA8 already has the output layout apart from each row's filter byte.
+        for y in 0..h.height as usize {
+            let start = y * (stride + 1) + 1;
+            raw.copy_within(start..start + stride, y * stride);
+        }
+        raw.truncate(h.height as usize * stride);
+        raw.shrink_to_fit();
+        rgba = raw;
     }
     Ok(Image {
         width: h.width,
@@ -260,11 +277,13 @@ fn pixels(
 }
 
 fn unfilter(filter: u8, line: &mut [u8], prior: &[u8], bpp: usize) -> Result<(), String> {
+    if filter == 0 {
+        return Ok(());
+    }
     for i in 0..line.len() {
         let (a, b) = (if i >= bpp { line[i - bpp] } else { 0 }, prior[i]);
         let c = if i >= bpp { prior[i - bpp] } else { 0 };
         let add = match filter {
-            0 => 0,
             1 => a,
             2 => b,
             3 => ((u16::from(a) + u16::from(b)) / 2) as u8,

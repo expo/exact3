@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::encode::{chunk, rgba_png, zlib, Deflate};
+use common::encode::{png_of_stream, rgba_png, zlib, Deflate};
 use common::game::declared;
 use exact_game_asset_bake::{bake, Inputs, Memo, Seeds};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -39,22 +39,6 @@ unsafe impl GlobalAlloc for Capped {
 #[global_allocator]
 static CAPPED: Capped = Capped;
 
-/// A PNG that claims the largest square a picture may be and holds a few bytes.
-fn largest_claim() -> Vec<u8> {
-    let mut ihdr = 16_384u32.to_be_bytes().to_vec();
-    ihdr.extend(16_384u32.to_be_bytes());
-    ihdr.extend([8, 6, 0, 0, 0]);
-    let sig = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-    let stream = zlib(&[0u8; 64], Deflate::Fixed);
-    [
-        &sig[..],
-        &chunk(b"IHDR", &ihdr),
-        &chunk(b"IDAT", &stream),
-        &chunk(b"IEND", &[]),
-    ]
-    .concat()
-}
-
 fn one(file: Vec<u8>, settings: String) -> Inputs {
     let files = vec![
         ("art/big.png".to_string(), file),
@@ -76,11 +60,12 @@ fn cases() -> [(&'static str, Inputs); 2] {
     let rects: String = (0..16_384)
         .map(|i| format!("rect \"r{i}\" 0 0 256 256\n"))
         .collect();
+    let large = png_of_stream(16_384, 16_384, &zlib(&[0; 64], Deflate::Fixed));
     let rgba = vec![200u8; 256 * 256 * 4];
     [
         (
             "fine grid",
-            one(largest_claim(), "grid 16384 16384\nfilter linear\n".into()),
+            one(large, "grid 16384 16384\nfilter linear\n".into()),
         ),
         (
             "many rectangles",
