@@ -1151,7 +1151,9 @@ impl SwiftHooks {
             );
         }
         // Without delivery the session view's private generic fallbacks compile to nothing.
-        if self.delivery != DeliveryHooks::None {
+        let shared_delivery =
+            self.window_host && self.in_app_abi && self.delivery == DeliveryHooks::View;
+        if self.delivery != DeliveryHooks::None && !shared_delivery {
             out.push_str(DELIVERY_HOOKS);
         }
         match self.delivery {
@@ -1175,10 +1177,14 @@ impl SwiftHooks {
                  func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
             );
         }
-        window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
+        if self.window_host && self.in_app_abi {
+            window_hooks::emit_app_hooks(out, shared_delivery, self.ibex_carrier);
+        }
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
-            if self.delivery != DeliveryHooks::None {
+            if shared_delivery {
+                out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current?.makeCarrier() }\n");
+            } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
                     DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",

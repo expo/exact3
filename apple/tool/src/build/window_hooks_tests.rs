@@ -1,5 +1,63 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn routed_haptic_update_selects_one_release_for_every_window() {
+    use super::super::{DeliveryHooks, SwiftHooks};
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("Launch.swift");
+    let header = temp.path().join("App.h");
+    let bin = temp.path().join("Launch");
+    // The one-byte plans carry the cue kind. Expose it through the opaque app handle.
+    std::fs::write(
+        &header,
+        r#"#include <stdint.h>
+#include <stddef.h>
+static inline void *exact_app_create(const uint8_t *bytes, size_t count) {
+    return count == 1 ? (void *)(uintptr_t)*bytes : NULL;
+}
+static inline void exact_app_destroy(void *app) {}
+"#,
+    )
+    .unwrap();
+    let fixture = include_str!("../../tests/haptics/Routed.swift");
+    for ibex_carrier in [false, true] {
+        let mut links = String::new();
+        SwiftHooks {
+            window_host: true,
+            in_app_abi: true,
+            delivery: DeliveryHooks::View,
+            ibex_carrier,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        let mut hooks = String::new();
+        emit_app_hooks(&mut hooks, true, ibex_carrier);
+        assert!(links.contains(&hooks));
+        assert!(!links.contains("DeliveryHost.transfer(from: screen"));
+        assert_eq!(
+            links.contains("WindowDelivery.current?.makeCarrier()"),
+            ibex_carrier
+        );
+        std::fs::write(&source, format!("{fixture}\n{hooks}")).unwrap();
+        let mut build = Command::new("xcrun");
+        build.args(["swiftc", "-parse-as-library", "-warnings-as-errors"]);
+        build.arg("-import-objc-header").arg(&header);
+        if ibex_carrier {
+            build.args(["-D", "CARRIER"]);
+        }
+        let output = build.arg(&source).arg("-o").arg(&bin).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(Command::new(&bin).status().unwrap().success());
+    }
+}
+
 #[test]
 fn declared_route_detents_emit_links_swift_table_and_omit_when_unused() {
     let src = r#"
