@@ -355,6 +355,7 @@ class SceneState {
         editableChanged = whole
         gesturesChanged = whole
         var scrollableTopologyChanged = whole
+        var parentsChanged = removedCount != 0
 
         if (whole) {
             clearNodes(hardReset = false)
@@ -543,6 +544,7 @@ class SceneState {
             } else if (editableIds.remove(id)) {
                 editableChanged = true
             }
+            if (oldParent != node.parentId) parentsChanged = true
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
@@ -636,15 +638,7 @@ class SceneState {
         // Maintain the tiny set of ancestors above any scrollable node only when scroll topology changes.
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()
-            for (sid in scrollableIds) {
-                var cur = nodes[sid]?.parentId ?: 0
-                var steps = 0
-                while (cur != 0 && steps < MAX_SCENE_DEPTH) {
-                    if (!scrollAncestors.add(cur)) break
-                    cur = nodes[cur]?.parentId ?: 0
-                    steps++
-                }
-            }
+            for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
         }
 
         for (i in 0 until dirtyVisual.size) {
@@ -666,17 +660,11 @@ class SceneState {
             for (i in 0 until gestureCount) {
                 val gid = buf.int
                 val spec = readUtf8(buf)
-                val node = nodes[gid]
-                if (node != null) {
-                    if (node.gestureSpec != spec) {
-                        node.gestureSpec = spec
-                        gesturesChanged = true
-                    }
-                    if (spec.isNotEmpty()) {
-                        if (gestureNodeIds.add(gid)) gesturesChanged = true
-                    } else if (gestureNodeIds.remove(gid)) {
-                        gesturesChanged = true
-                    }
+                val node = nodes[gid] ?: continue
+                val changed = if (spec.isEmpty()) gestureNodeIds.remove(gid) else gestureNodeIds.add(gid)
+                if (changed || node.gestureSpec != spec) {
+                    node.gestureSpec = spec
+                    gesturesChanged = true
                 }
             }
         }
@@ -771,10 +759,8 @@ class SceneState {
                 gesturesChanged = true
             }
         }
-        if (gesturesChanged) {
-            gesturesVersion++
-        }
-        rebuildGestureAncestors()
+        if (gesturesChanged) gesturesVersion++
+        if (gesturesChanged || parentsChanged) rebuildGestureAncestors()
         entries.clear()
         entryByNode.clear()
         if (buf.remaining() >= 4) {
@@ -825,17 +811,16 @@ class SceneState {
         dialogTailHook?.invoke(buf)
     }
 
+    private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
+        var parent = nodes[id]?.parentId ?: 0
+        repeat(MAX_SCENE_DEPTH) {
+            if (parent == 0 || !into.add(parent)) return
+            parent = nodes[parent]?.parentId ?: 0
+        }
+    }
+
     private fun rebuildGestureAncestors() {
         gestureAncestors.clear()
-        fun markAncestors(startId: Int) {
-            var cur = nodes[startId]?.parentId ?: 0
-            var steps = 0
-            while (cur != 0 && steps < MAX_SCENE_DEPTH) {
-                if (!gestureAncestors.add(cur)) break
-                cur = nodes[cur]?.parentId ?: 0
-                steps++
-            }
-        }
         for (gid in gestureNodeIds) markAncestors(gid)
         for (list in reorderLists) {
             markAncestors(list.node)

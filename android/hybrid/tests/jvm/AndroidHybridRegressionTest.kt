@@ -41,6 +41,7 @@ object AndroidHybridRegressionTest {
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
+        testReparentedGesture()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
@@ -141,6 +142,19 @@ object AndroidHybridRegressionTest {
         neg.flip()
         requireThrows("negative EXGL face count") {
             host.applyTail(neg, scene) {}
+        }
+    }
+
+    private fun testReparentedGesture() {
+        val scene = SceneState()
+        for (parent in 1..2) {
+            val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(12)) // incremental, no root or ID lists
+            buf.putInt(1).putInt(3).put(MASK_GEOM.toByte())
+            buf.putInt(1).putShort(0).putInt(0).putInt(parent).put(ByteArray(17))
+            if (parent == 1) buf.putInt(1).putInt(3).putInt(1).put(65.toByte())
+            scene.applyDelta(buf.array().copyOf(buf.position()))
+            check(scene.gestureAncestors == setOf(parent))
         }
     }
 
