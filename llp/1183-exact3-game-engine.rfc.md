@@ -183,6 +183,8 @@ No feature is a cargo feature of a core crate (LLP 1172 P9). A game's generated 
 
 **The interface between the render core and a capability is fixed before any capability is written** (LLP 1177.010 W3), because the core is not generic and is compiled once. Through it a capability registers: its components and their base (D3); its passes, with what each reads and writes and the role each plays (colour, depth only); its vertex layouts and shader templates, and the bind-group slots it owns; the kind of draw record it makes and the buffer of typed payloads those records point into; and the function that turns changed rows and looks into draw records. The core's own draw record is small: a pose slot, a mesh or atlas range, a material reference, a sort key and a clip. A material's parameters live in that material's own payload buffer, so a game that uses no custom material carries no room for one.
 
+A producer that groups records by the high 32 bits of their sort key can read the occupied groups in order with `Pass::sort_key_prefixes`. Each world or overlay pass reads its own order before culling. A binary search of chunk ends and one within the selected chunk find the next group, even when a run spans several chunks. The pass keeps no second index.
+
 The slice checks the interface with two producers of draw records at once (sprites, and an unlit mesh with a model of several parts) and one pass that draws both in another role (depth only), which is what shadows will ask of it.
 
 A 2D arcade game links the core, the 2D crate, kinematic physics and audio, and nothing of lit 3D or a rigid-body solver. The 2D crate owns its atlas because the painted hosts' renderer is not in the process on the web or on Apple.

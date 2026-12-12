@@ -592,6 +592,9 @@ impl Blended for Kept {
             self.work[4] += u64::from(self.deferred.capacity() != room);
         }
         if self.deferred.is_empty() {
+            if let Some(orders) = self.orders.get_mut(view) {
+                orders.retain(|order| order.pass != pass);
+            }
             return;
         }
         // A revision below the highest an order was found at has wrapped: every

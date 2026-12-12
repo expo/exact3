@@ -1119,6 +1119,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --lib seeded_"
 interface = "game/render-core/src/lib.rs"
 ceiling = 15101
+grow = [
+  [17, "Share the chunk and entry searches between batch spans and occupied sort key prefixes (LLP 1183 D7)."],
+  [3, "Release a pass's pane order when it no longer has a deferred batch (LLP 1183.007 L7)."],
+]
 
 [[piece]]
 path = "game/2d"
@@ -1140,6 +1144,7 @@ grow = [
   [44, "Validate finite Emitter3D kinematics, colors, and non-negative sizes before mutating Particles3D state."],
   [137, "Opt-in diffuse bounce patches and directional timber (LLP 1183.007 L2)."],
   [45, "Reusable finishes and per-solid surface parameters (LLP 1183.007 L7)."],
+  [-2, "Plan solid batches from occupied sort keys and drop the registered material class mask (LLP 1183.007 L6)."],
 ]
 
 [[piece]]

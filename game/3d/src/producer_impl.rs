@@ -231,9 +231,8 @@ impl $($generic)* Producer for Solids<$mode> {
         let corners = [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0];
         let corners = corners.iter().flat_map(|f| f.to_le_bytes()).collect();
         let triangle = r.geometry(&[VertexFormat::Float32x2], corners, None);
-        let classes = self.materials.iter().fold(0, |c, (m, _)| c | 1 << class(m));
         assert!(
-            self.panes.is_some() || classes >> BLENDED == 0,
+            self.panes.is_some() || !self.materials.iter().any(|(m, _)| m.alpha == AlphaMode::Blended),
             "a material is blended and the producer draws no panes: tell it it does \
              (`Solids::panes`) before it is added"
         );
@@ -270,7 +269,6 @@ impl $($generic)* Producer for Solids<$mode> {
             solids,
             triangle,
             rule,
-            classes,
         });
     }
 
@@ -427,9 +425,10 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((models, hooks)) = &self.models {
             (hooks.draw)(models, self, role, pass, [sun, lit]);
         }
-        let classes = (0..SKY).filter(|class| drawn.classes >> (class & !MIRRORED) & 1 != 0);
-        let all = classes.flat_map(|class| (0..self.shapes.len()).map(move |shape| (class, shape)));
-        self.batches((role, pass), [sun, lit], 0, all);
+        let occupied = pass.sort_key_prefixes()
+            .take_while(|key| u64::from(*key >> 24) < SKY)
+            .map(|key| (u64::from(key >> 24), (key & SHAPE) as usize));
+        self.batches((role, pass), [sun, lit], 0, occupied);
         if colour && self.draw_sky {
             let sky = Batch::new(drawn.sky, drawn.triangle);
             pass.draw(sky.keys(SKY << 56..(SKY + 1) << 56));
