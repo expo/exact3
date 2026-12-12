@@ -488,19 +488,15 @@ object VideoCanvasTest {
         buf.putLong(2L) // revision
         buf.putInt(1) // generation
         buf.put(1.toByte()) // whole = true
-        buf.putInt(0) // rootCount
-        buf.putInt(0) // removedCount
-        buf.putInt(0) // renewedCount
-        buf.putInt(0) // nodeCount
-        buf.putInt(0) // gestureCount
-        buf.putInt(0) // removedGestureCount
-        buf.putInt(0) // styleCount
-        buf.putInt(0) // reorderCount
-        val bytes = ByteArray(buf.position())
-        buf.flip()
-        buf.get(bytes)
-
-        scene.applyDelta(bytes)
+        repeat(3) { buf.putInt(0) } // roots, removed nodes, renewed nodes
+        buf.putInt(1) // nodes
+        val caption = "音声 🎧".toByteArray()
+        buf.putInt(1).put((MASK_GEOM or MASK_TEXT_STR).toByte())
+        buf.putInt(1).put(KIND_TEXT.toByte()).put(ByteArray(26)) // role, flags, parent, bounds, inert
+        buf.putInt(caption.size).put(caption)
+        repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+        scene.applyDelta(buf.array().copyOf(buf.position()))
+        requireEquals("音声 🎧", scene.nodes[1]?.text, "multibyte caption in whole delta")
         requireEquals(1, clearCalls, "whole delta invokes non-destructive video clear")
         requireEquals(0, resetCalls, "whole delta must not invoke hard reset")
         requireEquals(1, store.size(), "saved playback position survives whole delta")

@@ -291,7 +291,6 @@ class SceneState {
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
-    private var utf8Scratch = ByteArray(256)
 
     private fun obtainNode(id: Int): SceneNode {
         val last = nodePool.size - 1
@@ -1052,10 +1051,9 @@ class SceneState {
     private fun readUtf8(buf: ByteBuffer): String {
         val len = buf.int
         if (len <= 0) return ""
-        if (len > utf8Scratch.size) {
-            utf8Scratch = ByteArray(len.coerceAtLeast(utf8Scratch.size * 2))
-        }
-        buf.get(utf8Scratch, 0, len)
-        return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
+        if (len > buf.remaining()) throw java.nio.BufferUnderflowException()
+        val start = buf.position()
+        buf.position(start + len)
+        return String(buf.array(), buf.arrayOffset() + start, len, StandardCharsets.UTF_8)
     }
 }
