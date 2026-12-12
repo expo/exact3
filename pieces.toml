@@ -1172,6 +1172,7 @@ grow = [
     [10, "Re-queue remaining unprocessed events in game/web Session::flush_queued and Session::live_placed before returning a recoverable Refusal."],
     [1, "Account for game/web/build.mjs comment line raising the Rust source ceiling by #355's 10 lines (#400)."],
     [73, "Generate per-contact virtual actions and relative motion only for pages that export them (LLP 1183.008 F5)."],
+    [1, "Share the timestamp-ordered input iterator and clear pending releases only after a successful load (LLP 1183.008 F5)."],
 ]
 
 [[piece]]

@@ -89,7 +89,7 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     touch, actions: shapes.actions, pointerLock: !!wasm.devices_lock, wheel: !!wasm.devices_wheel,
     bridge: true, devices: description.devices, startText: description.startText,
     connect(built, receive) {
-      const port = gameWorker(built['./worker.mjs'], { receive, refusalSource, flags: { BRIDGE: true } });
+      const port = gameWorker(built['./worker.mjs'], { receive, refusalSource, sidecars: true, flags: { BRIDGE: true } });
       Object.assign(port.env, shapes, wire, { bindEncoder: () => ({ wasm, pointer, device: port.device, draw() {} }) });
       return port;
     },
@@ -119,6 +119,13 @@ test('Grey Box plays simultaneous contacts through the device worker and release
     finger(page, 'pointerup', 3, 520, 120, earlier + 5);
     await game.clock('held');
     assert.deepEqual(await held(), idle, 'a delayed final release cannot sort before the shared press');
+    down(3, 520);
+    assert.deepEqual(await held(), { ...idle, buttons: ['act'] });
+    await game.clock('live');
+    finger(page, 'pointercancel', 3, 520);
+    await assert.rejects(game.load([]));
+    await game.clock('held');
+    assert.deepEqual(await held(), idle, 'a refused load keeps the queued release');
     await game.load(save);
     down(1, 70);
     move(1, 70, 24);
