@@ -132,6 +132,41 @@ seeded deadline; the close seed withholds completion after the child has exited.
 The parent gives each invocation 15 seconds and verifies its
 nonzero exit, named refusal, dead browser PID, closed port and removed directory.
 
+## Simultaneous touch controls
+
+On a `devices: true` page, add `exact_game_web::export_virtual_controls!();` beside
+`export_devices!(bindings(), motion)` or `export_devices!(bindings(), pointer)`.
+Bind `PointerMotion` to your look axis. Set `touch-action: none` on the canvas so
+the browser leaves drags to the game. Pass a synchronous `touch` function to
+`open`. This example keeps Grey Box's stick on the left, turns in the middle
+and puts two buttons on the right.
+
+```js
+const game = await open(canvas, {
+  touch({ startX, startY, width, height, dx, dy }) {
+    if (startX < width * 0.4) return null
+    if (startX < width * 0.8) return { motion: [dx, dy] }
+    return { actions: [startY < height / 2 ? 'jump' : 'act'] }
+  },
+})
+```
+
+The page calls `touch` on down and move with the pointer `id`, canvas-local
+`x` and `y`, the start point, canvas size and displacement since the previous
+sample, all in CSS pixels. A null result on down leaves that finger to the
+game's single pointer. Every other finger owns its controls until up, cancel
+or lost capture. Return its complete list of held actions on each sample.
+For a directional pad, choose names from the signs of `x - startX` and
+`y - startY`. A bridge page declares those names in its `actions` schema.
+An action stays down while another finger, a page button or a bound device
+holds it.
+
+`motion` adds rightward and downward travel to the same tick sum as captured
+mouse motion. It needs no mouse grant. The binding applies its scale and
+reverses Y once. Ending a finger keeps its submitted displacement. Losing
+focus, suspending or replacing the world forgets all fingers and pending
+motion. A fresh down starts a new contact.
+
 ## Sound
 
 A game that makes sound invokes `exact_game_web_sound::export!` beside `export!`.
