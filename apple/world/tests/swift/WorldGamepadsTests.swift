@@ -362,6 +362,41 @@ struct WorldGamepadsTests {
     precondition(first.taps == [true, false] && second.taps == [true, false])
   }
 
+  @MainActor static func reclaimDuringMove(prior: Bool) {
+    let pad = GCController.withExtendedGamepad()
+    let old = DispatchQueue(label: "old")
+    let active = DispatchQueue(label: "active")
+    pad.handlerQueue = old
+    let button = pad.extendedGamepad!.rightShoulder
+    let center = NotificationCenter()
+    let first = World()
+    let second = World()
+    let one = connect(first, center, [pad])
+    var two: WorldGamepads?
+    button.pressedChangedHandler = nil
+    old.suspend()
+    let join: @MainActor @Sendable () -> Void = {
+      if !prior { button.setValue(1) }
+      two = connect(second, center, [pad])
+      if prior { button.setValue(1) }
+    }
+    let token = pad.observe(\.handlerQueue, options: [.prior, .new]) { _, note in
+      if note.isPrior == prior { MainActor.assumeIsolated { join() } }
+    }
+    pad.handlerQueue = active
+    token.invalidate()
+    button.setValue(0)
+    active.sync {}
+    one.sample()
+    two!.sample()
+    if !prior { precondition(first.taps == [true, false] && second.taps == [true, false]) }
+    old.resume()
+    old.sync {}
+    one.sample()
+    two!.sample()
+    precondition(first.taps == [true, false] && second.taps == [true, false])
+  }
+
   @MainActor static func delayedTakeover() {
     let pad = GCController.withExtendedGamepad()
     let queue = DispatchQueue(label: "takeover")
@@ -1264,6 +1299,8 @@ struct WorldGamepadsTests {
     moveAfterTakeover()
     reclaimAfterMove(pending: false)
     reclaimAfterMove(pending: true)
+    reclaimDuringMove(prior: true)
+    reclaimDuringMove(prior: false)
     delayedTakeover()
     changeDuringSubmission()
     overflow()

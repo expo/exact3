@@ -236,10 +236,16 @@ final class WorldGamepads {
             setter.input?.confirmMove(to: self.observe(queue))
           }
           let destination = change.newValue.map(self.observe)
+          if change.oldValue == nil, let input, let queue = change.newValue, let destination {
+            input.registration = Move(queue, destination, pad, input)
+            return
+          }
           guard let old = change.oldValue, let input, let actual,
             let stream = old.getSpecific(key: self.key)
           else { return }
           if change.isPrior {
+            input.checkRegistration(on: stream)
+            input.registration = nil
             let setter = Move(old, stream, pad, input)
             self.setters.add(setter)
             input.beginMove(setter, levels: actual)
@@ -274,6 +280,7 @@ final class WorldGamepads {
       order &+= 1
       guard let queue else { return Stamp(at: at, order: order) }
       let destination = observe(queue)
+      input?.checkRegistration(on: destination)
       input?.confirmMove(to: destination)
       guard let stream = DispatchQueue.getSpecific(key: key) else {
         return Stamp(at: at, order: order)
@@ -335,6 +342,7 @@ final class WorldGamepads {
     // flips works even when a newer queue delivers its callback first.
     private var parity: UInt32 = 0
     fileprivate private(set) var checkpoint: TimeInterval = 0
+    fileprivate var registration: ButtonClock.Move?
     // Setters finish in nesting order. Queue markers can arrive in any
     // order, even before the corresponding setter finishes.
     private var assignments: [ButtonClock.Move] = []
@@ -350,6 +358,16 @@ final class WorldGamepads {
       var value: UInt32 = 0
       for (i, input) in inputs.enumerated() where input?.isPressed == true { value |= 1 << i }
       return value
+    }
+
+    // A listener installed inside a prior notification sees the old queue
+    // at registration but misses the matching notification after the move.
+    fileprivate func checkRegistration(on stream: ButtonClock.Stream) {
+      guard let registration, registration.stream !== stream else { return }
+      self.registration = nil
+      registration.at = max(registration.stream.last, ProcessInfo.processInfo.systemUptime)
+      beginMove(registration, levels: captured)
+      finishMove(to: stream, levels: captured)
     }
 
     fileprivate func beginMove(_ move: ButtonClock.Move, levels actual: UInt32) {
@@ -391,7 +409,7 @@ final class WorldGamepads {
     private func retireHandler(_ index: UInt8, at time: TimeInterval) {
       let bit = UInt32(1) << index
       for move in transfers {
-        move.first[index] = time
+        if move.nextStart != nil { move.first[index] = time }
         move.unseen &= ~bit
         move.uncertain &= ~bit
       }
@@ -419,7 +437,11 @@ final class WorldGamepads {
         let bit = UInt32(1) << index
         let stamp: Stamp
         if initial {
-          guard let start, down || latest[index] != nil else { return }
+          guard let start else { return }
+          for move in transfers where move.nextStart == nil {
+            if down { move.before |= bit } else { move.before &= ~bit }
+          }
+          guard down || latest[index] != nil else { return }
           stamp = start
         } else {
           stamp = clock.record(at, on: queue, input: self)
@@ -474,6 +496,7 @@ final class WorldGamepads {
     func close(cancel: Bool) {
       clock.lock.withLock {
         accepting = false
+        registration = nil
         assignments.removeAll()
         transfers.removeAll()
         if cancel { pending.removeAll() }
