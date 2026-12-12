@@ -17,6 +17,7 @@
 //! 8. P9: compiling `ImageHost.swift` without `ImageLoad.swift` / `SceneNativeEvent` under
 //!    `-Osize -whole-module-optimization` emits zero `ImageLoadHost` or hook symbols.
 
+use exact_apple_tool::simulator::Simulator;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,82 +47,6 @@ fn sim_target() -> String {
         "x86_64"
     };
     format!("{arch}-apple-ios16.0-simulator")
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-}
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                });
-            }
-            if fallback.is_none() && name.contains("iPhone") {
-                fallback = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success() {
-        return None;
-    }
-    let _ = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output();
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-    })
 }
 
 const COMMON_STUBS_SWIFT: &str = r#"
@@ -571,6 +496,7 @@ struct ImageLoadMain {
 "#;
 
 #[test]
+#[ignore = "runs production and seeded hosts on a dedicated iOS simulator"]
 fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused() {
     let sdk = sim_sdk();
     let triple = sim_target();
@@ -723,14 +649,11 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         "image_load_seeded_stale",
     );
 
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime; verified compilation & P9 symbol check only");
-        return;
-    };
+    let sim = Simulator::fresh_named("image-load").expect("owned simulator");
 
     let run = |path: &Path| {
         Command::new("xcrun")
-            .args(["simctl", "spawn", &sim.udid, path.to_str().unwrap()])
+            .args(["simctl", "spawn", &sim.id, path.to_str().unwrap()])
             .output()
             .expect("simctl spawn")
     };

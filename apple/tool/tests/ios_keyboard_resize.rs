@@ -12,6 +12,7 @@
 //! `FoldHost.sampleKeyboardHeight` aligned with `ScreenController` (`P11`), releases without
 //! retain cycles, and leaves apps without `KeyboardHost.swift` at zero `KeyboardHost` symbols (`P9`).
 
+use exact_apple_tool::simulator::Simulator;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,98 +24,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback_iphone: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                    _guard: guard,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-        _guard: guard,
-    })
 }
 
 fn sim_sdk() -> String {
@@ -132,9 +41,9 @@ fn sim_target() -> String {
     format!("{swift_arch}-apple-ios16.0-simulator")
 }
 
-fn run_on_sim(sim: &SimulatorLease, bin: &Path) -> std::process::Output {
+fn run_on_sim(sim: &Simulator, bin: &Path) -> std::process::Output {
     Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
+        .args(["simctl", "spawn", &sim.id, bin.to_str().unwrap()])
         .output()
         .expect("simctl spawn")
 }
@@ -474,6 +383,7 @@ struct KeyboardResizeMain {
 "#;
 
 #[test]
+#[ignore = "runs production and seeded hosts on a dedicated iOS simulator"]
 fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let sdk = sim_sdk();
     let triple = sim_target();
@@ -625,10 +535,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     let stale_hide_bin = compile_full(tmp.path(), &stale_hide_src, "ios_keyboard_stale_hide");
 
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no simulator runtime; verified compilation only");
-        return;
-    };
+    let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
     let res = run_on_sim(&sim, &bin);
     let stdout = String::from_utf8_lossy(&res.stdout);
     let stderr = String::from_utf8_lossy(&res.stderr);

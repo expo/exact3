@@ -48,6 +48,8 @@ This RFC explicitly amends `LLP 1172.013` and `LLP 1209.009` D2 (per owner autho
 
 Slate v1 is strictly a **syntax cutover** over the existing `contract_syntax::File` AST semantics — every existing construct in `contract_syntax::File` (and **only** constructs already owned by `contract_syntax::File`, never moving `app.json` manifest items like `widget`/`activity`/`watch` into `.contract`) has one canonical Slate v1 spelling:
 
+Migration and the lexer share the test for an attribute assignment. Preserve a custom property such as `--window-top="var(--exact-safe-area-inset-top, 0px)"` on its original element, including on continuation lines. The first character after `--` must be an ASCII letter. Equality and arithmetic expressions keep their existing grammar. Parsing the declaration grants no new binding at lowering (LLP 1245.000 S3).
+
 1. **Block & indentation rules:**
    - Strictly `+2` ASCII spaces per indent level; trailing `:` opens an indented block (`component App:`, `view:`, `style Card:`, `routes nav:`, `if cond:`, `elif cond:`, `else:`, `for x in xs key=k:`, `row(...):`).
    - Inside `(...)`, `[...]`, and `{...}`, newlines and indentation are insignificant.

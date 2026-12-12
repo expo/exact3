@@ -676,6 +676,71 @@ fn recovery_right_after_a_refusal_presents_the_turn_committed_during_the_flight(
     assert_eq!(recovered.item(root).unwrap().node.width, 32.);
 }
 
+#[test]
+fn centered_caption_matches_a_centered_button_in_both_directions() {
+    use exact_engine_api::Event;
+    use exact_kernel_style::style::metrics::Column;
+    use exact_scene::{flag, TextStyle};
+
+    for direction in ["rtl", "ltr"] {
+        let plan = |alignment: &str| {
+            contract::compile(&format!(
+                r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    view direction="{direction}":
+      button press=save{alignment}:
+        text (saved ? "Saved" : "Save") text-align="center"
+"#
+            ))
+            .unwrap()
+        };
+        let explicit = plan(r#" text-align="center""#);
+        let inherited = plan("");
+        for column in [
+            Column::Web,
+            Column::Ios,
+            Column::Mac,
+            Column::Neutral,
+            Column::Material,
+            Column::Terminal,
+        ] {
+            let show = |plan: &Plan| {
+                let mut inputs = host(VIEWPORT);
+                inputs.column = column;
+                let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                ["Save", "Saved"].map(|label| {
+                    let ack = received(&mut engine, &mut scene);
+                    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+                    let root = scene.item(scene.tables().roots[0]).unwrap();
+                    let button = scene.item(root.children[0]).unwrap();
+                    let node = button.node.node;
+                    let caption = button.children[0];
+                    assert_eq!(scene.name(node).as_deref(), Some(label));
+                    assert_eq!(scene.row::<TextStyle>(caption).unwrap().0.alignment, 2);
+                    let flags = scene.item(caption).unwrap().node.flags;
+                    assert_eq!(flags & flag::LAYOUTRTL != 0, direction == "rtl");
+                    if label == "Save" {
+                        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                        assert_eq!(engine.run(), Verdict::Accepted);
+                    }
+                    (
+                        button.node.x,
+                        button.node.y,
+                        button.node.width,
+                        button.node.height,
+                    )
+                })
+            };
+            assert_eq!(show(&explicit), show(&inherited), "{column:?} {direction}");
+        }
+    }
+}
+
 /// The host's body font is the root's size; a change restyles what inherits it. A named
 /// text style opens at the size its row gives at the host's body.
 #[test]
