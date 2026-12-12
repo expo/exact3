@@ -555,42 +555,14 @@ fn seated(swept: bool) -> Vec<Landing> {
     runs
 }
 
-/// A seated capsule can penetrate the steeper facet of a concave crease.
-type Pin = (&'static str, &'static str, f64);
-
-const LANDING_PINS: &[Pin] = &[("capsule unswept Crease slope 0.2 speed 15", "deep", 1.875)];
-
 fn check(name: &str, failures: Failures, compared: usize) {
-    let pins = if name == "landing" { LANDING_PINS } else { &[] };
-    check_pins(name, failures, compared, pins);
-}
-
-fn check_pins(name: &str, failures: Failures, compared: usize, pins: &[Pin]) {
     let report = failures.report(compared);
     println!("{name}: {report}");
-    for f in &failures.0 {
-        assert!(
-            pins.iter()
-                .any(|&(run, cause, bound)| run == f.run && cause == f.cause && f.measure <= bound),
-            "unexpected failure: {report}"
-        );
-    }
-    for &(run, cause, _) in pins {
-        assert_eq!(
-            failures
-                .0
-                .iter()
-                .filter(|f| f.run == run && f.cause == cause)
-                .count(),
-            1,
-            "remove the missing pin: {run} {cause}"
-        );
-    }
+    assert!(failures.0.is_empty(), "{report}");
 }
 
 #[test]
-#[should_panic(expected = "unexpected failure")]
-fn an_unswept_control_cannot_take_the_swept_cases_pin() {
+fn the_slide_judge_refuses_a_stalled_unswept_control() {
     let mut failures = Failures::default();
     let run = slides(false)[270];
     judge_slides(
@@ -603,15 +575,7 @@ fn an_unswept_control_cannot_take_the_swept_cases_pin() {
     );
     assert_eq!(failures.0.len(), 1);
     assert_eq!(failures.0[0].cause, "lag");
-
-    failures.0[0].index = 270;
-    check_pins("slide", failures, 1, &[("swept box", "lag", f64::INFINITY)]);
-}
-
-#[test]
-#[should_panic(expected = "remove the missing pin")]
-fn a_recovered_case_requires_removing_its_pin() {
-    check_pins("landing", Failures::default(), 0, LANDING_PINS);
+    assert_eq!(failures.0[0].run, run.name());
 }
 
 /// The unswept runs of each family pass the judge the swept runs answer to.

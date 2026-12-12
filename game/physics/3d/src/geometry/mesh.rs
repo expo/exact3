@@ -47,32 +47,37 @@ impl Data for TriMesh3D {
         })
     }
 }
-/// The six products of stored vertex coordinates are exact in binary64.
-/// TwoSum retains each rounding residual, including after cancellation.
-fn oriented_area(vertices: [[f32; 3]; 3], j: usize, k: usize) -> f64 {
-    let product = |a: usize, b: usize| f64::from(vertices[a][j]) * f64::from(vertices[b][k]);
-    let mut expansion = [0.; 6];
+/// TwoSum retains the rounding residuals of up to N terms, even after cancellation.
+fn expanded_sum<const N: usize>(terms: impl Iterator<Item = f64>) -> f64 {
+    let mut expansion = [0.; N];
     let mut used = 0;
-    for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-        for term in [product(a, b), -product(b, a)] {
-            let mut sum = term;
-            let mut write = 0;
-            for read in 0..used {
-                let part = expansion[read];
-                let next = part + sum;
-                let v = next - part;
-                let residual = (part - (next - v)) + (sum - v);
-                if residual != 0. {
-                    expansion[write] = residual;
-                    write += 1;
-                }
-                sum = next;
+    for mut sum in terms {
+        let mut write = 0;
+        for read in 0..used {
+            let part = expansion[read];
+            let next = part + sum;
+            let v = next - part;
+            let residual = (part - (next - v)) + (sum - v);
+            if residual != 0. {
+                expansion[write] = residual;
+                write += 1;
             }
-            expansion[write] = sum;
-            used = write + 1;
+            sum = next;
         }
+        expansion[write] = sum;
+        used = write + 1;
     }
     expansion[..used].iter().sum()
+}
+
+/// The six products of stored vertex coordinates are exact in binary64.
+fn oriented_area(vertices: [[f32; 3]; 3], j: usize, k: usize) -> f64 {
+    let product = |a: usize, b: usize| f64::from(vertices[a][j]) * f64::from(vertices[b][k]);
+    expanded_sum::<6>(
+        [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .flat_map(|(a, b)| [product(a, b), -product(b, a)]),
+    )
 }
 
 pub(super) fn unit_normal(points: [[f32; 3]; 3]) -> Result<V, StepError> {
@@ -207,6 +212,18 @@ impl TriMesh3D {
                 bits
             })
             .collect()
+    }
+    // The shared endpoints can be off the cluster plane. Test the opposite
+    // vertex against the incident triangle's own plane.
+    fn concave(&self, i: usize, edge: usize) -> bool {
+        let j = self.neighbors[i][edge];
+        let ids = self.triangles[i];
+        let [a, b, c] = ids.map(|v| Point::from(self.vertices[v as usize]));
+        let n = (b - a).cross(c - a).unit();
+        j != END
+            && self.triangles[j as usize].iter().any(|&v| {
+                !ids.contains(&v) && n.dot(Point::from(self.vertices[v as usize]) - a) > 1e-5
+            })
     }
     /// The sealed ordinal of triangle `i`'s local feature in `cluster`: its
     /// face, or an edge or vertex shared only within the cluster, is named
@@ -566,6 +583,182 @@ pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> boo
         _ => true,
     }
 }
+
+/// Signed area at p + d. Each input is a stored binary32 vector. Near
+/// cancellation, expand (a - p - d) × (b - p - d) before rounding any sums.
+fn edge_area(a: Point, b: Point, n: Point, p: Point, d: Point) -> f64 {
+    let q = p + d;
+    let area = n.dot((a - q).cross(b - q));
+    // For a unit normal, the six products and their rounding errors are
+    // bounded by the squared input scale. This filter never snaps a hit to zero.
+    let scale = a.length_squared() + b.length_squared() + p.length_squared() + d.length_squared();
+    if area.abs() > 64. * f64::EPSILON * scale {
+        return area;
+    }
+    // Each product of two coordinates has at most 48 significant bits.
+    // Split it so multiplication by a 24-bit normal component is exact.
+    let split = |product: f64, normal: f64| {
+        let c = 134_217_729. * product;
+        let hi = c - (c - product);
+        [hi * normal, (product - hi) * normal]
+    };
+    let crosses = [(a, b), (b, p), (p, a), (b, d), (d, a)];
+    expanded_sum::<60>(crosses.into_iter().flat_map(|(Point(u), Point(v))| {
+        [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+            .into_iter()
+            .flat_map(move |(i, j, k)| {
+                [split(u[j] * v[k], n.0[i]), split(-u[k] * v[j], n.0[i])]
+                    .into_iter()
+                    .flatten()
+            })
+    }))
+}
+
+/// The core end, its projection, and the part of its tick within one slop
+/// of the plane. The mesh walk can visit the landing before the crease.
+#[derive(Default)]
+struct Crossing {
+    start: Point,
+    travel: Point,
+    path: [Point; 2],
+    band: [f64; 2],
+    entry: f64,
+    concave: bool,
+    covered: bool,
+    arrival: Option<f64>,
+}
+
+impl Crossing {
+    fn new(p: V, delta: V, (origin, n): (V, V), r: f32, slop: f32) -> Option<Self> {
+        let [p, delta, origin, n] = [p, delta, origin, n].map(Point::from);
+        // Rounding the normal to binary32 changes its length. Measure the
+        // contact band in the same units as the dot products.
+        let norm2 = n.length_squared();
+        let length = norm2.sqrt();
+        let height = (p - origin).dot(n);
+        let gap = height - f64::from(r) * length;
+        let closing = -delta.dot(n);
+        let slop = f64::from(slop) * length;
+        if gap < -slop || closing <= 0. || gap - closing > slop {
+            return None;
+        }
+        let band = [
+            ((gap - slop) / closing).max(0.),
+            ((gap + slop) / closing).min(1.),
+        ];
+        let start = p - n * (height / norm2);
+        let tangent = delta + n * (closing / norm2);
+        Some(Self {
+            start: p,
+            travel: delta,
+            path: [start, start + tangent],
+            band,
+            ..Self::default()
+        })
+    }
+
+    // A long diagonal crosses a strip of the mesh, even when its bounding
+    // box spans the whole cluster.
+    fn meets(&self, area: &Aabb, pad: f64) -> bool {
+        let [Point(a), Point(b)] = self.path;
+        let [Point(min), Point(max)] = [area.min, area.max].map(Point::from);
+        let (mut enter, mut leave) = (0.0_f64, self.band[1]);
+        (0..3).all(|j| {
+            let (lo, hi) = (min[j] - pad, max[j] + pad);
+            if a[j] == b[j] {
+                return (lo..=hi).contains(&a[j]);
+            }
+            let [u, v] = [lo, hi].map(|x| (x - a[j]) / (b[j] - a[j]));
+            enter = enter.max(u.min(v));
+            leave = leave.min(u.max(v));
+            enter <= leave
+        })
+    }
+
+    // On a split crease the triangle entered through the vertex can be
+    // entirely internal. Follow its fan in each direction to the two
+    // boundary edges. A rim or motion along the boundary is not an entry.
+    fn through_vertex(&self, m: &TriMesh3D, i: usize, vertex: u32, n: Point) -> bool {
+        [0, 2].into_iter().all(|offset| {
+            let mut face = i;
+            for _ in &m.incident[vertex as usize] {
+                let ids = m.triangles[face];
+                let j = (ids.iter().position(|&v| v == vertex).unwrap() + offset) % 3;
+                if m.interior[face] & (8 << j) == 0 {
+                    let a = Point::from(m.vertices[ids[j] as usize]);
+                    let b = Point::from(m.vertices[ids[(j + 1) % 3] as usize]);
+                    return edge_area(a, b, n, a, self.travel) > 0. && m.concave(face, j);
+                }
+                face = m.neighbors[face][j] as usize;
+            }
+            false
+        })
+    }
+
+    fn visit(&mut self, m: &TriMesh3D, i: usize, tri: [V; 3], normal: V) {
+        // The triple product ignores displacement along the normal. Projecting
+        // first can round a stop on the crease into an entry. Reversing a shared
+        // edge negates both areas, so both triangles agree on the crossing time.
+        let vertices = tri.map(Point::from);
+        let n = Point::from(normal);
+        let (mut enter, mut leave, mut edge) = (0.0f64, 1.0f64, 0);
+        for j in 0..3 {
+            let (a, b) = (vertices[j], vertices[(j + 1) % 3]);
+            let [from, to] = [Point::ZERO, self.travel].map(|d| edge_area(a, b, n, self.start, d));
+            if from < 0. && to < 0. {
+                return;
+            }
+            if from < 0. {
+                let t = from / (from - to);
+                if t > enter {
+                    enter = t;
+                    edge = j;
+                }
+            } else if to < 0. {
+                leave = leave.min(from / (from - to));
+            }
+            if enter >= leave {
+                return;
+            }
+        }
+        let [near, far] = self.band;
+        // The two edge times at a vertex can round apart. Test whether
+        // start, the vertex and start + travel are collinear in projection.
+        let vertex = [edge, (edge + 1) % 3]
+            .into_iter()
+            .find(|&v| edge_area(self.start, vertices[v], n, self.start, self.travel) == 0.);
+        let internal = m.interior[i] & (1 << vertex.unwrap_or(3 + edge)) != 0;
+        self.covered |= (enter < near || (internal && enter == near)) && near < leave;
+        if enter <= 0. || enter >= far || internal {
+            return;
+        }
+        // The last entry before the band matters across a hole.
+        let concave = match vertex {
+            Some(v) => self.through_vertex(m, i, m.triangles[i][v], n),
+            None => m.concave(i, edge),
+        };
+        if enter < near {
+            if enter > self.entry {
+                self.entry = enter;
+                self.concave = concave;
+            }
+        } else if concave {
+            let t = 0.5 * (enter + leave.min(far));
+            self.arrival = Some(self.arrival.map_or(t, |old| old.min(t)));
+        }
+    }
+
+    fn point(&self) -> Option<V> {
+        let t = if self.covered && self.concave {
+            self.band[0]
+        } else {
+            self.arrival?
+        };
+        let [a, b] = self.path;
+        Some((a + (b - a) * t).to_vec())
+    }
+}
+
 fn shadow_axes(other: &Geometry, tri: [V; 3], n: V, mut visit: impl FnMut(V)) {
     for j in 0..3 {
         let edge = [tri[j], tri[(j + 1) % 3]];
@@ -616,16 +809,40 @@ pub(super) fn contact<const SOURCE: bool>(
     let mut selected = n;
     let mut nearest = f32::INFINITY;
     let mut span: [Option<(f32, Witness)>; 2] = [None, None];
+    let core = matches!(other.kind, Kind::Round { .. }).then(|| {
+        let (seg, r) = rounded::core(other);
+        (seg.map(|v| g.inverse_rotate(v - g.centre)), r)
+    });
+    // The solver holds its anchors through all substeps. Include the
+    // projected ends that can enter the contact band during this tick.
+    let mut crossings = [None, None];
+    let mut pad = 0.;
+    if let (Some((seg, r)), Some(travel)) = (core, s.capsule_travel) {
+        if m.clusters.len() > 1 && rounded::spans_face(seg[1] - seg[0], normal) {
+            // Bound the rounding of both binary32 dot products before
+            // cancellation, using only the receiving cluster's coordinates.
+            let root = &m.nodes[at];
+            let magnitude = maxv(-root.lo, root.hi).dot(maxv(normal, -normal));
+            let [lo, hi] = m.spans[cluster].map(f64::from);
+            pad = hi - lo + f64::from((4. * f32::EPSILON * magnitude).max(1e-5));
+            for end in 0..2 {
+                let delta = g.inverse_rotate(travel[end]);
+                crossings[end] = Crossing::new(seg[end], delta, (origin, normal), r, slop);
+            }
+        }
+    }
     while at < end {
         let node = &m.nodes[at];
         #[cfg(test)]
         {
             s.node_visits += 1;
         }
-        if !query.intersects(&Aabb {
+        let area = Aabb {
             min: node.lo,
             max: node.hi,
-        }) {
+        };
+        let current = query.intersects(&area);
+        if !current && !crossings.iter().flatten().any(|c| c.meets(&area, pad)) {
             at = node.end as usize;
             continue;
         }
@@ -640,9 +857,16 @@ pub(super) fn contact<const SOURCE: bool>(
         let i = node.triangle as usize;
         let ids = m.triangles[i];
         let tri = ids.map(|v| m.vertices[v as usize]);
-        if matches!(other.kind, Kind::Round { .. }) {
-            let (seg, r) = rounded::core(other);
-            let seg = seg.map(|v| g.inverse_rotate(v - g.centre));
+        if let Some((seg, r)) = core {
+            for c in crossings.iter_mut().flatten() {
+                if c.meets(&area, pad) {
+                    c.visit(m, i, tri, normal);
+                }
+            }
+            // An extended search only admits the crossing point.
+            if !current {
+                continue;
+            }
             let mut test = |p: V, q: V, feature: usize| {
                 // A feature shared only within the cluster is met as the
                 // faces around it are: at the point under the core, by the
@@ -821,9 +1045,42 @@ pub(super) fn contact<const SOURCE: bool>(
             }
         }
     }
+    let mut extended = false;
+    if let Some((seg, r)) = core {
+        for (end, crossing) in crossings.into_iter().enumerate() {
+            let Some(hit) = crossing.and_then(|c| c.point()) else {
+                continue;
+            };
+            if span[end].is_some_and(|(t, _)| t == end as f32) {
+                continue;
+            }
+            let point = Witness {
+                a: g.vertex(hit),
+                b: g.vertex(seg[end]) - n * r,
+                feature: [m.representatives[cluster] * 7 + 6, 0],
+            };
+            let gap = (point.b - point.a).dot(n);
+            // A projected end may extend existing support, but it cannot
+            // turn an open pair into a tick-start overlap.
+            if gap <= 0. && nearest > 0. {
+                continue;
+            }
+            extended = true;
+            span[end] = Some((end as f32, point));
+            if gap < nearest {
+                nearest = gap;
+                selected = n;
+                s.cluster.clear();
+                s.cluster.push(point);
+            }
+        }
+    }
     if let [Some((_, mut a)), Some((_, mut b))] = span {
         let depth = (a.b - a.a).dot(n).min((b.b - b.a).dot(n));
-        if (b.a - a.a).length_squared() > 1e-10 && nearest >= depth - 1e-5 {
+        // Projected mesh points can coincide at different times. The two
+        // capsule arms are both measured at the start of the tick.
+        let extent = if extended { b.b - a.b } else { b.a - a.a };
+        if extent.length_squared() > 1e-10 && nearest >= depth - 1e-5 {
             a.feature[1] = rounded::SPAN_END;
             b.feature[1] = rounded::SPAN_END | 1;
             return Patch::two(n, [a, b]);
