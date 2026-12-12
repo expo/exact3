@@ -128,6 +128,35 @@ fn requires_one_authored_nonnegative_height() {
 }
 
 #[test]
+fn theme_entries_cannot_supply_the_layout_keywords() {
+    use exact_plan::builder::PlanBuilder;
+    let links = exact_core_plan::Links {
+        theme: Some(exact_core_plan::FULL_THEME),
+        ..exact_core_link::dynamic(exact_core_plan::StyleColumn::Web)
+    };
+    let source = SOURCE.replace("view height=", r#"view display="block" height="#);
+    let check = |name, value| {
+        let mut builder = PlanBuilder::from_plan(compile(&source));
+        builder.theme_token(name, "", value, 0, &[]);
+        let a = links.admit(&builder.finish().unwrap()).unwrap();
+        (
+            exact_core_plan::needs_offset_bases(&a.used),
+            a.missing
+                .get("layout.positioned-percent-block-offset")
+                .copied(),
+        )
+    };
+    assert_eq!(
+        [
+            check("block", "flex"),
+            check("relative", "static"),
+            check("ink", "#123456")
+        ],
+        [(false, Some(1)), (false, None), (true, None)]
+    );
+}
+
+#[test]
 fn uses_the_last_position() {
     let mut plan = compile(&format!("{SOURCE}      view position=\"static\"\n"));
     let position = style(&plan, NodesId(2), StyleId::PositionType);

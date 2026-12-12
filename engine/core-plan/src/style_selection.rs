@@ -230,7 +230,7 @@ impl OffsetBases {
             })
             .last();
         position
-            .and_then(|b| crate::literal_value(p, &b))
+            .and_then(|b| unthemed_literal(p, &b))
             .is_some_and(|v| v.as_str() == Some("relative"))
             && *self
                 .0
@@ -271,7 +271,7 @@ fn definite_root_height<const SELECT: u32>(
         }
         match StyleId::from_bit(b.id.into()) {
             Some(StyleId::Display)
-                if crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("block")) => {}
+                if unthemed_literal(p, &b).is_some_and(|v| v.as_str() == Some("block")) => {}
             Some(StyleId::Height) if b.written && height.is_none() => height = Some(b),
             Some(StyleId::Height | StyleId::Display | StyleId::PositionType) => return false,
             _ => {}
@@ -343,7 +343,7 @@ fn is_terminal_dialog(p: &Plan, links: crate::Links, declaration: exact_plan::No
 
 pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
 
-fn viewport_literal(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
+fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
     let value = crate::literal_value(p, b)?;
     value
         .as_str()
@@ -380,7 +380,7 @@ fn plain_viewport_root(p: &Plan, id: exact_plan::NodesId) -> bool {
                 return true;
             }
             // The resolved box loses theme names and skips clears that remove earlier rules at mount.
-            let Some(value) = viewport_literal(p, &b) else {
+            let Some(value) = unthemed_literal(p, &b) else {
                 return false;
             };
             let word = value.as_str();
@@ -418,7 +418,7 @@ fn viewport_roots(p: &Plan, boxes: &[exact_core::layout_seam::eligibility::BoxSt
                     BindingKind::Style => match StyleId::from_bit(u32::from(b.id)) {
                         Some(StyleId::MarginTop | StyleId::MarginBottom) => true,
                         // A clear can remove a positioned ancestor that paint_gaps still sees.
-                        Some(StyleId::PositionType) => viewport_literal(p, &b)
+                        Some(StyleId::PositionType) => unthemed_literal(p, &b)
                             .and_then(|v| {
                                 literal::value_in(
                                     P::POSITION,
