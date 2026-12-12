@@ -689,29 +689,26 @@ extension SessionView {
       retireTabBarAccessoryHook(self, id)
       worked("removed", id)
     }
-    #if SCROLL && VIEWPORT
-      scrollInsets.remove(id)
-    #endif
+    let view = views.removeValue(forKey: id)
     #if NAVIGATION && BACK_GUARDS
-      if let view = views.removeValue(forKey: id) { retireNavigationView(id, view) }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
-          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+      let departing = view.map { retireNavigationView($0) } ?? false
     #else
-      if let view = views.removeValue(forKey: id), !poolRemovedView(id, view) {
-        view.removeFromSuperview()
-      }
-      #if APPEARANCE
-        if let layer = layers.removeValue(forKey: id) {
-          paintCache.removeValue(forKey: ObjectIdentifier(layer))
+      let departing = false
+    #endif
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, view, keepingDisplay: departing)
+    #endif
+    if let view, !departing && !poolRemovedView(id, view) { view.removeFromSuperview() }
+    #if APPEARANCE
+      if let layer = layers.removeValue(forKey: id) {
+        paintCache.removeValue(forKey: ObjectIdentifier(layer))
+        #if NAVIGATION && BACK_GUARDS
+          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
+        #else
           poolRemovedLayer(layer)
-        }
-        retireBoxShadowHook(self, id)
-      #endif
+        #endif
+      }
+      retireBoxShadowHook(self, id)
     #endif
   }
   func platformFont(_ id: UInt32) -> UIFont {

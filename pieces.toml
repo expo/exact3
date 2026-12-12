@@ -437,6 +437,8 @@ grow = [
   [32, "Carry the gap below the session into the same resize as keyboard height (LLP 1245.000 S3)."],
   [3, "Zero baselineOffset only on boundingRect attributes in apple/swift/TextMeasureTypography.swift so NSAttributedString.boundingRect matches UILabel wrapped line counts under explicit line-height."],
   [1, "Use the same plain text style check for UIKit build selection and plan admission."],
+  [32, "Track independent residual content and indicator insets while preserving native scroll adjustment (LLP 1245.000 S3)."],
+  [-3, "Share one guarded departure decision across image, scroll and view retirement (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
