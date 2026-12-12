@@ -193,6 +193,32 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
     }
 }
 
+/// Keep the request and continuation scopes separate when lifting a child.
+/// A prop may be supplied by a root variable with the same name as either binder.
+pub(super) fn subst_request(
+    r: &super::ResourceDecl,
+    s: &mut Subst<'_, Expr>,
+) -> (Vec<Expr>, Option<crate::ResourcePages>) {
+    let mut pages = r.pages.clone();
+    if let Some(p) = &mut pages {
+        p.cursor = s.enter(&p.cursor, &|n| r.args.iter().any(|a| occurs(a, n)));
+    }
+    let args = r.args.iter().map(|a| subst_expr(a, s)).collect();
+    if let Some(p) = &mut pages {
+        s.leave();
+        p.page = s.enter(&p.page, &|n| occurs(&p.next, n));
+        if let Some(prev) = &mut p.prev {
+            *prev = s.enter(prev, &|n| occurs(&p.next, n));
+        }
+        p.next = subst_expr(&p.next, s);
+        if p.prev.is_some() {
+            s.leave();
+        }
+        s.leave();
+    }
+    (args, pages)
+}
+
 /// `e` with renamed locals substituted: every reference, but no call's name.
 pub(super) fn renamed_locals(e: &Expr, map: &BTreeMap<String, String>) -> Expr {
     if map.is_empty() {
@@ -247,7 +273,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             None => e.clone(),
         },
         Expr::Call(n, args, span) => {
-            if matches!(n.as_str(), "pending" | "failed" | "failure") {
+            if crate::scope::STATUS_CALLS.contains(&n.as_str()) {
                 if let [Expr::Ident(target, target_span)] = args.as_slice() {
                     if let Some(lifted) = s.resource_name(target) {
                         return Expr::Call(
@@ -554,20 +580,19 @@ pub(super) fn subst_stmts(
                 args: args.iter().map(|a| subst_expr(a, s)).collect(),
                 span: *span,
             },
-            Stmt::Refresh { target, span } => Stmt::Refresh {
-                // A name that stands for another resource (a child's device
-                // fact or a lifted route resource) refreshes that one.
-                target: if let Some(lifted) = s.resource_name(target) {
-                    lifted.to_owned()
-                } else {
-                    match s.get(target) {
-                        Some(Replacement::Name(name)) => name.to_owned(),
-                        Some(Replacement::Expr(Expr::Ident(name, _))) => name.clone(),
-                        _ => target.clone(),
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
+                st.rename_resource(|target| {
+                    if let Some(lifted) = s.resource_name(target) {
+                        lifted.to_owned()
+                    } else {
+                        match s.get(target) {
+                            Some(Replacement::Name(name)) => name.to_owned(),
+                            Some(Replacement::Expr(Expr::Ident(name, _))) => name.clone(),
+                            _ => target.to_owned(),
+                        }
                     }
-                },
-                span: *span,
-            },
+                })
+            }
             Stmt::If {
                 cond,
                 then,
@@ -724,7 +749,7 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
         Stmt::Call { args, body, .. } => {
             args.iter().any(|a| occurs(a, name)) || body.iter().any(|s| stmt_occurs(s, name))
         }
-        Stmt::Refresh { .. } => false,
+        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
         Stmt::If {
             cond,
             then,

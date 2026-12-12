@@ -560,6 +560,14 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 );
             }
             for r in &data_resources {
+                if r.pages.is_some() {
+                    ctx.refuse(
+                        "syntax-resource-pages-for",
+                        "route screens fan out over visits. Declare the paginated resource in the root and pass its pages and actions as props",
+                        r.span,
+                    );
+                    continue;
+                }
                 let lifted_name = lifted(&r.name, n);
                 let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
                 let r_args = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
@@ -569,6 +577,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                     source: r.source.clone(),
                     args: r_args,
                     identity: r.identity,
+                    pages: None,
                     each: Some(crate::ast::ResourceEach {
                         item: "@rv".into(),
                         list: visits_expr.clone(),

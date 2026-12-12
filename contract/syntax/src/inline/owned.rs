@@ -118,18 +118,23 @@ pub(super) fn lift(
             );
             continue;
         }
-        let args: Vec<Expr> = r.args.iter().map(|a| subst_expr(a, &mut renamed)).collect();
+        let (args, pages) = super::subst::subst_request(r, &mut renamed);
         let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
         let gate = match (shown.clone(), own) {
             (Some(s), Some(g)) => Some(Expr::Binary(BinOp::And, Box::new(s), Box::new(g), span)),
             (s, g) => s.or(g),
         };
-        let read = args.iter().chain(&gate).find_map(|e| {
-            e.walk().find_map(|x| match x {
-                Expr::Ident(id, _) if framed.contains(id) => Some(id.clone()),
-                _ => None,
-            })
-        });
+        let lifted = ResourceDecl {
+            name: owned[&r.name].clone(),
+            args,
+            pages,
+            gate,
+            ..r.clone()
+        };
+        let read = lifted
+            .request_reads()
+            .into_iter()
+            .find(|id| framed.contains(id));
         if let Some(state) = read {
             let state = state.split('#').next().unwrap_or(&state).to_string();
             ctx.refuse(
@@ -148,12 +153,7 @@ pub(super) fn lift(
             span,
             shown: shown.clone(),
         });
-        ctx.extra_resources.push(ResourceDecl {
-            name: owned[&r.name].clone(),
-            args,
-            gate,
-            ..r.clone()
-        });
+        ctx.extra_resources.push(lifted);
     }
     let mut thens = Vec::new();
     for m in &c.mutations {
@@ -200,6 +200,35 @@ pub(super) fn lift(
     thens
 }
 
+impl ResourceDecl {
+    /// Free value names in the request, gate, list and continuation, excluding their local binders.
+    pub fn request_reads(&self) -> BTreeSet<String> {
+        use super::routes::collect_expr_idents;
+        let mut free = BTreeSet::new();
+        let mut bound = BTreeSet::new();
+        if let Some(gate) = &self.gate {
+            collect_expr_idents(gate, &mut bound, &mut free);
+        }
+        if let Some(each) = &self.each {
+            collect_expr_idents(&each.list, &mut bound, &mut free);
+            bound.insert(each.item.clone());
+            if let Some(key) = &each.key {
+                collect_expr_idents(key, &mut bound, &mut free);
+            }
+        } else if let Some(pages) = &self.pages {
+            bound.insert(pages.page.clone());
+            bound.extend(pages.prev.iter().cloned());
+            collect_expr_idents(&pages.next, &mut bound, &mut free);
+            bound.clear();
+            bound.insert(pages.cursor.clone());
+        }
+        for arg in &self.args {
+            collect_expr_idents(arg, &mut bound, &mut free);
+        }
+        free
+    }
+}
+
 /// The states of instances outside every region that a component-owned
 /// resource's arguments or gate read, and the states those start from:
 /// they start with the root's own, before boot settlement asks the
@@ -235,7 +264,7 @@ pub(super) fn early_states(
         let Some(r) = root.resources.iter().find(|r| r.name == row.name) else {
             continue;
         };
-        for id in r.args.iter().chain(&r.gate).flat_map(reads) {
+        for id in r.request_reads() {
             if let Some(&i) = index.get(id.as_str()) {
                 work.push((i, &row.name));
             }

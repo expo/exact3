@@ -251,7 +251,8 @@ structs! {
     Sequence { name, gate, key, tracks, options, ended, span }
     Persist { name, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, transient, keep, gate, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
+    ResourcePages { cursor, cursor_ty, page, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
     MutationDecl { name, shape, mode, refreshes, then, span }
@@ -319,6 +320,7 @@ record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
         Send { target, source, args, span }, Refresh { target, span },
+        More { target, span }, Retry { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },

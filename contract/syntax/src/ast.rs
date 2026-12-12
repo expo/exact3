@@ -605,6 +605,8 @@ pub struct ResourceDecl {
     /// `for x in list [key=k]`: one request for each element (LLP 1017.000
     /// P4c).
     pub each: Option<ResourceEach>,
+    /// A bounded sequence of replies requested one page at a time.
+    pub pages: Option<ResourcePages>,
     /// `transient` (LLP 1156.005 D4): its answer is never kept across
     /// launches.
     pub transient: bool,
@@ -613,6 +615,24 @@ pub struct ResourceDecl {
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
     /// Where.
+    pub span: Span,
+}
+/// The cursor binder is private to the request. Only `page` and `prev` bind in `next`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResourcePages {
+    /// Name of the optional cursor in the source arguments.
+    pub cursor: String,
+    /// Type of a continuation token, without its option wrapper.
+    pub cursor_ty: TypeExpr,
+    /// First parameter of `next`, bound to the reply.
+    pub page: String,
+    /// Optional second parameter, bound to the cursor used for that request.
+    pub prev: Option<String>,
+    /// Returns the next token or `none` at the end of the sequence.
+    pub next: Expr,
+    /// Positive literal bound on the number of committed pages.
+    pub max_pages: u32,
+    /// Where `pages` is written.
     pub span: Span,
 }
 /// A resource's `for x in list [key=k]`: the element's name, the list, and
@@ -752,7 +772,11 @@ impl Action {
                     Stmt::Call {
                         action, body, span, ..
                     } => walk(body, call.or(Some((action, *span))), out),
-                    Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
+                    Stmt::Command { .. }
+                    | Stmt::Refresh { .. }
+                    | Stmt::More { .. }
+                    | Stmt::Retry { .. }
+                    | Stmt::Let { .. } => {}
                 }
             }
         }
@@ -805,6 +829,20 @@ pub enum Stmt {
     },
     /// `refresh target` — re-request a resource with its current arguments.
     Refresh {
+        /// The resource.
+        target: String,
+        /// Where.
+        span: Span,
+    },
+    /// `more target` requests the next page of an idle resource.
+    More {
+        /// The paginated resource.
+        target: String,
+        /// Where.
+        span: Span,
+    },
+    /// `retry target` repeats a failed resource request.
+    Retry {
         /// The resource.
         target: String,
         /// Where.
@@ -876,6 +914,19 @@ pub enum Stmt {
 }
 
 impl Stmt {
+    pub(crate) fn rename_resource(&self, rename: impl FnOnce(&str) -> String) -> Self {
+        let mut result = self.clone();
+        match &mut result {
+            Self::Refresh { target, .. }
+            | Self::More { target, .. }
+            | Self::Retry { target, .. } => {
+                *target = rename(target);
+            }
+            _ => {}
+        }
+        result
+    }
+
     /// The statement's span.
     pub fn span(&self) -> Span {
         match self {
@@ -884,6 +935,8 @@ impl Stmt {
             | Stmt::Command { span, .. }
             | Stmt::Send { span, .. }
             | Stmt::Refresh { span, .. }
+            | Stmt::More { span, .. }
+            | Stmt::Retry { span, .. }
             | Stmt::If { span, .. }
             | Stmt::Match { span, .. }
             | Stmt::MatchArms { span, .. }

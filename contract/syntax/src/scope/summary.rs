@@ -165,6 +165,12 @@ fn collect_component(
                 collect_expr(key, bound, called);
             }
         }
+        if let Some(pages) = &res.pages {
+            bound.insert(pages.cursor.clone());
+            bound.insert(pages.page.clone());
+            bound.extend(pages.prev.iter().cloned());
+            collect_expr(&pages.next, bound, called);
+        }
         for arg in &res.args {
             collect_expr(arg, bound, called);
         }
@@ -266,7 +272,7 @@ fn collect_stmts(
                     collect_expr(arg, bound, called);
                 }
             }
-            Stmt::Refresh { .. } => {}
+            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
             Stmt::If {
                 cond,
                 then,
