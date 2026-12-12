@@ -272,7 +272,7 @@ where
             (Some(Observed::Composition | Observed::Value), Some(phase))
                 if self.receiver.captured || self.view.sites.field_policy =>
             {
-                self.field_observation(record, phase, text, writes)
+                self.field_observation(record, phase, text, value, writes)
             }
             (Some(Observed::Composition | Observed::Value), Some(phase)) => {
                 if !self

@@ -340,7 +340,7 @@ impl CoreLayoutDriver {
             meta.participates = true;
             meta.size = geometry.size;
             meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
-            meta.scroll = scroll_bounds(geometry.scroll.as_deref().copied()).map(Box::new);
+            meta.interior = box_interior(geometry, meta.kind).map(Box::new);
             meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
         }
         if let Some(geometry) = geometry {
@@ -351,6 +351,23 @@ impl CoreLayoutDriver {
         }
         (Some(slot), placement.is_some())
     }
+}
+
+fn box_interior(geometry: &Geometry, _kind: LayoutKind) -> Option<LayoutInterior> {
+    #[cfg(exact_native)]
+    if _kind == LayoutKind::Field {
+        let p = geometry.padding;
+        let b = geometry.border;
+        let edges = [
+            p.top + b.top,
+            p.right + b.right,
+            p.bottom + b.bottom,
+            p.left + b.left,
+        ]
+        .map(LayoutUnit::raw);
+        return (edges != [0; 4]).then_some(LayoutInterior::FieldInsets(edges));
+    }
+    scroll_bounds(geometry.scroll.as_deref().copied()).map(LayoutInterior::Scroll)
 }
 
 pub(crate) fn scroll_bounds(scroll: Option<ScrollGeometry>) -> Option<ScrollBounds> {

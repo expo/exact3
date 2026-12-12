@@ -26,8 +26,8 @@ use alloc::{
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
-        font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
+        font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
+        LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -214,7 +214,7 @@ struct NodeMeta {
     placed_offset: LayoutPoint,
     size: LayoutSize,
     baseline: LayoutUnit,
-    scroll: Option<Box<ScrollBounds>>,
+    interior: Option<Box<LayoutInterior>>,
     participates: bool,
     /// The cell its measured leaf writes its first line's baseline to at each
     /// measurement, kept or not.
@@ -1021,7 +1021,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 placed_offset: LayoutPoint::default(),
                 size: LayoutSize::default(),
                 baseline: LayoutUnit::ZERO,
-                scroll: None,
+                interior: None,
                 participates: false,
                 first_line: None,
                 first_baseline: 0,
@@ -1077,7 +1077,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 placed_offset: LayoutPoint::default(),
                 size: LayoutSize::default(),
                 baseline: LayoutUnit::ZERO,
-                scroll: None,
+                interior: None,
                 participates: false,
                 first_line,
                 first_baseline: 0,
