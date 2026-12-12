@@ -503,12 +503,14 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
     }
 
     let source = include_str!("../../core-plan/tests/fixtures/window-padding.contract");
-    let plan = contract::compile(source).unwrap();
-    for origin in [true, false] {
+    let rows = include_str!("../../core-plan/tests/fixtures/window-row-padding.contract");
+    let plans =
+        [source, &rows.replace(r#""0%""#, r#""0px""#), rows].map(|s| contract::compile(s).unwrap());
+    for (plan, origin) in plans.iter().flat_map(|p| [(p, true), (p, false)]) {
         let mut engine = if origin {
-            CoreEngine::new_origin(&plan, 1, host(VIEWPORT), false)
+            CoreEngine::new_origin(plan, 1, host(VIEWPORT), false)
         } else {
-            CoreEngine::new(&plan, 1, host(VIEWPORT))
+            CoreEngine::new(plan, 1, host(VIEWPORT))
         }
         .unwrap();
         engine.open("/").unwrap();

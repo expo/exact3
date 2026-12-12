@@ -337,6 +337,15 @@ fn row_geometry(
                 continue;
             };
             let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
+            let inset = |v: &Value| {
+                if v.as_str() != Some("0%") {
+                    return absolute(v);
+                }
+                !window
+                    || matches!(key, StyleId::PaddingTop | StyleId::PaddingBottom)
+                        && crate::direct(p.code(b.expr), exact_plan::Opcode::Str).is_some()
+                        && crate::theme::any_token(p, "0%").is_none()
+            };
             let nonnegative = |v: &Value| {
                 v.as_number()
                     .or_else(|| v.as_str()?.strip_suffix("px")?.parse().ok())
@@ -344,9 +353,7 @@ fn row_geometry(
             };
             let reason = match key.name() {
                 "padding_top" | "padding_bottom" | "margin_top" | "margin_bottom"
-                    if !every_value(p, &b, |v| {
-                        absolute(v) || !window && v.as_str() == Some("0%")
-                    }) =>
+                    if !every_value(p, &b, inset) =>
                 {
                     "list.row-percentage-inset"
                 }
