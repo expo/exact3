@@ -41,11 +41,12 @@ For a badge pinned to a picture or two overlapping items that both set the size,
 [corner overlay and one-cell grid recipes](../contract/reference/docs/recipes/corner-overlay.md).
 
 A document can have one height-drag target. Give it a quoted `id`, an inline
-border-box `height` bound to numeric state, and a quoted `transition`. Every declaration
-in that transition names an animatable property the web publisher prints.
+border-box `height` bound to numeric state and, for animated settling, a quoted
+`transition` on properties the web publisher supports. Omit it to settle immediately.
 Place the handle inside the target, with `heightDragFor` set to the same quoted
 id and `heightrelease` set to an action of `(height: number, velocity: number)`.
-The target can mount on navigation and can use `max-height`.
+In tab or stack loops, bind the pane's `navigationKey` to the visit ID. By default
+the handle reserves vertical motion and allows horizontal pan and pinch zoom.
 
 A primary pointer with the main button takes over after more than four CSS
 pixels of predominantly vertical movement. The browser applies min-height and
