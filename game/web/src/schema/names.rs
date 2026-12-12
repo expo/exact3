@@ -74,10 +74,7 @@ fn walk(names: &mut Names, s: &Shape, owner: &str, in_map: Option<&str>) -> Resu
 }
 
 /// Every name of the registration, its arguments and its input.
-fn collect_names<'a>(
-    registration: &Registration,
-    more: impl IntoIterator<Item = (&'a str, &'a Shape)>,
-) -> Result<Names, String> {
+fn sidecar(registration: &Registration, more: &[Shape]) -> Result<Names, String> {
     let mut names = Names::new();
     for list in registration.lists() {
         put(&mut names, key(list.id.0), list.name, None)?;
@@ -95,7 +92,8 @@ fn collect_names<'a>(
             walk(&mut names, &(r.shape)(), &key(r.id), None)?;
         }
     }
-    for (owner, shape) in more {
+    for (i, shape) in more.iter().enumerate() {
+        let owner = if i == 0 { "arguments" } else { "input" };
         walk(&mut names, shape, owner, None)?;
     }
     Ok(names)
