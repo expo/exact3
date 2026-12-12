@@ -65,7 +65,7 @@ prop.reachMargin	A threshold on an eager list or another node has no virtual win
 prop.initialItemCount	A bootstrap count on an eager list or another node has no virtual window. Admission names value.prop.initialItemCount.	Attach the count to a virtualized list.
 list.row-percentage-inset	Rounding percentage padding or margins on each row accumulates in the scroll range.	Give vertical padding and margins inside the row fixed point lengths.
 list.window-flex-percentage-height	A percentage height bound beneath an automatic-height flex row can resolve against different cross sizes.	Give the flex row a fixed height or its descendants fixed height bounds.
-list.row-percentage-height	An eager row or its content can resolve a percentage height bound to a fraction between grid points.	Use fixed minimum, preferred and maximum row heights.
+list.row-percentage-height	Percentage height bounds in eager lists can resolve between grid points or lack a definite basis. A block view can use 0% or 100% height against an exact block height.	Use fixed lengths for other row heights and for minimum and maximum heights.
 list.row-image	An image in list content needs image layout and publication.	Use a row with supported content until the image entry is available.
 list.row-margin	The windowed wrapper requires a nonnegative definite outer block margin.	Use fixed, nonnegative top and bottom margins on the row.
 list.row-flex-basis	A definite flex basis changes the measured wrapper's height on one layout path.	Leave the outer row's flex basis automatic and give it a height.

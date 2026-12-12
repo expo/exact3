@@ -9,7 +9,22 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("paint", "component App\n  view\n    view width=80 background-color=\"red\"\n", " background-color=\"red\"", ""),
     ("borders", "component App\n  view\n    view width=80 border-top-width=2 border-top-style=\"solid\"\n", " border-top-style=\"solid\"", ""),
     ("words", "component App\n  view\n    text \"A\" testId=\"a\" role=\"status\"\n", " role=\"status\"", ""),
-    ("lists", "component App\n  view\n    list listStyle=\"none\" height=64 testId=\"port\"\n      text \"A\" role=\"status\"\n", "list listStyle=\"none\"", "scroll appearance=\"none\""),
+    (
+        "lists",
+        r#"component App:
+  state full = true
+  action toggle:
+    full = !full
+  view:
+    view:
+      button "Toggle" press=toggle testId="apply"
+      list listStyle="none" height=64 testId="port":
+        view height=(full ? "100%" : "0%")
+        text "A" role="status"
+"#,
+        r#"list listStyle="none""#,
+        r#"scroll appearance="none""#,
+    ),
     ("button-frame", "component App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    view\n      button \"Go\" press=go\n      button press=go appearance=\"none\"\n        text \"go\"\n", "      button press=go appearance=\"none\"\n        text \"go\"\n", ""),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),

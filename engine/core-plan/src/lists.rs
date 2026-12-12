@@ -176,6 +176,71 @@ fn fixed_height(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
 }
 
+fn flow_block(p: &Plan, id: NodesId) -> bool {
+    matches!(
+        NodeType::from_wire(p.node(id).node_type),
+        Some(NodeType::View | NodeType::List)
+    ) && bindings(p, id).all(|b| {
+        if b.kind != BindingKind::Style {
+            return !option(&b, PropId::SemanticTag) && !option(&b, PropId::Popover);
+        }
+        match StyleId::from_bit(b.id.into()) {
+            Some(StyleId::Display) => every_value(p, &b, |v| v.as_str() == Some("block")),
+            Some(StyleId::PositionType) => {
+                every_value(p, &b, |v| matches!(v.as_str(), Some("static" | "relative")))
+            }
+            _ => true,
+        }
+    })
+}
+
+fn on_grid(v: &Value) -> bool {
+    fixed(v).is_some_and(|n| {
+        let units = n * 64.;
+        units >= 0. && units == f64::from(units as i32) && n == f64::from(n as f32)
+    })
+}
+
+// A flex allocation, a clamp or a border-box inset can change the declared basis.
+fn exact_block_height(p: &Plan, id: NodesId) -> bool {
+    use StyleId::*;
+    if !flow_block(p, id)
+        || crate::sites::enclosing(p, id).is_some_and(|outer| !flow_block(p, outer))
+    {
+        return false;
+    }
+    let mut definite = false;
+    for b in bindings(p, id).filter(|b| b.kind == BindingKind::Style) {
+        match StyleId::from_bit(b.id.into()) {
+            Some(Height) if every_value(p, &b, on_grid) => definite = true,
+            Some(
+                Height | MinHeight | MaxHeight | PaddingTop | PaddingBottom | BorderWidthTop
+                | BorderWidthBottom,
+            ) => return false,
+            _ => {}
+        }
+    }
+    definite
+}
+
+fn absolute(v: &Value) -> bool {
+    v.as_str().is_none_or(|s| !s.contains('%'))
+}
+
+// Zero and the full height resolve exactly even when the basis is an odd number of units.
+fn eager_height(p: &Plan, id: NodesId, b: &BindingsRow) -> bool {
+    use exact_core::style_ir::literal::basis_points;
+    every_value(p, b, absolute)
+        || b.id == StyleId::Height as u16
+            && p.node(id).node_type == NodeType::View as u8
+            && every_value(p, b, |v| {
+                let percent = v.as_str().and_then(|s| s.strip_suffix('%'));
+                absolute(v) || matches!(percent.and_then(basis_points), Some(0 | 10_000))
+            })
+            && flow_block(p, id)
+            && crate::sites::enclosing(p, id).is_some_and(|parent| exact_block_height(p, parent))
+}
+
 fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Display)
         .is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")))
@@ -223,7 +288,6 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
         let name = key.name();
         let zero =
             |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
-        let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
         let root_list = parent.is_none();
         let refusal = match name {
             "top" | "right" | "bottom" | "left" if root_list && !every_value(p, &b, zero) => {
@@ -288,7 +352,6 @@ fn row_geometry(
             let Some(key) = StyleId::from_bit(b.id.into()) else {
                 continue;
             };
-            let absolute = |v: &Value| v.as_str().is_none_or(|s| !s.contains('%'));
             let nonnegative = |v: &Value| {
                 v.as_number()
                     .or_else(|| v.as_str()?.strip_suffix("px")?.parse().ok())
@@ -312,9 +375,7 @@ fn row_geometry(
                 {
                     "list.window-flex-percentage-height"
                 }
-                "height" | "min_height" | "max_height"
-                    if !window && !every_value(p, &b, absolute) =>
-                {
+                "height" | "min_height" | "max_height" if !window && !eager_height(p, id, &b) => {
                     "list.row-percentage-height"
                 }
                 "margin_top" | "margin_bottom"
